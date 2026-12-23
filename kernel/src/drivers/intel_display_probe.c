@@ -409,7 +409,12 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 }
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
 #include "pro121_owner.inc"
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+/* Import the permanent ring reservation only. No GT or wake adapter. */
+#include "pro121_init.inc"
+#else
 #include "pro121_gt.inc"
+#endif
 #include "pro121_private.inc"
 #ifdef SRVROS_PRO121_UPLOAD
 #include "pro121_upload.inc"

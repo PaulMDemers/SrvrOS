@@ -11120,9 +11120,16 @@ test-core: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
 	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
-build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+.PHONY: test-pro121-cache
+test-core: test-pro121-cache
+test-pro121-cache: build/tests/pro121-cache$(HOST_EXE)
+	$<
+	$(PYTHON) tools/test_pro121_cache_trial.py
+build/tests/pro121-cache$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY
+build/tests/pro121-cache$(HOST_EXE): tools/pro121_cache_fixture.inc kernel/src/drivers/pro121_cache_inventory.inc kernel/src/x86_cache.c kernel/include/srvros/vmm.h kernel/include/srvros/x86_cache.h
+build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_PRO121_DESKTOP_MODEL -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+	$(HOST_CC) $(CACHE_TEST_FLAGS) -DSRVROS_PRO121_DESKTOP_MODEL -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
 # Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
 .PHONY: test-pro121-mapping
@@ -11851,6 +11858,20 @@ $(P121_CA)/initramfs.tar: $(P121_CA)/deskd.elf
 -include $(P121_CA)/main.d $(P121_CA)/probe.d $(P121_CA)/deskd.d
 .PHONY: pro121-controls-auto
 pro121-controls-auto: $(P121_CA)/srvros.elf $(P121_CA)/initramfs.tar
+
+# Isolated Pro cache census. Keep the timed Help image and omit the wake adapter.
+P121_CACHE := build/pro121-cache
+$(P121_CACHE)/main.o: kernel/src/main.c
+$(P121_CACHE)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_CACHE)/main.o $(P121_CACHE)/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_CA_FLAGS) -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_CACHE_INVENTORY -c $(filter %.c,$^) -o $@
+-include $(P121_CACHE)/probe.d $(P121_CACHE)/main.d
+$(P121_CACHE)/srvros.elf: $(P121_CACHE)/main.o $(P121_CACHE)/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro121-cache
+pro121-cache: $(P121_CACHE)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
 
 # Disposable Q35 only. The normal kernel does not link the HPET test or wrappers.
 P121_DEADLINE := build/pro121-deadline

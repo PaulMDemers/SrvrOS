@@ -141,7 +141,10 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
 #include "pro121_classes.h"
 #endif
 
-#ifndef PRO121_PRIVATE_TEST
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#include "pro121_cache_inventory.inc"
+#endif
+#if !defined(PRO121_PRIVATE_TEST) || defined(SRVROS_PRO121_CACHE_INVENTORY)
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {
     struct x86_cache_snapshot fresh;
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
@@ -150,6 +153,13 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
 #ifdef PRO121_STREAMLINED
     (void)t;
 #else
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    if(!cache_holds(t,t->scanned) || !p121_ring_held())return false;
+    struct cache_sample *r=&census[t->scanned];
+    if(r->begin || fresh.begin_us<cpu->after.end_us)return false;
+    r->root=root;
+    r->begin=fresh.begin_us;
+#endif
     for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         const struct private_band *b=&t->band[n];
         uint64_t va=(uintptr_t)pmm_phys_to_virt(b->base);
@@ -164,11 +174,21 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
            !leaf.writable || leaf.user || leaf.pages!=b->pages ||
            !x86_cache_range(&fresh,b->base,b->pages,leaf.pat_index,&m,&p,&e,&checks) ||
            !checks || m!=6 || p!=6 || e!=6)return false;
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+        if(inventory.pages[0]!=b->pages || !inventory.matches[0])return false;
+        r->run[n]=(struct cache_run){b->base,b->token.epoch,b->hold[t->scanned].serial,leaf,checks};
+        ++r->done;
+#endif
     }
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    return cache_finish(t,cpu,&fresh,&io);
+#endif
 #endif
     return true;
 }
 
+#endif
+#ifndef PRO121_PRIVATE_TEST
 /* The Pro has a separate identity from the Air. Validate each pointer
  * before reading the next fixed capability. TP clear is not a drain. */
 static bool private_requester(struct private_trial *t,struct backing_adapter *a,unsigned n) {
@@ -215,9 +235,17 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    bool views=a->panel->mmio_base==0xc0000000 && !a->mapped &&
+               private_cpu_views(t,cpu,a->common.cr3);
+#else
     bool views=private_cpu_views(t,cpu,a->common.cr3);
+#endif
     ok=private_finish_scan(t,n,views,pro->audit.stolen_base,pro->audit.stolen_end);
     if(flags&512)__asm__ volatile("sti":::"memory");
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    cache_report(n,&cpu->before);
+#endif
     console_printf("pro121-scan-end: checkpoint=%u views=%u completed=%u phase=%u ok=%u\n",
         (uint64_t)n,(uint64_t)views,(uint64_t)t->scanned,(uint64_t)t->phase,(uint64_t)ok);
     return ok;
@@ -275,9 +303,17 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",
         (uint64_t)t.phase,(uint64_t)t.reason,(uint64_t)t.created,(uint64_t)t.scanned,
         (uint64_t)t.verified,(uint64_t)t.returned,(uint64_t)a->fenced());
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    bool ok=t.phase==6 && !t.reason && shared.valid && t.samples==4 && census[1].complete &&
+            p121_ring_verified && p121_ring_held() && a->fenced() &&
+            intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu);
+    console_printf("pro121-cache: result=%u ring=%u sealed=%u wake=0 writes=0 grants=0\n",
+        (uint64_t)ok,(uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
+#else
     if(t.phase==6 && !t.reason && shared.valid && t.samples==4)
         pro121_gt_audit(a,cpu,t.pci[9],t.pci[10]);
     else console_write("pro121-gt: refused prerequisites\n");
+#endif
 }
 #endif
 #endif

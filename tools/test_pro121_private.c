@@ -6,8 +6,55 @@
 #include "pro121_high_ram.h"
 #include "../kernel/src/drivers/pro121_fences.h"
 #define PRO121_PRIVATE_TEST
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#include "pro121_cache_fixture.inc"
+#endif
 #include "../kernel/src/drivers/pro121_private.inc"
 
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+static void check_census(struct private_trial *trial,unsigned n) {
+    struct pro121_cpu cpu={0};
+    const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
+    struct cache_sample *r=&census[n];
+    assert(x86_cache_snapshot(&cpu.before,&io));
+    assert(cache_target(0,0).physical==0xc0900000 && cache_target(0,1).physical==0xc0910000);
+    assert(cache_target(1,0).physical==0xc0880000 && cache_target(1,1).physical==0xc0888000);
+    assert(cache_target(2,0).physical==0xc0004000 && cache_target(2,1).physical==0xc0101000);
+    for(unsigned i=0;i<6;i++) {
+        struct scanout_memory_hold *h=&trial->band[i].hold[n];
+        h->fault=true;
+        assert(!cache_holds(trial,n));
+        h->fault=false;
+    }
+    for(fault=1;fault<=10;fault++) {
+        *r=(struct cache_sample){0};
+        walks=reads=roots=0;
+        assert(!private_cpu_views(trial,&cpu,4096) && !r->complete);
+    }
+    *r=(struct cache_sample){0};
+    walks=reads=roots=fault=0;
+    assert(private_cpu_views(trial,&cpu,4096) && r->complete && r->done==6);
+    assert(r->pages==38 && r->strict==0x88 && r->effective==255 && walks==3);
+    assert(!private_cpu_views(trial,&cpu,4096));
+    if(n) {
+        struct cache_sample bad=*r;
+        bad.root+=4096;
+        assert(!cache_same(census,&bad));
+        for(unsigned i=0;i<6;i++) {
+            bad=*r;
+            ++bad.run[i].epoch;
+            assert(!cache_same(census,&bad));
+            bad=*r;
+            bad.run[i].serial=census->run[i].serial;
+            assert(!cache_same(census,&bad));
+            bad=*r;
+            bad.run[i].leaf.no_execute^=1;
+            assert(!cache_same(census,&bad));
+        }
+        puts("PASS cache checkpoints, 8320 high RAM pages, 38 prospective pages and refusal paths");
+    }
+}
+#endif
 static struct private_trial t;
 static unsigned allocations,frees,fail_at;
 static uint32_t storage[6][1400*1024];
@@ -193,6 +240,9 @@ int main(int argc,char **argv) {
         struct private_band *b=&t.band[i];
         assert(scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[0]));
     }
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    check_census(&t,0);
+#endif
     memset(storage,0xcc,sizeof(storage));
     t.watch.passes=2;
     assert(!private_finish_scan(&t,1,true,lo,hi));
@@ -205,6 +255,9 @@ int main(int argc,char **argv) {
     assert(storage[3][0]==private_pattern(4096000) && storage[5][1200*1024-1]==private_pattern(8191999));
     assert(!storage[5][1360*1024-1] && storage[5][1360*1024]==0xcccccccc);
     prepare();
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+    check_census(&t,1);
+#endif
     /* A complete table and all six holds cannot substitute for scan two. */
     assert(!pair_begin(&t,lo,hi) && !pair.owner);
     if(argc==2) {

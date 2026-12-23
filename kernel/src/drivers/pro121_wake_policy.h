@@ -21,7 +21,12 @@ static bool p121_recipe(const char *s) {
     return p121_match(&s," srvros.sensors=cpu srvros.smc=read-only srvros.pro121-power=read-only "
         "srvros.pro121-brightness=trial srvros.audio=pro121 srvros.bcm43602=inventory "
         "srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only "
-        "srvros.pro121-fences=read-only srvros.pro121-private=ram srvros.pro121-wake=cooperative-efi"
+        "srvros.pro121-fences=read-only srvros.pro121-private=ram "
+#ifdef SRVROS_PRO121_CACHE_INVENTORY
+        "srvros.pro121-cache=inventory"
+#else
+        "srvros.pro121-wake=cooperative-efi"
+#endif
 #ifdef SRVROS_PRO121_AUTO
         " srvros.pro121-cycle=auto"
 #endif

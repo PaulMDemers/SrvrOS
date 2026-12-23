@@ -130,3 +130,50 @@ A gap, change and return to the same values, timeout or ambiguous issue
 invalidates the proof. Stop further writes and retain potentially exposed
 frames and claims until safe recovery is independently established.
 No step here authorizes a native write, reset, retirement or VT-d change.
+
+## Passive native inventory profile
+
+The dedicated `pro121-cache` image checks both prospective layouts.
+Each of the four intervals touches nine table pages. The second shadow
+interval starts 128 entries into a table page, so compute the first and
+last covered page independently. The two shared control pages bring
+the total to 38 distinct physical pages.
+
+At both existing unbound checkpoints, the private allocator holds all
+six bands while the observer checks their allocation epochs, tags,
+physical ranges, sole CPU root, supervisor-only writable direct aliases
+and WB type across every MTRR boundary. It records leaf sizes, NX and
+PAT index. It intersects strict and effective UC masks across all 38
+pages for all eight PAT entries, requiring no existing CPU aliases of
+these pages. A missing writer leaf is intentional. The observer uses
+whole-root absence checks and never creates a view of its own. A
+present-leaf refusal records the first conflict and stops the census.
+Group 0 covers the shared desktop, group 1 the shadow rehearsal, group
+2 the controls. Only a completed group establishes sampled absence.
+
+The CPU fills and reads back private RAM between checkpoints. Each
+checkpoint brackets its walks with CPU cache snapshots and requires
+a stable root, six live holds and a duration of at most 250 ms. The
+second observation requires the same backing and a fresh hold on each
+allocation. These are two samples across one allocation lifetime. They
+cannot exclude changes between the walks. The RAM-only shadow operation
+and release still require the prior mapping and ring checks. On
+uncertainty the allocator retains potentially exposed allocations until
+reset. The cache profile omits the GT and force-wake adapters.
+
+From a clean matched checkout, run the following in order.
+
+```sh
+make -j2 test-pro121-cache test-pro121-private test-x86-cache
+make -j2 pro121-cache
+release=$(python3 tools/pro121_cache_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --cache
+```
+
+The stage uses the existing timed Help desktop and a distinct exact
+boot recipe. Q35 must refuse hardware observation, save the log,
+unmount and reset. Only the checked, unit-local one-shot launcher can
+prepare the physical trial in this workflow. The return collector calls
+`python3 tools/pro121_cache_trial.py --replay SESSION_DIRECTORY RELEASE`
+for the matching cumulative snapshots. A successful result reports
+prospective CPU compatibility and zero hardware grants.
