@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Synthetic R11 word 17 replay · 22 December 2026
+
+**Read 114 returned synthetic 0x0000 once at BAR0 +0x3822.** STA
+requested the next halfword at +0x3824. The owner stopped before that
+load. The [word 17 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-17)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 17 remains unknown.
+
+Host-only change `7f7a9aeee` follows `745ea1931` on the same pins. Main
+`435e9d741` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all eighteen earlier stops. Each rejected
+848 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Next RAM-only question.** Can STA accept synthetic 0x0000 at word 18
+and stop before +0x3826? Preserve the refusal at +0x3824 as a control.
+
 ### Synthetic R11 word 16 replay · 22 December 2026
 
 **Read 113 returned synthetic 0x0000 once at BAR0 +0x3820.** STA
@@ -25,7 +43,7 @@ the archived request order and all seventeen earlier stops. Each rejected
 agreed. All 181 Pro Python tests and the hosted query regression passed.
 No hardware access, DMA grant or boot changes.
 
-**Next RAM-only question.** Can STA accept synthetic 0x0000 at word 17
+**Question after word 16.** Can STA accept synthetic 0x0000 at word 17
 and stop before +0x3824? Preserve the refusal at +0x3822 as a control.
 
 ### Synthetic R11 word 15 replay · 22 December 2026
