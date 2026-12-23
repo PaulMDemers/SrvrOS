@@ -20,6 +20,7 @@
  * the profile lock, installation records and one enrollment per package. */
 struct channel {
     int dir;
+    char name[PACKAGE_SOURCE_LENGTH];
     char active[PACKAGE_SOURCE_LENGTH + 8], refresh[PACKAGE_SOURCE_LENGTH + 14];
     char prefix[PACKAGE_SOURCE_LENGTH + 2];
 };
@@ -33,6 +34,7 @@ static int source_valid(const char *name) {
 
 static void select_channel(struct channel *ch, int dir, const char *name) {
     ch->dir = dir;
+    strcpy(ch->name, name);
     if (!strcmp(name, "default")) {
         strcpy(ch->active, "active");
         strcpy(ch->refresh, "auto-refresh");
@@ -318,6 +320,15 @@ static int contains(const char *value, const char *query) {
     return 0;
 }
 
+const char *repo_target_matches(const struct repo_target *target, const struct package *pkg) {
+    const struct srv_package_identity *id = &pkg->receipt.package;
+    if (strcmp(pkg->receipt.archive, target->hash)) return "Repository archive hash mismatch.";
+    if (strcmp(id->id, target->package.id) || strcmp(id->version, target->package.version) ||
+        id->revision != target->package.revision || strcmp(pkg->name, target->name))
+        return "Package identity differs from repository metadata.";
+    return NULL;
+}
+
 const char *repo_download(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, unsigned char **out) {
     char path[96], digest[65];
@@ -329,10 +340,7 @@ const char *repo_download(const struct repo_documents *source, const struct repo
         package_digest(data, length, digest);
         error = strcmp(digest, target->hash) ? "Repository archive hash mismatch." :
             package_envelope(pkg, data, length, home);
-        const struct srv_package_identity *id = &pkg->receipt.package;
-        if (!error && (strcmp(id->id, target->package.id) || strcmp(id->version, target->package.version) ||
-                       id->revision != target->package.revision || strcmp(pkg->name, target->name)))
-            error = "Package identity differs from repository metadata.";
+        if (!error) error = repo_target_matches(target, pkg);
         if (!error) {
             *out = data;
             return NULL;
@@ -975,17 +983,30 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         return NULL;
     }
     int search = !strcmp(argv[1], "search"), download = !strcmp(argv[1], "download");
-    int preview = !strcmp(argv[1], "plan");
+    int cache = !strcmp(argv[1], "cache");
+    int preview = cache || !strcmp(argv[1], "plan");
+    int offline = !download && argc == 4 && !strcmp(argv[2], "--offline");
     for (unsigned i = 0; i < state->catalog.count; i++) {
         const struct repo_target *item = state->catalog.items + i;
         const struct srv_package_identity *id = &item->package;
         if (search) {
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
-        } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
-            const char *trust = resolve_trust(state, &old, CA_READ);
-            if (trust) return trust;
-            if (!download) return repo_install(&old, &state->catalog, item, home, preview);
+        } else if (!strcmp(id->id, argv[download || (preview && !offline) ? 2 : 3])) {
+            if (!offline) {
+                const char *trust = resolve_trust(state, &old, CA_READ);
+                if (trust) return trust;
+            }
+            if (!download) {
+                int archives = -1;
+                if (cache || offline) {
+                    archives = repo_cache_open(dir, ch->name, cache);
+                    if (archives < 0) return "Archive cache unavailable for this source.";
+                }
+                const char *error = repo_install(&old, &state->catalog, item, home, preview, archives, offline);
+                if (archives >= 0) close(archives);
+                return error;
+            }
             struct package *pkg = calloc(1, sizeof(*pkg));
             if (!pkg) return "Cannot allocate package.";
             const char *error = repo_fetch(&old, item, home, pkg, argv[3]);
@@ -1201,6 +1222,9 @@ const char *package_repository_for(const char *home, int argc, char **argv, cons
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
         if (name && !strcmp(argv[1], "priority")) error = priority_command(dir, name, argc == 3 ? argv[2] : NULL);
+        else if (name && !strcmp(argv[1], "cache") &&
+                 (!strcmp(argv[2], "--list") || !strcmp(argv[2], "--clean")))
+            error = repo_cache_manage(dir, name, !strcmp(argv[2], "--clean"));
         else if (holds) error = list_holds(dir);
         else if (change) error = change_hold(dir, home, argv[1], argv[2]);
         else if (maintenance) {

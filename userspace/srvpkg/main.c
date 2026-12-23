@@ -86,7 +86,9 @@ static int usage(int error) {
           "       srvpkg candidates PACKAGE-ID\n"
           "       srvpkg --preferred plan|download|install --repo|upgrade ...\n"
           "       srvpkg source\n"
-          "       srvpkg plan PACKAGE-ID\n"
+          "       srvpkg cache PACKAGE-ID|--list|--clean\n"
+          "       srvpkg plan [--offline] PACKAGE-ID\n"
+          "       srvpkg install --offline PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
           "       srvpkg download PACKAGE-ID OUTPUT\n"
           "       srvpkg install --repo PACKAGE-ID\n"
@@ -189,9 +191,9 @@ int main(int argc, char **argv) {
         argc -= 2;
         argv += 2;
         if (strcmp(argv[1], "priority") && strcmp(argv[1], "rotate-root") && strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
-            strcmp(argv[1], "plan") && strcmp(argv[1], "download") && strcmp(argv[1], "upgrade") &&
+            strcmp(argv[1], "plan") && strcmp(argv[1], "cache") && strcmp(argv[1], "download") && strcmp(argv[1], "upgrade") &&
             strcmp(argv[1], "auto-update") && strcmp(argv[1], "auto-refresh") &&
-            !(argc == 4 && !strcmp(argv[1], "install") && !strcmp(argv[2], "--repo")) &&
+            !(argc == 4 && !strcmp(argv[1], "install") && (!strcmp(argv[2], "--repo") || !strcmp(argv[2], "--offline"))) &&
             !(argc == 3 && !strcmp(argv[1], "list") && !strcmp(argv[2], "--upgradable"))) return usage(2);
     } else if ((argc == 2 && !strcmp(argv[1], "sources")) ||
                (argc == 3 && !strcmp(argv[1], "update") && !strcmp(argv[2], "--all")) ||
@@ -262,6 +264,8 @@ int main(int argc, char **argv) {
         (argc == 3 && !strcmp(argv[1], "list") && !strcmp(argv[2], "--upgradable")) ||
         ((argc == 2 || argc == 3) && !strcmp(argv[1], "priority")) ||
         (argc == 3 && !strcmp(argv[1], "candidates")) ||
+        (argc == 3 && !strcmp(argv[1], "cache")) ||
+        (argc == 4 && (!strcmp(argv[1], "plan") || !strcmp(argv[1], "install")) && !strcmp(argv[2], "--offline")) ||
         (argc == 3 && !strcmp(argv[1], "upgrade")) ||
         (argc >= 4 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--plan")) ||
         (argc >= 5 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--group")) ||

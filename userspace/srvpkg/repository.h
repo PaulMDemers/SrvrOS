@@ -48,8 +48,13 @@ const char *repo_download(const struct repo_documents *source, const struct repo
                           struct package *pkg, unsigned char **out);
 const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, const char *out);
+int repo_cache_open(int dir, const char *name, int create);
+const char *repo_cache_manage(int dir, const char *name, int clean);
+const char *repo_cache_fetch(int fd, int offline, const struct repo_documents *source,
+                            const struct repo_target *target, const char *home, struct package *pkg);
+const char *repo_target_matches(const struct repo_target *target, const struct package *pkg);
 const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,
-                         const struct repo_target *target, const char *home, int preview);
+                         const struct repo_target *target, const char *home, int preview, int cache, int offline);
 int repo_origin_valid(const char *origin);
 size_t repo_get(const struct repo_documents *source, const char *path, unsigned char *out, size_t limit);
 const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh);

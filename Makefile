@@ -1898,7 +1898,7 @@ $(SRVPKG_TLS_GUEST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk $(ZIG) $(USER_
 		CC="$(CC)" AR="$(AR)" CFLAGS="$(USER_CFLAGS) -Os -Wno-error" sdk="$(ZIG) $(USER_SYSROOT_HEADERS)"
 
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+SRVPKG_CORE := userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
 	userspace/srvpkg/main.c userspace/srvpkg/live.c userspace/srvpkg/live_repo.c userspace/srvpkg/installed.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c

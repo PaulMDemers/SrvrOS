@@ -357,8 +357,14 @@ const char *package_envelope(struct package *pkg, const unsigned char *snapshot,
 const char *package_read(struct package *pkg, const char *path, const char *home) {
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return "Could not open the package file.";
+    return package_read_fd(pkg, fd, 0, home);
+}
+
+/* Consume the descriptor so the length and envelope always belong to one snapshot. */
+const char *package_read_fd(struct package *pkg, int fd, size_t expected, const char *home) {
     struct stat st;
-    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= PACKAGE_LIMIT;
+    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= PACKAGE_LIMIT &&
+        (!expected || (size_t)st.st_size == expected);
     unsigned char *snapshot = valid ? package_archive_buffer((size_t)st.st_size) : NULL;
     int ok = snapshot && read_all(fd, snapshot, (size_t)st.st_size);
     if (close(fd)) ok = 0;
