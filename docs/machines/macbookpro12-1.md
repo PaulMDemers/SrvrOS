@@ -12788,3 +12788,71 @@ the previous 13. Compare area, height and copy-time limits, including
 other rectangles in the same presentation, the 10 ms shared wait,
 scanline phase, delayed retries and slower copies. Retain all three
 current tiers and ordinary fallback. No guest, hardware or boot changes.
+
+### 2026-12-23 · Fourth copy allowance in RAM
+
+Run `python3 -B tools/pro121_oversize.py PATH/exit.log` on either
+657db170cfac1958 or 74f190dec478afa0. The tool checks the SHA-256
+and parses the native receipt. Both native and VM receipts replayed
+with the previous compare-shared.py. All 36 oversized movements have
+one oversized clip, no retries on any clip and known launch lines.
+Four also include other damage. Retain measured poll-to-order costs,
+shift subsequent clips by added waits and copy costs and debit each
+clip against the same allowance. Assume coherent 5 µs probes, 5 µs
+yields and uniform strip cost. The current model matched the presence
+or absence of overlap on every recorded clip in these groups.
+
+The candidate keeps all three smaller tiers. For additional sizes
+through 1,850,000 pixels and 1,056 rows, reserve 3,000 µs plus the
+existing setup and scanline guards. Keep fresh checks, eight retries,
+10 ms shared allowance and ordinary fallback. At 1,800,000 pixels
+and 1,040 rows one intersecting 1,042-row update still fell outside.
+Raising height alone to 1,056 at that area covered 21/23. The larger
+1,950,000-pixel alternative added only one prior nonintersecting copy.
+
+| Recorded starting lines | Shared | Previous |
+| --- | ---: | ---: |
+| Oversized movements | 23 | 13 |
+| Immediate / delayed / size fallback | 1 / 22 / 0 | 0 / 12 / 1 |
+| Movements with overlap, original / candidate | 14 / 0 | 9 / 0 |
+| Max requested / elapsed wait (µs) | 8,101 / 8,110 | 7,350 / 7,355 |
+| Mean / p95 / peak poll to order (µs) | 11,016 / 13,243 / 15,567 | 11,910 / 14,810 / 14,810 |
+
+The longest newly admitted measured copy took 2,493 µs, leaving
+507 µs. At +20% oversized copy time there were zero reserve overruns.
+At +25% five exceeded the reserve. With 500 µs of extra dispatch delay
+per retry the latest peak rose to 16,067 µs. No overlap in either
+fixed replay with this delay. Update 416 spent 3,825 µs before the
+window and 1,295 µs before a later 96 × 96 copy.
+
+Sweep all 1,646 offsets at nominal and ±0.2% line periods. Shift all
+saved lines in a group together and advance subsequent probes for
+added delays. Counts below are comparisons over equally weighted
+synthetic phases, not estimates of how frequently a user sees tearing.
+
+| Latest 23 × 4,938 cases | Current | Fourth, 10 ms | Fourth, 8.5 ms |
+| --- | ---: | ---: | ---: |
+| Groups with modeled strip intersections | 52,625 | 2,285 | 11,539 |
+| Poll to order longer than one scan | 0 | 7,495 | 3 |
+| P95 poll to order (µs) | 8,147 | 16,919 | 15,418 |
+
+At 10 ms, 20,969/113,574 oversized copies hit the wait limit. No
+admitted copy intersected or exceeded its reserve. Fallback remains
+exposed. On the previous 64,194 cases, 28,787 groups with intersections
+fell to 2,705. Each update starts independently. Future coalescing,
+real scheduling and visible tearing remain unverified. Prefer 10 ms
+for a diagnostic experiment and monitor slow frames, input backlog
+and final release before considering wider use.
+
+55 focused host tests passed. ASan/UBSan C and Python agreed on 29,628
+boundary cases (10,887 admitted, 8,865 wait limits, 9,876 size refusals)
+and all 36 original oversized clips. The fixture uses the desktop retry
+loop and kernel delay, allowance and strip checks with a host-only tier.
+A full extra scan after a wait landed on a safe line, while 8 ms of
+extra delay landed inside the box. Both rechecked and neither waited
+again. No native code, boot selection or hardware state changed.
+
+Local reports in ../hardware-macbookpro12-1/oversize-check-w2Z4KU/.
+
+- Shared SHA-256 `ef9932cbb07eaa5a107f1a7bdd9ce8e3e6095e31c1fa2f93865b520323584614`
+- Previous SHA-256 `11d2300ad76c2aa31725929a60d7c29eeb950dae231b055727756bc4fa5c05c3`

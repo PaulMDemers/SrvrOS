@@ -56,6 +56,7 @@ class Result:
     line: int
     hit: bool
     overrun: bool
+    requested: int
 
 
 @lru_cache(maxsize=4096)
@@ -69,14 +70,21 @@ def strips(w, h, duration):
 
 def launch(rect, duration, phase, cap=CAP, period=1000, jitter=0, bad_probes=0):
     """Phase is in 1/(5440*period) lines. cap only applies to new sizes."""
-    x,y,w,h = rect
-    if (x < 0 or y < 0 or x+w > 2560 or y+h > 1600 or duration < 1 or
-            not 0 <= cap <= CAP or not 998 <= period <= 1002 or jitter < 0):
-        raise ValueError('invalid launch')
-    reserve = budget(w,h,cap > 0)
+    if not 0 <= cap <= CAP:
+        raise ValueError('invalid cap')
+    reserve = budget(*rect[2:],cap > 0)
     limit = cap if reserve == EXTREME else CAP
+    return simulate(rect,duration,phase,reserve,limit,period,jitter,bad_probes)
+
+
+def simulate(rect, duration, phase, reserve, limit, period=1000, jitter=0, bad_probes=0):
+    """Run one clip with the remaining wait allowance and a synthetic 5 us clock."""
+    x,y,w,h = rect
+    if (x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > 2560 or y+h > 1600 or duration < 1 or
+            not 0 <= limit <= CAP or reserve < 0 or not 998 <= period <= 1002 or jitter < 0):
+        raise ValueError('invalid launch')
     unit = 5440*period
-    wait = first_delay = 0
+    wait = first_delay = requested = 0
     for retry in range(9):
         line = (phase+wait*537000)//unit % LINES
         if not reserve:
@@ -93,6 +101,7 @@ def launch(rect, duration, phase, cap=CAP, period=1000, jitter=0, bad_probes=0):
             break
         if not retry:
             first_delay = delay
+        requested += delay
         wait += 5 + min(CAP-wait-5,ceildiv(delay,5)*5) + jitter
     launch_phase = phase+wait*537000
     def crosses(top, bottom, a, b):
@@ -100,7 +109,7 @@ def launch(rect, duration, phase, cap=CAP, period=1000, jitter=0, bad_probes=0):
         hi = (launch_phase+b*537000)//unit
         return y+top <= lo%LINES < y+bottom or (y+top-lo)%LINES <= hi-lo
     hit = any(crosses(*s) for s in strips(w,h,duration))
-    return Result(action,retry,first_delay,wait,line,hit,action=='now' and duration>reserve)
+    return Result(action,retry,first_delay,wait,line,hit,action=='now' and duration>reserve,requested)
 
 
 def load(path):
