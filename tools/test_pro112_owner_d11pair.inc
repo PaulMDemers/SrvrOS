@@ -1,11 +1,12 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Shadow words 0, 1 and 4 through 63 are synthetic. */
+ * injecting a fault. Shadow words 0, 1, 4..63 and 66..71 are synthetic. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
     DP_TARGET, DP_OFFSET, DP_LEGACY, DP_SHORT, DP_EARLY, DP_CONFIG, DP_STORE,
     DP_NEIGHBOR, DP_ALIAS, DP_WIDTH, DP_WRITE, DP_DMA, DP_EXTRA, DP_DIRTY,
-    DP_CHANGED, DP_RETIRED, DP_REPEAT, DP_REWIND, DP_PRODUCT_INPUT, DP_VENDOR_INPUT, DP_SWAP, DP_OK
+    DP_CHANGED, DP_RETIRED, DP_REPEAT, DP_REWIND, DP_PRODUCT_INPUT, DP_VENDOR_INPUT, DP_SWAP,
+    DP_SIGNATURE_INPUT, DP_REVISION_INPUT, DP_HEADER_SWAP, DP_OK
 };
 static enum d11_fault dp_cut;
 static unsigned accepted,target_bit;
@@ -45,6 +46,8 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     if(i<shadow_words && !replace) {
         uint16_t value=__real_osl_readw(p);
         assert(i<SHADOW_COUNT && value==expected_shadow[i]);
+        if(i==SIGNATURE_WORD)assert(value==signature_sample);
+        if(i==REVISION_WORD)assert(value==revision_sample);
         if(i==3)assert(value==vendor_sample && ep[0]==0x43a014e4);
         if(i==2)assert(value==product_sample && ep[0x2c/4]==0x0134106b);
         shadow_returned++;
@@ -90,6 +93,16 @@ static void d11_case(const struct limine_memmap_response *map) {
     } else if(dp_cut==DP_SWAP) {
         product=vendor_sample;
         vendor=product_sample;
+    } else if(dp_cut==DP_SIGNATURE_INPUT) {
+        static const uint16_t wrong[]={0,0xffff,0x3406,0x5372};
+        signature_sample=position<16?signature_sample^(1u<<position):wrong[position-16];
+    } else if(dp_cut==DP_REVISION_INPUT) {
+        static const uint16_t wrong[]={0,0xffff,0x2024,0x0634};
+        revision_sample=position<16?revision_sample^(1u<<position):wrong[position-16];
+    } else if(dp_cut==DP_HEADER_SWAP) {
+        uint16_t saved=signature_sample;
+        signature_sample=revision_sample;
+        revision_sample=saved;
     }
     const struct pro112_stop_receipt *r=shadow_case(map,chip_sample,erom_sample,shadow_words,product,vendor);
     assert(r);
@@ -97,7 +110,7 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(!pro112_owner_once(map) && !pro112_after_chipcontrol_once(map,chip_sample,erom_sample,
                                                                    words,76,cc_sample,6,pi_sample));
     assert(writes==1 && ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000 && ep[0xac/4]==0x20010);
-    if(dp_cut==DP_PRODUCT_INPUT || dp_cut==DP_VENDOR_INPUT || dp_cut==DP_SWAP) {
+    if(dp_cut>=DP_PRODUCT_INPUT && dp_cut<=DP_HEADER_SWAP) {
         assert(!r->entered && !r->expected_stop && !r->callbacks && !r->shadow_reads);
         assert(!walks && !reads && !ecam && !selectors && !loads);
         return;
@@ -147,6 +160,8 @@ static void d11_faults(const struct limine_memmap_response *map) {
         else if(dp_cut==DP_PRODUCT_INPUT)count=shadow_words>=3?20:0;
         else if(dp_cut==DP_VENDOR_INPUT)count=shadow_words>=4?21:0;
         else if(dp_cut==DP_SWAP)count=shadow_words>=4;
+        else if(dp_cut==DP_SIGNATURE_INPUT || dp_cut==DP_REVISION_INPUT)count=shadow_words==SHADOW_COUNT?20:0;
+        else if(dp_cut==DP_HEADER_SWAP)count=shadow_words==SHADOW_COUNT;
         for(unsigned i=0;i<count;i++) {
             position=i;
             if(dp_cut==DP_TARGET) { position=i%2;target_bit=i/2; }
@@ -168,14 +183,17 @@ static void d11_faults(const struct limine_memmap_response *map) {
             cases++;
         }
     }
-    if(shadow_words==SHADOW_COUNT) {
-        for(unsigned i=FIRST_BATCH_WORD;i<SHADOW_COUNT;i++) {
+    if(shadow_words==SIGNATURE_WORD || shadow_words==SHADOW_COUNT) {
+        unsigned first=shadow_words==SIGNATURE_WORD?FIRST_BATCH_WORD:SIGNATURE_WORD;
+        for(unsigned i=first;i<shadow_words;i++) {
             assert(changed[i]==0xffff && retired[i]==0xffff && denied[i]==0x7f);
             printf("PASS word %u +%04x mutations=%04x/%04x denials=%02x\n",
                    i,0x3800+2*i,changed[i],retired[i],denied[i]);
         }
-        assert(denied[SHADOW_COUNT]==0x7f);
-        printf("PASS %u D11 pair faults and synthetic words 25-63 before signature refusal\n",cases-1);
+        assert(denied[shadow_words]==0x7f);
+        if(shadow_words==SHADOW_COUNT)
+            printf("PASS %u D11 pair faults and R11 words 64-71 before station address refusal\n",cases-1);
+        else printf("PASS %u D11 pair faults and synthetic words 25-63 before signature refusal\n",cases-1);
     } else if(shadow_words>=5)
         printf("PASS %u D11 pair faults and synthetic word %u before word %u refusal\n",
                cases-1,shadow_words-1,shadow_words);

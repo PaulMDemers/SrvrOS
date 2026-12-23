@@ -40,15 +40,17 @@ enum fault {
 static enum fault fault;
 static bool common,enumerating,returning,gen2,srom,chipstop,chipreply,d11pair;
 static unsigned shadow_words;
-static uint16_t pi_sample,product_sample,vendor_sample;
+static uint16_t pi_sample,product_sample,vendor_sample,signature_sample,revision_sample;
 static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
 static uint32_t chip_sample,erom_sample;
 
-/* Only words 2 and 3 are captured. Check the count independently because
+/* Only words 2, 3, 64 and 65 are captured. Check the count independently because
  * an untouched receipt slot and a synthetic zero have the same value. */
-enum { FIRST_BATCH_WORD=25, SHADOW_COUNT=64 };
-static const uint16_t expected_shadow[SHADOW_COUNT]={0x0001,0x0000,0x0112,0x106b};
+enum { FIRST_BATCH_WORD=25, SIGNATURE_WORD=64, REVISION_WORD=65, SHADOW_COUNT=72 };
+static const uint16_t expected_shadow[SHADOW_COUNT]={
+    0x0001,0x0000,0x0112,0x106b,[64]=0x0634,[65]=0x2420
+};
 
 static void check_shadow_receipt(const struct pro112_stop_receipt *r,unsigned returned) {
     _Static_assert(sizeof expected_shadow==sizeof r->shadow_words,"shadow fixture size");
@@ -88,7 +90,9 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 23:return pro112_synthetic_word22_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 24:return pro112_synthetic_word23_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 25:return pro112_synthetic_word24_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
-    case SHADOW_COUNT:return pro112_before_r11_signature_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case SIGNATURE_WORD:return pro112_before_r11_signature_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case SHADOW_COUNT:return pro112_before_r11_mac_once(map,chip,erom,words,n,cc_sample,cc,
+                                                      pi_sample,product,vendor,signature_sample,revision_sample);
     default:abort();
     }
 }
@@ -96,6 +100,7 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
 static void check_shadow_retries(const struct limine_memmap_response *map,uint32_t chip,uint32_t erom) {
     for(unsigned n=0;n<=FIRST_BATCH_WORD;n++)
         assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
+    assert(!shadow_case(map,chip,erom,SIGNATURE_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,SHADOW_COUNT,product_sample,vendor_sample));
 }
 
@@ -354,7 +359,8 @@ static void run_case(enum fault f,bool archived) {
     if(f==WARM && shadow_words) {
         assert(r->shadow_reads==shadow_words);
         for(unsigned i=0;i<r->shadow_reads;i++)
-            printf("%s R11 BAR0 +%x R2=%04x reads=%u\n",(i==2 || i==3)?"Captured":"Synthetic",
+            printf("%s R11 BAR0 +%x R2=%04x reads=%u\n",
+                   (i==2 || i==3 || i==SIGNATURE_WORD || i==REVISION_WORD)?"Captured":"Synthetic",
                    0x3800+2*i,r->shadow_words[i],i+1);
     }
     if(d11pair && f==WARM)
@@ -371,6 +377,8 @@ static void run_case(enum fault f,bool archived) {
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
         check_shadow_receipt(r,shadow_words);
+        if(shadow_words==SHADOW_COUNT)
+            assert(r->shadow_words[SIGNATURE_WORD]==signature_sample && r->shadow_words[REVISION_WORD]==revision_sample);
         if(shadow_words>=4)assert(r->shadow_words[3]==vendor_sample && ep[0]==0x43a014e4);
         if(shadow_words>=3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
@@ -478,7 +486,8 @@ int main(int argc,char **argv) {
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
-    if(argc==2 && !strcmp(argv[1],"--synthetic-words25-63"))shadow_words=SHADOW_COUNT;
+    if(argc==2 && !strcmp(argv[1],"--r11-before-mac"))shadow_words=SHADOW_COUNT;
+    else if(argc==2 && !strcmp(argv[1],"--synthetic-words25-63"))shadow_words=SIGNATURE_WORD;
     else if(argc==2)for(unsigned i=0;i<FIRST_BATCH_WORD;i++)
         if(!strcmp(argv[1],shadow_modes[i]))shadow_words=i+1;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
@@ -500,12 +509,18 @@ int main(int argc,char **argv) {
         if(chipreply)assert(fread(cc_sample+PRO112_CC_WITH_SROM,sizeof *cc_sample,1,stdin)==1);
         if(shadow_words>=3)assert(fread(&product_sample,sizeof product_sample,1,stdin)==1);
         if(shadow_words>=4)assert(fread(&vendor_sample,sizeof vendor_sample,1,stdin)==1);
+        if(shadow_words==SHADOW_COUNT) {
+            assert(fread(&signature_sample,sizeof signature_sample,1,stdin)==1);
+            assert(fread(&revision_sample,sizeof revision_sample,1,stdin)==1);
+        }
         assert(getchar()==EOF && !ferror(stdin));
 #ifndef PRO112_ROM_FAULTS
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             if(shadow_words==SHADOW_COUNT)
+                puts("PASS eleven R11 words 64-71 exit changes rejected after the intentional stop");
+            else if(shadow_words==SIGNATURE_WORD)
                 puts("PASS eleven synthetic words 25-63 exit changes rejected after the intentional stop");
             else if(shadow_words>=5)
                 printf("PASS eleven synthetic word %u exit changes rejected after the intentional stop\n",shadow_words-1);
@@ -518,7 +533,8 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        if(shadow_words==SHADOW_COUNT)puts("PASS Pro owner stop before R11 signature at +3880");
+        if(shadow_words==SHADOW_COUNT)puts("PASS Pro owner stop before R11 station address at +3890");
+        else if(shadow_words==SIGNATURE_WORD)puts("PASS Pro owner stop before R11 signature at +3880");
         else if(shadow_words>=5)printf("PASS Pro owner stop with synthetic R11 word %u\n",shadow_words-1);
         else puts(shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
              shadow_words==3?"PASS Pro owner stop with captured R11 product and separate PCI product":

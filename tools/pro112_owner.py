@@ -118,9 +118,9 @@ def chipcontrol_image(folder, pci):
     return struct.pack("<I", int(sample["value"], 16))
 
 
-def shadow_identity_image(identity_folder, fullrom_folder):
-    # The identity run actually logged words 2 and 3. The full R11 run logged
-    # a validation verdict and wiped its image. Use it as a cross-check.
+def shadow_board_image(identity_folder, fullrom_folder):
+    # The identity run logged the IDs and revision and required the R11
+    # signature on both passes. The full run validated and wiped the image.
     identity = pro112_shadowid.verify(identity_folder)
     validation = pro112_fullrom.verify(fullrom_folder)
     sample, board = identity["shadowid"], validation["fullrom"]
@@ -136,7 +136,12 @@ def shadow_identity_image(identity_folder, fullrom_folder):
     require(board["words_per_pass"] == 234 and board["crc_verified"] and
             board["identical"] and board["wiped"], "incomplete R11 validation")
     vendor, product = sample["shadow_subsystem"].split(":")
-    return struct.pack("<HH", int(product, 16), int(vendor, 16))
+    return struct.pack("<HHHH", int(product, 16), int(vendor, 16),
+                       int(sample["signature"], 16), int(sample["revision"], 16))
+
+
+def shadow_identity_image(identity_folder, fullrom_folder):
+    return shadow_board_image(identity_folder, fullrom_folder)[:4]
 
 
 def shadow_product_image(identity_folder, fullrom_folder):
@@ -144,14 +149,17 @@ def shadow_product_image(identity_folder, fullrom_folder):
 
 
 SHADOW_BATCH = "--synthetic-words25-63"
+R11_BEFORE_MAC = "--r11-before-mac"
 
 
 def run_case(binary, mode, data, *, cuts):
-    # The signature stop exercises 2,688 faults in separate processes.
+    # The two batches exercise 2,688 and 3,049 faults in separate processes.
     # Only the fault harness needs more time than a single replay.
     seconds = 30
     if binary == cuts and mode.startswith("--synthetic-word"):
         seconds = 180 if mode == SHADOW_BATCH else 60
+    elif binary == cuts and mode == R11_BEFORE_MAC:
+        seconds = 210
     subprocess.run([binary.resolve(), mode], input=data, timeout=seconds, check=True)
 
 
@@ -163,7 +171,7 @@ if __name__ == "__main__":
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
-                        help="replay the two R11 IDs and synthetic words 4-24, then 25-63 as one batch")
+                        help="replay the R11 IDs, signature and revision with synthetic gaps through word 71")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
@@ -193,7 +201,7 @@ if __name__ == "__main__":
                 cases.append((args.cuts, "--chipcontrol-stop", shadow + control))
             if args.chipword:
                 measured = shadow + control + chipcontrol_image(args.chipword, pci)
-                identity = shadow_identity_image(*args.shadow_product) if args.shadow_product else None
+                identity = shadow_board_image(*args.shadow_product) if args.shadow_product else None
                 for binary in (args.executable, args.cuts):
                     if binary:
                         for mode in ("--chipcontrol-archive", "--d11-pair", "--synthetic-shadow",
@@ -201,11 +209,11 @@ if __name__ == "__main__":
                             cases.append((binary, mode, measured))
                         if identity is not None:
                             cases.append((binary, "--shadow-product", measured + identity[:2]))
-                            # Only the two IDs come from the R11 archive.
-                            with_ids = measured + identity
+                            with_ids = measured + identity[:4]
                             cases.append((binary, "--shadow-vendor", with_ids))
                             for word in range(4, 25):
                                 cases.append((binary, f"--synthetic-word{word}", with_ids))
                             cases.append((binary, SHADOW_BATCH, with_ids))
+                            cases.append((binary, R11_BEFORE_MAC, measured + identity))
     for binary, mode, data in cases:
         run_case(binary, mode, data, cuts=args.cuts)

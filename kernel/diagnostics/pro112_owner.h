@@ -2,8 +2,7 @@
 #include "bcm4360_sta.h"
 
 struct limine_memmap_response;
-/* The plain R11 signature is the first excluded shadow word. */
-enum { PRO112_R11_SIGNATURE_INDEX=64 };
+enum { PRO112_R11_SIGNATURE_INDEX=64, PRO112_R11_REVISION_INDEX=65, PRO112_R11_MAC_INDEX=72 };
 enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4,
        PRO112_CC_WITH_SROM=PRO112_CC_READS+1, PRO112_CC_WITH_CHIPCONTROL=PRO112_CC_WITH_SROM+1 };
 struct pro112_stop_receipt {
@@ -14,8 +13,8 @@ struct pro112_stop_receipt {
     unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
     unsigned shadow_request_width, shadow_reads;
-    /* Words 0, 1 and 4 through 63 are synthetic. Only the two R11 IDs are captured. */
-    uint16_t shadow_words[PRO112_R11_SIGNATURE_INDEX];
+    /* Captured words 2, 3, 64 and 65. Other replies are synthetic. */
+    uint16_t shadow_words[PRO112_R11_MAC_INDEX];
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -221,6 +220,12 @@ const struct pro112_stop_receipt *pro112_synthetic_word24_once(const struct limi
 const struct pro112_stop_receipt *pro112_before_r11_signature_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor);
+
+/* Require the verified R11 signature and revision. Supply synthetic zeros
+ * for words 66..71. Refuse the first station address word at +0x3890. */
+const struct pro112_stop_receipt *pro112_before_r11_mac_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision);
 
 #ifdef SRVROS_PRO112_OWNER
 /* Dedicated adapter linkage. The ordinary Air adapter cannot satisfy it. */

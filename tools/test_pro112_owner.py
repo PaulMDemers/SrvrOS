@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pro112_owner import (chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
-                          run_case, shadow_identity_image, shadow_product_image, srom_control)
+                          run_case, shadow_board_image, shadow_identity_image, shadow_product_image, srom_control)
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -17,6 +17,8 @@ class OwnerInputs(unittest.TestCase):
                                       (cuts, "--synthetic-word13", 60),
                                       (owner, "--synthetic-words25-63", 30),
                                       (cuts, "--synthetic-words25-63", 180),
+                                      (owner, "--r11-before-mac", 30),
+                                      (cuts, "--r11-before-mac", 210),
                                       (cuts, "--chipcontrol-stop", 30)):
             with self.subTest(binary=binary, mode=mode):
                 run_case(binary, mode, b"fixture", cuts=cuts)
@@ -127,13 +129,15 @@ class OwnerInputs(unittest.TestCase):
         identity.assert_called_once_with("identity")
         fullrom.assert_called_once_with("full")
         self.assertEqual(shadow_identity_image("identity", "full"), bytes.fromhex("12 01 6b 10"))
+        self.assertEqual(shadow_board_image("identity", "full"), bytes.fromhex("12 01 6b 10 34 06 20 24"))
         shared = [dict(shadow_subsystem="106b:0134"), dict(shadow_subsystem="106b:1201"),
                   dict(shadow_subsystem="6b10:0112"), dict(shadow_subsystem="0112:106b"),
                   dict(shadow_subsystem="0000:0112"), dict(shadow_subsystem="ffff:0112"),
                   dict(shadow_subsystem="14e4:0112"), dict(revision="0x2421"), dict(passes=1),
-                  dict(attach=True), dict(mmio_writes=1)]
+                  dict(revision="0x2024"), dict(revision="0x0634"), dict(attach=True), dict(mmio_writes=1)]
         for source, key, changes in (
                 (identity, "shadowid", [dict(format=10), dict(signature="0x0635"),
+                  dict(signature="0x3406"), dict(signature="0x2420"),
                   dict(pci_subsystem="106b:0112"), dict(matches_pci=True), dict(ids_populated=False),
                   dict(shadow_loads=9), dict(controller_guards=3)]),
                 (fullrom, "fullrom", [dict(words_per_pass=233), dict(identical=False),
