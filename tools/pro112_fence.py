@@ -8,6 +8,13 @@ import pro112_peer
 from pro112_binding import require
 
 
+def check_times(times):
+    require(isinstance(times, (tuple, list)) and len(times) == 4 and
+            all(type(t) is int for t in times) and
+            0 < times[0] <= times[1] < times[2] < times[3] < 1 << 64 and
+            times[2] - times[1] >= 20000, "short hold or invalid time order")
+
+
 def states(boot, final):
     def rows(text):
         return [s for s in text.splitlines() if s.startswith("pro112-fence")]
@@ -21,8 +28,7 @@ def states(boot, final):
                              f"device={0x123c10:#018x} ue={0x8000:#018x} ce={0x2000:#018x} us=([0-9]+)", line)
         require(match, "command, PCIe or error state changed")
         times.append(int(match[1]))
-    require(0 < times[0] <= times[1] < times[2] < times[3] < 1 << 64 and
-            times[2] - times[1] >= 20000, "short hold or invalid time order")
+    check_times(times)
     match = re.fullmatch(r"pro112-fence: writes=1 polls=([1-9][0-9]{0,3}) held=1 attach=0", evidence[3])
     require(match and int(match[1]) <= 1000, "unverified drain")
     require(evidence[5] == "pro112-fence-end: writes=1 held=1 restore=reset attach=0", "exit check")

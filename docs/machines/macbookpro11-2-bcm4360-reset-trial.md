@@ -1,6 +1,6 @@
 # MacBookPro11,2 BCM4360 reset trial criteria
 
-**22 December 2026 — no-go for native STA attachment, reset or DMA.**
+**23 December 2026 — no-go for native STA attachment, reset or DMA.**
 The [Ubuntu query](../../tools/fixtures/pro112-ubuntu-sta.txt) confirms
 the simulated board 106b:0134 revision 0x2420 and radio 0x42069000.
 Linux ran that query with its own PCI and DMA support. The Pro still lacks
@@ -11,15 +11,15 @@ device access stalls. No trial image or boot authorization is provided.
 
 23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
 now checks the PCI interrupt state and both ends of both VT-d samples.
-The archive contains 29 distinct attempts with matching snapshot hashes.
-Two refused before the Command write. Of the 27 held sessions, RP03
-Device Status was 0x11 in 20 and 0x10 in seven. All 27 entered with
+The archive contains 30 distinct attempts with matching snapshot hashes.
+Two refused before the Command write. Of the 28 held sessions, RP03
+Device Status was 0x11 in 21 and 0x10 in seven. All 28 entered with
 bus mastering enabled. The endpoint advertised pin 1 and line 0, with
 MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
 masked INTx at the checks. Neither pin numbering nor a masked interrupt
 establishes exclusive ownership.
 
-All 54 sample pairs on the include-all unit bracketed the reads with
+All 56 sample pairs on the include-all unit bracketed the reads with
 GSTS 0x41000000. Translation, queued invalidation and interrupt
 remapping were disabled at those samples. Table pointer status alone
 cannot establish effective isolation. No evidence covers earlier posted
@@ -28,10 +28,19 @@ range remains 20,090–20,107 µs. The first audit replay rejected Python
 tuple pairs because the fixture used JSON lists. Both representations
 are now tested against the same offset and value.
 
+The interval from the hold check to the exit check ranged from
+2,009,117 to 3,070,925 µs across those sessions. For the
+[PMU control run](macbookpro11-2-bcm4360-query.md#measured-warm-pmu-control)
+the checks were at 321,852 and 2,530,397 µs. The 2,208,545 µs gap
+contains no intermediate fence snapshot. Equality at the endpoints
+cannot prove continuous control. The audit rejects short holds,
+truncated timestamps and out-of-order exit samples.
+
 An independent trigger and a record of its effect on the card are still
 missing. The [trace reader](macbookpro11-2-bcm4360-rails.md#offline-analysis)
 can compare both supplies and reset simultaneously. Only synthetic
-traces were available. A return to Ubuntu cannot fill that gap.
+traces were available. The reader can now account for uncertainty in
+sample times as well as voltages. A return to Ubuntu cannot fill that gap.
 
 ## Native attachment review
 

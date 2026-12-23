@@ -25,6 +25,37 @@ DATA = """time_s,wake_v,wlan_v,bt_v
 
 
 class RailTraceTests(unittest.TestCase):
+    def test_sample_timing_uncertainty(self):
+        report = trace(DATA, max_gap_s=1.25, time_error_s=.125)
+        self.assertEqual(report["max_gap_upper_s"], 1.25)
+        joint = report["both_rails_below_limits"]
+        self.assertEqual(joint["final_run_first_sample_latest_s"], 3.125)
+        self.assertEqual(joint["longest_sample_separation_min_s"], 1.75)
+        self.assertEqual(joint["final_sample_separation_min_s"], 1.75)
+        self.assertIsNone(trace(DATA)["both_rails_below_limits"]["final_sample_separation_min_s"])
+        self.assertEqual(trace(DATA, time_error_s=0)["both_rails_below_limits"]["final_sample_separation_min_s"], 2)
+        for error in (-1, float("nan"), float("inf"), .126):
+            with self.subTest(error=error), self.assertRaises(ValueError):
+                trace(DATA, max_gap_s=1.25, time_error_s=error)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            trace(DATA.split("6,3")[0], max_gap_s=1.25, time_error_s=.125)
+
+    def test_joint_timing_rebound(self):
+        rows = DATA.splitlines()
+        for rebound in (4, 5):
+            data = rows[0] + ",reset_v\n" + "\n".join(
+                f"{row},{3 if t < 1 or t == rebound else 0}" for t, row in enumerate(rows[1:], -2))
+            report = trace(data, max_gap_s=1.5, time_error_s=.25, reset_limit_v=.2)
+            self.assertEqual(report["both_rails_below_limits"]["final_sample_separation_min_s"], 1.5)
+            joint = report["both_rails_and_reset_below_limits"]
+            if rebound == 4:
+                self.assertEqual(joint["final_sample_separation_min_s"], 0)
+                self.assertEqual(joint["final_run_first_sample_latest_s"], 5.25)
+            else:
+                self.assertEqual(joint["longest_sample_separation_min_s"], .5)
+                self.assertIsNone(joint["final_sample_separation_min_s"])
+                self.assertIsNone(joint["final_run_first_sample_latest_s"])
+
     def test_staggered_discharge_and_excluded_restart(self):
         result = trace(DATA)
         wake, wlan, bt = result["channels"].values()

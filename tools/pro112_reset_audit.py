@@ -69,7 +69,7 @@ def check_isolation_samples(record):
 
 
 def summarize(records):
-    seen, intervals, polls = set(), [], []
+    seen, intervals, exit_gaps, polls = set(), [], [], []
     profiles = {"0x10": 0, "0x11": 0}
     for r in records:
         session = r["sample"]["session"]
@@ -89,8 +89,11 @@ def summarize(records):
         require(card["device_status"] == "0x12", "endpoint status drift")
         require(card["pmcsr"] == "0x4108" and card["aer_uncorrectable"] == "0x8000" and
                 card["aer_correctable"] == "0x2000", "native power or error drift")
-        times = fence["checked_us"]
+        times = fence.get("checked_us")
+        pro112_fence.check_times(times)
         intervals.append(times[2] - times[1])
+        # The exit check is another observation, not continuous monitoring.
+        exit_gaps.append(times[3] - times[2])
         polls.append(fence["polls"])
     require(seen, "missing native sessions")
     # No number of passive receipts can certify prior posted writes, internal
@@ -101,6 +104,7 @@ def summarize(records):
                 exclusive_ownership_proven=False, interrupt_isolation_proven=False,
                 dma_isolation_proven=False, independent_stall_exit_proven=False,
                 hold_us=[min(intervals), max(intervals)], drain_proven=False,
+                hold_to_exit_gap_us=[min(exit_gaps), max(exit_gaps)], continuous_fence_proven=False,
                 air_status_gate_passes=False, full_reset_proven=False, same_boot_recovery_qualified=False)
 
 

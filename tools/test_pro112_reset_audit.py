@@ -42,6 +42,19 @@ def record(session):
 
 
 class ResetAudit(unittest.TestCase):
+    def test_gap_to_exit(self):
+        first, second = record("first"), record("second")
+        second["fence"]["checked_us"] = [301658, 301745, 321852, 2530397]
+        report = summarize([second, first])
+        self.assertEqual(report["hold_us"], [20001, 20107])
+        self.assertEqual(report["hold_to_exit_gap_us"], [9997, 2208545])
+        self.assertFalse(report["continuous_fence_proven"])
+        for times in (None, [], [1, 2, 20002], [1, 2, 20001, 30000], [1, 2, 20002, 20002],
+                      [1, 2, 20002, 20001], [1, 2, 20002, 1 << 64], [1, 2, 20002, 30000.0]):
+            first["fence"]["checked_us"] = times
+            with self.subTest(times=times), self.assertRaisesRegex(ValueError, "invalid time order"):
+                summarize([first])
+
     def test_inventory(self):
         self.assertFalse(inventory(PCI, snapshot())["pcie_flr"])
         for old, new in (("FLReset-", "FLReset+"), ("FLReset-", ""),

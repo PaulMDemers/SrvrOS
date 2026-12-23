@@ -110,6 +110,16 @@ data, time reversal, excessive gaps and insufficient window coverage.
   this interval even when both supplies stay low. Compare the longest
   span with the final uninterrupted span through the last sample in the
   window. Neither span establishes a device reset or a minimum dwell.
+- If the recorder has a known absolute timestamp error relative to
+  the independent marker, pass `--time-error-s "$error_s"`. For error
+  E the reader checks each gap plus 2E against the gap limit and
+  requires the file to extend to at least the analysis end plus E.
+  Sample membership uses nominal times. For both joint comparisons
+  it subtracts 2E from the longest and final sample separations,
+  flooring at zero. It adds E to the time of the first sample of the
+  final run to give its latest possible timestamp. The bounds stay
+  unset without a timing error. They describe the recorded samples
+  only. Channel skew and unobserved transitions still need review.
 
 Do not infer uninterrupted loss between samples, verified reset, absence
 of backfeed or permission to attach. A decision requires the actual
