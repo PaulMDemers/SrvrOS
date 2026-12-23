@@ -221,27 +221,62 @@ const char *repo_fetch(const struct repo_documents *source, const struct repo_ta
  * of the activation record, including rollback, invalidate the opt-in. */
 enum update_mode { UPDATES_OFF, UPDATES_ONLY, INSTALL_MISSING };
 #define APP_POLICY_NAME (SRV_BUNDLE_ID + 8)
-static int app_policy(int dir, const struct srv_package_listing *item, int enable) {
+static void clear_rejection(int dir, const char *id) {
+    char name[APP_POLICY_NAME];
+    snprintf(name, sizeof(name), "resume-%s", id);
+    unlinkat(dir, name, 0);
+}
+
+static int app_policy(int dir, const struct srv_package_listing *item, int enable, int suspended) {
     char name[APP_POLICY_NAME], source[POLICY_BYTES], expected[1024], saved[1024];
     snprintf(name, sizeof(name), "update-%s", item->package.id);
     if (!package_read_record(dir, "auto-refresh", source, sizeof(source))) return 0;
     int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n%s\n%s\n", source,
         item->package.id, item->application, item->signer, item->current, item->previous);
     if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
-    /* Existing enrollment records grant upgrade-only consent. */
     static const char extra[] = "install-missing\n";
+    /* Match the release as well as the activation so a damaged suspension
+     * cannot lower the rejected version. Legacy records still update normally. */
+    if (!enable) {
+        if (!package_read_record(dir, name, saved, sizeof(saved)) || strncmp(saved, expected, n))
+            return UPDATES_OFF;
+        if (!suspended && !saved[n]) return UPDATES_ONLY;
+        if (!suspended && !strcmp(saved + n, extra)) return INSTALL_MISSING;
+    }
+    int length = snprintf(expected + n, sizeof(expected) - n, "release %s-%u\n",
+                          item->package.version, item->package.revision);
+    if (length < 0 || (size_t)length >= sizeof(expected) - n) return UPDATES_OFF;
+    n += length;
     if (enable) {
         if (enable == INSTALL_MISSING) {
             if ((size_t)n + sizeof(extra) > sizeof(expected)) return UPDATES_OFF;
             memcpy(expected + n, extra, sizeof(extra));
             n += sizeof(extra) - 1;
         }
-        return save_record(dir, name, expected, (size_t)n, 0600) ? enable : UPDATES_OFF;
+        if (!save_record(dir, name, expected, (size_t)n, 0600)) return UPDATES_OFF;
+        clear_rejection(dir, item->package.id);
+        return enable;
     }
-    if (!package_read_record(dir, name, saved, sizeof(saved)) || strncmp(saved, expected, n))
-        return UPDATES_OFF;
+    if (strncmp(saved, expected, n)) return UPDATES_OFF;
     if (!saved[n]) return UPDATES_ONLY;
     return !strcmp(saved + n, extra) ? INSTALL_MISSING : UPDATES_OFF;
+}
+
+static int suspended_policy(int dir, const struct srv_package_listing *item,
+                            struct srv_package_listing *rejected) {
+    return srv_package_rejected_upgrade(dir, item, rejected) ?
+        app_policy(dir, rejected, 0, 1) : UPDATES_OFF;
+}
+
+/* Keep the suspension until the new release actually activates. Recheck
+ * the same rule after network waits and before committing deferred groups. */
+static int update_mode_for(int dir, const struct srv_package_listing *item,
+                           const struct srv_package_identity *candidate) {
+    int mode = app_policy(dir, item, 0, 0);
+    if (mode) return mode;
+    struct srv_package_listing rejected;
+    mode = suspended_policy(dir, item, &rejected);
+    return mode && srv_package_compare_release(candidate, &rejected.package) > 0 ? mode : UPDATES_OFF;
 }
 
 static const struct repo_target *find_target(const struct repo_catalog *catalog, const char *id) {
@@ -261,8 +296,14 @@ static const char *app_settings(int dir, const struct repo_documents *docs, cons
         if (!strcmp(inventory->items[i].package.id, id)) item = inventory->items + i;
     if (enable && !item) return "Package is not active in this profile.";
     if (enable && !find_target(catalog, id)) return "Package is not in this catalog.";
-    int enabled = allowed && item ? app_policy(dir, item, enable) : UPDATES_OFF;
+    int enabled = allowed && item ? app_policy(dir, item, enable, 0) : UPDATES_OFF;
     if (enable && !enabled) return "Cannot enable automatic app updates.";
+    struct srv_package_listing rejected;
+    if (!enabled && allowed && item && suspended_policy(dir, item, &rejected)) {
+        printf("Automatic updates for %s suspended until a release newer than %s-%u.\n",
+               id, rejected.package.version, rejected.package.revision);
+        return NULL;
+    }
     printf("Automatic updates for %s %s.\n", id, enabled ? "enabled" : "disabled");
     if (enabled) printf("Automatic installation of missing dependencies %s.\n",
                         enabled == INSTALL_MISSING ? "enabled" : "disabled");
@@ -291,7 +332,7 @@ static const char *record_upgrade(int dir, const struct srv_package_listing *ite
         return NULL;
     }
     printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
-    if (!app_policy(dir, item, mode)) return "Updated, but could not renew automatic updates.";
+    if (!app_policy(dir, item, mode, 0)) return "Updated, but could not renew automatic updates.";
     /* Only independent upgrades get individual recovery records. The
      * caller records a coordinated set once all enrollments are saved. */
     if (independent) {
@@ -353,7 +394,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         int modes[SRV_PACKAGE_GROUP_MAX] = {0};
         for (unsigned j = 0; j < count; j++) {
             if (!*group[j].active->current) continue;
-            modes[j] = app_policy(dir, group[j].active, 0);
+            modes[j] = update_mode_for(dir, group[j].active, &group[j].receipt->package);
             if (!modes[j]) error = "Automatic update disabled during download.";
             for (unsigned k = 0; k < count; k++)
                 if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
@@ -406,9 +447,11 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
     unsigned attempts = plan->count;
     for (unsigned i = 0; i < plan->count; i++) {
         const struct srv_package_listing *root = plan->authorizer[i];
+        const struct repo_target *release = find_target(&u->state->catalog, root->package.id);
+        if (!release) return "Missing automatic update target.";
         const struct srv_package_receipt *parent = plan->items[i].receipt;
         for (unsigned j = 0; j < parent->dependencies; j++) {
-            if (app_policy(u->dir, root, 0) != INSTALL_MISSING) break;
+            if (update_mode_for(u->dir, root, &release->package) != INSTALL_MISSING) break;
             const struct srv_package_identity *pin = parent->requires + j;
             int known = 0;
             for (unsigned k = 0; k < inventory->count; k++)
@@ -427,7 +470,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
                 package_release(pkg);
                 return fatal;
             }
-            if (app_policy(u->dir, root, 0) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
+            if (update_mode_for(u->dir, root, &release->package) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
             if (!error && strcmp(pkg->receipt.signer, parent->signer)) error = "Dependency publisher differs.";
             if (!error && pkg->tar_size > (64u << 20) - plan->bytes) error = "Dependency plan exceeds 64 MiB.";
             if (error) {
@@ -459,7 +502,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         struct srv_package_listing *item = inventory->items + i;
         const struct repo_target *target = find_target(&u->state->catalog, item->package.id);
         if (!target || srv_package_compare_release(&target->package, &item->package) <= 0 ||
-            !app_policy(dir, item, 0)) continue;
+            !update_mode_for(dir, item, &target->package)) continue;
         if (!u->state->system_ca) {
             const char *error = resolve_trust(u->state, &u->source, CA_READ);
             if (error) return error;
@@ -472,7 +515,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
             package_release(pkg);
             return fatal;
         }
-        int mode = app_policy(dir, item, 0);
+        int mode = update_mode_for(dir, item, &target->package);
         if (!mode) error = "Automatic update disabled during download.";
         if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
         if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
@@ -517,6 +560,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
             char name[APP_POLICY_NAME];
             snprintf(name, sizeof(name), "update-%s", argv[3]);
             if (unlinkat(dir, name, 0) && errno != ENOENT) return "Cannot disable automatic updates.";
+            clear_rejection(dir, argv[3]);
             printf("Automatic updates for %s disabled.\n", argv[3]);
             return NULL;
         }

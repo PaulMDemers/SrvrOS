@@ -1136,10 +1136,12 @@ static enum srv_package_store_result change_group(const char *home, const char *
     }
     if (failed) record.count |= GROUP_RESTORE;
     if (!commit_group(directory, &record)) return SRV_PACKAGE_STORAGE;
+    /* Recovery needs the original failed releases to record suspensions. */
+    if (failed) return SRV_PACKAGE_STORED;
     for (unsigned i = 0; i < count; i++) {
         struct srv_package_listing *item = changes[i].active;
         item->package = changes[i].receipt->package;
-        strcpy(item->previous, failed ? "" : record.entries[i].previous);
+        strcpy(item->previous, record.entries[i].previous);
         strcpy(item->current, record.entries[i].current);
     }
     return SRV_PACKAGE_STORED;
@@ -1418,20 +1420,57 @@ static int recovery_record(int repo, const char *application, const struct activ
     return n > 0 && (size_t)n < sizeof(record) && record_matches(repo, name, record);
 }
 
-static int read_recovery_group(int repo, const char *application, struct srv_package_recovery_group *record) {
-    char name[SRV_BUNDLE_ID + 10];
-    snprintf(name, sizeof(name), "rollback-%s", application);
+static int read_fixed_record(int repo, const char *name, void *record, size_t size) {
     int fd = openat(repo, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return 0;
     struct stat st;
-    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)sizeof(*record);
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)size;
     size_t used = 0;
-    while (ok && used < sizeof(*record)) {
-        ssize_t n = read_retry(fd, (char *)record + used, sizeof(*record) - used);
+    while (ok && used < size) {
+        ssize_t n = read_retry(fd, (char *)record + used, size - used);
         if (n <= 0) ok = 0;
         else used += (size_t)n;
     }
     return !close(fd) && ok;
+}
+
+static int read_recovery_group(int repo, const char *application, struct srv_package_recovery_group *record) {
+    char name[SRV_BUNDLE_ID + 10];
+    snprintf(name, sizeof(name), "rollback-%s", application);
+    return read_fixed_record(repo, name, record, sizeof(*record));
+}
+
+static int valid_recovery_member(const struct srv_package_listing *item) {
+    return !item->application[SRV_BUNDLE_ID - 1] && allowed_id(item->application) &&
+        identity_valid(&item->package) && digest_valid(item->signer) &&
+        !item->current[GENERATION_BYTES - 1] && !item->previous[GENERATION_BYTES - 1] &&
+        generation_valid(item->current) && (!*item->previous || generation_valid(item->previous));
+}
+
+/* Preserve the release boundary before cleanup can reclaim the rejected
+ * generation. A missing or incomplete record leaves updates disabled. */
+static void remember_rejection(int repo, const struct srv_package_listing *item) {
+    if (!*item->previous) return;
+    char name[SRV_BUNDLE_ID + 8];
+    snprintf(name, sizeof(name), "resume-%s", item->package.id);
+    const char *pending = ".resume-pending";
+    if (unlinkat(repo, pending, 0) && errno != ENOENT) return;
+    int fd = openat(repo, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    int ok = write_all(fd, item, sizeof(*item)) && sync_file(fd);
+    if (close(fd) || !ok || renameat(repo, pending, repo, name)) unlinkat(repo, pending, 0);
+}
+
+int srv_package_rejected_upgrade(int repo, const struct srv_package_listing *restored,
+                                 struct srv_package_listing *rejected) {
+    if (*restored->previous || !allowed_id(restored->package.id)) return 0;
+    char name[SRV_BUNDLE_ID + 8];
+    snprintf(name, sizeof(name), "resume-%s", restored->package.id);
+    return read_fixed_record(repo, name, rejected, sizeof(*rejected)) && valid_recovery_member(rejected) &&
+        !strcmp(rejected->previous, restored->current) && strcmp(rejected->current, restored->current) &&
+        !strcmp(rejected->package.id, restored->package.id) && !strcmp(rejected->signer, restored->signer) &&
+        !strcmp(rejected->application, restored->application) &&
+        srv_package_compare_release(&rejected->package, &restored->package) > 0;
 }
 
 /* An interrupted enrollment must never authorize recovery of a subset. */
@@ -1442,10 +1481,7 @@ static int group_matches(int repo, const char *application, const struct activat
     int found = 0;
     for (unsigned i = 0; i < record->count; i++) {
         const struct srv_package_listing *item = record->members + i;
-        if (item->application[SRV_BUNDLE_ID - 1] || !allowed_id(item->application) ||
-            !identity_valid(&item->package) || !digest_valid(item->signer) ||
-            item->current[GENERATION_BYTES - 1] || item->previous[GENERATION_BYTES - 1] ||
-            !generation_valid(item->current) || (*item->previous && !generation_valid(item->previous))) return 0;
+        if (!valid_recovery_member(item)) return 0;
         if (!strcmp(item->application, application)) {
             if (found || !*item->previous || strcmp(item->current, state->current) ||
                 strcmp(item->previous, state->previous) ||
@@ -1474,6 +1510,7 @@ static int recover_group(const char *home, const char *store, int directory, int
     for (unsigned i = 0; i < record->count; i++) {
         char name[SRV_BUNDLE_ID + 10];
         snprintf(name, sizeof(name), "rollback-%s", record->members[i].application);
+        remember_rejection(repo, record->members + i);
         unlinkat(repo, name, 0);
     }
     return 1;
@@ -1536,9 +1573,14 @@ static int recover_locked(const char *home, const char *store, int directory, in
     int unchanged = 0;
     if (package_scan(home, store, application, failed.package.id, &retained, owner, &unchanged,
                      1, NULL, 0, &rejected) != SRV_PACKAGE_STORED || strcmp(owner, application)) return 0;
-    /* Do not offer the rejected generation as a rollback target. Changing
-     * the activation also invalidates its exact automatic update enrollment. */
+    /* Keep the failed release out of rollback history. */
     if (!publish(app, state.previous, "")) return 0;
+    struct srv_package_listing item = {.package = failed.package};
+    strcpy(item.application, application);
+    strcpy(item.signer, failed.signer);
+    strcpy(item.current, state.current);
+    strcpy(item.previous, state.previous);
+    remember_rejection(repo, &item);
     unlinkat(repo, name, 0);
     return 1;
 }
