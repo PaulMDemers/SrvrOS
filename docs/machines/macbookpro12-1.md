@@ -13108,3 +13108,14 @@ Host results on 2026-12-23
 No VM or native boot. High backing remains simulation-only. Native
 page flipping still requires independent ownership, cache, DMA and
 retirement proofs. All hardware restrictions remain in place.
+
+### 2026-12-23 · High-memory cache and translation simulation scope
+
+Starting at bc432e670, origin/main d5f17b616 checked. Use the x86 cache
+evaluator and the Broadwell System Agent and engine translation protocols
+with synthetic Pro bindings and RAM callbacks. Check both high slots,
+all six backing runs, GGTT views, publication and restoration. Scope
+is the Pro desktop host fixture, host build rule and simulation-only
+protocol admission. Preserve the ordinary device gates. Next checkpoint
+is host failure injection and the shared cache and invalidation suites.
+No physical operations or boot changes.
