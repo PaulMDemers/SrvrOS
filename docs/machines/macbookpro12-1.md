@@ -12200,3 +12200,65 @@ physical rectangle and its scanline decision, separating height, area
 and combined limits from wait exhaustion and admitted copies. Keep
 the launch policy, live owner checks, production scheduling and all
 device safeguards unchanged. Test on the host and disposable Q35 VM.
+
+### Drag reversal analysis, validation and native handoff
+
+Help's 506×376 logical frame includes a 6×8 damage extension. For
+overlapping, unclipped positions the old/new bounding box at scale 2
+has physical dimensions 1024+2|dx| by 768+2|dy| for a logical move.
+This alone exceeds 832 rows above 32 vertical pixels. At zero vertical
+travel, 113 horizontal pixels reach exactly 960000 pixels. At 24
+vertical pixels the horizontal maximum falls to 76. Direction alone
+does not change the dimensions. Cursor, intermediate positions and
+other overlapping damage can enlarge the actual region. Replay of the
+first 16 drag updates of each completed wide, launch, diagonal and
+sustained trial matched the old/new box in all 64 cases, all within
+the current limits. Prior sustained counters cannot localize the 46
+later oversize updates.
+
+Diagnostic source dbc56c699. Each completed rectangle has an ordinal,
+geometry, first probe time, final line, action, retry count, duration,
+hit and unknown counts. Desktop input batches reference the actual
+upload range across retries. Counters and sample strips check the join.
+Both new RAM logs are bounded to 1536 records. Dropped records invalidate
+attribution without disabling scheduling. Report after the desktop loop.
+First displacement is classified per press. A rapid reversal requires
+opposite motion on an axis with at least 4 logical pixels in each
+direction and at most 75 ms between significant polls. Early covers
+other moves within 100 ms of the press. These are analysis thresholds
+on observed batches, not hardware event rates or scheduling changes.
+
+41 host tests passed. ASan/UBSan fixture passed 16460 prior phases
+and 6584 additional geometry/phase cases using synthetic strip timing.
+Built make pro121-launch, staged via tools/pro121_coop_stage.py --launch
+and passed tools/pro121_defer_smoke.py d79cb49ffae5e192 --launch.
+Q35 refused physical probes. Four presses and releases, 64 moves
+including 27 rapid reversals. All matched the window box.
+
+| Logical step | Physical redraw | Limit exceeded | Rapid reversals |
+| --- | --- | --- | ---: |
+| 96 × 24 | 1216 × 816 | Area | 7 |
+| 40 × 34 | 1104 × 836 | Height | 6 |
+| 64 × 36 | 1152 × 840 | Both | 7 |
+| 64 × 16 | 1152 × 800 | Neither | 7 |
+
+The VM used synthetic retries for all 206 rectangles. Match across
+11061 strips and 695062208 bytes. No native timing credit. Saved,
+unmounted and reset automatically. Reproduced the receipt exactly and
+rejected six mutated traces.
+
+- Kernel SHA-256 `74eba213dd5278e590e1eb575d151f4edbfc7349dc54ab4cedda9ce895e6a601`
+- Initramfs SHA-256 `1558447b868ec85e03414e77657ae7a825d25afdf6ba7a338d0213811eb6adce`
+- VM receipt SHA-256 `12e5230d71c95aed5179bcdc106f0da91f5c99d838aaa4c0b30bc783f48ea0a4`
+- Launch manifest SHA-256 `bbb31f4a8b97f717845a0108f0f9725105e92f8d558b0af5f9c39d27ebd04c92`
+
+Local `../hardware-macbookpro12-1/turn-d79cb49ffae5e192/`.
+Dry run verified Ubuntu boot 064427c8-3074-45a7-937b-7fda337978e4,
+USB 8ADF-57E0 (487 files), EFI 8021-69D8, Ubuntu, current 67797f99737744c2,
+previous f9cbab44a38847a8 and exFAT inspector. Known GRUB warnings,
+direct next_entry empty. No install or boot selection yet. Use
+`sudo python3 -I launch.py --run` for one diagnostic boot. After
+the sweeps, drag Help by its title bar with fast diagonal changes,
+release and repeat away from screen edges. Wait for Ubuntu. Collect
+with `python3 -I -B collect.py` and compare scan.turn groups, batches,
+hits, sizes, outside records, release and visible behavior.

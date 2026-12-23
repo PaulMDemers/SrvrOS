@@ -100,8 +100,8 @@ static void sustained(void) {
     pro121_pass_unmute();assert(trace121.failed);
 }
 static void turns(void) {
-    /* Independently replay the four pointer displacements used by Q35
-     * at every line, including the time-cap fallback. */
+    /* Replay the four Q35 displacements at every line with a stationary
+     * strip clock. The phase sweep below also checks time-cap fallback. */
     const unsigned steps[][2]={{96,24},{40,34},{64,36},{64,16}};
     for(unsigned i=0;i<4;i++) {
         unsigned w=1024+2*steps[i][0],h=768+2*steps[i][1],hits=0;

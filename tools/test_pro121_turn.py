@@ -1,0 +1,48 @@
+"""Exercise geometry, capture timing and rejection of misattributed copies."""
+import unittest
+from pro121_turn import bounds, classify, rectangles, size_reason
+
+
+class Turn(unittest.TestCase):
+    def test_bounds(self):
+        for x,y,reason in [(96,24,'area'),(40,34,'height'),(64,36,'both'),(64,16,'fits')]:
+            r=bounds(128,160,128+x,160+y)
+            self.assertEqual(r,(256,320,1024+2*x,768+2*y))
+            self.assertEqual(r,bounds(128+x,160+y,128,160))
+            self.assertEqual(size_reason(*r[2:]),reason)
+        self.assertEqual(size_reason(1200,800),'fits')
+        self.assertEqual(size_reason(1152,832),'fits')
+        self.assertEqual(bounds(-346,688,-320,680),(0,1360,384,240))
+
+    def test_turns(self):
+        # Disregard a tiny wobble, a slow reversal and motion before a re-grab.
+        scan=dict(frames=[dict(ordered_us=1)]*96,guard=dict(moves=6,phases={
+            'startup':dict(rectangles=0),'sample':dict(rectangles=0)}))
+        rows=['pro121-turn-end: 6 0 6']
+        rects=[]
+        x=128
+        for i,(t,dx,flags) in enumerate([(10,96,3),(20000,-1,2),(75010,-96,2),
+                                        (151000,96,6),(165000,-96,3),(185000,96,6)]):
+            rows.append(f'pro121-turn: {i} {t} {i} 1 1 {flags} {x} 160 {x+dx} 160 506 376')
+            rects.append(dict(first_us=t+10,rect=bounds(x,160,x+dx,160)))
+            x+=dx
+        text='\n'.join(rows)
+        batches,starts,releases=classify(text,scan,rects)
+        self.assertEqual((starts,releases),(2,2))
+        self.assertEqual([b['kind'] for b in batches],['first','early','reverse','steady','first','reverse'])
+        for a,b in [('6 0 6','6 1 6'),('1 20000 1','1 20000 0'),('10 0 1 1 3','10 0 1 1 2'),
+                    ('0 10 0','0 21 0'),('0 10 0 1','0 10 0 0')]:
+            with self.assertRaises(ValueError):classify(text.replace(a,b,1),scan,rects)
+
+    def test_decision(self):
+        text="""pro121-guard: 1 9000 0 0 0
+pro121-pass: 0 3 2 100 0 16 0 0 0 0
+pro121-rect-end: 1 0
+pro121-rect: 0 101 256 320 1216 816 3 0 500 1500 2 0"""
+        phases=dict(startup=dict(rectangles=0),sample=dict(rectangles=0),
+                    sustained=dict(rectangles=1,bytes=3969024,strips=63,hits=2,unknown=0,
+                                   retries=0,controls=0,limits=0,sizes=1,max_write_us=1500))
+        scan=dict(guard=dict(phases=phases),intersections=[],uncertain=[])
+        self.assertEqual(rectangles(text,scan,[],False)[0]['reason'],'area')
+        for a,b in [('816 3','816 0'),('1500 2','1500 1'),('1 0\n','1 1\n'),('101','99'),('3 0 500','3 1 500')]:
+            with self.assertRaises(ValueError):rectangles(text.replace(a,b,1),scan,[],False)

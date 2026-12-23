@@ -62,7 +62,7 @@ def rectangles(text, scan, writes, vm):
             sums.update(strips=strips,bytes=4*w*h,retries=retries,limits=action==2,
                         sizes=action==3,hits=hit,unknown=unknown,controls=action==4)
             sums['max_write_us'] = max(sums['max_write_us'],elapsed)
-            out.append(dict(index=i,first_us=first,rect=(x,y,w,h),reason=reason,
+            out.append(dict(index=i,first_us=first,rect=[x,y,w,h],reason=reason,
                             action=action,line=line,retries=retries,write_us=elapsed,hits=hit,unknown=unknown))
             cursor += 1
             previous = first
@@ -136,7 +136,7 @@ def classify(text, scan, rects):
                            for rx,ry,rw,rh in (r['rect'] for r in group)):
                     raise ValueError('missing window extent')
         batches.append(dict(gesture=starts,age_us=t-pressed,kind=kind,axes=turns,dx=dx,dy=dy,
-                            flags=flags,events=events,window=box,rectangles=group))
+                            flags=flags,events=events,window=list(box),rectangles=group))
         if flags & (RELEASE|CANCEL):
             releases += bool(flags & RELEASE)
             pressed = None
