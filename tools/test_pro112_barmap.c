@@ -6,13 +6,21 @@
 #define BAR_HOST_TEST
 #include "../kernel/diagnostics/pro112_barmap.c"
 
+#ifdef SRVROS_PRO112_PMUCTL
+enum { PASS_LOADS=8, VALUE_INDEX=5 };
+#define SAMPLE_TAG "pro112-pmuctl: pass=%u bar0=3600 width=4 cap=58680001 ext=3 pmucap=10a22b11 "
+#elif defined(SRVROS_PRO112_CHIPWORD)
+enum { PASS_LOADS=5, VALUE_INDEX=2 };
+#define SAMPLE_TAG "pro112-chipword: pass=%u bar0=3028 width=4 "
+#endif
+
 enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
              LOST, BAD_LEAF, FOREIGN, LOST_TAG,
 #ifdef SRVROS_PRO112_SELECTOR
              BAD_ID, BAD_ROM, MID_LOSS, LATE_LOSS,
-#ifdef SRVROS_PRO112_CHIPWORD
-             NONZERO, ONES, DEAD_WORD, CHANGED_WORD, BAD_READ, BAD_LAST=BAD_READ+9,
-             LOST_AT, LOST_END=LOST_AT+10,
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
+             NONZERO, ONES, DEAD_WORD, CHANGED_WORD, BAD_READ, BAD_LAST=BAD_READ+2*PASS_LOADS-1,
+             LOST_AT, LOST_END=LOST_AT+2*PASS_LOADS,
 #endif
 #endif
 #ifdef SRVROS_PRO112_CCINFO
@@ -34,7 +42,7 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #endif
              AFTER };
 static enum fault fault;
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
 static unsigned samples;
 #endif
 #ifdef SRVROS_PRO112_D11STATE
@@ -107,17 +115,23 @@ static uint32_t fixed_read(uint64_t va) {
 #elif defined(SRVROS_PRO112_SELECTOR)
 static uint32_t fixed_read(uint64_t va) {
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
+#ifdef SRVROS_PRO112_PMUCTL
+    static const unsigned order[]={0,0xfc,4,0xac,0x604,0x600,0xfc,0};
+    static const uint32_t replies[]={0x15034360,0x1810a000,0x58680001,3,0x10a22b11,0,0x1810a000,0x15034360};
+#else
     static const unsigned order[]={0,0xfc,0x28,0xfc,0};
+    static const uint32_t replies[]={0x15034360,0x1810a000,0,0x1810a000,0x15034360};
+#endif
     unsigned i=trial.loads;
-    assert(i<10 && va==SLOT_BASE+0x3000+order[i%5]);
-    uint32_t reply=order[i%5]==0?0x15034360:order[i%5]==0xfc?0x1810a000:0;
+    assert(i<2*PASS_LOADS && va==SLOT_BASE+0x3000+order[i%PASS_LOADS]);
+    uint32_t reply=replies[i%PASS_LOADS];
     if (fault==BAD_READ+i || (fault==BAD_ID && !i) || (fault==BAD_ROM && i==1)) return reply^1;
-    if (i%5==2) {
+    if (i%PASS_LOADS==VALUE_INDEX) {
         if (fault==NONZERO) return 0x12340000;
         if (fault==ONES) return UINT32_MAX;
         if (fault==DEAD_WORD) return 0xdeadbeef;
-        if (fault==CHANGED_WORD && i==7) return 1;
+        if (fault==CHANGED_WORD && i==PASS_LOADS+VALUE_INDEX) return 1;
     }
     return reply;
 #else
@@ -215,9 +229,9 @@ static void invalidate(uint64_t va) {
 #if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
-#ifdef SRVROS_PRO112_CHIPWORD
-    if (strstr(fmt,"pro112-chipword:")) {
-        assert((fault==GOOD || fault==NONZERO) && freed==3 && !ram[1][7] && trial.loads==10);
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
+    if (!strcmp(fmt,SAMPLE_TAG "value=%x writes=0 attach=0\n")) {
+        assert((fault==GOOD || fault==NONZERO) && freed==3 && !ram[1][7] && trial.loads==2*PASS_LOADS);
         va_list args;
         va_start(args,fmt);
         assert(va_arg(args,uint64_t)==samples++);
@@ -334,7 +348,7 @@ void console_printf(const char *fmt,...) {
     data_rows=0;
 #else
     assert(va_arg(ap,uint64_t)==(fault==GOOD
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
         || fault==NONZERO
 #endif
 #ifdef SRVROS_PRO112_D11STATE
@@ -347,7 +361,7 @@ void console_printf(const char *fmt,...) {
     va_end(ap);
 }
 bool pro112_fence_held(void) {
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
     if (fault>=LOST_AT && fault<=LOST_END && trial.loads==fault-LOST_AT && ram[1][7]) return false;
 #endif
 #ifdef SRVROS_PRO112_D11STATE
@@ -465,7 +479,7 @@ int main(void) {
         memset(ram,0,sizeof ram);
         memset(&pass,0,sizeof pass);
         allocated=freed=flushes=calls=reports=0;
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
         samples=0;
 #endif
         pass.evidence.retired=true;
@@ -480,7 +494,7 @@ int main(void) {
         pro112_barmap_once(&map);
         pro112_barmap_once(&map);
         assert(reports==1);
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
         assert(samples==((fault==GOOD || fault==NONZERO)?2u:0u));
 #endif
 #ifdef SRVROS_PRO112_D11STATE
@@ -541,15 +555,15 @@ int main(void) {
         else if (fault>=PROFILE) assert(trial.loads==12);
 #endif
         else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);
-#elif defined(SRVROS_PRO112_CHIPWORD)
+#elif defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
         else if (fault>=LOST_AT && fault<=LOST_END) assert(trial.loads==fault-LOST_AT);
         else if (fault>=BAD_READ && fault<=BAD_LAST) {
             unsigned i=fault-BAD_READ;
-            assert(trial.loads==(i%5==2?10:i+1));
+            assert(trial.loads==(i%PASS_LOADS==VALUE_INDEX?2*PASS_LOADS:i+1));
         }
-        else if (fault==DEAD_WORD || fault==ONES) assert(trial.loads==5);
+        else if (fault==DEAD_WORD || fault==ONES) assert(trial.loads==PASS_LOADS);
         else if (fault==GOOD || fault==AFTER || fault==NONZERO || fault==CHANGED_WORD)
-            assert(trial.loads==10);
+            assert(trial.loads==2*PASS_LOADS);
 #else
         else if (fault==GOOD || fault==AFTER) assert(trial.loads==2);
 #endif

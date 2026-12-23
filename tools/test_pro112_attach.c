@@ -1696,6 +1696,20 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
+    if(argc==10 && !strcmp(argv[1],"--pmu-views")) {
+        const char *names[]={"split","frozen","shared","clear-update"};
+        for(unsigned i=0;i<4;i++)
+            if(!strcmp(argv[8],names[i]))pmu_view=(enum pmu_view)(i+1);
+        /* Select only the 68 predefined patterns. No device addresses. */
+        unsigned seed;
+        char extra;
+        assert(pmu_view && sscanf(argv[9],"%2u%c",&seed,&extra)==1 && seed<68);
+        static const uint32_t patterns[]={0,UINT32_MAX,0xaaaaaaaa,0x55555555};
+        pmu_value=seed<4?patterns[seed]:((1u<<((seed-4)/2))^(seed&1?UINT32_MAX:0));
+        echo_case(8,argv);
+        assert(pmu_events==8);
+        return 0;
+    }
     if((argc==8 || argc==9) && !strcmp(argv[1],"--echo")) {
         echo_case(argc,argv);
         return 0;

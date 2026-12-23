@@ -106,6 +106,30 @@ static const struct policy_op prefix_ops[]={
 #undef PR
 enum { PREFIX_OPS=sizeof prefix_ops/sizeof *prefix_ops };
 
+/* Synthetic replies only. The fixed and banked views may share state.
+ * Even an unchanged request must be observed and checked in each model. */
+enum pmu_view { PMU_OFF, PMU_SPLIT, PMU_FROZEN, PMU_SHARED, PMU_CLEAR_UPDATE };
+static enum pmu_view pmu_view;
+static uint32_t pmu_value;
+static unsigned pmu_events;
+
+static void pmu_step(unsigned index,struct policy_op *op) {
+    static const unsigned order[]={2,3,18,19,20,27,28,29};
+    assert(pmu_events<8 && order[pmu_events]==index);
+    bool fixed=op->off==0x3600;
+    assert(fixed==(pmu_events>=2));
+    if(pmu_events==2 && pmu_view==PMU_SPLIT)pmu_value=0;
+    op->value=pmu_value;
+    if(op->write) {
+        op->value|=fixed?0x400u:0x200u;
+        if(pmu_view==PMU_SHARED || pmu_view==PMU_CLEAR_UPDATE) {
+            pmu_value=op->value;
+            if(fixed && pmu_view==PMU_CLEAR_UPDATE)pmu_value&=~0x400u;
+        }
+    }
+    pmu_events++;
+}
+
 static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
     unsigned i=access_test->prefix++;
     assert(i<PREFIX_OPS && n==4);
@@ -119,6 +143,7 @@ static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
     unsigned bank=i<37?0:4096; /* first D11 event is the +3088 read */
     assert(cfg[32]==CC+bank && cfg[28]==WRAP+bank);
     assert(p==(uintptr_t)regs+expected.off && write==expected.write);
+    if(pmu_view && (expected.off==0x600 || expected.off==0x3600))pmu_step(i,&expected);
     if(write)assert(offered==expected.value);
     else memcpy(regs+expected.off,&expected.value,4);
     return true;

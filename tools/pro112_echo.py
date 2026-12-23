@@ -102,3 +102,36 @@ def compare(command, rom, words, cuts):
     print("PASS selectors 31-38, PCI read 25, GPIO and synthetic PMU control, station prefix through BAR 785")
     if cuts:
         print("PASS all 472 DMA probe interruptions matched the uninterrupted prefixes")
+
+
+def compare_pmu(command, rom, words):
+    """Only the eight PMU values may differ from the verified zero trace."""
+    seeds = [0, 0xffffffff, 0xaaaaaaaa, 0x55555555]
+    for bit in range(32):
+        seeds.extend((1 << bit, 0xffffffff ^ (1 << bit)))
+    for station, policy in product(("synthetic", "empty"), ("store", "suppress")):
+        args = command[2:] + [station, "zero", policy]
+        baseline = run([command[0], "--echo", *args], rom)
+        check_run(baseline, words, station == "empty", 0, policy == "suppress")
+        positions = []
+        for number, cfg, op, off, value in (
+                (334, 38, "R4", "600", "0"), (335, 38, "W4", "600", "200"),
+                (350, 58, "R4", "3600", "0"), (351, 58, "W4", "3600", "400"),
+                (352, 58, "R4", "3600", "0"), (359, 62, "R4", "3600", "0"),
+                (360, 62, "W4", "3600", "400"), (361, 62, "R4", "3600", "0")):
+            row = f"BAR 2 {number} {cfg} 18000000 18100000 {op} {off} {value}"
+            require(baseline.count(row) == 1, f"unexpected PMU control request {number}")
+            positions.append(baseline.index(row))
+        for mode in ("split", "frozen", "shared", "clear-update"):
+            for index, seed in enumerate(seeds):
+                first = seed | 0x200
+                fixed = {"split": 0, "frozen": seed, "shared": first, "clear-update": first}[mode]
+                reply = {"split": 0, "frozen": seed, "shared": first | 0x400,
+                         "clear-update": first & ~0x400}[mode]
+                values = (seed, first, fixed, fixed | 0x400, reply, reply, reply | 0x400, reply)
+                expected = baseline.copy()
+                for i, value in zip(positions, values):
+                    expected[i] = baseline[i].rsplit(" ", 1)[0] + f" {value:x}"
+                actual = run([command[0], "--pmu-views", *args, mode, str(index)], rom)
+                require(actual == expected, f"PMU trace drift at {station} {policy} {mode} {seed:#x}")
+        print(f"PASS {station} {policy} 4 PMU models x {len(seeds)} synthetic inputs, full traces matched")

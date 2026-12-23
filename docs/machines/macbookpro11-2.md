@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### PMU control and recovery evidence · 23 December 2026
+
+At `8fde48409` (main `66ce84bb9` and open work reviewed), determine
+which PMU control requests depend on the first reply at +0x600. Compare
+the banked and fixed offsets in host memory and audit the archived PCI
+and recovery evidence for both RP03 profiles. Keep the first-write
+refusal, stop on any unmodeled request and retain Ubuntu recovery.
+Scope is the Pro tests, offline tools and unit record. No live attachment,
+reset, DMA grant or boot change.
+
 ### ChipControl echo comparison · 23 December 2026
 
 **Omitting the first ChipControl store left the hosted request sequence

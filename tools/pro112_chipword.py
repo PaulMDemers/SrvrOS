@@ -11,24 +11,28 @@ from pro112_binding import require
 ROW = re.compile(r"pro112-chipword: pass=([01]) bar0=3028 width=4 value=0x00000000([0-9a-f]{8}) writes=0 attach=0")
 
 
-def receipt(text, final):
-    rows = [s for s in text.splitlines() if s.startswith("pro112-chipword")]
-    require(len(rows) == 2, "expected two ChipControl reads")
+def fixed_pair(text, final, pattern, loads):
+    rows = [s for s in text.splitlines() if s.startswith(("pro112-chipword", "pro112-pmuctl", "pro112-ccinfo"))]
+    require(len(rows) == 2, "expected two fixed-page reads")
     words = []
     for i, line in enumerate(rows):
-        match = ROW.fullmatch(line)
-        require(match and int(match[1]) == i, "ChipControl order, offset or width")
+        match = pattern.fullmatch(line)
+        require(match and int(match[1]) == i, "fixed-page identity, order, offset or width")
         words.append(int(match[2], 16))
     value = words[0]
     require(value == words[1] and value not in (0xffffffff, 0xdeadbeef), "unstable or invalid word")
-    block = "\n".join([selector.CHIP.replace("loads=2", "loads=10"), *rows,
-                       selector.CLEAN.replace("loads=2", "loads=10")])
+    block = "\n".join([selector.CHIP.replace("loads=2", f"loads={loads}"), *rows,
+                       selector.CLEAN.replace("loads=2", f"loads={loads}")])
     require(block in text, "missing fixed-page identity, order or cleanup")
     windows = selector.receipt(text.replace(block, selector.CHIP + "\n" + selector.CLEAN), final)
     require(tuple(windows.values()) == ("0x18001000", "0x18101000", "0x0", "0x0", "0x0"),
             "unexpected selector baseline")
-    return dict(windows=windows, bar0="0x3028", loads=10, passes=2, width=4,
+    return dict(windows=windows, loads=loads, passes=2, width=4,
                 value=f"0x{value:08x}", mmio_writes=0, selector_writes=0, attach=False)
+
+
+def receipt(text, final):
+    return dict(fixed_pair(text, final, ROW, 10), bar0="0x3028")
 
 
 def compare(sample):
@@ -47,7 +51,7 @@ def check_port(result):
     device = int(port["before"]["device"], 16)
     require(device in (0x10000e, 0x11000e) and port["before"] == port["after"] and
             result["baseline"]["00:1c.2"]["device_status"] == hex(device >> 16),
-            "unexpected or changing RP03 ChipControl profile")
+            "unexpected or changing RP03 fixed-page profile")
 
 
 def verify(folder):

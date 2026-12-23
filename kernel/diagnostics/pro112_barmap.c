@@ -185,14 +185,31 @@ static bool identify(uint64_t link) {
     trial.loads++;
     return controls() && parents(link) && exact() && trial.erom==0x1810a000;
 }
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
+#if defined(SRVROS_PRO112_CHIPWORD) && defined(SRVROS_PRO112_PMUCTL)
+#error Select only one fixed-page probe
+#endif
 /* Dedicated fixed-page sample. Recheck the ID and EROM pointer in
  * reverse order after each word. Zero is a valid guarded reply. */
 static uint32_t chipword[2];
 static bool sample_chipword(uint64_t link) {
     for (unsigned i=0;i<2;i++) {
         if (!identify(link)) return false;
+#ifdef SRVROS_PRO112_PMUCTL
+        /* Confirm the exact local PMU profile on each pass. Never use
+         * capabilities as a control reply or follow a device pointer. */
+        static const struct { unsigned offset; uint32_t value; } profile[]={
+            {0x3004,0x58680001},{0x30ac,3},{0x3604,0x10a22b11}
+        };
+        for (unsigned j=0;j<sizeof profile/sizeof *profile;j++) {
+            uint32_t v=fixed_read(SLOT_BASE+profile[j].offset);
+            trial.loads++;
+            if (v!=profile[j].value || !controls() || !parents(link) || !exact()) return false;
+        }
+        chipword[i]=fixed_read(SLOT_BASE+0x3600);
+#else
         chipword[i]=fixed_read(SLOT_BASE+0x3028);
+#endif
         trial.loads++;
         if (!controls() || !parents(link) || !exact()) return false;
         uint32_t pointer=fixed_read(SLOT_BASE+0x30fc);
@@ -205,7 +222,11 @@ static bool sample_chipword(uint64_t link) {
         if (!controls() || !parents(link) || !exact() || chipword[i]==UINT32_MAX ||
             chipword[i]==0xdeadbeef || (i && chipword[i]!=chipword[0])) return false;
     }
+#ifdef SRVROS_PRO112_PMUCTL
+    return trial.loads==16;
+#else
     return trial.loads==10;
+#endif
 }
 #endif
 #endif
@@ -255,7 +276,7 @@ static bool transact(const struct limine_memmap_response *map) {
     flush();
     trial.verified=parents(link) && exact() && controls() && exact();
 #if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
     if (trial.verified) trial.verified=sample_chipword(link);
 #else
     if (trial.verified) trial.verified=identify(link);
@@ -325,9 +346,13 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
             (uint64_t)i,(uint64_t)info[i][0],(uint64_t)info[i][1],(uint64_t)info[i][2],
             (uint64_t)info[i][3],(uint64_t)info[i][4]);
 #endif
-#ifdef SRVROS_PRO112_CHIPWORD
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL)
     if (ok) for (unsigned i=0;i<2;i++)
+#ifdef SRVROS_PRO112_PMUCTL
+        console_printf("pro112-pmuctl: pass=%u bar0=3600 width=4 cap=58680001 ext=3 pmucap=10a22b11 value=%x writes=0 attach=0\n",
+#else
         console_printf("pro112-chipword: pass=%u bar0=3028 width=4 value=%x writes=0 attach=0\n",
+#endif
             (uint64_t)i,(uint64_t)chipword[i]);
 #endif
     unsigned total=trial.loads;

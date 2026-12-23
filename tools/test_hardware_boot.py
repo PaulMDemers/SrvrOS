@@ -5024,6 +5024,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_boardid_private_kernel(self):
         self.check_pro112_private_kernel("boardid")
 
+    def test_pro112_pmuctl_private_kernel(self):
+        self.check_pro112_private_kernel("pmuctl")
+
     def test_pro112_ccinfo_private_kernel(self):
         self.check_pro112_private_kernel("ccinfo")
 

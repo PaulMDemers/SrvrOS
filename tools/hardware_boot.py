@@ -3372,7 +3372,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     profiles = [key for key in ("unified", "home", "interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample", "window",
-                                "alias", "ecam", "wlan", "peer", "remap", "fence", "handoff", "efipci", "aerlog", "efilog", "roots", "barmap", "selector", "winswitch", "erom", "chipword", "ccinfo", "boardid", "shadowid", "fullrom", "d11state", "d11clock", "pciepi", "display")
+                                "alias", "ecam", "wlan", "peer", "remap", "fence", "handoff", "efipci", "aerlog", "efilog", "roots", "barmap", "selector", "winswitch", "erom", "chipword", "pmuctl", "ccinfo", "boardid", "shadowid", "fullrom", "d11state", "d11clock", "pciepi", "display")
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
     battery_profiles = [key for key in ("info", "values", "desktop")
                         if os.environ.get("SRVROS_PRO112_BATTERY_" + key.upper()) == "1"]
