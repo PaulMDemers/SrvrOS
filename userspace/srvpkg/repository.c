@@ -11,11 +11,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Save origin, pinned root and all three signed documents as one transaction.
+/* Save origin, pinned root and all signed documents as one transaction.
  * HTTPS records end in either the explicit PEM or a system trust marker.
  * Original HTTP-only records end immediately after the targets line. */
 #define SYSTEM_CA_MARKER "system-ca\n"
-#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
+#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + 2 * REPO_INDEX + REPO_CA + 7)
 /* The unnamed layout is the original profile repository. All sources share
  * the profile lock, installation records and one enrollment per package. */
 struct channel {
@@ -145,6 +145,16 @@ static int split(char *record, struct repo_documents *docs) {
         *end = 0;
         record = end + 1;
     }
+    /* The optional compact child precedes the PEM or system CA marker.
+     * Neither legacy trust suffix starts with a JSON object. */
+    docs->extras = NULL;
+    if (*record == '{') {
+        char *end = strchr(record, '\n');
+        if (!end || end - record > REPO_INDEX) return 0;
+        *end = 0;
+        docs->extras = record;
+        record = end + 1;
+    }
     docs->ca = *record ? record : NULL;
     if (!!docs->ca != !strncmp(docs->origin, "https://", 8) || strlen(record) > REPO_CA) return 0;
     return repo_origin_valid(docs->origin) && strlen(docs->root) <= REPO_ROOT &&
@@ -201,7 +211,7 @@ uint32_t repo_version_number(const char *value) {
  * trust setting and generation floor in the same atomic cache record, even
  * when the next hop or the final metadata cannot yet be fetched. */
 static const char *rotate(struct state *state, const struct repo_documents *docs, char *root,
-                          const char *requested, const char *ca, int pending) {
+                          const char *requested, const char *ca, int pending, int delegated) {
     uint32_t current = repo_root_version(root), target = repo_version_number(requested);
     if (!current || !target || target < current || (target == current && !pending) || target - current > 64)
         return "Expected a newer root version within 64 steps, or the pending version.";
@@ -216,7 +226,8 @@ static const char *rotate(struct state *state, const struct repo_documents *docs
         strcpy(root, candidate);
         char *end = root + n;
         size_t left = sizeof(state->next) - (size_t)(end - state->next);
-        int length = snprintf(end, left, "\nrotation\n%u\npending\n%s", state->catalog.version, ca ? ca : "");
+        int length = snprintf(end, left, "\nrotation\n%u\n%s\n%s", state->catalog.version,
+                              delegated ? "pending-extras" : "pending", ca ? ca : "");
         if (length < 0 || (size_t)length >= left) return "Cannot stage repository root.";
         root[-1] = '\n';
         int ok = repo_save_record(state->channel.dir, state->channel.active, state->next,
@@ -273,8 +284,9 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     const char *trust = resolve_trust(state, &docs, automatic ? CA_READ : CA_UPDATE);
     if (trust) return trust;
     int rotation = !strcmp(argv[1], "rotate-root");
+    int delegated = old->extras || (old->targets && !strcmp(old->targets, "pending-extras"));
     if (rotation) {
-        const char *error = rotate(state, &docs, root, argv[2], ca, !strcmp(old->timestamp, "rotation"));
+        const char *error = rotate(state, &docs, root, argv[2], ca, !strcmp(old->timestamp, "rotation"), delegated);
         if (error) return error;
         cursor = root + strlen(root) + 1;
         docs.timestamp = cursor;
@@ -288,6 +300,15 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     docs.snapshot = docs.timestamp + strlen(docs.timestamp) + 1;
     docs.targets = docs.snapshot + strlen(docs.snapshot) + 1;
+    /* The hint can only request this fixed path on the configured origin.
+     * Verification below binds the complete set before a cache is published. */
+    if (strstr(docs.snapshot, "\"extras.json\":")) {
+        size_t n = repo_get(&docs, "metadata/extras.json", (unsigned char *)cursor, REPO_INDEX);
+        if (!n || memchr(cursor, 0, n) || memchr(cursor, '\n', n)) return "Delegated metadata download failed.";
+        cursor[n] = 0;
+        docs.extras = cursor;
+        cursor += n + 1;
+    } else if (delegated) return "Refusing removal of delegated snapshot metadata.";
     const char *error = repo_verify(&docs, &state->catalog, 1);
     if (error) return error;
     uint32_t version = state->catalog.version;
@@ -962,7 +983,8 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
             return "Cannot read the repository cache.";
         if (automatic || upgrade || manual || state->browser) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
-        if (!strcmp(old.timestamp, "rotation") && !strcmp(old.targets, "pending")) {
+        if (!strcmp(old.timestamp, "rotation") && !old.extras &&
+            (!strcmp(old.targets, "pending") || !strcmp(old.targets, "pending-extras"))) {
             uint32_t pinned = repo_root_version(old.root);
             state->catalog.version = repo_version_number(old.snapshot);
             if (!pinned || !state->catalog.version) return "Invalid pending root.";
@@ -1020,6 +1042,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
                old.origin, hash, state->catalog.version, state->catalog.count);
         printf("Root version: %u\n", repo_root_version(old.root));
+        if (old.extras) puts("Delegated role: extras");
         if (system_trust(old.ca)) {
             printf("System CA bundle: %s\n", system_ca_path());
         } else if (old.ca) {
