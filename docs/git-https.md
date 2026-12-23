@@ -134,7 +134,10 @@ trusted path on the disk and set `GIT_SSL_CAINFO` to that path in the
 shell. Do not copy signing keys. The time and CA trust store need to
 be current. The diagnostic `httpsget URL /devkit/sdk/certs.pem` uses
 the same libcurl and Mbed TLS stack. This is a small GET/POST probe.
-The full curl command-line interface is outside this profile.
+The separate live image builds `/fat/bin/curl` with the same TLS library.
+The CLI defaults to `/etc/ssl/certs/ca-certificates.crt` and accepts
+`--cacert FILE` for a specific trust bundle. With this profile, curl
+initialization needs entropy even for `curl -q --version`.
 
 Headers, static archives, notices and a C example are installed in
 `/devkit/sdk/curl` and `/devkit/sdk/mbedtls`. See the
@@ -146,11 +149,41 @@ Use the developer compiler from the sourced environment.
 
 Start with a self-hosted UEFI image containing `/fat/bin/git`, a
 network connection, a working clock and entropy. For QEMU use 3 GiB
-RAM, virtio-net with DHCP and virtio-rng. Attach two fresh, writable
-exFAT volumes. Use 512 MiB at `/devkit` for SrvrOS and 1 GiB at `/out`
-for SrvrPorts and the finished image. Splitting the checkouts keeps
-each volume within the filesystem's file count limit. Neither needs
-an installed SDK, credentials or a copy of Git.
+RAM, virtio-net with DHCP and virtio-rng. The two layouts below
+use fresh writable exFAT volumes. The live image supplies Git and the SDK.
+
+### One workspace
+
+Use a kernel with the shared 32,768-node pool. Mount a fresh 1.5 GiB
+work volume (created with `tools/mk_exfat_image.py FILE --work-disk-1536m`)
+at `/out` using `mount exfat virtio0 /out`. Enter
+`run /fat/bin/sh` and replace REVISION with the published commit ID.
+
+```sh
+export PATH=/fat/bin:/
+dhcp
+export revision=REVISION
+git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /out/os
+sh /out/os/tools/selfhost/native/fetch.sh single
+sh /out/os/tools/selfhost/native/prepare.sh single
+sh /build/sdk/rebuild.sh usb
+/build/sdk/system/mkiso export-usb
+sync
+```
+
+Check each step before continuing. After reboot, remount at `/out` and
+resume from `prepare.sh single`. Preserve earlier exports before writing
+`/out/srvros.img`. The matching host commands are `make smoke-git-selfhost-single`
+and `make run-devkit-sources-single` using the variables below.
+This volume leaves room for the release cache and installed programs
+alongside the checkout and image. See the [live package guide](../tools/portkit/README.md)
+to build from the same source volume after a fresh boot.
+
+### Two workspaces
+
+For compatibility with the 8,192-file limit on older images, use
+512 MiB at `/devkit` for SrvrOS and 1 GiB at `/out` for SrvrPorts and
+the finished image.
 
 From the monitor, mount both disks and start the shell.
 
@@ -174,7 +207,7 @@ sh /devkit/os/tools/selfhost/native/fetch.sh
 
 Wait for `NATIVE_FETCH_READY`. The checkout can be quiet for many minutes.
 [fetch.sh](../tools/selfhost/native/fetch.sh) follows the parent gitlinks
-for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise and zlib. It also clones
+for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise, zlib and Lua. It also clones
 the pinned Limine protocol header, libarchive/bzip2 and XZ Embedded
 from GitHub. Only the dependencies required to build the image are needed.
 Use trusted repositories. The guest compiles and executes their contents.
@@ -225,6 +258,8 @@ compares compiler output to the guest's own manifests, checks the
 onboard sources and system trust, and boots the exported USB alone
 without networking. A final network boot of the exported image clones
 the pinned cJSON revision into RAM with no data disks attached.
+It compares a curl download against the checked-out license and checks
+that curl rejects the connection with an unrelated trust root.
 To additionally compare every onboard input to
 an existing independent SDK, pass `--reference PATH` directly to
 `tools/git_selfhost_smoke.py`. This option only reads the reference

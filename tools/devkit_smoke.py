@@ -8,11 +8,18 @@ import subprocess
 import sys
 import tempfile
 
-from devkit.stage import DEFAULT, TOOLS, ordered
+from devkit.stage import BUNDLED, DEFAULT, TOOLS, ordered
 from exfat_test_image import ExfatFixture
 from selfhost_smoke import ROOT, UEFI_LOADER, command, ovmf_args, run_guest
 
 CHECKS = {
+    "bsdtar": [b"BSDTAR_SMOKE_OK"],
+    "mpfr": [b"MPFR_SMOKE_OK"],
+    "mpc": [b"MPC_SMOKE_OK"],
+    "gmp": [b"GMP_SMOKE_OK"],
+    "bash": [b"BASH_SMOKE_OK"],
+    "binutils": [b"srvr_square(int)", b"srvr_square", b"probe.s:5", b"GNU_BINUTILS_OK",
+                 b"DLFCN_SMOKE_OK", b"GNU_MODULE_OK"],
     "git": [b"GIT_HISTORY_OK", b"GIT_MERGE_OK"],
     "nano": [b"NANO_PTY_OK"],
     "python3": [b"CPYTHON_SMOKE_OK"],
@@ -129,16 +136,31 @@ def run(args):
                 raise RuntimeError("development compiler failed")
             for name in tools:
                 expected = [*CHECKS.get(name, []), ("DEVKIT_"+name.upper()+"_OK").encode()]
+                if name == "python3":
+                    expected.extend([b"CPYTHON_ZLIB_OK", b"CPYTHON_SQLITE_WRITE_OK"])
                 ok = check_run(serial, wait, output, name+"/test.sh", expected)
                 print(name, "PASS" if ok else "FAILED", flush=True)
                 if not ok:
                     errors.append(name)
+            if {"gcc", "binutils"}.issubset(tools) and not {"gcc", "binutils"}.intersection(errors):
+                if not check_run(serial, wait, output, "gcc/check-gnu.sh",
+                                 [b"gnu.o: gnu.c gnu.h", b"GCC_GNU_C_OK", b"multiply", b"gnu.c:4",
+                                  b"GCC_GNU_CXX_OK", b"GCC_GNU_OK"]):
+                    errors.append("gcc-gnu")
+                else:
+                    print("GNU C and C++ linking passed", flush=True)
         else:
             command(serial, wait, "run /devkit/sdk/bin/cc --version", b"SrvrOS cc (TinyCC")
             if "git" in tools and "git" not in errors:
                 if not check_run(serial, wait, output, "reopen.sh", [b"GIT_REOPEN_OK"]):
                     raise RuntimeError("persisted Git repository check failed")
             probes = {
+                "bsdtar": [("bin/bsdtar -tf /devkit/sdk/bsdtar/demo.tar.gz", [b"demo/src/example.h"])],
+                "bash": [("bin/bash -c true", [])],
+                "binutils": [("binutils/dltest /devkit/sdk/binutils/add.so", [b"DLFCN_SMOKE_OK"]),
+                             ("bin/c++filt _Z11srvr_squarei", [b"srvr_square(int)"]),
+                             ("bin/addr2line -f -s -j .text -e /devkit/sdk/binutils/combined.o 0",
+                              [b"srvr_square", b"probe.s:5"])],
                 "gdb": [("bin/gdb -nx -batch -x /devkit/sdk/gdb/smoke.gdb /devkit/sdk/gdb/probe.o",
                          CHECKS["gdb"])],
                 "python3": [("bin/python3 -V", [b"Python 3.10.19"])],
@@ -149,12 +171,21 @@ def run(args):
                 "ninja": [("bin/ninja --version", [b"1.7.2"])],
                 "cmake": [("bin/cmake -P /devkit/sdk/cmake/smoke.cmake", [CHECKS["cmake"][0]])],
             }
+            if not args.installed:
+                probes["python3"].append(("bin/python3 -B -S /devkit/sdk/python3/sqlite_smoke.py "
+                                          "read /devkit/sdk/python3/smoke.db", [b"CPYTHON_SQLITE_READ_OK"]))
+            libs = ""
+            for lib in ("gmp", "mpfr", "mpc"):
+                libs = f" -l{lib}" + libs
+                path = f"/devkit/sdk/{lib}"
+                probes[lib] = [(f"bin/cc -o {path}/reopen {path}/probe.c{libs}", []),
+                               (lib + "/reopen", CHECKS[lib])]
             for name, commands in probes.items():
                 if name in tools and name not in errors:
                     for program, markers in commands:
                         if not check_program(serial, wait, output, "/devkit/sdk/" + program, markers):
                             raise RuntimeError("persisted tool failed: " + program)
-            if set(tools) == set(TOOLS) and not errors:
+            if set(BUNDLED).issubset(tools) and not errors:
                 errors.extend(integrated_checks(serial, wait, output))
         command(serial, wait, "fsck /devkit", b"leaks=0 fat=0 errors=0 ok", 180)
         command(serial, wait, "sync", b"sync: complete", 180)
@@ -182,6 +213,11 @@ def verify_install(disk, tools, errors):
                 "lib/libsrvrui.a": b"!<arch>\n", "lib/crt.o": b"\x7fELF"}
     if "gcc" in tools and "gcc" not in errors:
         required.update({"gcc/cc1": b"\x7fELF", "gcc/cc1plus": b"\x7fELF"})
+    for lib in ("gmp", "mpfr", "mpc"):
+        if lib in tools and lib not in errors:
+            required[f"lib/lib{lib}.a"] = b"!<arch>\n"
+            if not disk.read(f"sdk/include/{lib}.h"):
+                raise RuntimeError("missing installed header for " + lib)
     if "uclibcxx" in tools and "uclibcxx" not in errors:
         required["uclibcxx/libuclibcxx.a"] = b"!<arch>\n"
     for path, magic in required.items():
