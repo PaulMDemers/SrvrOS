@@ -10,6 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### ChipCommon return and ChipControl write refusal · 23 December 2026
+
+**Both station fixtures reached the first BAR write after 330 reads.
+The [RAM owner](macbookpro11-2-bcm4360-query.md#chipcommon-return-and-chipcontrol-write-refusal)
+refused it before the store.** Requests 29 and 30 selected ChipCommon
+0x18000000 and its first wrapper 0x18100000 in RAM, matching captured
+EROM words 3 and 6. STA attempted W4 0x00000000 at +0x28, equal to
+the measured read 96. The older traces used synthetic 0x12340000.
+
+Host-only change `a34570184` extends `6144ce311` on the same pins. Main
+`f70857f9c` and open PRs were reviewed. Each station variant on each
+RP03 profile rejected 9,721 faults and eleven exit changes. Both
+retained all 32 earlier stops, including the selector 29 refusals.
+The host guard made the register page inaccessible during the attempted
+echo. All 68 normal and sanitized results agreed. All 181 Pro Python
+tests, the hosted query and Air regressions passed. Freestanding Air
+adapter instructions and relocations matched the previous build.
+
+Two local checks protected both simulated BARs from selector 30's
+return through interruption. STA echoed each of 69 values substituted
+after read 96. Only the measured zero met the expected stop. Each
+fixture on each profile rejected every write in 7,360 address and
+width checks, including changes to the high 32 address bits.
+
+No live PCI or MMIO access, DMA grant, driver deadline or boot changes.
+The first write remains blocked. Equal values alone cannot establish
+that a live store is safe. The [containment and recovery criteria](macbookpro11-2-bcm4360-reset-trial.md)
+still apply before any hardware trial.
+
+**Next RAM-only question.** Does suppressing the echo in a separate
+hosted model change which selector STA requests next? Keep the two
+write refusals in the bounded owner as controls.
+
 ### R11 footer and selector 29 · 23 December 2026
 
 **Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-footer-and-selector-29)
@@ -28,7 +61,7 @@ normal and sanitized receipts agreed. All 181 Pro Python tests and the
 hosted attach, query and detach regression passed. No hardware access,
 DMA grant, deadline or boot changes.
 
-**Next RAM-only question.** Can both variants model selectors 29 and
+**Question after the R11 footer.** Can both variants model selectors 29 and
 30, verify the ChipCommon pair and refuse the write at +0x28?
 Keep the selector 29 refusals as controls.
 
