@@ -11850,3 +11850,30 @@ moves deferred 72 including all recorded conflicts with the original
 timestamps as inputs. This does not establish live timing or visibility.
 The first link reused the older syscall object. Corrected the target
 before staging and verified the relocation to pro121_launch_try.
+
+Exact stage 8dcfa4c11d481eaf from 29a07e107, kernel SHA-256
+`0eb66bfde56ddd35e752dac63be3e4cfcd98060f7af83b55602d08701beb679a`.
+Built with make pro121-launch, tools/pro121_coop_stage.py --launch
+and tools/pro121_defer_smoke.py 8dcfa4c11d481eaf --launch. Q35
+refused physical probes. One synthetic 100 µs delay hint per rectangle
+forced 133 retries in 266 attempts. Verified 6284 actual chunks, 96
+automatic moves, 16 QMP-driven drag updates, zero pending retries,
+saved USB log, clean unmount and automatic reset. No native timing
+credit. VM result SHA-256
+`fbe256045de04cc2ab47c12f244caa0f9349fd3ac8dcdb5886870a46dd42af81`.
+VM exit SHA-256
+`65127c26ff82b821c10e6b7fe48426acec5092001ba19bdd16c9fd115257df8b`.
+Five altered receipts rejected. Prior wide native result reproduced.
+All 71 tests in the expanded timing and presentation suite passed.
+
+Local `../hardware-macbookpro12-1/launch-8dcfa4c11d481eaf/` on
+Ubuntu boot 2e29697d-1c51-4a02-8597-4e994eb18e5e verified via dry
+run. Checked stage, desktop, VM evidence, USB 8ADF-57E0, exFAT
+inspector, EFI 8021-69D8, Ubuntu loaders, current 67797f99737744c2
+and recovery f9cbab44a38847a8. Known GRUB device lookup warnings.
+Menu unchanged and next_entry directly verified empty. Native run
+pending with `sudo python3 -I launch.py --run`. Watch the sweeps,
+drag horizontally on prompt, then release and wait for automatic
+return. Collect with `python3 -I -B collect.py`. Compare launch
+exceptions, delays, actual chunk intersections, pointer events and
+operator feedback on tearing and lag with 85141327db48a269.
