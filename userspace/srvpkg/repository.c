@@ -595,16 +595,22 @@ const char *package_clean(const char *home, int preview, int automatic) {
 
 /* Local maintenance is independent of catalog availability and trust. Each
  * policy has its own consent record, checked while holding the repo lock. */
-static const char *maintenance_settings(int dir, const char *home, const char *name, const char *action) {
+static const char *maintenance_settings(int dir, const char *home, const char *name, const char *action,
+                                        int on_crash) {
     static const char consent[] = "enabled\n";
-    char record[sizeof(consent)];
+    char record[sizeof(SRV_PACKAGE_CRASH_POLICY)];
+    int rollback = !strcmp(name, "auto-rollback");
     int cleanup = !strcmp(name, "auto-clean");
     const char *label = cleanup ? "package cleanup" :
-        !strcmp(name, "auto-rollback") ? "launch rollback" : "dependency removal";
-    int enabled = package_read_record(dir, name, record, sizeof(record)) && !strcmp(record, consent);
+        rollback ? "launch rollback" : "dependency removal";
+    int saved = package_read_record(dir, name, record, sizeof(record));
+    int crashes = rollback && saved && !strcmp(record, SRV_PACKAGE_CRASH_POLICY);
+    int enabled = crashes || (saved && !strcmp(record, consent));
     int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
     if (!strcmp(action, "enable")) {
-        if (!save_record(dir, name, consent, sizeof(consent) - 1, 0600))
+        crashes = rollback && on_crash;
+        const char *value = crashes ? SRV_PACKAGE_CRASH_POLICY : consent;
+        if (!save_record(dir, name, value, strlen(value), 0600))
             return "Cannot enable automatic maintenance.";
         enabled = 1;
     } else if (!strcmp(action, "disable")) {
@@ -629,6 +635,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
         return error;
     }
     printf("Automatic %s %s.\n", label, enabled ? "enabled" : "disabled");
+    if (rollback) printf("Rollback after a crash %s.\n", enabled && crashes ? "enabled" : "disabled");
     return NULL;
 }
 
@@ -646,11 +653,11 @@ const char *package_repository(const char *home, int argc, char **argv) {
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
         if (maintenance) {
-            error = maintenance_settings(dir, home, argv[1], argv[2]);
+            error = maintenance_settings(dir, home, argv[1], argv[2], argc == 4);
             /* Deactivate first, then reclaim files even if removal was off.
              * A cleanup failure cannot undo an already completed removal. */
             if (!error && removal && (sweep || !strcmp(argv[2], "check"))) {
-                const char *warning = maintenance_settings(dir, home, "auto-clean", "sweep");
+                const char *warning = maintenance_settings(dir, home, "auto-clean", "sweep", 0);
                 if (warning) fprintf(stderr, "Automatic package cleanup deferred. %s\n", warning);
             }
         } else {

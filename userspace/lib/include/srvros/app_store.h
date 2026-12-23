@@ -94,6 +94,15 @@ int srv_bundle_launch_lock(const char *home, const char *selector);
 /* Only after bundle validation or the executable loader rejects a profile
  * app by ID. Caller still holds and must close the launch lock. */
 int srv_package_recover_launch(const char *home, const char *application, int lock);
+/* Capture the exact profile generation under the launch lock. Finish only
+ * after reaping this child, with a POSIX wait status, never a shell code. */
+#define SRV_PACKAGE_CRASH_POLICY "enabled\non-crash\n"
+struct srv_package_watch {
+    char home[SRV_BUNDLE_PATH], application[SRV_BUNDLE_ID];
+    char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
+};
+int srv_package_watch_start(const char *home, const char *root, struct srv_package_watch *watch);
+int srv_package_watch_finish(const struct srv_package_watch *watch, int status);
 #define SRV_PACKAGE_RECOVERY_FORMAT "%s\n%s\n%s\n%s\n" /* package, signer, current, previous */
 #define SRV_PACKAGE_RECOVERY_BYTES (SRV_BUNDLE_ID + 70 + 2 * SRV_PACKAGE_GENERATION)
 enum srv_bundle_result srv_bundle_find_profile(const char *home, const char *id, struct srv_bundle *out);
