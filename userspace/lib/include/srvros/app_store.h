@@ -48,6 +48,17 @@ int srv_package_compare_release(const struct srv_package_identity *a, const stru
 enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,
     const struct srv_package_receipt *receipt, srv_package_populate populate, void *context,
     struct srv_package_listing *expected);
+#define SRV_PACKAGE_GROUP_MAX 16
+struct srv_package_change {
+    struct srv_package_listing *active;
+    const struct srv_package_receipt *receipt;
+    void *context;
+};
+enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
+    unsigned count, srv_package_populate populate);
+enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,
+    unsigned count);
+
 struct srv_package_inventory {
     unsigned count;
     struct srv_package_listing items[SRV_BUNDLE_LOOKUP_MAX];

@@ -253,7 +253,62 @@ static const char *app_settings(int dir, const struct repo_documents *docs, cons
     return NULL;
 }
 
-static const char *upgrade_apps(int dir, int fd, struct state *state, const struct repo_documents *docs,
+/* Keep only releases that could not activate on their own. The bounds
+ * match the foreground planner and include expanded payloads. */
+struct deferred {
+    struct srv_package_change items[SRV_PACKAGE_GROUP_MAX];
+    unsigned count;
+    size_t bytes;
+};
+
+static int requires(const struct srv_package_receipt *a, const struct srv_package_receipt *b) {
+    for (unsigned i = 0; i < a->dependencies; i++)
+        if (!strcmp(a->requires[i].id, b->package.id)) return 1;
+    return 0;
+}
+
+static const char *record_upgrade(int dir, const struct srv_package_listing *item) {
+    printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
+    return app_policy(dir, item, 1) ? NULL : "Updated, but could not renew automatic updates.";
+}
+
+/* Group connected pins, including multiple apps sharing one dependency.
+ * A broken group must not prevent unrelated groups from activating. */
+static const char *apply_deferred(int dir, const char *home, const struct deferred *pending) {
+    unsigned used = 0;
+    const char *failure = NULL;
+    for (unsigned i = 0; i < pending->count; i++) {
+        if (used & (1u << i)) continue;
+        struct srv_package_change group[SRV_PACKAGE_GROUP_MAX] = {pending->items[i]};
+        unsigned count = 1;
+        used |= 1u << i;
+        for (unsigned j = 0; j < count; j++) {
+            for (unsigned k = 0; k < pending->count; k++) {
+                if (used & (1u << k)) continue;
+                const struct srv_package_receipt *other = pending->items[k].receipt;
+                if (requires(group[j].receipt, other) || requires(other, group[j].receipt)) {
+                    group[count++] = pending->items[k];
+                    used |= 1u << k;
+                }
+            }
+        }
+        const char *error = NULL;
+        for (unsigned j = 0; j < count; j++)
+            if (!app_policy(dir, group[j].active, 0)) error = "Automatic update disabled during download.";
+        if (!error) error = package_upgrade_set(home, group, count);
+        if (!error) for (unsigned j = 0; j < count; j++) {
+            const char *warning = record_upgrade(dir, group[j].active);
+            if (warning) error = warning;
+        }
+        if (error) {
+            fprintf(stderr, "%s: %s\n", group[0].active->package.id, error);
+            failure = "One or more automatic updates failed.";
+        }
+    }
+    return failure;
+}
+
+static const char *collect_apps(struct deferred *pending, int dir, int fd, struct state *state, const struct repo_documents *docs,
                                 const char *home, struct srv_package_inventory *inventory, const char *baseline) {
     if (!policy(dir, docs, 0)) return "Automatic catalog refresh is disabled for this source.";
     struct repo_documents source = *docs;
@@ -287,19 +342,33 @@ static const char *upgrade_apps(int dir, int fd, struct state *state, const stru
         if (!app_policy(dir, item, 0)) error = "Automatic update disabled during download.";
         if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
         if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
-        /* Never resolve or install new dependencies without explicit consent. */
+        if (!error && srv_package_check(home, pkg->application, &pkg->receipt) == SRV_PACKAGE_DEPENDENCY) {
+            if (pending->count == SRV_PACKAGE_GROUP_MAX || pkg->tar_size > (64u << 20) - pending->bytes)
+                error = "Automatic dependency plan exceeds 16 packages or 64 MiB.";
+            else {
+                pending->bytes += pkg->tar_size;
+                pending->items[pending->count++] = (struct srv_package_change){item, &pkg->receipt, pkg};
+                continue;
+            }
+        }
         if (!error) error = package_upgrade(pkg, home, item);
         package_release(pkg);
-        if (!error) {
-            printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
-            if (!app_policy(dir, item, 1)) error = "Updated, but could not renew automatic updates.";
-        }
+        if (!error) error = record_upgrade(dir, item);
         if (error) {
             fprintf(stderr, "%s: %s\n", item->package.id, error);
             failure = "One or more automatic updates failed.";
         }
     }
-    return failure;
+    const char *error = apply_deferred(dir, home, pending);
+    return error ? error : failure;
+}
+
+static const char *upgrade_apps(int dir, int fd, struct state *state, const struct repo_documents *docs,
+                                const char *home, struct srv_package_inventory *inventory, const char *baseline) {
+    struct deferred pending = {0};
+    const char *error = collect_apps(&pending, dir, fd, state, docs, home, inventory, baseline);
+    for (unsigned i = 0; i < pending.count; i++) package_release(pending.items[i].context);
+    return error;
 }
 
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {

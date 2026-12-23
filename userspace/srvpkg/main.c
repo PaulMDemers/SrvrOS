@@ -37,6 +37,7 @@ static int usage(int error) {
           "       srvpkg install --repo PACKAGE-ID\n"
           "       srvpkg list\n"
           "       srvpkg rollback PACKAGE-ID\n"
+          "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg clean\n"
           "       srvpkg remove PACKAGE-ID\n"
           "       srvpkg trust PUBLIC-KEY-FILE PUBLISHER\n", error ? stderr : stdout);
@@ -89,6 +90,25 @@ static int list_installed(const char *home) {
     return error ? fail(error) : 0;
 }
 
+static int rollback_group(const char *home, unsigned count, char **ids) {
+    if (!home) return fail("An active persistent profile is required.");
+    if (count > SRV_PACKAGE_GROUP_MAX) return fail("Too many packages for group rollback.");
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    if (!inventory) return fail("Cannot allocate package inventory.");
+    struct srv_package_listing *items[SRV_PACKAGE_GROUP_MAX] = {0};
+    const char *error = srv_package_store_error(srv_package_list(home, inventory));
+    for (unsigned i = 0; !error && i < count; i++) {
+        for (unsigned j = 0; j < inventory->count; j++)
+            if (!strcmp(ids[i], inventory->items[j].package.id)) items[i] = inventory->items + j;
+        if (!items[i]) error = "Package is not active in this profile.";
+    }
+    if (!error) error = srv_package_store_error(srv_package_rollback_group(home, items, count));
+    if (!error) for (unsigned i = 0; i < count; i++)
+        printf("Activated %s %s-%u.\n", ids[i], items[i]->package.version, items[i]->package.revision);
+    free(inventory);
+    return error ? fail(error) : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) return usage(0);
     struct srv_profile_session profile;
@@ -102,6 +122,8 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
+        return rollback_group(home, argc - 3, argv + 3);
     if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
         (argc == 3 && !strcmp(argv[1], "auto-refresh") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") ||
