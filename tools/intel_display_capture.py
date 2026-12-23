@@ -748,6 +748,12 @@ def pro121_wake(text):
 
 def pro121_guards(text,wake,timeline):
     rows=[line for line in text.splitlines() if line.startswith('pro121-guard:')]
+    # The sustained desktop appends one positional session record after
+    # the named wake observations. Require its exact shape and position.
+    if 'pro121-coverage:' in text:
+        if not rows or not re.fullmatch(r'pro121-guard:(?: [0-9]{1,20}){5}',rows[-1]):
+            raise ValueError('missing Pro desktop guard interval')
+        rows.pop()
     header=re.fullmatch(r'pro121-guard: awake_us=(\d+) samples=10 complete=1 slot_us=2500',
                         rows[0] if rows else '')
     if len(rows)!=11 or not header or not int(header[1]):

@@ -296,6 +296,12 @@ class ProCompletion(unittest.TestCase):
         self.assertEqual(report['groups']['extra']['busy_endpoints'],4)
         self.assertEqual(report['groups']['extra']['became_busy'],3)
         self.assertEqual(report['groups']['usual']['became_idle'],2)
+        rows.extend(['pro121-guard: 1 900 0 0 0','pro121-coverage: 0'])
+        self.assertEqual(decode(),report)
+        for bad in ('1 900 0 0', '1 900 0 0 0\npro121-guard: 1 900 0 0 0'):
+            with self.assertRaises(ValueError):
+                decode(('1 900 0 0 0',bad))
+        del rows[-2:]
         self.assertFalse(decode(('extra_us=1600','extra_us=2600'))['timing_matched'])
         self.assertFalse(decode(('idle=31','idle=63'))['engine_ack_open'])
         for edit in [('complete=1','complete=0'),('point=2','point=3'),('extra=2','extra=0'),

@@ -7,8 +7,25 @@ FIELDS = ('attempts', 'rectangles', 'retries', 'limits', 'sizes', 'controls',
           'max_wait_us', 'max_write_us')
 
 
+def guard_records(text):
+    # The physical GPU wake audit also uses pro121-guard: for its named
+    # fields. Only the desktop produces positional rows. Preserve strict
+    # rejection of duplicates, malformed rows and embedded tags.
+    tag = 'pro121-guard:'
+    audit = re.compile(r'pro121-guard: (?:awake_us=\d+ samples=\d+ complete=\d+ slot_us=\d+'
+                       r'|block=\d+ point=\d+ extra=\d+ extra_us=\d+ start_us=\d+ end_us=\d+'
+                       r' idle=\d+(?:,\d+){4})')
+    lines = [line for line in text.splitlines() if tag in line and not audit.fullmatch(line)]
+    return records('\n'.join(lines), tag, 5)
+
+
+def has_coverage(text):
+    return bool(guard_records(text)) or any(tag in text for tag in (
+        'pro121-coverage:', 'pro121-drag-total:', 'pro121-drag-us:'))
+
+
 def coverage(text, scan, writes, begin, end, vm):
-    [(opened, closed, live, remaining, truncated)] = records(text, 'pro121-guard:', 5)
+    [(opened, closed, live, remaining, truncated)] = guard_records(text)
     if live or remaining or truncated or not 0 < opened <= begin < end <= closed:
         raise ValueError('invalid guard lifetime or incomplete detail')
     groups = records(text, 'pro121-coverage:', 15)

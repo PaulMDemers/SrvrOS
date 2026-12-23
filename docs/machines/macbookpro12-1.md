@@ -12137,3 +12137,56 @@ release, then wait for automatic Ubuntu return. Collect with
 count and duration, release, queue ages, size and limit fallbacks,
 physical overlap and user observations. Treat absent sustained input
 or release as incomplete interactive coverage.
+
+### 2026-12-22 · Native sustained drag return e4ab021673b81a78
+
+Ubuntu boot 064427c8-3074-45a7-937b-7fda337978e4, USB session
+00066345005b4c4f-00, normal exit after 15003449 µs, cleanup passed.
+Automatic Ubuntu return per operator convention. No pending GRUB
+entry, matched menu, EFI payload, Ubuntu loaders and recovery.
+Only .srvros/meta changed among existing USB files. Calibrated 100 Hz
+tick, both SSD engine samples running without active commands, Wi-Fi
+fenced, translation off, GPU initialization writes, retirement and
+grant zero. No production or hardware changes. Do not rearm.
+
+The original collector rejected the shared pro121-guard tag. The
+native GPU wake comparison emits eleven named records before the
+desktop appends its numeric interval. Fixed both host readers and
+replayed the original archive without modifying the diagnostic.
+Boot and exit wake checks agree. Previous diagonal and sustained VM
+receipts reproduced. Local `python3 -I -B collect.py` in
+`../hardware-macbookpro12-1/sustain-e4ab021673b81a78/` passed.
+Exit SHA-256 `481fe81d9d9fe049800d1f314bd497e2380be5d1658446c72d9c3c6e16e439d2`.
+Result SHA-256 `95ef3470e2cc089e67fa89972c8360c4b16f6b50cda671439310041e38e75fc6`.
+
+Operator reported substantial improvement and possible tearing at drag
+onset. Kernel and desktop agreed on 2471061984 bytes across 754 frames.
+Guard interval 15092891 µs, no pending retries, incomplete writes or
+truncation. All 16 stops completed. First 96 automatic and 16 manual
+updates had no measured vertical band or strip intersections. The first
+manual write covered rows 308–1087, starting at scanline 1104 after
+4132 µs of deferral. The sampling does not establish visible pixels.
+
+| Interval | Rectangles | Retries | Size fallback | Strips | Strip intersections |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Startup | 10 | 2 | 4 | 761 | 5 |
+| Detailed | 170 | 111 | 0 | 6721 | 0 |
+| Sustained | 589 | 454 | 46 | 32001 | 55 |
+
+No wait-limit fallbacks, unknown brackets, flagged stale launches or
+admitted copy overruns. The 587 later motion updates spanned 8755970 µs.
+Mean poll through ordering 9.795 ms, including 4.659 ms composition
+and 5.119 ms upload plus waiting. Peak 16.014 ms. Queue latest mean
+205 µs over 651 samples, separately measured. No Help drag release
+was recorded before shutdown. Last motion ended 15101 µs before
+guard close. Native release coverage remains unverified.
+
+Size fallback is the leading candidate for remaining exposure. The
+aggregates cannot associate hits with specific rectangles or date a
+visible tear. Next isolate by launch decision and time since press,
+record bounded examples of affected geometry and distinguish release
+from desktop shutdown before considering any larger limits.
+
+Host validation passed after rebuilding missing test adapters via
+`make -j2 test-pro121-wake`. All 56 Python tests passed across wake,
+i915, presentation, timing and one-shot handling.

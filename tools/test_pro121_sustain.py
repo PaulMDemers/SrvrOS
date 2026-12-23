@@ -1,6 +1,6 @@
 """Whole-session evidence must remain consistent past the sample boundary."""
 import unittest
-from pro121_sustain import coverage
+from pro121_sustain import coverage, has_coverage
 
 
 LOG = """pro121-guard: 1 900 0 0 0
@@ -20,6 +20,20 @@ def score(text):
 
 
 class Sustain(unittest.TestCase):
+    def test_native_wake_records(self):
+        audit = ('pro121-guard: awake_us=2037 samples=10 complete=1 slot_us=2500\n'
+                 'pro121-guard: block=0 point=0 extra=0 extra_us=0 start_us=2041 end_us=2043 '
+                 'idle=12582943,31,16,16,31\n')
+        self.assertFalse(has_coverage(audit))
+        self.assertTrue(has_coverage(audit+LOG))
+        self.assertEqual(score(audit+LOG), score(LOG))
+        for bad in ('pro121-guard: 1 900 0 0 0\n', 'pro121-guard: 1 900 0 0\n',
+                    'pro121-guard: block=invalid\n', 'prefix pro121-guard: 1 900 0 0 0\n'):
+            with self.assertRaises(ValueError):
+                score(audit+bad+LOG)
+        with self.assertRaises(ValueError):
+            score(audit+LOG.partition('\n')[2])
+
     def test_proof(self):
         result = score(LOG)
         self.assertTrue(result['released_after_motion'])

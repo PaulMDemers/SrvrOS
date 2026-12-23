@@ -4,6 +4,7 @@ from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
 from pro121_launch import DIAGONAL
+from pro121_sustain import coverage,has_coverage
 
 
 def overlap(first,last,top,bottom):
@@ -121,8 +122,7 @@ def measure(text,vm=False):
     if diagonal:
         result['diagonal']=dict(manual=sum(bool(f['dx'] and f['dy']) for f in frames[96:]),
                                 after_write_us=stats([f['after_write_us'] for f in frames]))
-    if any(tag in text for tag in ('pro121-guard:', 'pro121-coverage:', 'pro121-drag-total:', 'pro121-drag-us:')):
-        from pro121_sustain import coverage
+    if has_coverage(text):
         if not diagonal:
             raise ValueError('unexpected sustained profile')
         result['guard']=coverage(text,result,writes,begin,end,vm)
