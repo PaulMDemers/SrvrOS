@@ -265,6 +265,14 @@ static void test_s3_receipt(bool extra) {
                 snapshot_bytes+=16;
                 assert(workspace_log_s3_prepare(false) && receipt.cycle==cycle);
                 assert(!strcmp(previous,receipt.source) && !find(receipt.target));
+                receipt_test=false;
+                if (cycle==2) {
+                    assert(workspace_log_s3_park_checkpoint());
+                    assert(strstr(path,"/00000002-park.log") && find(path)->node.size==snapshot_bytes);
+                    snapshot_bytes+=8;
+                    assert(!workspace_log_s3_park_checkpoint() && !find(receipt.target));
+                } else assert(!workspace_log_s3_park_checkpoint());
+                receipt_test=true;
                 assert(workspace_log_s3_check(parent) && workspace_log_s3_save(parent));
                 assert(!workspace_log_s3_prepare(false));
                 receipt_test=false;
@@ -276,7 +284,7 @@ static void test_s3_receipt(bool extra) {
                 assert(first->node.size==192 && first->bytes[191]==191);
                 receipt_test=true;
             }
-            assert(writes==keep+14);
+            assert(writes==keep+15);
             receipt_test=false;
             puts("workspace-log: PASS three chained S3 cycles, separate names and stale prefix refusal");
         }

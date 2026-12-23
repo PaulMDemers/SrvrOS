@@ -37,3 +37,23 @@ static unsigned air_command_probe(const struct air_routes *s) {
         !lapic_periodic_timer_paused()) return 24;
     return signal;
 }
+
+/* The last register check can fail after the USB driver cleared
+ * bus mastering but before it reached the platform callback. Do not
+ * run the live-controller shutdown on an already halted controller. */
+static bool air_abort_fenced(const struct pci_device *p) {
+    return air_dma_ready() && air_usb_selected(p,2,AIR_USB_BAR) &&
+        xhci_air72_wake(p)==XHCI_AIR_MATCH && air_usb_selected(p,2,AIR_USB_BAR) && air_dma_ready();
+}
+
+/* Awake refusal only. No firmware ran, so no PCI repair is permissible.
+ * Consume the fresh arena once, using the same disk checks as wake. */
+static bool air_abort_rebuild(struct air_routes *s,struct air_peer_hold *hold) {
+    const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
+    if (!s->retained || !hold->retained || !hold->wlan_parked || !scheduler_s3_parked() ||
+        !lapic_periodic_timer_paused() || !air_dma_ready() || !air_peers_check(hold,false) ||
+        !air_routes_check(s,false) || !air_usb_recheck(s,2) ||
+        xhci_air72_reset(p)!=XHCI_AIR_RESET_OK || !air_dma_ready() ||
+        !air_peers_check(hold,false) || !air_routes_check(s,false)) return false;
+    return !air_command_probe(s);
+}

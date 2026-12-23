@@ -753,6 +753,23 @@ uint64_t workspace_log_s3_save(struct block_device *parent) {
     return ticket;
 }
 
+/* Save the second request while the original disk is still writable.
+ * This evidence never authorizes a remount or advances the wake chain. */
+bool workspace_log_s3_park_checkpoint(void) {
+    if (!receipt.armed || receipt.cycle!=2 || receipt.checked || receipt.committed ||
+        !directory[0] || enabled || busy || !healthy || !workspace_active() ||
+        scheduler_s3_parked() || scheduler_io_active()) return false;
+    uint64_t flags,total=0;
+    if (!begin(&flags)) return false;
+    copy(path+receipt_prefix(path,receipt.cycle),"park.log");
+    uint64_t count=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    bool ok=count==total && count>receipt.startup && !vfs_lookup(path) &&
+        !vfs_lookup(receipt.target) && receipt_matches(receipt.source,receipt.startup) &&
+        fs_write_file(path,(const uint8_t *)snapshot,count) && receipt_matches(path,count);
+    end(flags);
+    return ok && workspace_flush_committed();
+}
+
 /* The parked receipt is immutable. Save a new prefix before each
  * potentially blocking device transition, without sampling those devices
  * or running the ordinary periodic writer. Never replace an older file. */

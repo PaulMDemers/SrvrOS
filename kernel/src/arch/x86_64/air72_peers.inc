@@ -125,10 +125,7 @@ static bool air_dormant_paths(void) {
     return true;
 }
 
-static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
-    const struct pci_device *usb = pci_device_at(3);
-    if (pci_device_count() != 26 || !usb || usb->bus || usb->device != 20 || usb->function ||
-        pci_read_config32(usb, 0) != 0x9cb18086 || pci_read_config16(usb, 4) != 2) return false;
+static bool air_peer_devices(struct air_peer_hold *hold, bool capture) {
     if (hold->retained && (!hold->wlan_parked || !air_dormant_paths())) return false;
     for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
         const struct air_peer_spec *s = &air_peers[i];
@@ -143,6 +140,13 @@ static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
     }
     hold->checked++;
     return true;
+}
+
+static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
+    const struct pci_device *usb = pci_device_at(3);
+    if (pci_device_count() != 26 || !usb || usb->bus || usb->device != 20 || usb->function ||
+        pci_read_config32(usb, 0) != 0x9cb18086 || pci_read_config16(usb, 4) != 2) return false;
+    return air_peer_devices(hold,capture);
 }
 
 static bool air_peers_begin(struct air_peer_hold *hold) {

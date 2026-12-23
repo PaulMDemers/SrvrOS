@@ -3,6 +3,7 @@
 #include <srvros/acpi.h>
 #include <srvros/arch.h>
 #include <srvros/console.h>
+#include <srvros/block.h>
 #include <srvros/display_profile.h>
 #include <srvros/display_present.h>
 #include <srvros/gui.h>
@@ -722,7 +723,7 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=46 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=47 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -739,7 +740,16 @@ bool s3_air72_rearm(uint64_t pid) {
         air_trace.stage!=5 || !workspace_active() || !s3_air72_hold_display(pid)) return false;
     bool dma=air_dma_ready();
     bool acpi=inw(0x1804)==1 && !inw(0x1802);
-    bool paths=air_dormant_paths();
+    /* Sample the retained topology while we can still report a refusal.
+     * The entry path repeats these checks with USB bus mastering off. */
+    struct air_peer_hold h={.retained=true,.wlan_parked=true};
+    struct air_routes routes={.retained=true};
+    bool peers=air_peer_devices(&h,true);
+    bool windows=peers && air_routes_check(&routes,true) && air_bus_unchanged(&routes);
+    bool paths=windows && air_routes_check(&routes,false) && air_peer_devices(&h,false);
+    console_printf("air72-repeat: peers=%u windows=%u checked=%u bus=%u pm=%x ec=%x\n",
+        (uint64_t)peers,(uint64_t)windows,(uint64_t)h.checked,(uint64_t)h.failed_bus,
+        (uint64_t)s3_read_status(S3_STATUS_AIR72),(uint64_t)inb(0x66));
     bool usb=dma && acpi && paths && xhci_air72_rearm();
     console_printf("air72-retained: dma=%u acpi=%u paths=%u usb=%u\n",
         (uint64_t)dma,(uint64_t)acpi,(uint64_t)paths,(uint64_t)usb);
@@ -1097,6 +1107,33 @@ static bool air_resume_dispatch(struct air72_interval *interval) {
 #include "air72_mtrr.inc"
 #include "air72_entry.inc"
 
+/* Called inside the halted USB callback, IRQs masked. A failed rebuild
+ * is terminal. In particular, never fall through to a second HCRST. */
+void s3_air72_abort_repeat(uint64_t ticket) {
+    struct air_peer_hold hold={.retained=true,.wlan_parked=true};
+    struct air_routes routes={.retained=true};
+    struct s3_timer_window timer={0};
+    bool safe=air_online && !air_saved_ticket && !air_abort_ticket && ticket==3 &&
+        !workspace_active() && workspace_sleep_parked(ticket) && !scheduler_s3_parked() &&
+        !air_home_routes.captured && s3_air72_hold_display(air_display_pid) &&
+        inw(AIR_PM1)==1 && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40) &&
+        air_dma_ready() && air_peers_begin(&hold) && air_routes_check(&routes,true) &&
+        air_bus_unchanged(&routes);
+    console_printf("air72-abort: stage=%u safe=%u sleep=0\n",(uint64_t)air_trace.stage,(uint64_t)safe);
+    if (safe && s3_interrupts_pause(&timer)) {
+        air_abort_ticket=ticket;
+        bool rebuilt=air_abort_rebuild(&routes,&hold);
+        air_abort_ticket=0;
+        if (rebuilt && workspace_sleep_parked(ticket) && s3_interrupts_finish(&timer,true) &&
+            air_dma_ready() && air_usb_recheck(&routes,6)) return;
+    }
+    (void)smc_air72_signal_finish(11);
+    const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
+    if (air_online && !workspace_active() && workspace_sleep_parked(ticket) && air_abort_fenced(p))
+        air_full_reset();
+    air_entry_halt();
+}
+
 /* The diagnostic session ends here, separately from the sleep return.
  * Require the same controller and a successful halt before fencing its
  * new generation. Both DMA arenas remain pinned through platform reset. */
@@ -1106,6 +1143,11 @@ _Noreturn void s3_air72_finish_session(void) {
     if (!air_online || workspace_active() || !air_dma_ready() || !air_usb_identity(p))
         air_entry_halt();
     uint16_t live=pci_read_config16(p,4);
+    if (live==2 && !air_saved_ticket && workspace_sleep_parked(3)) {
+        (void)smc_air72_signal_finish(12);
+        if (air_abort_fenced(p)) air_full_reset();
+        air_entry_halt();
+    }
     if ((live&~0x400u)!=6 || !air_usb_selected(p,live,AIR_USB_BAR) ||
         !xhci_stop() || !air_usb_selected(p,live,AIR_USB_BAR)) air_entry_halt();
     pci_write_config16(p,4,live&~4u);

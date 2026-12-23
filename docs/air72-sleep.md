@@ -2612,6 +2612,37 @@ reopens the well if S3 resets it. The return checker requires the two
 distinct `air72-well` records in addition to the existing two-cycle
 checks. Use the same attended procedure above.
 
+### Revision 47 handles a rejected second sleep
+
+Revision 46 (commit `8be686a21`, release `a9c5c6ffc80786ec`) saved
+session `000663553f76856b-00`. All 11 collected hashes verified. The
+first power tap woke Home PID 2. Both panel checks matched and all six
+checkpoints through a fresh Wi-Fi connection were intact. On the second
+dark screen the operator tapped power, saw no response and forced the
+machine off. Neither a second wake nor an exit was saved. This leaves
+the point of failure open, including whether the machine entered S3.
+
+The second preparation now samples the retained PCI devices and bridge
+windows with USB still running. It records PM and EC status and flushes
+`00000002-park.log` before unmount and blanking. That file must extend
+the first link and end with successful rearm. It establishes preparation
+only. The second wake must extend it and still authenticate the first
+link from the parked volume. A missing, changed or out-of-order file
+cannot qualify the two wakes.
+
+A refusal after USB halt used to send the resumed controller through
+cold recovery, which rejects the slots retired on wake one. It could
+then reach shutdown with bus mastering already off and the screen dark.
+On an awake refusal, check the retained owner, parked generation 3,
+interrupts, peer state, DMA and PCI routes again. Use the reserved arena
+once to rebuild the disk with fresh rings and verify its identity, sector,
+workspace marker and first link read-only. Reopen with the original
+ticket to save the refusal and exit. This path cannot write a wake record.
+A failed rebuild signals 1–1 if available. A stop after fencing USB but
+before the callback signals 1–2. In either case reset requires a verified
+halted controller with bus mastering disabled. An uncertain state stays
+parked. Use the same attended procedure above.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

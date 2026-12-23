@@ -38,6 +38,12 @@ enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,boo
     if (command_test>=10) return (enum xhci_air72_command_result)(command_test-5);
     return command_test<=4 ? (enum xhci_air72_command_result)command_test : XHCI_AIR_DONE;
 }
+static unsigned halt_test;
+enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
+    assert(p==dev+3 && (cfg[3][1]&0xffff)==2 && air_dma_ready());
+    if (halt_test==1) cfg[3][1]|=4;
+    return halt_test==2 ? XHCI_AIR_STATUS : XHCI_AIR_MATCH;
+}
 #include "../kernel/src/arch/x86_64/air72_command_probe.inc"
 static bool air_online=true;
 static bool scheduler_home_held(void) { return home_test; }
@@ -343,6 +349,11 @@ static void test_retained_paths(void) {
     for (unsigned i=20;i<26;i++) cfg[i][0]=UINT32_MAX;
     struct air_peer_hold h={.wlan_parked=true,.retained=true};
     struct air_routes routes={.retained=true};
+    cfg[3][1]=0x100006;
+    struct air_peer_hold live=h;
+    assert(air_peer_devices(&live,true) && air_peer_devices(&live,false));
+    assert(!air_peers_begin(&h) && !h.checked && !writes);
+    cfg[3][1]=0x100002;
     assert(air_peers_begin(&h) && h.checked==2 && !h.attempted && !writes);
     assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
     assert(!air_routes_check(&(struct air_routes){0},true));
@@ -357,6 +368,26 @@ static void test_retained_paths(void) {
     assert(!air_routes_check(&routes,false));
     cfg[18][4]=0;
     assert(air_routes_check(&routes,false) && air_peers_restore(&h) && !writes);
+    assert(air_abort_fenced(dev+3));
+    halt_test=2;
+    assert(!air_abort_fenced(dev+3));
+    halt_test=1;
+    assert(!air_abort_fenced(dev+3) && !air_abort_fenced(dev+3));
+    halt_test=0;
+    cfg[3][1]&=~4u;
+    probes=command_calls=0;
+    for (command_test=5;command_test<=7;command_test++)
+        assert(!air_abort_rebuild(&routes,&h) && !probes && !command_calls);
+    command_test=4;
+    cfg[17][1]|=4;
+    assert(!air_abort_rebuild(&routes,&h) && !probes);
+    cfg[17][1]&=~4u;
+    usb_fault=11;
+    assert(!air_abort_rebuild(&routes,&h) && probes==1 && !command_calls);
+    probes=usb_fault=0;
+    assert(air_abort_rebuild(&routes,&h) && probes==1 && command_calls==1);
+    assert(!air_abort_rebuild(&routes,&h) && probes==1 && command_calls==1);
+    command_test=command_calls=probes=0;
 }
 
 static void test_home_devices(void) {

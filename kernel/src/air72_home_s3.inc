@@ -1,6 +1,8 @@
 /* Two attended sleeps from connected Home. The radio controller is
  * blocked between fully retired and fresh connection generations. */
 #include "drivers/smc_air72_sleep.h"
+extern bool workspace_log_s3_park_checkpoint(void);
+extern void s3_air72_abort_repeat(uint64_t ticket);
 extern bool s3_air72_rearm(uint64_t pid);
 extern bool intel_air72_s3_cycle(bool (*sleep)(void));
 extern void intel_air72_s3_report(void);
@@ -27,13 +29,21 @@ static _Noreturn void air72_end_trial(void) {
 static struct block_device *home_sleep_disk;
 static uint64_t home_sleep_thread;
 
+static void air72_home_halted(void) {
+    air72_arm_with_usb_halted();
+    /* Only a pre-entry refusal can return without a wake ticket. The
+     * generic USB fallback cannot reuse the first wake's retired slots. */
+    if (home_wake_frames && !s3_air72_resume_ticket())
+        s3_air72_abort_repeat(home_park_ticket);
+}
+
 static bool air72_home_dark(void) {
     if (!s3_air72_hold_display(bcm_home_pid) || !workspace_sleep_parked(home_park_ticket)) return false;
     home_sleep_disk=block_parent(workspace_parked_device());
     home_sleep_thread=scheduler_current_thread_id();
     if (!home_sleep_disk || !home_sleep_thread || home_sleep_thread!=bcm_job.caller) return false;
     s3_air72_progress(1);
-    bool usb=xhci_sleep_rehearse(home_sleep_disk,air72_arm_with_usb_halted,XHCI_SLEEP_RESET);
+    bool usb=xhci_sleep_rehearse(home_sleep_disk,air72_home_halted,XHCI_SLEEP_RESET);
     uint64_t ticket=s3_air72_resume_ticket();
     if (!usb || !ticket) {
         if (!ticket && usb && workspace_sleep_parked(home_park_ticket))
@@ -135,7 +145,7 @@ static void air72_home_suspend(void) {
         bool ready=s3_air72_rearm(pid);
         __asm__ volatile("sti" ::: "memory");
         console_printf("air72-rearm: pid=%u ready=%u\n",pid,(uint64_t)ready);
-        if (!ready) air72_end_trial();
+        if (!ready || !workspace_log_s3_park_checkpoint()) air72_end_trial();
     }
     bool owner=s3_air72_hold_display(pid);
     if (owner) home_park_ticket=workspace_sleep_park();

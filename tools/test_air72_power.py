@@ -783,15 +783,35 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             # Revision 46 holds the driver's request across the second park.
             initial = b"air72-well: repeat=0 before=0x40000000 requested=1 after=0xc0000000\n"
             retained = b"air72-well: repeat=1 before=0xc0000000 requested=0 after=0xc0000000\n"
-            def check_wells(first, second):
+            def check_wells(first, second, repeat=False):
                 def with_wells(data):
                     data = data.replace(f"startup_bytes={len(link45)}".encode(),
                                         f"startup_bytes={len(link45)+len(first)}".encode())
                     parts = data.replace(b"revision=45", b"revision=46").split(b"air72-pwm:")
                     return parts[0]+b"".join(w+b"air72-pwm:"+part for w,part in zip((first,second),parts[1:]))
+                if repeat:
+                    def trace(data):
+                        return with_wells(data).replace(b"revision=46", b"revision=47").replace(
+                            b"air72-retained:", b"air72-repeat: peers=1 windows=1 checked=2 bus=0 pm=0x1 ec=0x0\nair72-retained:")
+                    return trace(start45), trace(first45), trace(final45), {k: trace(v) for k,v in files.items()}
                 return verify_kernel_return(with_wells(start45), with_wells(first45), with_wells(final45),
                                             session, {k: with_wells(v) for k,v in files.items()})
             self.assertTrue(check_wells(initial, retained)["automatic"])
+            start47, wake47, final47, logs = check_wells(initial, retained, True)
+            with self.assertRaises(ValueError):
+                verify_kernel_return(start47, wake47, final47, session, logs)
+            marker = b"air72-rearm: pid=9 ready=1\n"
+            second47 = logs["00000002-wake.log"]
+            parked = second47[:second47.index(marker)+len(marker)]
+            for bad in (parked[:-1], parked.replace(b"windows=1", b"windows=0"), second47,
+                        parked.replace(b"ec=0x0", b"ec=0x1"), parked[1:]):
+                logs["00000002-park.log"] = bad
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start47, wake47, final47, session, logs)
+            logs["00000002-park.log"] = parked
+            partial = {k:v for k,v in logs.items() if k not in repeated}
+            self.assertEqual(verify_home_progress(wake47, partial)[-1], marker.decode().strip())
+            self.assertEqual(verify_kernel_return(start47, wake47, final47, session, logs)["cycles"], 2)
             for bad in (b"", initial, retained*2, retained.replace(b"requested=0", b"requested=1"),
                         retained.replace(b"after=0xc", b"after=0x4")):
                 with self.assertRaises(ValueError):

@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-6]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-7]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -380,7 +380,7 @@ def verify_wake_receipt(startup, report, session):
     header = startup.decode(errors="replace")
     entry = verify_entry_start(header)
     revision = entry["revision"]
-    if not 21 <= revision <= 46 or not report.startswith(startup):
+    if not 21 <= revision <= 47 or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -568,7 +568,8 @@ HOME_STAGES = ("return.log", "devices.log", "panel.log", "input.log", "services.
 
 
 SECOND_WAKE = "00000002-wake.log"
-SECOND_STAGES = (SECOND_WAKE,) + tuple("00000002-" + name for name in HOME_STAGES)
+SECOND_PARK = "00000002-park.log"
+SECOND_STAGES = (SECOND_PARK, SECOND_WAKE) + tuple("00000002-" + name for name in HOME_STAGES)
 
 
 def verify_home_progress(receipt, stages, final=None):
@@ -576,12 +577,29 @@ def verify_home_progress(receipt, stages, final=None):
     markers = _home_progress(receipt, first, final)
     if len(first) == len(stages):
         return markers
-    if (not re.search(rb"^air72-wake: revision=4[56] ", receipt, re.M) or "link.log" not in first or
-            SECOND_WAKE not in stages or set(stages) - set(HOME_STAGES + SECOND_STAGES)):
+    revision = re.search(rb"^air72-wake: revision=4([567]) ", receipt, re.M)
+    if not revision or "link.log" not in first or set(stages) - set(HOME_STAGES + SECOND_STAGES):
         raise ValueError("Unexpected second resume checkpoint")
-    second = stages[SECOND_WAKE]
-    if not second.startswith(first["link.log"]) or len(second) == len(first["link.log"]):
-        raise ValueError("Second wake does not continue the first link")
+    previous = first["link.log"]
+    if revision[1] == b"7":
+        parked = stages.get(SECOND_PARK, b"")
+        rows = parked[len(previous):].splitlines()
+        repeat = rb"air72-repeat: peers=1 windows=1 checked=2 bus=0 pm=0x[0-9a-f]+ ec=0x[0-9a-f]+"
+        if (not parked.startswith(previous) or not parked.endswith(b"\n") or len(rows) < 4 or
+                rows.count(b"air72-check: sleep requested cycle=2") != 1 or
+                not re.fullmatch(repeat, rows[-3]) or rows[-2] != b"air72-retained: dma=1 acpi=1 paths=1 usb=1" or
+                not re.fullmatch(rb"air72-rearm: pid=[1-9][0-9]* ready=1", rows[-1]) or
+                any(row.startswith((b"air72-wake:", b"air72-display-park:", b"air72-step:")) for row in rows) or
+                (final is not None and not final.startswith(parked))):
+            raise ValueError("Missing or invalid second sleep preparation")
+        previous = parked
+        if len(stages) == len(first) + 1:
+            return markers + [rows[-1].decode()]
+    elif SECOND_PARK in stages:
+        raise ValueError("Unexpected second sleep preparation")
+    second = stages.get(SECOND_WAKE, b"")
+    if not second.startswith(previous) or len(second) == len(previous):
+        raise ValueError("Second wake does not continue the suspended session")
     later = {name: stages["00000002-"+name] for name in HOME_STAGES if "00000002-"+name in stages}
     return markers + _home_progress(second, later, final)
 
@@ -594,7 +612,7 @@ def _home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-6]) ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-7]) ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -624,7 +642,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if not 22 <= revision <= 46 or not final.startswith(receipt):
+    if not 22 <= revision <= 47 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     if revision >= 45:
         if not stages or len(verify_home_progress(receipt, stages, final)) != 12:
@@ -900,9 +918,9 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 46 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 47 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 46:
+    if 4 <= revision <= 47:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

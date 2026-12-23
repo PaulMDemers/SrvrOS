@@ -52,9 +52,15 @@ a second sleep. USB, DMA, ACPI and PCI passed the second preparation.
 The display driver rejected its own retained power request before S3
 entry. The workspace reopened and saved the refusal before restart.
 
-The [revision 46 trial](../air72-sleep.md#revision-46-retains-the-display-power-request)
-checks that the same display owner retains the request across wake. It
-requests two sleeps in the same Home session. Keep AC, workspace USB
+Revision 46, release `a9c5c6ffc80786ec` from `8be686a21`, verified all
+11 hashes in session `000663553f76856b-00`. Home PID 2 resumed through
+Wi-Fi. On the second dark screen a power tap produced no visible response
+and the operator forced shutdown. There is no second wake or exit log.
+
+The [revision 47 trial](../air72-sleep.md#revision-47-handles-a-rejected-second-sleep)
+saves second preparation before unmount and handles a pre-entry refusal
+without reusing retired USB slots. It requests two sleeps in one Home
+session. Keep AC, workspace USB
 and the optional AX88179 attached, lid open and SD slot empty. Tap power
 once after 15 seconds of darkness for each sleep. Leave Home alone
 between wakes and wait for automatic return to Ubuntu. The second
