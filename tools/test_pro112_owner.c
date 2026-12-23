@@ -40,6 +40,10 @@ enum fault {
 static enum fault fault;
 static bool common,enumerating,returning,gen2,srom,chipstop,chipreply,d11pair;
 static unsigned shadow_words;
+static bool empty_mac;
+#ifndef PRO112_PRIVATE
+static unsigned dirty_ram;
+#endif
 static uint16_t pi_sample,product_sample,vendor_sample,signature_sample,revision_sample;
 static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
@@ -47,16 +51,20 @@ static uint32_t chip_sample,erom_sample;
 
 /* Only words 2, 3, 64 and 65 are captured. Check the count independently because
  * an untouched receipt slot and a synthetic zero have the same value. */
-enum { FIRST_BATCH_WORD=25, SIGNATURE_WORD=64, REVISION_WORD=65, SHADOW_COUNT=72 };
-static const uint16_t expected_shadow[SHADOW_COUNT]={
-    0x0001,0x0000,0x0112,0x106b,[64]=0x0634,[65]=0x2420
-};
+enum { FIRST_BATCH_WORD=25, SIGNATURE_WORD=64, REVISION_WORD=65, MAC_WORD=72, SHADOW_COUNT=233 };
+
+static uint16_t expected_shadow(unsigned i) {
+    static const uint16_t prefix[MAC_WORD]={0x0001,0,0x0112,0x106b,[64]=0x0634,[65]=0x2420};
+    static const uint16_t station[]={0x0200,0x0000,0x0001};
+    if(i<MAC_WORD)return prefix[i];
+    return !empty_mac && i<MAC_WORD+3?station[i-MAC_WORD]:0;
+}
 
 static void check_shadow_receipt(const struct pro112_stop_receipt *r,unsigned returned) {
-    _Static_assert(sizeof expected_shadow==sizeof r->shadow_words,"shadow fixture size");
+    _Static_assert(SHADOW_COUNT==sizeof r->shadow_words/sizeof *r->shadow_words,"shadow fixture size");
     assert(returned<=SHADOW_COUNT && r->shadow_reads==returned);
     for(unsigned i=0;i<SHADOW_COUNT;i++)
-        assert(r->shadow_words[i]==(i<returned?expected_shadow[i]:0));
+        assert(r->shadow_words[i]==(i<returned?expected_shadow(i):0));
 }
 
 /* Both host harnesses select the same one-shot owner by reply count. */
@@ -91,8 +99,10 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 24:return pro112_synthetic_word23_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 25:return pro112_synthetic_word24_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case SIGNATURE_WORD:return pro112_before_r11_signature_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
-    case SHADOW_COUNT:return pro112_before_r11_mac_once(map,chip,erom,words,n,cc_sample,cc,
-                                                      pi_sample,product,vendor,signature_sample,revision_sample);
+    case MAC_WORD:return pro112_before_r11_mac_once(map,chip,erom,words,n,cc_sample,cc,
+                                                  pi_sample,product,vendor,signature_sample,revision_sample);
+    case SHADOW_COUNT:return pro112_before_r11_footer_once(map,chip,erom,words,n,cc_sample,cc,
+                         pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
     default:abort();
     }
 }
@@ -101,7 +111,10 @@ static void check_shadow_retries(const struct limine_memmap_response *map,uint32
     for(unsigned n=0;n<=FIRST_BATCH_WORD;n++)
         assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,SIGNATURE_WORD,product_sample,vendor_sample));
+    assert(!shadow_case(map,chip,erom,MAC_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,SHADOW_COUNT,product_sample,vendor_sample));
+    assert(!pro112_before_r11_footer_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
+           PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,!empty_mac));
 }
 
 static unsigned walks,reads,ecam;
@@ -251,7 +264,10 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
     assert(!osl_pci_read_config(os,0x88,4));
     assert(osl_pci_read_config(os,0x80,4)==0x18001000);
     if(fault==EARLY_CAP)(void)osl_pci_read_config(os,8,4);
-    if(fault==RAW_STORE)ops->regs[0x228]=1;
+    if(fault==RAW_STORE) {
+        if(dirty_ram)ops->ram[dirty_ram-1]=1;
+        else ops->regs[0x228]=1;
+    }
     switch(fault) {
     case COMMAND:osl_pci_write_config(os,4,4,0x406);break;
     case LEGACY:osl_pci_write_config(os,0xac,4,0x18100000);break;
@@ -377,7 +393,7 @@ static void run_case(enum fault f,bool archived) {
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
         check_shadow_receipt(r,shadow_words);
-        if(shadow_words==SHADOW_COUNT)
+        if(shadow_words>=MAC_WORD)
             assert(r->shadow_words[SIGNATURE_WORD]==signature_sample && r->shadow_words[REVISION_WORD]==revision_sample);
         if(shadow_words>=4)assert(r->shadow_words[3]==vendor_sample && ep[0]==0x43a014e4);
         if(shadow_words>=3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
@@ -486,7 +502,9 @@ int main(int argc,char **argv) {
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
-    if(argc==2 && !strcmp(argv[1],"--r11-before-mac"))shadow_words=SHADOW_COUNT;
+    empty_mac=argc==2 && !strcmp(argv[1],"--r11-empty-mac");
+    if(empty_mac || (argc==2 && !strcmp(argv[1],"--r11-synthetic-mac")))shadow_words=SHADOW_COUNT;
+    else if(argc==2 && !strcmp(argv[1],"--r11-before-mac"))shadow_words=MAC_WORD;
     else if(argc==2 && !strcmp(argv[1],"--synthetic-words25-63"))shadow_words=SIGNATURE_WORD;
     else if(argc==2)for(unsigned i=0;i<FIRST_BATCH_WORD;i++)
         if(!strcmp(argv[1],shadow_modes[i]))shadow_words=i+1;
@@ -509,7 +527,7 @@ int main(int argc,char **argv) {
         if(chipreply)assert(fread(cc_sample+PRO112_CC_WITH_SROM,sizeof *cc_sample,1,stdin)==1);
         if(shadow_words>=3)assert(fread(&product_sample,sizeof product_sample,1,stdin)==1);
         if(shadow_words>=4)assert(fread(&vendor_sample,sizeof vendor_sample,1,stdin)==1);
-        if(shadow_words==SHADOW_COUNT) {
+        if(shadow_words>=MAC_WORD) {
             assert(fread(&signature_sample,sizeof signature_sample,1,stdin)==1);
             assert(fread(&revision_sample,sizeof revision_sample,1,stdin)==1);
         }
@@ -519,6 +537,8 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             if(shadow_words==SHADOW_COUNT)
+                printf("PASS eleven %s MAC exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
+            else if(shadow_words==MAC_WORD)
                 puts("PASS eleven R11 words 64-71 exit changes rejected after the intentional stop");
             else if(shadow_words==SIGNATURE_WORD)
                 puts("PASS eleven synthetic words 25-63 exit changes rejected after the intentional stop");
@@ -533,7 +553,9 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        if(shadow_words==SHADOW_COUNT)puts("PASS Pro owner stop before R11 station address at +3890");
+        if(shadow_words==SHADOW_COUNT)
+            printf("PASS Pro owner %s MAC stop before R11 footer at +39d2\n",empty_mac?"empty":"synthetic");
+        else if(shadow_words==MAC_WORD)puts("PASS Pro owner stop before R11 station address at +3890");
         else if(shadow_words==SIGNATURE_WORD)puts("PASS Pro owner stop before R11 signature at +3880");
         else if(shadow_words>=5)printf("PASS Pro owner stop with synthetic R11 word %u\n",shadow_words-1);
         else puts(shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
@@ -560,6 +582,17 @@ int main(int argc,char **argv) {
         assert(waitpid(pid,&status,0)==pid && WIFEXITED(status) && !WEXITSTATUS(status));
     }
     puts("PASS missing, short, oversized and empty EROM rejected");
+#ifndef PRO112_PRIVATE
+    /* Probe each byte lane at both ends of the private RAM scan. */
+    for(unsigned i=0;i<8;i++) {
+        dirty_ram=i+1;
+        isolated_case(RAW_STORE,false);
+        dirty_ram=2097152-i;
+        isolated_case(RAW_STORE,false);
+    }
+    dirty_ram=0;
+    puts("PASS all byte lanes of first and last private RAM words checked");
+#endif
     for(unsigned mode=0;mode<=1;mode++) {
         common=mode;
         unsigned count=common?CASES:CONTROL_CASES;

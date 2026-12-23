@@ -29,28 +29,38 @@ enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI
                 STOP_AFTER_SYNTHETIC_WORD16, STOP_AFTER_SYNTHETIC_WORD17, STOP_AFTER_SYNTHETIC_WORD18,
                 STOP_AFTER_SYNTHETIC_WORD19, STOP_AFTER_SYNTHETIC_WORD20, STOP_AFTER_SYNTHETIC_WORD21,
                 STOP_AFTER_SYNTHETIC_WORD22, STOP_AFTER_SYNTHETIC_WORD23, STOP_AFTER_SYNTHETIC_WORD24,
-                STOP_BEFORE_R11_SIGNATURE, STOP_BEFORE_R11_MAC };
+                STOP_BEFORE_R11_SIGNATURE, STOP_BEFORE_R11_MAC,
+                STOP_R11_SYNTHETIC_MAC, STOP_R11_EMPTY_MAC };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
-/* Plain R11 has synthetic zeros at words 4..63 and 66..71. Only fallback
- * fixtures put a short-format footer at word 63. The IDs, signature
+/* Plain R11 has synthetic zeros at words 4..63, 66..71 and 75..232.
+ * Only fallback fixtures put footers at 63 and 219. The IDs, signature
  * and revision come from the R11 identity capture, independently of PCI. */
 enum { PRODUCT_INDEX=2, VENDOR_INDEX=3, R11_PRODUCT=0x0112, R11_VENDOR=0x106b };
 enum { R11_SIGNATURE=0x0634, R11_REVISION=0x2420 };
-static const uint16_t shadow_expected[PRO112_R11_MAC_INDEX]={
+static const uint16_t shadow_fixture[PRO112_R11_FOOTER_INDEX]={
     0x0001,0x0000,R11_PRODUCT,R11_VENDOR,
-    [PRO112_R11_SIGNATURE_INDEX]=R11_SIGNATURE, [PRO112_R11_REVISION_INDEX]=R11_REVISION
+    [PRO112_R11_SIGNATURE_INDEX]=R11_SIGNATURE, [PRO112_R11_REVISION_INDEX]=R11_REVISION,
+    [PRO112_R11_MAC_INDEX]=0x0200, [PRO112_R11_MAC_INDEX+2]=0x0001
 };
 _Static_assert(R11_BASE+2*PRO112_R11_SIGNATURE_INDEX==0x3880,"R11 signature offset");
 _Static_assert(R11_BASE+2*PRO112_R11_REVISION_INDEX==0x3882,"R11 revision offset");
 _Static_assert(R11_BASE+2*PRO112_R11_MAC_INDEX==0x3890,"R11 station address offset");
-_Static_assert(sizeof shadow_expected==sizeof receipt.shadow_words,"shadow receipt size");
+_Static_assert(R11_BASE+2*PRO112_R11_FOOTER_INDEX==0x39d2,"R11 footer offset");
+_Static_assert(sizeof shadow_fixture==sizeof receipt.shadow_words,"shadow receipt size");
+
+static uint16_t shadow_expected(unsigned index) {
+    if(stop_at==STOP_R11_EMPTY_MAC && index>=PRO112_R11_MAC_INDEX && index<PRO112_R11_MAC_INDEX+3)
+        return 0;
+    return shadow_fixture[index];
+}
 
 static unsigned shadow_limit(void) {
+    if(stop_at==STOP_R11_SYNTHETIC_MAC || stop_at==STOP_R11_EMPTY_MAC)return PRO112_R11_FOOTER_INDEX;
     if(stop_at==STOP_BEFORE_R11_MAC)return PRO112_R11_MAC_INDEX;
     if(stop_at==STOP_BEFORE_R11_SIGNATURE)return PRO112_R11_SIGNATURE_INDEX;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD24)return 25;
@@ -118,7 +128,8 @@ static const struct pci_device *card,*port;
  * physical addresses for pool allocations are computed. */
 static _Alignas(4096) struct pro112_scratch {
     union { uint32_t regs[32768/4]; uint16_t halves[32768/2]; };
-    uint8_t ram[2097152],pool[65536];
+    union { uint8_t ram[2097152]; uint64_t ram_words[2097152/8]; };
+    uint8_t pool[65536];
     uint32_t rom[PRO112_ROM_WORDS],cc[PRO112_CC_READS],pci[64];
     uint32_t srom,chipcontrol;
     uint16_t pi,product,vendor,signature,revision;
@@ -129,12 +140,24 @@ static uint16_t shadow_reply(unsigned index) {
     if(index==VENDOR_INDEX)return scratch.vendor;
     if(index==PRO112_R11_SIGNATURE_INDEX)return scratch.signature;
     if(index==PRO112_R11_REVISION_INDEX)return scratch.revision;
+    if(stop_at==STOP_R11_SYNTHETIC_MAC) {
+        /* Same private fixture bytes as synthetic_shadow: 145=2, 148=1. */
+        if(index==PRO112_R11_MAC_INDEX)return 2u<<8;
+        if(index==PRO112_R11_MAC_INDEX+2)return 1;
+    }
     return index==0?0x0001:0x0000;
 }
 
 static bool blank(size_t length) {
+    /* Every isolated fault scans all 2 MiB repeatedly. Check private RAM
+     * in aligned words. Keep byte checks for the aperture and metadata. */
+    const size_t start=offsetof(struct pro112_scratch,ram);
+    if(length<start+sizeof scratch.ram || length>sizeof scratch)return false;
     const volatile uint8_t *p=(const volatile uint8_t *)&scratch;
-    for(size_t i=0;i<length;i++)if(p[i])return false;
+    for(size_t i=0;i<start;i++)if(p[i])return false;
+    const volatile uint64_t *words=scratch.ram_words;
+    for(size_t i=0;i<sizeof scratch.ram_words/sizeof *words;i++)if(words[i])return false;
+    for(size_t i=start+sizeof scratch.ram;i<length;i++)if(p[i])return false;
     return true;
 }
 
@@ -243,7 +266,7 @@ static bool retire_aperture(void) {
     if(receipt.core_steps) {
         if(receipt.core_steps==CORE_STEPS) {
             for(unsigned i=0;i<shadow_limit();i++) {
-                if(scratch.halves[R11_BASE/2+i]!=shadow_expected[i])return false;
+                if(scratch.halves[R11_BASE/2+i]!=shadow_expected(i))return false;
                 scratch.halves[R11_BASE/2+i]=0;
             }
         } else if(receipt.core_steps==SROM_STEPS) {
@@ -333,7 +356,7 @@ static bool select_core(unsigned off,unsigned value) {
         if(!blank(offsetof(struct pro112_scratch,pool)))return false;
         for(unsigned i=0;i<shadow_limit();i++) {
             uint16_t value=shadow_reply(i);
-            if(value!=shadow_expected[i])return false;
+            if(value!=shadow_expected(i))return false;
             scratch.halves[R11_BASE/2+i]=value;
         }
     }
@@ -409,7 +432,7 @@ bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
            address!=(uintptr_t)&scratch.halves[R11_BASE/2+done])return false;
         if(done<limit) {
             uint16_t value=scratch.halves[R11_BASE/2+done];
-            if(value!=shadow_expected[done] || value!=shadow_reply(done))return false;
+            if(value!=shadow_expected(done) || value!=shadow_reply(done))return false;
             receipt.shadow_words[done]=value;
             receipt.shadow_reads++;
             return true;
@@ -499,7 +522,7 @@ static bool expected_sequence(void) {
         unsigned supplied=shadow_limit();
         unsigned offset=R11_BASE+2*supplied;
         for(unsigned i=0;i<supplied;i++)
-            if(receipt.shadow_words[i]!=shadow_expected[i])return false;
+            if(receipt.shadow_words[i]!=shadow_expected(i))return false;
         if(receipt.shadow_reads!=supplied ||
            receipt.shadow_request_width!=2 || receipt.detail!=offset || result.last_reg!=offset ||
            receipt.offset!=GEN2_WRAP || receipt.value!=D11_WRAPPER)return false;
@@ -857,4 +880,11 @@ const struct pro112_stop_receipt *pro112_before_r11_mac_once(const struct limine
         uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision) {
     return observe_r11(map,STOP_BEFORE_R11_MAC,chip,erom,words,count,cc,ncc,pi,product,vendor,
                        signature,revision);
+}
+
+const struct pro112_stop_receipt *pro112_before_r11_footer_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac) {
+    return observe_r11(map,empty_mac?STOP_R11_EMPTY_MAC:STOP_R11_SYNTHETIC_MAC,
+                       chip,erom,words,count,cc,ncc,pi,product,vendor,signature,revision);
 }

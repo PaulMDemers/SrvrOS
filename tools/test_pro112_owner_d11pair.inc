@@ -1,5 +1,5 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Shadow words 0, 1, 4..63 and 66..71 are synthetic. */
+ * injecting a fault. Only words 2, 3, 64 and 65 use capture evidence. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
@@ -45,7 +45,7 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     bool replace=i==position && ((dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA) || dp_cut==DP_REPEAT);
     if(i<shadow_words && !replace) {
         uint16_t value=__real_osl_readw(p);
-        assert(i<SHADOW_COUNT && value==expected_shadow[i]);
+        assert(i<SHADOW_COUNT && value==expected_shadow(i));
         if(i==SIGNATURE_WORD)assert(value==signature_sample);
         if(i==REVISION_WORD)assert(value==revision_sample);
         if(i==3)assert(value==vendor_sample && ep[0]==0x43a014e4);
@@ -160,8 +160,8 @@ static void d11_faults(const struct limine_memmap_response *map) {
         else if(dp_cut==DP_PRODUCT_INPUT)count=shadow_words>=3?20:0;
         else if(dp_cut==DP_VENDOR_INPUT)count=shadow_words>=4?21:0;
         else if(dp_cut==DP_SWAP)count=shadow_words>=4;
-        else if(dp_cut==DP_SIGNATURE_INPUT || dp_cut==DP_REVISION_INPUT)count=shadow_words==SHADOW_COUNT?20:0;
-        else if(dp_cut==DP_HEADER_SWAP)count=shadow_words==SHADOW_COUNT;
+        else if(dp_cut==DP_SIGNATURE_INPUT || dp_cut==DP_REVISION_INPUT)count=shadow_words>=MAC_WORD?20:0;
+        else if(dp_cut==DP_HEADER_SWAP)count=shadow_words>=MAC_WORD;
         for(unsigned i=0;i<count;i++) {
             position=i;
             if(dp_cut==DP_TARGET) { position=i%2;target_bit=i/2; }
@@ -183,15 +183,19 @@ static void d11_faults(const struct limine_memmap_response *map) {
             cases++;
         }
     }
-    if(shadow_words==SIGNATURE_WORD || shadow_words==SHADOW_COUNT) {
-        unsigned first=shadow_words==SIGNATURE_WORD?FIRST_BATCH_WORD:SIGNATURE_WORD;
+    if(shadow_words>=SIGNATURE_WORD) {
+        unsigned first=shadow_words==SIGNATURE_WORD?FIRST_BATCH_WORD:
+                       shadow_words==MAC_WORD?SIGNATURE_WORD:MAC_WORD;
         for(unsigned i=first;i<shadow_words;i++) {
             assert(changed[i]==0xffff && retired[i]==0xffff && denied[i]==0x7f);
-            printf("PASS word %u +%04x mutations=%04x/%04x denials=%02x\n",
-                   i,0x3800+2*i,changed[i],retired[i],denied[i]);
+            printf("PASS word %u +%04x mutations=%04x/%04x denials=%02x%s\n",
+                   i,0x3800+2*i,changed[i],retired[i],denied[i],
+                   shadow_words!=SHADOW_COUNT?"":empty_mac?" MAC=empty":" MAC=synthetic");
         }
         assert(denied[shadow_words]==0x7f);
         if(shadow_words==SHADOW_COUNT)
+            printf("PASS %u D11 pair faults and %s MAC before footer refusal\n",cases-1,empty_mac?"empty":"synthetic");
+        else if(shadow_words==MAC_WORD)
             printf("PASS %u D11 pair faults and R11 words 64-71 before station address refusal\n",cases-1);
         else printf("PASS %u D11 pair faults and synthetic words 25-63 before signature refusal\n",cases-1);
     } else if(shadow_words>=5)

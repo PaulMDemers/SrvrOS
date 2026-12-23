@@ -564,10 +564,20 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
     data[1]=erased?0xff:0;
     data[128]=(uint8_t)signature;
     data[129]=(uint8_t)(signature>>8);
+    bool populated=false;
 #ifdef PRO112_PRIVATE
-    /* Local synthetic address, R11 words 72..74, before computing CRC. */
-    if(desc && !desc->empty_mac) { data[145]=2;data[148]=1; }
+    populated=desc && !desc->empty_mac;
 #endif
+    /* Local synthetic address, R11 words 72..74, before computing CRC. */
+    if(populated) { data[145]=2;data[148]=1; }
+    if(full_only) {
+        /* Cross-check the plain fixture independently of the owner. The
+         * 220-word fallback footer is absent even at word 219. */
+        uint16_t station[3];
+        memcpy(station,data+2*72,sizeof station);
+        assert(station[0]==(populated?0x0200:0) && !station[1] && station[2]==(populated?1:0));
+        for(unsigned i=2*75;i<2*233;i++)assert(!data[i]);
+    }
     /* Shortest first. A deliberately damaged prefix is still covered
      * by the enclosing checksum. No nested footers in the plain R11 case. */
     const unsigned lengths[]={64,220,WORDS},revision[]={3,9,11};

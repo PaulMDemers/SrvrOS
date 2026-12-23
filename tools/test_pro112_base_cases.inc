@@ -63,6 +63,7 @@ static void descriptor_case(unsigned fail,bool empty_mac) {
     wrapper_case(0x1008,0x1008,3,sizeof pool);
     desc=NULL;
     probe_script=NULL;
+    assert(shadow_reads==WORDS);
     assert(t.index==t.count && t.writes==5 && !t.denied);
     assert(trial.requests==(fail?fail:empty_mac?9:10));
     assert(trial.issued==trial.requests-(fail!=0));
@@ -72,6 +73,9 @@ static void descriptor_case(unsigned fail,bool empty_mac) {
     if(fail || empty_mac) {
         assert(!report.attached && !report.queried && !report.detach_started);
         assert(report.error==(empty_mac?22:fail==10?103:19));
+        if(empty_mac && !access_test)
+            printf("PASS empty MAC after %u R11 words, error %u, %u allocations, all freed, no query\n",
+                   shadow_reads,report.error,trial.issued);
     } else {
         assert(trial.peak_live==6 && trial.count==124);
         assert(report.attached && report.queried && !report.error);

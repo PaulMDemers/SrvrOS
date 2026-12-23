@@ -12,7 +12,8 @@ captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
 Reads 101 through 160 return synthetic zeros at each halfword from
 +0x3808 through +0x387e. STA then reads the verified R11 signature
 0x0634 and board revision 0x2420, followed by six synthetic zeros.
-The owner refuses read 169 at +0x3890, the first station address word.
+Both station address variants continue through read 329. The owner
+refuses read 330 at +0x39d2 before the R11 format and checksum word.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -950,7 +951,8 @@ The signature is established by that successful check. The log contains
 no separate raw signature field. The independent [full R11 check](../../kernel/diagnostics/pro112_r11.h)
 requires both values, the product and vendor, format 11 and a valid CRC.
 The archive reader checks both captures before appending the four bytes
-`34 06 20 24` to the earlier input. Only this replay accepts the extension.
+`34 06 20 24` to the earlier input. The word 72 control and both
+station variants require this extension. Earlier stops reject it.
 
 Reads 163–168 return synthetic 0x0000 for words 66–71, matching bytes
 132–143 in the [plain fixture](../../tools/test_pro112_attach.c).
@@ -959,7 +961,43 @@ its optional station address at word 72. Although the request is still a
 sequential 16-bit read, the data now depend on the station identity.
 The owner checks the request at +0x3890 and refuses it before the load.
 No station address enters this replay. Continuing the read sequence
-does not establish that STA has validated the complete image.
+does not establish that STA has validated the complete image. This
+control ends with 219 callbacks.
+
+## R11 station address comparison
+
+**The station address changed two replies and left the request sequence
+unchanged through the footer request.** Both modes of
+`pro112_before_r11_footer_once` take the same verified input as the
+word 72 control. The only option selects one of two fixed RAM fixtures.
+Neither accepts a card address or additional image bytes.
+
+| Word | Read | BAR0 | Synthetic station | Empty station |
+| --- | --- | --- | --- | --- |
+| 72 | 169 | +0x3890 | 0x0200 | 0x0000 |
+| 73 | 170 | +0x3892 | 0x0000 | 0x0000 |
+| 74 | 171 | +0x3894 | 0x0001 | 0x0000 |
+| 75–232 | 172–329 | +0x3896 to +0x39d0 | 158 synthetic zeros | 158 synthetic zeros |
+| 233 | 330 | +0x39d2 | Refused before load | Refused before load |
+
+The [plain 234-word fixture](../../tools/test_pro112_attach.c) sets
+bytes 145 and 148 to 2 and 1 for the populated variant. The empty
+variant leaves all six bytes zero. Word 219 is zero in both images.
+Only the nested 220-word fixture puts a footer there. The actual card
+values for words 72–232 are outside the archived identity evidence.
+
+Word 233 combines format 11 with a CRC byte that depends on the
+preceding bytes. The owner stops before supplying either byte. It
+leaves D11 selected and grants no further selector or write request.
+
+The separate [hosted descriptor tests](../../tools/test_pro112_base_cases.inc)
+use complete fixtures with a CRC computed for each variant. Both read
+234 words. With the empty address STA reports error 22 before the query
+and frees all nine allocations. With the populated address it queries
+the identity, detaches and frees all ten. This difference appears later
+in the hosted attachment path. The bounded owner reaches neither outcome.
+
+## Shadow replay stops
 
 Each replay retains all preceding replies and stops at the next request.
 
@@ -993,9 +1031,10 @@ Each replay retains all preceding replies and stops at the next request.
 | 24 | +0x3830 | 0x0000 | Synthetic | 121 | +0x3832 |
 | 25–63 | +0x3832 to +0x387e | 0x0000 each | Synthetic | 160 | +0x3880 |
 | 64–71 | +0x3880 to +0x388e | 0x0634, 0x2420, six zeros | Verified signature and revision, synthetic zeros | 168 | +0x3890 |
+| 72–232 | +0x3890 to +0x39d0 | Three station words, 158 zeros | Synthetic or empty station fixture | 329 | +0x39d2 |
 
 Both RP03 profiles matched the archived STA request order. Each recorded
-28 selectors, 24 PCI reads, 219 callbacks and zero timers. The owner
+28 selectors, 24 PCI reads, 380 callbacks and zero timers. The owner
 scrubbed scratch storage and verified stable PCI state and unmapped BARs.
 
 ## Verification
@@ -1218,8 +1257,17 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   swapped fields before entry. Each word from 64 through 71 must pass
   both 16-bit mutation sweeps and all seven request checks individually.
   The wrapper fails if the word 72 accessor returns any value.
-- The fault processes for words 25–63 and 64–71 have limits of 180 and
-  210 seconds respectively. The word 4–24 fault batches
+- `--r11-synthetic-mac` and `--r11-empty-mac` replay the same evidence
+  independently. Both profiles preserved 28 earlier stops. Each station
+  variant on each profile rejected 9,489 faults and eleven exit changes.
+  The harness checks both 16-bit mutation masks and seven request faults
+  for each of the 161 new words. It also checks all seven denials at
+  the footer and refuses a retry with the other station variant.
+- Repeated private RAM checks scan the 2 MiB buffer in aligned 64-bit
+  words. The open harness checks each byte lane at both ends. Aperture
+  and metadata checks and scratch erasure remain bytewise.
+- The fault processes for words 25–63, 64–71 and each station variant
+  have limits of 180, 210 and 300 seconds respectively. The word 4–24 fault batches
   keep their 60-second limit. Individual replays retain 30 seconds.
   The driver deadlines and DMA policy are unchanged.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
@@ -1252,8 +1300,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment could compare the fixture's synthetic station
-address with its empty-address case at words 72–74, keeping the refusal
-at +0x3890 as a control. The
+The next RAM experiment could compute and check each fixture's own
+format and CRC word, then stop before selector 29. Retain the footer
+refusals as controls. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

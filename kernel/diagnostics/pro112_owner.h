@@ -2,7 +2,8 @@
 #include "bcm4360_sta.h"
 
 struct limine_memmap_response;
-enum { PRO112_R11_SIGNATURE_INDEX=64, PRO112_R11_REVISION_INDEX=65, PRO112_R11_MAC_INDEX=72 };
+enum { PRO112_R11_SIGNATURE_INDEX=64, PRO112_R11_REVISION_INDEX=65,
+       PRO112_R11_MAC_INDEX=72, PRO112_R11_FOOTER_INDEX=233 };
 enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4,
        PRO112_CC_WITH_SROM=PRO112_CC_READS+1, PRO112_CC_WITH_CHIPCONTROL=PRO112_CC_WITH_SROM+1 };
 struct pro112_stop_receipt {
@@ -14,7 +15,7 @@ struct pro112_stop_receipt {
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
     unsigned shadow_request_width, shadow_reads;
     /* Captured words 2, 3, 64 and 65. Other replies are synthetic. */
-    uint16_t shadow_words[PRO112_R11_MAC_INDEX];
+    uint16_t shadow_words[PRO112_R11_FOOTER_INDEX];
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -226,6 +227,12 @@ const struct pro112_stop_receipt *pro112_before_r11_signature_once(const struct 
 const struct pro112_stop_receipt *pro112_before_r11_mac_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision);
+
+/* Two fixed synthetic station fixtures only. Stop before the format/CRC
+ * halfword at +0x39d2. No station address or arbitrary image input. */
+const struct pro112_stop_receipt *pro112_before_r11_footer_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac);
 
 #ifdef SRVROS_PRO112_OWNER
 /* Dedicated adapter linkage. The ordinary Air adapter cannot satisfy it. */
