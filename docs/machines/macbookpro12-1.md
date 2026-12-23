@@ -11970,3 +11970,15 @@ with a 1 µs probe. Test the expanded envelope and cap misses in host
 and VM diagnostics before another physical trial. Measure larger and
 diagonal moves and distinguish post-copy delay from copy time. No
 change to deployed limits or claim of tear-free manual presentation.
+
+## 2026-12-22 · Expanded diagnostic drag coverage
+
+From b5390197e, origin/main inspected at a762b5d47. Same matched
+SrvrUI 4c05fc09c, SrvrApps 0f24b0aac and ports d1868d112. Scope is
+the diagnostic pro121-launch kernel gate, desktop motion script,
+receipt replay, host tests and Q35 control. Test up to 960000 pixels
+and 832 rows, reserve 1650 µs through ordering, keep the existing
+10 ms wait, yield and retry caps. Use a horizontal reference and
+three diagonal trajectories returning to y=160 at each stop. Keep
+the inherited display, production scheduling, USB timing and all
+device exclusions unchanged.
