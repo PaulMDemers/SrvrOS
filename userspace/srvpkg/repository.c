@@ -149,7 +149,7 @@ static int split(char *record, struct repo_documents *docs) {
         strlen(docs->targets) <= REPO_INDEX;
 }
 
-static int save_record(int dir, const char *name, const char *data, size_t length, mode_t mode) {
+int repo_save_record(int dir, const char *name, const char *data, size_t length, mode_t mode) {
     /* The caller holds the directory writer lock. Discard any interrupted staging file. */
     unlinkat(dir, "pending", 0);
     int fd = openat(dir, "pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
@@ -162,7 +162,7 @@ static int save_record(int dir, const char *name, const char *data, size_t lengt
 }
 
 int repo_save(int dir, const char *data, size_t length, mode_t mode) {
-    return save_record(dir, "active", data, length, mode);
+    return repo_save_record(dir, "active", data, length, mode);
 }
 
 /* Consent covers one HTTPS origin, pinned root and TLS trust choice. */
@@ -175,7 +175,7 @@ static int policy(const struct channel *ch, const struct repo_documents *old, in
     package_digest((const unsigned char *)old->ca, strlen(old->ca), ca);
     int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n", ch->prefix, old->origin, root, ca);
     if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
-    if (enable) return save_record(dir, ch->refresh, expected, (size_t)n, 0600);
+    if (enable) return repo_save_record(dir, ch->refresh, expected, (size_t)n, 0600);
     return package_read_record(dir, ch->refresh, saved, sizeof(saved)) && !strcmp(expected, saved);
 }
 
@@ -184,7 +184,7 @@ static int set_lock(int fd, int type) {
     return !fcntl(fd, F_SETLK, &lock);
 }
 
-static uint32_t version_number(const char *value) {
+uint32_t repo_version_number(const char *value) {
     if (*value < '1' || *value > '9') return 0;
     uint64_t n = 0;
     while (*value >= '0' && *value <= '9') {
@@ -199,7 +199,7 @@ static uint32_t version_number(const char *value) {
  * when the next hop or the final metadata cannot yet be fetched. */
 static const char *rotate(struct state *state, const struct repo_documents *docs, char *root,
                           const char *requested, const char *ca, int pending) {
-    uint32_t current = repo_root_version(root), target = version_number(requested);
+    uint32_t current = repo_root_version(root), target = repo_version_number(requested);
     if (!current || !target || target < current || (target == current && !pending) || target - current > 64)
         return "Expected a newer root version within 64 steps, or the pending version.";
     while (current < target) {
@@ -216,7 +216,7 @@ static const char *rotate(struct state *state, const struct repo_documents *docs
         int length = snprintf(end, left, "\nrotation\n%u\npending\n%s", state->catalog.version, ca ? ca : "");
         if (length < 0 || (size_t)length >= left) return "Cannot stage repository root.";
         root[-1] = '\n';
-        int ok = save_record(state->channel.dir, state->channel.active, state->next,
+        int ok = repo_save_record(state->channel.dir, state->channel.active, state->next,
                              (size_t)(end - state->next) + length, 0600);
         root[-1] = *end = 0;
         if (!ok) return "Cannot save repository root.";
@@ -307,7 +307,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         if (strcmp(current, baseline)) return "Catalog changed during automatic refresh.";
         if (version == floor) return NULL;
     }
-    if (!save_record(dir, ch->active, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
+    if (!repo_save_record(dir, ch->active, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
     return NULL;
 }
@@ -318,8 +318,8 @@ static int contains(const char *value, const char *query) {
     return 0;
 }
 
-const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
-                       struct package *pkg, const char *out) {
+const char *repo_download(const struct repo_documents *source, const struct repo_target *target, const char *home,
+                       struct package *pkg, unsigned char **out) {
     char path[96], digest[65];
     snprintf(path, sizeof(path), "pool/%s.srvpkg", target->hash);
     size_t length = target->length;
@@ -333,18 +333,33 @@ const char *repo_fetch(const struct repo_documents *source, const struct repo_ta
         if (!error && (strcmp(id->id, target->package.id) || strcmp(id->version, target->package.version) ||
                        id->revision != target->package.revision || strcmp(pkg->name, target->name)))
             error = "Package identity differs from repository metadata.";
-        if (!error && out) {
-            int fd = open(out, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-            if (fd < 0) error = "Cannot create a new output file.";
-            else {
-                int ok = package_write_all(fd, data, length);
-                if (close(fd) || !ok) {
-                    unlink(out);
-                    error = "Cannot save package.";
-                }
-            }
-            if (!error) printf("Downloaded %s %s-%u\n", id->id, id->version, id->revision);
+        if (!error) {
+            *out = data;
+            return NULL;
         }
+    }
+    if (data) munmap(data, length);
+    return error;
+}
+
+const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
+                       struct package *pkg, const char *out) {
+    unsigned char *data = NULL;
+    const char *error = repo_download(source, target, home, pkg, &data);
+    if (error) return error;
+    size_t length = target->length;
+    const struct srv_package_identity *id = &pkg->receipt.package;
+    if (out) {
+        int fd = open(out, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd < 0) error = "Cannot create a new output file.";
+        else {
+            int ok = package_write_all(fd, data, length);
+            if (close(fd) || !ok) {
+                unlink(out);
+                error = "Cannot save package.";
+            }
+        }
+        if (!error) printf("Downloaded %s %s-%u\n", id->id, id->version, id->revision);
     }
     if (data) munmap(data, length);
     return error;
@@ -387,7 +402,7 @@ static int app_policy(const struct channel *ch, const struct srv_package_listing
             memcpy(expected + n, extra, sizeof(extra));
             n += sizeof(extra) - 1;
         }
-        if (!save_record(dir, name, expected, (size_t)n, 0600)) return UPDATES_OFF;
+        if (!repo_save_record(dir, name, expected, (size_t)n, 0600)) return UPDATES_OFF;
         clear_rejection(dir, item->package.id);
         return enable;
     }
@@ -542,7 +557,7 @@ static const char *record_upgrade(const char *home, const struct channel *ch, co
         snprintf(name, sizeof(name), "rollback-%s", item->application);
         int n = snprintf(record, sizeof(record), SRV_PACKAGE_RECOVERY_FORMAT,
                          item->package.id, item->signer, item->current, item->previous);
-        if (n < 0 || (size_t)n >= sizeof(record) || !save_record(dir, name, record, (size_t)n, 0600))
+        if (n < 0 || (size_t)n >= sizeof(record) || !repo_save_record(dir, name, record, (size_t)n, 0600))
             return "Updated, but could not record the rollback target.";
     }
     return NULL;
@@ -566,7 +581,7 @@ static const char *record_recovery_group(int dir, const struct srv_package_chang
     for (unsigned i = 0; i < count; i++) {
         char name[SRV_BUNDLE_ID + 10];
         snprintf(name, sizeof(name), "rollback-%s", record.members[i].application);
-        if (!save_record(dir, name, (const char *)&record, sizeof(record), 0600))
+        if (!repo_save_record(dir, name, (const char *)&record, sizeof(record), 0600))
             return "Updated, but could not record coordinated rollback targets.";
     }
     return NULL;
@@ -900,7 +915,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
         if (!strcmp(old.timestamp, "rotation") && !strcmp(old.targets, "pending")) {
             uint32_t pinned = repo_root_version(old.root);
-            state->catalog.version = version_number(old.snapshot);
+            state->catalog.version = repo_version_number(old.snapshot);
             if (!pinned || !state->catalog.version) return "Invalid pending root.";
             if (!rotation) {
                 printf("Pending root version %u.\n", pinned);
@@ -1015,7 +1030,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
         groups = rollback && coordinated;
         const char *value = groups ? (crashes ? SRV_PACKAGE_GROUP_CRASH_POLICY : SRV_PACKAGE_GROUP_POLICY) :
             (crashes ? SRV_PACKAGE_CRASH_POLICY : consent);
-        if (!save_record(dir, name, value, strlen(value), 0600))
+        if (!repo_save_record(dir, name, value, strlen(value), 0600))
             return "Cannot enable automatic maintenance.";
         enabled = 1;
     } else if (!strcmp(action, "disable")) {
@@ -1074,7 +1089,7 @@ static const char *change_hold(int dir, const char *home, const char *action, co
     snprintf(name, sizeof(name), "hold-%s", id);
     const char *error = NULL;
     if (hold) {
-        if (!save_record(dir, name, "held\n", 5, 0600)) error = "Cannot save package hold.";
+        if (!repo_save_record(dir, name, "held\n", 5, 0600)) error = "Cannot save package hold.";
     } else if (unlinkat(dir, name, 0) && errno != ENOENT) error = "Cannot clear package hold.";
     srv_package_log(home, action, id, NULL, error, NULL);
     if (!error) printf("%s %s.\n", hold ? "Held" : "Unheld", id);
