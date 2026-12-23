@@ -7,7 +7,10 @@ programs and data across sessions. Always use trusted source material.
 The local Git bootstrap targets small disposable projects. Keep it away
 from untrusted repositories and configuration.
 
-For clone, fetch, pull and push, use the [Git HTTPS developer disk](git-https.md).
+For HTTPS clone, fetch, pull and push, use `/fat/bin/git` on the
+[self-hosted image](git-https.md#building-srvros-from-github) with networking
+and entropy enabled. The [Git HTTPS developer disk](git-https.md)
+also provides the network client and development libraries.
 Its launcher enables networking and virtio entropy on a separate copy of
 the full toolchain. The original disk and launch commands below stay offline.
 

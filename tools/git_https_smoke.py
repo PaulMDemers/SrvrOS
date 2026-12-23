@@ -15,9 +15,11 @@ from selfhost_smoke import command, run_guest, ovmf_args, UEFI_LOADER
 
 
 def devices(disk, kvm):
-    return [*(["-accel", "kvm"] if kvm else []), *ovmf_args(),
-            "-drive", f"if=none,id=kit,file={disk},format=raw",
-            "-device", "virtio-blk-pci,drive=kit,disable-legacy=on",
+    flags = [*(["-accel", "kvm"] if kvm else []), *ovmf_args()]
+    if disk is not None:
+        flags.extend(["-drive", f"if=none,id=kit,file={disk},format=raw",
+                      "-device", "virtio-blk-pci,drive=kit,disable-legacy=on"])
+    return [*flags,
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0,disable-legacy=on",
             "-object", "rng-random,id=rng0,filename=/dev/urandom",
             "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]

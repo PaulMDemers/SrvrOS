@@ -1,5 +1,6 @@
 /* Build the source SDK directly from trusted checkouts. Run once per live
  * boot. The seed SDK is never a source of files for the new manifest. */
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -23,7 +24,7 @@
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
 static const char *os, *out, *deps;
 static char *buf, *scratch;
-static char *names[3500];
+static char *names[4500];
 static int total;
 
 static void fail(const char *reason, const char *name)
@@ -45,7 +46,7 @@ static char *fmt(const char *format, ...)
     static char *pool;
     static size_t left;
     va_list ap;
-    if (!pool) pool = space(left = 8*MB);
+    if (!pool) pool = space(left = 16*MB);
     va_start(ap, format);
     int n = vsnprintf(pool,left,format,ap);
     va_end(ap);
@@ -226,6 +227,7 @@ static void add(struct list *l,const char *format,...)
 static void prefix(const char *,const char *);
 #include "kernel.h"
 #include "runtime.h"
+#include "https.h"
 #include "system.h"
 
 int main(int argc, char **argv)
@@ -244,6 +246,7 @@ int main(int argc, char **argv)
     prepare_kernel();
     prepare_runtime();
     prepare_system();
+    prepare_network();
     apply_patch(NATIVE "tinycc.patch","");
     directory("kernel/obj");
     directory("system/obj");

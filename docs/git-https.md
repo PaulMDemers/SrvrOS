@@ -1,6 +1,12 @@
 # Git over HTTPS on SrvrOS
 
-The network-enabled developer workspace uses the same read-only UEFI
+The self-hosted UEFI image includes `/fat/bin/git` with libcurl,
+Mbed TLS and zlib linked in. It verifies peers with the live system's
+`/etc/ssl/certs/ca-certificates.crt` by default. See
+[Building SrvrOS from GitHub](#building-srvros-from-github) for a
+fresh build using only the live image and empty writable volumes.
+
+The optional network-enabled developer workspace uses the same read-only UEFI
 image as the [offline developer disk](devkit.md) and a separate copy of
 the consolidated 1 GiB disk. The copy includes Mbed TLS 3.6.8, libcurl
 8.24.0 and a Smart HTTP v0 client integrated into Git 2.56.1. Changes
@@ -138,13 +144,13 @@ Use the developer compiler from the sourced environment.
 
 ## Building SrvrOS from GitHub
 
-Start with a self-hosted UEFI live image, the streaming HTTPS Git
-executable from an earlier SrvrOS build at `/devkit/sdk/bin/git`, and
-writable exFAT workspaces at `/devkit` and `/out`. Use a fresh live
-boot and empty checkout paths. A 512 MiB developer volume and a 1 GiB
-ports/output volume keep the checkouts within the file limits. The Git
-client needs the public roots from the live system. No other development
-disk contents, downloaded source kits or host build tools are required.
+Start with a self-hosted UEFI image containing `/fat/bin/git`, a
+network connection, a working clock and entropy. For QEMU use 3 GiB
+RAM, virtio-net with DHCP and virtio-rng. Attach two fresh, writable
+exFAT volumes. Use 512 MiB at `/devkit` for SrvrOS and 1 GiB at `/out`
+for SrvrPorts and the finished image. Splitting the checkouts keeps
+each volume within the filesystem's file count limit. Neither needs
+an installed SDK, credentials or a copy of Git.
 
 From the monitor, mount both disks and start the shell.
 
@@ -158,10 +164,11 @@ In the SrvrOS shell, replace REVISION with the full 40-character ID of
 a published SrvrOS commit containing the native build scripts.
 
 ```sh
-export PATH=/devkit/sdk/bin:/fat/bin:/
-export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+export PATH=/fat/bin:/
+git --version
 dhcp
-git clone --revision=REVISION https://github.com/PaulMDemers/SrvrOS.git /devkit/os
+export revision=REVISION
+git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os
 sh /devkit/os/tools/selfhost/native/fetch.sh
 ```
 
@@ -186,14 +193,15 @@ sync
 [prepare.sh](../tools/selfhost/native/prepare.sh) builds the archive
 decoders and SDK generator with the live compiler. The generator
 verifies the pinned release SHA-256 values before unpacking TinyCC,
-GNU Make, NASM, Limine, PicoEFI and Mbed TLS. It stages fresh sources
+GNU Make, NASM, Limine, PicoEFI, Mbed TLS, curl and Git. It stages fresh sources
 under the volatile `/build/sdk`, applies the port patches and
 [TinyCC compatibility patch](../tools/selfhost/native/tinycc.patch),
 and derives the compile, installation and source lists. It checks the
 CA bundle against the checkout's notice. This profile uses the default
 disabled CA update schedule. A policy file requires separate review.
 
-Look for `NATIVE_SDK_READY`, `SELFHOST_COMPLETE` and `USB exported`.
+Look for `NATIVE_SDK_READY`, `SELFHOST_GIT_HTTPS`, `SELFHOST_COMPLETE`
+and `USB exported`.
 The guest rebuilds the toolchain, libraries, bootloaders, kernel,
 userspace and initramfs. The exported file is a complete raw GPT image.
 The original live USB remains unchanged.
@@ -201,23 +209,23 @@ The original live USB remains unchanged.
 ### Automated QEMU validation
 
 Run from a clean checkout of the published revision. Choose a new
-evidence directory. The previous image and Git disk are read-only.
+evidence directory. The seed image is read-only.
 
 ```sh
 tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 \
-  SELFHOST_USB_IMG=.local/devkit/validated-787d2ba1d/srvros.img \
-  GIT_SEED_DISK=.local/devkit/validated-787d2ba1d/work.exfat \
+  SELFHOST_USB_IMG=build/review/selfhost-usb/srvros.img \
   GIT_SELFHOST_DIR=build/review/native-github
 ```
 
-The first VM installs Git and the live public CA bundle on a blank
-disk. The build VM receives that disk and an empty output disk. The
+The build VM starts with two freshly formatted data disks. The
 host controls QEMU, supplies the checkout revision, and checks the
 result. The smoke target has no source staging prerequisite. After
 shutdown it checks the project and submodule files against Git,
 compares compiler output to the guest's own manifests, checks the
 onboard sources and system trust, and boots the exported USB alone
-without networking. To additionally compare every onboard input to
+without networking. A final network boot of the exported image clones
+the pinned cJSON revision into RAM with no data disks attached.
+To additionally compare every onboard input to
 an existing independent SDK, pass `--reference PATH` directly to
 `tools/git_selfhost_smoke.py`. This option only reads the reference
 after the build VM has shut down.

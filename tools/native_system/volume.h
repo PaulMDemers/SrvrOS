@@ -4,7 +4,7 @@
 #define VOLUME (112u * 1024 * 1024)
 #define BUILD_VOLUME (512u * 1024 * 1024)
 #define PREFIX_MAX (80u * 1024 * 1024)
-#define HEAP 280
+static unsigned heap_sector;
 static unsigned cluster_bytes, clusters, limit;
 static unsigned char *vol;
 static unsigned next_cluster = 5;
@@ -17,14 +17,14 @@ static struct directory dirs[384];
 static unsigned ndirs = 1;
 
 static unsigned char *cluster(unsigned n) {
-    return vol + HEAP*512 + (n-2)*cluster_bytes;
+    return vol + heap_sector*512 + (n-2)*cluster_bytes;
 }
 
 static unsigned allocate(unsigned bytes) {
     if (!bytes) return 0;
     unsigned first = next_cluster;
     next_cluster += (bytes + cluster_bytes-1)/cluster_bytes;
-    if (next_cluster > clusters+2 || HEAP*512+(next_cluster-2)*cluster_bytes > limit)
+    if (next_cluster > clusters+2 || heap_sector*512+(next_cluster-2)*cluster_bytes > limit)
         fail("volume capacity exceeded");
     return first;
 }
@@ -83,11 +83,13 @@ static struct directory *directory(char *path) {
     struct directory *d = &dirs[ndirs++];
     strcpy(d->path,path);
     /* Space for new kernel objects and a few larger source directories. */
+    unsigned unit = cluster_bytes == 8192 ? 16384 : cluster_bytes;
     d->capacity = (!strcmp(path,"sdk/kernel/obj") || !strcmp(path,"sdk/kernel/kernel/src") ||
                    !strcmp(path,"sdk/kernel/kernel/src/drivers") || !strcmp(path,"sdk/kernel/kernel/include/srvros") ||
                    !strcmp(path,"sdk/system/mbedtls/library") ||
+                   !strcmp(path,"sdk/system/git") || !strcmp(path,"sdk/system/curl/lib") ||
                    !strcmp(path,"bin") || !strcmp(path,"sdk/include") ||
-                   !strcmp(path,"sdk/include/srvros")) ? 5*cluster_bytes : cluster_bytes;
+                   !strcmp(path,"sdk/include/srvros")) ? 5*unit : unit;
     unsigned first = allocate(d->capacity);
     entry(parent,slash ? slash+1 : path,first,d->capacity,1);
     d->data = cluster(first);
@@ -105,8 +107,11 @@ static uint32_t checksum(unsigned char *p, unsigned n, int boot) {
 static unsigned volume(unsigned char *p, int workspace) {
     unsigned bytes = workspace ? BUILD_VOLUME : VOLUME;
     limit = workspace ? PREFIX_MAX : VOLUME;
-    cluster_bytes = workspace ? 16384 : 4096;
-    clusters = (bytes-HEAP*512)/cluster_bytes;
+    unsigned fat_sectors = workspace ? 512 : 256;
+    heap_sector = 24 + fat_sectors;
+    cluster_bytes = workspace ? 8192 : 4096;
+    clusters = (bytes-heap_sector*512)/cluster_bytes;
+    if (clusters + 2 > fat_sectors * 128 || (clusters + 7)/8 > cluster_bytes) fail("exFAT geometry");
     next_cluster = 5;
     ndirs = 1;
     memset(dirs,0,sizeof dirs);
@@ -162,17 +167,17 @@ static unsigned volume(unsigned char *p, int workspace) {
     memcpy(p,"\xeb\x76\x90" "EXFAT   ",11);
     le32(p+72,bytes/512);
     le32(p+80,24);
-    le32(p+84,256);
-    le32(p+88,HEAP);
+    le32(p+84,fat_sectors);
+    le32(p+88,heap_sector);
     le32(p+92,clusters);
     le32(p+96,4);
     le32(p+100,0x53525652);
     le16(p+104,256);
-    p[108]=9; p[109]=workspace ? 5 : 3; p[110]=1; p[111]=128;
+    p[108]=9; p[109]=workspace ? 4 : 3; p[110]=1; p[111]=128;
     p[112]=(next_cluster-2)*100/clusters;
     for (int i=1; i<=9; i++) le16(p+i*512-2,0xaa55);
     uint32_t sum = checksum(p,11*512,1);
     for (int i=11*512; i<12*512; i+=4) le32(p+i,sum);
     memcpy(p+12*512,p,12*512);
-    return workspace ? HEAP*512+(next_cluster-2)*cluster_bytes : bytes;
+    return workspace ? heap_sector*512+(next_cluster-2)*cluster_bytes : bytes;
 }

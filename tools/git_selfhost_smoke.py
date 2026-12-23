@@ -36,9 +36,9 @@ def pins():
     return commits
 
 
-def second_device(disk, readonly=False):
+def second_device(disk):
     drive = f"if=none,id=second,file={disk},format=raw"
-    return ["-drive", drive + (",readonly=on" if readonly else ""),
+    return ["-drive", drive,
             "-device", "virtio-blk-pci,drive=second,disable-legacy=on"]
 
 
@@ -46,37 +46,6 @@ def sync_disks(serial, wait, volumes):
     for volume in volumes:
         command(serial, wait, "fsck "+volume, b"leaks=0 fat=0 errors=0 ok", 600)
     command(serial, wait, "sync", b"sync: complete", 600)
-
-
-def provision(args, disk):
-    """Use SrvrOS to install only a previous guest's Git on a blank volume."""
-    logs = args.evidence.resolve()/"provision"
-    logs.mkdir()
-    generate(ROOT/"tools/mk_exfat_image.py", disk, "--work-disk")
-    initialize_metadata(disk)
-    extra = devices(disk, args.kvm) + second_device(args.git_disk.resolve(), readonly=True)
-
-    def install(qmp, wait, serial, evidence, output):
-        usb_session(output, args.image)
-        command(serial, wait, "mount exfat virtio0 /devkit", b"type=exfat mode=rw", 120)
-        command(serial, wait, "mount exfat virtio1 /seed", b"type=exfat mode=ro", 180)
-        run = shell(wait, serial, output)
-        run("mkdir -p /devkit/sdk/bin")
-        run("cp /seed/sdk/bin/git /devkit/sdk/bin/git")
-        run("chmod 755 /devkit/sdk/bin/git")
-        run("cp /etc/ssl/certs/ca-certificates.crt /devkit/sdk/certs.pem")
-        run("/devkit/sdk/bin/git --version", "git version 2.56.1.srvros")
-        serial.sendall(b"exit\n")
-        wait(b"srv> ", 30)
-        sync_disks(serial, wait, ["/devkit"])
-
-    with tempfile.TemporaryDirectory() as tmp:
-        run_guest(args.qemu, None, logs, Path(tmp), args.image.resolve(), install,
-                  "3072M", usb_boot=True, extra_devices=extra)
-    with read_disk(args.git_disk) as seed, read_disk(disk) as work:
-        if seed.read("sdk/bin/git") != work.read("sdk/bin/git"):
-            raise RuntimeError("guest Git install failed")
-    print("Installed guest Git and public roots. Detaching seed disk.", flush=True)
 
 
 def verify_checkouts(disk, out, commits):
@@ -115,7 +84,9 @@ def run(args):
     commits = pins()
     for path, commit in commits.items():
         print(commit, path or "SrvrOS", flush=True)
-    provision(args, disk)
+    # Both data disks start without tools, source trees or trust stores.
+    generate(ROOT/"tools/mk_exfat_image.py", disk, "--work-disk")
+    initialize_metadata(disk)
     generate(ROOT/"tools/mk_exfat_image.py", out, "--work-disk-1g")
     extra = devices(disk, args.kvm) + second_device(out)
     image = base/"srvros.img"
@@ -128,7 +99,8 @@ def run(args):
         # queue. Expand the revision in the guest shell.
         run = shell(wait, serial, output)
         run("dhcp", "dhcp: 10.0.2.15")
-        run("export PATH=/devkit/sdk/bin:/fat/bin:/")
+        run("export PATH=/fat/bin:/")
+        run("git --version", "git version 2.56.1.srvros")
         run("export revision=" + commits[""])
         run("git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os",
             timeout=7200)
@@ -162,6 +134,31 @@ def run(args):
     verify_refresh_image(image, (base/"serial.log").read_bytes(), args.reference)
     print("Guest USB image", hashlib.sha256(image.read_bytes()).hexdigest(), flush=True)
     boot_image(args, image, base/"boot")
+    check_onboard_clone(args, image, base/"clone", commits["ports/upstream/cjson"])
+
+
+def check_onboard_clone(args, image, logs, revision):
+    """Run Git from the rebuilt USB with only volatile storage available."""
+    logs.mkdir()
+
+    def test(qmp, wait, serial, evidence, output):
+        usb_session(output, image)
+        run = shell(wait, serial, output)
+        run("dhcp", "dhcp: 10.0.2.15")
+        run("export PATH=/fat/bin:/")
+        run("export revision="+revision)
+        run("git clone --revision=$revision https://github.com/DaveGamble/cJSON.git /build/cjson",
+            timeout=900)
+        run("cd /build/cjson")
+        run("git rev-parse HEAD", revision)
+        serial.sendall(b"exit\n")
+        wait(b"srv> ", 30)
+        command(serial, wait, "fsck /build", b"leaks=0 fat=0 errors=0 ok", 180)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run_guest(args.qemu, None, logs, Path(tmp), image, test, "3072M",
+                  usb_boot=True, extra_devices=devices(None, args.kvm))
+    print("Rebuilt USB cloned pinned cJSON without data disks", flush=True)
 
 
 def verify_refresh_image(image, output, reference=None):
@@ -180,6 +177,9 @@ def verify_refresh_image(image, output, reference=None):
             tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
     if live.read("etc/services/ca-refresh.svc") != tree.read("sdk/system/ca-refresh.svc"):
         raise RuntimeError("wrong CA refresh service policy")
+    if (b"/etc/ssl/certs/ca-certificates.crt" not in live.read("bin/git") or
+            b"SELFHOST_GIT_HTTPS" not in output.splitlines()):
+        raise RuntimeError("missing onboard Git HTTPS build or system trust path")
     for program in ("bin/srvpkg", "bin/ca-refresh"):
         if b"TLS handshake or certificate verification failed" not in live.read(program):
             raise RuntimeError("missing HTTPS client in "+program)
@@ -199,7 +199,9 @@ def verify_refresh_image(image, output, reference=None):
         if reference and data != (reference/src[3:]).read_bytes():
             raise RuntimeError("onboard source mismatch: "+dst)
     for path in ("bootstrap/tinycc/libtcc.c", "bios/boot.c", "uefi/boot.c", "nasm/nasm.c",
-                 "gmake/main.c", "system/mbedtls/library/ssl_tls.c", "system/inputs"):
+                 "gmake/main.c", "system/mbedtls/library/ssl_tls.c", "net/build.sh",
+                 "system/git/git.c", "system/git/srvr-https.c", "system/git/zlib/inflate.c",
+                 "system/curl/lib/vtls/mbedtls.c", "system/inputs"):
         if "sdk/"+path not in seen:
             raise RuntimeError("missing source "+path)
     verify_compilation(output, {p: tree.read("sdk/"+p) for p in ("kernel/sources","system/commands")})
@@ -216,6 +218,7 @@ def refresh_smoke(serial, wait):
     wait(b"srvsh ready", 30)
     wait(b" $ ", 30)
     for line, marker in (
+        ("/fat/bin/git --version", b"git version 2.56.1.srvros"),
         ("service ca-refresh check-config", b"ca-refresh config ok"),
         ("cat /etc/ssl/NOTICE", digest),
         ("srvpkg auto-refresh status", b"An active persistent profile is required."),
@@ -251,7 +254,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("image", type=Path)
     p.add_argument("evidence", type=Path)
-    p.add_argument("--git-disk", type=Path, required=True, help="read-only previous Git workspace")
     p.add_argument("--reference", type=Path, help="optional SDK for comparison after shutdown only")
     p.add_argument("--qemu", default="qemu-system-x86_64")
     p.add_argument("--kvm", action="store_true")
