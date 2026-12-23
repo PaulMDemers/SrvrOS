@@ -383,7 +383,7 @@ When launching by application ID, the desktop and `srvapp` can restore the
 previous generation if bundle validation fails or the executable loader
 rejects the program format. An invalid manifest or a missing entry point can
 trigger recovery. With this setting, recovery ends once the program starts.
-Manual installs and coordinated updates are outside this policy.
+Manual installs are excluded. Coordinated updates require a separate opt-in.
 
 Recovery checks the retained executable, both receipts, publisher identity,
 release order and exact dependency pins. A busy store or repository, a pending
@@ -414,7 +414,7 @@ srvpkg auto-rollback status
 This includes launch-time rollback. Use `srvpkg auto-rollback enable` without
 the flag to keep only launch-time handling, or `disable` to turn both off.
 
-For an independent automatic upgrade, the desktop records which generation
+For an eligible automatic upgrade, the desktop records which generation
 it launches. When running that app by ID, `srvapp run` stays as a parent to
 collect the child's wait status. Other command-line launches continue to
 use direct execution. A fatal SIGABRT, SIGSEGV, SIGILL or SIGFPE can restore
@@ -466,6 +466,37 @@ srvpkg list
 
 Check the opt-in state after rollback. Run `make vm-dependency-updates`
 in SrvrAppRepo to exercise this sequence on a disposable guest.
+
+### Automatically restore a coordinated update
+
+Use `srvpkg auto-rollback enable --coordinated` to extend launch failure
+recovery to packages that upgraded together. To also recover from a crash
+after launch, include both options. Each enable command replaces the
+profile's previous selection.
+
+```sh
+srvpkg auto-rollback enable --coordinated --on-crash
+srvpkg auto-rollback status
+```
+
+The updater records the members of the actual transaction, their signing
+keys and their exact active and previous generations. Each member must have
+a previous release. A transaction that installs a missing dependency for
+the first time is ineligible. An independent update in the same catalog
+check stays outside the group.
+
+If any member fails, the store rechecks consent, all copies of the group
+record, the installed and retained receipts, and exact dependencies across
+the profile. A changed member, a damaged fallback or a new incompatible
+pin blocks recovery for the entire group. No network access is needed.
+
+One activation record restores the set. Readers see the restored versions
+even if the process exits while writing individual markers. The next writer
+finishes the operation. The failed versions become eligible for cleanup
+and cannot be selected by another rollback. Check `srvpkg list` and
+re-enable automatic updates for each package once fixes are available.
+Run `make vm-coordinated-rollback` in SrvrAppRepo to test this with Hello
+and Postcard.
 
 ### Install missing dependencies during an automatic update
 

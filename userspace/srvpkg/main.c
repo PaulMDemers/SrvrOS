@@ -40,7 +40,7 @@ static int usage(int error) {
           "       srvpkg auto-remove enable|disable|status|plan|check\n"
           "       srvpkg auto-clean enable|disable|status|plan|check\n"
           "       srvpkg auto-rollback enable|disable|status\n"
-          "       srvpkg auto-rollback enable --on-crash\n"
+          "       srvpkg auto-rollback enable [--on-crash] [--coordinated]\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -112,8 +112,9 @@ int main(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
         return rollback_group(home, argc - 3, argv + 3);
     if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
-        (argc == 4 && !strcmp(argv[1], "auto-rollback") &&
-         !strcmp(argv[2], "enable") && !strcmp(argv[3], "--on-crash")) ||
+        ((argc == 4 || argc == 5) && !strcmp(argv[1], "auto-rollback") && !strcmp(argv[2], "enable") &&
+         ((!strcmp(argv[3], "--on-crash") && (argc == 4 || !strcmp(argv[4], "--coordinated"))) ||
+          (!strcmp(argv[3], "--coordinated") && (argc == 4 || !strcmp(argv[4], "--on-crash"))))) ||
         (argc == 3 && !strcmp(argv[1], "auto-rollback") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
         (argc == 3 && (!strcmp(argv[1], "auto-remove") || !strcmp(argv[1], "auto-clean")) &&
