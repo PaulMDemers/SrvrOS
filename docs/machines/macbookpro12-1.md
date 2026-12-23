@@ -12025,3 +12025,52 @@ Watch the sweeps, then quickly drag Help down-right and up-left on
 prompt and wait for automatic return. Use `python3 -I -B collect.py`
 on return. Check actual cadence, strip intersections, fallbacks,
 order times, pointer events, responsiveness and operator feedback.
+
+### 2026-12-22 · Diagonal returns and manual coverage limit
+
+Ubuntu returned on e24c3ee1-55cb-48d7-9684-cc46504677c9. The single
+session collector correctly refused three new session directories.
+Local `multi-collect.py` in the diagonal launch directory checked all
+three identities, hashes, metadata, launch files, installed EFI,
+recovery, Ubuntu loaders, GRUB slot and empty next_entry. Only
+.srvros/meta changed among prior USB files. Preserved all archives
+and multi-return.json. Exclude the standard session from analysis as
+requested. Both diagnostic exits show SSD engines running without
+issued commands at both samples, Wi-Fi fenced, translation off, no
+GPU writes, retirement or grant in the initialization record, and
+cleanup_ok=1. No new boot requested.
+
+Operator saw clean automatic movement and tearing on manual drags.
+Local `drag-review.py` reads both 9291a1ff3738853d exit snapshots
+independently. The second is partial evidence only.
+
+- 00066344be2245fb-00, exit SHA-256
+  `52b9c77eab4389d71baaa621c2a7d4eed92c9cfa7261f78b4a19c10b500174b0`.
+  Normal exit, all 16 stops, 96 automatic moves, 16 drag moves,
+  6750 strips with zero unknowns or intersections. 12 manual waits.
+  Manual update 1 through close covered 231220 µs. All recorded
+  launches qualified. Desktop session reported 984 frames and
+  3140700896 bytes, of which the strip trace covered 420055376.
+- 00066344c23f7906-00, exit SHA-256
+  `cd1b5925aec5b38497a51f39384f0f90e92c6e54c9367b14dc68d6e8c20495ab`.
+  No normal exit request. desktop_returned=0 status=1 safe=1.
+  Do not count as a completed trial. Independent interval review
+  found 96 automatic moves, 16 drag moves, 14 manual waits, 6713
+  strips without unknowns or intersections. Manual interval 248879 µs.
+  No cause assigned to early exit.
+
+The diagnostic stops scheduling when it stops tracing. In
+`userspace/deskd/pro121_wide.h`, wide_order closes the trial at
+manual move 16. Command 4 clears trace121.active in pro121_pass.inc.
+pro121_launch_try then returns immediately and the ordinary inherited
+framebuffer writes continue. The guard ended 11 and 10 µs after the
+16th ordering timestamp. The unmeasured remainder can tear. The logs
+cannot date the visible breaks. Each captured drag update consumed
+one queued event, which can represent multiple raw input reports.
+
+Next diagnostic should separate guard lifetime from detailed trace
+capacity. Keep validation, retry limits and ownership checks for the
+full interactive phase, record bounded aggregate coverage including
+fallbacks through release, and sample individual strips without
+turning off scheduling. Retain the stop and exit checks. No change
+to device behavior in this review.
