@@ -34,6 +34,8 @@ struct repo_documents {
     const char *origin, *root, *timestamp, *snapshot, *targets, *ca;
 };
 
+uint32_t repo_root_version(const char *document);
+int repo_root_step(const char *trusted, const char *candidate);
 int repo_save(int dir, const char *data, size_t length, mode_t mode);
 enum ca_action { CA_READ, CA_UPDATE, CA_BACKGROUND };
 const char *repo_load_ca(char **bundle, enum ca_action action);

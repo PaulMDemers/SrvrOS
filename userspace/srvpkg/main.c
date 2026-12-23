@@ -62,6 +62,7 @@ static int usage(int error) {
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
           "       srvpkg [--source NAME] source|update|search|plan|download|install --repo|list --upgradable|upgrade|auto-refresh|auto-update ...\n"
+          "       srvpkg [--source NAME] rotate-root VERSION\n"
           "       srvpkg sources | update --all | search --all TEXT | auto-update check --all\n"
           "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
@@ -163,7 +164,7 @@ int main(int argc, char **argv) {
         name = argv[2];
         argc -= 2;
         argv += 2;
-        if (strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
+        if (strcmp(argv[1], "rotate-root") && strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
             strcmp(argv[1], "plan") && strcmp(argv[1], "download") && strcmp(argv[1], "upgrade") &&
             strcmp(argv[1], "auto-update") && strcmp(argv[1], "auto-refresh") &&
             !(argc == 4 && !strcmp(argv[1], "install") && !strcmp(argv[2], "--repo")) &&
@@ -215,7 +216,8 @@ int main(int argc, char **argv) {
     }
     if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
         return rollback_group(home, argc - 3, argv + 3);
-    if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
+    if ((argc == 3 && !strcmp(argv[1], "rotate-root")) ||
+        ((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
         ((argc == 4 || argc == 5) && !strcmp(argv[1], "auto-rollback") && !strcmp(argv[2], "enable") &&
          ((!strcmp(argv[3], "--on-crash") && (argc == 4 || !strcmp(argv[4], "--coordinated"))) ||
           (!strcmp(argv[3], "--coordinated") && (argc == 4 || !strcmp(argv[4], "--on-crash"))))) ||

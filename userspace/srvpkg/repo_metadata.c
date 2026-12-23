@@ -1,6 +1,6 @@
 /* Reference repository profile of TUF. Only accept the compact canonical
  * serialization, one Ed25519 key per role, and a single generation number.
- * The root is provisioned out of band. Never take a root from the mirror. */
+ * Bootstrap out of band. Root transitions require both signing authorities. */
 #include "repository.h"
 #include "vendor/monocypher-ed25519.h"
 
@@ -75,13 +75,25 @@ static int expires(const char **p, const char *now) {
     return strcmp(date, now) > 0;
 }
 
-static int start(const char **p, struct signature *sig, const char *role) {
+static int read_signature(const char **p, struct signature *sig) {
     char raw[129];
-    if (!take(p, "{\"signatures\":[{\"keyid\":\"") || !hex(p, sig->id, 64) ||
-        !take(p, "\",\"sig\":\"") || !hex(p, raw, 128) || !package_unhex(raw, sig->bytes, 64) ||
-        !take(p, "\"}],\"signed\":")) return 0;
+    return take(p, "{\"keyid\":\"") && hex(p, sig->id, 64) && take(p, "\",\"sig\":\"") &&
+        hex(p, raw, 128) && package_unhex(raw, sig->bytes, 64) && take(p, "\"}");
+}
+
+static int start_signed(const char **p, struct signature *sig, struct signature *prior, const char *role) {
+    if (!take(p, "{\"signatures\":[") || !read_signature(p, sig)) return 0;
+    if (prior && take(p, ",")) {
+        if (!read_signature(p, prior) || !strcmp(sig->id, prior->id)) return 0;
+    }
+    if (!take(p, "],\"signed\":")) return 0;
     sig->body = *p;
+    if (prior) prior->body = *p;
     return take(p, "{\"_type\":\"") && take(p, role) && take(p, "\"");
+}
+
+static int start(const char **p, struct signature *sig, const char *role) {
+    return start_signed(p, sig, NULL, role);
 }
 
 static int finish(const char *p, const struct signature *sig, const struct key *key, uint32_t *version) {
@@ -94,10 +106,10 @@ enum { ROOT, SNAPSHOT, TARGETS, TIMESTAMP, ROLES };
 static const char *const names[] = {"root", "snapshot", "targets", "timestamp"};
 #define SPEC ",\"spec_version\":\"1.0.31\""
 
-static int root(const char *p, const char *now, struct key roles[ROLES]) {
-    struct signature sig;
+static uint32_t root(const char *p, const char *now, struct key roles[ROLES], const struct key *previous) {
+    struct signature sig, prior = {0};
     struct key keys[ROLES];
-    if (!start(&p, &sig, "root") || !take(&p, ",\"consistent_snapshot\":false") ||
+    if (!start_signed(&p, &sig, &prior, "root") || !take(&p, ",\"consistent_snapshot\":false") ||
         !expires(&p, now) || !take(&p, ",\"keys\":{")) return 0;
     for (unsigned i = 0; i < ROLES; i++) {
         char raw[65];
@@ -121,7 +133,26 @@ static int root(const char *p, const char *now, struct key roles[ROLES]) {
         roles[i] = keys[k];
     }
     uint32_t version;
-    return take(&p, "}" SPEC) && finish(p, &sig, &roles[ROOT], &version) && version == 1;
+    if (!take(&p, "}" SPEC)) return 0;
+    const struct signature *current = &sig, *old = &prior;
+    if (*prior.id && !strcmp(prior.id, roles[ROOT].id)) {
+        current = &prior;
+        old = &sig;
+    }
+    if (!finish(p, current, &roles[ROOT], &version) || (version == 1) != !*prior.id) return 0;
+    if (previous && (!*prior.id || !finish(p, old, previous, &version))) return 0;
+    return version;
+}
+
+uint32_t repo_root_version(const char *document) {
+    struct key keys[ROLES];
+    return root(document, "", keys, NULL);
+}
+
+int repo_root_step(const char *trusted, const char *candidate) {
+    struct key before[ROLES], after[ROLES];
+    uint32_t version = root(trusted, "", before, NULL);
+    return version && root(candidate, "", after, before + ROOT) == version + 1;
 }
 
 #define HASH "\"hashes\":{\"sha256\":\""
@@ -171,7 +202,7 @@ static int targets(const char *p, const char *now, const struct key *key, struct
 }
 
 static const char *verify_links(const struct repo_documents *docs, int fresh, struct key *key,
-                                char now[21], uint32_t *version) {
+                                char now[21], uint32_t *version, int ca) {
     struct key keys[ROLES];
     now[0] = 0;
     /* Expired cached metadata is useful only as a rollback floor on update. */
@@ -184,7 +215,8 @@ static const char *verify_links(const struct repo_documents *docs, int fresh, st
             return "A working UTC clock is required.";
     }
     uint32_t timestamp, snapshot;
-    if (!root(docs->root, now, keys)) return "Invalid or expired repository root.";
+    uint32_t pinned = root(docs->root, now, keys, NULL);
+    if (!pinned || (ca && pinned != 1)) return "Invalid or expired repository root.";
     if (!link_metadata(docs->timestamp, now, TIMESTAMP, &keys[TIMESTAMP], docs->snapshot, &timestamp))
         return "Invalid or expired timestamp or snapshot mismatch.";
     if (!link_metadata(docs->snapshot, now, SNAPSHOT, &keys[SNAPSHOT], docs->targets, &snapshot) ||
@@ -200,7 +232,7 @@ const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release 
     struct key key;
     uint32_t version;
     char now[21], hash[65];
-    const char *error = verify_links(docs, fresh, &key, now, &version);
+    const char *error = verify_links(docs, fresh, &key, now, &version, 1);
     if (error) return error;
     struct signature sig;
     const char *p = docs->targets;
@@ -217,7 +249,7 @@ const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *
     struct key key;
     uint32_t version;
     char now[21];
-    const char *error = verify_links(docs, fresh, &key, now, &version);
+    const char *error = verify_links(docs, fresh, &key, now, &version, 0);
     if (error) return error;
     if (!targets(docs->targets, now, &key, catalog) || catalog->version != version)
         return "Invalid or expired targets.";
