@@ -31,15 +31,15 @@ bool hda_core_position(struct hda_core *h,uint32_t *value) { *value=dma_position
 bool hda_codec_mute(struct hda_codec *c,bool mute) { c->muted=mute;return true; }
 bool hda_codec_route(struct hda_codec *c,enum hda_output out) { assert(!controller.playing);c->output=out;return true; }
 bool hda_codec_headphones(struct hda_codec *c,bool *present) { assert(c->apple);*present=jack_mock_present;return jack_ok; }
-static const struct pci_device hda = {.device=0x1b,.bar={0xa0900004}};
+static struct pci_device hda = {.device=0x1b,.bar={0xa0900004}};
 static uint16_t command;
 static uint32_t bar,high,subsystem;
 static unsigned bar_writes,command_writes,resets,delay_ms,analog_after;
 static bool bar_stuck,reset_stuck,codec_missing,dma_changed,unmuted,powered;
 uint32_t pci_read_config32(const struct pci_device *d,uint8_t reg) {
     assert(d==&hda);
-    if(reg==0) return 0x1c208086;
-    if(reg==8) return 0x04030005;
+    if(reg==0) return air72_home?0x9ca08086:0x1c208086;
+    if(reg==8) return air72_home?0x04030003:0x04030005;
     if(reg==0x2c) return subsystem;
     if(reg==0x10) return bar;
     assert(reg==0x14);return high;
@@ -65,7 +65,7 @@ void pci_write_config16(const struct pci_device *d,uint8_t reg,uint16_t v) {
     command=v;command_writes++;
 }
 bool pci_power_d0(const struct pci_device *d) {
-    assert(d==&hda && command==0x400);
+    assert(d==&hda && command==(air72_home?0x402:0x400));
     powered=true;return true;
 }
 static uint32_t read_presence(void *ctx,unsigned off,unsigned width) {
@@ -187,6 +187,77 @@ static void test_pro81_resume(void) {
     puts("pro81-audio: PASS two cleared BAR wakes, delayed codec, playback, busy refusal, identity, isolation and retirement");
 }
 static struct bdl_entry audit_bdl[2];
+static bool home_held;
+bool scheduler_home_held(void) { return home_held; }
+bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile profile) {
+    assert(c==&codec && h==&controller && profile==HDA_AIR7_2_RESUME);
+    assert(air72_parked && !eligible(NULL) && command==0x402 && !c->available);
+    discoveries++;
+    c->available=!codec_missing;
+    c->subsystem=live_subsystem;
+    c->muted=!unmuted;
+    return c->available;
+}
+static void setup_air72(void) {
+    setup_pro81();
+    hda.bar[0]=bar=0xc1614004;
+    air72_device=&hda;
+    codec.pro81=false;codec.apple=true;
+    codec.vendor=0x10134208;codec.subsystem=0x106b7e00;
+    live_subsystem=HDA_AIR72_RESET_SSID;
+    air72_home=home_held=jack_known=true;
+    air72_parked=air72_fenced=air72_resume=air72_servicing=false;
+    pcm_phys=8192;
+    audit_bdl[0]=(struct bdl_entry){pcm_phys,PCM_BYTES/2,0};
+    audit_bdl[1]=(struct bdl_entry){pcm_phys+PCM_BYTES/2,PCM_BYTES/2,0};
+}
+static void test_air72_resume(void) {
+    setup_air72();
+    assert(!audio_air72_restore());
+    jack_known=false;assert(!audio_air72_park());jack_known=true;
+    stream_owner=4;assert(!audio_air72_park());stream_owner=0;
+    pending_op=SRV_AUDIO_TEST;assert(!audio_air72_park());pending_op=0;
+    air72_servicing=true;assert(!audio_air72_park());air72_servicing=false;
+    home_held=false;assert(!audio_air72_park());home_held=true;
+    codec.subsystem=HDA_AIR72_RESET_SSID;assert(!audio_air72_park());
+    codec.subsystem=0x106b7e00;assert(!command_writes);
+    for(unsigned i=1;i<=2;i++) {
+        if (i==2) {service();clock_us+=200000;service();assert(jack_known);}
+        assert(!audio_request(SRV_AUDIO_TEST,0));service();assert(controller.playing);
+        assert(!audio_air72_park());
+        clock_us+=800000;dma_position=TONE_FRAMES*4+128;service();
+        assert(status.tests_completed==i && !controller.playing);
+        assert(audio_air72_park() && !audio_air72_park() && !codec.available && command==0x402);
+        assert(!eligible(NULL) && audio_request(SRV_AUDIO_TEST,0)<0 &&
+               audio_stream_request(1,SRV_PCM_OPEN,0,NULL,0)<0);
+        service();silent();
+        assert(audio_air72_restore() && !audio_air72_restore());
+        assert(command==0x406 && discoveries==i && !jack_known && eligible(NULL));
+        assert(status.state==SRV_AUDIO_READY && status.volume==25 && automatic_route());
+        assert(codec.muted && !controller.playing && pcm_phys==8192 && bdl_phys==4096);
+        live_subsystem=0x106b7e00;
+    }
+    setup_air72();stop_ok=false;
+    assert(!audio_air72_park() && command==0x402 && !audio_air72_restore());
+    for(unsigned i=0;i<10;i++) {
+        setup_air72();assert(audio_air72_park());
+        if(i==0)bar=4;
+        if(i==1)subsystem^=1;
+        if(i==2)reset_stuck=true;
+        if(i==3)dma_changed=true;
+        if(i==4)codec_missing=true;
+        if(i==5)unmuted=true;
+        if(i==6)live_subsystem=0x106b7d00;
+        if(i==7)command=0x400;
+        if(i==8)audit_bdl[0].address^=4096;
+        if(i==9)audit_bdl[1].length++;
+        assert(!audio_air72_restore() && !audio_air72_restore());
+        assert(!(command&4) && !codec.available && !eligible(NULL) && !bar_writes);
+        assert(audio_request(SRV_AUDIO_TEST,0)<0);
+    }
+    air72_parked=air72_home=air72_resume=false;
+    puts("air72-audio: PASS idle gate, two retained wakes, fresh playback, DMA and identity refusals");
+}
 void *pmm_phys_to_virt(uint64_t pa) {
     assert(pa==4096 || pa==8192);
     return pa==4096 ? (void *)audit_bdl : (void *)pcm;
@@ -325,6 +396,7 @@ int main(void) {
     }
     air62_trial=air62_speakers=false;
     test_pro81_resume();
+    test_air72_resume();
     setup();air72_home=true;codec.apple=true;codec.subsystem=HDA_AIR72_RESET_SSID;
     assert(!automatic_route());
     air72_resume=true;

@@ -595,9 +595,13 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
+                if audio is not None:
+                    version = b"revision=36"
+                    data = data.replace(b"frozen=1\n", b"frozen=1\n"+audio[0])
+                    data = data.replace(b"air72-home-resume:", audio[1]+b"air72-home-resume:")
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
                         .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
@@ -620,6 +624,13 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         pad = (b"air72-trackpad: waits=120 scans=40 uploads=50 blocked=10 served=60 "
                b"during_wait=42 pairs=0 rearmed=60 longest_us=19\n")
         self.assertTrue(check_cache(mtrr, True, pointer=capture+pad))
+        quiet = b"air72-audio-park: quiet=1\n"
+        retained = b"air72-audio-restore: retained=1\n"
+        self.assertTrue(check_cache(mtrr, True, pointer=capture+pad, audio=(quiet, retained)))
+        for bad in ((b"", retained), (quiet, b""), (quiet*2, retained), (quiet, retained*2),
+                    (quiet.replace(b"1", b"0"), retained), (quiet, retained.replace(b"1", b"0"))):
+            with self.assertRaises(ValueError):
+                check_cache(mtrr, pointer=capture+pad, audio=bad)
         for broken in (b"", capture, pad+capture, capture+pad+pad, capture.replace(b"errors=0", b"errors=1")+pad,
                        capture.replace(b"80", b"59")+pad, capture+pad.replace(b"42", b"61"),
                        capture+pad.replace(b"rearmed=60", b"rearmed=59"), capture+pad.replace(b"120", b"241")):

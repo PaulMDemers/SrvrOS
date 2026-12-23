@@ -12,13 +12,14 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 34 restored the saved CPU memory types on the Air. The same
-Home process resumed, Wi-Fi connected and the operator exited cleanly.
-The operator noticed pointer lag. Revision 35 brings the bounded
-trackpad service from the other Airs to both Air7,2 desktop builds.
-The [attended test](../air72-sleep.md#revision-35-services-the-trackpad-during-frame-waits)
-checks pointer response and audio playback. Ordinary lid closure still
-uses connected idle.
+Revision 35 resumed Home, connected Wi-Fi, completed a test tone and
+exited cleanly. The operator reported success. Both Air7,2 Home builds
+service trackpad transfers during frame waits. The next
+[attended test](../air72-sleep.md#revision-36-retains-the-audio-worker)
+starts the audio worker before sleep and restores it in the same session.
+The change covers the Air7,2 CS4208, its PCI command and the existing
+Air7,2 sleep verifier. Ordinary lid closure still uses connected idle.
+
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
 [latency capture](../device-latency.md) for desktop input measurements
@@ -768,7 +769,29 @@ physical pointer latency. Ubuntu and SrvrOS agree on the direct port 5
 Apple 05ac:0291 rev 0171 top case. The USB configuration matches the
 0291 fixture. Air7,2 previously omitted the bounded Type 3 service even
 on a fresh boot. Revision 35 enables it in offline and Wi-Fi Home,
-including the S3 trial. Physical comparison remains open.
+including the S3 trial.
+
+Revision 35 (`09ccbdce7`, release `58c9cdff4c957680`) saved session
+`000663430605b810-00`. All 12 hashes and recovery verified. Home PID 2
+presented another 1,482 frames with no display faults. The link checkpoint
+confirmed Wi-Fi after DHCP. One test tone completed without error.
+The operator reported success. Scrolling and a 510-movement drag were
+recorded. Six of 508 adjacent drag intervals exceeded 25 ms. Tracking
+movement across polls while the button was down caught one more long
+gap. The longest took 99.07 ms
+with 96.44 ms after submission.
+
+All 3,506 reports decoded cleanly. The bounded service rearmed all 2,928
+transfers it processed, including 2,311 in display waits. Contact dispatch
+gaps averaged 8.03 ms. Mean age of the newest queued event fell from
+5.18 to 3.27 ms. Mean age of the oldest rose from 8.88 to 10.13 ms.
+The two sessions had different workloads. This accepts functional input
+after wake without establishing a whole-session frame or latency bound.
+
+Revision 36 retains the idle audio service across S3. The Air7,2
+controller must be in polling mode with DMA disabled at PCI capture.
+The worker stays paused through controller reset and muted route discovery.
+The physical test of this path is pending.
 
 ## Unified Home on Air7,2
 

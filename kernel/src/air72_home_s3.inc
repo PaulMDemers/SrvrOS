@@ -104,7 +104,9 @@ static void air72_home_suspend(void) {
         break;
     }
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
-    if (!held || !workspace_log_s3_prepare(false))
+    bool quiet=held && audio_air72_park();
+    console_printf("air72-audio-park: quiet=%u\n",(uint64_t)quiet);
+    if (!quiet || !workspace_log_s3_prepare(false))
         air72_end_trial();
     bool owner=s3_air72_hold_display(pid);
     if (owner) home_park_ticket=workspace_sleep_park();
@@ -141,6 +143,9 @@ static void air72_home_suspend(void) {
     if (!owned) console_write("air72-radio-stop: gate=display\n");
     console_write(wlan?"air72-wlan: silicon=1 master=0\n":"air72-wlan: silicon=0\n");
     if (!wlan) air72_end_trial();
+    bool audio=audio_air72_restore();
+    console_printf("air72-audio-restore: retained=%u\n",(uint64_t)audio);
+    if (!audio) air72_end_trial();
     bool smc=smc_air72_signal_release();
     home_services_start();
     struct srv_audio_status sound;

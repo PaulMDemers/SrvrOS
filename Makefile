@@ -4196,7 +4196,7 @@ test-audio-stream: build/tests/audio-stream-host$(HOST_EXE)
 build/tests/audio-stream-host$(HOST_EXE): tools/test_audio_stream.c tools/test_audio_service.c kernel/src/drivers/audio.c kernel/src/drivers/audio_stream.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/audio-service-host$(HOST_EXE): kernel/src/drivers/audio_stream.inc
+build/tests/audio-service-host$(HOST_EXE): kernel/src/drivers/audio_stream.inc kernel/src/drivers/audio_air72_sleep.inc
 .PHONY: test-wav
 test-core: test-wav
 test-wav: build/tests/wav-host$(HOST_EXE)

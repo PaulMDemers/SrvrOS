@@ -57,7 +57,7 @@ bool s3_air72_home_devices(void) {
     if ((usb&~0x400u)!=6 || !air_usb_recheck(s,usb)) return false;
     const struct pci_device *audio=pci_device_at(7), *gpu=pci_device_at(1);
     bool wireless=air_wlan_recover(s);
-    bool hda=s->command[7]==6 && pci_read_config32(audio,0x2c)==0x72708086 &&
+    bool hda=s->command[7]==0x402 && pci_read_config32(audio,0x2c)==0x72708086 &&
         air_home_command(7,0x402);
     /* Restore only memory decode. Display verifies the dark engine
      * and its translations before requesting the original command. */

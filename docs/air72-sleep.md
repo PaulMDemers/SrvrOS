@@ -2255,9 +2255,38 @@ gaps, oldest and latest queue ages and cursor blit times with revision 34.
 These intervals overlap. Do not sum them or count a quiet run as evidence
 that latency improved.
 
+### Revision 36 retains the audio worker
+
+Revision 35 completed playback after starting the audio driver on wake.
+Revision 36 starts the ordinary Air7,2 audio worker when Home opens.
+It must complete jack detection before sleep. The foreground freezes
+Home and refuses a PCM owner, pending operation, active playback, or
+jack work still in progress. The worker cannot start another operation
+while parked. Silence the retained buffer, stop the stream, mute the
+codec and check the PCI command changed from `0x406` to `0x402` before
+parking the workspace.
+
+After the PCI owner restores memory decode at the original BAR, require
+the same controller, subsystem, DMA width and stream layout. Check both
+buffer descriptors against the retained sample allocation. Reset and
+discover the muted CS4208 with DMA disabled. Keep the existing Air7,2
+wake-only codec checks. Re-enable DMA only after validating the route.
+Keep the volume, playback buffer and descriptor list, resample the jack
+and require a new playback request. A failed transition ends the trial.
+
+Run `make test-audio-service test-hda test-air72-peers test-air72-power-report`.
+The host model covers two audio park and restore cycles, playback after
+wake, busy refusals and controller, codec and DMA mismatches. On the Air,
+check for `air72-audio-park: quiet=1` before workspace unmount and
+`air72-audio-restore: retained=1` before the services checkpoint.
+After wake, check Wi-Fi and play one test tone in Settings. Confirm
+normal sound, drag Settings briefly and exit Home. A clean return alone
+does not establish that the operator heard the tone.
+
 ## Remaining sleep work
 
-Validate revision 35 on the Air. It targets one transition during startup.
+Validate revision 36 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
-requires quiescing active input, removable devices, audio, SMC sampling
-and the associated radio, then supporting repeated cycles and lid wake.
+requires quiescing active input, removable devices, audio streams, SMC
+sampling and the associated radio, then supporting repeated cycles and
+lid wake.

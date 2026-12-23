@@ -339,12 +339,12 @@ static void test_home_devices(void) {
     assert(air_peers_begin(&h) && writes==2 && h.attempted==9);
     assert(air_peers_restore(&h) && cfg[17][1]==0x100402);
     home_test=true;
-    for (unsigned fault=0;fault<12;fault++) {
+    for (unsigned fault=0;fault<13;fault++) {
         usb_fault=0;
         command_test=0;
         setup_air_root();
         cfg[1][1]=7;
-        cfg[7][1]=6;
+        cfg[7][1]=fault==12?6:0x402;
         cfg[7][11]=0x72708086;
         cfg[7][4]=dev[7].bar[0]=0xc1614004;
         cfg[10][8]=0xc120c100;
