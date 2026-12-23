@@ -78,6 +78,9 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
 typedef int (*srv_package_retain)(void *context, const char *id, const char *root);
 enum srv_package_store_result srv_package_autoremove(const char *home, int preview,
     srv_package_retain retain, void *context, struct srv_package_inventory *out);
+/* Count eligible generations without deleting files or completing a group. */
+enum srv_package_store_result srv_package_clean_plan(const char *home, srv_package_generation_busy busy,
+    struct srv_package_cleanup *out);
 enum srv_package_store_result srv_package_clean(const char *home, srv_package_generation_busy busy,
     struct srv_package_cleanup *out);
 int srv_package_repository_directory(const char *home, int create);
