@@ -38,7 +38,6 @@ unsigned char *package_archive_buffer(size_t length);
 const char *package_envelope(struct package *pkg, const unsigned char *snapshot, size_t length, const char *home);
 const char *package_clean(const char *home, int preview, int automatic);
 void package_clean_after_install(const char *home);
-int package_generation_busy(const char *root);
 const char *package_repository(const char *home, int argc, char **argv);
 
 const char *package_manifest(struct package *pkg, const char *json);
