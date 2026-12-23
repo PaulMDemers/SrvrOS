@@ -3,6 +3,7 @@ import re
 from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
+from pro121_launch import DIAGONAL
 
 
 def overlap(first,last,top,bottom):
@@ -16,6 +17,7 @@ def overlap(first,last,top,bottom):
 
 def measure(text,vm=False):
     verify_exit(text)
+    diagonal=DIAGONAL in text.splitlines()
     [meta]=records(text,'pro121-pass:',10)
     control,owner,begin,end,count,n,*errors=meta
     stops=records(text,'pro121-stop:',14)
@@ -56,7 +58,9 @@ def measure(text,vm=False):
                 or not last<=a<b<=end or not 0<=events<=32):
             raise ValueError('frame order or continuity')
         if auto:
-            if nx!=x+(64 if i//6%2==0 else -64) or ny!=160:
+            dx,dy=((64,0),(94,7),(80,18),(64,32))[i//24] if diagonal else (64,0)
+            if (nx!=x+(dx if i//6%2==0 else -dx) or ny!=y+(dy if i%6<3 else -dy)
+                    or (index%6==0 and ny!=160)):
                 raise ValueError('wrong automatic trajectory')
         elif not events or not -346<=nx<=1120 or not 44<=ny<=688 or (nx,ny)==(x,y):
             raise ValueError('missing real drag')
@@ -70,8 +74,11 @@ def measure(text,vm=False):
         if not batch or batch[0][7]<a or batch[-1][13]>b or any(w[1:3]!=[owner,3] for w in batch):
             raise ValueError('missing or foreign writes')
         if auto:
-            # Old and new Help bounds including shadow merge to 1152 x 768.
-            expected=[[2*min(nx,x),320+j,1152,min(14,768-j)] for j in range(0,768,14)]
+            # Verify the whole old/new union, including shadow and short final strip.
+            width,height=1024+2*abs(nx-x),768+2*abs(ny-y)
+            step=16384//width
+            expected=[[2*min(nx,x),2*min(ny,y)+j,width,min(step,height-j)]
+                      for j in range(0,height,step)]
             if [row[3:7] for row in batch]!=expected:
                 raise ValueError('incorrect automatic damage')
         else:
@@ -111,4 +118,7 @@ def measure(text,vm=False):
     if 'pro121-launch' in text:
         from pro121_launch import check
         result['launch']=check(text,writes,frames,vm)
+    if diagonal:
+        result['diagonal']=dict(manual=sum(bool(f['dx'] and f['dy']) for f in frames[96:]),
+                                after_write_us=stats([f['after_write_us'] for f in frames]))
     return result

@@ -9,13 +9,17 @@ struct launch_attempt {
 static struct launch_attempt attempts121[LAUNCH_MAX];
 static unsigned launch_count,launch_pending;
 
-/* At the shortest modeled line period, 156 lines cover the 1545 us
- * upload budget, 20 us of setup and one line of quantization. Reserve
- * another eight lines at each edge. Handle damage touching the top. */
+/* Reserve through ordering, setup, and one line of quantization at the
+ * shortest modeled line period. Keep eight more lines at each edge.
+ * Some phases of taller updates exceed LAUNCH_US. Fall back promptly. */
+enum {
+    LAUNCH_ROWS=832, LAUNCH_PIXELS=960000,
+    LAUNCH_LINES=1+((1650+20)*537000+5440*998-1)/(5440*998)
+};
 static unsigned launch_delay(unsigned y,unsigned height,unsigned line) {
     unsigned open=y+height+8;
     unsigned available=(y+1646-line)%1646;
-    if((line<y || line>=open) && available>=164)return 0;
+    if((line<y || line>=open) && available>=LAUNCH_LINES+8)return 0;
     unsigned lines=(open+1646-line)%1646;
     return ((lines+1)*5440ull*1002+536999)/537000;
 }
@@ -39,7 +43,7 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
          * scanline reads or timing credit. */
         r->action=launch_pending ? LAUNCH_CONTROL : LAUNCH_EXERCISE;
         if(!launch_pending)r->delay=100;
-    } else if(w*h>921600 || h>800) {
+    } else if(w*h>LAUNCH_PIXELS || h>LAUNCH_ROWS) {
         r->action=LAUNCH_SIZE;
     } else {
         bool coherent=r->stamp.frame==r->stamp.after && r->stamp.end-r->stamp.begin<=5;

@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from pro121_launch import DESKTOP,check,expected
+from pro121_launch import DESKTOP,DIAGONAL,check,expected
 
 
 class Launch(unittest.TestCase):
@@ -13,7 +13,8 @@ class Launch(unittest.TestCase):
             binary=Path(tmp)/'launch'
             subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-I',root/'kernel/include',
                             Path(__file__).with_suffix('.c'),'-o',binary],check=True)
-            self.assertIn('PASS 8230',subprocess.check_output([binary],input='',text=True))
+            self.assertIn('PASS 16460 phases, faults, replay=5 delayed=5',
+                          subprocess.check_output([binary],input=REPLAY,text=True))
 
     def test_screen_edges(self):
         for y,h in ((0,8),(14,750),(320,768),(800,800),(1599,1)):
@@ -30,6 +31,18 @@ class Launch(unittest.TestCase):
         self.assertEqual(expected(320,1152,768,[0,6,1200,1,1],0,6,False),(1,20))
         self.assertEqual(expected(320,1152,801,[0,1,1200,1,1],0,1,False),(3,0))
 
+    def test_diagonal(self):
+        for y,w,h,misses in [(0,1152,832,30),(320,1184,804,2),(768,1152,832,30),
+                              (320,1212,782,0),(320,1200,800,0)]:
+            limits=0
+            for line in range(1646):
+                action,delay=expected(y,w,h,[1,2,line,0,0],0,1,False,True)
+                self.assertEqual(action!=0,(line-y)%1646<h+8 or (y-line)%1646<175)
+                self.assertLessEqual(delay,9999)
+                self.assertEqual(bool(delay),action==1)
+                limits+=action==2
+            self.assertEqual(limits,misses)
+
     def test_trace(self):
         delay=expected(320,100,10,[10,11,320,0,0],0,1,False)[1]
         log=f'''{DESKTOP}
@@ -44,8 +57,22 @@ pro121-launch: 1 0 256 320 100 10 1 0 0 210 211 340 0 0'''
         self.assertEqual(result['automatic']['delayed'],1)
         self.assertEqual(result['admitted'],1)
         self.assertEqual(score(log,1800)['exceptions'][0]['status'],'overrun')
+        updated=log.replace(DESKTOP,DIAGONAL)
+        self.assertEqual(score(updated,1859)['admitted'],1)
+        self.assertEqual(score(updated,1860)['exceptions'][0]['status'],'overrun')
+        with self.assertRaises(ValueError):score(updated.replace('832','833'))
         for bad in (log.replace('2 0\n','2 1\n'),log.replace('256 320','257 320',1),
                     log.replace('1 0 256','1 1 256'),log.replace('211 340','211 320'),
                     log.replace(' 1 0 0 210',' 1 2 0 210'),log.replace(' 210 211',' 310 311')):
             self.assertNotEqual(bad,log)
             with self.assertRaises(ValueError):score(bad)
+
+
+# y, width, height, observed first line and offline wait (µs) for
+# the five size fallbacks of the original physical launch trial.
+REPLAY="""274 1212 782 772 2975
+286 1184 804 785 3188
+350 1090 804 455 7187
+418 1024 832 1087 1746
+502 1102 814 755 5786
+"""

@@ -46,7 +46,8 @@ def stage(pass_kernel=None,wide=False,launch=False):
             if launch:
                 required.add('pro121_launch_try')
             desktop = (target/'initramfs.tar').read_bytes()
-            if launch != (b'pro121-launch-desktop: wait_us=10000 retries=8' in desktop):
+            from pro121_launch import DIAGONAL
+            if launch != (b'pro121-launch-desktop:' in desktop) or (launch and DIAGONAL.encode() not in desktop):
                 raise ValueError('launch scheduling profile mismatch')
             tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
             if (tag not in desktop or

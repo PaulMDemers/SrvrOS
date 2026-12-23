@@ -3,12 +3,13 @@ from pro121_burst_trace import consistent,stats
 from pro121_pass import records,stamp
 
 DESKTOP='pro121-launch-desktop: wait_us=10000 retries=8'
+DIAGONAL=DESKTOP+' diagonal=1 rows=832 pixels=960000 order_us=1650'
 
 
-def expected(y,w,h,probe,attempt,elapsed,control):
+def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False):
     if control:
         return (5,100) if not attempt else (4,0)
-    if h>800 or w*h>921600:
+    if h>(832 if diagonal else 800) or w*h>(960000 if diagonal else 921600):
         return 3,0
     a,b,line,f,g=probe
     if f!=g or b-a>5:
@@ -16,7 +17,7 @@ def expected(y,w,h,probe,attempt,elapsed,control):
     else:
         # Test unwrapped intervals. Count the launch line conservatively
         # and include an eight-line guard at both vertical boundaries.
-        reserve=1+(1565*537000+5440*998-1)//(5440*998)
+        reserve=1+((1670 if diagonal else 1565)*537000+5440*998-1)//(5440*998)
         if line>=y+h+8:
             line-=1646
         if line+reserve<=y-8:
@@ -26,8 +27,10 @@ def expected(y,w,h,probe,attempt,elapsed,control):
 
 
 def check(text,writes,frames,vm):
-    if text.count('pro121-launch-desktop:')!=1 or DESKTOP not in text.splitlines():
+    diagonal=DIAGONAL in text.splitlines()
+    if text.count('pro121-launch-desktop:')!=1 or not (diagonal or DESKTOP in text.splitlines()):
         raise ValueError('missing desktop launch marker')
+    budget=1650 if diagonal else 1545
     [meta]=records(text,'pro121-launch-end:',2)
     raw=records(text,'pro121-launch:',14)
     if meta!=[len(raw),0] or not 1<=len(raw)<=1536:
@@ -47,7 +50,7 @@ def check(text,writes,frames,vm):
         elif rect!=row[2:6]:
             raise ValueError('changed damage during retry')
         last=sample[1]
-        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm):
+        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm,diagonal):
             raise ValueError('incorrect launch decision')
         if delay:
             retry+=1
@@ -67,7 +70,7 @@ def check(text,writes,frames,vm):
             if (pre[1]-sample[0]>20 or pre[3]!=pre[4] or
                     not consistent(sample[2],pre[2],pre[0]-sample[1]-1,pre[1]-sample[0]+1)):
                 status='stale'
-            elif post[1]-sample[0]+1>1545:
+            elif post[1]-sample[0]+1>budget:
                 status='overrun'
         out.append(dict(first=first,chunks=cursor-first,attempts=attempt+1,
                         initial_line=initial[2],line=sample[2],initial_us=initial[0],sample_us=sample[0],
@@ -91,8 +94,11 @@ def check(text,writes,frames,vm):
             raise ValueError('partial launch')
         tail=selected[-1]
         ordered=frame['ordered_us']-tail['sample_us']+1
-        if tail['status']=='admitted' and ordered>1545:
+        if tail['status']=='admitted' and ordered>budget:
             tail['status']='overrun'
+        if diagonal:
+            frame.update(after_write_us=frame['ordered_us']-writes[end-1][13],
+                         status=[r['status'] for r in selected])
         frame.update(delay_us=sum(r['delay_us'] for r in selected),last_launch_to_order_us=ordered,
                      attempts=sum(r['attempts'] for r in selected),
                      admitted=all(r['status']=='admitted' for r in selected))

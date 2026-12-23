@@ -41,20 +41,30 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         wide.x=128;wide.y=160;
         return 0;
     }
-    if(w->frame.x!=wide.x || w->frame.y!=160 || w->frame.w!=506 || w->frame.h!=376 ||
+    if(w->frame.x!=wide.x || w->frame.y!=wide.y || w->frame.w!=506 || w->frame.h!=376 ||
        w->maximized || w->minimized)return -1;
     if(!wide.opened) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
 #ifdef SRVROS_PRO121_LAUNCH
-        desk_log("pro121-launch-desktop: wait_us=10000 retries=8\n");
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 diagonal=1 rows=832 pixels=960000 order_us=1650\n");
 #endif
     }
     damage_window(s,0);
-    int dx=(wide.moves/6)%2 ? -64 : 64;
-    if(!desktop_window_drag(1280,800,w->frame,wide.x+dx,160,&w->frame))return -1;
-    damage_window(s,0);
+#ifdef SRVROS_PRO121_LAUNCH
+    /* At 2x scale these produce 1152x768, 1212x782, 1184x804
+     * and 1152x832 damage. Every six moves return to the stop band. */
+    static const int step[][2]={{64,0},{94,7},{80,18},{64,32}};
+    unsigned group=wide.moves/24;
+    int dx=step[group][0]*((wide.moves/6)%2 ? -1 : 1);
+    int dy=step[group][1]*(wide.moves%6<3 ? 1 : -1);
+    wide.next=now+(group ? 10000 : 20000);
+#else
+    int dx=(wide.moves/6)%2 ? -64 : 64,dy=0;
     wide.next=now+(wide.moves<48?40000:20000);
+#endif
+    if(!desktop_window_drag(1280,800,w->frame,wide.x+dx,wide.y+dy,&w->frame))return -1;
+    damage_window(s,0);
     return 1;
 }
 
@@ -64,6 +74,7 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     struct desk_rect r=desktop_window_at(&s->scene,0)->frame;
     unsigned n=phase==1 ? ++wide.moves : ++wide.manual;
     if(phase==1 && n%6==0) {
+        if(r.y!=160)return false;
         for(unsigned poll=0;;poll++) {
             int state=blitrect(0x44534c33,0,0,0,NULL,0);
             if(state==0)break;
@@ -75,7 +86,11 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
              phase,n,wide.x,wide.y,r.x,r.y,begin,end,events);
     wide.x=r.x;wide.y=r.y;
     if(phase==1 && n==96) {
+#ifdef SRVROS_PRO121_LAUNCH
+        wide.prompt="Drag Help quickly down-right and up-left by its title bar. Wait for Ubuntu.";
+#else
         wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
+#endif
         desk_log("pro121-wide-manual: x=128 y=160 width=506\n");
     }
     if(phase==2 && n==16) {

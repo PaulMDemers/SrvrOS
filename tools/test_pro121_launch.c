@@ -44,6 +44,8 @@ static void faults(void) {
     reset(320);launch_count=LAUNCH_MAX;assert(run(320,1152,768)<0 && !writes);
     reset(320);assert(run(320,1300,768)==0 && calls==1 && attempts121[0].action==LAUNCH_SIZE);
     reset(320);assert(run(0,1000,850)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(320,1201,800)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(320,1000,833)==0 && attempts121[0].action==LAUNCH_SIZE);
     reset(320);mode=1;assert(run(320,1152,768)<0 && calls==1 && !writes);
     reset(320);mode=2;assert(run(320,1152,768)<0 && calls==9 && !writes);
     reset(320);mode=3;assert(run(320,1152,768)==0 && calls==9 && writes==1);
@@ -57,18 +59,31 @@ static void faults(void) {
 }
 int main(void) {
     faults();
-    const unsigned geometry[][2]={{0,800},{44,36},{320,768},{800,800},{1599,1}};
-    for(unsigned i=0;i<5;i++)for(unsigned line=0;line<1646;line++) {
-        unsigned y=geometry[i][0],h=geometry[i][1];
+    const unsigned geometry[][4]={{0,1200,800,0},{44,1152,36,0},{320,1152,768,0},
+        {800,1152,800,0},{1599,1152,1,0},{320,1212,782,0},{320,1184,804,2},
+        {320,1152,832,30},{768,1152,832,30},{0,1152,832,30}};
+    unsigned phases=0;
+    for(unsigned i=0;i<sizeof geometry/sizeof *geometry;i++) {
+      unsigned limited=0;
+      for(unsigned line=0;line<1646;line++) {
+        unsigned y=geometry[i][0],width=geometry[i][1],h=geometry[i][2];
+        phases++;
         reset(line);
-        assert(!run(y,1152,h) && writes==1 && !launch_pending && calls<=3);
+        assert(!run(y,width,h) && writes==1 && !launch_pending && calls<=3);
+        if(attempts121[0].action==LAUNCH_LIMIT) {
+            assert(calls==1 && clock_us==100002 && !attempts121[0].delay);
+            limited++;
+            continue;
+        }
         unsigned final=attempts121[launch_count-1].stamp.line;
         assert(attempts121[launch_count-1].action==LAUNCH_NOW);
-        assert(clock_us<=110005);
-        for(unsigned n=0;n<=155;n++) {
+        assert(clock_us<=110008);
+        for(unsigned n=0;n<167;n++) {
             unsigned pos=(final+n)%1646;
-            assert(pos<y || pos>=y+h);
+            assert((pos+1646+8-y)%1646>=h+16);
         }
+      }
+      assert(limited==geometry[i][3]);
     }
     unsigned y,w,h,line,expected,n=0,waited=0;
     while(scanf("%u %u %u %u %u",&y,&w,&h,&line,&expected)==5) {
@@ -79,5 +94,5 @@ int main(void) {
         n++;waited+=calls>1;
     }
     assert(feof(stdin));
-    printf("PASS 8230 phases, faults, replay=%u delayed=%u\n",n,waited);
+    printf("PASS %u phases, faults, replay=%u delayed=%u\n",phases,n,waited);
 }
