@@ -13272,3 +13272,29 @@ Keep AC and the workspace connected. Help should exit after 15 seconds.
 On return check launch.json and run `python3 -I -B collect.py` there
 before another trial. A refusal, missing evidence or incomplete cleanup
 requires review. GPU visibility, retirement and ownership remain open.
+
+### 2026-12-23 · Passive cache census refused, preserve and correct
+
+Release 803ebe43c2bde604 from fbd4da294, session-0006635358e529ad-00
+on 8ADF-57E0. Return boot fd7888f0-6db4-415b-851c-8d629c5b1796.
+The success collector correctly rejected the result. The local
+record-refusal.py verified the launch and recovery payloads, pinned SSD
+buffers, unchanged Wi-Fi and DMA fences, one USB session, all cumulative
+snapshots and clean Help exit. The archived return has status refused.
+Exit SHA-256 e88273173dba28cc2960720926d080f1870744c7284858295cce0bd6bf946add.
+
+At checkpoint 0 the six held RAM runs (8,320 pages) passed the unique WB
+checks at PAT index 0. Two GGTT walks found no private backing hits and
+the first 18 table pages had no CPU aliases. The second VMM request
+failed input validation. GGTT pages 128–136 and 136–144 share page 136.
+The count of 36 included it twice. The partial masks 200 and 223 do not
+cover either control. No completed cache bracket, second checkpoint,
+pixel check or release. All six allocations stayed unbound and held until
+reset, with ring protection and seal intact, no wake, writes or grants.
+Current and recovery still verify and the GRUB one-shot was consumed.
+
+On 71097de91 with origin/main 2dfb3ec06 and active PRs inspected, correct
+the Pro-specific query, receipt and tests. Exercise exact addresses with
+the existing VMM walker and retain disjoint-input enforcement. No VMM,
+boot policy, GPU authority or other device changes. Next checkpoint is
+exact-stage Q35 validation before repeating the passive trial.
