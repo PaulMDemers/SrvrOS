@@ -373,13 +373,22 @@ static int matches(int fd, const struct package_file *first, const struct packag
                   (second && (st.st_mode & 07777) == second->mode && second->size == size && !strcmp(second->hash, digest)));
 }
 
+enum inspection { STRICT_FILE, UNCHANGED_FILE, INTERRUPTED_FILE };
+
 static int inspect_file(int volume, const struct package_file *file, const struct package_file *old,
-                        int exclusive, int recovery) {
+                        int exclusive, enum inspection mode) {
+    int recovery = mode == INTERRUPTED_FILE;
     int dir = parent_of(volume, file->path, 0);
     if (dir < 0) return errno == ENOENT && (!old || recovery);
     struct stat st;
-    int ok = fstatat(dir, LIVE_TEMP, &st, AT_SYMLINK_NOFOLLOW) < 0 ? errno == ENOENT :
-        recovery && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !unlinkat(dir, LIVE_TEMP, 0);
+    /* A sibling in a shared directory may be the interrupted writer. Only
+     * the changed package can remove its staging file. Keep all ownership
+     * checks on unchanged files strict, then check the entire restored set. */
+    int ok = 1;
+    if (mode != UNCHANGED_FILE)
+        ok = fstatat(dir, LIVE_TEMP, &st, AT_SYMLINK_NOFOLLOW) < 0 ? errno == ENOENT :
+            recovery && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+            !unlinkat(dir, LIVE_TEMP, 0) && sync_directory(dir);
     if (ok) {
         const char *name = leaf(file->path);
         int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -434,7 +443,8 @@ static const char *preflight(struct live *live, const struct selection *from, co
         for (unsigned j = 0; j < pkg->count; ++j) {
             const struct package_file *file = pkg->files + j;
             const struct package_file *other = find_file(next, file->path);
-            if (!inspect_file(live->volume, file, recovery && other ? other : file, 0, recovery && next != pkg))
+            enum inspection mode = !recovery ? STRICT_FILE : next == pkg ? UNCHANGED_FILE : INTERRUPTED_FILE;
+            if (!inspect_file(live->volume, file, recovery && other ? other : file, 0, mode))
                 return "Live system file missing, modified or unsafe.";
         }
     }
@@ -448,7 +458,8 @@ static const char *preflight(struct live *live, const struct selection *from, co
         for (unsigned j = 0; j < pkg->count; ++j) {
             const struct package_file *file = pkg->files + j, *prior = find_file(old, file->path);
             if ((prior && file->directory != prior->directory) ||
-                !inspect_file(live->volume, file, prior, !strcmp(file->path, pkg->app_path), recovery))
+                !inspect_file(live->volume, file, prior, !strcmp(file->path, pkg->app_path),
+                              recovery ? INTERRUPTED_FILE : STRICT_FILE))
                 return "Unowned, modified or unsafe system path.";
         }
     }
