@@ -12657,3 +12657,79 @@ return and accounting at each new presentation. Changes confined to
 the Pro launch diagnostic's desktop, blit control, receipt and host
 and VM tests. No production scheduler, USB, tick, GPU ownership,
 reset, retirement, PSR, VT-d, SSD or Wi-Fi changes. No reboot.
+
+### 2026-12-23 · Shared update allowance implementation
+
+Pro diagnostic only. For each desktop_present call, count the nonempty
+physical clips, up to DESK_DAMAGE_MAX (16). Declare them once using an
+owner-checked empty control command. Empty updates grant no waits.
+Require completion of every strip in the declared group before accepting
+a new declaration, measurement boundary or close. Desktop retry loops
+share elapsed waiting and the 3,072 yield guard across all clips. Each
+clip still requires a new scanline check after a hint, with eight retries
+at most. Preserve ordinary copying on size or wait refusal.
+
+Charge each completed rectangle the greater of its requested hints and
+its measured first-to-final sample wait. Within a retry sequence use the
+greater of hints already issued and elapsed time through the new probe.
+No double charging, refunds on early retries, or renewal after a late
+wake. Composition and actual writes are outside the wait allowance.
+Descheduling can still make elapsed time longer than 10 ms. This
+limits requested waits. Actual frame duration can exceed that limit.
+
+The receipt adds a countdown and total requested delay per rectangle,
+matching detailed retry samples and verifying group boundaries across
+automatic moves, manual batches and measurement phases. Reject partial
+groups and overspending. Preserve older receipts. In Q35 the first
+clip of a multi-rectangle presentation gets a synthetic 6,000 µs hint.
+The remaining clips would each require another 6,000 µs and must
+complete without a second hint. Singletons use 100 µs.
+
+The six-clip host case uses the prior 8,037 µs elapsed wait with
+synthetic conflict phases. Only 1,963 µs remains, so a subsequent
+conflict falls back and all six clips finish. A separate injected
+10,677 µs return admits a fresh safe line and denies any further wait
+on a conflicting second clip. Exact native initial scanlines were not
+available in the sustained log. Replayed both preceding native and VM
+receipts. Local checks in ../hardware-macbookpro12-1/shared-check-J7iF3l/.
+
+### 2026-12-23 · Shared wait verification and one-shot handoff
+
+Matched guest source 1c4bc8b5d, SrvrApps 0f24b0aac, SrvrUI 4c05fc09c,
+SrvrPorts d1868d112. 57 host tests passed. ASan/UBSan launch fixture
+passed 42,796 phases, 6,584 additional drag geometry phases and replay
+of all 26 previous size fallbacks. The additional host-only three-clip
+case granted two short waits and denied the third while completing all
+copies. Also checked early retries with a frozen clock, invalid declarations,
+phase changes, missing rectangles, late delivery, all 16 clips, reset on
+the following presentation and receipt mutation.
+
+Built make pro121-launch, staged via tools/pro121_coop_stage.py --launch
+and passed tools/pro121_defer_smoke.py 657db170cfac1958 --launch with
+disposable Q35 disks (build/review/auto-121-1798049863609081528).
+187 updates reconciled with 187 frames. 172 singletons, ten pairs and
+five triples. 207 total rectangles, 187 synthetic retries, maximum
+6,000 µs requested and 8,357 µs measured waiting per update. No late
+groups. All 96 automatic steps, 16 stops, four manual grabs and releases,
+64 manual movements and 28 reversals. 7,172 detailed strips and
+750,680,960 bytes across the session. Exact receipt replayed and 12
+corruptions rejected. VM refused physical probes, saved, unmounted
+and reset. Native responsiveness and tearing remain untested.
+
+- Kernel SHA-256 `ecb38808028a41aa968cd687f7f7b0abe9b829f4a40cbb75b20b52745ecdaac6`
+- Initramfs SHA-256 `66c3a1c99b6b700c3350b41f1a112acbc76a817c747d75f5ba079def836935cd`
+- VM receipt SHA-256 `2ca8d02aa9b897ddea22bb2d0efc517c54b2a50d5394347e720916320bf8b5e1`
+- Launch manifest SHA-256 `91620f4a9d0813a7016846520ba472656c807f42617ef868938347492bb75438`
+
+Local `../hardware-macbookpro12-1/shared-657db170cfac1958/`.
+Dry run on Ubuntu 22e39a30-73a2-4f25-9e72-efad7a8f5884 verified the Pro,
+USB 8ADF-57E0 (496 files), EFI 8021-69D8, current 67797f99737744c2,
+previous f9cbab44a38847a8, Ubuntu and the exFAT inspector. Known GRUB
+lookup warnings, direct next_entry empty. No install or boot selection.
+For one native run use `sudo python3 -I launch.py --run` in the directory.
+After the sweeps, drag Help far and fast including rapid diagonal reversals,
+release and repeat. Let go at the release prompt and wait for Ubuntu.
+Collect with `python3 -I -B collect.py`. Compare scan.turn.shared with
+batch elapsed and release timing, checking all multi-rectangle updates
+against the previous 74f190dec478afa0 run. Keep observed tearing separate
+from strip intersections and late returns separate from excess requests.

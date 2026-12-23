@@ -127,6 +127,22 @@ static void shared(void) {
     assert(!run(320,1152,768) && guard121.left==1);
     assert(pro121_pass_command(3,17)<0); /* cannot renew between rectangles */
 
+    /* Two short waits can share a frame. A third wait that fits its
+     * own rectangle but exceeds their combined allowance must not run. */
+    reset(320);
+    assert(!launch_begin(&update,3));
+    for(unsigned i=0;i<3;i++) {
+        unsigned y=320+i*240;
+        initial=(y+1646-(clock_us-100000)*537/5440)%1646;
+        assert(!run(y,1152,i==2 ? 768 : 100));
+    }
+    assert(guard121.results[0].attempt==1 && guard121.results[1].attempt==1);
+    assert(guard121.results[0].action==LAUNCH_NOW && guard121.results[1].action==LAUNCH_NOW);
+    assert(guard121.results[2].action==LAUNCH_LIMIT && !guard121.results[2].requested);
+    assert(guard121.spent==guard121.results[0].wait_us+guard121.results[1].wait_us);
+    assert(launch_delay(800,768,800,1650)+guard121.spent>LAUNCH_US);
+    assert(!update.left && !guard121.left && writes==3 && calls==5);
+
     /* Previous update 304. Use its measured 8,037 us first wait via
      * injected yields; the initial scanlines are synthetic. */
     reset(480);
