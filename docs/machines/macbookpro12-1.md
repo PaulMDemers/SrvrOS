@@ -12779,3 +12779,12 @@ releases. Evidence in ../hardware-macbookpro12-1/shared-657db170cfac1958/.
 - exit.log SHA-256 `512b899d2b6b9e23c2564852cb8ba56ba678e8b9c20d005bb32607f017e1ffa9`
 - return.json SHA-256 `064bdf18895105aeeea1d2f7ad14f89cf9880234d2a01225e7ef58e011c3edbb`
 - manual.csv SHA-256 `588c35d513a67da565472f56c42293a2ad6ea92d7ac81ebb034928e55f18ae58`
+
+### 2026-12-23 · Oversized drag replay scope
+
+From 587639552 with origin/main f70857f9c. Host tools and tests only.
+Replay all 23 oversized movements in the shared trial and check against
+the previous 13. Compare area, height and copy-time limits, including
+other rectangles in the same presentation, the 10 ms shared wait,
+scanline phase, delayed retries and slower copies. Retain all three
+current tiers and ordinary fallback. No guest, hardware or boot changes.
