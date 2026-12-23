@@ -11,6 +11,8 @@
 /* Host-only hooks. MMIO requests pass through adapter validation.
  * Descriptor storage is host-only. Packet mapping always aborts. */
 #ifdef PRO112_PRIVATE
+#include <sys/mman.h>
+#include <unistd.h>
 #define osl_dma_alloc_consistent host_ring_alloc
 #define osl_dma_free_consistent host_ring_free
 #define osl_dma_map unused_dma_map
@@ -92,7 +94,25 @@ static bool tracing,inject_pmu;
 static unsigned cursor,poll_runs,poll_length,clear_at;
 static uint32_t pmu_input,offered;
 static unsigned verified_stores;
+/* Separate, fresh-process comparison. Only the hosted query executable
+ * can run it. Count requests independently of completed array stores. */
+static bool compare_echo,suppress_echo;
+static unsigned suppressed,bar_events,pci_events;
+static bool echo_guard;
+static void echo_bar(uintptr_t p,unsigned n,bool write,unsigned value) {
+    if(!compare_echo)return;
+    assert(result && p>=(uintptr_t)regs && p-(uintptr_t)regs<sizeof regs);
+    /* Leave the captured EROM bytes out of the request log. */
+    if(cfg[32]==ROM) {
+        assert(!write && n==4 && p-(uintptr_t)regs<sizeof rom);
+        assert(value==rom[(p-(uintptr_t)regs)/4]);
+        value=0;
+    }
+    printf("BAR %u %u %u %x %x %c%u %x %x\n",result->step,++bar_events,pci_events,
+           cfg[32],cfg[28],write?'W':'R',n,(unsigned)(p-(uintptr_t)regs),value);
+}
 void osl_writew(uint16_t value,volatile uint16_t *p) {
+    echo_bar((uintptr_t)p,2,true,value);
     offered=value;
     unsigned before=result->writes;
     checked_writew(value,p);
@@ -210,8 +230,8 @@ static uint32_t isolate_probe(volatile uint32_t *p,bool write,uint32_t value) {
     return value;
 }
 uint32_t osl_readl(volatile uint32_t *p) {
-    if(dma_register((uintptr_t)p))return isolate_probe(p,false,0);
-    uint32_t value=checked_readl(p);
+    uint32_t value=dma_register((uintptr_t)p)?isolate_probe(p,false,0):checked_readl(p);
+    echo_bar((uintptr_t)p,4,false,value);
     if(query && cfg[32]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
         assert(cfg[28]==WRAP && result->step==2 && result->reads==96 && !result->writes);
         assert(value==(query_ubuntu_chipcontrol?0:0x12340000));
@@ -385,7 +405,7 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
     if(write)return policy_reply(off,n,true,0);
     if(off==0x15c)value=t->cap;
     else if(off==0x3e0) {
-        if(phy_test)assert(result->reads+result->writes==456 && t->phy==phy_test->version);
+        if(phy_test)assert(result->reads+result->writes+suppressed==456 && t->phy==phy_test->version);
         value=t->phy;
     }
     else if(off==0x1804 && t->clear_at)value=0;
@@ -499,6 +519,7 @@ static bool trace_request(uintptr_t p,unsigned n,bool write) {
 void osl_writel(uint32_t value,volatile uint32_t *p) {
 #ifdef PRO112_PRIVATE
     offered=value;
+    echo_bar((uintptr_t)p,4,true,value);
     if(dma_register((uintptr_t)p)) {
         isolate_probe(p,true,value);
         return;
@@ -514,6 +535,20 @@ void osl_writel(uint32_t value,volatile uint32_t *p) {
         if(query) {
             assert(cfg[28]==WRAP && result->step==2 && result->reads==330 && !result->writes);
             assert(shadow_reads==WORDS && value==query_chipcontrol_read);
+            if(suppress_echo) {
+                assert(compare_echo && bar_events==331 && pci_events==30 && !suppressed && !echoes);
+                assert(!bus->master && !result->attempted && !result->map_count && !result->published);
+                assert(sysconf(_SC_PAGESIZE)==4096 && !((uintptr_t)regs&4095));
+                assert(!echo_guard && mprotect(regs,4096,PROT_READ)==0);
+                echo_guard=true;
+                /* Keep the adapter's budget and exact equality check.
+                 * Omit only the volatile assignment to the RAM array. */
+                assert(reg_ok((uintptr_t)p,4,true,value) && echoes==1 && cc_writes==1);
+                assert(!result->writes && !verified_stores);
+                suppressed++;
+                ctl_matches++;
+                return;
+            }
         }
 #endif
         ctl_matches++;
@@ -595,7 +630,11 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
 
 static unsigned read_cfg(unsigned off) {
 #ifdef PRO112_PRIVATE
-    if(access_test)return policy_read(off);
+    if(access_test) {
+        unsigned v=policy_read(off);
+        if(compare_echo)printf("PCI %u %u %u %x %x\n",result->step,bar_events,access_test->cfg_reads,off,v);
+        return v;
+    }
 #endif
     return missing ? UINT32_MAX : cfg[off/4];
 }
@@ -605,6 +644,15 @@ static bool write_cfg(unsigned off,unsigned value) {
         timeout(BAD_CFG,off);
     if(access_test) {
         access_test->cfg_writes++;
+        if(echo_guard) {
+            /* Stay read-only until STA asks to remap this RAM page. */
+            assert(suppressed==1 && bar_events==331 && pci_events==30);
+            assert(result && off==0x80 && value==CC+4096 && cfg[32]==CC && cfg[28]==WRAP);
+            assert(mprotect(regs,4096,PROT_READ|PROT_WRITE)==0);
+            echo_guard=false;
+        }
+        if(compare_echo && result)
+            printf("CFG %u %u %u %x %x\n",result->step,bar_events,++pci_events,off,value);
         if(off==0xd4)return policy_d4(value);
     }
 #endif
@@ -746,7 +794,7 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
         assert(d11_sequence[i-1].value==address);
         if(!(polling->radio.supplied&(1u<<address)))return false;
         if(phy_test) {
-            assert(result->reads+result->writes==657+2*address);
+            assert(result->reads+result->writes+suppressed==657+2*address);
             assert(polling->radio.word[address]==(address?PRO_RADIO_ID:phy_test->radio_revision));
         }
         memcpy(regs+0x3da,&polling->radio.word[address],2);
@@ -949,8 +997,8 @@ static bool attach_and_retire(void) {
     if(probe_script)permitted+=probe_script->writes;
     if(desc) { permitted+=desc->writes;expected_rings=desc->issued; }
     if(query) {
-        assert(permitted>=query->writes);
-        permitted-=query->writes;
+        assert(permitted>=query->writes+suppressed);
+        permitted-=query->writes+suppressed;
     }
     assert(report.writes==verified_stores);
 #endif
@@ -989,6 +1037,7 @@ static bool run(unsigned bdf) {
         assert(!report.active && !report.up && !report.powered && !report.transaction_clean);
         assert(!memcmp(cfg,baseline,sizeof cfg) && retirement.outstanding && retirement.scrubbed);
         assert(!retirement.observed && retirement.quarantined && !attach_and_retire());
+        assert(!echo_guard && suppressed==suppress_echo);
         printf("PASS quarantined probe %u\n",query_cut);
         exit(0);
     }
@@ -1643,9 +1692,14 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
 #include "test_pro112_stage_cases.inc"
 #include "test_pro112_base_cases.inc"
 #include "test_pro112_board.inc"
+#include "test_pro112_echo.inc"
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
+    if((argc==8 || argc==9) && !strcmp(argv[1],"--echo")) {
+        echo_case(argc,argv);
+        return 0;
+    }
     if((argc==5 || argc==6) && !strcmp(argv[1],"--query-only")) {
         if(argc==6 && !strcmp(argv[5],"--chipcontrol-zero"))query_ubuntu_chipcontrol=true;
         else if(argc==6) {

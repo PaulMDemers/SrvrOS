@@ -93,6 +93,10 @@ access.
   width fault. All 59 stopped in attach, skipped query and detach, preserved
   outstanding allocation counts, checked the restored config and scrubbed
   the arena. Each owner rejected immediate reuse.
+- `make test-pro112-echo-local` compares both station fixtures, both
+  ChipControl inputs and storing or suppressing the first RAM write.
+  `make test-pro112-echo-cuts-local` also interrupts every isolated DMA
+  probe in a fresh process for each of the eight scenarios.
 - `make test-pro112-attach-local` retains the original comparison and
   descriptor, allocation failure, radio and board controls.
 
@@ -1072,6 +1076,47 @@ attempts per fixture and profile were interrupted. Only the four-byte
 request at the exact ChipControl address met the expected stop, even
 when a different address had the same low 32 bits.
 
+## Suppressing the first store in the hosted query
+
+**The requested operations stayed identical when the host skipped
+the ChipControl assignment.** The [host experiment](../../tools/test_pro112_echo.inc)
+keeps the adapter budget and equality check and makes the page read-only
+until STA requests selector 31. The store control checks the actual RAM
+assignment. The two bounded owner stops at 331 remain separate.
+
+The [comparison](../../tools/pro112_echo.py) checks the ordered BAR
+requests, PCI reads and PCI writes in fresh processes. It uses the
+captured Ubuntu zero and the earlier synthetic 0x12340000 in turn.
+Only read 96 and request 331 changed between those two inputs. The
+driver selected the following sequence after the echo in all eight runs.
+
+| Event | Request or reply |
+| --- | --- |
+| Selectors 31 and 32 | D11 0x18001000 and wrapper 0x18101000 |
+| PCI read 25 | +0x2c returned 0x0134106b between requests 32 and 33 |
+| Selectors 33 and 34 | ChipCommon 0x18000000 and wrapper 0x18100000 |
+| BAR 332 and 333 | Four-byte zero writes at +0x58 and +0x5c |
+| Selectors 35–38 | D11 pair, then ChipCommon pair again |
+| BAR 334 and 335 | Synthetic zero read at +0x600 and a request to write 0x200 |
+
+The subsystem read is absent from a log that records only PCI writes.
+The PCI product 0x0134 and R11 product 0x0112 retain their separate
+roles. The PMU control reply at +0x600 is independent of the measured
+PMU capabilities at +0x604.
+
+| Station fixture | BAR requests | PCI reads / writes | RAM stores with / without echo | Result |
+| --- | ---: | ---: | ---: | --- |
+| Populated | 820 | 34 / 131 | 213 / 212 | Ubuntu identity matched, detached, ten rings freed |
+| Empty | 785 | 28 / 127 | 202 / 201 | Error 22 before query, nine rings freed |
+
+Only the station halfwords at reads 169 and 171 and CRC at 330
+differed in the common 940 events. Both variants reached all 59
+isolated DMA probes. An empty address therefore provides no early
+DMA protection. All 472 injected interruptions matched the corresponding
+uninterrupted prefixes. Each stopped before query and detach, with no
+DMA grant, packet mapping or retry. The normal and sanitized host
+builds agreed. This comparison cannot establish hardware side effects.
+
 ## Shadow replay stops
 
 Each replay retains all preceding replies and stops at the next request.
@@ -1403,8 +1448,7 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-Both owner variants stop at the first write. A later RAM-only experiment
-could compare a suppressed echo with an equal-value write in a separate
-model and check the next selector. Preserve both write refusals. The
+Both owner variants stop at the first write. The complete host comparison
+leaves the safety of a real store or its omission unresolved. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

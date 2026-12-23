@@ -5,6 +5,7 @@ import struct
 import subprocess
 
 import pro112_d11clock
+import pro112_echo
 import pro112_erom
 from pro112_binding import require
 
@@ -24,7 +25,16 @@ def replay(args):
     command = [args.program.resolve(), "--query-only",
                *(fixtures / f"pro112-ubuntu-{name}.txt" for name in ("pci-pair", "radio", "sta"))]
     rom = struct.pack("<76I", *words)
-    if args.cuts:
+    if args.compare_chipcontrol or args.compare_echo or args.echo_cuts:
+        # Pin both replies and their fixed-page identity guards.
+        require((fixtures / "pro112-ubuntu-chipcontrol.txt").read_bytes() == (
+            b"pro112chip v1 pci=0000:02:00.0 device=14e4:43a0 sub=106b:0134 "
+            b"chip=15034360 erom=1810a000 bar0=3028 width=4 a=00000000 b=00000000 "
+            b"win=18001000 wrap=18101000 writes=0\n"), "unexpected Ubuntu ChipControl receipt")
+    if args.compare_echo or args.echo_cuts:
+        command[1] = "--echo"
+        pro112_echo.compare(command, rom, words, args.echo_cuts)
+    elif args.cuts:
         for cut in range(1, 60):
             trial = subprocess.run([*command, str(cut)], input=rom, stdout=subprocess.PIPE,
                                    timeout=30, check=True)
@@ -34,12 +44,6 @@ def replay(args):
     else:
         subprocess.run(command, input=rom, timeout=30, check=True)
         if args.compare_chipcontrol:
-            # Pin both replies and their fixed-page identity guards. Zero is
-            # meaningful only with a successful capture on this device.
-            require((fixtures / "pro112-ubuntu-chipcontrol.txt").read_bytes() == (
-                b"pro112chip v1 pci=0000:02:00.0 device=14e4:43a0 sub=106b:0134 "
-                b"chip=15034360 erom=1810a000 bar0=3028 width=4 a=00000000 b=00000000 "
-                b"win=18001000 wrap=18101000 writes=0\n"), "unexpected Ubuntu ChipControl receipt")
             subprocess.run([*command, "--chipcontrol-zero"], input=rom, timeout=30, check=True)
 
 
@@ -52,4 +56,6 @@ if __name__ == "__main__":
     mode.add_argument("--compare-chipcontrol", action="store_true",
                       help="repeat in a fresh process with the Ubuntu runtime ChipControl word")
     mode.add_argument("--cuts", action="store_true", help="inject a bad width at each probe")
+    mode.add_argument("--compare-echo", action="store_true", help="compare stored and suppressed RAM echoes")
+    mode.add_argument("--echo-cuts", action="store_true", help="also interrupt each isolated DMA probe")
     replay(parser.parse_args())

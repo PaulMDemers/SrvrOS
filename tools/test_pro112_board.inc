@@ -2,6 +2,7 @@
  * modifying the owner's fixture or accepting a different board. */
 uint16_t osl_readw(volatile uint16_t *p) {
     uint16_t original=checked_readw(p);
+    echo_bar((uintptr_t)p,2,false,original);
     struct board_trial *t=board_test;
     uintptr_t off=(uintptr_t)p-(uintptr_t)regs;
     if(!t || off<SHADOW || off>=SHADOW+sizeof t->image)return original;
