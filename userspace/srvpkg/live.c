@@ -18,7 +18,8 @@
 #define LIVE_HISTORY 64
 #define LIVE_BYTES (64u << 20)
 #define LIVE_FILE (16u << 20)
-#define LIVE_MAGIC 0x53504b31u
+#define LIVE_LEGACY 0x53504b31u
+#define LIVE_MAGIC 0x53504b32u
 #define LIVE_TEMP ".srvpkg-live.tmp"
 
 struct entry {
@@ -41,7 +42,7 @@ struct live {
     struct live_source *source;
     unsigned char key[32];
     char path[512];
-    struct catalog active, next;
+    struct catalog active, next, prior;
     struct selection before, after;
     struct package *packages[LIVE_ACTIVE * 2];
     struct {
@@ -72,11 +73,34 @@ static int trusted_dir(int fd) {
     return -1;
 }
 
+/* SrvrOS exFAT flushes metadata inside each successful mutation. On the
+ * host the file fsync alone does not persist the directory entry. */
+static int sync_directory(int dir) {
+#ifdef SRVPKG_HOST
+    int result;
+    do { result = fsync(dir); } while (result < 0 && errno == EINTR);
+    return !result;
+#else
+    (void)dir;
+    return 1;
+#endif
+}
+
+static void interrupt_at(const char *phase) {
+#ifdef SRVPKG_HOST
+    const char *stop = getenv("SRVPKG_TEST_INTERRUPT");
+    if (stop && (!strcmp(stop, phase) || (!strcmp(stop, "1") && !strcmp(phase, "applied")))) _exit(86);
+#else
+    (void)phase;
+#endif
+}
+
 static int directory(int parent, const char *name, int create, mode_t mode) {
     int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
     int fd = openat(parent, name, flags);
     if (fd < 0 && errno == ENOENT && create) {
         if (mkdirat(parent, name, mode) && errno != EEXIST) return -1;
+        if (!sync_directory(parent)) return -1;
         fd = openat(parent, name, flags);
     }
     return trusted_dir(fd);
@@ -110,7 +134,7 @@ static int write_record(int dir, const char *name, const void *data, size_t leng
     if (fd < 0) return 0;
     int ok = !fchmod(fd, mode) && package_write_all(fd, data, length);
     if (close(fd)) ok = 0;
-    if (ok && !renameat(dir, LIVE_TEMP, dir, name)) return 1;
+    if (ok && !renameat(dir, LIVE_TEMP, dir, name)) return sync_directory(dir);
     unlinkat(dir, LIVE_TEMP, 0);
     return 0;
 }
@@ -120,26 +144,104 @@ static int digest_valid(const char hash[65]) {
     return !hash[64] && package_unhex(hash, bytes, sizeof(bytes));
 }
 
-static int load_catalog(int store, const char *name, struct catalog *catalog) {
-    int fd = openat(store, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) return errno == ENOENT ? 0 : -1;
-    struct stat st;
-    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)sizeof(*catalog) &&
-        read_bytes(fd, catalog, sizeof(*catalog));
-    close(fd);
-    if (!valid || catalog->magic != LIVE_MAGIC || !catalog->generation || catalog->count > LIVE_HISTORY) return -1;
+static int valid_catalog(const struct catalog *catalog) {
+    if (catalog->magic != LIVE_MAGIC || catalog->count > LIVE_HISTORY) return 0;
     for (unsigned i = 0; i < catalog->count; ++i) {
-        struct entry *item = catalog->entries + i;
-        struct srv_package_identity *id = &item->highest;
+        const struct entry *item = catalog->entries + i;
+        const struct srv_package_identity *id = &item->highest;
         if (!memchr(id->id, 0, sizeof(id->id)) || !srv_bundle_id_valid(id->id) ||
             !memchr(id->version, 0, sizeof(id->version)) || !srv_package_version_valid(id->version) ||
             !id->revision || id->revision > INT32_MAX || !digest_valid(item->floor) ||
             (*item->current && !digest_valid(item->current)) ||
-            (*item->previous && !digest_valid(item->previous))) return -1;
+            (*item->previous && !digest_valid(item->previous))) return 0;
         for (unsigned j = 0; j < i; ++j)
-            if (!strcmp(id->id, catalog->entries[j].highest.id)) return -1;
+            if (!strcmp(id->id, catalog->entries[j].highest.id)) return 0;
     }
     return 1;
+}
+
+/* The pending journal survives replacement of active. Both records cover
+ * every byte of the catalog(s), including rollback targets and release floors.
+ * Checksums detect incomplete writes. Archive signatures still authorize files. */
+enum record_status { RECORD_IO, RECORD_BAD, RECORD_ABSENT, RECORD_LEGACY, RECORD_OK };
+
+static int save_catalog(int store, const char *name, const struct catalog *target,
+                        const struct catalog *prior) {
+    size_t size = (prior ? 2 : 1) * sizeof(*target);
+    unsigned char *bytes = malloc(size + 65);
+    if (!bytes) return 0;
+    memcpy(bytes, target, sizeof(*target));
+    if (prior) memcpy(bytes + sizeof(*target), prior, sizeof(*prior));
+    package_digest(bytes, size, (char *)bytes + size);
+    int ok = write_record(store, name, bytes, size + 65, 0600);
+    free(bytes);
+    return ok;
+}
+
+static enum record_status load_catalog(int store, const char *name, struct catalog *target,
+                                       struct catalog *prior) {
+    int fd = openat(store, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return errno == ENOENT ? RECORD_ABSENT : RECORD_IO;
+    struct stat st;
+    enum record_status status = RECORD_IO;
+    size_t size = (prior ? 2 : 1) * sizeof(*target);
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022)) {
+        if (st.st_size == (off_t)sizeof(*target)) {
+            if (read_bytes(fd, target, sizeof(*target))) {
+                status = target->magic == LIVE_LEGACY ? RECORD_LEGACY : RECORD_BAD;
+                target->magic = LIVE_MAGIC;
+            }
+        } else if (st.st_size == (off_t)(size + 65)) {
+            unsigned char *bytes = malloc(size + 65);
+            if (bytes && read_bytes(fd, bytes, size + 65)) {
+                char digest[65];
+                package_digest(bytes, size, digest);
+                status = RECORD_BAD;
+                if (!memcmp(digest, bytes + size, 65)) {
+                    memcpy(target, bytes, sizeof(*target));
+                    if (prior) memcpy(prior, bytes + sizeof(*target), sizeof(*prior));
+                    status = RECORD_OK;
+                }
+            }
+            free(bytes);
+        } else status = RECORD_BAD;
+    }
+    close(fd);
+    if ((status == RECORD_OK || status == RECORD_LEGACY) &&
+        (!valid_catalog(target) || !target->generation)) return RECORD_BAD;
+    return status;
+}
+
+enum recovery_action { NONE, RESTORE, REBUILD, FINISH };
+
+static const char *load_transaction(struct live *live, enum recovery_action *action) {
+    live->active.magic = LIVE_MAGIC;
+    enum record_status active = load_catalog(live->store, "active", &live->active, NULL);
+    enum record_status pending = load_catalog(live->store, "pending", &live->next, &live->prior);
+    if (active == RECORD_IO || (active == RECORD_BAD && pending != RECORD_OK))
+        return "Invalid active system catalog.";
+    *action = NONE;
+    if (pending == RECORD_ABSENT) return NULL;
+    if (pending == RECORD_BAD || pending == RECORD_IO) return "Invalid pending system catalog.";
+    *action = RESTORE;
+    if (pending == RECORD_LEGACY) {
+        if (active == RECORD_OK || live->next.generation != live->active.generation + 1)
+            return "Invalid legacy pending system catalog.";
+        return NULL;
+    }
+
+    const struct catalog *prior = &live->prior;
+    if (!valid_catalog(prior) || (!prior->generation && prior->count) ||
+        live->next.generation != prior->generation + 1) return "Invalid pending system generations.";
+    if (active == RECORD_BAD || active == RECORD_ABSENT) {
+        live->active = *prior;
+        *action = REBUILD;
+    } else if (!memcmp(&live->active, &live->next, sizeof(live->active))) {
+        *action = FINISH;
+    } else if (memcmp(&live->active, prior, sizeof(live->active))) {
+        return "Active system catalog conflicts with pending journal.";
+    }
+    return NULL;
 }
 
 static struct entry *find_entry(struct catalog *catalog, const char *id) {
@@ -271,13 +373,22 @@ static int matches(int fd, const struct package_file *first, const struct packag
                   (second && (st.st_mode & 07777) == second->mode && second->size == size && !strcmp(second->hash, digest)));
 }
 
+enum inspection { STRICT_FILE, UNCHANGED_FILE, INTERRUPTED_FILE };
+
 static int inspect_file(int volume, const struct package_file *file, const struct package_file *old,
-                        int exclusive, int recovery) {
+                        int exclusive, enum inspection mode) {
+    int recovery = mode == INTERRUPTED_FILE;
     int dir = parent_of(volume, file->path, 0);
     if (dir < 0) return errno == ENOENT && (!old || recovery);
     struct stat st;
-    int ok = fstatat(dir, LIVE_TEMP, &st, AT_SYMLINK_NOFOLLOW) < 0 ? errno == ENOENT :
-        recovery && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !unlinkat(dir, LIVE_TEMP, 0);
+    /* A sibling in a shared directory may be the interrupted writer. Only
+     * the changed package can remove its staging file. Keep all ownership
+     * checks on unchanged files strict, then check the entire restored set. */
+    int ok = 1;
+    if (mode != UNCHANGED_FILE)
+        ok = fstatat(dir, LIVE_TEMP, &st, AT_SYMLINK_NOFOLLOW) < 0 ? errno == ENOENT :
+            recovery && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+            !unlinkat(dir, LIVE_TEMP, 0) && sync_directory(dir);
     if (ok) {
         const char *name = leaf(file->path);
         int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -332,7 +443,8 @@ static const char *preflight(struct live *live, const struct selection *from, co
         for (unsigned j = 0; j < pkg->count; ++j) {
             const struct package_file *file = pkg->files + j;
             const struct package_file *other = find_file(next, file->path);
-            if (!inspect_file(live->volume, file, recovery && other ? other : file, 0, recovery && next != pkg))
+            enum inspection mode = !recovery ? STRICT_FILE : next == pkg ? UNCHANGED_FILE : INTERRUPTED_FILE;
+            if (!inspect_file(live->volume, file, recovery && other ? other : file, 0, mode))
                 return "Live system file missing, modified or unsafe.";
         }
     }
@@ -346,7 +458,8 @@ static const char *preflight(struct live *live, const struct selection *from, co
         for (unsigned j = 0; j < pkg->count; ++j) {
             const struct package_file *file = pkg->files + j, *prior = find_file(old, file->path);
             if ((prior && file->directory != prior->directory) ||
-                !inspect_file(live->volume, file, prior, !strcmp(file->path, pkg->app_path), recovery))
+                !inspect_file(live->volume, file, prior, !strcmp(file->path, pkg->app_path),
+                              recovery ? INTERRUPTED_FILE : STRICT_FILE))
                 return "Unowned, modified or unsafe system path.";
         }
     }
@@ -363,6 +476,7 @@ static int withdraw(int volume, const struct package_file *file) {
     int dir = parent_of(volume, file->path, 0);
     if (dir < 0) return errno == ENOENT;
     int ok = !unlinkat(dir, leaf(file->path), file->directory ? AT_REMOVEDIR : 0) || errno == ENOENT;
+    if (ok) ok = sync_directory(dir);
     close(dir);
     return ok;
 }
@@ -383,7 +497,9 @@ static int apply(struct live *live, const struct selection *from, const struct s
             }
         }
     }
+    interrupt_at("withdrawn");
     for (int pass = 0; pass < 2; ++pass) {
+        if (pass) interrupt_at("payload");
         for (unsigned i = 0; i < to->count; ++i) {
             struct package *pkg = to->items[i];
             if (pkg == find_package(from, pkg->receipt.package.id)) continue;
@@ -449,12 +565,27 @@ static const char *choose(struct catalog *catalog, const struct package *pkg) {
     return NULL;
 }
 
-static const char *restore(struct live *live) {
+static const char *finish_journal(struct live *live) {
+    if (!sync_directory(live->store) || unlinkat(live->store, "pending", 0) ||
+        !sync_directory(live->store)) return "Cannot finish transaction. Run srvpkg system recover.";
+    return NULL;
+}
+
+static const char *restore(struct live *live, int repair) {
     const char *error = preflight(live, &live->after, &live->before, 1);
     if (error) return error;
     if (!apply(live, &live->after, &live->before) ||
-        preflight(live, &live->before, &live->before, 0) || unlinkat(live->store, "pending", 0))
+        preflight(live, &live->before, &live->before, 0))
         return "Recovery incomplete. Retry srvpkg system recover.";
+    if (repair) {
+        if (live->active.generation) {
+            if (!save_catalog(live->store, "active", &live->active, NULL))
+                return "Cannot restore active system catalog.";
+        } else if (unlinkat(live->store, "active", 0) && errno != ENOENT)
+            return "Cannot clear incomplete initial system catalog.";
+    }
+    interrupt_at("restored");
+    if ((error = finish_journal(live))) return error;
     puts("Previous live system selection restored.");
     return NULL;
 }
@@ -497,19 +628,22 @@ static const char *commit(struct live *live) {
                 live->incoming[i].data, live->incoming[i].size, 0600))
             return "Cannot retain signed system archive.";
     }
-    if (!write_record(live->store, "pending", &live->next, sizeof(live->next), 0600))
+    if (!save_catalog(live->store, "pending", &live->next, &live->active))
         return "Cannot save live system transaction.";
-    if (apply(live, &live->before, &live->after) && !preflight(live, &live->after, &live->after, 0)) {
-#ifdef SRVPKG_HOST
-        if (getenv("SRVPKG_TEST_INTERRUPT")) _exit(86);
-#endif
-        if (!renameat(live->store, "pending", live->store, "active")) {
-            printf("Activated live system generation %u.\n", live->next.generation);
-            return NULL;
-        }
-    }
-    return restore(live) ? "Interrupted system change. Run srvpkg system recover." :
-        "Live system change failed. Previous selection restored.";
+    interrupt_at("pending");
+    if (!apply(live, &live->before, &live->after) || preflight(live, &live->after, &live->after, 0))
+        return restore(live, 0) ? "Interrupted system change. Run srvpkg system recover." :
+            "Live system change failed. Previous selection restored.";
+    interrupt_at("applied");
+    /* A failed rename or directory sync can still have published active.
+     * Leave both outcomes to the same restart path. */
+    if (!save_catalog(live->store, "active", &live->next, NULL))
+        return "Interrupted system change. Run srvpkg system recover.";
+    interrupt_at("active");
+    const char *error = finish_journal(live);
+    if (error) return error;
+    printf("Activated live system generation %u.\n", live->next.generation);
+    return NULL;
 }
 
 static const struct repo_target *target_for(struct live *live, const char *id) {
@@ -607,18 +741,23 @@ static const char *transaction(struct live *live, int argc, char **argv) {
         if (argc < 2 || argc > LIVE_ACTIVE + 1) return "Expected 1 to 16 system packages.";
     } else if (!metadata && (argc != 1 || !(recover || rollback || list || check || clean))) return "Invalid system command.";
 
-    live->active.magic = LIVE_MAGIC;
-    if (load_catalog(live->store, "active", &live->active) < 0) return "Invalid active system catalog.";
-    int pending = load_catalog(live->store, "pending", &live->next);
-    if (pending < 0 || (pending && live->next.generation != live->active.generation + 1))
-        return "Invalid pending system catalog.";
-    if (pending && !recover) return "Interrupted system change. Run srvpkg system recover.";
-    if (metadata) return source_open(live, action, argc == 2 ? argv[1] : NULL);
-    const char *error = select_packages(live, &live->active, &live->before);
+    enum recovery_action recovery;
+    const char *error = load_transaction(live, &recovery);
     if (error) return error;
-    if (pending) {
+    if (recovery != NONE && !recover) return "Interrupted system change. Run srvpkg system recover.";
+    if (metadata) return source_open(live, action, argc == 2 ? argv[1] : NULL);
+    error = select_packages(live, &live->active, &live->before);
+    if (error) return error;
+    if (recovery == FINISH) {
+        error = preflight(live, &live->before, &live->before, 0);
+        if (error) return error;
+        if ((error = finish_journal(live))) return error;
+        puts("Verified committed live system selection.");
+        return NULL;
+    }
+    if (recovery != NONE) {
         error = select_packages(live, &live->next, &live->after);
-        return error ? error : restore(live);
+        return error ? error : restore(live, recovery == REBUILD);
     }
     if (recover) { puts("No pending system change."); return NULL; }
     if (clean) return clean_archives(live);

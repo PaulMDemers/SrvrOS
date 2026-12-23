@@ -1931,7 +1931,9 @@ SRVPKG_HOST_ZLIB := $(addprefix ports/upstream/zlib/,$(addsuffix .c,adler32 crc3
 SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/repository.h userspace/srvpkg/vendor/monocypher-ed25519.h \
 	$(APP_BUNDLE_HEADER) $(APP_STORE_HEADER) kernel/include/srvros/sha256.h \
 	userspace/localauth/vendor/monocypher.h
-build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h) $(SRVPKG_TLS_HOST)
+build/tools/srvpkg-host$(HOST_EXE): userspace/srvpkg/main.c
+build/tests/package-browser-host$(HOST_EXE): tools/test_package_browser.c
+build/tools/srvpkg-host$(HOST_EXE) build/tests/package-browser-host$(HOST_EXE): $(filter-out userspace/srvpkg/main.c,$(SRVPKG_CORE)) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h) $(SRVPKG_TLS_HOST)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -DSRVPKG_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror \
 		-idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/localauth/vendor \
@@ -3634,7 +3636,7 @@ build/tests/document-view-host$(HOST_EXE): tools/test_document_view.c $(HOST_DES
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include $< $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-document-view
 
-SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/sha256.c.o
+SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/browser.c.o build/userspace/srvpkg/sha256.c.o
 build/userspace/srvpkg/repo_http.c.o: $(SRVPKG_TLS_SRC)/.ready
 build/userspace/srvpkg/repo_http.c.o: private USER_CFLAGS += -DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include
 $(SRVPKG_OBJ): USER_CFLAGS += -I kernel/include -I userspace/localauth/vendor -I ports/upstream/zlib -I $(DESK_WIDGETS_INCLUDE)
@@ -3645,7 +3647,7 @@ $(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/
 	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
 # A distinct process lets svscan restart or stop the worker without touching srvpkg.
 CA_REFRESH_OBJ := build/userspace/ca-refresh/main.c.o
-$(USER_CA_REFRESH): $(ZIG) $(USER_CRT0_OBJ) $(CA_REFRESH_OBJ) $(filter-out build/userspace/srvpkg/main.c.o build/userspace/srvpkg/review.c.o,$(SRVPKG_OBJ)) build/userspace/localauth/vendor/monocypher.c.o $(SRVPKG_TLS_GUEST) $(USER_LIB_OBJ) userspace/app.ld
+$(USER_CA_REFRESH): $(ZIG) $(USER_CRT0_OBJ) $(CA_REFRESH_OBJ) $(filter-out build/userspace/srvpkg/main.c.o build/userspace/srvpkg/review.c.o build/userspace/srvpkg/browser.c.o,$(SRVPKG_OBJ)) build/userspace/localauth/vendor/monocypher.c.o $(SRVPKG_TLS_GUEST) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(SRVPKG_OBJ:.o=.d) $(CA_REFRESH_OBJ:.o=.d)
 

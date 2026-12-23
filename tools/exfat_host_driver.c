@@ -708,6 +708,17 @@ int main(int argc, char **argv) {
         else assert(false);
         printf("operation=%s writes=%u flushes=%u\n",ok?"PASS":"FAIL",writes,flushes);
         if(failed) { unsigned before=writes;assert(!exfat_write_file("/vol/after-failure",(const uint8_t *)"x",1));assert(before==writes); }
+    } else if(!strncmp(argv[2],"package-",8)) {
+        const char *temp="/vol/srvpkg/.srvpkg-live.tmp", *pending="/vol/srvpkg/pending";
+        bool ok=false;
+        if(!strcmp(argv[2],"package-intent")) ok=exfat_rename(temp,pending);
+        else if(!strcmp(argv[2],"package-commit")) {
+            bool published=false;
+            ok=exfat_replace_file(temp,"/vol/srvpkg/active",&published);
+            assert(published==(!vfs_lookup(temp)));
+        } else if(!strcmp(argv[2],"package-finish")) ok=exfat_delete_file(pending);
+        else return 2;
+        printf("operation=%s writes=%u flushes=%u\n",ok?"PASS":"FAIL",writes,flushes);
     } else if(!strcmp(argv[2],"grow-root") || !strcmp(argv[2],"grow-dir") || !strcmp(argv[2],"overwrite") || !strcmp(argv[2],"create") || !strcmp(argv[2],"delete") || !strcmp(argv[2],"rename") || !strcmp(argv[2],"replace")) {
         bool ok;
         if(!strcmp(argv[2],"grow-root") || !strcmp(argv[2],"grow-dir"))

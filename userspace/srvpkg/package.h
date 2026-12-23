@@ -66,6 +66,7 @@ const char *package_ready(struct package *pkg, const char *home);
 const char *package_install(struct package *pkg, const char *home, int dependency);
 const char *package_upgrade(struct package *pkg, const char *home, struct srv_package_listing *expected);
 const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count, int preview);
+int package_browser(const char *home);
 int package_review(const char *path, const char *home);
 
 #endif

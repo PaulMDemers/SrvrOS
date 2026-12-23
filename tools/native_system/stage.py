@@ -71,7 +71,7 @@ typedef char check_trace_tls[sizeof(struct trace_tls)+sizeof(struct boot_tls_blo
             text = text.replace("static _Thread_local struct tool_phase_trace surface_trace_phase;", "#define surface_trace_phase TRACE_TLS->surface_phase")
         if p.name in ("expr.c", "sh.c"):
             text = '#include "expr.h"\n' + text
-        if p == Path("userspace/srvpkg/review.c"):
+        if p in (Path("userspace/srvpkg/review.c"), Path("userspace/srvpkg/browser.c")):
             text = text.replace("#include <stdatomic.h>", """typedef volatile int atomic_int;
 #define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
 #define atomic_load_explicit(p,o) __atomic_load_n(p,o)""")
@@ -184,7 +184,7 @@ for name in ["init"] + base + gui:
             flags += " -DSRVPKG_TLS -Imbedtls/include"
             # Both programs use the repository verifier and TLS client. Keep
             # the GUI and its entry point out of the background worker.
-            frontend = ["userspace/srvpkg/main.c", "userspace/srvpkg/review.c"]
+            frontend = ["userspace/srvpkg/main.c", "userspace/srvpkg/review.c", "userspace/srvpkg/browser.c"]
             extra += groups("repo", [p for p in paths if p not in frontend], flags)
             extra += package_tls()
             worker = stage(Path("userspace/ca-refresh/main.c"))

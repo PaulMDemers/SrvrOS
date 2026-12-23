@@ -98,6 +98,7 @@ const char *package_sources(const char *home, struct package_sources *list, int 
 }
 
 struct state {
+    struct repo_browser *browser;
     struct channel channel;
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
     char *system_ca;
@@ -869,6 +870,11 @@ static const char *manual_upgrade(struct update_source *u, struct srv_package_in
         for (unsigned j = 0; !error && j < count; j++)
             error = upgrade_block(u->dir, changes[j].active, &targets[j]->package);
     }
+    if (!error && u->state->browser) {
+        struct package *downloads[SRV_PACKAGE_GROUP_MAX];
+        for (unsigned i = 0; i < count; ++i) downloads[i] = changes[i].context;
+        error = repo_review_packages(&u->state->browser->review, downloads, count, preview);
+    }
     if (!error) error = package_upgrade_set(u->home, changes, count, preview);
     for (unsigned i = 0; i < count; i++) {
         const struct srv_package_identity *release = &targets[i]->package;
@@ -877,6 +883,41 @@ static const char *manual_upgrade(struct update_source *u, struct srv_package_in
         if (!preview) srv_package_log(u->home, "upgrade", NULL, release, error, count == 1 ? NULL : "group");
         if (changes[i].context) package_release(changes[i].context);
     }
+    return error;
+}
+
+/* The catalog snapshot is read under the same lock as manual package
+ * operations. Every review and confirmation checks it again. */
+static const char *browse(int dir, const char *home, struct repo_browser *view,
+                          const struct repo_catalog *catalog, const char *origin, const char *digest) {
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    if (!inventory) return "Cannot load installed applications.";
+    const char *error = srv_package_store_error(srv_package_list(home, inventory));
+    if (!error) {
+        memset(view, 0, sizeof(*view));
+        view->catalog = *catalog;
+        strcpy(view->digest, digest);
+        snprintf(view->origin, sizeof(view->origin), "%s", origin);
+        for (unsigned i = 0; i < catalog->count; ++i) {
+            const struct srv_package_identity *release = &catalog->items[i].package;
+            for (unsigned j = 0; j < inventory->count; ++j) {
+                const struct srv_package_listing *item = &inventory->items[j];
+                if (strcmp(item->package.id, release->id)) continue;
+                snprintf(view->installed[i], sizeof(view->installed[i]), "%s-%u",
+                         item->package.version, item->package.revision);
+                int order = srv_package_compare_release(release, &item->package);
+                if (order <= 0) view->availability[i] = order < 0 ? NEWER_LOCAL : CURRENT;
+                else if (srv_package_held(dir, release->id)) view->availability[i] = HELD;
+                else if (upgrade_block(dir, item, release)) view->availability[i] = SUSPENDED;
+                else {
+                    view->availability[i] = CAN_UPDATE;
+                    ++view->updates;
+                }
+                break;
+            }
+        }
+    }
+    free(inventory);
     return error;
 }
 
@@ -919,7 +960,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     if (!fstatat(dir, ch->active, &st, AT_SYMLINK_NOFOLLOW)) {
         if (!package_read_record(dir, ch->active, state->saved, sizeof(state->saved)))
             return "Cannot read the repository cache.";
-        if (automatic || upgrade || manual) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
+        if (automatic || upgrade || manual || state->browser) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
         if (!strcmp(old.timestamp, "rotation") && !strcmp(old.targets, "pending")) {
             uint32_t pinned = repo_root_version(old.root);
@@ -941,6 +982,11 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         const char *error = scan_sources(dir, &list, 0);
         if (error) return error;
         if (list.count >= PACKAGE_SOURCE_LIMIT) return "Too many repository sources.";
+    }
+    if (state->browser) {
+        if (!strcmp(argv[1], "browse"))
+            return browse(dir, home, state->browser, &state->catalog, old.origin, baseline);
+        if (strcmp(baseline, state->browser->digest)) return "Catalog changed. Refresh and review again.";
     }
     if (apps || manual || upgradable) {
         struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
@@ -1003,7 +1049,8 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
                     archives = repo_cache_open(dir, ch->name, cache);
                     if (archives < 0) return "Archive cache unavailable for this source.";
                 }
-                const char *error = repo_install(&old, &state->catalog, item, home, preview, archives, offline);
+                const char *error = repo_install(&old, &state->catalog, item, home, preview, archives, offline,
+                                                 state->browser ? &state->browser->review : NULL);
                 if (archives >= 0) close(archives);
                 return error;
             }
@@ -1199,7 +1246,8 @@ const char *package_repository(const char *home, int argc, char **argv) {
     return package_repository_for(home, argc, argv, "default");
 }
 
-const char *package_repository_for(const char *home, int argc, char **argv, const char *name) {
+static const char *execute_repository(const char *home, int argc, char **argv, const char *name,
+                                      struct repo_browser *browser) {
     if (name && !source_valid(name)) return "Invalid repository source name.";
     int change = !strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold");
     int holds = !strcmp(argv[1], "holds");
@@ -1242,6 +1290,7 @@ const char *package_repository_for(const char *home, int argc, char **argv, cons
             int candidates = !strcmp(argv[1], "candidates");
             error = state ? NULL : "Cannot allocate repository cache.";
             if (state) {
+                state->browser = browser;
                 if (name && !candidates) select_channel(&state->channel, dir, name);
                 else {
                     int index = !strcmp(argv[1], "install") || (!strcmp(argv[1], "upgrade") && argc == 4) ? 3 : 2;
@@ -1262,4 +1311,38 @@ void package_clean_after_install(const char *home) {
     char *args[] = {"srvpkg", "auto-clean", "sweep", NULL};
     const char *error = package_repository(home, 3, args);
     if (error) fprintf(stderr, "Automatic package cleanup deferred. %s\n", error);
+}
+
+const char *package_repository_for(const char *home, int argc, char **argv, const char *name) {
+    return execute_repository(home, argc, argv, name, NULL);
+}
+
+const char *repo_browse(const char *home, const char *source, struct repo_browser *view) {
+    char *args[] = {"srvpkg", "browse", NULL};
+    return execute_repository(home, 2, args, source, view);
+}
+
+const char *repo_browser_apply(const char *home, const char *source, struct repo_browser *view,
+                               unsigned index, int preview) {
+    if (index >= view->catalog.count || (view->availability[index] != CAN_INSTALL &&
+        view->availability[index] != CAN_UPDATE)) return "Choose an available app or update.";
+    int update = view->availability[index] == CAN_UPDATE;
+    char *id = view->catalog.items[index].package.id;
+    char *args[] = {"srvpkg", update ? "upgrade" : preview ? "plan" : "install",
+                    update ? "--plan" : "--repo", id, NULL};
+    int argc = 4;
+    if (preview != update) {
+        args[2] = id;
+        args[3] = NULL;
+        argc = 3;
+    }
+    if (preview) view->review.count = 0;
+    else if (!view->review.count) return "Review the installation first.";
+    const char *error = execute_repository(home, argc, args, source, view);
+    if (!preview) {
+        view->review.count = 0;
+        if (error && !update) srv_package_log(home, "install", id, NULL, error, NULL);
+        if (!error) package_clean_after_install(home);
+    }
+    return error;
 }

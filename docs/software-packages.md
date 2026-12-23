@@ -7,7 +7,7 @@ upgrades and removal. A bundle ID controls launch, Search, and Open With.
 [Application bundle format](application-bundles.md)
 
 The host tool packs, inspects, and verifies both scopes. SrvrOS installs
-profile packages from Files and Terminal. Terminal also supports a local
+profile packages from Packages, Files and Terminal. Terminal also supports a local
 [reference repository](#reference-repository) for profile packages. Image
 administrators can [install system packages](#system-installation) in a
 separate system image on the build host. Administrators can also
@@ -388,6 +388,31 @@ calls reuse those settings. To change mirrors or trust, supply the same
 pinned root and new HTTPS settings. Use `--system-ca` in the CA file
 position to switch from explicit trust to system trust. Omitting a private
 CA by mistake cannot switch trust. Changes require a successful refresh.
+
+### Browse and update apps in Packages
+
+After configuring a source and trusting its publishers in Terminal, open
+**Packages** from desktop Search or run `srvpkg browse`. Opening a local
+`.srvpkg` file in Files still shows the separate file review screen.
+
+Packages reads the signed catalog for the current persistent profile.
+The default source opens first when configured. **Next source** cycles
+through the other configured catalogs. **Refresh** or F5 downloads fresh
+metadata for the displayed source. The window lists the installed and
+available releases side by side. Type a name or package ID in **Search**,
+or use **Updates** to show eligible newer releases. A held or suspended
+release stays visible in the full list.
+
+Choose a row and **Review**. Pressing Enter in the search field reviews
+the first match. The review verifies the requested package and any
+downloads needed for installation. Select a row to see its publisher
+fingerprint. Use **Back** or Escape to cancel. Choose **Install** or
+**Update** to confirm. Confirmation rechecks the catalog, publishers
+and download plan. A changed plan requires another review. Installed
+apps appear in desktop Search.
+
+Use Terminal for publisher and source configuration, coordinated group
+upgrades, management of holds, and administrative system packages.
 
 ### Choose a source
 
@@ -1173,15 +1198,36 @@ and digest seen for each ID. Ordinary installs reject downgrades and
 changed bytes at the same release even after removal. `clean` discards
 archives outside the active and rollback selections.
 
-The installer locks the store, records a pending selection, replaces files
-individually, publishes app manifests last and then commits the catalog.
-Changes across paths are visible in stages. After an interruption run
-`srvpkg system recover` before launching software, followed by
-`srvpkg system check`. Recovery verifies the signed archives and restores
-the last committed selection. Unexpected contents block recovery. Preserve
-the volume for investigation in that case. This mechanism assumes an
-intact filesystem and trusted boot image. It does not provide power-loss
-atomicity or boot-slot recovery.
+The installer locks the store and saves signed archives before changing
+live files. A checksummed `pending` journal retains both catalogs, including
+the rollback selection and release floors. The installer replaces files
+individually, publishes app manifests last and checks the installed files.
+It then publishes a separate checksummed `active` catalog and retires the
+journal. Changes across paths are visible in stages. Older catalogs and
+pending transactions remain readable. Use the updated installer for recovery.
+
+On a normal system boot, init checks for a pending journal before running
+`/fat/etc/init.sh`. If present, init runs `/usr/bin/srvpkg system recover`
+and waits for success and journal removal. No network or mirror policy is
+needed. A missing publisher key or failed recovery holds services and
+leaves the monitor available. Preserve the disk, resolve the reported
+problem and boot with the original trusted image. Never delete the journal
+to force startup.
+
+If an installer stops while the system is running, run `srvpkg system recover`
+before launching software, then `srvpkg system check`. A valid journal with
+the old, missing or torn active catalog restores the old selection,
+including an empty first install.
+An exact match with the new catalog retains the new release after checking
+its signed archives and installed files. Recovery can itself be interrupted
+and retried. Conflicting catalogs, damaged journals, unreadable records or
+unexpected file contents block recovery. Preserve the volume for investigation
+if this happens.
+
+This covers abrupt shutdown between completed filesystem operations on a
+writable, consistent volume with a trusted boot image. It cannot repair a
+dirty or quarantined exFAT volume, lost device writes or boot slots. The
+checksums detect damage. They do not replace publisher authentication.
 
 Live limits are 16 active packages, 64 historical IDs, 258 entries per
 archive, 16 MiB per archive and file, 32 MiB unpacked per package, 64 MiB
