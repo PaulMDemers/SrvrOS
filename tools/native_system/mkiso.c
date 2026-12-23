@@ -280,6 +280,14 @@ static void export_image(const char *src, const char *dest, const char *format) 
 static void initramfs(void) {
     member("./README","initramfs/README",0644);
     member("./etc/motd","initramfs/etc/motd",0644);
+#ifdef SRVROS_SELFHOST
+    member("./etc/ssl/certs/ca-certificates.crt","initramfs/etc/ssl/certs/ca-certificates.crt",0444);
+    member("./etc/ssl/NOTICE","initramfs/etc/ssl/NOTICE",0444);
+    member("./etc/ssl/MPL-2.0.txt","initramfs/etc/ssl/MPL-2.0.txt",0444);
+#ifdef SRVROS_CA_POLICY
+    member("./etc/ssl/ca-update.conf","initramfs/etc/ssl/ca-update.conf",0444);
+#endif
+#endif
     member("./init","bin/init",0755);
     member("./sh","bin/sh",0755);
     member("./srvros.exfat",NULL,0644);

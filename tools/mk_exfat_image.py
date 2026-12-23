@@ -163,6 +163,16 @@ def bundle_files(root):
     return children
 
 
+def ca_refresh_service(schedule_ca):
+    enabled = "true" if schedule_ca else "false"
+    return ("command=/fat/bin/ca-refresh\n"
+            "process=ca-refresh\n"
+            "log=/fat/var/log/ca-refresh.log\n"
+            f"enabled={enabled}\n"
+            "restart=always\n"
+            "max_log=16384\n").encode("ascii")
+
+
 def main():
     if len(sys.argv) < 2:
         print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
@@ -362,14 +372,7 @@ def main():
             b"max_log=16384\n"),
     ]
     if "ca-refresh" in app_data:
-        enabled = "true" if schedule_ca else "false"
-        service_files.append(("ca-refresh.svc", (
-            "command=/fat/bin/ca-refresh\n"
-            "process=ca-refresh\n"
-            "log=/fat/var/log/ca-refresh.log\n"
-            f"enabled={enabled}\n"
-            "restart=always\n"
-            "max_log=16384\n").encode("ascii")))
+        service_files.append(("ca-refresh.svc", ca_refresh_service(schedule_ca)))
     help_files = [
         ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
          b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"

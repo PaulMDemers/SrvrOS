@@ -5,6 +5,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <zlib.h>
 
 #define LIMIT (4u * 1024 * 1024)
@@ -50,6 +52,21 @@ static unsigned long number(char delimiter)
     return n;
 }
 
+static int create_target(char *dst)
+{
+    int flags = O_WRONLY|O_TRUNC|O_CREAT;
+    int fd = open(dst, flags, 0644);
+    if (fd >= 0 || errno != ENOENT) return fd;
+    /* Older seeds lack the trust, worker and TLS source directories. */
+    for (char *p = dst; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        if (mkdir(dst, 0755) && errno != EEXIST) fail("cannot create SDK directory");
+        *p = '/';
+    }
+    return open(dst, flags, 0644);
+}
+
 static void install(void)
 {
     source = field(' ');
@@ -58,7 +75,8 @@ static void install(void)
     unsigned long expected = number(' ');
     unsigned long checksum = number('\n');
     unsigned long used = 0;
-    if ((strncmp(source, "/devkit/os/", 11) && strncmp(source, "/out/ports/", 11)) ||
+    if ((strncmp(source, "/devkit/os/", 11) && strncmp(source, "/out/ports/", 11) &&
+         strncmp(source, "/devkit/sdk/mbedtls/", sizeof("/devkit/sdk/mbedtls/")-1)) ||
         *dst == '/' || strstr(dst, "..") || strstr(source, "..") || expected > LIMIT)
         fail("invalid path or size");
     if (load(source, before) != size) fail("checkout size mismatch");
@@ -84,8 +102,7 @@ static void install(void)
         used += n;
     }
     if (used != expected || crc32(0, after, used) != checksum) fail("source adaptation mismatch");
-    /* The boot seed can predate files added by this revision. */
-    int fd = open(dst, O_WRONLY|O_TRUNC|O_CREAT, 0644);
+    int fd = create_target(dst);
     if (fd < 0) fail("cannot prepare SDK target");
     for (unsigned long i = 0; i < used;) {
         long n = write(fd, after+i, used-i > 65536 ? 65536 : used-i);
