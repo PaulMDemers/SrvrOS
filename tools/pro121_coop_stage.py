@@ -14,7 +14,7 @@ VERSION = 'ram-usb-v1-pro121-auto-desktop-8adf57e0'
 KERNEL = 'c46ba585ceebf8d2bf0ed680ea86d6ed4bc031fefb4be57244054382ed8fb87a'
 
 
-def stage(pass_kernel=None):
+def stage(pass_kernel=None,wide=False):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=boot.ROOT, text=True).strip()
 
@@ -25,7 +25,8 @@ def stage(pass_kernel=None):
                'srvros.elf': 'pro121-scan/srvros.elf',
                'initramfs.tar': 'pro121-coop/initramfs.tar'}
     if pass_kernel:
-        sources.update({'srvros.elf':'pro121-pass/srvros.elf','initramfs.tar':'pro121-pass/initramfs.tar'})
+        folder = 'pro121-wide' if wide else 'pro121-pass'
+        sources.update({name:folder+'/'+name for name in ('srvros.elf','initramfs.tar')})
     boot.STAGE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=boot.STAGE) as tmp:
         target = Path(tmp)/'image'
@@ -33,7 +34,8 @@ def stage(pass_kernel=None):
         for name, src in sources.items():
             shutil.copyfile(boot.ROOT/'build'/src, target/name)
         hashes = {name:boot.digest(target/name) for name in sources}
-        if hashes['srvros.elf'] != (pass_kernel or KERNEL) or COALESCE_END.encode() not in (target/'initramfs.tar').read_bytes():
+        marker = b'pro121-wide-end:' if wide else COALESCE_END.encode()
+        if hashes['srvros.elf'] != (pass_kernel or KERNEL) or marker not in (target/'initramfs.tar').read_bytes():
             raise ValueError('wrong scan kernel or desktop')
         if pass_kernel:
             from pro121_pass import DESKTOP
@@ -41,7 +43,8 @@ def stage(pass_kernel=None):
             symbols = subprocess.check_output(['nm','--defined-only',target/'srvros.elf'],text=True)
             hooks = {row.split()[-1] for row in symbols.splitlines() if ' T ' in row}
             required = {'pro121_pass_command','pro121_pass_write','pro121_pass_done','pro121_pass_report'}
-            if (DESKTOP.encode() not in (target/'initramfs.tar').read_bytes() or
+            tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
+            if (tag not in (target/'initramfs.tar').read_bytes() or
                     not required.issubset(hooks)):
                 raise ValueError('wrong pass kernel or desktop')
         release = boot.release_id(hashes, VERSION)
@@ -63,7 +66,7 @@ def stage(pass_kernel=None):
 if __name__ == '__main__':
     if len(sys.argv)==1:
         print(stage())
-    elif len(sys.argv)==3 and sys.argv[1]=='--pass' and len(sys.argv[2])==64:
-        print(stage(sys.argv[2]))
+    elif len(sys.argv)==3 and sys.argv[1] in ('--pass','--wide') and len(sys.argv[2])==64:
+        print(stage(sys.argv[2],sys.argv[1]=='--wide'))
     else:
-        raise SystemExit('expected no arguments or --pass KERNEL_SHA256')
+        raise SystemExit('expected no arguments or (--pass|--wide) KERNEL_SHA256')

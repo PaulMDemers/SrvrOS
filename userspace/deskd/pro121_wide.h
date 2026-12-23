@@ -1,0 +1,84 @@
+/* Pro comparison only. Both phases go through desktop_present. The
+ * automatic phase supplies coordinates, never artificial input events. */
+static struct {
+    bool configured,opened,closed;
+    unsigned moves,manual;
+    long next;
+    int x,y;
+    const char *prompt;
+} wide;
+
+static void wide_notice(struct session *s,const char *msg) {
+    s->scene.automatic_test=1;
+    snprintf(s->scene.notice,sizeof s->scene.notice,"%s",msg);
+    desk_damage_add(&s->damage,(struct desk_rect){0,688,1280,36});
+}
+
+static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
+    if(wide.prompt) {
+        wide_notice(s,wide.prompt);
+        wide.prompt=NULL;
+    }
+    long now=srv_monotonic_us();
+    if(!ready || now<=0 || (uint64_t)now<ready+1000000 || wide.closed)return 0;
+    struct desktop_window *w=desktop_window_at(&s->scene,0);
+    if(!w || w->application!=DESK_APP_HELP || !w->pixels || !session_client(s,0)->pid)return -1;
+    if(wide.moves==96) {
+        if((uint64_t)now>=ready+13000000) {
+            if(blitrect(0x44534c34,0,0,0,NULL,0))return -1;
+            wide.closed=true;
+            wide_notice(s,"Measurement finished. Release Help and wait for Ubuntu.");
+            return 0;
+        }
+        return dragged && (w->frame.x!=wide.x || w->frame.y!=wide.y) ? 2 : 0;
+    }
+    if(!idle || s->damage.count || session_client(s,0)->awaiting || now<wide.next)return 0;
+    if(!wide.configured) {
+        if(!resize_apply(s,0,(struct desk_rect){128,160,506,376}))return -1;
+        wide_notice(s,"Watch Help move automatically. Wait for the drag prompt.");
+        wide.configured=true;
+        wide.next=now+500000;
+        wide.x=128;wide.y=160;
+        return 0;
+    }
+    if(w->frame.x!=wide.x || w->frame.y!=160 || w->frame.w!=506 || w->frame.h!=376 ||
+       w->maximized || w->minimized)return -1;
+    if(!wide.opened) {
+        if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
+        wide.opened=true;
+    }
+    damage_window(s,0);
+    int dx=(wide.moves/6)%2 ? -64 : 64;
+    if(!desktop_window_drag(1280,800,w->frame,wide.x+dx,160,&w->frame))return -1;
+    damage_window(s,0);
+    wide.next=now+(wide.moves<48?40000:20000);
+    return 1;
+}
+
+static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
+    __asm__ volatile("mfence" ::: "memory");
+    long end=srv_monotonic_us();
+    struct desk_rect r=desktop_window_at(&s->scene,0)->frame;
+    unsigned n=phase==1 ? ++wide.moves : ++wide.manual;
+    if(phase==1 && n%6==0) {
+        for(unsigned poll=0;;poll++) {
+            int state=blitrect(0x44534c33,0,0,0,NULL,0);
+            if(state==0)break;
+            if(state!=1 || poll>=8191 || srv_monotonic_us()-end>45000)return false;
+            srv_yield();
+        }
+    }
+    desk_log("pro121-wide: %d %u %d %d %d %d %ld %ld %u\n",
+             phase,n,wide.x,wide.y,r.x,r.y,begin,end,events);
+    wide.x=r.x;wide.y=r.y;
+    if(phase==1 && n==96) {
+        wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
+        desk_log("pro121-wide-manual: x=128 y=160 width=506\n");
+    }
+    if(phase==2 && n==16) {
+        if(blitrect(0x44534c34,0,0,0,NULL,0))return false;
+        wide.closed=true;
+        wide.prompt="Measurement finished. Release Help and wait for Ubuntu.";
+    }
+    return true;
+}

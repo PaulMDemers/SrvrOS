@@ -11708,3 +11708,39 @@ No launch armed. Native trial pending via
 `python3 -I -B collect.py` in the same directory. Inspect
 scan.passes including other writes, unknown intervals, per-strip
 timings and actual stop coverage. Record the operator's observation.
+
+### 2026-12-22 — guarded trial interrupted, wider comparison prepared
+
+Release 4142dd96bb2c098e, session 00066341fb395258-00, workspace
+8ADF-57E0, Ubuntu boot d707efa2-bf16-4061-aa93-e06bd00fecec.
+Exit SHA-256
+`8417a8cba0c75ff60010fd34593ec595d985af37ff3f61685f275b1f6f6aa522`.
+The operator used Return to Console before the timed exit. Mark the
+run incomplete. Do not rearm. The collector verified USB archive,
+installed payloads, recovery, GRUB consumption, SSD and DMA checks
+before refusing the missing normal-exit record. desktop_ok=0,
+cleanup_ok=1. GRUB lookup warnings persisted. The archived log and
+incomplete-return.json are in the local pass-4142dd96bb2c098e folder.
+
+Separate inspection of the saved trace verified 16 full scan holds
+of 16750–16765 µs, 52 scripted uploads, 44 held moves, two ordinary
+interruptions, 416 strips, 3080 chunks including 168 other writes.
+No sampled chunk crossed its own rows. Coverage ended immediately
+after the final guard. Operator reported that the 32 physical pixels
+of automatic travel were inadequate and that manual dragging tore.
+The manual path uses ordinary desktop damage, outside the custom
+scripted presenter. The evidence cannot attribute tearing to input.
+
+Next bounded comparison on device/macbookpro12-1/scanout-transfer
+from 85ef1cf48, origin/main fetched at 182594481. Same pinned
+companions. Dedicated pro121-wide profile uses desktop_window_drag,
+old and new window damage and desktop_present for both phases. Watch
+16 sweeps of 768 physical pixels, six steps each, with minimum spacing
+of 40 then 20 ms. Hold each endpoint using the existing scan guard.
+Then drag Help horizontally when prompted. Capture up to 16 actual
+drag updates, including cursor damage, until 13 seconds after ready.
+Automatic exit at 15 seconds. Record all graphics writes across the
+screen during the comparison in the existing bounded trace. Neither
+phase uses coalescing. Distinguish scan overlap from visible tearing.
+No changes to production presentation, scheduling, USB timing, PSR,
+GPU reset or retirement, VT-d, SSD handling or Wi-Fi fencing.

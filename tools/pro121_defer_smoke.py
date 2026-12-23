@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 controls=sys.argv[2:]==['--controls']
-coop=sys.argv[2:]==['--coop']
+wide=sys.argv[2:]==['--wide']
+coop=wide or sys.argv[2:]==['--coop']
 dispatch=coop or sys.argv[2:]==['--dispatch']
 glide=dispatch or sys.argv[2:]==['--glide']
 burst=glide or sys.argv[2:]==['--burst']
@@ -87,11 +88,12 @@ with tempfile.TemporaryDirectory() as tmp:
    def wait(key,seconds=60):
     text=wait_for(serial,lambda s:key in s,p,seconds)
     print(i,key,flush=True);return text
-   if motion:
+   if motion or wide:
     import socket
     from uefi_usb_smoke import qmp_command
-    startup=wait('pro121-cycle: interactive Help x=',180)
-    x,y,width=map(int,re.search(r'interactive Help x=(\d+) y=(\d+) width=(\d+)',startup).groups())
+    label='pro121-wide-manual: x=' if wide else 'pro121-cycle: interactive Help x='
+    startup=wait(label,180)
+    x,y,width=map(int,re.search(re.escape(label)+r'(\d+) y=(\d+) width=(\d+)',startup).groups())
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
      sock.settimeout(5)
      sock.connect(str(qmp))
@@ -100,13 +102,18 @@ with tempfile.TemporaryDirectory() as tmp:
      def pointer(kind,**data):
       qmp_command(sock,{"execute":"input-send-event","arguments":{"events":[{"type":kind,"data":data}]}})
       time.sleep(.08)
-     if sweep_vm:
+     if sweep_vm or wide:
       for axis,distance in (('x',x+width//2-24),('y',y+18-56)):
        while distance:
         delta=max(-60,min(60,distance))
         pointer('rel',axis=axis,value=delta)
         distance-=delta
-      for slot in range(1,5):
+      if wide:
+       pointer('btn',button='left',down=True)
+       for delta in [36]*10+[-36]*10:
+        pointer('rel',axis='x',value=delta)
+       pointer('btn',button='left',down=False)
+      for slot in range(1,1 if wide else 5):
        wait(f'pro121-sweep-start: {slot}',60)
        if slot%2: pointer('btn',button='left',down=True)
        step=5 if slot%2 else 15
@@ -193,7 +200,11 @@ with tempfile.TemporaryDirectory() as tmp:
     proof=dict(status='PASS',release=r,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),
                exit_sha256=b.digest(end),serial_sha256=b.digest(serial),pro121_refused=True,
                saved=True,unmounted=True,automatic_reset=True)
-    if coop:
+    if wide:
+     from pro121_wide import measure
+     proof['wide']=measure(end.read_text(errors='replace'),vm=True)
+     assert proof['wide']['manual']==16
+    elif coop:
      from pro121_coop import measure
      proof['coop']=measure(end.read_text(errors='replace'),vm=True)
     elif dispatch:

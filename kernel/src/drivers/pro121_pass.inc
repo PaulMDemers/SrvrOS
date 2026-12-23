@@ -34,8 +34,12 @@ void pro121_pass_unmute(void) {
     if(trace121.active)pass_fail();
 }
 int pro121_pass_write(uint64_t pid,unsigned kind,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
+#ifdef SRVROS_PRO121_WIDE
+    if(!trace121.active || !w || !h)return 0;
+#else
     if(!trace121.active || !w || !h || x>=1312 || y>=1088 ||
        x+w<=256 || y+h<=320)return 0;
+#endif
     if(trace121.failed || trace121.waiting || trace121.busy || trace121.count==PASS_MAX ||
        !console_framebuffer_muted_by(trace121.owner))return pass_fail();
     trace121.busy=true;

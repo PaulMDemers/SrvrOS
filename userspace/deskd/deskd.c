@@ -165,7 +165,7 @@ static void ui_log(const char *format,...) {
 #ifdef SRVROS_PRO121_MOTION
 #include "pro121_motion.h"
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
 #include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
@@ -857,7 +857,9 @@ static int resize_apply(struct session *s,int i,struct desk_rect target) {
     if(!configure(s,i,target.w-2,target.h-45))return 0;
     damage_window(s,i);w->frame.x=target.x;w->frame.y=target.y;damage_window(s,i);return 1;
 }
-#ifdef SRVROS_PRO121_GLIDE
+#ifdef SRVROS_PRO121_WIDE
+#include "pro121_wide.h"
+#elif defined(SRVROS_PRO121_GLIDE)
 #include "pro121_glide.h"
 #endif
 static void minimize(struct session *s,int i) {
@@ -3546,7 +3548,7 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     static struct scan_trial scan_trial;
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
     static struct timer_trial measurement;
 #endif
     while (!quit) {
@@ -4366,8 +4368,15 @@ int main(int argc,char **argv) {
         long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(timed) desktop_timing_poll(&timing,poll_time);
+#ifdef SRVROS_PRO121_WIDE
+        unsigned wide_events=0;
+        bool wide_dragged=false;
+#endif
         struct mouse_event e;
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
+#ifdef SRVROS_PRO121_WIDE
+            wide_events++;
+#endif
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
             int previous_x=s.scene.cursor_x, previous_y=s.scene.cursor_y;
             int x=(int)mouse_position_axis(previous_x,e.dx,e.flags,canvas.width);
@@ -4545,6 +4554,9 @@ int main(int argc,char **argv) {
                         sweep_dx+=dx<0?-dx:dx;sweep_dy+=dy<0?-dy:dy;
                     }
 #endif
+#endif
+#ifdef SRVROS_PRO121_WIDE
+                    if(!drag && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))wide_dragged=true;
 #endif
                     if(paced && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
@@ -4783,6 +4795,17 @@ int main(int argc,char **argv) {
         }
 #endif
 #endif
+#ifdef SRVROS_PRO121_WIDE
+        int wide_phase=0;
+        if(gpu_cycle && cycle_ready && !s.exiting && !s.parked && !quit && !failed) {
+            if(fenced_present || info.width!=2560 || info.height!=1600 || session_output_scale(&s)!=2) {
+                failed=1;break;
+            }
+            wide_phase=wide_step(&s,cycle_ready,!buttons && drag<0 && resize<0,wide_dragged);
+            if(wide_phase<0){failed=1;break;}
+        }
+        long wide_begin=wide_phase?srv_monotonic_us():0;
+#endif
 #ifdef SRVROS_PRO121_GLIDE
         bool glide_move=false;
         if(gpu_cycle && cycle_ready && !s.exiting && !s.parked && !quit && !failed &&
@@ -4847,7 +4870,7 @@ int main(int argc,char **argv) {
                 s.damage.count=0;
             }
         } else
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
         if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
             pairs.initial=srv_monotonic_us();
             srv_yield();
@@ -4863,6 +4886,9 @@ int main(int argc,char **argv) {
         } else
 #endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
+#ifdef SRVROS_PRO121_WIDE
+        if(!failed && wide_phase && !wide_order(&s,wide_phase,wide_begin,wide_events))failed=1;
+#endif
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
         struct srv_sched_trace submit_trace;
@@ -5351,7 +5377,7 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
-#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
+#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
         if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
            (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
                                       fenced_present,cycle_ready))) {
@@ -5372,7 +5398,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)motion_report(&movement);
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);
         failed=1;
@@ -5390,6 +5416,12 @@ int main(int argc,char **argv) {
     if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
+#ifdef SRVROS_PRO121_WIDE
+    if(gpu_cycle) {
+        if(!wide.closed || wide.moves!=96)failed=1;
+        desk_log("pro121-wide-end: moves=%u manual=%u closed=%u\n",wide.moves,wide.manual,(unsigned)wide.closed);
+    }
+#endif
     if(gpu_cycle && (!cycle_done || !s.exiting || s.child_errors || !frames))failed=1;
     if(air_sweep && frames!=air_limit)failed=1;
     if(air_home) {
