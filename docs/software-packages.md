@@ -479,13 +479,11 @@ srvpkg auto-rollback enable --coordinated --on-crash
 srvpkg auto-rollback status
 ```
 
-The updater records the members of the actual transaction, their signing
-keys and their exact active and previous generations. Each member must have
-a previous release. A transaction that installs a missing dependency for
-the first time is ineligible. An independent update in the same catalog
-check stays outside the group.
+The updater records every member of the transaction, its signing key,
+active generation and previous generation if present. An independent
+update in the same catalog check stays outside the group.
 
-If any member fails, the store rechecks consent, all copies of the group
+If any upgraded app fails, the store rechecks consent, all copies of the group
 record, the installed and retained receipts, and exact dependencies across
 the profile. A changed member, a damaged fallback or a new incompatible
 pin blocks recovery for the entire group. No network access is needed.
@@ -531,6 +529,29 @@ rejects removal while any active app requires it.
 
 Run `make vm-missing-dependencies` in SrvrAppRepo to upgrade a standalone
 Postcard to a release that needs Hello and exercise rollback.
+
+### Recover an update that installed dependencies
+
+For a standalone Postcard installation with automatic catalog refresh
+enabled, opt in to both installing missing packages and coordinated recovery.
+
+```sh
+srvpkg auto-update enable example.postcard --install-missing
+srvpkg auto-rollback enable --coordinated --on-crash
+```
+
+If the update brings in Hello and Postcard later fails to launch or
+crashes, recovery restores standalone Postcard and suspends its updates.
+All upgraded apps in the transaction switch together. A first installation
+has no earlier release, so it stays active and cannot trigger recovery.
+The store still verifies its recorded activation and receipt. A changed
+dependency or a pin that requires a rejected release blocks the switch.
+
+After a successful restore, the rejected release no longer pins Hello.
+Use `srvpkg auto-remove plan` to see whether Hello is now unused. Removal
+requires separate consent and runs on the next maintenance pass or with
+`srvpkg auto-remove check`. Run `make vm-new-dependency-rollback` in
+SrvrAppRepo to test the crash, recovery, removal and cleanup sequence.
 
 ### Remove unused dependencies automatically
 

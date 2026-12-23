@@ -225,7 +225,8 @@ static int read_group(int store, struct group_record *record, int *restoring) {
     int restore = !!(record->count & GROUP_RESTORE);
     if (restoring) *restoring = restore;
     record->count &= ~GROUP_RESTORE;
-    if (record->count < 2 || record->count > SRV_PACKAGE_GROUP_MAX) return 0;
+    /* A mixed update may restore one app and leave new packages active. */
+    if (record->count < (restore ? 1u : 2u) || record->count > SRV_PACKAGE_GROUP_MAX) return 0;
     for (unsigned i = 0; i < record->count; i++) {
         const struct group_entry *entry = record->entries + i;
         if (entry->application[SRV_BUNDLE_ID-1] || !allowed_id(entry->application) ||
@@ -1053,6 +1054,9 @@ static enum srv_package_store_result change_group(const char *home, const char *
             read_receipt(bundle.root, &installed) != 1 || strcmp(installed.signer, item->signer) ||
             strcmp(installed.package.id, item->package.id) ||
             srv_package_compare_release(&installed.package, &item->package)) return SRV_PACKAGE_CONFLICT;
+        /* A first installation stays active. Validate its exact activation
+         * above, then let the dependency scan see its real requirements. */
+        if (failed && !*active.previous) continue;
         strcpy(entry->previous, active.current);
         if (previous) {
             if (!*active.previous) return SRV_PACKAGE_NO_ROLLBACK;
@@ -1067,6 +1071,19 @@ static enum srv_package_store_result change_group(const char *home, const char *
             (failed && srv_package_compare_release(&r->package, &item->package) >= 0) ||
             (!previous && srv_package_compare_release(&r->package, &item->package) <= 0))
             return SRV_PACKAGE_CONFLICT;
+    }
+    if (failed) {
+        /* Only restored releases belong in the proposed graph and journal.
+         * Leave dependency ownership and removal to the auto-remove policy. */
+        unsigned restored = 0;
+        for (unsigned i = 0; i < count; i++) {
+            if (!*changes[i].active->previous) continue;
+            changes[restored] = changes[i];
+            record.entries[restored++] = record.entries[i];
+        }
+        if (!restored) return SRV_PACKAGE_NO_ROLLBACK;
+        memset(record.entries + restored, 0, (count - restored) * sizeof(record.entries[0]));
+        record.count = count = restored;
     }
     if (!group_acyclic(changes, count)) return SRV_PACKAGE_DEPENDENCY;
     for (unsigned i = 0; i < count; i++) {
@@ -1381,9 +1398,10 @@ static int group_matches(int repo, const char *application, const struct activat
         if (item->application[SRV_BUNDLE_ID - 1] || !allowed_id(item->application) ||
             !identity_valid(&item->package) || !digest_valid(item->signer) ||
             item->current[GENERATION_BYTES - 1] || item->previous[GENERATION_BYTES - 1] ||
-            !generation_valid(item->current) || !generation_valid(item->previous)) return 0;
+            !generation_valid(item->current) || (*item->previous && !generation_valid(item->previous))) return 0;
         if (!strcmp(item->application, application)) {
-            if (found || strcmp(item->current, state->current) || strcmp(item->previous, state->previous) ||
+            if (found || !*item->previous || strcmp(item->current, state->current) ||
+                strcmp(item->previous, state->previous) ||
                 strcmp(item->package.id, receipt->package.id) || strcmp(item->signer, receipt->signer) ||
                 srv_package_compare_release(&item->package, &receipt->package)) return 0;
             found = 1;
