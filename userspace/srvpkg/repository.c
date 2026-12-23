@@ -310,13 +310,12 @@ static const char *record_upgrade(int dir, const struct srv_package_listing *ite
     return NULL;
 }
 
-/* Record the actual transaction, never a group inferred later from the
- * current graph. A first installation has no generation to restore. */
+/* Keep first installations in the transaction. Their empty previous
+ * generation tells recovery to verify them without rolling them back. */
 static const char *record_recovery_group(int dir, const struct srv_package_change *group, unsigned count) {
     struct srv_package_recovery_group record = {.count = count};
     for (unsigned i = 0; i < count; i++) {
         const struct srv_package_listing *item = group[i].active;
-        if (!*item->previous) return NULL;
         struct srv_package_listing *copy = record.members + i;
         strcpy(copy->application, item->application);
         strcpy(copy->package.id, item->package.id);
