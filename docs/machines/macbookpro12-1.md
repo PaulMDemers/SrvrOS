@@ -11912,3 +11912,61 @@ and rejection of unrelated edits on temporary files. 34 host tests passed
 restart were mocked. Physical scanline trial still pending. After menu
 cleanup, use `python3 -I -B launch.py` to verify, then the same one-shot
 and collection instructions above.
+
+## 2026-12-22 · Native pre-write scanline trial 8dcfa4c11d481eaf
+
+Complete, do not rearm. Ubuntu boot 7420774d-bc49-4a05-8b62-9d1ece18613f
+to 9898ea63-f434-4b1f-afaf-db605839ac7c via USB 8ADF-57E0 session
+000663447f03ff1f-00. Automatic return per operator convention. Verified
+the backup of the six superseded entries and the single new diagnostic
+in custom.cfg. GRUB lookup warnings persist but next_entry is empty.
+EFI trial, Ubuntu loaders, current and previous images verified. Only
+.srvros/meta changed among existing files. Normal desktop exit after
+15003339 µs and clean teardown. Tick calibrated at 100 Hz. No change to
+production scheduling, USB timing or PSR. GPU writes, retirement and
+grant zero in the initialization record, VT-d off, SSD engines running
+with no commands active at both checks, Wi-Fi fenced.
+
+Collected with `python3 -I -B collect.py` under the local
+`../hardware-macbookpro12-1/launch-8dcfa4c11d481eaf/`. Archived exit
+SHA-256 `f0f4e40b08ba52a90d3b80f87320ea87874ad6a83ab8bb5bb1e84da08a66af89`.
+Local `python3 -I -B compare-launch.py` revalidates both returns from
+the archived exit logs and produces launch-overlap.csv.
+
+Operator saw clean automatic motion, tearing when dragging, no stutter
+or input lag. Across 203 rectangles and 235 probes, 197 passed all
+timing checks. All 6349 strip brackets classified. Counts below measure
+scanline intersection with a strip during its write. They cannot
+establish which pixels the panel displayed.
+
+| Phase | Previous moves with intersections | This trial | Strips this trial |
+| --- | ---: | ---: | ---: |
+| Automatic | 58/96 | 0/96 | 0 |
+| Pointer drag | 8/16 | 5/16 | 6 |
+
+All 96 automatic updates qualified, including 16 retries. All 16 stops
+held for a complete scanout. The first 16 changed drag positions cover
+only about 206 ms. Five waited for a fresh sample. Ten qualified and
+one more (13) missed the 1545 µs budget by 8 µs with no intersection.
+Its physical write interval was 1135 µs, followed by 416 µs between the
+last strip sample and the ordering timestamp. That gap includes the
+return to userspace and the fence. Its cause is unresolved.
+
+All six intersections were in ordinary size fallback on moves 4, 8,
+11, 14 and 16. Measured damage in physical pixels was 1212×782,
+1184×804, 1090×804, 1024×832 and 1102×814 respectively. One exceeded
+only 921600 pixels, one exceeded both limits and three exceeded only
+800 rows. Even pure vertical motion (14) exposed the height limit.
+No other strip intersections, including cursor or ancillary writes.
+
+Offline candidate only. Model at most 960000 pixels and 832 rows with
+1650 µs through ordering, retain 20 µs setup, line uncertainty, guards,
+fresh validation and 10 ms wait cap. At the original first probes all
+five would request waits (2975, 3188, 7187, 1746 and 5786 µs). Modeled
+second samples clear the guard across the measured 13–61 µs dispatch
+overhead range. Changing actual timing will change subsequent phases.
+For 832 rows, 30 of 1646 starting lines exceed the modeled wait cap
+with a 1 µs probe. Test the expanded envelope and cap misses in host
+and VM diagnostics before another physical trial. Measure larger and
+diagonal moves and distinguish post-copy delay from copy time. No
+change to deployed limits or claim of tear-free manual presentation.
