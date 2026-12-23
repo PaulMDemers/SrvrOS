@@ -349,6 +349,89 @@ class PackageTest(unittest.TestCase):
         self.native("rollback", required["id"])
         self.native("remove", required["id"])
 
+    def test_system_addons_image_and_recovery(self):
+        from exfat_test_image import ExfatFixture
+        import srvpkg_system as system
+
+        keys = [self.public_key]
+        store = self.root / "store"
+        with self.assertRaisesRegex(ValueError, "system package"):
+            self.pack()
+            system.transaction(store, keys, "install", [self.output])
+        self.metadata["scope"] = "system"
+        files = {"bin/sketch-convert": static_elf(), "lib/libsketch.a": b"!<arch>\n",
+                 "include/sketch.h": b"int sketch(void);\n", "share/sketch/manual": b"manual\n"}
+        for name, data in files.items():
+            path = self.payload / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(0o755 if name.startswith("bin/") else 0o644)
+        first = self.root / "first.srvpkg"
+        self.pack(first)
+        with self.assertRaisesRegex(ValueError, "trusted key"):
+            system.transaction(store, [self.untrusted], "install", [first])
+        original = system.transaction(store, keys, "install", [first])
+        self.assertEqual(system.transaction(store, keys, "install", [first]), original)
+        image = self.root / "addons.exfat"
+        command = [sys.executable, TOOL.with_name("mk_exfat_image.py"), image, "--probe-userspace",
+                   f"--system-store={store}", f"--system-key={self.public_key}"]
+        subprocess.run(command, check=True)
+        filesystem = ExfatFixture(image.read_bytes())
+        for name, data in files.items():
+            self.assertEqual(filesystem.read(name), data)
+        self.assertEqual(filesystem.read("apps/Sketch.app/Contents/bin/sketch"), static_elf())
+        receipt = json.loads(filesystem.read("share/srvpkg-system.json"))
+        self.assertEqual(receipt["packages"], original["active"])
+        before = hashlib.sha256(image.read_bytes()).digest()
+        collision = subprocess.run([*command, f"SKETCH-CONVERT={self.bundle_entry}"], capture_output=True)
+        self.assertNotEqual(collision.returncode, 0)
+        self.assertIn(b"conflicts with image", collision.stderr)
+        self.assertEqual(hashlib.sha256(image.read_bytes()).digest(), before)
+        self.metadata["revision"] = 2
+        second = self.root / "second.srvpkg"
+        self.pack(second)
+        upgrade = system.transaction(store, keys, "install", [second])
+        self.assertEqual(upgrade["previous"], original["active"])
+        with self.assertRaisesRegex(ValueError, "downgrade"):
+            system.transaction(store, keys, "install", [first])
+        restored = system.transaction(store, keys, "rollback", [])
+        self.assertEqual(restored["active"], original["active"])
+        self.assertEqual(restored["highest"], upgrade["highest"])
+        record = restored["active"][self.metadata["id"]]
+        (store / (record["archive"] + ".srvpkg")).write_bytes(b"truncated")
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual(hashlib.sha256(image.read_bytes()).digest(), before)
+
+    def test_system_addons_graph_and_ownership(self):
+        import srvpkg_system as system
+
+        self.metadata.update(scope="system", requires=[dict(id="srvros.lib", version="1.0.0",
+                                                            revision=1, before_version="1.1.0", before_revision=1)])
+        parent = self.root / "parent.srvpkg"
+        self.pack(parent)
+        store = self.root / "store"
+        keys = [self.public_key]
+        with self.assertRaisesRegex(ValueError, "needs a compatible"):
+            system.transaction(store, keys, "install", [parent])
+        shutil.rmtree(self.payload / "apps")
+        self.metadata.update(id="srvros.lib", version="1.0.0", revision=2, requires=[], applications=[])
+        lib = self.payload / "lib/libsketch.a"
+        lib.parent.mkdir()
+        lib.write_bytes(b"!<arch>\n")
+        dep = self.root / "lib.srvpkg"
+        self.pack(dep)
+        pair = system.transaction(store, keys, "install", [parent, dep])
+        with self.assertRaisesRegex(ValueError, "needs a compatible"):
+            system.transaction(store, keys, "remove", ["srvros.lib"])
+        self.metadata["id"] = "srvros.duplicate"
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "ownership conflict"):
+            system.transaction(store, keys, "install", [self.output])
+        self.assertEqual(system.read_catalog(store), pair)
+        removed = system.transaction(store, keys, "remove", list(pair["active"]))
+        self.assertFalse(removed["active"])
+        self.assertEqual(system.transaction(store, keys, "rollback", [])["active"], pair["active"])
+
     def test_system_payload_and_scope_trust(self):
         self.metadata["scope"] = "system"
         self.metadata["requires"] = [{"id": "srvros.sdk", "version": "1.0.0", "revision": 2}]

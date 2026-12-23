@@ -362,16 +362,16 @@ def unpack_payload(stream, descriptor, expected_size, output):
         inflate_payload(compressed, expected_size, output)
 
 
-def payload_members(stream, manifest, scratch, validator):
-    # Only application trees need a temporary filesystem representation for
-    # the shared bundle validator. All names were checked before any writes.
+def payload_members(stream, manifest, scratch, validator, *, stage_system=False):
+    # Ordinary verification needs only app trees for the bundle validator.
+    # The image builder also needs the remaining verified files in scratch.
     for entry in manifest["files"]:
         member = read_header(stream)
         path = entry["path"]
         require(member.name == path and member.mode == entry["mode"]
                 and member.isdir() == (entry["type"] == "directory") and member.size == entry.get("size", 0),
                 f"payload header disagrees with signed inventory: {path!r}")
-        output = scratch / path if path == "apps" or path.startswith("apps/") else None
+        output = scratch / path if stage_system or path == "apps" or path.startswith("apps/") else None
         if member.isdir():
             if output is not None:
                 output.mkdir()
