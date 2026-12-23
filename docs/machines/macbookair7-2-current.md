@@ -24,15 +24,20 @@ both DHCP responses, as observed on the first lease.
 Revision 41, release `d3a982ab98957dcd` from `667f5573a`, stopped before
 Home in session `00066351c285a0cc-00`. The USB Ethernet adapter added a
 fifth device outside the sleep topology. Thunderbolt passed. The workspace
-saved the refusal and Ubuntu recovered. The Sleep menu remains untested
-on hardware.
+saved the refusal and Ubuntu recovered.
 
-The next [attended test](../air72-sleep.md#revision-42-leaves-the-usb-ethernet-adapter-inactive)
-keeps the AX88179 on port 12 and the workspace on port 13. The adapter
-stays unconfigured in SrvrOS. Only the attended xHCI input path and
-sleep checks admit this extra peer. Use the SrvrOS menu once on the
-first automatic Wi-Fi connection with a Text document open. Ordinary
-lid closure still uses connected idle.
+Revision 42, release `da32212ecfa10b1b` from `d52b977dd`, passed menu S3
+in session `00066351fce0d950-00`. All 12 hashes verified. The AX88179
+remained attached but unconfigured on port 12. Ubuntu recognized it
+again. Home PID 2 presented 786 more frames, reconnected to saved Wi-Fi
+and exited cleanly. The operator confirmed that unsaved Text content
+survived, typing continued and the Settings tone sounded normal.
+
+The next [attended test](../air72-sleep.md#revision-43-preserves-keyboard-illumination)
+starts with the keyboard illuminated. Press F5 once and raise with F6.
+Use the SrvrOS menu on the first automatic Wi-Fi connection. Check the
+restored level and both keys after waking. One S3 cycle per boot is
+enabled. Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve

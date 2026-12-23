@@ -2459,9 +2459,48 @@ Run the revision 41 menu and document test. The return checker compares
 the recorded adapter state with the USB stop counts. Verify that Ubuntu
 sees its adapter again after the trial.
 
+Release `da32212ecfa10b1b` from `d52b977dd` passed on the Air in session
+`00066351fce0d950-00`. All 12 hashes and six ordered Home checkpoints
+verified. xHCI saved five devices with seven endpoint stops and separate
+input retirement. The power button woke the same Home PID 2 with PM1
+status `0x8100`. The workspace reopened, both panel CRCs matched and Home
+advanced from 109 to 895 frames. Wi-Fi obtained its second DHCP lease.
+The keyboard and trackpad delivered 18 and 2,038 reports after wake.
+The operator confirmed that the unsaved sentence survived, continued
+typing worked and the Settings tone sounded normal. Home exited cleanly
+and Ubuntu reattached the AX88179.
+
+### Revision 43 preserves keyboard illumination
+
+The menu now checks fresh AC, lid and fan data before the radio parks.
+Home freezes user tasks and waits for the keyboard worker to finish any
+pending change. It saves the last completed level, switches off the light
+and checks the dark keyboard before borrowing the SMC. After the new
+sensor epoch starts, the worker must complete a fresh off command before
+restoring a known level. LKSB is write-only. The log compares completed
+commands, so the physical check still matters. An untouched keyboard
+retains its unknown initial state and the normal first-F5 requirement.
+
+Keep the lid open, AC connected and the workspace and optional AX88179
+in place. Leave the SD slot empty. Let Wi-Fi connect. Press F5 once,
+then F6 several times with short pauses until the keyboard is visibly lit.
+Select Sleep from the SrvrOS menu. After 15 seconds of darkness tap power
+once and release, skipping the tap if wake or reboot has started. Check
+the brightness before pressing another key. Try F5 and F6, wait for Wi-Fi
+to reconnect and exit Home while connected.
+
+### Repeat sleep preparation
+
+The workspace logger keeps the original first-cycle filenames. After a
+complete link checkpoint it can bind another cycle to that exact prefix
+and use separate files such as `00000002-wake.log`. The host test runs
+three cycles, rejects a changed or truncated link checkpoint and refuses
+an existing next target. The SMC host test exercises two retained epochs.
+
 ## Remaining sleep work
 
-Validate the menu request and open document on the Air. The attended
-profile supports one transition. Ordinary lid closure still uses
-connected idle. Further work includes busy audio streams, removable
-devices, repeated cycles and lid wake.
+Only one physical S3 transition is enabled. A second needs a new USB
+controller and input handoff from the reduced post-wake topology, fresh
+PCI and display state, another radio lease and matching wake records.
+Ordinary lid closure still uses connected idle. Busy audio streams,
+other removable devices, battery operation and S3 lid wake remain open.

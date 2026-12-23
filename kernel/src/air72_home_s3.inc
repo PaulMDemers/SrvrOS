@@ -95,22 +95,28 @@ static void air72_home_suspend(void) {
     uint64_t start=timer_monotonic_us();
     uint64_t pid=bcm_home_pid;
     struct air72_power_sample before={0};
+    int keyboard=-1;
     bool held=false;
     while (home_attached && bcm_home_ready && bcm_state()==BCM_SUSPENDING &&
            bcm_job.caller==scheduler_current_thread_id() && bcm_job.owner &&
            timer_monotonic_us()-start<10000000 && bcm_desktop_turn()) {
         if (!gui_server_is_owner(pid) ||
             !workspace_suspend_ready() || !scheduler_home_hold()) continue;
-        if (!bcm_battery_started || !smc_air72_sleep_hold(&before)) {
-            scheduler_desktop_thaw();
-            continue;
+        /* Keep users frozen from the last completed keyboard command
+         * until restore. Only kernel workers run while settling LKSB. */
+        while (bcm_battery_started && !smc_air72_sleep_ready() &&
+               timer_monotonic_us()-start<10000000 && bcm_desktop_turn()) {}
+        if (bcm_battery_started && smc_air72_sleep_ready() && air72_light_park(&keyboard)) {
+            do {
+                held=smc_air72_sleep_hold(&before);
+            } while (!held && timer_monotonic_us()-start<10000000 && bcm_desktop_turn());
         }
-        held=true;
         break;
     }
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
     console_printf("air72-smc-park: epoch=%u generation=%u fan=%u lid=%u\n",
         before.epoch,before.generation,before.fan,before.lid);
+    console_printf("air72-keyboard-park: level=%d dark=%u\n",(int64_t)keyboard,(uint64_t)held);
     bool quiet=held && audio_air72_park();
     console_printf("air72-audio-park: quiet=%u\n",(uint64_t)quiet);
     if (!quiet || !xhci_air72_park_input() || !workspace_log_s3_prepare(false))
@@ -160,6 +166,10 @@ static void air72_home_suspend(void) {
         after.epoch,after.generation,after.fan,after.lid);
     if (!smc || after.epoch!=before.epoch+1 || after.generation<=before.generation)
         air72_end_trial();
+    bool keys=air72_light_resume(keyboard);
+    console_printf("air72-keyboard-wake: level=%d restored=%u\n",
+        (int64_t)smc_air62_slider(-1),(uint64_t)keys);
+    if (!keys) air72_end_trial();
     struct srv_audio_status sound;
     audio_status(&sound);
     console_printf("air72-home-resume: pid=%u smc=%u audio=%u codec=%x subsystem=%x radio_waiting=%u\n",

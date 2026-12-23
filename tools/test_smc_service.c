@@ -520,7 +520,17 @@ int main(void) {
     struct air72_power_sample prior, resumed;
     assert(!smc_air72_sleep_resume());
     for (unsigned cycle=0;cycle<2;cycle++) {
-        home_held=false;assert(!smc_air72_sleep_hold(&prior));home_held=true;
+        home_held=false;assert(!smc_air72_sleep_hold(&prior));
+        assert(smc_air72_sleep_ready());
+        battery.value.flags&=~BATTERY_CACHE_AC_PRESENT;assert(!smc_air72_sleep_ready());
+        battery.value.flags|=BATTERY_CACHE_AC_PRESENT;
+        clock_us+=BATTERY_SERVICE_FRESH_US+1;assert(!smc_air72_sleep_ready());
+        clock_us-=BATTERY_SERVICE_FRESH_US+1;
+        light_busy=true;assert(!smc_air72_sleep_ready());light_busy=false;
+        home_held=true;
+        power_trace.light_level=48;
+        assert(smc_air72_sleep_ready() && !smc_air72_sleep_hold(&prior));
+        power_trace.light_level=0;
         servicing=true;assert(!smc_air72_sleep_hold(&prior));servicing=false;
         battery_key=PRESENT;assert(!smc_air72_sleep_hold(&prior));battery_key=AC_BEGIN;
         light_pending=true;assert(!smc_air72_sleep_hold(&prior));light_pending=false;

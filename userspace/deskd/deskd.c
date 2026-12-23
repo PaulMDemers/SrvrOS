@@ -1682,7 +1682,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
             s->sleep_available=false;
             global_menu_rebuild(s);
         } else {
-            strcpy(s->scene.notice,"Sleep unavailable. Wait for audio and file activity to finish, then try again.");
+            strcpy(s->scene.notice,"Sleep unavailable. Check AC and lid, then wait for audio and files to finish.");
             desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
         }
         return;

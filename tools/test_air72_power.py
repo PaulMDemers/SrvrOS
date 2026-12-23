@@ -595,7 +595,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None, menu=False, usb=None):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None, menu=False, usb=None, light=None):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
@@ -620,6 +620,9 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     version = b"revision=42"
                     data = data.replace(b"air72-input-start:", usb[0]+b"air72-input-start:")
                     data = data.replace(b"xhci-sleep: idle=", usb[1]+b"xhci-sleep: idle=")
+                if light is not None:
+                    version = b"revision=43"
+                    data = data.replace(quiet, light[0]+quiet).replace(fresh, fresh+light[1])
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
                         .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
@@ -635,6 +638,8 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 files["link.log"] = final[:at]+extra
                 final = files["link.log"]+final[at:]
             result = verify_kernel_return(updated(start27),updated(wake27),final,session,files)
+            if light is not None:
+                return result["keyboard_level"]
             if wifi is not None:
                 if usb is not None:
                     return result["ethernet_deferred"]
@@ -695,10 +700,10 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         profiles = (b"air-bcm4360: profiles=1 saves=0 forgets=0 scans=1 auto=2 losses=0 error=0\n"
                     b"air-bcm4360: reconnect_first=1 epoch=2 complete=1 same_worker=1\n")
         complete = b"air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1\n"
-        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True, menu=False, usb=None):
+        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True, menu=False, usb=None, light=None):
             return check_cache(mtrr, linked, pointer=capture+pad, audio=(parked+quiet, retained+fresh),
                                smc=True, keys=(profile+enabled, b""), active=(attach, stop),
-                               wifi=(before, after, saved, end), menu=menu, usb=usb)
+                               wifi=(before, after, saved, end), menu=menu, usb=usb, light=light)
         self.assertTrue(wifi_check())
         request = b"air72-sleep-request: source=menu epoch=1\n"
         self.assertTrue(wifi_check(before=request+before_wifi, menu=True))
@@ -710,6 +715,17 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         five = b"xhci-state: ports=5 stopped=7 saved=1\n"
         self.assertFalse(ports(none, four))
         self.assertTrue(ports(lan, five))
+        def keyboard(pre, post):
+            return wifi_check(before=request+before_wifi, menu=True, usb=(lan, five), light=(pre, post))
+        for level in (-2, 0, 48, 255):
+            pre = f"air72-keyboard-park: level={level} dark=1\n".encode()
+            post = f"air72-keyboard-wake: level={level} restored=1\n".encode()
+            self.assertEqual(keyboard(pre, post), level)
+        for bad in ((pre*2, post), (pre, post*2), (pre, b""), (b"", post),
+                    (pre, post.replace(b"255", b"0")), (pre.replace(b"255", b"256"), post.replace(b"255", b"256")),
+                    (pre.replace(b"dark=1", b"dark=0"), post), (pre, post.replace(b"restored=1", b"restored=0"))):
+            with self.assertRaises(ValueError):
+                keyboard(*bad)
         for bad in ((lan, four), (none, five), (lan*2, five), (lan, b""), (b"", four),
                     (lan, five*2), (lan.replace(b"12", b"13"), five), (lan, five.replace(b"7", b"6"))):
             with self.assertRaises(ValueError):

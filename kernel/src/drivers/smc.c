@@ -627,11 +627,11 @@ bool smc_air72_signal_finish(unsigned code) {
 /* Sample and reserve under the same CPU0 lock. A completed command alone
  * does not mean its reply has been decoded, or that the AC bracket closed. */
 static bool air72_power_sample(struct air72_power_sample *out) {
-    if (!out || !scheduler_home_held() || !initialized || !air72_power ||
+    if (!out || !initialized || !air72_power ||
         !battery_mode || !air_sensors || desktop_shared || desktop_held || signal_owner ||
         !air_lid_requested || !air_lid_ready || !air_lid.valid || !air_lid.stable ||
         air_lid.closed || !fan_ready || !snapshot.samples || !(snapshot.flags&SRV_SMC_FAN_VALID) ||
-        !light_ready() || light_busy || light_pending || power_trace.light_level) return false;
+        !light_ready() || light_closing || light_busy || light_pending) return false;
     uint64_t now=timer_monotonic_us();
     struct battery_service_status sample;
     battery_cache_read(&battery,now,&sample);
@@ -643,9 +643,23 @@ static bool air72_power_sample(struct air72_power_sample *out) {
     return true;
 }
 
+/* Refuse the menu request before disconnecting the network if the
+ * current sensors cannot support sleep. Recheck under the final hold. */
+bool smc_air72_sleep_ready(void) {
+    struct air72_power_sample sample;
+    uint64_t f=lock();
+    bool ok=air72_power_sample(&sample);
+    unlock(f);
+    return ok;
+}
+
+static bool air72_dark_sample(struct air72_power_sample *out) {
+    return scheduler_home_held() && !power_trace.light_level && air72_power_sample(out);
+}
+
 bool smc_air72_sleep_sample(struct air72_power_sample *out) {
     uint64_t f=lock();
-    bool ok=air72_power_sample(out);
+    bool ok=air72_dark_sample(out);
     unlock(f);
     return ok;
 }
@@ -654,7 +668,7 @@ bool smc_air72_sleep_hold(struct air72_power_sample *before) {
     uint64_t f=lock();
     bool ok=!servicing && transaction_boundary() && !battery_metadata &&
         battery_key==AC_BEGIN && sensor_phase==AIR_BATTERY && !probe_inflight &&
-        probe.state!=SMC_PROBE_PENDING && air72_power_sample(before);
+        probe.state!=SMC_PROBE_PENDING && air72_dark_sample(before);
     if (ok) {
         desktop_held=true;
         signal_owner=true;

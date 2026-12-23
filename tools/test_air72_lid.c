@@ -62,7 +62,37 @@ static bool display_present_blank(uint64_t pid,bool dark) {
 }
 void keyboard_set_event_mode(bool enabled) {if(enabled)scans++;}
 static void mouse_discard_pending(void) {discards++;}
+static bool off_refused;
+int smc_air62_light_key(bool raise) {
+    assert(!raise && frozen && light==-2 && !status.light_busy);
+    return off_refused?-1:smc_air62_slider(0);
+}
+#define SRVROS_AIR72_S3_HOME
 #include "../kernel/src/air72_lid.inc"
+
+static void exercise_s3_light(void) {
+    const int levels[]={-2,0,1,16,101,255};
+    assert(scheduler_desktop_freeze());
+    for (unsigned i=0;i<sizeof levels/sizeof *levels;i++) {
+        int saved=-1;
+        light=levels[i];
+        status.light_busy=true;
+        assert(!air72_light_park(&saved) && saved==-1);
+        status.light_busy=false;
+        assert(air72_light_park(&saved) && saved==levels[i] && !status.light_busy);
+        assert(light==(saved==-2?-2:0));
+        if(saved!=-2)assert(!air72_light_resume(saved));
+        light=-2;
+        assert(air72_light_resume(saved) && light==saved && !status.light_busy);
+    }
+    int saved;
+    light=-1;assert(!air72_light_park(&saved));
+    light=-2;off_refused=true;
+    assert(!air72_light_resume(16) && light==-2);
+    off_refused=false;light=16;
+    scheduler_desktop_thaw();
+    puts("air72: PASS S3 keyboard light continuity, busy, unknown and off refusal");
+}
 
 static int cycle(void) {
     status.closed=false;
@@ -73,6 +103,7 @@ static int cycle(void) {
     return result;
 }
 int main(void) {
+    exercise_s3_light();
     assert(air72_desktop_lid_poll()==-1);
     home_services=true;status.closed=true;
     assert(!air72_desktop_lid_poll()); /* booted closed */

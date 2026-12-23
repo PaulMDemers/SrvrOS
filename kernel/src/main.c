@@ -2856,11 +2856,9 @@ bool s3_desktop_sleep(uint64_t owner, bool request) {
         bcm_state()!=BCM_RUNNING || !bcm_battery_started) return false;
     if (request) {
         struct srv_audio_status audio;
-        struct air72_lid_status lid;
         audio_status(&audio);
         if (audio.pending || audio.state==SRV_AUDIO_PLAYING || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY) ||
-            !smc_air72_lid_status(&lid) || !air_lid_fresh(&lid) || !lid.stable || lid.closed ||
-            lid.light_busy || !workspace_suspend_ready()) return false;
+            !smc_air72_sleep_ready() || !workspace_suspend_ready()) return false;
     }
     return air_bcm4360_sleep_request(request);
 #else

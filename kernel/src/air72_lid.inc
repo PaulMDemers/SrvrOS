@@ -25,6 +25,28 @@ static bool air_light_set(int target) {
     return false;
 }
 
+#ifdef SRVROS_AIR72_S3_HOME
+/* LKSB is write-only. Preserve the last completed command while Home
+ * is frozen. An untouched keyboard has no known level to restore. */
+static bool air72_light_park(int *saved) {
+    struct air72_lid_status lid;
+    if(!smc_air72_lid_status(&lid) || lid.light_busy)return false;
+    int level=smc_air62_slider(-1);
+    if(level!=-2 && (level<0 || level>255 || !air_light_set(0)))return false;
+    *saved=level;
+    return true;
+}
+
+static bool air72_light_resume(int saved) {
+    if(smc_air62_slider(-1)!=-2)return false;
+    if(saved==-2)return true;
+    /* The new worker epoch requires a completed off command before
+     * any raise, even when the previous epoch ended with LKSB off. */
+    return saved>=0 && saved<=255 && smc_air62_light_key(false)==0 &&
+        air_light_set(0) && (!saved || air_light_set(saved));
+}
+#endif
+
 static bool air_lid_fresh(const struct air72_lid_status *lid) {
     return lid->valid && timer_monotonic_us()-lid->sampled_us<=1000000;
 }
