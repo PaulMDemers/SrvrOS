@@ -10,6 +10,28 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### R11 footer and selector 29 · 23 December 2026
+
+**Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-footer-and-selector-29)
+returned word 233 at +0x39d2 and refused selector 29.** The populated
+fixture returned 0x430b and the empty one 0xd50b. The independent R11
+validator found one valid CRC in 256 candidates per image, with full
+residue 0x9f. These checksums apply only to the synthetic images.
+After read 330 STA requested 0x18000000 at PCI +0x80. The D11 core
+and wrapper stayed selected. No ChipCommon write followed.
+
+Host-only change `6144ce311` extends `f6f76eacf` on the same pins. Main
+`f70857f9c` and open PRs were reviewed. Both RP03 profiles preserved
+30 previous stops and matched the archived order. Each variant on each
+profile rejected 9,567 faults and eleven exit-state changes. All 64
+normal and sanitized receipts agreed. All 181 Pro Python tests and the
+hosted attach, query and detach regression passed. No hardware access,
+DMA grant, deadline or boot changes.
+
+**Next RAM-only question.** Can both variants model selectors 29 and
+30, verify the ChipCommon pair and refuse the write at +0x28?
+Keep the selector 29 refusals as controls.
+
 ### R11 station address variants · 23 December 2026
 
 **Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-station-address-comparison)
@@ -29,7 +51,7 @@ the empty fixture ended with error 22 before query. The populated one
 queried and detached. Both freed all allocations. No hardware access,
 DMA grant, driver deadline or boot changes.
 
-**Next RAM-only question.** Can each synthetic fixture supply a separately
+**Question after words 72–232.** Can each synthetic fixture supply a separately
 verified format and CRC halfword, then stop before selector request 29?
 Retain both footer refusals as controls.
 
