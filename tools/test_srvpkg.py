@@ -295,6 +295,14 @@ class PackageTest(unittest.TestCase):
         self.assertIn(hashlib.sha256(dependent.read_bytes()).hexdigest(), shown)
         self.assertIn("Active org.example.tools-package 1.2.0-1 requires org.example.sketch-tools 1.2.0-1",
                       self.native("why", required["id"]))
+        self.native("mark", "auto", required["id"])
+        self.assertIn("Dependency mark: automatic", self.native("show", required["id"]))
+        self.native("mark", "manual", required["id"])
+        self.assertIn("Dependency mark: none", self.native("show", required["id"]))
+        self.native("hold", required["id"])
+        self.assertEqual(self.native("holds").strip(), required["id"])
+        self.native("unhold", required["id"])
+        self.assertIn("No package holds", self.native("holds"))
         self.native("remove", required["id"], failure="dependency")
         self.bundle_manifest.write_bytes(srvpkg.json_bytes(app))
         self.metadata = {**base, "revision": 2}

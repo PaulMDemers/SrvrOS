@@ -253,6 +253,42 @@ if the file is busy, damaged or unwritable. Package activation and recovery
 work independently of this file. Use `srvpkg list` and `srvpkg auto-update
 status PACKAGE-ID` to check current state.
 
+### Hold packages and control dependency removal
+
+```sh
+srvpkg hold example.hello
+srvpkg holds
+srvpkg auto-update plan example.hello
+srvpkg unhold example.hello
+```
+
+A hold pauses automatic upgrades, first-time automatic dependency
+installation and automatic removal for that package ID in this profile.
+A hold can be set before installation. It survives removal and a source
+change until explicitly cleared. A hold leaves the update enrollment and
+rejected-release threshold intact. Unholding a package grants no new
+permissions. A coordinated upgrade that needs a held release stays blocked.
+The worker rechecks holds after downloads and before group activation.
+
+Manual install, removal and rollback still follow the usual dependency
+checks. Launch recovery can still restore a working release of a held
+package. Use `srvpkg holds` for the complete list, including absent IDs.
+These commands work without a configured catalog.
+
+```sh
+srvpkg mark manual example.hello
+srvpkg show example.hello
+srvpkg mark auto example.hello
+srvpkg auto-remove plan
+```
+
+Marking a package manual clears its dependency mark without reinstalling
+it. Marking it automatic allows future removal only when all other safeguards
+permit it. This requires another active package to pin that exact release,
+a current activation record and no retained rollback release. The mark
+belongs to the current generation. Neither command runs maintenance or
+changes update consent. Holds and mark changes appear in `srvpkg history`.
+
 ### Automatically clean inactive generations
 
 Automatic cleanup starts disabled in each profile. Preview the number of
@@ -433,7 +469,7 @@ packages or writing history. Use `srvpkg auto-refresh check` first to
 fetch fresh metadata for an enrolled source.
 
 Each row shows the installed and available releases, permission to install
-missing dependencies, and the decision. A paused source, missing enrollment,
+missing dependencies, and the decision. A hold, paused source, missing enrollment,
 absent catalog entry or rejected release explains why a package is skipped.
 `Resume` means the cached version exceeds the rejection threshold. Use
 `srvpkg auto-update check` to refresh and try all eligible packages. That
