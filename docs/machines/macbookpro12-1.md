@@ -11744,3 +11744,29 @@ screen during the comparison in the existing bounded trace. Neither
 phase uses coalescing. Distinguish scan overlap from visible tearing.
 No changes to production presentation, scheduling, USB timing, PSR,
 GPU reset or retirement, VT-d, SSD handling or Wi-Fi fencing.
+
+Exact image 85141327db48a269 from abefca06b with kernel SHA-256
+`b997ad6462ec4fd431ed2a75627acd3c092e182605c1f2682aa0e73c0190e321`.
+Used make pro121-wide, tools/pro121_coop_stage.py --wide with
+that digest and tools/pro121_defer_smoke.py 85141327db48a269 --wide.
+Q35 completed 96 automatic moves with zero pointer events, then
+16 pointer-driven moves from a QMP title-bar drag. 6284 chunk records
+including 124 other writes. Saved and unmounted, automatic reset,
+no physical scanout credit. Five altered receipt checks rejected and
+19 related regressions passed. VM result SHA-256
+`ef0926863bcdceb461d6c9db432ef69791d8666e7c81947d5f3c6e2148c61a52`.
+Exit SHA-256
+`71c049ec25052cced6fb7df86eb423b5220f0ceac522628efc3307a839c8640a`.
+
+Local `../hardware-macbookpro12-1/wide-85141327db48a269/` dry run
+verified matched payloads, VM evidence, Ubuntu loaders, current
+67797f99737744c2 and recovery f9cbab44a38847a8, EFI 8021-69D8,
+exFAT inspector and USB 8ADF-57E0 contents on Ubuntu boot
+d707efa2-bf16-4061-aa93-e06bd00fecec. Known GRUB lookup warnings,
+empty next_entry directly verified, existing menu unchanged.
+Pending physical launch with `sudo python3 -I launch.py --run`.
+Watch first, drag Help horizontally when prompted, release and
+wait for automatic return. Collect with `python3 -I -B collect.py`.
+Check manual frame count, automatic pointer events, timing, overlap
+and operator observations separately. Drag speed and cursor damage
+can differ between phases even with the same presentation code.
