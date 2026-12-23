@@ -13554,3 +13554,8 @@ simulated device data and delayed reader completion. Scope is the host
 test, its build dependencies and evidence. Keep native admission closed.
 No staging, reboot, GPU reset, retirement, PSR, VT-d, scheduler, USB
 timing, SSD or Wi-Fi changes. No companion edits.
+
+The model will also exercise a host-only retirement check in
+`intel_bdw_desktop.inc` under the existing hosted Pro guard. Verify
+ordinary preprocessing for both Air profiles is unchanged. This adds
+no native call, host-to-device interface or permission.
