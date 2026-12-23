@@ -1,4 +1,4 @@
-/* Resolve exact dependencies from publisher-verified manifests. Keep the
+/* Resolve dependencies from publisher-verified manifests. Keep the
  * verified payloads alive through activation, without a second mirror fetch. */
 #include "repository.h"
 
@@ -11,7 +11,7 @@
 struct node {
     const struct srv_package_identity *release;
     struct package *pkg; /* NULL for a dependency already active in this profile. */
-    int complete;
+    int allow_catalog, visiting, complete;
 };
 
 struct plan {
@@ -25,41 +25,50 @@ struct plan {
     size_t bytes;
 };
 
-static int same(const struct srv_package_identity *a, const struct srv_package_identity *b) {
-    return !strcmp(a->id, b->id) && !strcmp(a->version, b->version) && a->revision == b->revision;
+static struct node *lookup(struct plan *plan, const char *id) {
+    for (unsigned i = 0; i < plan->count; i++)
+        if (!strcmp(plan->nodes[i].release->id, id)) return plan->nodes + i;
+    return NULL;
 }
 
-static const char *resolve(struct plan *plan, const struct srv_package_identity *release,
+/* Each ID has at most two candidates. Prefer a matching installed release.
+ * A later edge can narrow that choice to the catalog release only when all
+ * earlier constraints also accepted it. No archive is downloaded twice. */
+static const char *resolve(struct plan *plan, const struct srv_package_receipt *parent, unsigned index,
                            const struct repo_target *requested) {
-    for (unsigned i = 0; i < plan->count; i++) {
-        struct node *previous = &plan->nodes[i];
-        if (strcmp(previous->release->id, release->id)) continue;
-        if (!same(previous->release, release)) return "Conflicting exact dependency releases.";
-        return previous->complete ? NULL : "Dependency cycle in repository packages.";
-    }
-    if (plan->count == REPO_ITEMS + SRV_BUNDLE_LOOKUP_MAX) return "Too many dependencies.";
-    struct node *node = &plan->nodes[plan->count++];
-    node->release = release;
-    if (!requested) {
-        for (unsigned i = 0; i < plan->active.count; i++) {
-            if (same(&plan->active.items[i].package, release)) {
-                node->complete = 1;
-                plan->order[plan->ordered++] = node;
-                return NULL;
-            }
-        }
+    const struct srv_package_identity *pin = parent ? parent->requires + index : &requested->package;
+    struct node *node = lookup(plan, pin->id);
+    if (parent) {
         for (unsigned i = 0; i < plan->catalog->count; i++) {
-            if (same(&plan->catalog->items[i].package, release)) {
-                requested = &plan->catalog->items[i];
+            if (srv_package_satisfies(parent, index, &plan->catalog->items[i].package)) {
+                requested = plan->catalog->items + i;
                 break;
             }
         }
-        if (!requested) {
-            fprintf(stderr, "Required: %s %s-%u\n", release->id, release->version, release->revision);
-            return "Exact dependency unavailable in this profile and repository.";
+    }
+    if (node) {
+        if (!requested) node->allow_catalog = 0;
+        if (srv_package_satisfies(parent, index, node->release)) return NULL;
+        if (node->pkg || !node->allow_catalog) return "Conflicting dependency releases.";
+    } else {
+        if (plan->count == REPO_ITEMS + SRV_BUNDLE_LOOKUP_MAX) return "Too many dependencies.";
+        node = plan->nodes + plan->count++;
+        node->allow_catalog = requested != NULL;
+        if (parent) for (unsigned i = 0; i < plan->active.count; i++) {
+            if (srv_package_satisfies(parent, index, &plan->active.items[i].package)) {
+                node->release = &plan->active.items[i].package;
+                return NULL;
+            }
         }
     }
-
+    if (!requested) {
+        char description[PACKAGE_REQUIREMENT_BYTES];
+        package_requirement(parent, index, description);
+        fprintf(stderr, "Required: %s\n", description);
+        return parent->before[index].revision ? "Dependency range unavailable in this profile and repository." :
+            "Exact dependency unavailable in this profile and repository.";
+    }
+    node->release = &requested->package;
     if (plan->downloads == PLAN_DOWNLOADS) return "Plan exceeds 16 downloaded packages.";
     plan->downloads++;
     struct package *pkg = node->pkg = calloc(1, sizeof(*pkg));
@@ -68,15 +77,32 @@ static const char *resolve(struct plan *plan, const struct srv_package_identity 
     if (error) return error;
     if (pkg->tar_size > PLAN_BYTES - plan->bytes) return "Plan exceeds 64 MiB of expanded archives.";
     plan->bytes += pkg->tar_size;
-    for (unsigned i = 0; i + 1 < plan->count; i++) {
+    for (unsigned i = 0; i < plan->count; i++) {
         struct package *other = plan->nodes[i].pkg;
-        if (other && !strcmp(other->application, pkg->application))
+        if (other && other != pkg && !strcmp(other->application, pkg->application))
             return "Two packages claim the same application.";
     }
     for (unsigned i = 0; i < pkg->receipt.dependencies; i++) {
-        error = resolve(plan, &pkg->receipt.requires[i], NULL);
+        error = resolve(plan, &pkg->receipt, i, NULL);
         if (error) return error;
     }
+    return NULL;
+}
+
+/* Defer ordering until shared dependencies have their final selection. */
+static const char *order_node(struct plan *plan, struct node *node) {
+    if (!node) return "Incomplete installation plan.";
+    if (node->complete) return NULL;
+    if (node->visiting) return "Dependency cycle in repository packages.";
+    node->visiting = 1;
+    if (node->pkg) {
+        const struct srv_package_receipt *receipt = &node->pkg->receipt;
+        for (unsigned i = 0; i < receipt->dependencies; i++) {
+            const char *error = order_node(plan, lookup(plan, receipt->requires[i].id));
+            if (error) return error;
+        }
+    }
+    node->visiting = 0;
     node->complete = 1;
     plan->order[plan->ordered++] = node;
     return NULL;
@@ -109,7 +135,8 @@ const char *repo_install(const struct repo_documents *source, const struct repo_
     plan->home = home;
     plan->catalog = catalog;
     const char *error = srv_package_store_error(srv_package_list(home, &plan->active));
-    if (!error) error = resolve(plan, &target->package, target);
+    if (!error) error = resolve(plan, NULL, 0, target);
+    if (!error) error = order_node(plan, plan->nodes);
     /* The graph accounts for forward dependencies, some not yet active.
      * Preflight ownership, release and reverse dependency conflicts separately
      * against the current store. Never pass this projection to the installer. */

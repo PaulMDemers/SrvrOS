@@ -273,6 +273,27 @@ class PackageTest(unittest.TestCase):
         self.assertIn("1.2.0-1", self.native("rollback", package))
         self.assertEqual(marker.read_text().splitlines(), ["g-1-1.app", "g-2-1.app"])
 
+    def test_dependency_range_validation(self):
+        pin = dict(id="org.example.library", version="1.2.0", revision=3,
+                   before_version="1.10.0", before_revision=2)
+        self.metadata["requires"] = [pin]
+        self.pack()
+        for version, revision, expected in (("1.2.0", 2, False), ("1.2.0", 3, True),
+                                            ("1.9.0", 11, True), ("1.10.0", 1, True),
+                                            ("1.10.0", 2, False), ("2.0.0", 1, False)):
+            item = dict(id=pin["id"], version=version, revision=revision)
+            self.assertEqual(srvpkg.satisfies(pin, item), expected)
+        for fields in ({"before_version": "1.2.0", "before_revision": 3},
+                       {"before_version": "1.1.0"}, {"before_revision": True},
+                       {"before_revision": 0}, {"before_version": "x"}):
+            self.metadata["requires"] = [dict(pin, **fields)]
+            with self.assertRaisesRegex(ValueError, "invalid dependency range"):
+                srvpkg.validate_metadata(self.metadata)
+        for key in ("before_version", "before_revision"):
+            self.metadata["requires"] = [{k: v for k, v in pin.items() if k != key}]
+            with self.assertRaisesRegex(ValueError, "invalid dependency fields"):
+                srvpkg.validate_metadata(self.metadata)
+
     def test_native_exact_dependencies_and_ownership(self):
         self.pack()
         self.trust_native()

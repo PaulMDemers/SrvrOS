@@ -34,6 +34,9 @@ struct package {
 int package_unhex(const char *in, unsigned char *out, size_t length);
 void package_digest(const unsigned char *data, size_t size, char hex[65]);
 int package_write_all(int fd, const void *in, size_t length);
+#define PACKAGE_REQUIREMENT_BYTES (SRV_BUNDLE_ID + 100)
+void package_requirement(const struct srv_package_receipt *receipt, unsigned index,
+                         char out[PACKAGE_REQUIREMENT_BYTES]);
 int package_read_record(int directory, const char *name, char *out, size_t cap);
 unsigned char *package_archive_buffer(size_t length);
 const char *package_envelope(struct package *pkg, const unsigned char *snapshot, size_t length, const char *home);

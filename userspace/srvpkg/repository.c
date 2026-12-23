@@ -678,7 +678,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
                 continue;
             }
             const struct repo_target *target = find_target(&u->state->catalog, pin->id);
-            if (!target || srv_package_compare_release(pin, &target->package)) continue;
+            if (!target || !srv_package_satisfies(parent, j, &target->package)) continue;
             if (attempts++ >= SRV_PACKAGE_GROUP_MAX) return "Automatic dependency plan exceeds 16 packages.";
             struct package *pkg = calloc(1, sizeof(*pkg));
             if (!pkg) return "Cannot allocate dependency.";

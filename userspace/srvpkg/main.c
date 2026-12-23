@@ -310,8 +310,9 @@ int main(int argc, char **argv) {
         printf("%s\nPackage: %s %s-%u\nApplication: %s\nScope: profile\nPayload: %u bytes\n",
             pkg->name, item->id, item->version, item->revision, pkg->application, pkg->unpacked_size);
         for (unsigned i = 0; i < pkg->receipt.dependencies; i++) {
-            const struct srv_package_identity *dependency = pkg->receipt.requires + i;
-            printf("Requires: %s %s-%u\n", dependency->id, dependency->version, dependency->revision);
+            char description[PACKAGE_REQUIREMENT_BYTES];
+            package_requirement(&pkg->receipt, i, description);
+            printf("Requires: %s\n", description);
         }
         if (inspect) {
             puts("Publisher: unverified");
