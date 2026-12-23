@@ -1,0 +1,634 @@
+/* Administrative system add-ons. The boot image selects the publisher.
+ * The two catalogs retain immutable, signed inputs for interruption recovery.
+ * Only a complete file set can advance the active catalog. */
+#define _DEFAULT_SOURCE
+#include "package.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <strings.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define LIVE_ACTIVE 16
+#define LIVE_HISTORY 64
+#define LIVE_BYTES (64u << 20)
+#define LIVE_FILE (16u << 20)
+#define LIVE_MAGIC 0x53504b31u
+#define LIVE_TEMP ".srvpkg-live.tmp"
+
+struct entry {
+    struct srv_package_identity highest;
+    char current[65], previous[65], floor[65];
+};
+
+struct catalog {
+    uint32_t magic, generation, count;
+    struct entry entries[LIVE_HISTORY];
+};
+
+struct selection {
+    struct package *items[LIVE_ACTIVE];
+    unsigned count;
+};
+
+struct live {
+    int volume, store;
+    unsigned char key[32];
+    char path[512];
+    struct catalog active, next;
+    struct selection before, after;
+    struct package *packages[LIVE_ACTIVE * 2];
+    struct {
+        unsigned char *data;
+        size_t size;
+    } incoming[LIVE_ACTIVE * 2];
+    unsigned count;
+    size_t bytes, compressed;
+};
+
+static int read_bytes(int fd, void *buffer, size_t length) {
+    while (length) {
+        ssize_t n = read(fd, buffer, length > 65536 ? 65536 : length);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return 0;
+        buffer = (char *)buffer + n;
+        length -= n;
+    }
+    return 1;
+}
+
+static int trusted_dir(int fd) {
+    struct stat st;
+    if (fd < 0) return -1;
+    if (!fstat(fd, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022)) return fd;
+    close(fd);
+    errno = EACCES;
+    return -1;
+}
+
+static int directory(int parent, const char *name, int create, mode_t mode) {
+    int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
+    int fd = openat(parent, name, flags);
+    if (fd < 0 && errno == ENOENT && create) {
+        if (mkdirat(parent, name, mode) && errno != EEXIST) return -1;
+        fd = openat(parent, name, flags);
+    }
+    return trusted_dir(fd);
+}
+
+/* Walk only administrator-owned real directories, including during recovery. */
+static int parent_of(int volume, const char *path, int create) {
+    char copy[256];
+    strcpy(copy, path);
+    int fd = dup(volume);
+    char *p = copy, *end;
+    while (fd >= 0 && (end = strchr(p, '/'))) {
+        *end = 0;
+        int child = directory(fd, p, create, 0755);
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        fd = child;
+        p = end + 1;
+    }
+    return fd;
+}
+
+static const char *leaf(const char *path) {
+    const char *last = strrchr(path, '/');
+    return last ? last + 1 : path;
+}
+
+static int write_record(int dir, const char *name, const void *data, size_t length, mode_t mode) {
+    int fd = openat(dir, LIVE_TEMP, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+    if (fd < 0) return 0;
+    int ok = !fchmod(fd, mode) && package_write_all(fd, data, length);
+    if (close(fd)) ok = 0;
+    if (ok && !renameat(dir, LIVE_TEMP, dir, name)) return 1;
+    unlinkat(dir, LIVE_TEMP, 0);
+    return 0;
+}
+
+static int digest_valid(const char hash[65]) {
+    unsigned char bytes[32];
+    return !hash[64] && package_unhex(hash, bytes, sizeof(bytes));
+}
+
+static int load_catalog(int store, const char *name, struct catalog *catalog) {
+    int fd = openat(store, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    struct stat st;
+    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)sizeof(*catalog) &&
+        read_bytes(fd, catalog, sizeof(*catalog));
+    close(fd);
+    if (!valid || catalog->magic != LIVE_MAGIC || !catalog->generation || catalog->count > LIVE_HISTORY) return -1;
+    for (unsigned i = 0; i < catalog->count; ++i) {
+        struct entry *item = catalog->entries + i;
+        struct srv_package_identity *id = &item->highest;
+        if (!memchr(id->id, 0, sizeof(id->id)) || !srv_bundle_id_valid(id->id) ||
+            !memchr(id->version, 0, sizeof(id->version)) || !srv_package_version_valid(id->version) ||
+            !id->revision || id->revision > INT32_MAX || !digest_valid(item->floor) ||
+            (*item->current && !digest_valid(item->current)) ||
+            (*item->previous && !digest_valid(item->previous))) return -1;
+        for (unsigned j = 0; j < i; ++j)
+            if (!strcmp(id->id, catalog->entries[j].highest.id)) return -1;
+    }
+    return 1;
+}
+
+static struct entry *find_entry(struct catalog *catalog, const char *id) {
+    for (unsigned i = 0; i < catalog->count; ++i)
+        if (!strcmp(catalog->entries[i].highest.id, id)) return catalog->entries + i;
+    return NULL;
+}
+
+static struct package *find_package(const struct selection *set, const char *id) {
+    for (unsigned i = 0; i < set->count; ++i)
+        if (!strcmp(set->items[i]->receipt.package.id, id)) return set->items[i];
+    return NULL;
+}
+
+static const struct package_file *find_file(const struct package *pkg, const char *path) {
+    if (pkg) for (unsigned i = 0; i < pkg->count; ++i)
+        if (!strcmp(pkg->files[i].path, path)) return pkg->files + i;
+    return NULL;
+}
+
+static const char *open_archive(struct live *live, int dir, const char *path, int cache,
+                                struct package **out) {
+    if (dir == live->store) for (unsigned i = 0; i < live->count; ++i) {
+        if (!strcmp(path, live->packages[i]->receipt.archive)) {
+            *out = live->packages[i];
+            return NULL;
+        }
+    }
+    if (live->count == LIVE_ACTIVE * 2) return "Too many system archives.";
+    int fd = openat(dir, path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return "Cannot open system archive.";
+    struct stat st;
+    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= LIVE_FILE;
+    unsigned char *data = valid ? package_archive_buffer(st.st_size) : NULL;
+    int ok = data && read_bytes(fd, data, st.st_size);
+    close(fd);
+    const char *error = "Expected a regular system archive of at most 16 MiB.";
+    if (ok) {
+        struct package *pkg = calloc(1, sizeof(*pkg));
+        if (pkg) {
+            live->packages[live->count++] = pkg;
+            pkg->system_key = live->key;
+            error = package_envelope(pkg, data, st.st_size, NULL);
+            if (!error && dir == live->store && strcmp(path, pkg->receipt.archive))
+                error = "Stored system archive digest mismatch.";
+            if (!error && pkg->tar_size > LIVE_BYTES - live->bytes)
+                error = "Live transaction exceeds 64 MiB expanded.";
+            if (!error && cache) {
+                if ((size_t)st.st_size > LIVE_BYTES - live->compressed)
+                    error = "System archives exceed 64 MiB compressed.";
+                else {
+                    live->compressed += st.st_size;
+                    live->incoming[live->count - 1].data = data;
+                    live->incoming[live->count - 1].size = st.st_size;
+                    data = NULL;
+                }
+            }
+            if (!error) {
+                live->bytes += pkg->tar_size;
+                *out = pkg;
+            }
+        } else error = "Cannot allocate system package.";
+    }
+    if (data) munmap(data, st.st_size);
+    return error;
+}
+
+static const char *select_packages(struct live *live, const struct catalog *catalog, struct selection *set) {
+    for (unsigned i = 0; i < catalog->count; ++i) {
+        const struct entry *entry = catalog->entries + i;
+        if (!*entry->current) continue;
+        if (set->count == LIVE_ACTIVE) return "At most 16 live system packages can be active.";
+        struct package *pkg = NULL;
+        const char *error = open_archive(live, live->store, entry->current, 0, &pkg);
+        if (error) return error;
+        int order = srv_package_compare_release(&pkg->receipt.package, &entry->highest);
+        if (strcmp(entry->highest.id, pkg->receipt.package.id) || order > 0 ||
+            (!order && strcmp(entry->floor, pkg->receipt.archive))) return "System archive differs from catalog.";
+        for (unsigned j = 0; j < set->count; ++j) {
+            const struct package *other = set->items[j];
+            if (*pkg->application && !strcmp(pkg->application, other->application))
+                return "Duplicate system application ID.";
+            for (unsigned a = 0; a < pkg->count; ++a) {
+                const struct package_file *left = pkg->files + a;
+                for (unsigned b = 0; b < other->count; ++b) {
+                    const struct package_file *right = other->files + b;
+                    if (!strcasecmp(left->path, right->path) &&
+                        (!left->directory || !right->directory || strcmp(left->path, right->path) ||
+                         !strncmp(left->path, "apps/", 5))) return "System package ownership conflict.";
+                }
+            }
+        }
+        set->items[set->count++] = pkg;
+    }
+    unsigned done = 0;
+    for (unsigned round = 0; round < set->count; ++round) {
+        unsigned start = done;
+        for (unsigned i = 0; i < set->count; ++i) {
+            if (done & (1u << i)) continue;
+            const struct srv_package_receipt *receipt = &set->items[i]->receipt;
+            unsigned required = 0;
+            for (unsigned j = 0; j < receipt->dependencies; ++j) {
+                unsigned k = 0;
+                while (k < set->count && !srv_package_satisfies(receipt, j, &set->items[k]->receipt.package)) ++k;
+                if (k == set->count) return "Unsatisfied live system dependency.";
+                required |= 1u << k;
+            }
+            if ((required & done) == required) done |= 1u << i;
+        }
+        if (start == done) break;
+    }
+    return done == (1u << set->count) - 1 ? NULL : "Live system dependency cycle.";
+}
+
+/* In recovery every file must be absent or match one of the two inventories.
+ * Outside recovery even identical bytes cannot transfer ownership. */
+static int matches(int fd, const struct package_file *first, const struct package_file *second) {
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0022) ||
+        st.st_size < 0 || st.st_size > LIVE_FILE) return 0;
+    size_t size = st.st_size;
+    unsigned char *data = package_archive_buffer(size ? size : 1);
+    if (!data) return 0;
+    int ok = read_bytes(fd, data, size);
+    char digest[65];
+    if (ok) package_digest(data, size, digest);
+    munmap(data, size ? size : 1);
+    return ok && ((first && (st.st_mode & 07777) == first->mode && first->size == size && !strcmp(first->hash, digest)) ||
+                  (second && (st.st_mode & 07777) == second->mode && second->size == size && !strcmp(second->hash, digest)));
+}
+
+static int inspect_file(int volume, const struct package_file *file, const struct package_file *old,
+                        int exclusive, int recovery) {
+    int dir = parent_of(volume, file->path, 0);
+    if (dir < 0) return errno == ENOENT && (!old || recovery);
+    struct stat st;
+    int ok = fstatat(dir, LIVE_TEMP, &st, AT_SYMLINK_NOFOLLOW) < 0 ? errno == ENOENT :
+        recovery && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !unlinkat(dir, LIVE_TEMP, 0);
+    if (ok) {
+        const char *name = leaf(file->path);
+        int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) ok = errno == ENOENT && (!old || recovery);
+        else if (file->directory) {
+            ok = trusted_dir(fd) >= 0;
+            if (ok) close(fd);
+            if (exclusive && !old && !recovery) ok = 0;
+        } else {
+            ok = (old || recovery) && matches(fd, old, recovery ? file : NULL);
+            close(fd);
+        }
+    }
+    close(dir);
+    return ok;
+}
+
+static int app_available(struct live *live, const struct package *pkg) {
+    int fd = directory(live->volume, "apps", 0, 0);
+    if (fd < 0) return errno == ENOENT;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return 0; }
+    int ok = 1;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        if (!srv_bundle_named(entry->d_name)) continue;
+        char path[SRV_BUNDLE_PATH];
+        struct srv_bundle app;
+        if (snprintf(path, sizeof(path), "%s/apps/%s", live->path, entry->d_name) >= (int)sizeof(path) ||
+            (srv_bundle_open(path, &app) == SRV_BUNDLE_OK && !strcmp(app.id, pkg->application))) {
+            ok = 0;
+            break;
+        }
+    }
+    closedir(dir);
+    return ok;
+}
+
+static int busy(struct live *live, const struct package *pkg) {
+    if (!*pkg->app_path) return 0;
+    char path[SRV_BUNDLE_PATH];
+    return snprintf(path, sizeof(path), "%s/%s", live->path, pkg->app_path) >= (int)sizeof(path) ||
+        srv_package_generation_in_use(path);
+}
+
+static const char *preflight(struct live *live, const struct selection *from, const struct selection *to,
+                             int recovery) {
+    for (unsigned i = 0; i < from->count; ++i) {
+        struct package *pkg = from->items[i];
+        const struct package *next = find_package(to, pkg->receipt.package.id);
+        if (next != pkg && busy(live, pkg)) return "Close running system applications first.";
+        for (unsigned j = 0; j < pkg->count; ++j) {
+            const struct package_file *file = pkg->files + j;
+            const struct package_file *other = find_file(next, file->path);
+            if (!inspect_file(live->volume, file, recovery && other ? other : file, 0, recovery && next != pkg))
+                return "Live system file missing, modified or unsafe.";
+        }
+    }
+    for (unsigned i = 0; i < to->count; ++i) {
+        const struct package *pkg = to->items[i], *old = find_package(from, pkg->receipt.package.id);
+        if (old == pkg) continue;
+        if (old && (strcmp(old->application, pkg->application) || strcmp(old->app_path, pkg->app_path)))
+            return "System upgrade changes application identity or location.";
+        if (*pkg->application && !old && !recovery && !app_available(live, pkg))
+            return "System application ID already present.";
+        for (unsigned j = 0; j < pkg->count; ++j) {
+            const struct package_file *file = pkg->files + j, *prior = find_file(old, file->path);
+            if ((prior && file->directory != prior->directory) ||
+                !inspect_file(live->volume, file, prior, !strcmp(file->path, pkg->app_path), recovery))
+                return "Unowned, modified or unsafe system path.";
+        }
+    }
+    return NULL;
+}
+
+static int manifest_file(const struct package *pkg, const struct package_file *file) {
+    size_t n = strlen(pkg->app_path);
+    return n && !strncmp(file->path, pkg->app_path, n) &&
+        !strcmp(file->path + n, "/Contents/manifest.json");
+}
+
+static int withdraw(int volume, const struct package_file *file) {
+    int dir = parent_of(volume, file->path, 0);
+    if (dir < 0) return errno == ENOENT;
+    int ok = !unlinkat(dir, leaf(file->path), file->directory ? AT_REMOVEDIR : 0) || errno == ENOENT;
+    close(dir);
+    return ok;
+}
+
+/* Withdraw changed bundles from discovery before replacing their payloads.
+ * Leave shared directories and all files outside the inventory alone. */
+static int apply(struct live *live, const struct selection *from, const struct selection *to) {
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < from->count; ++i) {
+            struct package *pkg = from->items[i], *next = find_package(to, pkg->receipt.package.id);
+            if (next == pkg) continue;
+            for (unsigned j = pkg->count; j > 0; --j) {
+                struct package_file *file = pkg->files + j - 1;
+                if (manifest_file(pkg, file) != !pass) continue;
+                if (pass && find_file(next, file->path)) continue;
+                if (file->directory && strncmp(file->path, "apps/", 5)) continue;
+                if (!withdraw(live->volume, file)) return 0;
+            }
+        }
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < to->count; ++i) {
+            struct package *pkg = to->items[i];
+            if (pkg == find_package(from, pkg->receipt.package.id)) continue;
+            for (unsigned j = 0; j < pkg->count; ++j) {
+                struct package_file *file = pkg->files + j;
+                if (manifest_file(pkg, file) != pass) continue;
+                int dir = parent_of(live->volume, file->path, 1);
+                if (dir < 0) return 0;
+                const char *name = leaf(file->path);
+                int ok = 1;
+                if (file->directory) {
+                    int child = directory(dir, name, 1, 0755);
+                    if (child < 0) ok = 0;
+                    else close(child);
+                } else ok = write_record(dir, name, file->data, file->size, file->mode);
+                close(dir);
+                if (!ok) return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void describe(const char *action, const struct package *pkg) {
+    const struct srv_package_identity *id = &pkg->receipt.package;
+    printf("%s %s %s-%u\n", action, id->id, id->version, id->revision);
+}
+
+static int changes(struct live *live) {
+    int changed = 0;
+    for (unsigned i = 0; i < live->before.count; ++i) {
+        struct package *old = live->before.items[i];
+        if (!find_package(&live->after, old->receipt.package.id)) {
+            describe("Remove", old);
+            changed++;
+        }
+    }
+    for (unsigned i = 0; i < live->after.count; ++i) {
+        struct package *pkg = live->after.items[i];
+        struct package *old = find_package(&live->before, pkg->receipt.package.id);
+        if (pkg != old) {
+            describe(old ? "Replace" : "Install", pkg);
+            changed++;
+        }
+    }
+    return changed;
+}
+
+static const char *choose(struct catalog *catalog, const struct package *pkg) {
+    const struct srv_package_identity *id = &pkg->receipt.package;
+    struct entry *entry = find_entry(catalog, id->id);
+    if (!entry) {
+        if (catalog->count == LIVE_HISTORY) return "System package history full.";
+        entry = catalog->entries + catalog->count++;
+    } else {
+        int order = srv_package_compare_release(id, &entry->highest);
+        if (order < 0 || (!order && strcmp(entry->floor, pkg->receipt.archive)))
+            return "System release downgrade or changed release. Use rollback to restore a generation.";
+    }
+    entry->highest = *id;
+    strcpy(entry->floor, pkg->receipt.archive);
+    strcpy(entry->current, pkg->receipt.archive);
+    return NULL;
+}
+
+static const char *restore(struct live *live) {
+    const char *error = preflight(live, &live->after, &live->before, 1);
+    if (error) return error;
+    if (!apply(live, &live->after, &live->before) ||
+        preflight(live, &live->before, &live->before, 0) || unlinkat(live->store, "pending", 0))
+        return "Recovery incomplete. Retry srvpkg system recover.";
+    puts("Previous live system selection restored.");
+    return NULL;
+}
+
+/* Retain only inputs referenced by the active or rollback selection. Hashes
+ * for newer rejected releases remain in the catalog after archive cleanup. */
+static const char *clean_archives(struct live *live) {
+    int fd = openat(live->store, ".", O_RDONLY | O_DIRECTORY);
+    DIR *dir = fd < 0 ? NULL : fdopendir(fd);
+    if (!dir) {
+        if (fd >= 0) close(fd);
+        return "Cannot enumerate live system archive cache.";
+    }
+    unsigned removed = 0;
+    const char *error = NULL;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (strlen(name) != 64 || !digest_valid(name)) continue;
+        int keep = 0;
+        for (unsigned i = 0; i < live->active.count; ++i) {
+            struct entry *item = live->active.entries + i;
+            if (!strcmp(item->current, name) || !strcmp(item->previous, name)) keep = 1;
+        }
+        if (keep) continue;
+        if (unlinkat(live->store, name, 0)) {
+            error = "Cannot remove unused live system archive.";
+            break;
+        }
+        ++removed;
+    }
+    closedir(dir);
+    printf("Removed %u unused system archives.\n", removed);
+    return error;
+}
+
+static const char *commit(struct live *live) {
+    for (unsigned i = 0; i < live->count; ++i) {
+        if (live->incoming[i].data && !write_record(live->store, live->packages[i]->receipt.archive,
+                live->incoming[i].data, live->incoming[i].size, 0600))
+            return "Cannot retain signed system archive.";
+    }
+    if (!write_record(live->store, "pending", &live->next, sizeof(live->next), 0600))
+        return "Cannot save live system transaction.";
+    if (apply(live, &live->before, &live->after) && !preflight(live, &live->after, &live->after, 0)) {
+#ifdef SRVPKG_HOST
+        if (getenv("SRVPKG_TEST_INTERRUPT")) _exit(86);
+#endif
+        if (!renameat(live->store, "pending", live->store, "active")) {
+            printf("Activated live system generation %u.\n", live->next.generation);
+            return NULL;
+        }
+    }
+    return restore(live) ? "Interrupted system change. Run srvpkg system recover." :
+        "Live system change failed. Previous selection restored.";
+}
+
+static const char *transaction(struct live *live, int argc, char **argv) {
+    const char *action = argv[0];
+    int verify = !strcmp(action, "verify"), plan = !strcmp(action, "plan");
+    int remove = !strcmp(action, "remove"), install = !strcmp(action, "install");
+    int recover = !strcmp(action, "recover"), rollback = !strcmp(action, "rollback");
+    int list = !strcmp(action, "list"), check = !strcmp(action, "check"), clean = !strcmp(action, "clean");
+    if (verify || plan || install || remove) {
+        if (argc < 2 || argc > LIVE_ACTIVE + 1) return "Expected 1 to 16 system packages.";
+    } else if (argc != 1 || !(recover || rollback || list || check || clean)) return "Invalid system command.";
+
+    live->active.magic = LIVE_MAGIC;
+    if (load_catalog(live->store, "active", &live->active) < 0) return "Invalid active system catalog.";
+    int pending = load_catalog(live->store, "pending", &live->next);
+    if (pending < 0 || (pending && live->next.generation != live->active.generation + 1))
+        return "Invalid pending system catalog.";
+    if (pending && !recover) return "Interrupted system change. Run srvpkg system recover.";
+    const char *error = select_packages(live, &live->active, &live->before);
+    if (error) return error;
+    if (pending) {
+        error = select_packages(live, &live->next, &live->after);
+        return error ? error : restore(live);
+    }
+    if (recover) { puts("No pending system change."); return NULL; }
+    if (clean) return clean_archives(live);
+    if (list || check) {
+        if (check && (error = preflight(live, &live->before, &live->before, 0))) return error;
+        printf("Live system generation %u.\n", live->active.generation);
+        for (unsigned i = 0; i < live->before.count; ++i)
+            describe(check ? "Checked" : "Installed", live->before.items[i]);
+        return NULL;
+    }
+    live->next = live->active;
+    if (!++live->next.generation) return "System generation counter exhausted.";
+    if (rollback && !live->active.generation) return "No live system generation to roll back.";
+    for (unsigned i = 0; i < live->active.count; ++i) {
+        struct entry *entry = live->next.entries + i;
+        if (rollback) strcpy(entry->current, live->active.entries[i].previous);
+        strcpy(entry->previous, live->active.entries[i].current);
+    }
+    const char *ids[LIVE_ACTIVE];
+    for (int i = 1; i < argc; ++i) {
+        if (remove) {
+            struct entry *entry = find_entry(&live->next, argv[i]);
+            if (!entry || !*entry->current) return "System package is not installed.";
+            *entry->current = 0;
+            continue;
+        }
+        struct package *pkg = NULL;
+        error = open_archive(live, AT_FDCWD, argv[i], install, &pkg);
+        if (error) return error;
+        if (verify) { describe("Verified", pkg); continue; }
+        for (int j = 1; j < i; ++j) if (!strcmp(ids[j - 1], pkg->receipt.package.id))
+            return "Duplicate system package request.";
+        ids[i - 1] = pkg->receipt.package.id;
+        error = choose(&live->next, pkg);
+        if (error) return error;
+    }
+    if (verify) return NULL;
+    error = select_packages(live, &live->next, &live->after);
+    if (!error) error = preflight(live, &live->before, &live->after, 0);
+    if (error) return error;
+    if (!changes(live)) { puts("No live system changes."); return NULL; }
+    return plan ? NULL : commit(live);
+}
+
+static const char *run_system(struct live *live, int argc, char **argv) {
+#ifdef SRVPKG_HOST
+    const char *root = getenv("SRVPKG_SYSTEM_ROOT");
+    if (!root || root[0] != '/' || !root[1] ||
+        snprintf(live->path, sizeof(live->path), "%s/fat", root) >= (int)sizeof(live->path))
+        return "Set SRVPKG_SYSTEM_ROOT to a disposable host fixture.";
+#else
+    if (getuid() || geteuid()) return "Live system changes require an administrator.";
+    const char *root = "/";
+    strcpy(live->path, "/fat");
+#endif
+    char key[66];
+    int base = trusted_dir(open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
+    if (base < 0) return "Cannot access trusted system root.";
+    int etc = directory(base, "etc", 0, 0);
+    struct stat st;
+    int pinned = etc >= 0 && !fstatat(etc, "srvpkg-system.pub", &st, AT_SYMLINK_NOFOLLOW) &&
+        S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
+        package_read_record(etc, "srvpkg-system.pub", key, sizeof(key)) &&
+        (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
+    if (etc >= 0) close(etc);
+    if (pinned) live->volume = directory(base, "fat", 0, 0);
+    close(base);
+    if (!pinned) return "Boot image has no valid system publisher key.";
+    if (live->volume < 0) return "Cannot access trusted system volume.";
+    int var = directory(live->volume, "var", 1, 0755);
+    if (var < 0) return "Cannot access system state directory.";
+    live->store = directory(var, "srvpkg", 1, 0700);
+    close(var);
+    if (live->store < 0) return "Cannot access system package store.";
+    int lock = openat(live->store, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    const char *error = "Cannot lock live system store.";
+    if (lock >= 0 && !fcntl(lock, F_SETLKW, &writer)) {
+        if (!unlinkat(live->store, LIVE_TEMP, 0) || errno == ENOENT)
+            error = transaction(live, argc, argv);
+        else error = "Cannot clear system staging file.";
+    }
+    if (lock >= 0) close(lock);
+    return error;
+}
+
+const char *package_system(int argc, char **argv) {
+    struct live *live = calloc(1, sizeof(*live));
+    if (!live) return "Not enough memory for live system selection.";
+    live->volume = live->store = -1;
+    const char *error = run_system(live, argc, argv);
+    for (unsigned i = 0; i < live->count; ++i) {
+        if (live->incoming[i].data) munmap(live->incoming[i].data, live->incoming[i].size);
+        package_release(live->packages[i]);
+    }
+    if (live->store >= 0) close(live->store);
+    if (live->volume >= 0) close(live->volume);
+    free(live);
+    return error;
+}

@@ -125,7 +125,9 @@ static int dependencies(const char **p, struct srv_package_receipt *receipt) {
 static int application(const char **p, struct package *pkg) {
     static const char *const names[] = {"id","path"};
     unsigned seen = 0;
-    if (!token(p, '[') || !token(p, '{')) return 0;
+    if (!token(p, '[')) return 0;
+    if (pkg->system_key && token(p, ']')) return 1;
+    if (!token(p, '{')) return 0;
     do {
         switch (field(p, names, 2, &seen)) {
         case 0: if (!id(p, pkg->application)) return 0; break;
@@ -184,6 +186,50 @@ static int descriptor(const char **p, struct package *pkg) {
     return seen == 7 && token(p, '}');
 }
 
+/* Live packages use the same bounded envelope, with zero or one app and
+ * signed files under explicit add-on roots. All parents must precede children. */
+static int system_inventory(struct package *pkg) {
+    size_t prefix = strlen(pkg->app_path);
+    if (prefix && (strncmp(pkg->app_path, "apps/", 5) || !srv_bundle_relative(pkg->app_path) ||
+                   strchr(pkg->app_path + 5, '/') || !srv_bundle_named(pkg->app_path + 5))) return 0;
+    int manifest = 0, files = 0;
+    size_t unpacked = 0;
+    pkg->tar_size = 2 * PACKAGE_BLOCK;
+    for (unsigned i = 0; i < pkg->count; ++i) {
+        const struct package_file *item = pkg->files + i;
+        const char *path = item->path, *leaf = strrchr(path, '/');
+        if (!srv_bundle_relative(path) || (i && strcmp(pkg->files[i-1].path, path) >= 0) ||
+            !strcasecmp(leaf ? leaf + 1 : path, ".srvpkg-live.tmp") || item->size > (16u << 20)) return 0;
+        unsigned depth = 0;
+        for (const char *c = path; *c; ++c) if (*c == '/') depth++;
+        if (depth > 15) return 0;
+        if (!leaf) {
+            if (!item->directory || (strcmp(path, "apps") && strcmp(path, "bin") &&
+                strcmp(path, "include") && strcmp(path, "lib") && strcmp(path, "share"))) return 0;
+        } else if (!strncmp(path, "bin/", 4)) {
+            if (depth != 1 || item->directory || !item->size || item->mode != 0755) return 0;
+        } else if (!strncmp(path, "apps/", 5)) {
+            if (!prefix || strncmp(path, pkg->app_path, prefix) ||
+                (path[prefix] ? path[prefix] != '/' : !item->directory)) return 0;
+            if (!item->directory && !strcmp(path + prefix, "/Contents/manifest.json")) manifest = 1;
+        } else if (!strcasecmp(path, "share/srvpkg-system.json") || !strcasecmp(path, "share/help") ||
+                   !strcasecmp(path, "share/examples") || !strcasecmp(path, "share/wallpapers")) return 0;
+        int parent = !leaf;
+        for (unsigned j = 0; j < i; ++j) {
+            const struct package_file *prev = pkg->files + j;
+            if (!strcasecmp(prev->path, path)) return 0;
+            if (leaf && prev->directory && strlen(prev->path) == (size_t)(leaf - path) &&
+                !memcmp(prev->path, path, (size_t)(leaf - path))) parent = 1;
+        }
+        if (!parent) return 0;
+        if (!item->directory) files++;
+        unpacked += item->size;
+        pkg->tar_size += PACKAGE_BLOCK + ((item->size + PACKAGE_BLOCK - 1) / PACKAGE_BLOCK) * PACKAGE_BLOCK;
+        if (unpacked > PACKAGE_BYTES) return 0;
+    }
+    return files && (!prefix || manifest) && unpacked == pkg->unpacked_size;
+}
+
 static int inventory_valid(struct package *pkg) {
     size_t prefix = strlen(pkg->app_path), unpacked = 0;
     pkg->tar_size = 2 * PACKAGE_BLOCK;
@@ -237,8 +283,10 @@ const char *package_manifest(struct package *pkg, const char *p) {
         case 6: {
             char scope[16];
             if (!string(&p, scope, sizeof(scope))) return invalid;
-            if (!strcmp(scope, "system")) return "System packages require a separate installer.";
-            if (strcmp(scope, "profile")) return invalid;
+            if (pkg->system_key) {
+                if (strcmp(scope, "system")) return "Expected a system package.";
+            } else if (!strcmp(scope, "system")) return "System packages require a separate installer.";
+            else if (strcmp(scope, "profile")) return invalid;
             break;
         }
         case 7: if (!dependencies(&p, &pkg->receipt)) return invalid; break;
@@ -251,8 +299,9 @@ const char *package_manifest(struct package *pkg, const char *p) {
     if (!token(&p, '}')) return invalid;
     whitespace(&p);
     if (*p || seen != 2047 || pkg->name[0] == ' ' || pkg->name[strlen(pkg->name) - 1] == ' ' ||
-        !strncmp(identity->id, "srvros.", 7) || !strncmp(pkg->application, "srvros.", 7) ||
-        !inventory_valid(pkg)) return invalid;
+        (pkg->system_key ? !system_inventory(pkg) :
+         (!strncmp(identity->id, "srvros.", 7) || !strncmp(pkg->application, "srvros.", 7) ||
+          !inventory_valid(pkg)))) return invalid;
     for (unsigned i = 0; i < pkg->receipt.dependencies; i++) {
         const char *key = pkg->receipt.requires[i].id;
         if (!strcmp(key, identity->id)) return invalid;
