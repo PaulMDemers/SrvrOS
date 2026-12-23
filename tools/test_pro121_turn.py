@@ -1,6 +1,6 @@
 """Exercise geometry, capture timing and rejection of misattributed copies."""
 import unittest
-from pro121_launch import LARGE, EXTREME, SHARED
+from pro121_launch import LARGE, EXTREME, SHARED, FOURTH
 from pro121_turn import bounds, classify, rectangles, size_reason
 
 
@@ -34,6 +34,25 @@ class Turn(unittest.TestCase):
         for a,b in [('6 0 6','6 1 6'),('1 20000 1','1 20000 0'),('10 0 1 1 3','10 0 1 1 2'),
                     ('0 10 0','0 21 0'),('0 10 0 1','0 10 0 0')]:
             with self.assertRaises(ValueError):classify(text.replace(a,b,1),scan,rects)
+
+    def test_sampled_redraw(self):
+        scan=dict(frames=[dict(ordered_us=5,x=128,y=160)]*96+[
+            dict(begin_us=40,ordered_us=55,x=192,y=176,dx=128,dy=32,events=1)],
+            guard=dict(moves=0,phases={'startup':dict(rectangles=0),'sample':dict(rectangles=2)}))
+        rects=[dict(first_us=t,end_us=t+4,left=1,update=i+1,rect=(256,320,1152,800))
+               for i,t in enumerate((20,45))]
+        text=FOURTH+"""
+pro121-guard: 1 100 0 0 0
+pro121-turn-end: 2 0 2
+pro121-turn: 0 10 0 1 3 3 128 160 128 160 506 376 0 25
+pro121-turn: 1 35 1 1 1 6 128 160 192 176 506 376 37 54"""
+        batches,starts,releases=classify(text,scan,rects)
+        self.assertEqual((starts,releases),(1,1))
+        self.assertEqual([b['kind'] for b in batches],['redraw','first'])
+        for old,new in [('1 3 3','1 1 3'),('128 160 128 160','129 160 129 160'),
+                        ('0 25','0 41'),('192 176','128 160'),('0 1 3 3','0 0 3 3')]:
+            with self.assertRaises(ValueError):
+                classify(text.replace(old,new,1),scan,rects)
 
     def test_decision(self):
         text="""pro121-guard: 1 9000 0 0 0

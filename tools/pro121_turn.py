@@ -145,7 +145,8 @@ def classify(text, scan, rects):
     if extreme:
         [(_,closed,*_)] = guard_records(text)
     frames = scan['frames'][96:]
-    previous = scan['frames'][95]['ordered_us']
+    prior_frame = scan['frames'][95]
+    previous = prior_frame['ordered_us']
     phases = scan['guard']['phases']
     cutoff = phases['startup']['rectangles']+phases['sample']['rectangles']
     starts, releases, moved, later, prev_end = 0, 0, 0, 0, 0
@@ -170,14 +171,23 @@ def classify(text, scan, rects):
             raise ValueError('missing initial press')
         dx, dy = nx-x, ny-y
         kind, turns = 'edge', []
-        if flags & MOVE:
+        # wide_step records a sampled movement only when the final position
+        # changes. A poll can contain opposite deltas and still redraw Help.
+        # Keep the whole upload and its checks, without consuming a frame.
+        if fourth and flags & MOVE and a < cutoff and not (dx or dy):
+            if (events<2 or not n or a+n>cutoff or not frames or
+                    (x,y)!=(prior_frame['x'],prior_frame['y']) or
+                    t<prior_frame['ordered_us'] or timing[1]>=frames[0]['begin_us']):
+                raise ValueError('unverified same-position redraw')
+            kind = 'redraw'
+        elif flags & MOVE:
             if not n:
                 raise ValueError('drag without upload')
             moved += 1
             if a < cutoff:
                 if not frames:
                     raise ValueError('additional sampled move')
-                f = frames.pop(0)
+                prior_frame = f = frames.pop(0)
                 if ((nx,ny,2*dx,2*dy,events)!=(f['x'],f['y'],f['dx'],f['dy'],f['events']) or
                         not f['begin_us'] <= rects[a]['first_us'] <= rects[a+n-1]['first_us'] <= f['ordered_us']):
                     raise ValueError('sampled movement mismatch')
@@ -234,7 +244,10 @@ def review(text, scan, writes, vm):
     batches,starts,releases = classify(text,scan,rects)
     used = {r['index'] for b in batches for r in b['rectangles']}
     groups = {}
-    for kind in ('edge','first','early','reverse','steady'):
+    kinds = ['edge','first','early','reverse','steady']
+    if any(b['kind']=='redraw' for b in batches):
+        kinds.append('redraw')
+    for kind in kinds:
         part = [b for b in batches if b['kind']==kind]
         group = [r for b in part for r in b['rectangles']]
         groups[kind] = dict(batches=len(part),reasons=dict(Counter(r['reason'] for r in group)),
@@ -244,8 +257,9 @@ def review(text, scan, writes, vm):
                                          if len(b['rectangles'])==1))
     result = dict(starts=starts,releases=releases,groups=groups,batches=batches,
                 outside=[r for r in rects if r['index'] not in used and (r['hits'] or r['reason']!='fits')])
+    moves = [b for b in batches if b['flags'] & MOVE and b['kind']!='redraw']
     if large:
-        expanded = [r for b in batches if b['flags'] & MOVE for r in b['rectangles']
+        expanded = [r for b in moves for r in b['rectangles']
                     if copy_budget(*r['rect'][2:],True,True)==1800]
         result['large_drag'] = dict(rectangles=len(expanded), retries=sum(r['retries'] for r in expanded),
                                     limits=sum(r['action']==2 for r in expanded),
@@ -253,7 +267,6 @@ def review(text, scan, writes, vm):
                                     unknown=sum(r['unknown'] for r in expanded),
                                     max_write_us=max((r['write_us'] for r in expanded),default=0))
     if extreme:
-        moves = [b for b in batches if b['flags'] & MOVE]
         late = moves[scan['manual']:]
         guard = scan['guard']
         if (sum(b['elapsed_us'] for b in late)!=guard['total_us'] or
