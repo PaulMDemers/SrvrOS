@@ -287,7 +287,7 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
     if(link && (value&XHCI_PORTSC_LWS)) {
         uint32_t *port=(uint32_t *)(registers+offset);
         assert(!(*port&XHCI_PORTSC_PLC) && !(value&(XHCI_PORTSC_PED|XHCI_PORTSC_PR|XHCI_PORTSC_CHANGE_MASK)));
-        assert(sleep_stops==(sleep_air?6u:3u) && !sleep_bells && op_read32(XHCI_OP_USBCMD)==1);
+        assert(sleep_stops==(sleep_air?6u+(air_input.deferred_lan!=NULL):3u) && !sleep_bells && op_read32(XHCI_OP_USBCMD)==1);
         bool usb2=port_speed(*port)<4;
         if((value&XHCI_PORTSC_PLS)==XHCI_PORTSC_PLS) {
             assert(usb2 && halt_writes==2 && (*port&XHCI_PORTSC_PLS)==XHCI_PORTSC_U3);
@@ -323,7 +323,7 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         *(uint32_t *)(registers+offset)&=~XHCI_PORTSC_PLC;
         return;
     }
-    if(sleep_air && offset>=xhci.db_base+8 && offset<=xhci.db_base+16) {
+    if(sleep_air && offset>=xhci.db_base+8 && offset<=xhci.db_base+(air_input.deferred_lan?20:16)) {
         assert(value==1 && sleep_restores==1 && halt_writes==2);
         if(offset==xhci.db_base+16 && reader_fault) {
             struct xhci_device *fresh=device_by_slot(4);
@@ -10146,7 +10146,7 @@ static void sleep_check(void) {
     assert(!xhci.operational && pci_command==0x402 && op_read32(XHCI_OP_USBCMD)==0);
     assert(op_read32(XHCI_OP_USBSTS)==XHCI_USBSTS_HCH);
     if(sleep_air) {
-        assert(sleep_stops==6 && sleep_saves==1 && !sleep_restores);
+        assert(sleep_stops==6u+(air_input.deferred_lan!=NULL) && sleep_saves==1 && !sleep_restores);
         assert(sleep_topology(&xhci.devices[0],XHCI_SLEEP_AIR72,XHCI_PORTSC_U3));
     } else assert(sleep_stops==3 && sleep_port_at(&xhci.devices[0],XHCI_PORTSC_U3));
     sleep_callbacks++;
@@ -10399,7 +10399,52 @@ static void test_rebuild_reader(void) {
     puts("xhci-rebuild: PASS Air 0x2202e0, untouched reader, both disk speeds, missing peers and faults");
 }
 
+static void test_deferred_lan(void) {
+    struct block_device *disk=sleep_air_fixture();
+    struct xhci_device *d=&xhci.devices[4],*storage=&xhci.devices[0];
+    uint8_t cfg[70]={9,2,70,0,1,1,0,0xa0,23,9,4,0,0,4,0xff,0xff,0,4};
+    *d=(struct xhci_device){.present=true,.addressed=true,.port_id=12,.speed=4,.slot_id=5,
+        .vendor_id=0x0b95,.product_id=0x1790,.device_bcd=0x0200,.configuration_count=3,
+        .workspace_config_length=sizeof cfg,.descriptor_buffer=cfg,
+        .output_context=pool+9*4096,.ep0_ring=(void *)(pool+10*4096)};
+    xhci.dcbaa[5]=d->output_context_phys=0x10012000;
+    xhci.addressed_devices=xhci.enable_slot_completions=5;
+    uint32_t port=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP|(4u<<10);
+    op_write32(port_offset(11),port);
+    assert(sleep_idle(disk) && !sleep_topology(storage,XHCI_SLEEP_AIR72,0));
+    assert(sleep_deferred_lan(d,storage));
+    air_input.deferred_lan=d;
+    assert(sleep_topology(storage,XHCI_SLEEP_AIR72,0));
+    for(unsigned fault=0;fault<12;fault++) {
+        switch(fault) {
+        case 0: d->product_id++; break;
+        case 1: d->configured=true; break;
+        case 2: d->parent_slot_id=1; break;
+        case 3: d->bulk_ep[0].ring=d->ep0_ring; break;
+        case 4: d->control_pending=true; break;
+        case 5: d->speed=3; break;
+        case 6: cfg[14]=8; break;
+        case 7: xhci.devices[3].present=false; break;
+        case 8: d->workspace_config_length=9; break;
+        case 9: op_write32(port_offset(11),port|XHCI_PORTSC_CSC); break;
+        case 10: d->storage.block=disk; break;
+        default: d->interrupt_ring=d->ep0_ring; break;
+        }
+        assert(!sleep_topology(storage,XHCI_SLEEP_AIR72,0));
+        d->product_id=0x1790;d->configured=false;d->parent_slot_id=0;d->bulk_ep[0].ring=NULL;
+        d->control_pending=false;d->speed=4;cfg[14]=0xff;xhci.devices[3].present=true;
+        d->workspace_config_length=sizeof cfg;d->storage.block=NULL;d->interrupt_ring=NULL;
+        op_write32(port_offset(11),port);
+    }
+    assert(xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72));
+    assert(sleep_stops==7 && sleep_saves==1 && sleep_restores==1 && sleep_peer_bells==4 &&
+           sleep_reads==2 && !d->configured && !d->network && !d->storage.block);
+    air_input.deferred_lan=NULL;
+    puts("xhci Air7,2: PASS deferred AX88179, five suspended links, seven stops, changed or active peer refusals");
+}
+
 static void test_controller_image(void) {
+    test_deferred_lan();
     test_rebuild_reader();
     test_high_speed_disk();
     struct block_device *disk=sleep_air_fixture();

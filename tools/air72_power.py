@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[01]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-2]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -378,8 +378,9 @@ def _wifi_lease(rows, epoch, lower, upper):
 def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
-    revision = verify_entry_start(header)["revision"]
-    if not 21 <= revision <= 41 or not report.startswith(startup):
+    entry = verify_entry_start(header)
+    revision = entry["revision"]
+    if not 21 <= revision <= 42 or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -456,6 +457,17 @@ def verify_wake_receipt(startup, report, session):
             result["sleep_requested"] = True
         _wifi_lease(rows, 1, rows.index(linked), rows.index(fence))
         result["wifi_parked"] = True
+    if revision >= 42:
+        peers = [r for r in rows if r.startswith("xhci-air72:")]
+        state = [r for r in rows if r.startswith("xhci-state:")]
+        lan = peers == ["xhci-air72: lan_port=12 deferred=1"]
+        if (not lan and peers != ["xhci-air72: lan_port=0 deferred=0"] or
+                lan and entry["workspace_port"] != 13 or
+                state != [f"xhci-state: ports={5 if lan else 4} stopped={7 if lan else 6} saved=1"] or
+                not rows.index(peers[0]) < rows.index(attached) < rows.index(steps[0]) <
+                    rows.index(state[0]) < rows.index(order[2])):
+            raise ValueError("Conflicting Air USB topology or endpoint retirement")
+        result["ethernet_deferred"] = lan
     if revision >= 30:
         watched = [r for r in rows if r.startswith("air72-watch:")]
         notices = [r for r in rows if r.startswith("air72-notice:")]
@@ -533,7 +545,7 @@ def verify_home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[01]) ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-2]) ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -563,7 +575,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if not 22 <= revision <= 41 or not final.startswith(receipt):
+    if not 22 <= revision <= 42 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -581,6 +593,10 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
             or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:", "air72-sci-readback:", "air72-dispatch:", "s3-runtime:", "air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
+    if revision >= 42:
+        if any(r.startswith(("xhci-air72:", "xhci-state: ports=")) for r in rows):
+            raise ValueError("Unexpected Air topology replay after wake")
+        result["ethernet_deferred"] = proof["ethernet_deferred"]
     if revision >= 23:
         result.update(verify_home_return(receipt[len(startup):].decode(errors="replace"), rows, revision,
                                          proof.get("input_before")))
@@ -751,9 +767,9 @@ def verify_home_return(before, rows, revision, input_before=None):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 41 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 42 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 41:
+    if 4 <= revision <= 42:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

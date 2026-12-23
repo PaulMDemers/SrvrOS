@@ -2428,6 +2428,37 @@ wake or reboot has begun. Check the original text, type another line, let
 Wi-Fi reconnect automatically and play a Settings test tone. Exit Home
 while connected. Discard the test text when prompted.
 
+### Revision 42 leaves the USB Ethernet adapter inactive
+
+Release `d3a982ab98957dcd` from `667f5573a` returned before Home in
+session `00066351c285a0cc-00`. All five return hashes verified. Thunderbolt
+passed on the first read and the workspace mounted on port 13. An extra
+SuperSpeed device on port 12 raised the address count from four to five.
+The input startup check requires the sleep topology before configuring
+the top case. It refused the fifth device, saved the exit snapshot and
+returned to Ubuntu. No menu request or S3 entry occurred.
+
+The reference Air may keep the ASIX AX88179 on port 12 with the workspace
+on port 13. Ubuntu enumerated `0b95:1790`, device revision `0200`, at
+5 Gbit/s. Leave both in place. SrvrOS still uses the built-in BCM4360.
+No Ethernet configuration, transfers or new network provider are requested.
+The original four-device setup also remains supported.
+
+The attended input path pins the adapter's addressed, unconfigured slot.
+Require its direct port, SuperSpeed protocol, device and configuration
+identity, idle control endpoint and absence of bulk and interrupt rings.
+Keep all four required devices and reject any other connected port.
+The normal peer stop loop stops EP0 and moves the link to U3. Recheck
+the stopped endpoint and all links before sleep. The USB state receipt
+counts seven stops on five devices, or six on four without the adapter.
+The two active input endpoints have their own earlier stop check. The
+wake reset retires the old slots and the fresh controller addresses only
+the verified workspace and top case. No Ethernet reattachment is attempted.
+
+Run the revision 41 menu and document test. The return checker compares
+the recorded adapter state with the USB stop counts. Verify that Ubuntu
+sees its adapter again after the trial.
+
 ## Remaining sleep work
 
 Validate the menu request and open document on the Air. The attended

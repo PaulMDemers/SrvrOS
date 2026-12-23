@@ -21,12 +21,18 @@ the keyboard, trackpad, Wi-Fi and tone. Home drew 763 more frames and
 exited cleanly. The corrected checker accepts an idle packet worker after
 both DHCP responses, as observed on the first lease.
 
-The next [attended test](../air72-sleep.md#revision-41-requests-sleep-from-home)
-uses the SrvrOS menu with a Text document open. Its scope includes desktop
-power operations, deskd, the radio controller and sleep receipts. The
-profile permits one request on the first automatic Wi-Fi connection.
-Keep only the direct workspace attached. Ordinary lid closure still uses
-connected idle.
+Revision 41, release `d3a982ab98957dcd` from `667f5573a`, stopped before
+Home in session `00066351c285a0cc-00`. The USB Ethernet adapter added a
+fifth device outside the sleep topology. Thunderbolt passed. The workspace
+saved the refusal and Ubuntu recovered. The Sleep menu remains untested
+on hardware.
+
+The next [attended test](../air72-sleep.md#revision-42-leaves-the-usb-ethernet-adapter-inactive)
+keeps the AX88179 on port 12 and the workspace on port 13. The adapter
+stays unconfigured in SrvrOS. Only the attended xHCI input path and
+sleep checks admit this extra peer. Use the SrvrOS menu once on the
+first automatic Wi-Fi connection with a Text document open. Ordinary
+lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve

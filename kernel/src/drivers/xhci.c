@@ -814,6 +814,7 @@ static bool xhci_poll_worker_started;
  * HCRST. The worker acknowledges retirement between complete poll passes. */
 static struct {
     struct xhci_device *device;
+    const struct xhci_device *deferred_lan;
     bool retire,stopping,parked;
 } air_input;
 static bool device_removed(struct xhci_device *device);
@@ -5411,6 +5412,24 @@ static const char *sleep_rebuild_links(const struct xhci_device *disk,const char
     return failure;
 }
 
+/* The attended image may leave the reference AX88179 on the other
+ * SuperSpeed receptacle. There is no Ethernet class owner. Pin the
+ * original EP0-only record until the controller reset retires all slots. */
+static bool sleep_deferred_lan(const struct xhci_device *d,const struct xhci_device *disk) {
+    const uint8_t *cfg=d->descriptor_buffer;
+    return workspace_only && disk && disk->port_id==13 && disk->speed==4 &&
+        d->present && d->addressed && !d->parent_slot_id && d->port_id==12 && d->speed==4 &&
+        xhci.ports[11].protocol_index==xhci.ports[12].protocol_index &&
+        d->vendor_id==0x0b95 && d->product_id==0x1790 && d->device_bcd==0x0200 &&
+        d->configuration_count==3 && !d->device_class && cfg && d->workspace_config_length==70 &&
+        cfg[0]==9 && cfg[1]==USB_DESC_CONFIGURATION && cfg[2]==70 && !cfg[3] &&
+        cfg[4]==1 && cfg[5]==1 && cfg[9]==9 && cfg[10]==4 && cfg[13]==4 && cfg[14]==0xff &&
+        !d->configured && !d->configuration_counted && !d->storage.block && !d->network &&
+        !d->control_short && !d->control_pending && !d->control_failed && !d->ep0_quarantined &&
+        !d->interrupt_ring && !d->bulk_ep[0].ring && !d->bulk_ep[1].ring &&
+        !d->removed && !d->retiring && !d->slot_disabled;
+}
+
 /* The storage-only boot addresses the other root devices but leaves
  * them unconfigured. Their only running endpoint is the default pipe. */
 static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode mode,uint32_t target,
@@ -5419,6 +5438,8 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
        !sleep_inactive_reader(offline) || xhci.ports[13].reset_attempts))return false;
     if(mode==XHCI_SLEEP_LINK)return sleep_port_at(disk,target);
     bool air=mode==XHCI_SLEEP_AIR72;
+    const struct xhci_device *lan=air_input.deferred_lan;
+    if(lan && (!air || retired || offline || !sleep_deferred_lan(lan,disk)))return false;
     if(air) {
         if(xhci.pci->vendor_id!=0x8086 || xhci.hci_version!=0x100 || xhci.port_count!=15 ||
            xhci.max_slots!=32 || xhci.scratchpad_count!=16 || xhci.scratchpads_allocated!=16 ||
@@ -5438,6 +5459,9 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
             if(d!=disk)return false;
         } else if(d==disk) {
             if(!sleep_air_disk(d))return false;
+        } else if(d==lan) {
+            if(target==XHCI_PORTSC_U3 && (!d->output_context ||
+               (context_read32(d->output_context,1,0)&7)!=3))return false;
         } else if(!((d->port_id==3 && d->speed==1 && d->vendor_id==0x0a5c && d->product_id==0x4500) ||
                     (d->port_id==5 && d->speed==1 && d->vendor_id==0x05ac && d->product_id==0x0291) ||
                     (d->port_id==14 && d->speed==4 && d->vendor_id==0x05ac && d->product_id==0x8406)))return false;
@@ -5451,7 +5475,8 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
     }
     if(offline && (!disk->port_id || disk->port_id>xhci.port_count ||
        ports!=((1u<<(disk->port_id-1))|(1u<<2)|(1u<<4))))return false;
-    return xhci.addressed_devices==(air?4u:1u)+(retired!=NULL)-(offline!=NULL);
+    if(lan && ports!=((1u<<2)|(1u<<4)|(1u<<11)|(1u<<12)|(1u<<13)))return false;
+    return xhci.addressed_devices==(air?4u:1u)+(lan!=NULL)+(retired!=NULL)-(offline!=NULL);
 }
 
 static bool sleep_topology(struct xhci_device *disk,enum xhci_sleep_mode mode,uint32_t target) {

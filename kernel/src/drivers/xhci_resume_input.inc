@@ -1,11 +1,11 @@
 #include <srvros/workspace.h>
 
 /* Preserve the original configuration before class requests reuse the
- * descriptor buffer. The mounted disk and the two deferred devices keep
+ * descriptor buffer. The mounted disk and the deferred devices keep
  * their slots until the existing controller-wide sleep transaction. */
 bool xhci_air72_start_input(void) {
     uint64_t flags=event_irq_save();
-    struct xhci_device *disk=NULL,*d=NULL;
+    struct xhci_device *disk=NULL,*d=NULL,*lan=NULL;
     bool ok=false;
     if(!air_arena || !air72_reset_armed || air72_reset_attempted || !trackpad_pointer_enabled ||
        !air72_usb_owner(xhci.pci,true) || air_input.device || sleep_input.length ||
@@ -15,10 +15,14 @@ bool xhci_air72_start_input(void) {
         if(!candidate->present)continue;
         if(candidate->storage.block)disk=candidate;
         if(candidate->port_id==5)d=candidate;
+        if(candidate->port_id==12 && !candidate->storage.block)lan=candidate;
     }
+    if(lan && !sleep_deferred_lan(lan,disk))goto done;
+    air_input.deferred_lan=lan;
     if(!disk || !d || !workspace_references_disk(disk->storage.block) ||
        !sleep_idle_check(disk->storage.block,NULL,disk->storage.block) ||
        !sleep_topology(disk,XHCI_SLEEP_AIR72,0) || !sleep_capture_input())goto done;
+    console_printf("xhci-air72: lan_port=%u deferred=%u\n",(uint64_t)(lan?lan->port_id:0),(uint64_t)(lan!=NULL));
     uint8_t configuration=0;
     if(!parse_hid_input_config(d,sleep_input.length,&configuration) || !d->hid_keyboard ||
        d->interrupt_dci!=5 || !configure_hid_device(d,sleep_input.length,configuration) ||
