@@ -13220,3 +13220,17 @@ mutations of the desktop capture were rejected. No new VM boot or
 hardware trial. Native page flipping stays blocked. No changes to
 PSR, GPU mappings, reset, retirement, VT-d, USB timing, scheduling,
 SSD operation or the Wi-Fi fence.
+
+### 2026-12-23 · Live private-pair cache and alias inventory
+
+Starting from cae083ebc on the scanout-transfer branch, main b5e9f9b3f
+and open device work inspected. Use a separate automatic Pro image
+with the existing unbound allocator, VMM observers and x86 cache
+evaluator. Hold both surfaces at each checkpoint. Audit the actual
+six RAM runs and prospective table and control addresses. No candidate
+writer mappings, force wake, retirement, GPU reset, VT-d, PSR or policy
+changes. Reuse the normal USB, scheduler and SSD/Wi-Fi safeguards.
+Next checkpoint is host tests and exact-stage Q35 refusal, durable
+logs and reset before the one-shot native trial. Existing return
+5867ae203e463aa4 collected. Current 67797f99737744c2 and recovery
+f9cbab44a38847a8 on EFI 8021-69D8, workspace 8ADF-57E0.
