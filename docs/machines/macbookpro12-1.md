@@ -13543,3 +13543,14 @@ guest writer and fixed CPU membership do not establish production SMP
 support, GPU visibility, reader retirement or exclusion of firmware and
 DMA. Native page flipping, reset, retirement and VT-d remain blocked.
 No PSR, scheduler, USB timing, SSD or Wi-Fi changes.
+
+### 2026-12-23 · Private framebuffer visibility and retirement scope
+
+Starting at b45273dec. Reviewed origin/main d538bd3f7 and the open
+device work. Investigate publication and retirement of both high-memory
+slots in the host Broadwell desktop model. Compare the Linux i915 and
+SrvrOS paths, replay the existing Pro observations and test independent
+simulated device data and delayed reader completion. Scope is the host
+test, its build dependencies and evidence. Keep native admission closed.
+No staging, reboot, GPU reset, retirement, PSR, VT-d, scheduler, USB
+timing, SSD or Wi-Fi changes. No companion edits.
