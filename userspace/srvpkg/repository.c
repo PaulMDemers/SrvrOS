@@ -570,21 +570,41 @@ static int retain_dependency(void *context, const char *id, const char *root) {
         package_generation_busy(root);
 }
 
-static const char *removal_settings(int dir, const char *home, const char *action) {
+const char *package_clean(const char *home, int preview, int automatic) {
+    struct srv_package_cleanup cleaned;
+    enum srv_package_store_result result = preview ?
+        srv_package_clean_plan(home, package_generation_busy, &cleaned) :
+        srv_package_clean(home, package_generation_busy, &cleaned);
+    if (!automatic || cleaned.generations || cleaned.pending_markers || cleaned.in_use)
+        printf("%s %u generation(s) and %u pending marker(s). Kept %u in use.\n",
+               preview ? "Would remove" : "Removed",
+               cleaned.generations, cleaned.pending_markers, cleaned.in_use);
+    return srv_package_store_error(result);
+}
+
+/* Local maintenance is independent of catalog availability and trust. Each
+ * policy has its own consent record, checked while holding the repo lock. */
+static const char *maintenance_settings(int dir, const char *home, const char *name, const char *action) {
     static const char consent[] = "enabled\n";
     char record[sizeof(consent)];
-    int enabled = package_read_record(dir, "auto-remove", record, sizeof(record)) && !strcmp(record, consent);
+    int cleanup = !strcmp(name, "auto-clean");
+    const char *label = cleanup ? "package cleanup" : "dependency removal";
+    int enabled = package_read_record(dir, name, record, sizeof(record)) && !strcmp(record, consent);
     int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
     if (!strcmp(action, "enable")) {
-        if (!save_record(dir, "auto-remove", consent, sizeof(consent) - 1, 0600))
-            return "Cannot enable automatic dependency removal.";
+        if (!save_record(dir, name, consent, sizeof(consent) - 1, 0600))
+            return "Cannot enable automatic maintenance.";
         enabled = 1;
     } else if (!strcmp(action, "disable")) {
-        if (unlinkat(dir, "auto-remove", 0) && errno != ENOENT)
-            return "Cannot disable automatic dependency removal.";
+        if (unlinkat(dir, name, 0) && errno != ENOENT)
+            return "Cannot disable automatic maintenance.";
         enabled = 0;
     } else if (preview || sweep || !strcmp(action, "check")) {
-        if (!preview && !enabled) return sweep ? NULL : "Automatic dependency removal disabled.";
+        if (!preview && !enabled) {
+            if (sweep) return NULL;
+            return cleanup ? "Automatic package cleanup disabled." : "Automatic dependency removal disabled.";
+        }
+        if (cleanup) return package_clean(home, preview, sweep);
         struct srv_package_inventory *removed = malloc(sizeof(*removed));
         if (!removed) return "Cannot allocate dependency inventory.";
         const char *error = srv_package_store_error(
@@ -596,14 +616,15 @@ static const char *removal_settings(int dir, const char *home, const char *actio
         free(removed);
         return error;
     }
-    printf("Automatic dependency removal %s.\n", enabled ? "enabled" : "disabled");
+    printf("Automatic %s %s.\n", label, enabled ? "enabled" : "disabled");
     return NULL;
 }
 
 const char *package_repository(const char *home, int argc, char **argv) {
     int removal = !strcmp(argv[1], "auto-remove");
-    int sweep = removal && !strcmp(argv[2], "sweep");
-    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (removal && !sweep));
+    int maintenance = removal || !strcmp(argv[1], "auto-clean");
+    int sweep = maintenance && !strcmp(argv[2], "sweep");
+    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (maintenance && !sweep));
     if (dir < 0 && sweep && errno == ENOENT) return NULL;
     if (dir < 0) return "Repository unavailable. Run srvpkg update first.";
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
@@ -612,8 +633,15 @@ const char *package_repository(const char *home, int argc, char **argv) {
     int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
-        if (removal) error = removal_settings(dir, home, argv[2]);
-        else {
+        if (maintenance) {
+            error = maintenance_settings(dir, home, argv[1], argv[2]);
+            /* Deactivate first, then reclaim files even if removal was off.
+             * A cleanup failure cannot undo an already completed removal. */
+            if (!error && removal && (sweep || !strcmp(argv[2], "check"))) {
+                const char *warning = maintenance_settings(dir, home, "auto-clean", "sweep");
+                if (warning) fprintf(stderr, "Automatic package cleanup deferred. %s\n", warning);
+            }
+        } else {
             struct state *state = calloc(1, sizeof(*state));
             error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
             if (state) free(state->system_ca);
@@ -623,4 +651,10 @@ const char *package_repository(const char *home, int argc, char **argv) {
     if (fd >= 0) close(fd);
     close(dir);
     return error;
+}
+
+void package_clean_after_install(const char *home) {
+    char *args[] = {"srvpkg", "auto-clean", "sweep", NULL};
+    const char *error = package_repository(home, 3, args);
+    if (error) fprintf(stderr, "Automatic package cleanup deferred. %s\n", error);
 }

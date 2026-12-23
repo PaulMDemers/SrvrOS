@@ -197,6 +197,39 @@ rollback target, and any generation with a running executable. After
 files once its applications exit. Complete bundles installed independently
 with `srvapp` and profile settings and documents are kept.
 
+### Automatically clean inactive generations
+
+Automatic cleanup starts disabled in each profile. Preview the number of
+eligible generations and pending markers before enabling it. The preview
+also reports how many inactive generations have running executables.
+
+```sh
+srvpkg auto-clean status
+srvpkg auto-clean plan
+srvpkg auto-clean enable
+srvpkg auto-clean check
+srvpkg auto-clean disable
+```
+
+Enabling the setting saves consent without deleting files. A successful
+local or repository install, package removal, or automatic update check
+(including a desktop check) then runs the same cleanup as `srvpkg clean`.
+An enabled `auto-remove check` also triggers cleanup. When both policies
+are enabled, unused dependencies are deactivated before cleanup so their
+files can be reclaimed in the same pass. Neither policy enables the other.
+Catalog refresh alone leaves package files untouched.
+
+Use `auto-clean check` for an immediate offline pass while enabled. Preview
+and manual `clean` work with the setting disabled. The store lock protects
+active, rollback and running generations throughout the scan. If a group
+activation needs recovery, preview stops without modifying its records.
+A real pass first completes activation. A busy repository can defer an
+automatic pass. A cleanup error does not reverse a completed install or
+removal. Retry after the conflicting operation or application exits.
+
+Run `make vm-auto-clean` in SrvrAppRepo to exercise desktop cleanup and
+uninstall in a disposable profile.
+
 The install store serializes changes and managed bundle launches through Files,
 Search, and `srvapp`. These transactions cover process interruption. Physical
 power-loss recovery still needs qualification.
@@ -427,8 +460,9 @@ A pass checks active and rollback receipts under the store lock. It skips
 running dependencies and packages with a rollback generation. Removing a
 dependent first can free its own dependencies in the same pass. Shared
 dependencies remain until their last pin disappears. Each removal deactivates
-one package, so an interrupted pass can be retried. Profile data and inactive
-generations remain on disk. Run `srvpkg clean` separately to reclaim space.
+one package, so an interrupted pass can be retried. Profile data stays in
+place. Inactive generations remain until `srvpkg clean` or an opted-in
+automatic cleanup pass reclaims them.
 
 Run `make vm-auto-remove` in SrvrAppRepo to verify that rolling back Postcard
 keeps Hello available until Postcard itself is removed.
