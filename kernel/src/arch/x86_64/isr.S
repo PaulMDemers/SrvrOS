@@ -69,6 +69,20 @@ ISR_NOERR 46
 ISR_NOERR 47
 ISR_NOERR 128
 
+/* Only reachable through the parked S3 IDT. No calls, stack switches,
+ * tick accounting or EOI here. Clear IF in the saved RFLAGS so the
+ * probe can inspect in-service state before acknowledging the vector. */
+.macro S3_SAMPLE name result
+.global \name
+.type \name, @function
+\name:
+    movl $\result, s3_sample_vector(%rip)
+    andq $-513, 16(%rsp)
+    iretq
+.endm
+S3_SAMPLE s3_sample_timer, 32
+S3_SAMPLE s3_sample_other, 1
+
 .global isr_spurious
 .type isr_spurious, @function
 isr_spurious:

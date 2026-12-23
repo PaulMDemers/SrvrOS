@@ -66,10 +66,10 @@ bool syscall_io_safe(const struct isr_frame *frame);
 
 static struct idt_entry idt[IDT_ENTRY_COUNT];
 
-static void idt_set_gate(uint8_t vector, void (*handler)(void), uint8_t flags) {
+static struct idt_entry make_gate(void (*handler)(void), uint8_t flags) {
     uint64_t address = (uint64_t)handler;
 
-    idt[vector] = (struct idt_entry) {
+    return (struct idt_entry) {
         .offset_low = address & 0xffff,
         .selector = KERNEL_CODE_SELECTOR,
         .ist = 0,
@@ -78,6 +78,10 @@ static void idt_set_gate(uint8_t vector, void (*handler)(void), uint8_t flags) {
         .offset_high = (address >> 32) & 0xffffffff,
         .zero = 0,
     };
+}
+
+static void idt_set_gate(uint8_t vector, void (*handler)(void), uint8_t flags) {
+    idt[vector] = make_gate(handler, flags);
 }
 
 static const char *exception_name(uint64_t vector) {
@@ -114,6 +118,27 @@ static const char *exception_name(uint64_t vector) {
 
 static void idt_load(const struct descriptor_pointer *idtr) {
     __asm__ volatile ("lidt (%0)" : : "r"(idtr) : "memory");
+}
+
+/* The ordinary IDT stays intact. Keep exception handling, but prevent
+ * every external vector from entering a device owner during wake. */
+bool idt_s3_select(bool isolated, void (*timer)(void), void (*other)(void)) {
+    static struct idt_entry probe[IDT_ENTRY_COUNT] __attribute__((aligned(16)));
+    struct descriptor_pointer current;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; sidt %1" : "=r"(flags), "=m"(current) : : "memory");
+    if ((flags & (1ull << 9)) || current.limit != sizeof(idt)-1 ||
+        current.base != (uintptr_t)(isolated ? idt : probe)) return false;
+    if (isolated) {
+        if (!timer || !other) return false;
+        for (unsigned i=0; i<32; i++) probe[i]=idt[i];
+        for (unsigned i=32; i<IDT_ENTRY_COUNT; i++)
+            probe[i]=make_gate(i==IRQ_VECTOR_BASE ? timer : other, IDT_GATE_INTERRUPT);
+    }
+    struct descriptor_pointer next={sizeof(idt)-1, (uintptr_t)(isolated ? probe : idt)};
+    idt_load(&next);
+    __asm__ volatile ("sidt %0" : "=m"(current) : : "memory");
+    return current.base==next.base && current.limit==next.limit;
 }
 
 static uint64_t read_cr2(void) {

@@ -1,4 +1,4 @@
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "../../drivers/air62_input.h"
 #endif
 #ifdef SRVROS_PRO121_JITTER
@@ -2996,7 +2996,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
 #endif
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
 #endif
         if (kernel != 0 && previous != kernel) {
@@ -3265,7 +3265,7 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
         .struct_size = sizeof(copy),
     };
     if (!abi_user_struct_size(event,sizeof(copy),SRV_ABI_VERSION)) return -1;
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     /* Ring and MMIO access use the kernel root, as in the blit path.
      * Restore the caller before accessing its ABI buffer or yielding. */
     uint64_t flags=irq_save();
@@ -4994,7 +4994,13 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_sync();
         return;
     case SYS_POWEROFF:
-        frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
+        if (frame->rdi==SRV_SLEEP_QUERY || frame->rdi==SRV_SLEEP_REQUEST) {
+            uint64_t pid=process_pid(process_current());
+            bool request=frame->rdi==SRV_SLEEP_REQUEST;
+            if (!pid || !gui_server_is_owner(pid) || scheduler_current_user_thread_context())
+                frame->rax=(uint64_t)SRV_ERR_PERM;
+            else frame->rax=s3_desktop_sleep(pid,request)?0:(uint64_t)(request?SRV_ERR_BUSY:SRV_ERR_NOTSUP);
+        } else frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
         return;
     case SYS_SIGNAL_CONFIG:
         frame->rax = (uint64_t)syscall_signal_config(frame->rdi, frame->rsi);

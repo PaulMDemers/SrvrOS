@@ -432,7 +432,7 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     vm.wait()
 
 
-def desktop_workspace_image(temp, serial, cursor_settings=None):
+def desktop_workspace_image(temp, serial, cursor_settings=None, *, sample_files=0):
     volume = temp / "workspace.exfat"
     with volume.open("wb") as stream:
         stream.truncate(128 * 1024 * 1024)
@@ -442,6 +442,8 @@ def desktop_workspace_image(temp, serial, cursor_settings=None):
     files = {".workspace": f"SRVROS-WORKSPACE-V1 {serial}\n".encode(), "anchor.txt": b"workspace anchor\n"}
     if cursor_settings is not None:
         files["cursor-trial.conf"] = cursor_settings
+    for i in range(sample_files):
+        files[f"sample-{i:04d}.txt"] = b"sample\n"
     image.add_directory_files("srvros-work", files)
     mbr = bytearray(512)
     mbr[450] = 7

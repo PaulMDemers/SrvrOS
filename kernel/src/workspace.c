@@ -19,6 +19,10 @@ static bool failed;
 static bool comparison_poisoned;
 static uint64_t mount_generation, hold_serial;
 static struct {
+    uint64_t generation;
+    struct block_device *volume, *parent;
+} sleep_park;
+static struct {
     uint64_t token, generation;
     struct block_device *volume, *parent;
 } mount_hold;
@@ -64,11 +68,12 @@ static bool parse_uuid(const char *text, char compact[9], uint32_t *serial) {
     compact[n] = 0;
     return n == 8;
 }
-static struct block_device *find_volume(uint32_t serial) {
+static struct block_device *find_volume(uint32_t serial, struct block_device *only_disk) {
     struct block_device *found = NULL;
     for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         struct block_device *device = block_device_at(i);
         if (!device || !usb_storage_is_device(device)) continue;
+        if (only_disk && block_parent(device) != only_disk) return NULL;
         uint8_t b[512];
         if (!block_read(device, 0, b, sizeof(b))) continue;
         static const char magic[] = "EXFAT   ";
@@ -174,20 +179,68 @@ void workspace_status(void) {
     else console_printf("workspace: UUID=%s path=/work/srvros-work state=%s\n",
         active_uuid, failed || !fs_is_writable("/work") ? "write-failed" : "ready");
 }
-bool workspace_mount(const char *uuid) {
+bool workspace_sleep_parked(uint64_t generation) {
+    return generation && generation == sleep_park.generation && generation == mount_generation &&
+        sleep_park.volume && workspace_parked_device() == sleep_park.volume &&
+        block_parent(sleep_park.volume) == sleep_park.parent && block_device_online(sleep_park.parent) &&
+        !scratch.open && !scratch.poisoned && !workspace_image_busy();
+}
+
+uint64_t workspace_sleep_park(void) {
+    if (!active || sleep_park.generation || mount_generation == UINT64_MAX ||
+        !workspace_suspend_ready()) return 0;
+    uint64_t generation = mount_generation;
+    struct block_device *volume = active, *parent = block_parent(volume);
+    if (!workspace_unmount()) return 0;
+    sleep_park.generation = generation;
+    sleep_park.volume = volume;
+    sleep_park.parent = parent;
+    return workspace_sleep_parked(generation) ? generation : 0;
+}
+
+/* CPU0, before exposing a replacement transport. Only the parked
+ * partition is eligible. Discard cached data on both sides of the test. */
+bool workspace_sleep_inspect(struct block_device *parent, bool (*check)(void)) {
+    uint64_t ticket = sleep_park.generation;
+    struct block_device *volume = sleep_park.volume;
+    char compact[9];
+    uint32_t serial;
+    if (!parent || parent != sleep_park.parent || !workspace_sleep_parked(ticket) ||
+        volume->flush || scheduler_io_active() || !parse_uuid(active_uuid, compact, &serial) ||
+        !block_claim_available(parent, NULL) || vfs_lookup("/work")) return false;
+    block_forget(parent);
+    bool ok = false;
+    if (find_volume(serial, parent) == volume && workspace_sleep_parked(ticket) &&
+        exfat_mount_inspection("/work", volume)) {
+        bool valid = !fs_is_writable("/work") && marker_valid(compact) && (!check || check());
+        ok = fs_unmount("/work") && valid && !vfs_lookup("/work") &&
+            block_claim_available(parent, NULL) && workspace_sleep_parked(ticket);
+    }
+    block_forget(parent);
+    return ok;
+}
+
+static bool mount_checked(const char *uuid, uint64_t generation) {
     char compact[9]; uint32_t serial;
     if (!parse_uuid(uuid, compact, &serial)) { console_write("workspace: invalid UUID\n"); return false; }
     struct scope scope;
     if (!begin(&scope)) { end(&scope); return false; }
     bool ok = false;
     if (mount_hold.token || mount_generation==UINT64_MAX || workspace_image_busy() || scratch.open || scratch.poisoned || comparison_poisoned || active || vfs_lookup("/work")) { console_write("workspace: /work is busy\n"); goto out; }
-    struct block_device *device = find_volume(serial);
+    if (generation != sleep_park.generation) goto out;
+    if (generation) {
+        if (!workspace_sleep_parked(generation)) goto out;
+        /* Bypass stale cached boot sectors and exFAT metadata on resume. */
+        block_forget(sleep_park.parent);
+    }
+    struct block_device *device = find_volume(serial, NULL);
     struct block_device *parent = block_parent(device);
     if (!device || !parent || parent->write) {
         console_write("workspace: USB volume absent, ambiguous or already writable\n"); goto out;
     }
+    if (generation && (device != sleep_park.volume || parent != sleep_park.parent)) goto out;
     if (!fs_mount_block(fs_driver_named("exfat"), "/work", device, FS_NORMAL)) goto out;
-    if (!marker_valid(compact)) {
+    if (!marker_valid(compact) || (generation && !workspace_sleep_parked(generation))) {
         console_write("workspace: prepared marker missing or invalid\n");
         fs_unmount("/work"); goto out;
     }
@@ -198,6 +251,8 @@ bool workspace_mount(const char *uuid) {
         usb_storage_disable_volume_writes(device); fs_unmount("/work"); goto out;
     }
     active = device; parked = NULL; failed = false;
+    sleep_park.generation = 0;
+    sleep_park.volume = sleep_park.parent = NULL;
     mount_generation++;
     for (unsigned i = 0; i < 9; i++) active_uuid[i] = compact[i];
     console_write("workspace: ready at /work/srvros-work\n");
@@ -206,6 +261,27 @@ bool workspace_mount(const char *uuid) {
 out:
     end(&scope); return ok;
 }
+bool workspace_mount(const char *uuid) {
+    return mount_checked(uuid, 0);
+}
+
+bool workspace_sleep_reopen(uint64_t generation) {
+    return generation && mount_checked(active_uuid, generation);
+}
+
+/* Isolated boot probe only. Revoke write authority before readback.
+ * Never reuse a ticket, even if the diagnostic writer reports failure. */
+uint64_t workspace_sleep_commit(struct block_device *parent, bool (*write)(void), bool (*verify)(void)) {
+    uint64_t ticket = sleep_park.generation;
+    if (!parent || parent != sleep_park.parent || !write || !verify ||
+        !scheduler_s3_parked() || !workspace_sleep_parked(ticket) ||
+        !workspace_sleep_reopen(ticket)) return 0;
+    bool saved = write();
+    uint64_t next = workspace_sleep_park();
+    return saved && next > ticket && scheduler_s3_parked() &&
+        workspace_sleep_inspect(parent, verify) ? next : 0;
+}
+
 static bool flush_locked(bool process_files) {
     if (!active || failed) return false;
     struct block_device *parent = block_parent(active);

@@ -384,7 +384,90 @@ static void test_validated_owner_command(void) {
     }
     puts("usb-owner-command: PASS exact CDB/block/phase/CSW context, original full validation failures, explicit absent phases, unchanged callback and clock counts");
 }
+static unsigned inspection_fault;
+static bool inspect_block(struct block_device *p) {
+    assert(!irq_enabled && p==&block && !p->write && !p->flush);
+    assert(!usb_storage_enable_volume_writes(p));
+    if(inspection_fault==1)return true; /* Cached-only success must fail. */
+    struct usb_storage *s=p->private_data;
+    assert(s->probe_only && !usb_storage_inspect_readonly(s,inspect_block,true));
+    unsigned prior=calls;
+    s->busy=true;
+    assert(!sectors(s,0,1,true) && !sectors(s,s->sectors-1,2,false));
+    assert(command(s,(uint8_t[10]){0x35},10,true,NULL,0)<0 && calls==prior);
+    s->busy=false;
+    if(inspection_fault==2)fault=1;
+    static uint8_t bytes[8192];
+    if(!p->read(p,512,bytes,sizeof bytes))return false;
+    assert(!memcmp(bytes,disk+512,sizeof bytes));
+    if(inspection_fault==3)alias.write=write_blocks;
+    return inspection_fault!=4;
+}
+static void test_readonly_inspection(void) {
+    for(unsigned keep=0;keep<2;keep++)for(inspection_fault=0;inspection_fault<=4;inspection_fault++) {
+        reset();
+        memset(&alias,0,sizeof(alias));
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        assert(usb_storage_inspect_readonly(&storage,inspect_block,keep)==!inspection_fault);
+        assert(!writes && !syncs && !depth && !block.write && !block.flush);
+        if(keep && !inspection_fault)assert(!storage.retired && !storage.probe_only && !block.offline);
+        else assert(storage.retired && block.offline && !block.private_data && !storage.bulk);
+    }
+    memset(&alias,0,sizeof(alias));
+    puts("usb-storage: PASS read-only inspection, multiblock reads, retirement and write rejection");
+}
+
+static void test_reset_resume(void) {
+    static struct usb_storage fresh;
+    uint8_t before[512];
+    for(unsigned probe=0;probe<2;probe++)for(unsigned failure=0;failure<9;failure++) {
+        reset();
+        memset(&alias,0,sizeof(alias));
+        memset(&fresh,0,sizeof(fresh));
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        memcpy(before,disk,sizeof(before));
+        if(failure==1)disk[511]^=1;
+        if(failure==2)sector_bytes=1024;
+        if(failure==3)block.offline=true;
+        if(failure==4)alias.write=write_blocks;
+        if(failure==5)storage.busy=true;
+        if(failure==6)fault=1;
+        if(failure==7)storage.sectors=--block.block_count;
+        if(failure==8)storage.diagnostic_users=1;
+        unsigned n=calls;
+        bool ok=probe?usb_storage_verify_readonly(&storage,&fresh,&storage,bulk,before):
+                      usb_storage_resume_readonly(&storage,&fresh,&storage,bulk,before);
+        assert(ok==!failure);
+        if(failure==3 || failure==4 || failure==5 || failure==8)assert(calls==n);
+        assert(!writes && !syncs && gpt_scans==1 && !block.write && !block.flush);
+        if(probe) {
+            assert(block.private_data==&storage && storage.block==&block && !storage.retired && !fresh.block);
+            if(ok) {
+                assert(fresh.retired && !fresh.failed && !memcmp(fresh.data,before,sizeof(before)));
+                assert(!usb_storage_verify_readonly(&storage,&fresh,&storage,bulk,before));
+            }
+            continue;
+        }
+        assert(block.private_data==(failure?&storage:&fresh));
+        if(!failure) {
+            assert(!storage.block && storage.retired && fresh.block==&block);
+            assert(block.read(&block,0,before,sizeof(before)) && !memcmp(before,disk,sizeof(before)));
+        }
+    }
+    memset(&fresh,0,sizeof fresh);
+    fresh.probe_only=fresh.initializing=true;
+    fresh.bulk=bulk;
+    fresh.context=&storage;
+    fresh.sector_size=512;
+    unsigned prior=calls;
+    assert(!sectors(&fresh,0,1,true) && !sectors(&fresh,1,1,false) && !sectors(&fresh,0,2,false));
+    assert(command(&fresh,(uint8_t[10]){0x35},10,true,NULL,0)<0 && calls==prior);
+    puts("usb-storage: PASS isolated read without publication, replay or write");
+    puts("usb-storage: PASS private resume, geometry and sector comparison, write and owner refusals");
+}
 int main(void) {
+    test_reset_resume();
+    test_readonly_inspection();
     test_content_commands();
     test_validated_owner_command();
     test_retire();
@@ -460,7 +543,7 @@ int main(void) {
 
 void latency_usb(uint64_t bytes,uint8_t opcode) { (void)bytes; (void)opcode; }
 
-void scheduler_io_checkpoint(void) { assert(!depth || storage.busy);checkpoints++;clock_us+=checkpoint_delay; }
+void scheduler_io_checkpoint(void) { assert(!depth || (block.private_data && ((struct usb_storage *)block.private_data)->busy));checkpoints++;clock_us+=checkpoint_delay; }
 
 bool block_claim_available(struct block_device *d,struct block_device *except) { (void)d;(void)except;return !claim_busy; }
 

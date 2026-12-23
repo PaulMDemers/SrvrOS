@@ -260,6 +260,50 @@ void xhci_set_vertical_study(bool enabled);
 void xhci_set_trackpad_gestures(bool enabled);
 /* Exclusive boot-owner entry: repeated calls preserve existing DMA records. */
 void xhci_init(void);
+/* Boot-only, direct USB storage. Caller owns the unmounted workspace,
+ * with writes revoked, on CPU0. A failed rehearsal forbids reopening. */
+struct block_device;
+void xhci_init_workspace_only(void);
+enum xhci_sleep_mode { XHCI_SLEEP_LINK, XHCI_SLEEP_AIR72, XHCI_SLEEP_Q35, XHCI_SLEEP_RESET };
+/* Synchronous read-only inspection while the hot-plug worker is offline. */
+struct xhci_sleep_ops {
+    bool (*inspect)(struct block_device *);
+    bool (*record)(struct block_device *);
+};
+/* Disposable Q35 guest. The callback must complete a vector wake and
+ * recover the PCI BAR with memory decoding and bus mastering still off. */
+bool xhci_sleep_q35(struct block_device *parent, bool (*suspend)(void), struct xhci_sleep_ops ops);
+struct pci_device;
+/* Air S3 terminal pilot. Only MATCH admits a legacy handoff and
+ * halted reset. No outcome authorizes transfers or restoring DMA. */
+enum xhci_air72_result {
+    XHCI_AIR_OWNER, XHCI_AIR_ABSENT, XHCI_AIR_HEADER, XHCI_AIR_NOT_READY,
+    XHCI_AIR_COMMAND, XHCI_AIR_STATUS, XHCI_AIR_LATENCY, XHCI_AIR_CHANGED, XHCI_AIR_MATCH
+};
+/* One fresh keyboard after the verified workspace handoff. Air7,2
+ * requires its original combined keyboard and trackpad on port 5. */
+bool xhci_resume_input(void);
+/* The caller pins the recovered Home mount while attaching the top case. */
+/* Single attended Air transition. The caller pins the mounted workspace
+ * during attachment and freezes Home before retiring the poll worker. */
+bool xhci_air72_start_input(void);
+bool xhci_air72_park_input(void);
+bool xhci_resume_home_input(struct block_device *mounted_parent);
+bool xhci_air72_baseline(void);
+enum xhci_air72_result xhci_air72_wake(const struct pci_device *device);
+enum xhci_air72_reset_result {
+    XHCI_AIR_RESET_REFUSED, XHCI_AIR_LEGACY, XHCI_AIR_BIOS, XHCI_AIR_SMI,
+    XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_STALE, XHCI_AIR_RESET_OK
+};
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *device);
+bool xhci_air72_reserve(struct xhci_sleep_ops ops);
+enum xhci_air72_command_result {
+    XHCI_AIR_BIND, XHCI_AIR_RUN, XHCI_AIR_COMPLETION, XHCI_AIR_STOP, XHCI_AIR_DONE,
+    XHCI_AIR_LINK, XHCI_AIR_DESCRIPTOR, XHCI_AIR_SERIAL, XHCI_AIR_ENDPOINTS,
+    XHCI_AIR_MEDIA, XHCI_AIR_FINAL, XHCI_AIR_WORKSPACE, XHCI_AIR_RECEIPT
+};
+enum xhci_air72_command_result xhci_air72_command(const struct pci_device *device, bool (*dma_ready)(void));
+bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);
 bool xhci_hotplug_start(void);
 bool xhci_hotplug_finish(void);
 /* Terminal CPU0/kernel-CR3 shutdown. Blocks admission immediately; retry false

@@ -3,7 +3,7 @@
  * recovery target. The two private slots keep their translations for the
  * whole presentation session. Only a completed retirement changes front. */
 #include <srvros/display_present.h>
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "air62_input.h"
 static struct air62_counts desk_input;
 #endif
@@ -51,6 +51,10 @@ static struct {
     uint32_t *image[2];
     struct bdw_damage damage;
     unsigned front,target;
+#ifdef SRVROS_AIR72_DIM
+    unsigned saved_front;
+    bool parked,reset_plane;
+#endif
     bool prepared,active,bound,fault,changed;
     void (*checkpoint)(void *);
     void *arg;
@@ -59,6 +63,12 @@ static struct {
 } desk;
 
 /* Platform operations run in the kernel address space on the display CPU. */
+static uint32_t desk_control(void) {
+#ifdef SRVROS_AIR72_S3_HOME
+    if (desk.reset_plane) return DESK_CONTROL & ~(1u<<30);
+#endif
+    return DESK_CONTROL;
+}
 static bool desk_guard(void);
 static bool desk_readers(void);
 static bool desk_vector(bool bound);
@@ -119,7 +129,7 @@ static bool desk_fail(void)
 {
     /* Includes ambiguous stores and timeouts. Never retry an arm, unmap,
      * or reopen the console over an unknown live surface. */
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     desk_input=air62_input_end();
 #endif
     desk.fault=true;
@@ -129,7 +139,7 @@ static bool desk_fail(void)
 static bool desk_live(unsigned slot)
 {
     return slot<=DESK_ORIGINAL && !desk.fault && desk_guard() && desk_readers() &&
-        desk_load(0x70180)==DESK_CONTROL && desk_load(0x70188)==DESK_STRIDE &&
+        desk_load(0x70180)==desk_control() && desk_load(0x70188)==DESK_STRIDE &&
         desk_load(0x6001c)==DESK_SOURCE && !desk_load(0x701a4) &&
         (desk_load(0x7019c)&~8u)==desk_gpu[slot] &&
         desk_load(0x701ac)==desk_gpu[slot];
@@ -164,12 +174,15 @@ static void desk_count_run(uint32_t latch,uint64_t at)
     }
 }
 
-static bool desk_event_start(void)
+static bool desk_event_start(bool new_session)
 {
     if (desk.events || !desk_live(DESK_ORIGINAL) || !desk_event_alias()) return false;
     desk.last_latch=0;
-    desk.requests=desk.exceptions=desk.noops=0;
-    desk.streak=desk.streak_us=desk.longest=desk.longest_us=0;
+    desk.streak=desk.streak_us=0;
+    if (new_session) {
+        desk.requests=desk.exceptions=desk.noops=0;
+        desk.longest=desk.longest_us=0;
+    }
     desk.previous_rotation=false;
     desk.mask=desk_load(DESK_IMR);
     desk.enable=desk_load(DESK_IER);
@@ -336,12 +349,12 @@ static bool desk_switch(unsigned target)
         .root=desk.root,.epoch=desk.token.epoch,.sequence=++desk.sequence,
         .admitted_at=desk_clock(),.ggtt_address_bytes=0x100000000ull,
         .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=DESK_BYTES,
-        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=DESK_CONTROL,.stride=DESK_STRIDE}};
+        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=desk_control(),.stride=DESK_STRIDE}};
     struct bdw_flip_io io={&desk,desk_proof,desk_read,desk_write,desk_now};
     if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
     for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {
         if (!desk_pause()) return false;
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         /* One bounded FIFO inspection per millisecond of ordinary rotation.
          * Never service USB during the initial flip or firmware handback. */
         if (target!=DESK_ORIGINAL && desk.front!=DESK_ORIGINAL && i<32 && !(i&1) &&
@@ -406,8 +419,8 @@ static bool desk_begin(void)
     if (!desk_available() || desk.active || desk.bound || desk.front!=DESK_ORIGINAL ||
         !desk_live(DESK_ORIGINAL) || !desk_bind(true)) return desk_fail();
     desk.bound=desk.active=true;
-    if (!desk_event_start()) return desk_fail();
-#ifdef SRVROS_AIR71_INPUT
+    if (!desk_event_start(true)) return desk_fail();
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     air62_input_begin();
 #endif
     ++desk.sessions;
@@ -440,10 +453,46 @@ static bool desk_frame(const void *src,uint64_t pitch)
     return true;
 }
 
+#ifdef SRVROS_AIR72_DIM
+/* The compositor is frozen under its existing presentation lease. Keep
+ * CPU staging, both pinned images, their damage and the current front.
+ * While the panel is dark no private surface may remain reachable by
+ * scanout. Power-loss recovery must first reconstruct the original pipe,
+ * timing and GGTT. Never assume firmware preserved any of those. */
+static bool desk_lid_blank(bool blank)
+{
+    if (!desk_active()) return false;
+    if (blank) {
+        if (desk.parked || !desk.bound || !desk_live(desk.front) ||
+            !desk_vector(true) || !desk_event_idle() || !desk_blank(true)) return false;
+        desk.saved_front=desk.front;
+        if ((desk.front!=DESK_ORIGINAL && !desk_switch(DESK_ORIGINAL)) ||
+            !desk_live(DESK_ORIGINAL) || !desk_event_stop() || !desk_bind(false)) return desk_fail();
+        desk.bound=false;
+        desk.parked=true;
+        return true;
+    }
+    if (desk.parked) {
+        if (desk.bound || desk.front!=DESK_ORIGINAL || desk.saved_front>DESK_ORIGINAL ||
+            !desk_live(DESK_ORIGINAL) || !desk_bind(true)) return desk_fail();
+        desk.bound=true;
+        if (!desk_event_start(false) ||
+            (desk.saved_front!=DESK_ORIGINAL && !desk_switch(desk.saved_front)) ||
+            !desk_live(desk.saved_front) || !desk_vector(true)) return desk_fail();
+        desk.parked=false;
+    }
+    /* Retrying an uncertain backlight change must never replay a flip. */
+    return desk_blank(false);
+}
+#endif
+
 static bool desk_end(void)
 {
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     desk_input=air62_input_end();
+#endif
+#ifdef SRVROS_AIR72_DIM
+    if (desk.parked && !desk_lid_blank(false)) return desk_fail();
 #endif
 #if defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
     if (!desk_dim_end()) return desk_fail();
@@ -457,7 +506,7 @@ static bool desk_end(void)
 
 static const struct display_present_backend desk_backend={
 #ifdef SRVROS_AIR72_DIM
-    .idle_dim=desk_idle_dim,.brightness=desk_brightness,
+    .blank=desk_lid_blank,.idle_dim=desk_idle_dim,.brightness=desk_brightness,
 #elif defined(SRVROS_AIR71_SERVICES)
     .brightness=desk_brightness,
 #endif

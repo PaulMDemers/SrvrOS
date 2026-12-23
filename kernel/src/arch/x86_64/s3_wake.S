@@ -115,6 +115,8 @@ s3_wake_long:
     movw %ax, %ss
     movw %ax, %ds
     movw %ax, %es
+.global s3_wake_dispatch
+s3_wake_dispatch:
     jmp *s3_wake_return(%rip)
 .balign 8
 s3_wake_return:
@@ -143,12 +145,16 @@ s3_wake_end:
 .balign 8
 .Lreturn_stack: .quad 0
 .Lreturn_cr4: .quad 0
+.Lreturn_cr3: .quad 0
+.global s3_resume_wake_cr3
+s3_resume_wake_cr3: .quad 0
 .global s3_resume_firmware_pat
 s3_resume_firmware_pat: .quad 0
 .Lreturn_gdtr: .skip 10
 .Lreturn_idtr: .skip 10
-.Lreturn_native: .byte 0
+.Lreturn_ports: .long 0
 .Lreturn_rtc_base: .byte 0
+.Lawake: .byte 0
 .balign 2
 .global s3_resume_pm1_status, s3_resume_lid_status
 s3_resume_pm1_status: .word 0
@@ -157,7 +163,7 @@ s3_resume_lid_status: .byte 0
 .text
 .global s3_fixture_enter, s3_fixture_resume
 .type s3_fixture_enter, @function
-s3_fixture_enter:
+.macro save_context
     pushq %rbp
     pushq %rbx
     pushq %r12
@@ -165,14 +171,20 @@ s3_fixture_enter:
     pushq %r14
     pushq %r15
     movq %rsp, .Lreturn_stack(%rip)
+    movq %cr3, %rax
+    movq %rax, .Lreturn_cr3(%rip)
     movq %cr4, %rax
     movq %rax, .Lreturn_cr4(%rip)
     sgdt .Lreturn_gdtr(%rip)
     sidt .Lreturn_idtr(%rip)
-    movb %dl, .Lreturn_native(%rip)
+.endm
+s3_fixture_enter:
+    save_context
+    movb $0, .Lawake(%rip)
+    movl %r8d, .Lreturn_ports(%rip)
     movb %cl, .Lreturn_rtc_base(%rip)
     wbinvd
-    movl %edx, %r8d
+    movzbl %dl, %r8d
     movl %edi, %edx
     movb $0xa0, %al
     outb %al, $0x80
@@ -183,7 +195,7 @@ s3_fixture_enter:
      * Leave the FACS vector installed while hardware completes entry. */
     testl %r8d, %r8d
     jz .Lsleep_returned
-    movw $0x400, %dx
+    movw .Lreturn_ports(%rip), %dx
     movl $1000000, %ecx
 .Lwait_for_sleep:
     inw %dx, %ax
@@ -197,19 +209,69 @@ s3_fixture_enter:
     jmp .Lunwind
 .size s3_fixture_enter, . - s3_fixture_enter
 
+/* Awake only. Jump into the copied page at its final indirect branch.
+ * Use the actual private-root return, status sampler and stack unwind.
+ * No sleep write, segment reload, POST or alarm access on this path. */
+.global s3_test_dispatch
+.type s3_test_dispatch, @function
+s3_test_dispatch:
+    save_context
+    movb $1, .Lawake(%rip)
+    movb $0, .Lreturn_rtc_base(%rip)
+    movl %edx, .Lreturn_ports(%rip)
+    movq %rdi, %r8
+    movq %rsi, %r9
+    movl $0x277, %ecx
+    rdmsr
+    movl %eax, %esi
+    movl %edx, %edi
+    movq %r8, %cr3
+    jmp *%r9
+.size s3_test_dispatch, . - s3_test_dispatch
+
+/* Only the private trampoline targets this higher-half entry. Both roots
+ * share this code and data. Restore the kernel root before using a stack,
+ * preserving the firmware PAT in EDI:ESI. */
+.global s3_private_resume
+.type s3_private_resume, @function
+s3_private_resume:
+    movq %cr3, %rax
+    movq %rax, s3_resume_wake_cr3(%rip)
+    movq .Lreturn_cr3(%rip), %rax
+    movq %rax, %cr3
+    jmp s3_fixture_resume
+.size s3_private_resume, . - s3_private_resume
+
+/* No stack on the wake path. Preserve EDI:ESI (the firmware PAT).
+ * Use the same reads in an awake trial and in the first wake code. */
+.macro sample_status
+    xorl %eax, %eax
+    inw %dx, %ax
+    shrl $16, %edx
+    jz 993f
+    movl %eax, %ecx
+    xorl %eax, %eax
+    inb %dx, %al
+    shll $16, %eax
+    orl %ecx, %eax
+993:
+.endm
+
+.global s3_read_status
+.type s3_read_status, @function
+s3_read_status:
+    movl %edi, %edx
+    sample_status
+    ret
+.size s3_read_status, . - s3_read_status
+
 .type s3_fixture_resume, @function
 s3_fixture_resume:
-    /* Capture native wake status before restoring any ACPI registers or
-     * touching drivers. The fixed ports are gated by the Apple FADT. */
-    cmpb $0, .Lreturn_native(%rip)
-    je .Lresume_stack
-    movw $0x400, %dx
-    inw %dx, %ax
+    movl .Lreturn_ports(%rip), %edx
+    sample_status
     movw %ax, s3_resume_pm1_status(%rip)
-    movw $0x424, %dx
-    inb %dx, %al
+    shrl $16, %eax
     movb %al, s3_resume_lid_status(%rip)
-.Lresume_stack:
     movl %esi, s3_resume_firmware_pat(%rip)
     movl %edi, s3_resume_firmware_pat+4(%rip)
     movq .Lreturn_stack(%rip), %rsp
@@ -217,9 +279,12 @@ s3_fixture_resume:
     movq %rax, %cr4
     lgdt .Lreturn_gdtr(%rip)
     lidt .Lreturn_idtr(%rip)
+    cmpb $0, .Lawake(%rip)
+    jne .Lreturned
     rtc_stage .Lreturn_rtc_base(%rip), S3_RTC_STACK
     movb $0xa4, %al
     outb %al, $0x80
+.Lreturned:
     movl $1, %eax
 .Lunwind:
     popq %r15

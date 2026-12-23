@@ -30,7 +30,7 @@ struct usb_storage {
     /* Read-only controller diagnostics, called only when displaying a failure. */
     void (*diagnose)(void *);
     void (*transfer_timing)(void *, struct usb_bulk_timing *);
-    bool failed, busy, services, retiring, retired, initializing;
+    bool failed, busy, services, retiring, retired, initializing, probe_only;
 #ifdef SRVROS_SELFHOST
     bool removable;
 #endif
@@ -117,5 +117,15 @@ bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
 bool usb_storage_enable_volume_writes(struct block_device *device);
 bool usb_storage_disable_volume_writes(struct block_device *device);
+/* Storage-only boot after controller reset. The caller must first match
+ * the original device descriptors, serial number and physical port. */
+bool usb_storage_resume_readonly(struct usb_storage *old, struct usb_storage *fresh,
+    void *context, usb_bulk_fn bulk, const uint8_t sector[512]);
+/* Exclusive CPU0 inspection of the replacement. Retire it on failure
+ * or when the caller is going straight to platform reset. */
+bool usb_storage_inspect_readonly(struct usb_storage *s, bool (*check)(struct block_device *), bool keep);
+/* Same media checks without publishing a transport or changing aliases. */
+bool usb_storage_verify_readonly(struct usb_storage *old, struct usb_storage *fresh,
+    void *context, usb_bulk_fn bulk, const uint8_t sector[512]);
 bool usb_storage_attach(struct usb_storage *, void *, usb_bulk_fn, bool writable);
 #endif

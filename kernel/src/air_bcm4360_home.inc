@@ -17,6 +17,10 @@ static bool home_services;
 #ifndef SRVROS_AIR71_WIFI_HOME
 static bool bcm_battery_started,home_hotplug;
 #endif
+#ifdef SRVROS_AIR72_S3_HOME
+static bool home_sleep_requested;
+static void air72_home_suspend(void);
+#endif
 
 /* The early radio path bypasses the general monitor's service startup.
  * Keep optional devices independent and leave all timed profiles alone.
@@ -30,12 +34,23 @@ static void home_services_start(void) {
     audio_init_air71();
 #else
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
+    /* deskd reads the light profile once at startup. Install it before
+     * spawning Home and retain the profile and its counters across S3. */
     home_services=true;
     thermal_init();
-    bcm_battery_started=smc_air72_home_init();
+    bool smc_ready=true;
+#ifdef SRVROS_AIR72_S3_HOME
+    if(home_sleep_requested)smc_ready=smc_air72_signal_release();
+#endif
+    bcm_battery_started=smc_ready && smc_air72_home_init(true);
     gui_light_air72();
     audio_init_air72();
-    home_hotplug=xhci_hotplug_start();
+    /* The S3 image reconstructed just the direct drive and top case.
+     * Keep the deferred reader and hub out of normal enumeration. */
+#ifdef SRVROS_AIR72_S3_HOME
+    if(!home_sleep_requested)
+#endif
+        home_hotplug=xhci_hotplug_start();
     console_printf("air72-home: services=1 hotplug=%u smc=%u\n",
         (uint64_t)home_hotplug,(uint64_t)bcm_battery_started);
 #endif
@@ -124,6 +139,9 @@ static bool bcm_desktop_start(void) {
 #ifdef SRVROS_AIR71_RECONNECT
                     "--home-apps --wifi-reconnect");
 #else
+#ifdef SRVROS_AIR72_S3_HOME
+                    home_sleep_requested?"--home-apps --air72-sleep-check":
+#endif
                     bcm_discharge?"--home-apps --wifi-discharge":
                     bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
 #endif
@@ -152,6 +170,10 @@ static bool bcm_desktop_start(void) {
 static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
+
+#ifndef SRVROS_AIR71_WIFI_HOME
+#include "air72_lid.inc"
+#endif
 
 static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;
@@ -206,6 +228,9 @@ bool air_bcm4360_adaptive(void) {
 
 bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
     if(!bcm_is_owner() || bcm_state()!=BCM_RUNNING)return false;
+#ifdef SRVROS_AIR72_S3_HOME
+    air72_notify_link();
+#endif
     if(bcm_discharge)discharge_observe();
     if(bcm_power)connected_observe(epoch,polls,packets,beacons);
     return bcm_desktop_wait(air_bcm4360_adaptive()?5:1);

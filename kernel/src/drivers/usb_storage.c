@@ -293,6 +293,28 @@ static void record_error(struct usb_storage *s, uint8_t opcode, uint8_t phase,
 static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
     bool in, void *data, uint32_t length) {
     if (s->failed || cdb_len==0 || cdb_len>16 || length>sizeof(s->data)) return -1;
+    /* Discovery is limited to sector zero. During the subsequent
+     * filesystem inspection allow only bounded READ(10) commands. */
+    if(s->probe_only && s->block) {
+        uint32_t count=(uint32_t)length/512;
+        if(!s->busy || s->retired || s->retiring || s->failed || s->initializing ||
+           s->block->private_data!=s || s->block->write || s->block->flush ||
+           !in || cdb_len!=10 || cdb[0]!=0x28 || data!=s->data || !count ||
+           length>sizeof(s->data) || length!=count*512 || s->sector_size!=512 ||
+           ((uint32_t)cdb[7]<<8|cdb[8])!=count || (uint64_t)be32(cdb+2)+count>s->sectors)return -1;
+    } else if(s->probe_only) {
+        if(!s->initializing || s->retired || (length && !in))return -1;
+        switch(cdb[0]) {
+        case 0: if(cdb_len!=6 || length)return -1;break;
+        case 3: if(cdb_len!=6 || length!=18)return -1;break;
+        case 0x12: if(cdb_len!=6 || length!=36)return -1;break;
+        case 0x25: if(cdb_len!=10 || length!=8)return -1;break;
+        case 0x28:
+            if(cdb_len!=10 || length!=512 || be32(cdb+2) || cdb[7] || cdb[8]!=1)return -1;
+            break;
+        default:return -1;
+        }
+    }
     uint8_t cbw[31]={0}, csw[13]={0};
     struct commit_command_anchor anchor={0};
     uint32_t actual=0, transferred=0, tag=++s->tag;
@@ -324,7 +346,7 @@ static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
         /* A short data transfer ends the phase. Do not consume its CSW as
          * another data chunk; the existing status/residue checks decide it. */
         if(actual<chunk)break;
-        if(transferred<length)timed_checkpoint();
+        if(transferred<length && !s->probe_only)timed_checkpoint();
     }
     phase = 3;
     actual=0; reason="csw-transfer";
@@ -349,7 +371,7 @@ static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
     phase = 4;
     reason="data-length";
     if (le32(csw+8)!=0 || transferred!=length) goto bad;
-    timed_checkpoint();
+    if(!s->probe_only)timed_checkpoint();
     commit_command_done(s,cdb,cdb_len,content_observed,true,&anchor);
     content_command_end(content_observed,true);
     return 0;
@@ -358,7 +380,7 @@ bad:
     if(s->block)block_invalidate(s->block);
     record_error(s,cdb[0],phase,reason,tag,(phase==2 || phase==4)?transferred:actual,csw);
     s->error_status=255; /* No trustworthy command status. */
-    console_printf("usb-storage: transport failed; device quarantined commands=%u\n",s->commands);
+    if(!s->probe_only)console_printf("usb-storage: transport failed; device quarantined commands=%u\n",s->commands);
     commit_command_done(s,cdb,cdb_len,content_observed,false,&anchor);
     content_command_end(content_observed,false);
     return -1;
@@ -485,7 +507,7 @@ bool usb_storage_enable_volume_writes(struct block_device *device) {
     if(!usb_storage_is_device(device)) {restore_irq(flags);return false;}
     struct block_device *parent = block_parent(device);
     struct usb_storage *storage = parent->private_data;
-    if(!storage || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
+    if(!storage || storage->probe_only || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
     parent->write = write_blocks;
     parent->flush = flush;
     bool ok=block_enable_partition_writes(device);restore_irq(flags);return ok;
@@ -508,7 +530,7 @@ bool usb_storage_disable_volume_writes(struct block_device *device) {
     return true;
 }
 
-static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
+static bool probe_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk) {
     /* Published callbacks, geometry and aliases belong to this boot lifetime. */
     if(!s || !bulk || s->block || s->failed || s->busy)return false;
     s->context=context; s->bulk=bulk;
@@ -536,6 +558,85 @@ static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,
     /* READ(10)/WRITE(10) only, sector sizes supported by the block cache. */
     if(last==UINT32_MAX || bytes<512 || bytes>4096 || (bytes&(bytes-1))) return false;
     s->sectors=(uint64_t)last+1; s->sector_size=bytes;
+    return true;
+}
+
+/* The old driver is unreachable after HCRST. Keep the same read-only
+ * block object and partition aliases. Probe the replacement privately
+ * and never register a second disk or scan a new partition table. */
+static bool resume_source(struct usb_storage *s,struct block_device *p) {
+    if(!s || !p || s->block!=p || p->private_data!=s || !p->used || p->offline || p->backing ||
+       p->read!=read_blocks || p->write || p->flush || s->failed || s->busy || s->initializing ||
+       s->retiring || s->retired || s->diagnostic_users || s->sector_size!=512 ||
+       p->block_size!=512 || !s->sectors || s->sectors!=p->block_count)return false;
+    for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
+        struct block_device *a=block_device_at(i);
+        if(a && block_parent(a)==p && (a->write || a->flush))return false;
+    }
+    return true;
+}
+
+static bool recover_media(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512],bool publish) {
+    uint64_t flags=save_irq();
+    struct block_device *p=old?old->block:NULL;
+    bool ok=false;
+    if(!sector || !context || !fresh || fresh==old || !resume_source(old,p) || old->bulk!=bulk ||
+       fresh->initializing || fresh->retiring || fresh->retired || fresh->diagnostic_users ||
+       fresh->context || fresh->block || fresh->failed || fresh->busy || scheduler_io_active())goto out;
+    fresh->probe_only=true;
+    fresh->initializing=true;
+    ok=probe_storage(fresh,context,bulk) && fresh->sectors==old->sectors &&
+        fresh->sector_size==old->sector_size && sectors(fresh,0,1,false);
+    fresh->initializing=false;
+    if(ok)for(unsigned i=0;i<512;i++)if(fresh->data[i]!=sector[i]) {ok=false;break;}
+    ok=ok && !fresh->failed && !fresh->retiring && !fresh->retired &&
+        !fresh->busy && !fresh->block && resume_source(old,p);
+    if(!publish) {
+        /* Keep the old block owner and retire the unpublished transport. */
+        fresh->retired=true;
+        fresh->failed=!ok;
+    } else if(ok) {
+        for(unsigned i=0;i<sizeof(fresh->name);i++)fresh->name[i]=old->name[i];
+        fresh->probe_only=false;
+        fresh->block=p;
+        old->block=NULL;
+        old->retired=old->failed=true;
+        p->private_data=fresh;
+    } else fresh->failed=true;
+out:
+    restore_irq(flags);
+    return ok;
+}
+
+bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+    return recover_media(old,fresh,context,bulk,sector,true);
+}
+
+bool usb_storage_inspect_readonly(struct usb_storage *s,bool (*check)(struct block_device *),bool keep) {
+    uint64_t flags=save_irq();
+    struct block_device *p=s?s->block:NULL;
+    bool ok=false;
+    if(check && !scheduler_io_active() && resume_source(s,p) && !s->probe_only) {
+        uint64_t commands=s->commands;
+        s->probe_only=true;
+        ok=check(p) && s->commands>commands && !scheduler_io_active() && resume_source(s,p);
+        if(ok && keep)s->probe_only=false;
+        else if(!usb_storage_retire(s))ok=false;
+    }
+    restore_irq(flags);
+    return ok;
+}
+
+bool usb_storage_verify_readonly(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+    return recover_media(old,fresh,context,bulk,sector,false);
+}
+
+static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
+    if(!probe_storage(s,context,bulk))return false;
+    uint32_t bytes=s->sector_size;
     for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
         s->name[0]='u'; s->name[1]='s'; s->name[2]='b';
         unsigned pos=3; if(i>=10) s->name[pos++]='0'+i/10;

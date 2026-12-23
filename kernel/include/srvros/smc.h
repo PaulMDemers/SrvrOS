@@ -46,7 +46,16 @@ struct smc_power_trace {
 };
 bool smc_air62_battery_init(void);
 bool smc_air72_battery_init(void);
-bool smc_air72_home_init(void);
+bool smc_air72_home_init(bool lid);
+/* Storage-only S3 trial. One synchronous owner for the write-only keyboard light. */
+bool smc_air72_signal_start(void);
+bool smc_air72_signal_release(void);
+bool smc_air72_signal_finish(unsigned code);
+struct air72_lid_status {
+    uint64_t samples, sampled_us;
+    bool valid, closed, stable, light_busy;
+};
+bool smc_air72_lid_status(struct air72_lid_status *out);
 bool smc_air62_sensors_init(void);
 bool smc_air62_light_init(void);
 bool smc_air62_range_init(bool attended);

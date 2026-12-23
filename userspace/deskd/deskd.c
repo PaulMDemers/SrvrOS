@@ -307,6 +307,7 @@ struct session {
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     unsigned wifi_flags;
+    bool sleep_profile,sleep_available;
     long gateway_pid;
     bool gateway_started,gateway_passed;
     uint64_t gateway_notice_until;
@@ -1118,7 +1119,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_SLEEP,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1167,6 +1168,11 @@ static void wifi_update(struct session *s) {
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
+    bool sleep=s->sleep_profile && (s->wifi_flags&SRV_WIFI_CONNECTED) && srv_poweroff(SRV_SLEEP_QUERY)==0;
+    if(sleep!=s->sleep_available) {
+        s->sleep_available=sleep;
+        if(s->scene.menu.font)global_menu_rebuild(s);
+    }
     if(s->usb_home && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
        !strcmp(v.adapter,"Broadcom BCM4360"))gateway_start(s,true);
     const char *label=available?wifi_label(&v):"";
@@ -1546,6 +1552,7 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SOUND,launching,"Sound controls…",""},
         {GLOBAL_CAPTURE,launching | (s->capture.busy || s->capture_pending?DESK_MENU_DISABLED:0),"Save screenshot","Cmd-Shift-3"},
         {0,DESK_MENU_SEPARATOR,"",""},
+        {GLOBAL_SLEEP,launching,"Sleep",""},
         {GLOBAL_RESTART,launching,"Restart…",""},
         {GLOBAL_LOCK_SCREEN,launching,"Lock Screen","Ctrl-Cmd-Q"},
         {GLOBAL_SWITCH_USER,launching,"Switch User…","Cmd-Shift-L"},
@@ -1563,6 +1570,7 @@ static void global_menu_rebuild(struct session *s) {
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
         if(id==GLOBAL_DIAGNOSTICS && !s->usb_home)continue;
+        if(id==GLOBAL_SLEEP && !s->sleep_available)continue;
         if(s->usb_home && (id==GLOBAL_SWITCH_PROFILE || id==GLOBAL_SHUTDOWN || id==GLOBAL_PROFILES))continue;
         if((id==GLOBAL_RETRY_SETTINGS || id==GLOBAL_DISCARD_SETTINGS) &&
            (!s->usb_home || !s->save_failed || s->exiting))continue;
@@ -1669,6 +1677,18 @@ static void sound_action(struct session *s,uint32_t id) {
 }
 static void global_menu_action(struct session *s,uint32_t id) {
     if(!id) return;
+    if(id==GLOBAL_SLEEP) {
+        if(!s->sleep_available || s->exiting)return;
+        if(!s->save_failed && !s->preferences.job.busy && !s->capture.busy && !s->capture_pending &&
+           srv_poweroff(SRV_SLEEP_REQUEST)==0) {
+            s->sleep_available=false;
+            global_menu_rebuild(s);
+        } else {
+            strcpy(s->scene.notice,"Sleep unavailable. Check AC and lid, then wait for audio and files to finish.");
+            desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        }
+        return;
+    }
     if(id<65536) {
         int i=s->scene.focus;if(i<0 || session_client(s,i)->closing) return;
         struct desk_packet p=desk_packet_new(DESK_MENU_ACTION);p.value=id;p.serial=session_client(s,i)->menus.revision;
@@ -1761,6 +1781,58 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id>=GLOBAL_WINDOW)for(int i=0;i<session_capacity(s);i++)
         if(session_client(s,i)->pid && !session_client(s,i)->closing && session_client(s,i)->identity==id-GLOBAL_WINDOW) { focus(s,i);break; }
 }
+/* Attended Air image only. Exercise the normal menu action, then
+ * require a fresh connected generation before requesting normal exit. */
+struct sleep_check {
+    uint64_t start, next, since, owner, previous;
+    unsigned requested;
+    bool done;
+};
+
+static void sleep_check_tick(struct session *s,struct sleep_check *check,uint64_t now) {
+    if(check->done || s->exiting || now<check->next)return;
+    check->next=now+250000;
+    if(now-check->start>=90000000) {
+        check->done=true;
+        desk_log("air72-check: timeout requested=%u\n",(unsigned)check->requested);
+        global_menu_action(s,GLOBAL_EXIT);
+        return;
+    }
+    struct srv_wifi_snapshot view;
+    if(srv_wifi_snapshot(0,&view)!=SRV_WIFI_OK || !(view.flags&SRV_WIFI_CONNECTED) ||
+       !view.owner || view.generation!=check->requested+1 ||
+       strcmp(view.adapter,"Broadcom BCM4360") || view.owner<=check->previous ||
+       (check->requested<2 && !s->sleep_available)) {
+        check->since=0;
+        return;
+    }
+    /* Rescanning replaces the provider. Require a fresh owner after
+     * each sleep and a stable owner throughout the connected interval. */
+    if(!check->since || check->owner!=view.owner) {
+        check->since=now;
+        check->owner=view.owner;
+        strcpy(s->scene.notice,check->requested==2?"Both wakes complete. Returning to Ubuntu.":
+            check->requested?"Sleep 2 of 2. After 15 seconds of darkness, tap power once.":
+            "Sleep 1 of 2. After 15 seconds of darkness, tap power once.");
+        desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        return;
+    }
+    if(now-check->since<5000000)return;
+    if(check->requested<2) {
+        global_menu_action(s,GLOBAL_SLEEP);
+        check->since=0;
+        if(!s->sleep_available) {
+            check->previous=check->owner;
+            check->requested++;
+            desk_log("air72-check: sleep requested cycle=%u\n",check->requested);
+        }
+        return;
+    }
+    check->done=true;
+    desk_log("air72-check: reconnected generation=3\n");
+    global_menu_action(s,GLOBAL_EXIT);
+}
+
 static void global_menu_result(struct session *s,struct desk_menu_result result) {
     if(result.redraw) global_menu_damage(s);
     global_menu_action(s,result.action);
@@ -3471,13 +3543,17 @@ int main(int argc,char **argv) {
     bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
     bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
     unsigned power_countdown=0;
+    bool sleep_guide=false;
     uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
     uint64_t power_exit=power_start+180000000;
     bool saved_check=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-saved-check");
     bool daily_home=saved_check || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-daily"));
     bool connected_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-connected");
     bool reconnect=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-reconnect");
-    bool wifi_ready=daily_home || connected_trial || reconnect || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
+    bool sleep_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--air72-sleep-check");
+    bool ready_home=sleep_trial || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
+    bool wifi_ready=daily_home || connected_trial || reconnect || ready_home;
+    if(ready_home)ordinary_lid_poll=true;
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
@@ -3552,6 +3628,7 @@ int main(int argc,char **argv) {
     bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
     bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
+    s.sleep_profile=ready_home && air72_keys;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
@@ -3578,6 +3655,8 @@ int main(int argc,char **argv) {
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
     s.light_keys=pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+    if(air72_keys)desk_log("air72-hotkeys: panel=%u keyboard=%u volume=%u\n",
+        (unsigned)s.light_keys,(unsigned)s.keyboard_range,(unsigned)air72_keys);
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3642,6 +3721,10 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
+    else if(sleep_trial) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"Automatic sleep check. Keep the lid open. Waiting for saved Wi-Fi.");
+    }
     else if(connected_trial) {
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
         connected_notice(&s,"Connect to Wi-Fi on channel 161. Keep AC and USB attached. Automatic exit.");
@@ -3690,6 +3773,11 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,s.audio_trial?"F8 Test    F10 Mute    F11/F12 Volume    F9 Finish":s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+    }
+    else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+            (sleep_guide=!access("/Sleep-check.txt",R_OK))) {
+        desk_log("deskd: opening Home sleep checklist\n");
+        spawn_app(&s,DESK_APP_TEXT,"/Sleep-check.txt");
     }
     else if(!daily_home && (air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             !access("/Home-check.txt",R_OK)) {
@@ -3860,6 +3948,8 @@ int main(int argc,char **argv) {
     uint8_t buttons=0;
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
+    struct sleep_check sleep_check={0};
+    if(sleep_trial)sleep_check.start=(uint64_t)srv_monotonic_us();
     uint64_t home_begin=(bounded_apps || interactive)?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
@@ -3923,6 +4013,7 @@ int main(int argc,char **argv) {
         /* An idle desktop still needs a real, checked presentation. */
         if(air62_present && !s.exiting && loop_now-air62_last_frame>=5000000)
             desk_damage_add(&s.damage,(struct desk_rect){0,0,1,1});
+        if(sleep_trial)sleep_check_tick(&s,&sleep_check,loop_now);
         if(ssd_auto && ssd_trial_tick(&s,&ssd,loop_now)) {failed=1;break;}
         if(s.account_session && ordinary_lid_poll && !s.parked && !s.exiting && loop_now>=ehci_lid_next) {
             ehci_lid_next=loop_now+250000;
@@ -5277,17 +5368,43 @@ int main(int argc,char **argv) {
                 }
             }
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
+            if(wifi_ready && result>0) {
+                /* Releases during connected idle were discarded. Drop
+                 * capture and old modifiers before accepting new input. */
+                last_activity=(uint64_t)srv_monotonic_us();
+                ehci_lid_next=last_activity+250000;
+                drag=resize=-1;
+                buttons=s.pointer_buttons=s.modifiers=s.overlay_down=s.context_down=0;
+                cancel_input(&s,0);
+                snap_preview(&s,0,(struct desk_rect){0});
+                global_menu_result(&s,desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL}));
+            }
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
                 ordinary_lid_poll=false;
+                if(wifi_ready) {
+                    strcpy(s.scene.notice,"Lid sensor unavailable. Home will stay awake when the lid closes.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                }
             } else if (result == 2) {
-                strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
+                strcpy(s.scene.notice,wifi_ready?
+                    "Sleep interrupted. Check the lights and leave the lid open before trying again.":
+                    wifi_lid_trial && !wifi_lid_link_ready?
                     "Sleep deferred. Reopen the lid and wait for Wi-Fi before closing it again.":
                     "Sleep deferred. Close any workspace files, then reopen and close the lid.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                 continue;
             } else if (result == 1) {
                 lid_cycles++;
+                if(wifi_ready) {
+                    struct srv_wifi_snapshot wifi;
+                    bool online=srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED);
+                    desk_log("deskd: Home awake cycle=%u connected=%u\n",lid_cycles,(unsigned)online);
+                    if(sleep_guide)strcpy(s.scene.notice,!online?"Awake. Check Wi-Fi in the top bar.":
+                        lid_cycles==1?"Awake 1 of 2. Check both lights and the trackpad before closing again.":
+                        "Awake. Check Wi-Fi and try Test sound before returning to console.");
+                    resume_frame=true;
+                }
                 if(ordinary_lid_poll) {
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                     continue;

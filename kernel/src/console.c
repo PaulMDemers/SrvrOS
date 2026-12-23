@@ -508,6 +508,9 @@ void console_clear(void) {
 }
 
 void console_set_framebuffer_muted(bool muted) {
+    /* Repeating a mute request must not end the desktop session which
+     * already silenced the console. Explicit unmute still retires it. */
+    if (muted && framebuffer_console_muted) return;
     display_present_release(framebuffer_console_mute_owner);
     if (!display_present_can_write(0)) return;
     framebuffer_console_muted = muted;

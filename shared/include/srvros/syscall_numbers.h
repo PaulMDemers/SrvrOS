@@ -182,6 +182,10 @@
 #define SYS_USB_VOLUME 179 /* Slot index, expected generation (0 to query). */
 #define SRV_POWEROFF_QUERY 0
 #define SRV_POWEROFF_REQUEST 1
+/* SYS_POWEROFF operations reserved for the primary desktop thread.
+ * A successful request queues suspend. The caller keeps servicing Home. */
+#define SRV_SLEEP_QUERY 2
+#define SRV_SLEEP_REQUEST 3
 
 /* Device branch Wi-Fi call moved from163;matched image required. */
 #define SYS_WIFI 169

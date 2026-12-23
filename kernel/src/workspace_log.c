@@ -648,6 +648,159 @@ bool workspace_log_window_snapshot(void){
  healthy=save("window.log");window_saved=healthy;return healthy;
 }
 
+/* CPU0 only. Reuse the quiesced logger's buffer. The source is an
+ * immutable prefix of this boot, never a name supplied by the medium. */
+static struct s3_receipt {
+    char source[160],target[160];
+    uint64_t startup, saved;
+    bool armed, checked, committed;
+    unsigned stage,cycle;
+    uint64_t previous;
+} receipt;
+
+/* Keep first-cycle names compatible with the single-return collector.
+ * Later names are generated locally, never discovered from the volume. */
+static unsigned receipt_prefix(char *out,unsigned cycle) {
+    unsigned at=copy(out,directory);
+    out[at++]='/';
+    if(cycle>1) {
+        hex(out+at,cycle,8);
+        at+=8;
+        out[at++]='-';
+    }
+    return at;
+}
+
+static bool receipt_matches(const char *name,uint64_t expected) {
+    const struct vfs_node *node=vfs_lookup(name);
+    const uint8_t *bytes=NULL;
+    uint64_t length=0;
+    if(!node || node->type!=VFS_NODE_FILE || !expected || expected>sizeof(snapshot) ||
+       node->size!=expected || !vfs_read_all(node,&bytes,&length))return false;
+    bool ok=length==expected;
+    for(uint64_t i=0;ok && i<length;i++)ok=bytes[i]==(uint8_t)snapshot[i];
+    vfs_release_data(node,bytes);
+    return ok;
+}
+
+static bool receipt_source(void) {
+    return !enabled && !busy && !vfs_lookup(receipt.target) &&
+        receipt_matches(receipt.source,receipt.startup);
+}
+
+bool workspace_log_s3_prepare(bool fixture) {
+    uint64_t flags=lock();
+    bool ok=false;
+    if(enabled || busy || !workspace_active() || scheduler_io_active())goto out;
+    struct s3_receipt next={.cycle=1};
+    if(fixture) {
+        if(directory[0] || receipt.startup)goto out;
+        copy(next.source,"/work/srvros-work/ehci-lidstate-0000000000000033.txt");
+        copy(next.target,"/work/srvros-work/wake.log");
+    } else {
+        if(!directory[0] || !healthy || snapshot_limit!=sizeof(snapshot))goto out;
+        if(receipt.startup) {
+            /* A partial, failed or still armed transaction cannot be
+             * superseded. Bind the next return to the complete prefix. */
+            if(!receipt.committed || receipt.stage!=S3_WORKSPACE_LINK+1 ||
+               !receipt.previous || receipt.cycle==UINT32_MAX)goto out;
+            next.cycle=receipt.cycle+1;
+            copy(next.source+receipt_prefix(next.source,receipt.cycle),"link.log");
+        } else copy(next.source+receipt_prefix(next.source,1),"boot.log");
+        copy(next.target+receipt_prefix(next.target,next.cycle),"wake.log");
+    }
+    const struct vfs_node *source=vfs_lookup(next.source);
+    uint64_t total=0,n=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    if(!source || n!=total || !source->size || source->size>n)goto out;
+    if(next.cycle>1 && (source->size!=receipt.previous || !receipt_matches(receipt.source,receipt.startup) ||
+                       !receipt_matches(receipt.target,receipt.saved)))goto out;
+    next.startup=source->size;
+    if(vfs_lookup(next.target) || !receipt_matches(next.source,next.startup))goto out;
+    next.armed=true;
+    receipt=next;
+    ok=true;
+out:
+    unlock(flags);
+    return ok;
+}
+
+bool workspace_log_s3_check(struct block_device *parent) {
+    if(!receipt.armed || !scheduler_s3_parked())return false;
+    receipt.armed=false;
+    receipt.checked=workspace_sleep_inspect(parent,receipt_source);
+    return receipt.checked;
+}
+
+static bool receipt_write(void) {
+    if(!scheduler_s3_parked() || !workspace_active() || !receipt_source())return false;
+    console_printf("s3-receipt: startup_bytes=%u parked=1 inspected=1 reopened=1\n",receipt.startup);
+    uint64_t total=0;
+    receipt.saved=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    return receipt.saved==total && total>receipt.startup && receipt_source() &&
+        fs_write_file(receipt.target,(const uint8_t *)snapshot,receipt.saved) && workspace_flush_committed();
+}
+
+static bool receipt_verify(void) {
+    return receipt_matches(receipt.source,receipt.startup) && receipt_matches(receipt.target,receipt.saved);
+}
+
+uint64_t workspace_log_s3_save(struct block_device *parent) {
+    if(!receipt.checked || enabled || busy || !scheduler_s3_parked())return 0;
+    receipt.checked=false;
+    uint64_t ticket=workspace_sleep_commit(parent,receipt_write,receipt_verify);
+    receipt.committed=ticket!=0;
+    receipt.previous=receipt.saved;
+    return ticket;
+}
+
+/* Save the second request while the original disk is still writable.
+ * This evidence never authorizes a remount or advances the wake chain. */
+bool workspace_log_s3_park_checkpoint(void) {
+    if (!receipt.armed || receipt.cycle!=2 || receipt.checked || receipt.committed ||
+        !directory[0] || enabled || busy || !healthy || !workspace_active() ||
+        scheduler_s3_parked() || scheduler_io_active()) return false;
+    uint64_t flags,total=0;
+    if (!begin(&flags)) return false;
+    copy(path+receipt_prefix(path,receipt.cycle),"park.log");
+    uint64_t count=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    bool ok=count==total && count>receipt.startup && !vfs_lookup(path) &&
+        !vfs_lookup(receipt.target) && receipt_matches(receipt.source,receipt.startup) &&
+        fs_write_file(path,(const uint8_t *)snapshot,count) && receipt_matches(path,count);
+    end(flags);
+    return ok && workspace_flush_committed();
+}
+
+/* The parked receipt is immutable. Save a new prefix before each
+ * potentially blocking device transition, without sampling those devices
+ * or running the ordinary periodic writer. Never replace an older file. */
+bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
+    static const char *const files[]={"return.log","devices.log","panel.log","input.log","services.log","link.log"};
+    if ((unsigned)stage>=sizeof(files)/sizeof(*files) || (unsigned)stage!=receipt.stage ||
+        !receipt.committed || !receipt.previous || !directory[0] || enabled || busy || !healthy ||
+        !workspace_active() || scheduler_s3_parked() || scheduler_io_active()) return false;
+    uint64_t flags,total=0;
+    if (!begin(&flags)) return false;
+    unsigned at=receipt_prefix(path,receipt.cycle);
+    copy(path+at,files[stage]);
+    uint64_t count=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    bool ok=count==total && count>receipt.previous && !vfs_lookup(path) &&
+        receipt_matches(receipt.source,receipt.startup) && receipt_matches(receipt.target,receipt.saved);
+    if (ok && stage) {
+        copy(path+at,files[stage-1]);
+        ok=receipt_matches(path,receipt.previous);
+        copy(path+at,files[stage]);
+    }
+    ok=ok && fs_write_file(path,(const uint8_t *)snapshot,count) && receipt_matches(path,count);
+    end(flags);
+    if (!ok || !workspace_flush_committed()) {
+        receipt.committed=false;
+        return false;
+    }
+    receipt.previous=count;
+    ++receipt.stage;
+    return true;
+}
+
 static bool save_small_diagnostic(const char *name,const char *data,uint64_t length,uint64_t flags) {
  unsigned at=copy(path,directory);path[at++]='/';copy(path+at,name);
  bool ok=!process_has_open_vfs_prefix(path) &&

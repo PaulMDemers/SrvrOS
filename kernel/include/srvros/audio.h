@@ -9,6 +9,9 @@ void audio_init(void);
 void audio_init_pro112_home(void);
 void audio_init_air71(void);
 void audio_init_air72(void);
+/* Single CPU, Home held. Park idle audio before PCI capture. */
+bool audio_air72_park(void);
+bool audio_air72_restore(void);
 bool audio_home_finish(void);
 void audio_init_air62(bool listening_trial);
 struct audio_trial_stats { unsigned inserted, removed, speaker_tests, headphone_tests, muted_tests, volume_changes, mutes; };

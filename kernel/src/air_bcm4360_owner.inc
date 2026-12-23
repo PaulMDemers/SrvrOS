@@ -4,7 +4,7 @@
  * Only one side can advance each phase. Both wait queues outlive the job. */
 enum bcm_phase {
     BCM_OFF, BCM_STARTING, BCM_OPEN_HOME, BCM_RUNNING, BCM_CLOSE_HOME,
-    BCM_CLOSED, BCM_DONE
+    BCM_CLOSED, BCM_DONE, BCM_SUSPENDING
 };
 static struct {
     enum bcm_phase phase;
@@ -31,6 +31,49 @@ static void bcm_notify(struct scheduler_wait_queue *queue,enum bcm_phase next) {
     __atomic_store_n(&bcm_job.phase,next,__ATOMIC_RELEASE);
     scheduler_wake_all(queue);
 }
+
+#ifdef SRVROS_AIR72_S3_HOME
+static bool air72_link_seen;
+static uint64_t air72_after_sleep;
+
+/* The controller reaches this rendezvous only after its network worker
+ * has stopped and the PCI function has relinquished DMA. Only the
+ * foreground may freeze user tasks or park the workspace. */
+static bool air72_radio_park(void) {
+    if(!home_sleep_requested || !bcm_job.started ||
+       bcm_state()!=BCM_RUNNING || scheduler_current_thread_id()!=bcm_job.owner)return false;
+    uint64_t next=air72_after_sleep+1;
+    bcm_notify(&bcm_job.foreground,BCM_SUSPENDING);
+    bcm_wait_change(&bcm_job.radio,BCM_SUSPENDING);
+    return bcm_state()==BCM_RUNNING && air72_after_sleep==next;
+}
+static void air72_notify_link(void) {
+    /* This callback runs in the connected loop after the lease worker
+     * starts. Wake the foreground once. Never do USB I/O on the STA stack. */
+    if(home_sleep_requested && air72_after_sleep && !__atomic_load_n(&air72_link_seen,__ATOMIC_RELAXED)) {
+        __atomic_store_n(&air72_link_seen,true,__ATOMIC_RELEASE);
+        scheduler_wake_all(&bcm_job.foreground);
+    }
+}
+
+static bool air72_link_or_close(void *unused) {
+    (void)unused;
+    return bcm_state()!=BCM_RUNNING || __atomic_load_n(&air72_link_seen,__ATOMIC_ACQUIRE);
+}
+
+static void air72_wait_link(void) {
+    while(!air72_link_or_close(NULL))
+        if(!scheduler_wait(&bcm_job.foreground,air72_link_or_close,NULL))scheduler_yield();
+    if(!__atomic_load_n(&air72_link_seen,__ATOMIC_ACQUIRE))return;
+    /* The normal phase waiter still owns teardown, even if this optional
+     * snapshot loses an I/O race or the user exits immediately. */
+    console_write("air72-link: worker=1 connected=1\n");
+    if(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK))
+        console_write("air72-link: checkpoint unavailable\n");
+    else
+        (void)air_bcm4360_confirm_sleep_link(air72_after_sleep+1);
+}
+#endif
 
 static bool bcm_is_owner(void) {
     return bcm_job.owner && bcm_job.owner!=bcm_job.caller &&
@@ -110,6 +153,20 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
             if(bcm_job.started)air61_wifi_foreground();
 #elif defined(SRVROS_AIR62_WIFI)
             if(bcm_job.started)air62_wifi_foreground();
+#endif
+#ifdef SRVROS_AIR72_S3_HOME
+            if(home_sleep_requested && bcm_job.started) {
+                if(air72_after_sleep)air72_wait_link();
+                for(;;) {
+                    bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
+                    if(bcm_state()!=BCM_SUSPENDING)break;
+                    air72_home_suspend();
+                    ++air72_after_sleep;
+                    __atomic_store_n(&air72_link_seen,false,__ATOMIC_RELEASE);
+                    bcm_notify(&bcm_job.radio,BCM_RUNNING);
+                    air72_wait_link();
+                }
+            }
 #endif
             bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
         }

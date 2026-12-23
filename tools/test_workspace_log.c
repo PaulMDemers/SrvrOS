@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <srvros/block.h>
 #include <stdio.h>
 #include <string.h>
 #define SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -24,7 +25,19 @@ static unsigned sync_headers,sync_records,sync_worst,sync_usb,sync_command,sidec
 static unsigned global_syncs,durable_reports;
 static struct srv_pcm_status pcm_fixture={.version=SRV_PCM_VERSION};
 static uint64_t pcm_owner;
-static bool foreign_io;
+static bool foreign_io, receipt_test;
+bool scheduler_s3_parked(void) {return receipt_test;}
+bool workspace_sleep_inspect(struct block_device *p,bool (*check)(void)) {
+    assert(p && receipt_test);return check();
+}
+static bool damage_after_flush;
+uint64_t workspace_sleep_commit(struct block_device *p,bool (*write)(void),bool (*verify)(void)) {
+    assert(p && receipt_test);
+    if(!write())return 0;
+    corrupt=damage_after_flush;
+    bool ok=verify();corrupt=false;
+    return ok?2:0;
+}
 bool scheduler_io_active(void) {return depth || foreign_io;}
 static struct exfat_sidecar_trace sidecar_fixture;
 static struct {uint64_t at;struct exfat_sidecar_trace trace;} emitted_sidecars[8];
@@ -44,19 +57,19 @@ bool usb_storage_timing_begin(void) { assert(!tracing);tracing=true;return true;
 void usb_storage_timing_end(struct usb_storage_timing *out) { assert(tracing);tracing=false;*out=(struct usb_storage_timing){.valid=true,.calls={1,2,1},.us={10,20,10}}; }
 static struct item *find(const char *p) { for(unsigned i=0;i<count;i++) if(!strcmp(p,files[i].path)) return &files[i];return NULL; }
 static struct item *add(const char *p) { assert(count<64 && strlen(p)<160);struct item *f=&files[count++];strcpy(f->path,p);return f; }
-const struct vfs_node *vfs_lookup(const char *p) { assert(depth);struct item *f=find(p);return f?&f->node:NULL; }
+const struct vfs_node *vfs_lookup(const char *p) { assert(depth || receipt_test);struct item *f=find(p);return f?&f->node:NULL; }
 bool fs_creation_capacity(const char *p,uint64_t f,uint64_t d) {
     assert(depth && !strcmp(p,"/work/srvros-work/Logs") && f==expected_capacity && d==8);return capacity_ok;
 }
 bool fs_create_directory(const char *p) { assert(depth);if(find(p) || !io_ok) return false;add(p)->node.type=VFS_NODE_DIRECTORY;return true; }
 bool fs_write_file(const char *p,const uint8_t *data,uint64_t n) {
-    assert(depth && n<=snapshot_limit);writes++;ticks+=save_tick_delay;clock_us+=100+save_tick_delay*10000;if(!io_ok) return false;
+    assert((depth || receipt_test) && n<=snapshot_limit);writes++;ticks+=save_tick_delay;clock_us+=100+save_tick_delay*10000;if(!io_ok) return false;
     struct item *f=find(p);if(!f) f=add(p);f->node.type=VFS_NODE_FILE;f->node.size=n;memcpy(f->bytes,data,n);return true;
 }
 bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size) {
-    assert(depth);clock_us+=30;for(unsigned i=0;i<count;i++) if(n==&files[i].node) { *data=files[i].bytes;*size=n->size;if(corrupt) files[i].bytes[0]^=1;return true; }return false;
+    assert(depth || receipt_test);clock_us+=30;for(unsigned i=0;i<count;i++) if(n==&files[i].node) { *data=files[i].bytes;*size=n->size;if(corrupt) files[i].bytes[0]^=1;return true; }return false;
 }
-void vfs_release_data(const struct vfs_node *n,const uint8_t *data) { (void)n;(void)data;assert(depth); }
+void vfs_release_data(const struct vfs_node *n,const uint8_t *data) { (void)n;(void)data;assert(depth || receipt_test); }
 bool workspace_active(void) { return mounted; }
 bool workspace_flush_committed(void) { assert(!depth);flushes++;clock_us+=50;return sync_ok; }
 bool workspace_sync(void) { global_syncs++;return workspace_flush_committed(); }
@@ -179,6 +192,105 @@ static void test_sidecar_retention(void) {
 static bool presenting;
 static bool recent_frame(void) { return presenting; }
 
+static void test_s3_receipt(bool extra) {
+    struct block_device disk={0}, *parent=&disk;
+    for(unsigned fault=0;fault<=8;fault++) {
+        receipt_test=true;
+        memset(&receipt,0,sizeof receipt);
+        count=0;mounted=healthy=sync_ok=io_ok=true;
+        enabled=busy=lost_prefix=corrupt=foreign_io=false;
+        snapshot_bytes=64;snapshot_limit=sizeof snapshot;
+        strcpy(directory,"/work/srvros-work/Logs/session-0000000000000001-00");
+        struct item *boot=add("/work/srvros-work/Logs/session-0000000000000001-00/boot.log");
+        boot->node.type=VFS_NODE_FILE;boot->node.size=32;
+        for(unsigned j=0;j<32;j++)boot->bytes[j]=j;
+        if(fault==1)boot->bytes[31]^=1;
+        if(fault==2)lost_prefix=true;
+        unsigned before=writes;
+        bool prepared=workspace_log_s3_prepare(false);
+        assert(prepared==(fault!=1 && fault!=2));
+        if(prepared)assert(!workspace_log_s3_prepare(false));
+        if(fault==3)add(receipt.target);
+        if(fault==4)boot->bytes[31]^=1;
+        bool checked=workspace_log_s3_check(parent);
+        assert(checked==(!fault || fault>4) && !workspace_log_s3_check(parent));
+        if(fault==5)add(receipt.target);
+        if(fault==6)sync_ok=false;
+        if(fault==7)lost_prefix=true;
+        damage_after_flush=fault==8;
+        assert(workspace_log_s3_save(parent)==(fault?0:2));
+        assert(!workspace_log_s3_save(parent));
+        assert(writes==before+(!fault || fault==6 || fault==8));
+        assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN));
+        receipt_test=false;
+        snapshot_bytes=96;
+        assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PCI));
+        assert(workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN)==!fault);
+        if(!fault) {
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN));
+            snapshot_bytes=128;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_PCI));
+            snapshot_bytes=144;
+            if(!extra) {
+                find(path)->bytes[1]^=1;
+                unsigned old=writes;
+                assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) && writes==old);
+                continue;
+            }
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL));
+            snapshot_bytes=160;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_INPUT));
+            snapshot_bytes=176;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_SERVICES));
+            snapshot_bytes=192;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            struct item *first=find(path);
+            unsigned keep=writes;
+            receipt_test=true;
+            assert(!workspace_log_s3_prepare(true));
+            first->bytes[191]^=1;
+            assert(!workspace_log_s3_prepare(false));
+            first->bytes[191]^=1;
+            first->node.size--;
+            assert(!workspace_log_s3_prepare(false));
+            first->node.size++;
+            add("/work/srvros-work/Logs/session-0000000000000001-00/00000002-wake.log");
+            assert(!workspace_log_s3_prepare(false) && writes==keep);
+            --count;
+            for(unsigned cycle=2;cycle<=3;cycle++) {
+                char previous[160];
+                strcpy(previous,path);
+                snapshot_bytes+=16;
+                assert(workspace_log_s3_prepare(false) && receipt.cycle==cycle);
+                assert(!strcmp(previous,receipt.source) && !find(receipt.target));
+                receipt_test=false;
+                if (cycle==2) {
+                    assert(workspace_log_s3_park_checkpoint());
+                    assert(strstr(path,"/00000002-park.log") && find(path)->node.size==snapshot_bytes);
+                    snapshot_bytes+=8;
+                    assert(!workspace_log_s3_park_checkpoint() && !find(receipt.target));
+                } else assert(!workspace_log_s3_park_checkpoint());
+                receipt_test=true;
+                assert(workspace_log_s3_check(parent) && workspace_log_s3_save(parent));
+                assert(!workspace_log_s3_prepare(false));
+                receipt_test=false;
+                for(unsigned stage=0;stage<=S3_WORKSPACE_LINK;stage++) {
+                    snapshot_bytes+=16;
+                    assert(workspace_log_s3_checkpoint(stage));
+                }
+                assert(strstr(path,cycle==2?"/00000002-link.log":"/00000003-link.log"));
+                assert(first->node.size==192 && first->bytes[191]==191);
+                receipt_test=true;
+            }
+            assert(writes==keep+15);
+            receipt_test=false;
+            puts("workspace-log: PASS three chained S3 cycles, separate names and stale prefix refusal");
+        }
+    }
+    puts("workspace-log: PASS S3 receipt, original boot binding, no overwrite, flush and fresh readback");
+}
 int main(void) {
     assert(sizeof(snapshot)==BOOTLOG_CAL5_CAPTURE_CAPACITY && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);
     test_sidecar_retention();
@@ -505,6 +617,8 @@ count=0;snapshot_bytes=8;
     assert(capture_starts==3 && capture_stops==2);
     idle_mask=0;
     test_wifi_replug_continuation();
+    test_s3_receipt(false);
+    test_s3_receipt(true);
     puts("workspace-log-cadence: PASS original1000ticks/64KiB/two-slot bounds, delayed-write drift prevented, overrun skips catch-up, failure stops");
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount");
 }

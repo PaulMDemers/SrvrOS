@@ -2018,7 +2018,7 @@ static bool parse_metadata_file(struct exfat_mount *mount, const char *path, boo
     return ok;
 }
 
-enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA };
+enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA, EXFAT_ADMIT_INSPECT };
 
 static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission admission) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
@@ -4500,15 +4500,23 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
             name_conflicts(directory,NULL) || !device->write || !parent || !parent->flush)
             mount->volume.write_blocked=true;
     }
-    if (clean && (!block_device_online(device) || (!mount->portable &&
-        (mount->volume.write_blocked || !device->write || !parent || !parent->flush ||
-         !load_mount_metadata(mount, admission))))) {
+    bool inspect = admission == EXFAT_ADMIT_INSPECT;
+    bool admitted = !clean || block_device_online(device);
+    if (admitted && inspect) {
+        admitted = parent && !device->write && !device->flush && !parent->write && !parent->flush &&
+            !mount->volume.flags && !mount->volume.write_blocked;
+        mount->volume.write_blocked = true;
+    } else if (admitted && clean && !mount->portable) {
+        admitted = !mount->volume.write_blocked && device->write && parent && parent->flush &&
+            load_mount_metadata(mount, admission);
+    }
+    if (!admitted) {
         vfs_unregister_prefix(mountpoint);
         clear_mount(mount);
         return false;
     }
     if (!clean) (void)load_mount_metadata(mount, admission);
-    mount->credential_mount=clean && streq(mountpoint,"/fat");
+    mount->credential_mount=clean && !inspect && streq(mountpoint,"/fat");
     fs_bind_vfs();
 
     console_printf("exfat: mounted %s from %s files=%u cluster=%u bytes\n",
@@ -4534,6 +4542,11 @@ static bool mount_claimed_device(const char *mountpoint, struct block_device *de
 }
 bool exfat_mount_block_device(const char *mountpoint, struct block_device *device) {
     return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY, false);
+}
+
+bool exfat_mount_inspection(const char *path, struct block_device *device) {
+    return device && !device->write && !device->flush &&
+        mount_claimed_device(path, device, EXFAT_ADMIT_INSPECT, false);
 }
 
 bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device) {

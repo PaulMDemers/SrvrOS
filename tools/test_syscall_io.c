@@ -401,6 +401,10 @@ static void scoped_desktop_admission(void) {
     assert(isolated_syscall_allowed(&frame));
     frame.rdi=SRV_POWEROFF_REQUEST;
     assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SLEEP_QUERY;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SLEEP_REQUEST;
+    assert(!isolated_syscall_allowed(&frame));
     frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_PARK;
     assert(isolated_syscall_allowed(&frame));
     assert(syscall_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL)==SRV_ERR_PERM);

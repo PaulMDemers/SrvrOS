@@ -58,6 +58,30 @@ bool lapic_init(void) {
     return true;
 }
 
+/* CPU0 rehearsal only. The caller must attempt restoration even when
+ * a readback fails after the first write. Never change a one-shot timer. */
+bool lapic_pause_periodic_timer(bool *changed) {
+    *changed = false;
+    uint32_t periodic = LAPIC_TIMER_PERIODIC | 32;
+    if (!lapic || !idle_timer_count || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base ||
+        lapic[LAPIC_SPURIOUS_OFFSET/4] != (LAPIC_SPURIOUS_ENABLE | 0xff) ||
+        lapic[LAPIC_LVT_TIMER_OFFSET/4] != periodic || lapic[LAPIC_TIMER_DIVIDE_OFFSET/4] != 3 ||
+        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4] != idle_timer_count) return false;
+
+    *changed = true;
+    lapic[LAPIC_LVT_TIMER_OFFSET/4] = periodic | LAPIC_TIMER_MASKED;
+    if (lapic[LAPIC_LVT_TIMER_OFFSET/4] != (periodic | LAPIC_TIMER_MASKED)) return false;
+    lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4] = 0;
+    return lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4] == 0 &&
+        lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4] == 0;
+}
+
+bool lapic_periodic_timer_paused(void) {
+    return lapic && idle_timer_count && rdmsr(IA32_APIC_BASE_MSR) == boot_apic_base &&
+        lapic[LAPIC_LVT_TIMER_OFFSET/4] == (LAPIC_TIMER_PERIODIC | LAPIC_TIMER_MASKED | 32) &&
+        !lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4] && !lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
+}
+
 bool lapic_resume_timer(void) {
     if (!lapic || !idle_timer_count || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base)
         return false;

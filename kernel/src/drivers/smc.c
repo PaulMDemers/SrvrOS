@@ -1,4 +1,5 @@
 #include <srvros/smc.h>
+#include "smc_air72_sleep.h"
 #include <srvros/smc_transport.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/acpi.h>
@@ -24,6 +25,7 @@ static bool fan_keys(void) {
 }
 static uint32_t pending_fan0;
 static bool initialized,working,stopping,battery_mode,pro81,pro121,combined;
+static bool desktop_held;
 enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
 static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"ACIN","flag",1},{"BBIN","flag",1},{"B0AC","si16",2},{"B0AV","ui16",2},
@@ -57,18 +59,22 @@ static bool battery_metadata,air62_power,air72_power;
 static struct smc_power_trace power_trace;
 /* Insert a short read sequence only between complete AC-bracketed battery
  * samples. The same worker retains ownership of every SMC transaction. */
-enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
+enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO, AIR_LID_INFO, AIR_LID };
+static bool air_lid_requested,air_lid_ready;
+static uint64_t air_battery_due;
+static struct air72_lid_status air_lid;
 static enum air_sensor_phase sensor_phase;
 static bool air_sensors,fan_ready;
 static bool light_enabled,light_pending,light_busy;
 static unsigned light_target;
 static bool full_range,require_off;
 static bool light_ready(void) {
-    return light_enabled && working && !stopping && power_trace.keyboard_match &&
+    return light_enabled && working && !stopping && !desktop_held && power_trace.keyboard_match &&
         power_trace.keyboard_attributes==0x50 && snapshot.state==SRV_SMC_ACTIVE &&
         snapshot.fan_count==1 && !power_trace.light_errors;
 }
 static const char *sensor_key(void) {
+    if(sensor_phase==AIR_LID_INFO || sensor_phase==AIR_LID) return "MSLD";
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
     if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
     return "F0Ac";
@@ -206,10 +212,10 @@ static bool metadata(const uint8_t *p,unsigned length,const char type[4]) {
     for(unsigned i=0;i<4;i++)if(p[i+1]!=(uint8_t)type[i])return false;
     return true;
 }
-static bool lid_probe, desktop_shared, desktop_held, servicing;
+static bool lid_probe, desktop_shared, servicing;
 static bool transaction_boundary(void);
-static bool lid_transaction(bool info) {
-    if (!smc_transport_begin(&transport, info, "MSLD", info ? 6 : 1, timer_monotonic_us())) return false;
+static bool boot_transaction(bool info, const char key[4]) {
+    if (!smc_transport_begin(&transport, info, key, info ? 6 : 1, timer_monotonic_us())) return false;
     int result;
     do {
         result = smc_transport_poll(&transport, timer_monotonic_us());
@@ -228,14 +234,14 @@ bool smc_lid_probe_start(void) {
     if (initialized || !display_profile_is_pro81() || !timer_reference_ready() || !target() || !pro81) return false;
     initialized = true;
     smc_transport_init(&transport, (struct smc_io){0, status, data, command, argument});
-    lid_probe = lid_transaction(true) && metadata(transport.result, 1, "ui8 ");
+    lid_probe = boot_transaction(true, "MSLD") && metadata(transport.result, 1, "ui8 ");
     return lid_probe;
 #endif
 }
 
 bool smc_lid_probe_read(uint8_t *closed) {
     if (!lid_probe || !closed || (desktop_shared && !desktop_held)) return false;
-    if (!lid_transaction(false) || transport.result[0] > 1) {
+    if (!boot_transaction(false, "MSLD") || transport.result[0] > 1) {
         lid_probe = false;
         return false;
     }
@@ -393,7 +399,10 @@ static void battery_reply(void) {
             sample.remaining_capacity,sample.full_capacity,(uint64_t)battery.value.error);
     } else if(air_sensors && !power_trace.keyboard_checked) sensor_phase=AIR_COUNT_INFO;
     else if(fan_ready) sensor_phase=AIR_FAN;
-    else due=timer_ticks()+150;
+    else if(air_lid_ready) {
+        air_battery_due=timer_ticks()+150;
+        due=timer_ticks()+1;
+    } else due=timer_ticks()+150;
 }
 static void sensor_reply(void) {
     const uint8_t *v=transport.result;
@@ -423,12 +432,33 @@ static void sensor_reply(void) {
         power_trace.keyboard_attributes=v[5];
         power_trace.keyboard_match=v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' &&
             v[4]=='b' && (v[5]&0x40) && !(v[5]&0x80);
+        sensor_phase=air_lid_requested?AIR_LID_INFO:AIR_BATTERY;
+        break;
+    case AIR_LID_INFO:
+        air_lid_ready=metadata(v,1,"ui8 ");
         sensor_phase=AIR_BATTERY;
         break;
+    case AIR_LID: {
+        uint64_t now=timer_monotonic_us();
+        air_lid.stable=air_lid.valid && now-air_lid.sampled_us<=1000000 &&
+                       v[0]<=1 && air_lid.closed==(v[0]==1);
+        air_lid.valid=v[0]<=1;
+        air_lid.closed=v[0]==1;
+        air_lid.samples++;
+        air_lid.sampled_us=now;
+        sensor_phase=AIR_BATTERY;
+        due=timer_ticks()+(light_pending?1:10);
+        if(due>air_battery_due) due=air_battery_due;
+        unlock(f);
+        return;
+    }
     default: break;
     }
     if(sensor_phase==AIR_LIGHT_INFO && !fan_ready) snapshot.state=SRV_SMC_UNAVAILABLE;
-    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+(light_pending?1:150);
+    if(sensor_phase==AIR_BATTERY) {
+        air_battery_due=timer_ticks()+150;
+        due=light_pending || air_lid_ready?timer_ticks()+1:air_battery_due;
+    }
     unlock(f);
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
@@ -524,6 +554,151 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
         transport.io.argument(transport.io.context,wire[n]);
     }
     return trial_wait(false);
+}
+
+/* The S3 signal owner runs before Home or with its worker held. Require the
+ * exact write-only keyboard key metadata, even after firmware wake.
+ * Establish off explicitly and finish every pulse with an off command. */
+static bool signal_owner;
+
+static bool signal_info(void) {
+    if (!boot_transaction(true, "LKSB")) return false;
+    const uint8_t *v = transport.result;
+    return v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' && v[4]=='b' && (v[5]&0xc0)==0x40;
+}
+
+static bool signal_pulses(unsigned count, unsigned duration) {
+    if (!trial_write("LKSB",(const uint8_t[2]){0,0})) return false;
+    for (unsigned i=0; i<count; ++i) {
+        if (!timer_delay_us(400000)) return false;
+        bool on = trial_write("LKSB",(const uint8_t[2]){128,0});
+        bool waited = on && timer_delay_us(duration);
+        if (!trial_write("LKSB",(const uint8_t[2]){0,0}) || !waited) return false;
+    }
+    return timer_delay_us(500000);
+}
+
+bool smc_air72_signal_start(void) {
+#ifdef SRVROS_SMC_VM_FIXTURE
+    return false;
+#else
+    if (initialized || working || !display_profile_is_air72_board() || !timer_reference_ready() ||
+        !target() || expected_fans != 1 || pro81 || pro121 || air61_target) return false;
+    initialized = true;
+    smc_transport_init(&transport, (struct smc_io){0, status, data, command, argument});
+    signal_owner = signal_info() && signal_pulses(1, 1200000);
+    return signal_owner;
+#endif
+}
+
+/* A partial count or a repeating blink has no end marker. Only
+ * complete the pattern after every short pulse has switched off. */
+static bool signal_wake_pattern(unsigned flashes) {
+    return signal_pulses(flashes, 450000) && signal_pulses(1, 1200000);
+}
+
+static bool signal_wake_code(unsigned code) {
+    unsigned first=code/10, second=code%10;
+    return first && first<=4 && second && second<=4 &&
+        signal_wake_pattern(first) && signal_wake_pattern(second);
+}
+
+/* Repeat only the result. Never re-enter the hardware trial. */
+static bool signal_wake_repeat(unsigned code) {
+    if (!signal_wake_code(code)) return false;
+    for (unsigned i=0;i<4;i++) if (!timer_delay_us(500000)) return false;
+    return signal_wake_code(code);
+}
+
+/* Transfer the startup signal owner to Home before creating its worker. */
+bool smc_air72_signal_release(void) {
+    if (!signal_owner || working || !initialized || !signal_info()) return false;
+    signal_owner=false;
+    initialized=false;
+    return true;
+}
+
+bool smc_air72_signal_finish(unsigned code) {
+    if (!signal_owner || (working && !(air72_power && desktop_held && !servicing))) return false;
+    signal_owner = false;
+    return signal_info() && signal_wake_repeat(code);
+}
+
+/* Sample and reserve under the same CPU0 lock. A completed command alone
+ * does not mean its reply has been decoded, or that the AC bracket closed. */
+static bool air72_power_sample(struct air72_power_sample *out) {
+    if (!out || !initialized || !air72_power ||
+        !battery_mode || !air_sensors || desktop_shared || desktop_held || signal_owner ||
+        !air_lid_requested || !air_lid_ready || !air_lid.valid || !air_lid.stable ||
+        air_lid.closed || !fan_ready || !snapshot.samples || !(snapshot.flags&SRV_SMC_FAN_VALID) ||
+        !light_ready() || light_closing || light_busy || light_pending) return false;
+    uint64_t now=timer_monotonic_us();
+    struct battery_service_status sample;
+    battery_cache_read(&battery,now,&sample);
+    if (!(sample.flags&BATTERY_CACHE_FRESH) || !(sample.flags&BATTERY_CACHE_AC_PRESENT) ||
+        !sample.epoch || sample.epoch==UINT64_MAX || !sample.sample.generation ||
+        now-air_lid.sampled_us>1000000 || now-snapshot.sampled_us>BATTERY_SERVICE_FRESH_US)
+        return false;
+    *out=(struct air72_power_sample){sample.epoch,sample.sample.generation,snapshot.samples,air_lid.samples};
+    return true;
+}
+
+/* Refuse the menu request before disconnecting the network if the
+ * current sensors cannot support sleep. Recheck under the final hold. */
+bool smc_air72_sleep_ready(void) {
+    struct air72_power_sample sample;
+    uint64_t f=lock();
+    bool ok=air72_power_sample(&sample);
+    unlock(f);
+    return ok;
+}
+
+static bool air72_dark_sample(struct air72_power_sample *out) {
+    return scheduler_home_held() && !power_trace.light_level && air72_power_sample(out);
+}
+
+bool smc_air72_sleep_sample(struct air72_power_sample *out) {
+    uint64_t f=lock();
+    bool ok=air72_dark_sample(out);
+    unlock(f);
+    return ok;
+}
+
+bool smc_air72_sleep_hold(struct air72_power_sample *before) {
+    uint64_t f=lock();
+    bool ok=!servicing && transaction_boundary() && !battery_metadata &&
+        battery_key==AC_BEGIN && sensor_phase==AIR_BATTERY && !probe_inflight &&
+        probe.state!=SMC_PROBE_PENDING && air72_dark_sample(before);
+    if (ok) {
+        desktop_held=true;
+        signal_owner=true;
+    }
+    unlock(f);
+    return ok;
+}
+
+bool smc_air72_sleep_resume(void) {
+    if (!scheduler_home_held() || !signal_owner || !desktop_held || desktop_shared ||
+        !air72_power || !working || stopping || servicing || !transaction_boundary() ||
+        !signal_info() || transport.result[5]!=0x50) return false;
+    uint64_t f=lock();
+    /* Keep the worker and generation counter. Drop every cached observation
+     * and rediscover the battery keys, fan, light and lid before thawing. */
+    battery_cache_begin(&battery,battery.value.epoch+1);
+    battery_key=AC_BEGIN;
+    battery_metadata=true;
+    battery_began=air_battery_due=0;
+    sensor_phase=AIR_BATTERY;
+    fan_ready=air_lid_ready=false;
+    air_lid=(struct air72_lid_status){0};
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION,.state=SRV_SMC_STARTING};
+    power_trace=(struct smc_power_trace){0};
+    light_target=0;
+    signal_owner=desktop_held=false;
+    due=timer_ticks();
+    scheduler_wake_all(&wake);
+    unlock(f);
+    return true;
 }
 
 /* The worker consumes only the latest requested target. A new key
@@ -819,6 +994,9 @@ static void service_transaction(void) {
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
+        /* Share the worker, never interleave a battery sample or a light command. */
+        if(air_lid_ready && !sensor_phase && battery_key==AC_BEGIN && timer_ticks()<air_battery_due)
+            sensor_phase=AIR_LID;
 #ifdef SRVROS_PRO112_BATTERY_INFO
 #ifdef SRVROS_PRO112_BATTERY_VALUES
         if(stage==PRO112_VALUES) {
@@ -841,8 +1019,8 @@ static void service_transaction(void) {
 #endif
         if(sensor_phase) {
             key=sensor_key();
-            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN;
-            size=info?6:sensor_phase==AIR_COUNT?1:2;
+            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN && sensor_phase!=AIR_LID;
+            size=info?6:(sensor_phase==AIR_COUNT || sensor_phase==AIR_LID)?1:2;
         } else if(battery_mode && !info && battery_key==AC_BEGIN) battery_began=now;
         if(!smc_transport_begin(&transport,info,key,size,now)) { fault(0x100);return; }
     }
@@ -947,7 +1125,7 @@ bool smc_desktop_hold(void) {
 
 void smc_desktop_release(bool woke) {
     uint64_t f = lock();
-    if (desktop_held) {
+    if (desktop_shared && desktop_held) {
         if (!lid_probe) working = false;
         if (woke && working) {
             /* Never splice two sides of a sleep into one AC sample. */
@@ -1094,8 +1272,19 @@ bool smc_air62_battery_init(void) {
     smc_start(true,false);
     return working;
 }
-bool smc_air72_home_init(void) {
+bool smc_air72_lid_status(struct air72_lid_status *out) {
+    uint64_t f=lock();
+    *out=air_lid;
+    out->light_busy=light_pending || light_busy;
+    bool ok=air_lid_requested && working && !stopping && !desktop_held &&
+        (!power_trace.keyboard_checked || sensor_phase==AIR_LID_INFO || air_lid_ready);
+    unlock(f);
+    return ok;
+}
+
+bool smc_air72_home_init(bool lid) {
     if(initialized) return false;
+    air_lid_requested=lid;
     /* Use one transport. Discover FNum, F0Ac and LKSB only after a
      * complete battery sample. The write-only keyboard light needs
      * an explicit F5 to establish off before any raise or slider. */

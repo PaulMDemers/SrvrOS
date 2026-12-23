@@ -51,6 +51,9 @@ struct bdw_edp_platform_io {
 bool intel_bdw_edp_platform_trial(const struct bdw_edp_platform_io *,
                                   struct bdw_edp_platform_report *);
 
+#define BDW_EDP_SOUTH_CHICKEN2 0xc2004u
+#define BDW_EDP_PWM_INCREMENT (1u << 5)
+#define BDW_EDP_AIR72_CHICKEN2 0x24u
 #define BDW_EDP_PWM_CONTROL 0xc8250u
 #define BDW_EDP_PWM_DATA 0xc8254u
 
@@ -68,13 +71,15 @@ struct bdw_edp_pwm_io {
 
 struct bdw_edp_pwm_report {
     struct bdw_edp_pwm_image before, after;
+    uint32_t clock_before, clock_after;
     uint64_t elapsed_us;
     unsigned writes;
     bool complete, retained;
 };
 
 /* Restore the captured Air7,2 PWM from disabled state at a dark, owned
- * panel. The rehearsal first zeros duty while enabled and disables PWM.
+ * panel. Resume may recover only a lost LPT increment bit. The rehearsal
+ * requires the original clock and first zeros duty before disabling PWM.
  * The caller owns the live display lease and separately verifies backing,
  * link and CRC before requesting panel backlight. */
 bool intel_bdw_edp_pwm_restore(const struct bdw_edp_pwm_io *, struct bdw_edp_pwm_image,

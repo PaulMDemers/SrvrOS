@@ -112,6 +112,23 @@ int main(int argc,char **argv) {
         assert(!laptop_pro81_firmware_match(0x0126,0x1c49,d,n));free(d);
         puts("laptop-resources: Pro8,1 captured SMC firmware identity and refusal gates verified");
     }
+    if(argc==3 && !strcmp(argv[2],"air72-s3")) {
+        size_t dn,en,fn;
+        unsigned char *d=load(argv[1],"DSDT",&dn),*e=load(argv[1],"ECDT",&en),*f=load(argv[1],"FACP",&fn);
+        assert(laptop_air72_sleep_resources(0x1626,0x9cc3,0x011b106b,d,dn,e,en,f,fn)==0x8ad06000);
+        assert(!laptop_air72_sleep_resources(0x1626,0x9cc3,0x011a106b,d,dn,e,en,f,fn));
+        assert(!laptop_air72_sleep_resources(0x1626,0x1c49,0x011b106b,d,dn,e,en,f,fn));
+        assert(!laptop_air72_sleep_resources(0x1626,0x9cc3,0x011b106b,d,dn,e,en,f,fn-1));
+        unsigned char *fields[]={d+100,e+64,f+36,f+40,f+46,f+52,f+56,f+64,f+80,f+92,
+                                 f+112,f+132,f+136,f+140,f+144,f+152,f+176,f+224};
+        for(size_t i=0;i<sizeof(fields)/sizeof(*fields);i++) {
+            *fields[i]^=1;checksum(d,dn);checksum(e,en);checksum(f,fn);
+            assert(!laptop_air72_sleep_resources(0x1626,0x9cc3,0x011b106b,d,dn,e,en,f,fn));
+            *fields[i]^=1;checksum(d,dn);checksum(e,en);checksum(f,fn);
+        }
+        free(d);free(e);free(f);
+        puts("Air7,2 sleep resource inventory and refusal cases verified");
+    }
     if(argc==3 && !strcmp(argv[2],"air71")) {
         size_t dn,en,fn;
         unsigned char *d=load(argv[1],"DSDT",&dn),*e=load(argv[1],"ECDT",&en),*f=load(argv[1],"FACP",&fn);

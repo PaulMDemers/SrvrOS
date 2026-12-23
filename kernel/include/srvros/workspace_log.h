@@ -34,6 +34,16 @@ bool workspace_log_begin_wifi_capture(void);
 bool workspace_log_start_checkpoints(void);
 /* Explicit diagnostic only; pauses logging and uses a fresh session file. */
 bool workspace_storage_wait_capture(void);
+struct block_device;
+/* Quiesced one-shot S3 report. The source is the current boot session,
+ * or the existing checkpoint on the disposable Q35 fixture. */
+bool workspace_log_s3_prepare(bool fixture);
+bool workspace_log_s3_check(struct block_device *parent);
+uint64_t workspace_log_s3_save(struct block_device *parent);
+/* Ordered, immutable continuations of the verified wake receipt. */
+enum workspace_s3_stage { S3_WORKSPACE_RETURN, S3_WORKSPACE_PCI, S3_WORKSPACE_PANEL, S3_WORKSPACE_INPUT,
+                          S3_WORKSPACE_SERVICES, S3_WORKSPACE_LINK };
+bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage);
 bool workspace_log_stop(void);
 /* Stop periodic admission and wait at most timeout_ms for its current write.
  * False retains the write and its resources; caller must keep the mount held.

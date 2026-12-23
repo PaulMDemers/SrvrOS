@@ -13,7 +13,8 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
-static bool air_board,reference_board;
+static bool air_board,reference_board,home_held;
+bool scheduler_home_held(void) { return home_held; }
 static uint32_t subsystem=0x011b106b;
 bool display_profile_is_air72_board(void) { return reference_board; }
 bool display_profile_is_air62_board(void) { return air_board; }
@@ -24,7 +25,17 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-bool timer_delay_us(uint64_t us) { assert(us==8);clock_us+=us;return delay_ok; }
+static uint64_t signal_waits[52];
+static unsigned signal_count;
+bool timer_delay_us(uint64_t us) {
+    assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);
+    if (us!=8) {
+        assert(signal_count<52);
+        signal_waits[signal_count++]=us;
+    }
+    clock_us+=us;
+    return delay_ok;
+}
 uint64_t pci_device_count(void) { return chipset?2:0; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(i<2);return &devices[i]; }
 uint64_t acpi_table_count(void) { return 1; }
@@ -119,7 +130,57 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
         assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
     }
 }
+static void test_wake_signal(void) {
+    assert(!smc_air72_signal_start() && !smc_air72_signal_finish(3));
+    for (unsigned i=0;i<6;i++) {
+        m=(struct model){.length=6,.reply={2,'{','l','k','b',0x40}};
+        if(i) m.reply[i-1]^=1;
+        smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});
+        assert(signal_info()==(i==0));
+        assert(m.command==0x13 && !memcmp(m.key,"LKSB",4));
+    }
+    m=(struct model){.length=6,.reply={2,'{','l','k','b',0xc0}};
+    assert(!signal_info());
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    light_index=7;
+    for(unsigned n=1;n<=5;n++) {
+        light_commands=0;
+        signal_count=0;
+        assert(signal_wake_pattern(n));
+        assert(light_commands==2*n+4 && !memcmp(light_wire,"LKSB",4) && !light_wire[5]);
+        assert(signal_count==2*n+4);
+        for(unsigned i=0;i<n;i++)
+            assert(signal_waits[2*i]==400000 && signal_waits[2*i+1]==450000);
+        assert(signal_waits[2*n]==500000 && signal_waits[2*n+1]==400000 &&
+               signal_waits[2*n+2]==1200000 && signal_waits[2*n+3]==500000);
+    }
+    for (unsigned code=0; code<100; code++) {
+        signal_count=light_commands=0;
+        unsigned a=code/10, b=code%10;
+        if (!a || a>4 || !b || b>4) {
+            assert(!signal_wake_code(code) && !light_commands);
+            continue;
+        }
+        assert(signal_wake_code(code) && signal_count==2*(a+b)+8 && !light_wire[5]);
+        assert(signal_waits[2*a+2]==1200000 && signal_waits[signal_count-2]==1200000);
+        unsigned n=signal_count;
+        signal_count=light_commands=0;
+        assert(signal_wake_repeat(code) && signal_count==2*n+4 && !light_wire[5]);
+        for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
+        assert(!memcmp(signal_waits,signal_waits+n+4,n*sizeof *signal_waits));
+    }
+    delay_ok=false;light_commands=signal_count=0;
+    assert(!signal_wake_repeat(32) && light_commands==1 && !light_wire[5]);
+    delay_ok=true;reject_light=true;
+    assert(!signal_pulses(1,1200000));
+    reject_light=false;light_commands=0;
+    assert(!smc_air72_signal_finish(6));
+    clock_us=1000000;
+    puts("smc-signal: PASS Air keyboard metadata, off baseline, pulse counts, timeout and busy refusal");
+}
+
 int main(void) {
+    test_wake_signal();
     chipset=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     chipset=true;firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     firmware=true;spawn_ok=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !working);
@@ -434,7 +495,7 @@ int main(void) {
     initialized=stopping=false;battery_key=0;
     power_trace=(struct smc_power_trace){0};
     snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
-    assert(smc_air72_home_init() && !smc_air72_home_init() && !smc_air72_battery_init());
+    assert(smc_air72_home_init(true) && !smc_air72_home_init(false) && !smc_air72_battery_init());
     for(unsigned i=0;i<AC_END;i++) {
         uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
         memcpy(info+1,battery_keys[i].type,4);reply(info,6);
@@ -445,6 +506,68 @@ int main(void) {
     assert(snapshot.fan_millirpm==1200000 && sensor_phase==AIR_LIGHT_INFO);
     assert(smc_air62_light_key(true)<0);
     reply((uint8_t[]){2,'{','l','k','b',0x50},6);
+    assert(sensor_phase==AIR_LID_INFO);
+    reply(count_info,6);assert(air_lid_ready && !memcmp(m.key,"MSLD",4) && m.command==0x13);
+    struct air72_lid_status lid;
+    const uint8_t edges[]={0,0,1,0,1,1,3,0,0};
+    for(unsigned i=0;i<sizeof edges;i++) {
+        clock_us+=100000;
+        reply(edges+i,1);
+        assert(!memcmp(m.key,"MSLD",4) && m.command==0x10 && smc_air72_lid_status(&lid));
+        assert(lid.valid==(edges[i]<=1) && lid.samples==i+1 && lid.closed==(edges[i]==1));
+        assert(lid.stable==(i==1 || i==5 || i==8));
+    }
+    struct air72_power_sample prior, resumed;
+    assert(!smc_air72_sleep_resume());
+    for (unsigned cycle=0;cycle<2;cycle++) {
+        home_held=false;assert(!smc_air72_sleep_hold(&prior));
+        assert(smc_air72_sleep_ready());
+        battery.value.flags&=~BATTERY_CACHE_AC_PRESENT;assert(!smc_air72_sleep_ready());
+        battery.value.flags|=BATTERY_CACHE_AC_PRESENT;
+        clock_us+=BATTERY_SERVICE_FRESH_US+1;assert(!smc_air72_sleep_ready());
+        clock_us-=BATTERY_SERVICE_FRESH_US+1;
+        light_busy=true;assert(!smc_air72_sleep_ready());light_busy=false;
+        home_held=true;
+        power_trace.light_level=48;
+        assert(smc_air72_sleep_ready() && !smc_air72_sleep_hold(&prior));
+        power_trace.light_level=0;
+        servicing=true;assert(!smc_air72_sleep_hold(&prior));servicing=false;
+        battery_key=PRESENT;assert(!smc_air72_sleep_hold(&prior));battery_key=AC_BEGIN;
+        light_pending=true;assert(!smc_air72_sleep_hold(&prior));light_pending=false;
+        air_lid.closed=true;assert(!smc_air72_sleep_hold(&prior));air_lid.closed=false;
+        transport.phase=SMC_RESULT;assert(!smc_air72_sleep_hold(&prior));transport.phase=SMC_DONE;
+        assert(smc_air72_sleep_hold(&prior) && !smc_air72_sleep_hold(&prior));
+        assert(!ready(NULL) && !smc_air72_lid_status(&lid) && smc_air62_light_key(false)<0);
+        smc_desktop_release(true);
+        assert(desktop_held && working && signal_owner);
+        clock_us+=8000000;
+        m=(struct model){.length=6,.reply={2,'{','l','k','b',0x50}};
+        transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+        step();assert(!m.commands);
+        assert(smc_air72_sleep_resume() && !smc_air72_sleep_resume());
+        assert(!desktop_held && working && !signal_owner && ready(NULL));
+        assert(m.commands==1 && !memcmp(m.key,"LKSB",4));
+        assert(battery.value.epoch==prior.epoch+1 && !battery.value.sample.generation);
+        assert(!air_lid.valid && !snapshot.samples && !snapshot.flags && !light_ready());
+        assert(!smc_air72_sleep_sample(&resumed));
+        for(unsigned i=0;i<AC_END;i++) {
+            uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+            memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+        }
+        battery_sample(discharge);
+        reply(count_info,6);reply(count,1);reply(fan_info,6);
+        reply((uint8_t[]){0x12,0xc0},2);
+        reply((uint8_t[]){2,'{','l','k','b',0x50},6);reply(count_info,6);
+        reply((uint8_t[]){0},1);assert(!smc_air72_sleep_sample(&resumed));
+        clock_us+=100000;
+        reply((uint8_t[]){0},1);assert(smc_air72_sleep_sample(&resumed));
+        assert(resumed.epoch==prior.epoch+1 && resumed.generation>prior.generation &&
+               resumed.fan==1 && resumed.lid==2);
+    }
+    puts("air72: PASS two retained SMC cycles, busy and stale refusals, fresh AC, fan, lid and light");
+    battery_sample(discharge);
+    assert(sensor_phase==AIR_FAN);
+    reply((uint8_t[]){0x12,0xc0},2);
     assert(smc_air62_light_key(true)==-3 && smc_air62_slider(100)==-3);
     light_index=7;
     transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
@@ -452,6 +575,8 @@ int main(void) {
     assert(power_trace.light_baseline && smc_air62_light_key(true)==16);check_light(16);
     assert(power_trace.light_level==16);
     assert(smc_quiesce() && !power_trace.light_level && power_trace.light_auto_off);
+    assert(!smc_air72_lid_status(&lid));
+    air_lid_requested=air_lid_ready=false;
     light_commands=light_index=0;
     air_sensors=fan_ready=light_enabled=full_range=require_off=false;
     initialized=stopping=false;battery_key=0;

@@ -725,22 +725,84 @@ FIRST BOOT
 """
 
 
-def add_air72_home_guide(path):
-    add_home_guide(path, AIR72_HOME_GUIDE)
+AIR72_SLEEP_GUIDE = b"""MacBook Air connected idle
+Keep the workspace USB connected. Start on AC.
+
+1. Open Wi-Fi in the top bar. Wait for Connected.
+   Close Wi-Fi. Press F5, pause, then F6.
+2. Close the lid for 10 seconds. Open and check
+   this window, lights and trackpad.
+3. Unplug the charger. Wait until AC disappears.
+   Close the lid for one minute, then reopen.
+4. Reconnect the charger. Check Wi-Fi and AC.
+   Try Test sound at low volume in Settings.
+5. Stay connected. Choose SrvrOS > Return to console.
+
+If dark after opening, press Esc to wake.
+"""
 
 
-def add_home_guide(path, content):
-    """Place the attended instructions only in this release's RAM image."""
+AIR72_PREFLIGHT = "Air72-S3.readonly"
+AIR72_PREFLIGHT_MODES = {"s3-preflight": AIR72_PREFLIGHT, "s3-rehearse": "Air72-S3.rehearse",
+                          "s3-events": "Air72-S3.events", "s3-arm": "Air72-S3.arm",
+                          "s3-xhci": "Air72-S3.xhci", "s3-state": "Air72-S3.state",
+                          "s3-connect": "Air72-S3.connect",
+                          "s3-reset": "Air72-S3.reset",
+                          "s3-lid": "Air72-S3.lid",
+                          "s3-route": "Air72-S3.route",
+                          "s3-wake": "Air72-S3.wake",
+                          "s3-peers": "Air72-S3.peers",
+                          "s3-controller": "Air72-S3.controller", "s3-return": "Air72-S3.return",
+                          "s3-entry": "Air72-S3.entry"}
+AIR72_MARKERS = {Path(name): mode for mode, name in AIR72_PREFLIGHT_MODES.items()}
+AIR72_GUIDES = {Path("Home-check.txt"), Path("Sleep-check.txt")}
+
+
+def air72_preflight_mode(path):
+    with tarfile.open(path, "r:") as image:
+        entries = [x for x in image if Path(x.name) in AIR72_MARKERS]
+        if not entries:
+            return None
+        item = entries[0]
+        if (len(entries) != 1 or not item.isfile() or item.mode != 0o444 or item.size != 1
+                or image.extractfile(item).read() != b"1"
+                or any(Path(x.name) in AIR72_GUIDES for x in image)):
+            raise ValueError("Invalid Air7,2 preflight marker")
+        return AIR72_MARKERS[Path(item.name)]
+
+
+def has_air72_preflight(path):
+    return air72_preflight_mode(path) is not None
+
+
+def add_air72_preflight(path, mode="s3-preflight"):
     with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
-        if any(Path(item.name) == Path("Home-check.txt") for item in image):
+        if any(Path(x.name) in AIR72_MARKERS or Path(x.name) in AIR72_GUIDES for x in image):
+            raise ValueError("Conflicting Air7,2 profile")
+        marker = tarfile.TarInfo(AIR72_PREFLIGHT_MODES[mode])
+        marker.size = 1
+        marker.mode = 0o444
+        image.addfile(marker, io.BytesIO(b"1"))
+
+
+def add_air72_home_guide(path, *, sleep=False):
+    """Place the attended instructions only in this release's RAM image."""
+    add_home_guide(path, AIR72_SLEEP_GUIDE if sleep else AIR72_HOME_GUIDE, sleep=sleep)
+
+
+def add_home_guide(path, content, *, sleep=False):
+    with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
+        if any(Path(item.name) in AIR72_MARKERS or Path(item.name) in AIR72_GUIDES for item in image):
             raise ValueError("Home checklist already present")
-        guide = tarfile.TarInfo("Home-check.txt")
+        guide = tarfile.TarInfo("Sleep-check.txt" if sleep else "Home-check.txt")
         guide.mode = 0o444
         guide.size = len(content)
         image.addfile(guide, io.BytesIO(content))
 
 
 def bcm4360_option(mode):
+    if mode in AIR72_PREFLIGHT_MODES:
+        return "--air72-" + mode
     return "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
 
 
@@ -2426,7 +2488,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES, "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3547,7 +3609,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 == "desktop-guide" else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep", *AIR72_PREFLIGHT_MODES) else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
@@ -3628,8 +3690,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
-                if air_bcm4360 == "desktop-guide":
-                    add_air72_home_guide(target / name)
+                if air_bcm4360 in AIR72_PREFLIGHT_MODES:
+                    add_air72_preflight(target / name, air_bcm4360)
+                elif air_bcm4360 in ("desktop-guide", "desktop-sleep"):
+                    add_air72_home_guide(target / name, sleep=air_bcm4360 == "desktop-sleep")
                 elif air61_guide:
                     add_home_guide(target / name, AIR61_HOME_GUIDE)
                 shutil.copymode(source, target / name)
@@ -4193,6 +4257,54 @@ def main():
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     bcm_group = parser.add_mutually_exclusive_group()
+    bcm_group.add_argument(bcm4360_option("s3-preflight"), dest="air_bcm4360",
+                           action="store_const", const="s3-preflight",
+                           help="Read Air7,2 sleep resources, save to USB and return without starting Wi-Fi or sleeping")
+    bcm_group.add_argument(bcm4360_option("s3-rehearse"), dest="air_bcm4360",
+                           action="store_const", const="s3-rehearse",
+                           help="Build, check and retire an Air7,2 wake page without requesting sleep")
+    bcm_group.add_argument(bcm4360_option("s3-events"), dest="air_bcm4360",
+                           action="store_const", const="s3-events",
+                           help="Check Air7,2 ACPI mode, EC lid reads and lid GPE rollback while awake")
+    bcm_group.add_argument(bcm4360_option("s3-lid"), dest="air_bcm4360",
+                           action="store_const", const="s3-lid",
+                           help="Observe an attended lid opening with the Air7,2 awake, then rebuild USB")
+    bcm_group.add_argument(bcm4360_option("s3-entry"), dest="air_bcm4360",
+                           action="store_const", const="s3-entry",
+                           help="attended Air7,2 S3 from Home, power-button wake and return to Home")
+    bcm_group.add_argument(bcm4360_option("s3-return"), dest="air_bcm4360",
+                           action="store_const", const="s3-return",
+                           help="test the Air wake page CPU return and PCI mappings while awake")
+    bcm_group.add_argument(bcm4360_option("s3-controller"), dest="air_bcm4360",
+                           action="store_const", const="s3-controller",
+                           help="Rehearse Air7,2 GN46 and ECSS around the awake vector, then restore both")
+    bcm_group.add_argument(bcm4360_option("s3-peers"), dest="air_bcm4360",
+                           action="store_const", const="s3-peers",
+                           help="Pause Air7,2 camera, WLAN and NHI bus mastering during the awake wake check")
+    bcm_group.add_argument(bcm4360_option("s3-wake"), dest="air_bcm4360",
+                           action="store_const", const="s3-wake",
+                           help="Clear inherited Air7,2 wake status and rehearse wake sources without sleeping")
+    bcm_group.add_argument(bcm4360_option("s3-route"), dest="air_bcm4360",
+                           action="store_const", const="s3-route",
+                           help="Sample lid, EC and wake status with the Air7,2 awake, then rebuild USB")
+    bcm_group.add_argument(bcm4360_option("s3-reset"), dest="air_bcm4360",
+                           action="store_const", const="s3-reset",
+                           help="Rebuild Air7,2 USB after controller reset and check workspace identity without sleeping")
+    bcm_group.add_argument(bcm4360_option("s3-connect"), dest="air_bcm4360",
+                           action="store_const", const="s3-connect",
+                           help="Initialize Air7,2 ECSS to awake, verify lid arming, wake address, timer and USB without sleeping")
+    bcm_group.add_argument(bcm4360_option("s3-state"), dest="air_bcm4360",
+                           action="store_const", const="s3-state",
+                           help="Rehearse powered xHCI and CPU timer recovery on Air7,2 with the lid open")
+    bcm_group.add_argument(bcm4360_option("s3-xhci"), dest="air_bcm4360",
+                           action="store_const", const="s3-xhci",
+                           help="Halt and restart the Air7,2 USB controller around awake lid arming")
+    bcm_group.add_argument(bcm4360_option("s3-arm"), dest="air_bcm4360",
+                           action="store_const", const="s3-arm",
+                           help="Park USB writes and test two reversible Air7,2 EC and GPE lid wake cycles while awake")
+    bcm_group.add_argument(bcm4360_option("desktop-sleep"), dest="air_bcm4360",
+                           action="store_const", const="desktop-sleep",
+                           help="Check connected idle on AC and battery in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles-guide",
                            help="Open the attended checklist in private Air6,1 Home")
