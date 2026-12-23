@@ -2188,9 +2188,50 @@ Keep AC and the direct workspace drive attached and the lid open.
 After wake, drag Settings, check for networks and a connection, play
 a test tone and exit Home normally to save the full session.
 
+### Revision 34 restores the saved memory types
+
+Revision 33 returned with the same CR0, PAT and requested CPU ratio.
+IA32_MTRR_DEF_TYPE changed from `0xc06` (default write-back) to
+`0xc00` (default uncached). The memory loop took 142 µs instead of 3 µs.
+The operator saw Wi-Fi connect, followed by a freeze. The last snapshot
+ended at input attachment. It cannot identify the cause of the freeze.
+
+The Air S3 path saves the Broadwell BSP map with Home held, interrupts
+masked and the timer parked. It runs on CPU0 only. Never use this sequence
+with other CPUs running. Check the exact five uncached ranges covering
+the PCI hole, the remaining five disabled slots and all eleven fixed
+registers before accepting the source. On wake, first restore the PCI
+routes and run the isolated timer check. Before allowing USB DMA or normal
+dispatch, verify the processor, root, display lease, PAT and MTRR capability.
+An unchanged map needs no writes. Admit a changed map only with the
+observed default `0xc00`.
+
+Follow the [Intel SDM MTRR update procedure](https://cdrdv2-public.intel.com/874240/325462-090-sdm-vol-1-2abcd-3abcd-4.pdf#page=3635).
+Enter cache no-fill mode, flush caches and translations, disable MTRRs,
+restore changed ranges with readback, and enable the saved default last.
+Flush again and restore CR0 and CR4. Require the entire map to match on
+fresh readback before continuing. A failed restore takes the reset path.
+The host model covers retention, default-only loss, all ranges changed,
+each write failure and final drift. An isolated Q35 TCG check executed
+the register helpers in a guest with global pages both on and off. It
+verified the two default types and restoration of CR0, CR3 and CR4.
+The generic Q35 sleep test does not exercise Apple firmware.
+
+Require `air72-mtrr` between the SCI readback and resumed timer records.
+Compare both `air72-cost` rows including cache equality and the fixed work
+times in `panel.log`. The foreground saves `services.log` after radio and
+audio discovery, before releasing Home. On the first connected callback
+after DHCP, the radio signals the foreground to try one `link.log` snapshot.
+This file records reaching the connected loop, without logging network
+identifiers. The snapshot is optional and never substitutes for `exit.log`.
+
+After wake, confirm Wi-Fi stays linked while dragging Settings and playing
+a test tone. Keep Home active for at least 30 seconds, then exit normally.
+If the desktop freezes, note whether the pointer and keyboard still respond.
+
 ## Remaining sleep work
 
-Validate revision 33 on the Air. It targets one transition during startup.
+Validate revision 34 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

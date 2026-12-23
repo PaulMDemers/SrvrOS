@@ -229,6 +229,9 @@ bool air_bcm4360_adaptive(void) {
 
 bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
     if(!bcm_is_owner() || bcm_state()!=BCM_RUNNING)return false;
+#ifdef SRVROS_AIR72_S3_HOME
+    air72_notify_link();
+#endif
     if(bcm_discharge)discharge_observe();
     if(bcm_power)connected_observe(epoch,polls,packets,beacons);
     return bcm_desktop_wait(air_bcm4360_adaptive()?5:1);

@@ -731,7 +731,7 @@ uint64_t workspace_log_s3_save(struct block_device *parent) {
  * potentially blocking device transition, without sampling those devices
  * or running the ordinary periodic writer. Never replace an older file. */
 bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
-    static const char *const files[]={"return.log","devices.log","panel.log","input.log"};
+    static const char *const files[]={"return.log","devices.log","panel.log","input.log","services.log","link.log"};
     if ((unsigned)stage>=sizeof(files)/sizeof(*files) || (unsigned)stage!=receipt.stage ||
         !receipt.committed || !receipt.previous || !directory[0] || enabled || busy || !healthy ||
         !workspace_active() || scheduler_s3_parked() || scheduler_io_active()) return false;

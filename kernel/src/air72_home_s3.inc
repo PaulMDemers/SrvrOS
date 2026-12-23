@@ -148,6 +148,7 @@ static void air72_home_suspend(void) {
     console_printf("air72-home-resume: pid=%u smc=%u audio=%u codec=%x subsystem=%x radio_waiting=%u\n",
         pid,(uint64_t)(smc && bcm_battery_started),(uint64_t)sound.state,
         (uint64_t)sound.codec_vendor,(uint64_t)sound.codec_subsystem,(uint64_t)(bcm_state()==BCM_OPEN_HOME));
+    if (!workspace_log_s3_checkpoint(S3_WORKSPACE_SERVICES)) air72_end_trial();
     home_wake_frames=intel_air72_s3_frames();
     scheduler_desktop_thaw();
 }

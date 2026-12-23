@@ -45,7 +45,7 @@ static bool air_inspect_workspace(struct block_device *parent) {
 static bool air_record_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !console_framebuffer_muted() ||
         !air_dma_ready() || (air_display_pid && !s3_air72_hold_display(air_display_pid))) return false;
-    console_printf("air72-wake: revision=33 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
+    console_printf("air72-wake: revision=34 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
         (uint64_t)s3_resume_pm1_status,(uint64_t)s3_resume_lid_status);
     if (air_saved_ticket) return false;
     air_saved_ticket=workspace_log_s3_save(parent);

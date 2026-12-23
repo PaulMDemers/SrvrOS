@@ -3857,7 +3857,11 @@ test-air72-panel: build/tests/air72-panel-host$(HOST_EXE)
 build/tests/air72-panel-host$(HOST_EXE): tools/test_air72_panel.c kernel/src/drivers/intel_air72_s3.inc $(addprefix kernel/diagnostics/intel_bdw_,edp.c edp_baseline.c edp_source.c edp_platform.c ggtt.c) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
-test-air72-peers: build/tests/air72-peers-host$(HOST_EXE) build/tests/air72-entry-host$(HOST_EXE)
+build/tests/air72-mtrr-host$(HOST_EXE): tools/test_air72_mtrr.c kernel/src/arch/x86_64/air72_mtrr.inc kernel/src/x86_cache.c kernel/include/srvros/x86_cache.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+test-air72-peers: build/tests/air72-peers-host$(HOST_EXE) build/tests/air72-entry-host$(HOST_EXE) build/tests/air72-mtrr-host$(HOST_EXE)
+	build/tests/air72-mtrr-host$(HOST_EXE)
 	build/tests/air72-entry-host$(HOST_EXE)
 	$<
 build/tests/air72-entry-host$(HOST_EXE): tools/test_air72_entry.c kernel/src/arch/x86_64/air72_wake.h kernel/src/arch/x86_64/air72_entry.inc kernel/src/arch/x86_64/s3_status.h kernel/src/arch/x86_64/s3_vector.h kernel/include/srvros/s3_interrupts.h

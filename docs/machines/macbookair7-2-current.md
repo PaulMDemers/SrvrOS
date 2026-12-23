@@ -12,11 +12,13 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 32 restored the running desktop after physical S3. Home ran
-slowly, Wi-Fi never reached scanning and audio rejected the reset codec.
-The next [attended test](../air72-sleep.md#revision-33-restores-radio-control-and-recognizes-the-reset-codec)
-checks PCIe Device Control, audio and the cost of identical CPU, memory
-and timer work before and after sleep. Ordinary Home still uses connected idle.
+Revision 33 resumed the running desktop and the operator saw Wi-Fi
+connect before a freeze. The default memory type changed from write-back
+to uncached across sleep. The next
+[attended test](../air72-sleep.md#revision-34-restores-the-saved-memory-types)
+restores the CPU memory types before USB or Home resumes, and saves
+separate device and connection checkpoints. Ordinary lid closure still
+uses connected idle.
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
 [latency capture](../device-latency.md) for desktop input measurements
@@ -740,7 +742,17 @@ unresponsive. The last checkpoint was input attachment. Session
 520 mappings and presented 448 new frames under the original Home PID 2.
 It exited cleanly but did not pass the device checks. The BCM4360 driver
 refused a change at PCI offset `0xb4`, and the CS4208 returned subsystem
-`0x10134208`. Revision 33 still needs a physical check.
+`0x10134208`. Revision 33 addressed both checks.
+
+Revision 33 (`76b23f09f`, release `4d8818faaaf27f1b`) saved session
+`00066341ed94e29d-00`. Nine archive hashes and recovery verified.
+Home PID 2 retained its front buffer and input reattached. The operator
+estimated 10–15 fps, saw Wi-Fi link and then a freeze. The last durable
+snapshot ends before radio and audio startup. There is no exit log.
+The same arithmetic loop took 47 µs before sleep and 1,009 µs on wake.
+The memory loop took 3 µs and 142 µs. The fresh CPU cache sample changed
+from `0xc06` to `0xc00` in IA32_MTRR_DEF_TYPE. Revision 34 needs a
+physical check for speed, audio, link stability and clean exit.
 
 ## Unified Home on Air7,2
 

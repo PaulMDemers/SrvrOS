@@ -41,7 +41,8 @@ bool workspace_log_s3_prepare(bool fixture);
 bool workspace_log_s3_check(struct block_device *parent);
 uint64_t workspace_log_s3_save(struct block_device *parent);
 /* Ordered, immutable continuations of the verified wake receipt. */
-enum workspace_s3_stage { S3_WORKSPACE_RETURN, S3_WORKSPACE_PCI, S3_WORKSPACE_PANEL, S3_WORKSPACE_INPUT };
+enum workspace_s3_stage { S3_WORKSPACE_RETURN, S3_WORKSPACE_PCI, S3_WORKSPACE_PANEL, S3_WORKSPACE_INPUT,
+                          S3_WORKSPACE_SERVICES, S3_WORKSPACE_LINK };
 bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage);
 bool workspace_log_stop(void);
 /* Stop periodic admission and wait at most timeout_ms for its current write.

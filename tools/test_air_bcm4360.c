@@ -217,6 +217,17 @@ bool workspace_log_active(void) { return !connected_done; }
 bool process_wait_startup(uint64_t pid,uint64_t ticks) { return pid==123 && ticks==1000; }
 bool process_exit_status(uint64_t pid,uint64_t *status) { assert(pid==123 && !status);return false; }
 #endif
+#if !defined(SRVROS_AIR71_CONNECTED) && !defined(SRVROS_AIR62_WIFI) && !defined(SRVROS_AIR61_WIFI)
+#define SRVROS_AIR72_S3_HOME
+#include <srvros/workspace_log.h>
+#define home_sleep_requested home_resume
+static unsigned link_snapshots;
+bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
+    assert(home_resume && stage==S3_WORKSPACE_LINK && scheduler_current_thread_id()==4);
+    assert(++link_snapshots==1);
+    return false; /* Lost snapshot must not block teardown. */
+}
+#endif
 #include "../kernel/src/air_bcm4360_owner.inc"
 #ifdef SRVROS_AIR71_CONNECTED
 int64_t __real_process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
@@ -1187,6 +1198,9 @@ bool air_bcm4360_adaptive(void) { return !air61_rx; }
 
 bool air_bcm4360_connected_turn(uint64_t token,uint64_t polls,uint64_t packets,uint64_t beacons) {
     assert(token==epoch && polls==lease.polls && packets==lease.delivered && beacons==link_result.peer_beacons);
+#ifdef SRVROS_AIR72_S3_HOME
+    air72_notify_link();
+#endif
     return air_bcm4360_home_turn();
 }
 
@@ -3617,6 +3631,9 @@ int main(int argc,char **argv) {
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+#ifdef SRVROS_AIR72_S3_HOME
+            assert(link_snapshots==(unsigned)home_resume);
+#endif
             if(retry_focus)assert(startup_filters==2);
 #ifdef SRVROS_AIR62_SAVED
             if(cold_join)assert(air62_session.auto_attempts==1 && air62_session.auto_connected==1 && air62_session.saved && !air62_session.saves && air62_session.leases==1);

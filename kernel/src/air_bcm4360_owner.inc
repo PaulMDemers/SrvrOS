@@ -32,6 +32,34 @@ static void bcm_notify(struct scheduler_wait_queue *queue,enum bcm_phase next) {
     scheduler_wake_all(queue);
 }
 
+#ifdef SRVROS_AIR72_S3_HOME
+static bool air72_link_seen;
+static void air72_notify_link(void) {
+    /* This callback runs in the connected loop after the lease worker
+     * starts. Wake the foreground once. Never do USB I/O on the STA stack. */
+    if(home_sleep_requested && !__atomic_load_n(&air72_link_seen,__ATOMIC_RELAXED)) {
+        __atomic_store_n(&air72_link_seen,true,__ATOMIC_RELEASE);
+        scheduler_wake_all(&bcm_job.foreground);
+    }
+}
+
+static bool air72_link_or_close(void *unused) {
+    (void)unused;
+    return bcm_state()!=BCM_RUNNING || __atomic_load_n(&air72_link_seen,__ATOMIC_ACQUIRE);
+}
+
+static void air72_wait_link(void) {
+    while(!air72_link_or_close(NULL))
+        if(!scheduler_wait(&bcm_job.foreground,air72_link_or_close,NULL))scheduler_yield();
+    if(!__atomic_load_n(&air72_link_seen,__ATOMIC_ACQUIRE))return;
+    /* The normal phase waiter still owns teardown, even if this optional
+     * snapshot loses an I/O race or the user exits immediately. */
+    console_write("air72-link: worker=1 connected=1\n");
+    if(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK))
+        console_write("air72-link: checkpoint unavailable\n");
+}
+#endif
+
 static bool bcm_is_owner(void) {
     return bcm_job.owner && bcm_job.owner!=bcm_job.caller &&
         scheduler_current_thread_id()==bcm_job.owner;
@@ -110,6 +138,9 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
             if(bcm_job.started)air61_wifi_foreground();
 #elif defined(SRVROS_AIR62_WIFI)
             if(bcm_job.started)air62_wifi_foreground();
+#endif
+#ifdef SRVROS_AIR72_S3_HOME
+            if(home_sleep_requested && bcm_job.started)air72_wait_link();
 #endif
             bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
         }

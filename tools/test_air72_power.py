@@ -591,6 +591,38 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        ok.replace(b"after=0x3c10", b"after=0x2810"), ok+b"air72-radio-refused: live=0x0\n"):
             with self.assertRaises(ValueError):
                 check_radio(broken, b"33")
+        mtrr = b"air72-mtrr: before=0xc00 saved=0xc06 variable=0x3ff fixed=0x7ff changed=1 verified=1\n"
+        cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
+                b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
+        after_cost = cost.replace(b"before", b"wake")
+        def check_cache(row, linked=False, services=True, after=after_cost):
+            def updated(data):
+                return (data.replace(b"revision=27", b"revision=34").replace(step, notice+watch+begin+step)
+                        .replace(first, cost+first).replace(ticks, row+ticks)
+                        .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
+            final = updated(end27).replace(wlan,ok)
+            files = {k: updated(v) for k, v in stages.items()}
+            at = final.index(b"\n", final.index(b"air72-home-resume:")) + 1
+            if services:
+                files["services.log"] = final[:at]
+            if linked:
+                extra = b"air72-link: worker=1 connected=1\nconcurrent output\n"
+                files["link.log"] = final[:at]+extra
+                final = files["link.log"]+final[at:]
+            return verify_kernel_return(updated(start27),updated(wake27),final,session,files)["desktop"]
+        self.assertTrue(check_cache(mtrr, True))
+        self.assertTrue(check_cache(b"air72-mtrr: before=0xc06 saved=0xc06 variable=0x0 fixed=0x0 changed=0 verified=1\n"))
+        for broken in (b"", mtrr+mtrr, mtrr.replace(b"c00", b"c06"), mtrr.replace(b"verified=1", b"verified=0"),
+                       mtrr.replace(b"3ff", b"400"), mtrr.replace(b"7ff", b"800"), mtrr.replace(b"changed=1", b"changed=0")):
+            with self.assertRaises(ValueError):
+                check_cache(broken)
+        for broken in (b"", after_cost+after_cost, after_cost.replace(b"cache=1", b"cache=0"),
+                       after_cost.replace(b"c06", b"c00")):
+            with self.assertRaises(ValueError):
+                check_cache(mtrr, after=broken)
+        for linked in (False, True):
+            with self.assertRaises(ValueError):
+                check_cache(mtrr, linked, False)
         self.assertEqual(check_watch(notice+watch+begin)["interrupted_sample"], 15)
         self.assertIsNone(check_watch(b"air72-watch: interrupted=0 code=0x0 fresh=25\n"+begin)["ec_notification"])
         for broken in (begin, watch+begin, notice+notice+watch+begin, notice+begin+watch,
@@ -598,7 +630,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        notice+watch.replace(b"25", b"24")+begin, notice+watch+watch+begin):
             with self.assertRaises(ValueError):
                 check_watch(broken)
-        for name in HOME_STAGES:
+        for name in stages:
             bad = stages.copy()
             del bad[name]
             with self.assertRaises(ValueError):

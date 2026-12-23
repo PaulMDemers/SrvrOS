@@ -722,7 +722,7 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=33 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=34 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -1070,6 +1070,7 @@ static bool air_resume_dispatch(struct air72_interval *interval) {
     return !scheduler_s3_parked();
 }
 
+#include "air72_mtrr.inc"
 #include "air72_entry.inc"
 
 /* The diagnostic session ends here, separately from the sleep return.

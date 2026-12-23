@@ -192,7 +192,7 @@ static void test_sidecar_retention(void) {
 static bool presenting;
 static bool recent_frame(void) { return presenting; }
 
-static void test_s3_receipt(void) {
+static void test_s3_receipt(bool extra) {
     struct block_device disk={0}, *parent=&disk;
     for(unsigned fault=0;fault<=8;fault++) {
         receipt_test=true;
@@ -229,10 +229,22 @@ static void test_s3_receipt(void) {
             assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN));
             snapshot_bytes=128;
             assert(workspace_log_s3_checkpoint(S3_WORKSPACE_PCI));
-            find(path)->bytes[1]^=1;
             snapshot_bytes=144;
-            unsigned old=writes;
-            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) && writes==old);
+            if(!extra) {
+                find(path)->bytes[1]^=1;
+                unsigned old=writes;
+                assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) && writes==old);
+                continue;
+            }
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL));
+            snapshot_bytes=160;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_INPUT));
+            snapshot_bytes=176;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_SERVICES));
+            snapshot_bytes=192;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
         }
     }
     puts("workspace-log: PASS S3 receipt, original boot binding, no overwrite, flush and fresh readback");
@@ -563,7 +575,8 @@ count=0;snapshot_bytes=8;
     assert(capture_starts==3 && capture_stops==2);
     idle_mask=0;
     test_wifi_replug_continuation();
-    test_s3_receipt();
+    test_s3_receipt(false);
+    test_s3_receipt(true);
     puts("workspace-log-cadence: PASS original1000ticks/64KiB/two-slot bounds, delayed-write drift prevented, overrun skips catch-up, failure stops");
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount");
 }

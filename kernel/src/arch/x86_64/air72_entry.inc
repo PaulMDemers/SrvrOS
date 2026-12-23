@@ -36,6 +36,7 @@ static bool air_sleep_entry(struct air72_interval *interval, struct wake_page *w
         !air72_routes_intact(interval) || !air72_interval_ready(interval) ||
         !image_matches(pmm_phys_to_virt(w->low)) || !s3_vector_matches(v)) return false;
 
+    if (!air_cache_save()) return false;
     struct suspended_cpu cpu={0};
     suspend_cpu(&cpu);
     const uint64_t pat = s3_read_pat();
@@ -75,7 +76,7 @@ static bool air_sleep_entry(struct air72_interval *interval, struct wake_page *w
                     if (clock && interval->timer.parked && interval->timer.stopped && interval->timer.changed)
                         result=s3_interrupts_probe(&interval->timer.saved);
                     signal=22;
-                    if (result==S3_PROBE_OK) {
+                    if (result==S3_PROBE_OK && air_cache_restore()) {
                         /* The isolated probe is sufficient for a parked
                          * receipt, never for releasing the scheduler. */
                         bool ready=air_prepare_dispatch(interval,&cpu);

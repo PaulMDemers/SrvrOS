@@ -125,6 +125,14 @@ static _Noreturn void air_cpu_reset(void) {
     assert(writes==2 && waits==2 && fault!=26);
     longjmp(reset,1);
 }
+static bool air_cache_save(void) {
+    assert(!typed && !commits && !samples);
+    return fault!=46;
+}
+static bool air_cache_restore(void) {
+    assert(commits && disarmed && retired && samples && !writes);
+    return fault!=47;
+}
 #include "../kernel/src/arch/x86_64/air72_entry.inc"
 static void run(void) {
     samples=retired=writes=waits=typed=commits=flashes=disarmed=0;
@@ -143,8 +151,8 @@ static void run(void) {
                    !writes && !flashes && retired && disarmed && samples);
             break;
         }
-        assert(((fault>=1 && fault<=13) || fault==23 || fault==24 || fault==25) && !commits && !disarmed && !flashes);
-        assert(typed==(fault>=11 && fault!=25) && !writes);
+        assert(((fault>=1 && fault<=13) || fault==23 || fault==24 || fault==25 || fault==46) && !commits && !disarmed && !flashes);
+        assert(typed==(fault>=11 && fault!=25 && fault!=46) && !writes);
         if (fault==13 || fault>=23) assert(control==1);
         break;
     case 2:
@@ -156,7 +164,7 @@ static void run(void) {
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
                          fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 21 :
                          fault>=41 && fault<=44 ? fault : 22));
-        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26 || fault==45));
+        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26 || fault==45 || fault==47));
         assert(retired==(disarmed || fault==28));
     }
 }
@@ -170,7 +178,7 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
-    for(fault=0;fault<=45;fault++)run();
+    for(fault=0;fault<=47;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
     puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, live return, low page refusal and failure reset");
 }
