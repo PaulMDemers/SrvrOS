@@ -9,6 +9,73 @@ struct launch_attempt {
 static struct launch_attempt attempts121[LAUNCH_MAX];
 static unsigned launch_count,launch_pending;
 
+/* The live transaction never borrows a slot from the evidence buffers.
+ * Three disjoint intervals: startup, detailed sweep, sustained dragging. */
+struct launch_totals {
+    uint64_t attempts,rects,delays,limits,sizes,controls,strips,bytes;
+    uint64_t hits,unknown,stale,overrun,max_wait,max_write;
+};
+static struct {
+    bool active,truncated;
+    uint64_t begin,end,first,previous;
+    struct launch_attempt live;
+    unsigned remaining;
+    struct pass_write scratch;
+    struct launch_totals totals[3];
+} guard121;
+static struct launch_totals *launch_totals(void) {
+    return &guard121.totals[trace121.active ? 1 : trace121.end ? 2 : 0];
+}
+static bool launch_boundary(void) {
+    return guard121.active && !launch_pending && !guard121.remaining && !trace121.busy &&
+           !trace121.waiting && console_framebuffer_muted_by(trace121.owner);
+}
+
+/* Classify a closed strip bracket on the circular 1646-line scanout.
+ * Unknown clocks, rollover during a probe and long spans get no credit. */
+static int launch_cross(const struct pass_write *p) {
+    const struct upload_stamp *a=&p->a,*b=&p->b;
+    if(a->frame!=a->after || b->frame!=b->after || b->frame-a->frame>1 ||
+       a->end-a->begin>50 || b->end-b->begin>50 || b->end-a->begin>=16000)return -1;
+    unsigned n=(b->line+1646-a->line)%1646;
+    uint64_t low=b->begin-a->end,high=b->end-a->begin;
+    if((n && (n-1)*5440ull*998>(high+1)*537000) ||
+       (n+1)*5440ull*1002<(low ? low-1 : 0)*537000)return -1;
+    return (a->line>=p->y && a->line<p->y+p->h) || (p->y+1646-a->line)%1646<=n;
+}
+
+static bool launch_strip(uint64_t pid,unsigned kind,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
+    const struct launch_attempt *r=&guard121.live;
+    if(!guard121.remaining || launch_pending || pid!=trace121.owner || kind!=3 ||
+       x!=r->x || y!=r->y+r->h-guard121.remaining || w!=r->w)return false;
+    unsigned rows=16384/r->w;
+    return h==(rows<guard121.remaining ? rows : guard121.remaining);
+}
+static bool launch_finish(const struct pass_write *p) {
+    const struct launch_attempt *r=&guard121.live;
+    struct launch_totals *t=launch_totals();
+    if(p->a.begin<guard121.previous || p->b.begin<p->a.end)return false;
+    guard121.previous=p->b.end;
+    t->strips++;
+    t->bytes+=4ull*p->w*p->h;
+    if(!trace121.control) {
+        int cross=launch_cross(p);
+        t->hits+=cross==1;
+        t->unknown+=cross<0;
+        if(guard121.remaining==r->h && r->action==LAUNCH_NOW &&
+           (p->a.end-r->stamp.begin>20 || p->a.frame!=p->a.after ||
+            (p->a.line+1646-r->stamp.line)%1646>3)) t->stale++;
+    }
+    guard121.remaining-=p->h;
+    if(!guard121.remaining) {
+        uint64_t us=p->b.end-r->stamp.begin+1;
+        if(us>t->max_write)t->max_write=us;
+        if(r->action==LAUNCH_NOW && us>1650)t->overrun++;
+        t->rects++;
+    }
+    return true;
+}
+
 /* Reserve through ordering, setup, and one line of quantization at the
  * shortest modeled line period. Keep eight more lines at each edge.
  * Some phases of taller updates exceed LAUNCH_US. Fall back promptly. */
@@ -25,19 +92,20 @@ static unsigned launch_delay(unsigned y,unsigned height,unsigned line) {
 }
 
 int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
-    if(!trace121.active)return 0;
+    if(!guard121.active)return pass_fail();
     if(pid!=trace121.owner || !console_framebuffer_muted_by(pid) || trace121.failed ||
-       trace121.busy || trace121.waiting || launch_count>=LAUNCH_MAX ||
+       trace121.busy || trace121.waiting || guard121.remaining ||
        x>=2560 || y>=1600 || !w || !h || w>2560-x || h>1600-y)return pass_fail();
     if(!trace121.control && (!upload.active || upload.failed ||
        vmm_current_address_space()!=upload.a.cr3 || !upload_mode()))return pass_fail();
-    struct launch_attempt *r=&attempts121[launch_count];
-    const struct launch_attempt *first=r-launch_pending;
+    struct launch_attempt *r=&guard121.live;
+    if(launch_pending && (r->index!=trace121.count || r->x!=x || r->y!=y ||
+                         r->w!=w || r->h!=h))return pass_fail();
     *r=(struct launch_attempt){.index=trace121.count,.x=x,.y=y,.w=w,.h=h,.attempt=launch_pending};
-    if(first->index!=r->index || first->x!=x || first->y!=y || first->w!=w || first->h!=h ||
-       !pass_sample(&r->stamp) || (launch_pending && r->stamp.begin<r[-1].stamp.end))return pass_fail();
-    launch_count++;
-    uint64_t elapsed=r->stamp.end-first->stamp.begin;
+    if(!pass_sample(&r->stamp) || r->stamp.begin<guard121.previous)return pass_fail();
+    guard121.previous=r->stamp.end;
+    if(!launch_pending)guard121.first=r->stamp.begin;
+    uint64_t elapsed=r->stamp.end-guard121.first;
     if(trace121.control) {
         /* Exercise unwind, yielding and resubmission on Q35, with no
          * scanline reads or timing credit. */
@@ -52,6 +120,20 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
         else if(launch_pending==LAUNCH_TRIES || elapsed>=LAUNCH_US || delay>LAUNCH_US-elapsed)
             r->action=LAUNCH_LIMIT;
         else { r->action=LAUNCH_WAIT;r->delay=delay; }
+    }
+    if(trace121.active) {
+        if(launch_count<LAUNCH_MAX)attempts121[launch_count++]=*r;
+        else guard121.truncated=true;
+    }
+    struct launch_totals *t=launch_totals();
+    t->attempts++;
+    if(r->delay)t->delays++;
+    else {
+        t->limits+=r->action==LAUNCH_LIMIT;
+        t->sizes+=r->action==LAUNCH_SIZE;
+        t->controls+=r->action==LAUNCH_CONTROL;
+        if(elapsed>t->max_wait)t->max_wait=elapsed;
+        guard121.remaining=h;
     }
     launch_pending=r->delay ? launch_pending+1 : 0;
     return (int)r->delay;

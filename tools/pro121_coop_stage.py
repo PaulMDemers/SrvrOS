@@ -49,6 +49,8 @@ def stage(pass_kernel=None,wide=False,launch=False):
             from pro121_launch import DIAGONAL
             if launch != (b'pro121-launch-desktop:' in desktop) or (launch and DIAGONAL.encode() not in desktop):
                 raise ValueError('launch scheduling profile mismatch')
+            if launch and (b'pro121-drag-total:' not in desktop or b'pro121-coverage:' not in (target/'srvros.elf').read_bytes()):
+                raise ValueError('missing full-session guard')
             tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
             if (tag not in desktop or
                     not required.issubset(hooks)):

@@ -3019,7 +3019,12 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
     /* The paired diagnostic alone recognizes this otherwise invalid empty
      * request. Return only a line number, never an address or mapping. */
 #ifdef SRVROS_PRO121_PASS
-    if(request.x>=0x44534c32 && request.x<=0x44534c34 && !request.y && !request.width &&
+#ifdef SRVROS_PRO121_LAUNCH
+    const unsigned last_command=0x44534c36;
+#else
+    const unsigned last_command=0x44534c34;
+#endif
+    if(request.x>=0x44534c32 && request.x<=last_command && !request.y && !request.width &&
        !request.height && !request.pixels && !request.stride) {
         uint64_t pid;
         struct root_scope scope={0};

@@ -34,9 +34,23 @@ static bool pass_sample(struct upload_stamp *s) {
 #include "pro121_launch.inc"
 #endif
 void pro121_pass_unmute(void) {
+#ifdef SRVROS_PRO121_LAUNCH
+    if(guard121.active)pass_fail();
+#endif
     if(trace121.active)pass_fail();
 }
 int pro121_pass_write(uint64_t pid,unsigned kind,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
+#ifdef SRVROS_PRO121_LAUNCH
+    if(!guard121.active)return 0;
+    if(trace121.failed || trace121.waiting || trace121.busy ||
+       !console_framebuffer_muted_by(pid) || !launch_strip(pid,kind,x,y,w,h))return pass_fail();
+    struct pass_write *p=&guard121.scratch;
+    if(trace121.active) {
+        if(trace121.count<PASS_MAX)p=&trace121.rows[trace121.count++];
+        else guard121.truncated=true;
+    }
+    int token=p==&guard121.scratch ? 2 : 1;
+#else
 #ifdef SRVROS_PRO121_WIDE
     if(!trace121.active || !w || !h)return 0;
 #else
@@ -45,17 +59,25 @@ int pro121_pass_write(uint64_t pid,unsigned kind,uint64_t x,uint64_t y,uint64_t 
 #endif
     if(trace121.failed || trace121.waiting || trace121.busy || trace121.count==PASS_MAX ||
        !console_framebuffer_muted_by(trace121.owner))return pass_fail();
-    trace121.busy=true;
     struct pass_write *p=&trace121.rows[trace121.count++];
+    int token=1;
+#endif
+    trace121.busy=true;
     p->pid=pid;p->kind=kind;p->x=x;p->y=y;p->w=w;p->h=h;
     if(!pass_sample(&p->a))return pass_fail();
-    return 1;
+    return token;
 }
 bool pro121_pass_done(int token,bool ok) {
     if(token<0)return false;
     if(!token)return ok;
+    if(!trace121.busy)return false;
+#ifdef SRVROS_PRO121_LAUNCH
+    struct pass_write *p=token==2 ? &guard121.scratch : &trace121.rows[trace121.count-1];
+    if(!ok || !pass_sample(&p->b) || !launch_finish(p))pass_fail();
+#else
     struct pass_write *p=&trace121.rows[trace121.count-1];
     if(!ok || !pass_sample(&p->b) || p->b.begin<p->a.end)pass_fail();
+#endif
     trace121.busy=false;
     return !trace121.failed;
 }
@@ -63,16 +85,33 @@ bool pro121_pass_done(int token,bool ok) {
 /* Each poll returns to userspace before yielding. Neither a root switch
  * nor a graphics access scope spans the wait. No interrupt changes. */
 int pro121_pass_command(uint64_t pid,unsigned cmd) {
-    if(!pid || trace121.failed || trace121.busy || trace121.end ||
+    if(!pid || trace121.failed || trace121.busy ||
        (!trace121.control && (!upload.active || upload.failed ||
         vmm_current_address_space()!=upload.a.cr3 || !upload_mode())))return pass_fail();
+#ifdef SRVROS_PRO121_LAUNCH
+    if(cmd==5 && !trace121.owner && console_framebuffer_muted_by(pid)) {
+        trace121.owner=pid;
+        guard121.begin=guard121.previous=timer_monotonic_us();
+        guard121.active=true;
+        return 0;
+    }
+    if(!guard121.active || pid!=trace121.owner || launch_pending || guard121.remaining)
+        return pass_fail();
+    if(cmd==6 && trace121.end && launch_boundary()) {
+        guard121.end=timer_monotonic_us();
+        guard121.active=false;
+        return 0;
+    }
+    if(cmd==2 && !trace121.begin && launch_boundary()) {
+#else
     if(cmd==2 && !trace121.owner) {
+#endif
         trace121.begin=timer_monotonic_us();
         trace121.owner=pid;
         trace121.active=true;
         return 0;
     }
-    if(!trace121.active || trace121.owner!=pid)return pass_fail();
+    if(trace121.end || !trace121.active || trace121.owner!=pid)return pass_fail();
     if(cmd==4 && trace121.stops==16 && !trace121.waiting) {
         trace121.active=false;
         trace121.end=timer_monotonic_us();
@@ -118,6 +157,16 @@ static void pass_emit(const char *tag,const uint64_t *v,unsigned n) {
 #define PASS_STAMP(s) (s).begin,(s).end,(s).line,(s).frame,(s).after
 void pro121_pass_report(void) {
 #ifdef SRVROS_PRO121_LAUNCH
+    const uint64_t session[]={guard121.begin,guard121.end,guard121.active,
+        guard121.remaining,guard121.truncated};
+    pass_emit("pro121-guard:",session,5);
+    for(unsigned i=0;i<3;i++) {
+        const struct launch_totals *t=&guard121.totals[i];
+        const uint64_t row[]={i,t->attempts,t->rects,t->delays,t->limits,t->sizes,
+            t->controls,t->strips,t->bytes,t->hits,t->unknown,t->stale,t->overrun,
+            t->max_wait,t->max_write};
+        pass_emit("pro121-coverage:",row,15);
+    }
     const uint64_t launch[]={launch_count,launch_pending};
     pass_emit("pro121-launch-end:",launch,2);
     for(unsigned i=0;i<launch_count;i++) {

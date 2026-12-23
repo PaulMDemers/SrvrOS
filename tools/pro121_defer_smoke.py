@@ -112,12 +112,12 @@ with tempfile.TemporaryDirectory() as tmp:
       if wide:
        pointer('btn',button='left',down=True)
        if launch:
-        # Two axes in the same input report. Reverse twice while held.
-        for direction in ([1]*5+[-1]*5)*2:
+        # Two axes in the same input report. Continue past detailed capture, then release.
+        for direction in ([1]*5+[-1]*5)*7:
          events=[dict(type='rel',data=dict(axis=axis,value=direction*delta))
                  for axis,delta in (('x',80),('y',18))]
          qmp_command(sock,{"execute":"input-send-event","arguments":{"events":events}})
-         time.sleep(.04)
+         time.sleep(.05)
        else:
         for delta in [36]*10+[-36]*10:
          pointer('rel',axis='x',value=delta)
@@ -214,6 +214,9 @@ with tempfile.TemporaryDirectory() as tmp:
      proof['wide']=measure(end.read_text(errors='replace'),vm=True)
      assert proof['wide']['manual']==16
      if launch:
+      guard=proof['wide']['guard']
+      assert guard['moves']>=32 and guard['span_us']>=1500000 and guard['released_after_motion']
+      assert guard['phases']['sustained']['controls']>=guard['moves']
       assert proof['wide']['diagonal']['manual']==16
       assert {f['dx']>0 for f in proof['wide']['frames'][96:]}=={True,False}
       assert proof['wide']['launch']['exercised']==proof['wide']['launch']['rectangles']

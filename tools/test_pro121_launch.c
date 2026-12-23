@@ -18,13 +18,20 @@ static int blitrect(int x,int y,int w,int h,const uint32_t *pixels,unsigned stri
     if(mode==3)sample.after++;
     int reply=pro121_launch_try(3,x,y,w,h);
     clock_us+=2;
-    if(reply==0)writes++;
+    if(reply==0) {
+        sample.begin=sample.end=clock_us;
+        for(int row=0;row<h;row+=16384/w) {
+            int n=h-row<16384/w?h-row:16384/w;
+            int token=pro121_pass_write(3,3,x,y+row,w,n);
+            assert(token>0 && pro121_pass_done(token,true));
+        }
+        writes++;
+    }
     return reply;
 }
 #include "../userspace/deskd/pro121_launch.h"
 static void reset(unsigned line) {
     start();
-    launch_count=launch_pending=0;
     mode=calls=writes=0;
     clock_us=100000;
     initial=line;sample.line=line;
@@ -41,7 +48,15 @@ static void faults(void) {
     assert(pro121_launch_try(3,1,320,1152,768)<0);
     reset(320);assert(pro121_launch_try(3,0,320,1152,768)>0);
     trace121.count++;assert(pro121_launch_try(3,0,320,1152,768)<0);
-    reset(320);launch_count=LAUNCH_MAX;assert(run(320,1152,768)<0 && !writes);
+    reset(320);assert(pro121_pass_command(3,6)<0);
+    reset(320);assert(pro121_pass_command(3,5)<0);
+    reset(320);assert(pro121_pass_write(3,3,256,320,1152,14)<0);
+    reset(1200);assert(!pro121_launch_try(3,256,320,1152,768));
+    assert(pro121_pass_write(3,3,256,321,1152,14)<0);
+    reset(1200);assert(!pro121_launch_try(3,256,320,1152,768));
+    trace121.stops=16;assert(pro121_pass_command(3,4)<0);
+    reset(320);trace121.stops=16;assert(pro121_launch_try(3,256,320,1152,768)>0);
+    assert(pro121_pass_command(3,4)<0);
     reset(320);assert(run(320,1300,768)==0 && calls==1 && attempts121[0].action==LAUNCH_SIZE);
     reset(320);assert(run(0,1000,850)==0 && attempts121[0].action==LAUNCH_SIZE);
     reset(320);assert(run(320,1201,800)==0 && attempts121[0].action==LAUNCH_SIZE);
@@ -57,8 +72,32 @@ static void faults(void) {
     reset(320);trace121.control=true;assert(run(320,1152,768)==0 && calls==2 && writes==1);
     assert(attempts121[0].action==LAUNCH_EXERCISE && attempts121[1].action==LAUNCH_CONTROL);
 }
+static void sustained(void) {
+    reset(320);
+    launch_count=LAUNCH_MAX-1;
+    trace121.count=PASS_MAX-1;
+    assert(!run(320,1152,768) && calls==2 && writes==1);
+    assert(guard121.truncated && guard121.active && trace121.count==PASS_MAX &&
+           launch_count==LAUNCH_MAX && guard121.totals[1].strips==55);
+    trace121.stops=16;
+    assert(!pro121_pass_command(3,4) && !trace121.active && guard121.active);
+    for(unsigned i=0;i<2000;i++) {
+        initial=(320+1646-((clock_us-100000)*537/5440)%1646)%1646;
+        assert(!run(320,1152,768));
+    }
+    const struct launch_totals *t=&guard121.totals[2];
+    assert(t->delays==2000 && t->rects==2000 && t->strips==110000 &&
+           t->bytes==2000ull*1152*768*4 && !t->limits && !t->sizes && !t->hits);
+    assert(launch_count==LAUNCH_MAX && trace121.count==PASS_MAX);
+    assert(!pro121_pass_command(3,6) && !guard121.active);
+    assert(run(320,1152,768)<0);
+    reset(320);trace121.stops=16;assert(!pro121_pass_command(3,4));
+    assert(run(320,1201,800)==0 && guard121.totals[2].sizes==1 && guard121.totals[2].hits);
+    pro121_pass_unmute();assert(trace121.failed);
+}
 int main(void) {
     faults();
+    sustained();
     const unsigned geometry[][4]={{0,1200,800,0},{44,1152,36,0},{320,1152,768,0},
         {800,1152,800,0},{1599,1152,1,0},{320,1212,782,0},{320,1184,804,2},
         {320,1152,832,30},{768,1152,832,30},{0,1152,832,30}};

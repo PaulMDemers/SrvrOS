@@ -18,5 +18,10 @@ void bootlog_putc(char c){(void)c;}
 static void start(void) {
     memset(&trace121,0,sizeof(trace121));
     sample=(struct upload_stamp){100000,100001,1200,9,9};
+#ifdef SRVROS_PRO121_LAUNCH
+    memset(&guard121,0,sizeof guard121);
+    launch_count=launch_pending=0;
+    assert(!pro121_pass_command(3,5));
+#endif
     assert(pro121_pass_command(3,2)==0);
 }

@@ -8,6 +8,42 @@ static struct {
     const char *prompt;
 } wide;
 
+#ifdef SRVROS_PRO121_LAUNCH
+/* Only the strip sample ends at move 16. Continue measuring every drag
+ * from pointer poll through composition and the final write fence. */
+static struct {
+    unsigned moves,events,releases;
+    uint64_t first,last,released,dispatch,compose,upload,total,peak;
+} sustained;
+static bool release_cue;
+static bool sustained_move(uint64_t poll,uint64_t begin,uint64_t upload,unsigned events) {
+    __asm__ volatile("mfence" ::: "memory");
+    uint64_t end=(uint64_t)srv_monotonic_us();
+    if(!events || !poll || poll>begin || begin>upload || upload>end ||
+       poll<sustained.last)return false;
+    if(!sustained.moves)sustained.first=poll;
+    sustained.moves++;
+    sustained.events+=events;
+    sustained.last=end;
+    sustained.dispatch+=begin-poll;
+    sustained.compose+=upload-begin;
+    sustained.upload+=end-upload;
+    sustained.total+=end-poll;
+    if(end-poll>sustained.peak)sustained.peak=end-poll;
+    return true;
+}
+static void sustained_report(void) {
+    desk_log("pro121-drag-total: %u %u %u %llu %llu %llu\n",
+        sustained.moves,sustained.events,sustained.releases,
+        (unsigned long long)sustained.first,(unsigned long long)sustained.last,
+        (unsigned long long)sustained.released);
+    desk_log("pro121-drag-us: %llu %llu %llu %llu %llu\n",
+        (unsigned long long)sustained.dispatch,(unsigned long long)sustained.compose,
+        (unsigned long long)sustained.upload,(unsigned long long)sustained.total,
+        (unsigned long long)sustained.peak);
+}
+#endif
+
 static void wide_notice(struct session *s,const char *msg) {
     s->scene.automatic_test=1;
     snprintf(s->scene.notice,sizeof s->scene.notice,"%s",msg);
@@ -20,6 +56,12 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         wide.prompt=NULL;
     }
     long now=srv_monotonic_us();
+#ifdef SRVROS_PRO121_LAUNCH
+    if(wide.closed && !release_cue && now>0 && (uint64_t)now>=ready+12000000) {
+        release_cue=true;
+        wide_notice(s,"Release Help now. Wait for Ubuntu.");
+    }
+#endif
     if(!ready || now<=0 || (uint64_t)now<ready+1000000 || wide.closed)return 0;
     struct desktop_window *w=desktop_window_at(&s->scene,0);
     if(!w || w->application!=DESK_APP_HELP || !w->pixels || !session_client(s,0)->pid)return -1;
@@ -27,7 +69,7 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         if((uint64_t)now>=ready+13000000) {
             if(blitrect(0x44534c34,0,0,0,NULL,0))return -1;
             wide.closed=true;
-            wide_notice(s,"Measurement finished. Release Help and wait for Ubuntu.");
+            wide_notice(s,"Release Help now. Wait for Ubuntu.");
             return 0;
         }
         return dragged && (w->frame.x!=wide.x || w->frame.y!=wide.y) ? 2 : 0;
@@ -87,7 +129,7 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     wide.x=r.x;wide.y=r.y;
     if(phase==1 && n==96) {
 #ifdef SRVROS_PRO121_LAUNCH
-        wide.prompt="Drag Help quickly down-right and up-left by its title bar. Wait for Ubuntu.";
+        wide.prompt="Drag Help by the title bar. Keep moving diagonally until prompted to release.";
 #else
         wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
 #endif
@@ -96,7 +138,9 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     if(phase==2 && n==16) {
         if(blitrect(0x44534c34,0,0,0,NULL,0))return false;
         wide.closed=true;
+#ifndef SRVROS_PRO121_LAUNCH
         wide.prompt="Measurement finished. Release Help and wait for Ubuntu.";
+#endif
     }
     return true;
 }

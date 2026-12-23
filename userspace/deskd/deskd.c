@@ -3560,6 +3560,10 @@ int main(int argc,char **argv) {
 #elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE) && !defined(SRVROS_PRO121_WIDE)
     static struct timer_trial measurement;
 #endif
+#ifdef SRVROS_PRO121_LAUNCH
+    if(gpu_cycle && (fenced_present || info.width!=2560 || info.height!=1600 ||
+       session_output_scale(&s)!=2 || blitrect(0x44534c35,0,0,0,NULL,0)))failed=quit=1;
+#endif
     while (!quit) {
         if(gpu_cycle) {
             uint64_t t=(uint64_t)srv_monotonic_us();
@@ -4374,7 +4378,12 @@ int main(int argc,char **argv) {
         unsigned sweep_dx=0,sweep_dy=0;
 #endif
 #endif
-        long poll_clock=timed?srv_monotonic_us():0;
+        int measure_poll=timed;
+#ifdef SRVROS_PRO121_LAUNCH
+        bool tail=gpu_cycle && wide.closed && !s.exiting;
+        measure_poll|=tail;
+#endif
+        long poll_clock=measure_poll?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(timed) desktop_timing_poll(&timing,poll_time);
 #ifdef SRVROS_PRO121_WIDE
@@ -4383,6 +4392,13 @@ int main(int argc,char **argv) {
 #endif
         struct mouse_event e;
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
+#ifdef SRVROS_PRO121_LAUNCH
+            if(tail && !drag && (buttons&MOUSE_LEFT) && !(e.buttons&MOUSE_LEFT) &&
+               !(e.flags&MOUSE_CANCEL)) {
+                sustained.releases++;
+                sustained.released=(uint64_t)srv_monotonic_us();
+            }
+#endif
 #ifdef SRVROS_PRO121_WIDE
             wide_events++;
 #endif
@@ -4852,6 +4868,13 @@ int main(int argc,char **argv) {
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
+#ifdef SRVROS_PRO121_LAUNCH
+        uint64_t tail_start=0,tail_upload=0;
+        if(tail && wide_dragged && s.damage.count) {
+            frame.first_upload=&tail_upload;
+            tail_start=(uint64_t)srv_monotonic_us();
+        }
+#endif
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
 #ifdef SRVROS_PRO121_SCAN_PRESENT
@@ -4895,6 +4918,9 @@ int main(int argc,char **argv) {
         } else
 #endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
+#ifdef SRVROS_PRO121_LAUNCH
+        if(!failed && tail_start && !sustained_move(poll_time,tail_start,tail_upload,wide_events))failed=1;
+#endif
 #ifdef SRVROS_PRO121_WIDE
         if(!failed && wide_phase && !wide_order(&s,wide_phase,wide_begin,wide_events))failed=1;
 #endif
@@ -5428,6 +5454,10 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_WIDE
     if(gpu_cycle) {
         if(!wide.closed || wide.moves!=96)failed=1;
+#ifdef SRVROS_PRO121_LAUNCH
+        if(blitrect(0x44534c36,0,0,0,NULL,0))failed=1;
+        sustained_report();
+#endif
         desk_log("pro121-wide-end: moves=%u manual=%u closed=%u\n",wide.moves,wide.manual,(unsigned)wide.closed);
     }
 #endif
