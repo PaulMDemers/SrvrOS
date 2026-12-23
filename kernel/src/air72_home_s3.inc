@@ -1,6 +1,6 @@
 /* One attended sleep at the first desktop, before handing STA its
- * rings. The radio worker waits in BCM_OPEN_HOME throughout. Home has
- * its real PID and native presentation lease but no input worker yet. */
+ * rings. Home runs with its own input, audio and SMC workers while
+ * the radio worker waits in BCM_OPEN_HOME. */
 #include "drivers/smc_air72_sleep.h"
 extern bool intel_air72_s3_cycle(bool (*sleep)(void));
 extern void intel_air72_s3_report(void);
@@ -100,7 +100,7 @@ static void air72_home_suspend(void) {
     while (home_attached && bcm_home_ready && bcm_state()==BCM_OPEN_HOME &&
            bcm_job.caller==scheduler_current_thread_id() && bcm_job.owner &&
            timer_monotonic_us()-start<10000000 && bcm_desktop_turn()) {
-        if (timer_monotonic_us()-start<2500000 || !gui_server_is_owner(pid) ||
+        if (timer_monotonic_us()-start<6000000 || !gui_server_is_owner(pid) ||
             !workspace_suspend_ready() || !scheduler_home_hold()) continue;
         if (!bcm_battery_started || !smc_air72_sleep_hold(&before)) {
             scheduler_desktop_thaw();
@@ -114,7 +114,7 @@ static void air72_home_suspend(void) {
         before.epoch,before.generation,before.fan,before.lid);
     bool quiet=held && audio_air72_park();
     console_printf("air72-audio-park: quiet=%u\n",(uint64_t)quiet);
-    if (!quiet || !workspace_log_s3_prepare(false))
+    if (!quiet || !xhci_air72_park_input() || !workspace_log_s3_prepare(false))
         air72_end_trial();
     bool owner=s3_air72_hold_display(pid);
     if (owner) home_park_ticket=workspace_sleep_park();
@@ -139,8 +139,6 @@ static void air72_home_suspend(void) {
         display_present_blank(pid,false) && s3_air72_hold_display(pid);
     console_printf("air72-home-wake: pid=%u front=%u\n",pid,(uint64_t)live);
     if (!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) || !live) air72_end_trial();
-    xhci_set_trackpad_pointer(true);
-    xhci_set_trackpad_gestures(true);
     bool input=s3_air72_hold_display(pid) && s3_attach_input(home_sleep_disk);
     console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
     if (!workspace_log_s3_checkpoint(S3_WORKSPACE_INPUT) || !input) air72_end_trial();
@@ -175,6 +173,13 @@ static void air72_home_suspend(void) {
 
 static _Noreturn void air72_home_trial(void) {
     home_sleep_requested=true;
+    xhci_set_trackpad_pointer(true);
+    xhci_set_trackpad_gestures(true);
+    uint64_t hold=workspace_mount_hold_acquire();
+    bool input=hold && xhci_air72_start_input() && workspace_mount_hold_valid(hold);
+    if (hold && !workspace_mount_hold_release(hold)) input=false;
+    console_printf("air72-input-start: keyboard_trackpad=%u\n",(uint64_t)input);
+    if (!input) air72_end_trial();
     __asm__ volatile("cli" ::: "memory");
     bool clean=air_bcm4360_probe(AIR_BCM_TRANSFER);
     __asm__ volatile("sti" ::: "memory");

@@ -12,12 +12,14 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 37 resumed the same Home, audio and SMC workers. The Air
-reconnected to Wi-Fi and completed a test tone. The operator reported
-that everything except the hotkeys worked. The next
-[attended test](../air72-sleep.md#revision-38-enables-hotkeys-before-home-starts)
-checks panel brightness, keyboard light and volume after wake.
-Ordinary lid closure still uses connected idle.
+Revision 38 restored the same Home with working panel brightness,
+keyboard light and volume keys. The next
+[attended test](../air72-sleep.md#revision-39-starts-input-before-sleep)
+starts the internal keyboard and trackpad before sleep. It must retire
+the poll worker and stop both endpoints before handing USB to the S3
+path, then recover input on the same desktop. The direct workspace
+remains the only storage device. Ordinary lid closure still uses
+connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
@@ -813,8 +815,22 @@ The operator reported that the hotkeys failed. The keyboard delivered
 56 reports without errors, but Home recorded zero panel or keyboard
 brightness presses. The USB counts alone cannot identify the keys.
 Revision 38 starts desktop services before launching Home so it sees
-the light profile when it selects its hotkeys. Physical verification
-of the three key groups is pending.
+the light profile when it selects its hotkeys.
+
+Revision 38 release `07d50e64d916359c` at `6753c59a8` saved session
+`000663450d0f8389-00`. All 12 hashes and recovery verified. The operator
+confirmed success. Home accepted 15 panel, 17 keyboard light and 11
+volume requests after wake. The SMC established the off baseline,
+raised the keyboard light ten times, lowered it six times and switched
+it off at exit without error. Home PID 2 presented 766 more frames.
+All 1,849 trackpad reports decoded cleanly, Wi-Fi connected, one test
+tone completed and Home exited cleanly.
+
+Revision 39 tests one S3 cycle with active built-in input. The scope
+is the Air7,2 startup path, the xHCI poll worker and its two internal
+HID endpoints, with return checks for both device lifetimes. The USB
+controller still uses the existing reset and read-only disk checks.
+Failure to retire input must prevent sleep. The physical run is pending.
 
 ## Unified Home on Air7,2
 

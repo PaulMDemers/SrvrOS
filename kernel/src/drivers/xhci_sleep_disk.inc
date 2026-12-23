@@ -148,6 +148,11 @@ static bool sleep_adopt_disk(struct xhci_device *fresh) {
         struct xhci_device *d=&xhci.devices[i];
         if(d!=fresh && d->present && !d->slot_disabled)return false;
     }
+    if(air_input.device) {
+        if(!air_input.parked || !air_input.device->slot_disabled || xhci.hid_keyboards!=1)return false;
+        xhci.hid_keyboards=0;
+        zero_bytes(&air_input,sizeof air_input);
+    }
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(&xhci.devices[i]!=fresh)xhci.devices[i].present=false;
     if(!sleep_idle(fresh->storage.block))return false;

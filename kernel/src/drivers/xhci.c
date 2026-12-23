@@ -810,6 +810,12 @@ _Static_assert(XHCI_MAX_DEVICES<=MOUSE_USB_SOURCES,"stable USB pointer source ca
 static bool xhci_init_attempted,workspace_only;
 static volatile bool xhci_input_probe_active;
 static bool xhci_poll_worker_started;
+/* Only the attended Air owner sets this. Keep the old slot pinned until
+ * HCRST. The worker acknowledges retirement between complete poll passes. */
+static struct {
+    struct xhci_device *device;
+    bool retire,stopping,parked;
+} air_input;
 static bool device_removed(struct xhci_device *device);
 static bool poll_event(struct xhci_trb *event_out);
 static void service_hub_changes(void);
@@ -4019,6 +4025,10 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     if(wifi_mcu_event(device,event)) return;
     if(wifi_firmware_event(device,event)) return;
     if (!device || device_removed(device)) return;
+    /* Stop Endpoint can deliver a final transfer before command
+     * completion. Neither publish that report nor ring a new doorbell. */
+    if(air_input.stopping && device==air_input.device &&
+       (dci==device->interrupt_dci || dci==device->trackpad.dci))return;
     if(dci==1 && device->hub_status_pending) {USB_OBSERVE(hub);hub_status_event(device,event);return;}
     if(network_event(device,dci,pointer,completion,remaining)) return;
     struct xhci_trackpad_endpoint *t=&device->trackpad;
@@ -4217,8 +4227,11 @@ static bool xhci_io_service_ready(void *arg) {
 
 static bool retire_poll_worker(void) {
     uint64_t flags=event_irq_save();
-    bool done=xhci.stopping;
-    if(done) {xhci.worker_retired=true;xhci_poll_worker_started=false;}
+    bool done=xhci.stopping || air_input.retire;
+    if(done) {
+        if(xhci.stopping)xhci.worker_retired=true;
+        xhci_poll_worker_started=false;
+    }
     event_irq_restore(flags);return done;
 }
 static bool input_poll_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg; }
@@ -5163,9 +5176,19 @@ static bool bringup_command_path(void) {
     return true;
 }
 
-/* xHCI 4.23. Only the boot storage path can establish idle endpoints
- * by construction. All transfers are synchronous, including EP0, and
- * there is no worker to refill a ring during the critical section. */
+/* The ordinary storage-only path has no asynchronous endpoints. The
+ * attended Air may also retain one configured top case, but only while
+ * both endpoints are stopped and no worker can refill their rings. */
+static bool air_input_stopped(const struct xhci_device *d) {
+    return air_input.parked && air_input.stopping && air_input.retire && d==air_input.device &&
+        d->present && d->addressed && !d->removed && !d->slot_disabled && d->configured &&
+        d->port_id==5 && !d->parent_slot_id && d->speed==1 && d->vendor_id==0x05ac &&
+        d->product_id==0x0291 && d->hid_keyboard && !d->storage.block && d->output_context &&
+        d->interrupt_dci==5 && d->trackpad.dci==7 && !d->interrupt_ready && !d->trackpad.ready &&
+        !d->interrupt_pending && !d->trackpad.pending &&
+        (context_read32(d->output_context,5,0)&7)==3 && (context_read32(d->output_context,7,0)&7)==3;
+}
+
 static bool sleep_idle_check(struct block_device *parent,const struct xhci_device *retired,
                              const struct block_device *mounted) {
     if(!workspace_only || !parent || !parent->used || parent->offline || parent->backing ||
@@ -5182,7 +5205,7 @@ static bool sleep_idle_check(struct block_device *parent,const struct xhci_devic
     const struct pci_device *p=xhci.pci;
     if(!(p->vendor_id==0x8086 && p->device_id==0x9cb1 && !p->bus && p->device==20 && !p->function) &&
        !(p->vendor_id==0x1b36 && p->device_id==0x000d))return false;
-    unsigned disks=0,slots=0;
+    unsigned disks=0,slots=0,parked=0;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
         if(!d->present)continue;
@@ -5200,6 +5223,11 @@ static bool sleep_idle_check(struct block_device *parent,const struct xhci_devic
         if((port&(XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PR|XHCI_PORTSC_CSC))!=
            (XHCI_PORTSC_CCS|XHCI_PORTSC_PED))return false;
         slots++;
+        if(d==air_input.device) {
+            if(!air_input_stopped(d))return false;
+            parked++;
+            continue;
+        }
         if(!d->configured && !d->storage.block)continue;
         struct usb_storage *s=&d->storage;
         if(!d->configured || s->block!=parent || (mounted && parent->private_data!=s) || s->busy || s->failed || s->retiring ||
@@ -5207,7 +5235,8 @@ static bool sleep_idle_check(struct block_device *parent,const struct xhci_devic
         disks++;
     }
     /* Address and enable completions are cumulative. */
-    return disks==1 && xhci.configured_devices==1 && slots+(retired!=NULL)==xhci.addressed_devices &&
+    return disks==1 && parked==(air_input.device!=NULL) &&
+        xhci.configured_devices==1+parked && slots+(retired!=NULL)==xhci.addressed_devices &&
         xhci.addressed_devices==xhci.enable_slot_completions;
 }
 
@@ -6032,7 +6061,9 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
     if(cold && (!sleep_read_serial(disk,&serial) || !sleep_idle(parent)))goto done;
     if(suspend || air_arena) {
         stage="disk-identity";
-        if(!cold || !sleep_capture_disk(disk,&serial,before) || (air_arena && !sleep_capture_input()))goto done;
+        if(!cold || !sleep_capture_disk(disk,&serial,before))goto done;
+        /* An active top case saved its descriptor before class setup. */
+        if(air_arena && !air_input.device && !sleep_capture_input())goto done;
     }
     stage="stop-endpoints";
     if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||

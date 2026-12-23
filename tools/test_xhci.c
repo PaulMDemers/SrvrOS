@@ -127,7 +127,7 @@ static void model_update(void) {
 
 static bool reject_halt;static unsigned halt_reads,halt_after,halt_writes;
 static bool sleep_model,sleep_drop_completion;
-static unsigned sleep_ticks,sleep_stops,sleep_bells,sleep_reads;
+static unsigned sleep_ticks,sleep_stops,sleep_bells,sleep_reads,sleep_hid_stops;
 static unsigned sleep_saves,sleep_restores,sleep_peer_bells,sleep_resume_tick,sleep_disk_resume;
 static bool sleep_air;
 static enum { READER_STABLE,READER_REJOIN,READER_GONE,READER_CHANGED,READER_CONFIG,
@@ -138,7 +138,7 @@ static unsigned disk_lost_tick;
 static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0,1};
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
 static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED,
-              SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
+              SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME,STOP_KEYBOARD } sleep_fault;
 static bool air_wake_active,air_reset_active;
 static unsigned air_reset_fault,air_reset_count,air_os_requests,air_smi_writes,air_reset_delay;
 static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
@@ -382,12 +382,21 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         uint32_t control=xhci.command_ring[xhci.command_enqueue-1].control,slot=0;
         if(((control>>10)&63)==XHCI_TRB_TYPE_STOP_ENDPOINT) {
             unsigned dci=(control>>16)&31;
-            assert((control&XHCI_STOP_SUSPEND) && sleep_reads==1);
-            assert((control>>24)==(sleep_stops<3?1:sleep_stops-1));
-            assert(dci==(sleep_stops==0?4:sleep_stops==1?5:1));
-            sleep_stops++;
+            assert(control&XHCI_STOP_SUSPEND);
+            if(air_input.stopping && !sleep_reads) {
+                assert((control>>24)==3 && sleep_hid_stops<2);
+                assert(dci==(sleep_hid_stops++?5:7));
+                struct xhci_trb late={.control=(3u<<24)|(dci<<16)|(32u<<10),.status=26u<<24};
+                dispatch_transfer_event(&late);
+            } else {
+                assert(sleep_reads==1);
+                assert((control>>24)==(sleep_stops<3?1:sleep_stops-1));
+                assert(dci==(sleep_stops==0?4:sleep_stops==1?5:1));
+                sleep_stops++;
+            }
             slot=control>>24;
-            if(sleep_fault!=STOP_STATE)context_write32(xhci.devices[slot-1].output_context,dci,0,3);
+            if(sleep_fault!=STOP_STATE && !(sleep_fault==STOP_KEYBOARD && dci==5))
+                context_write32(xhci.devices[slot-1].output_context,dci,0,3);
             if(sleep_fault==STOP_SLOT)slot=2;
         } else if(((control>>10)&63)==XHCI_TRB_TYPE_DISABLE_SLOT) {
             assert(sleep_air && reader_fault && (control>>24)==4 && !reader_disabled++);
@@ -10520,6 +10529,49 @@ static uint32_t *air72_fixture(void) {
     return status;
 }
 
+static void test_sleep_active_input(void) {
+    for(unsigned fault=0;fault<5;fault++) {
+        struct block_device *disk=sleep_air_fixture();
+        struct xhci_device *d=&xhci.devices[2];
+        d->configured=d->hid_keyboard=d->interrupt_ready=d->interrupt_pending=true;
+        d->trackpad.candidate=d->trackpad.ready=d->trackpad.pending=true;
+        d->interrupt_dci=5;d->trackpad.dci=7;
+        xhci.configured_devices=2;xhci.hid_keyboards=1;
+        air_input.device=d;
+        sleep_hid_stops=0;
+        xhci_poll_worker_started=true;
+        assert(!retire_poll_worker() && !sleep_idle(disk));
+        air_input.retire=true;
+        assert(!air_input_stop(d) && !sleep_hid_stops);
+        assert(retire_poll_worker() && !xhci_poll_worker_started && !xhci.worker_retired);
+        xhci.poll_users=1;
+        assert(!air_input_stop(d) && !sleep_hid_stops);
+        xhci.poll_users=0;
+        if(fault==1)sleep_fault=STOP_SLOT;
+        if(fault==2)sleep_fault=STOP_STATE;
+        if(fault==3)d->trackpad.errors=1;
+        if(fault==4)sleep_fault=STOP_KEYBOARD;
+        if(fault) {
+            assert(!air_input_stop(d) && !air_input.parked && !sleep_idle(disk));
+            assert(sleep_hid_stops==(fault==3?0u:fault==4?2u:1u));
+        } else {
+            assert(air_input_stop(d) && sleep_hid_stops==2 && !air_input_stop(d));
+            assert(!d->interrupt_errors && !d->trackpad.errors && sleep_idle(disk));
+            d->trackpad.pending=true;
+            assert(!sleep_idle(disk));
+            d->trackpad.pending=false;
+            d->product_id++;
+            assert(!sleep_idle(disk));
+            d->product_id--;
+            context_write32(d->output_context,5,0,1);
+            assert(!sleep_idle(disk));
+        }
+        memset(&air_input,0,sizeof air_input);
+        workspace_only=sleep_air=sleep_model=false;
+    }
+    puts("xhci-sleep: PASS Air HID retirement, late transfers, stopped contexts and failure isolation");
+}
+
 static void test_sleep_input_identity(void) {
     sleep_air_fixture();
     struct xhci_device *input=&xhci.devices[2];
@@ -10818,6 +10870,7 @@ static void test_sleep_rehearsal(void) {
     test_air72_reset();
     test_air72_command();
     test_sleep_input_identity();
+    test_sleep_active_input();
     test_sleep_disk_private();
     test_sleep_identity();
     test_workspace_port();

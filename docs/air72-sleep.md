@@ -2330,9 +2330,37 @@ Compare the requests with the panel and keyboard light summaries at
 exit. Confirm the keyboard light visibly turns on and off because a
 successful request alone cannot establish that the light changed.
 
+### Revision 39 starts input before sleep
+
+Revision 38 passed the three hotkey checks. Its keyboard and trackpad
+first came online after S3. Revision 39 uses the built-in top case on
+port 5 before Home starts. The driver pins the workspace mount and saves
+the USB descriptors before class setup can overwrite the control buffer.
+The SD reader and Bluetooth hub remain deferred. Wi-Fi association
+still starts after wake.
+
+Home runs for six seconds before the automatic sleep attempt. Move the
+pointer briefly, tap and release Shift, then lift your hands. Leave the
+lid open, AC and direct workspace attached, and SD slot empty. Follow
+the power-button instructions in the Ubuntu launcher. After wake, move
+the pointer again, type a few letters into Text, try the brightness
+keys, check Wi-Fi, play a Settings test tone and exit normally.
+
+While Home is frozen the input worker exits between complete polls.
+Check both Stop Endpoint completions and the stopped contexts for
+trackpad DCI 7 and keyboard DCI 5. Discard late reports and keep the
+old rings allocated through controller reset. Require a fresh disk
+and matching top case descriptors before restarting the poll worker.
+Run `make build/tests/xhci-host test-air72-power-report` followed by
+`build/tests/xhci-host --integration-lifecycle`. Check `air72-input-start`
+before Home, `air72-input-park` before USB unmount and `air72-input`
+after the panel returns. USB report counts belong to separate slots.
+Presentation counters cover the whole Home session. Zero input reports
+do not demonstrate interaction.
+
 ## Remaining sleep work
 
-Validate revision 38 on the Air. It targets one transition during startup.
+Validate revision 39 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
-requires quiescing active input, removable devices, audio streams and
-the associated radio, then supporting repeated cycles and lid wake.
+requires quiescing removable devices, audio streams and the associated
+radio, then supporting repeated cycles and lid wake.

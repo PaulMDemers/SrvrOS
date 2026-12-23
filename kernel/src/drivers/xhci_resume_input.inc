@@ -1,3 +1,88 @@
+#include <srvros/workspace.h>
+
+/* Preserve the original configuration before class requests reuse the
+ * descriptor buffer. The mounted disk and the two deferred devices keep
+ * their slots until the existing controller-wide sleep transaction. */
+bool xhci_air72_start_input(void) {
+    uint64_t flags=event_irq_save();
+    struct xhci_device *disk=NULL,*d=NULL;
+    bool ok=false;
+    if(!air_arena || !air72_reset_armed || air72_reset_attempted || !trackpad_pointer_enabled ||
+       !air72_usb_owner(xhci.pci,true) || air_input.device || sleep_input.length ||
+       xhci.hid_keyboards || xhci.hid_mice || xhci.worker_retired)goto done;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *candidate=&xhci.devices[i];
+        if(!candidate->present)continue;
+        if(candidate->storage.block)disk=candidate;
+        if(candidate->port_id==5)d=candidate;
+    }
+    if(!disk || !d || !workspace_references_disk(disk->storage.block) ||
+       !sleep_idle_check(disk->storage.block,NULL,disk->storage.block) ||
+       !sleep_topology(disk,XHCI_SLEEP_AIR72,0) || !sleep_capture_input())goto done;
+    uint8_t configuration=0;
+    if(!parse_hid_input_config(d,sleep_input.length,&configuration) || !d->hid_keyboard ||
+       d->interrupt_dci!=5 || !configure_hid_device(d,sleep_input.length,configuration) ||
+       !d->interrupt_ready || !d->trackpad.ready || d->trackpad.dci!=7 ||
+       device_removed(d) || device_removed(disk))goto done;
+    submit_interrupt_poll(d);
+    submit_trackpad_poll(d);
+    if(!d->interrupt_pending || !d->trackpad.pending)goto done;
+    air_input.device=d;
+    xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid",xhci_poll_worker,0,xhci_io_service_ready);
+    ok=xhci_poll_worker_started;
+done:
+    event_irq_restore(flags);
+    return ok;
+}
+
+/* A Stop Endpoint command completion plus the Stopped context fences
+ * the transfer even when there was no transfer event. Keep both old rings
+ * pinned. Never let a failed second stop admit the slot to sleep_idle. */
+static bool air_input_stop(struct xhci_device *d) {
+    if(!d || d!=air_input.device || !air_input.retire || air_input.stopping ||
+       xhci_poll_worker_started || xhci.poll_users || xhci.sync_users || xhci.stopping ||
+       xhci.command_pending || xhci.command_failed || xhci.storage_sync_owner ||
+       !d->present || d->removed || d->slot_disabled || !d->output_context ||
+       !d->hid_keyboard || !d->interrupt_ready || !d->trackpad.ready ||
+       d->interrupt_dci!=5 || d->trackpad.dci!=7 || d->interrupt_errors ||
+       d->trackpad.errors || d->trackpad.malformed || !d->interrupt_pending ||
+       !d->trackpad.pending || d->control_pending || d->control_failed)return false;
+    air_input.stopping=true;
+    d->interrupt_ready=false;
+    d->trackpad.ready=false;
+    if(!sleep_stop_endpoint(d,7) || !sleep_stop_endpoint(d,5))return false;
+    d->trackpad.pending=d->interrupt_pending=false;
+    cancel_hid_input(d);
+    cancel_trackpad_pointer(&d->trackpad);
+    air_input.parked=true;
+    return air_input_stopped(d);
+}
+
+bool xhci_air72_park_input(void) {
+    uint64_t flags=event_irq_save();
+    struct xhci_device *d=air_input.device;
+    bool ok=d && scheduler_home_held() && !air_input.retire && air_arena && air72_usb_owner(xhci.pci,true) &&
+        xhci_poll_worker_started && !hotplug_enabled && !scheduler_io_active();
+    if(ok)air_input.retire=true;
+    event_irq_restore(flags);
+    if(!ok)return false;
+    uint64_t start=timer_monotonic_us();
+    do {
+        scheduler_yield();
+        flags=event_irq_save();
+        bool closed=!xhci_poll_worker_started;
+        if(closed) {
+            ok=air72_usb_owner(xhci.pci,true) && !scheduler_io_active() && air_input_stop(d);
+            event_irq_restore(flags);
+            console_printf("air72-input-park: worker=1 stopped=%u keyboard=%u trackpad=%u\n",
+                (uint64_t)ok,d->hid_reports,d->trackpad.reports);
+            return ok;
+        }
+        event_irq_restore(flags);
+    } while(timer_monotonic_us()-start<500000);
+    return false;
+}
+
 /* Resume the internal top case independently of Bluetooth and the SD
  * reader. Neither of those links is needed to use the recovered disk.
  * The disposable VM supplies a keyboard after wake on a spare USB2 port. */

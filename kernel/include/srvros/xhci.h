@@ -284,6 +284,10 @@ enum xhci_air72_result {
  * requires its original combined keyboard and trackpad on port 5. */
 bool xhci_resume_input(void);
 /* The caller pins the recovered Home mount while attaching the top case. */
+/* Single attended Air transition. The caller pins the mounted workspace
+ * during attachment and freezes Home before retiring the poll worker. */
+bool xhci_air72_start_input(void);
+bool xhci_air72_park_input(void);
 bool xhci_resume_home_input(struct block_device *mounted_parent);
 bool xhci_air72_baseline(void);
 enum xhci_air72_result xhci_air72_wake(const struct pci_device *device);
