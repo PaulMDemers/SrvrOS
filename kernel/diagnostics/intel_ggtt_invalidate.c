@@ -11,7 +11,15 @@ static bool valid(const struct intel_ggtt_invalidate_source *s) {
  const struct intel_ggtt_invalidate_binding *b=&s->binding;
  return b->owner && b->provider && b->lifetime && b->root && !(b->root&4095) && b->epoch && b->sequence &&
  b->mmio && !(b->mmio&65535) && b->mmio_bytes>=0x102000 && b->mmio<=UINT64_MAX-b->mmio_bytes &&
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#if !__STDC_HOSTED__ || defined(SRVROS_AIR71_SCANOUT)
+#error Pro invalidation is restricted to the host simulation
+#endif
+ b->vendor==0x8086 && b->device==0x162b && b->mmio==0xc0000000 && b->mmio_bytes==0x1000000 &&
+ b->outer_begin && b->gt_begin>=b->outer_begin &&
+#else
  b->vendor==0x8086 && b->device==0x1626 && b->outer_begin && b->gt_begin>=b->outer_begin &&
+#endif
  b->hda_begin>=b->outer_begin && b->prepare_begin>=b->gt_begin && b->prepare_begin>=b->hda_begin;
 }
 static bool io_same(const struct intel_ggtt_invalidate_io *a,const struct intel_ggtt_invalidate_io *b) {

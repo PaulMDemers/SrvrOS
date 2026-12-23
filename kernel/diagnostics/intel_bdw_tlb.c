@@ -12,20 +12,48 @@ static bool same(const struct intel_bdw_tlb_binding *a,const struct intel_bdw_tl
  a->vendor==b->vendor && a->device==b->device && a->first==b->first && a->pages==b->pages &&
  a->graphics_end==b->graphics_end;
 }
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#if !__STDC_HOSTED__ || defined(SRVROS_AIR71_SCANOUT)
+#error Pro invalidation is restricted to the host simulation
+#endif
+/* The host fixture exercises the protocol separately for each contiguous
+ * backing band. Never describe the pair as a contiguous physical run. */
+static bool model_band(const struct intel_bdw_tlb_binding *s) {
+ if(s->device!=0x162b || s->physical<(1ull<<32) || s->physical>=(1ull<<39) ||
+    (uint64_t)s->pages*4096>(1ull<<39)-s->physical ||
+    s->aperture_bytes!=0x10000000 || s->fence_begin || s->fence_end!=8704ull*4096 ||
+    s->graphics_end!=((uint64_t)s->first+s->pages)*4096)return false;
+ for(unsigned b=0;b<2;b++) {
+  uint32_t first=(b?0x22000000u:0x20000000u)/4096;
+  if((s->pages==1400 && (s->first==first || s->first==first+1400)) ||
+     (s->pages==1360 && s->first==first+2800))return true;
+ }
+ return false;
+}
+#endif
 static bool valid_source(const struct intel_bdw_tlb_source *input) {
  if(!input || input->object!=input)return false;
  const struct intel_bdw_tlb_binding *s=&input->binding;
  if(!s->owner || !s->provider || !s->lifetime || !s->epoch || !s->sequence ||
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    s->vendor!=0x8086 || !s->root || (s->root&4095) || (s->physical&4095) ||
+    !model_band(s) || !s->aperture_bytes ||
+#else
     s->vendor!=0x8086 || s->device!=0x1626 || !s->root || (s->root&4095) || !s->physical || (s->physical&4095) ||
     s->physical>=0x100000000ull || !s->pages || s->pages>1536 ||
     (uint64_t)s->pages*4096>0x100000000ull-s->physical || !s->aperture_bytes ||
+#endif
     (s->aperture_bytes&4095) || s->aperture_bytes>0x100000000ull ||
     s->fence_begin>=s->fence_end || (s->fence_begin&4095) || (s->fence_end&4095) ||
     s->fence_end>s->aperture_bytes || !s->outer_begin || s->hda_begin<s->outer_begin || s->gt_begin<s->outer_begin ||
     s->prepare_begin<s->gt_begin || s->prepare_begin<s->hda_begin)return false;
  uint64_t begin=(uint64_t)s->first*4096,end=begin+(uint64_t)s->pages*4096;
  if(s->graphics_end) {
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+  if(begin<s->aperture_bytes || end!=s->graphics_end)return false;
+#else
   if(begin<s->aperture_bytes || end!=s->graphics_end || end>(1ull<<29))return false;
+#endif
  } else if(end>s->aperture_bytes)return false;
  return begin>=s->fence_end || s->fence_begin>=end;
 }

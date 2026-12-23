@@ -100,7 +100,8 @@ class Translation(unittest.TestCase):
         references = [line for line in make.splitlines() if CORE in line]
         self.assertTrue(references)
         self.assertTrue(any(line.startswith('BDW_BLITTER_SOURCES :=') for line in references))
-        self.assertTrue(all(line.startswith('BDW_BLITTER_SOURCES :=') or
+        self.assertTrue(all(line.startswith(('BDW_BLITTER_SOURCES :=',
+                                             'build/tests/pro121-private-desktop$(HOST_EXE):')) or
                             'build/tests/intel-bdw-tlb' in line or '$(HOST_CC)' in line for line in references))
         for path in (ROOT / 'kernel/src').rglob('*'):
             if path.suffix in ('.c', '.inc') and path.name != 'intel_bdw_blitter.c':

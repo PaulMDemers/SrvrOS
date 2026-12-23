@@ -55,6 +55,15 @@ with tempfile.TemporaryDirectory() as temp:
             raise SystemExit(f'Expected host-only refusal for {src}: {result.stderr}')
         if src.startswith('tools/') and 'Pro graphics memory is restricted' not in result.stderr:
             raise SystemExit(f'Expected host-only memory adapter refusal: {result.stderr}')
+    for src in ['kernel/diagnostics/intel_bdw_tlb.c','kernel/diagnostics/intel_ggtt_invalidate.c']:
+        for excluded in ['-ffreestanding','-DSRVROS_AIR71_SCANOUT']:
+            result = subprocess.run(flags+[model,excluded,'-fsyntax-only',src],
+                                    cwd=root,capture_output=True,text=True)
+            if not result.returncode or 'Pro invalidation is restricted' not in result.stderr:
+                raise SystemExit(f'Expected invalidation refusal for {src}: {result.stderr}')
+        normal = subprocess.check_output(flags+['-ffreestanding','-E',src],cwd=root,text=True)
+        if '0x162b' in normal or '0x1626' not in normal:
+            raise SystemExit(f'Unexpected native invalidation profile in {src}')
     ggtt = 'kernel/diagnostics/intel_bdw_ggtt.c'
     for excluded in ['-ffreestanding','-DSRVROS_AIR71_SCANOUT']:
         result = subprocess.run(flags+[model,excluded,'-fsyntax-only',ggtt],

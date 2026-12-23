@@ -109,11 +109,18 @@ class Invalidation(unittest.TestCase):
     def test_bounded_driver_callers_and_image_isolation(self):
         lines = [line for line in (ROOT / 'Makefile').read_text().splitlines() if CORE in line]
         self.assertTrue(lines)
-        adapters = ' '.join('build/tests/intel-gt-' + name + '-adapter$(HOST_EXE)' for name in (
+        # Match only the named host adapters. The order in the shared
+        # Make rule carries no device authority.
+        adapters = {'build/tests/intel-gt-' + name + '-adapter$(HOST_EXE)' for name in (
             'page', 'primary', 'aux', 'flush', 'seed', 'early', 'air71-scanout',
-            'scanout', 'ring-check', 'entry-check', 'wake-check')) + ':'
-        self.assertTrue(all(line.startswith(adapters) or 'build/tests/intel-ggtt-invalidate' in line or 'build/intel-ggtt-native/invalidate.o:' in line or 'build/intel-gt-memory/ggtt.o:' in line or 'build/intel-gt-arena/ggtt.o:' in line or 'build/intel-bcs-context/ggtt.o:' in line or line.startswith(('build/tests/intel-ggtt-native','build/tests/intel-command-native','build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter')) or '$(HOST_CC)' in line
-                            or line.startswith(("build/intel-gt-air71-scanout/ggtt.o:", "BDW_BLITTER_SOURCES :=", "build/tests/intel-gt-range-adapter$(HOST_EXE):",
+            'scanout', 'ring-check', 'entry-check', 'wake-check', 'wake-check-vcs1',
+            'wake-check-vcs1-pch', 'wake-check-vcs1-c7s', 'wake-check-vcs1-depth',
+            'wake-check-vcs1-rtc', 'wake-check-rc6-idle', 'wake-check-vcs1-c3')}
+        adapters.update(('build/tests/air72-home-rc6-adapter$(HOST_EXE)',
+                         'build/tests/air72-rc6-adapter$(HOST_EXE)'))
+        self.assertTrue(all(set(line.partition(':')[0].split()) == adapters or 'build/tests/intel-ggtt-invalidate' in line or 'build/intel-ggtt-native/invalidate.o:' in line or 'build/intel-gt-memory/ggtt.o:' in line or 'build/intel-gt-arena/ggtt.o:' in line or 'build/intel-bcs-context/ggtt.o:' in line or line.startswith(('build/tests/intel-ggtt-native','build/tests/intel-command-native','build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter')) or '$(HOST_CC)' in line
+                            or line.startswith(("build/tests/pro121-private-desktop$(HOST_EXE):",
+                                                "build/intel-gt-air71-scanout/ggtt.o:", "BDW_BLITTER_SOURCES :=", "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in lines))
         for path in (ROOT / 'kernel/src').rglob('*'):
             if path.suffix in ('.c', '.inc'):

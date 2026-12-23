@@ -23,7 +23,10 @@ static const uint64_t low_pa[2][3]={
 static const uint64_t (*pa)[3]=pro121_high_pa;
 enum { MODEL_CUTS=22, MODEL_FLUSH, MODEL_REVOKE, MODEL_RESTORE_INVALIDATE,
        MODEL_RESTORE_WRITE, MODEL_DRAG, MODEL_ACQUIRE, MODEL_VIEW_LOST,
-       MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS, MODEL_TRUNCATED, MODEL_LOW };
+       MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS, MODEL_TRUNCATED, MODEL_LOW,
+       MODEL_SA_WRITE, MODEL_SA_POST, MODEL_NO_FLUSH, MODEL_NO_RETIRE, MODEL_STUCK,
+       MODEL_CACHE_DRIFT, MODEL_SA_STALE, MODEL_ENGINE_STALE, MODEL_EXPIRED, MODEL_DIRTY,
+       MODEL_PROOF_LOST, MODEL_LATE_STALE };
 static unsigned published, seen_flushes, cut, mode;
 static bool after_store, revoked;
 static bool visible=true;
@@ -93,6 +96,9 @@ static void model_flush(unsigned b,uint32_t *p) {
         if(a>=start && a<start+pages[n]*4096u) {
             unsigned page=n*1400+(a-start)/4096;
             assert(!(a%4096) && page<4000 && table[b][page]==expected_pte(b,page,true));
+            assert(!dirty[b][page]);
+            dirty[b][page]=true;
+            dirty_count++;
             hits++;
         }
     }
@@ -121,6 +127,19 @@ static void model_finish(bool success) {
     model_preserved(success);
     if(success) {
         assert(!live && !programmed && !published && visible && seen_flushes==flushes);
+        if(pa!=low_pa) {
+            assert(desk.invalidations && desk.invalidations<=4 && !(desk.invalidations%2));
+            for(unsigned i=0;i<desk.invalidations;i++) {
+                const struct model_sync *r=&transactions[i];
+                assert(r->verified && r->restoring==(i%2) && r->sa.complete &&
+                       r->sa_reads==2 && r->sa_writes==1 && r->run==MODEL_RUNS);
+                for(unsigned n=0;n<MODEL_RUNS;n++) {
+                    const struct intel_bdw_tlb *t=&r->tlb[n];
+                    assert(t->complete && t->completed_mask==31 && t->requested_mask==31);
+                    for(unsigned e=0;e<5;e++)assert(t->polls[e]==2);
+                }
+            }
+        }
         assert(memory_close() && !memory_open && !memory_epoch);
         assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
         assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
@@ -185,7 +204,11 @@ static void model_exchange_cuts(void) {
         published=desk.bound=bound;
         for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++)
             snapshot[b][i]=expected_pte(b,i,bound);
-        for(unsigned b=0;b<2;b++)memcpy(slots[b].translation,snapshot[b],sizeof snapshot[b]);
+        for(unsigned b=0;b<2;b++) {
+            memcpy(slots[b].translation,snapshot[b],sizeof snapshot[b]);
+            for(unsigned e=0;e<INTEL_BDW_TLB_ENGINES;e++)
+                memcpy(engine_cache[e][b],snapshot[b],sizeof snapshot[b]);
+        }
         for(unsigned pos=0;pos<2*DESK_PAGES;pos++)for(unsigned after=0;after<2;after++) {
             for(unsigned b=0;b<2;b++)memcpy(table[b],snapshot[b],sizeof snapshot[b]);
             pending_translation=false;
@@ -250,7 +273,7 @@ static void model_failure(void) {
         assert(desk.invalidations==(mode==MODEL_RESTORE_WRITE?1u:2u));
         if(mode==MODEL_STALE_TRANSLATION) {
             unsigned last=DESK_PAGES-1;
-            assert(!published && !pending_translation && table[1][last]==NATIVE_DUMMY);
+            assert(published && pending_translation && table[1][last]==NATIVE_DUMMY);
             assert(slots[1].translation[last]==expected_pte(1,last,true));
             puts("PASS stale last translation blocked disposal after reported completion");
         }
@@ -333,6 +356,7 @@ static void model_acquisition_tests(void) {
     }
     assert(memory_acquire(0) && !memory_acquire(0));
     model_high_aliases();
+    model_cache_tests();
     revoked=true;
     assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
     revoked=false;
@@ -402,4 +426,51 @@ static void model_lifetime_tests(void) {
     service_window_end(window);
     model_finish(true);
     puts("PASS release refused with an external alias, then verified clean retry");
+}
+
+static void model_sync_failure(void) {
+    bool restore=mode==MODEL_STUCK || mode==MODEL_CACHE_DRIFT || mode==MODEL_ENGINE_STALE;
+    if(mode==MODEL_NO_FLUSH)model_flushed&=~1u;
+    if(mode==MODEL_NO_RETIRE)model_retired&=~16u;
+    if(restore || mode==MODEL_DIRTY || mode==MODEL_LATE_STALE) {
+        assert(display_present_begin(7) && display_present_frame(7));
+        if(restore)assert(!display_present_end(7) && arms==2 && !live && !programmed);
+        else if(mode==MODEL_LATE_STALE) {
+            assert(transactions[0].verified);
+            engine_cache[1][1][DESK_PAGES-1]=NATIVE_DUMMY;
+            display_present_damage(0,0,1,1);
+            assert(!display_present_frame(7) && arms==1 && flushes==DESK_TILES);
+        } else {
+            display_present_damage(0,0,1,1);
+            assert(!display_present_frame(7) && arms==1 && dirty_count==1 && dirty[1][2800]);
+        }
+    } else assert(!display_present_begin(7) && !arms && !flushes);
+    struct model_sync *r=&transactions[restore];
+    if(mode==MODEL_NO_FLUSH || mode==MODEL_NO_RETIRE) {
+        assert(!desk.stores && !desk.invalidations && !r->sequence && !pending_translation);
+    } else if(mode!=MODEL_DIRTY && mode!=MODEL_LATE_STALE) {
+        assert(!r->verified && pending_translation && r->sequence==desk.invalidations);
+        if(mode==MODEL_SA_WRITE)assert(r->sa.p.uncertain && r->sa.retained && r->sa_reads==1);
+        if(mode==MODEL_SA_POST)assert(r->sa.p.writes==1 && r->sa.retained && r->sa_reads==1);
+        if(mode==MODEL_STUCK) {
+            const struct intel_bdw_tlb *t=&r->tlb[stall_run];
+            assert(r->run==stall_run && t->retained && t->reason==BDW_TLB_PENDING &&
+                   t->polls[stall_engine]==INTEL_BDW_TLB_POLLS && t->completed==stall_engine);
+        }
+        if(mode==MODEL_PROOF_LOST)assert(r->run==4 && r->tlb[4].retained && r->tlb[4].writes==2);
+        if(mode==MODEL_CACHE_DRIFT)assert(r->run==3 && r->tlb[3].retained && r->tlb[3].writes==3);
+        if(mode==MODEL_EXPIRED)assert(r->run==5 && r->tlb[5].clock_reason==BDW_TLB_PREPARE_EXPIRED);
+        if(mode==MODEL_SA_STALE || mode==MODEL_ENGINE_STALE) {
+            assert(r->sa.complete && r->run==MODEL_RUNS && r->tlb[5].complete);
+            if(restore)assert(engine_cache[3][0][4000]!=table[0][4000]);
+            else assert(slots[0].translation[0]!=table[0][0]);
+        }
+    }
+    unsigned stores=desk.stores,requests=desk.invalidations;
+    assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));
+    assert(!display_present_unprepare_owned(&desk.token) && desk.stores==stores &&
+           desk.invalidations==requests);
+    model_finish(false);
+    if(mode==MODEL_STUCK)printf("PASS timeout on run %u engine %u retained both slots\n",stall_run,stall_engine);
+    else printf("PASS retained both private slots on cache/invalidation fault %u\n",mode);
 }

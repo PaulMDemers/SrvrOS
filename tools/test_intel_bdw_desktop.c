@@ -128,7 +128,7 @@ static bool desk_invalidate(void) {
     if(error==INVALIDATE)return false;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     if(published && mode==MODEL_RESTORE_INVALIDATE)return false;
-    return memory_invalidate(published && mode==MODEL_STALE_TRANSLATION);
+    return memory_invalidate();
 #endif
     return true;
 }
@@ -187,6 +187,11 @@ static void desk_fence(void) {
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     seen_flushes=flushes;
     visible=mode!=MODEL_FLUSH;
+    if(visible)for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_TILES;i++) {
+        if(!dirty[b][i] || (mode==MODEL_DIRTY && b==1 && i==2800))continue;
+        dirty[b][i]=false;
+        --dirty_count;
+    }
 #endif
 }
 static void check_image(uint32_t *pixels) {
@@ -252,6 +257,12 @@ int main(int argc,char **argv) {
     desk.root=root;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;
+    if(mode==MODEL_STUCK && argc==3) {
+        unsigned position=(unsigned)atoi(argv[2]);
+        assert(position<MODEL_RUNS*INTEL_BDW_TLB_ENGINES);
+        stall_run=position/INTEL_BDW_TLB_ENGINES;
+        stall_engine=position%INTEL_BDW_TLB_ENGINES;
+    }
     if(mode==MODEL_LOW) {pa=low_pa;mode=NORMAL;}
     model_init();
 #else
@@ -276,6 +287,7 @@ int main(int argc,char **argv) {
     if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST || mode==MODEL_TRUNCATED) {
         model_lifetime_tests();return 0;
     }
+    if(mode>=MODEL_SA_WRITE) {model_sync_failure();return 0;}
     if(mode==MODEL_DRAG) {model_drag();return 0;}
     if(mode>=MODEL_FLUSH) {model_failure();return 0;}
 #else

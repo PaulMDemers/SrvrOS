@@ -12,7 +12,7 @@ _Static_assert(VIEWS==9 && DESK_PAGES%VIEW_WORDS==64,"partial ninth GGTT page");
 #define MODEL_ENDPOINT 0xc0000000ull,0xb0000000ull,MODEL_APERTURE*4096ull,MODEL_FENCE*4096ull
 
 /* Simulated mapping attributes. No host cache or page-table changes. */
-enum model_cache { CACHE_NONE, MODEL_UC, MODEL_WB };
+enum model_cache { MODEL_WB=0, MODEL_UC=2, CACHE_NONE=255 }; /* PAT indices */
 struct pro_view {
     uint64_t *words;
     uint64_t root;
@@ -93,8 +93,9 @@ static uint64_t *memory_word(unsigned b,unsigned i) {
     return view->words+i%VIEW_WORDS;
 }
 
+#include "pro121_cache_model.h"
 static bool memory_layout(void) {
-    if(!memory_open || !memory_held(&desk))return false;
+    if(!memory_open || !memory_held(&desk) || !cache_held())return false;
     for(unsigned b=0;b<2;b++) {
         for(unsigned j=0;j<VIEWS;j++)if(!memory_word(b,j*VIEW_WORDS))return false;
         for(unsigned n=0;n<DESK_BANDS;n++) {
@@ -107,7 +108,7 @@ static bool memory_layout(void) {
 }
 
 static bool memory_vector(bool bound) {
-    if(!memory_layout() || pending_translation || bound!=published || !visible)return false;
+    if(!engines_ready() || !memory_layout() || pending_translation || bound!=published || !visible || dirty_count)return false;
     for(unsigned i=0;i<MODEL_FENCE;i++)if(ggtt[i]!=initial_pte(i))return false;
     for(unsigned i=MODEL_RING;i<MODEL_RING+16;i++)if(ggtt[i]!=initial_pte(i))return false;
     if(ggtt[MODEL_ENTRIES-1]!=initial_pte(MODEL_ENTRIES-1))return false;
@@ -118,6 +119,8 @@ static bool memory_vector(bool bound) {
             if(word!=s->translation[i] || word!=desk_entry(b,i,bound) ||
                (!bound && word!=s->original[i]))return false;
         }
+        if(pa!=low_pa)for(unsigned e=0;e<INTEL_BDW_TLB_ENGINES;e++)
+            if(memcmp(engine_cache[e][b],s->translation,sizeof s->translation))return false;
         /* The mapped tail is observable but outside our write authority. */
         for(unsigned i=DESK_PAGES;i<VIEWS*VIEW_WORDS;i++) {
             unsigned index=span(b).first+i;
@@ -191,9 +194,12 @@ static bool memory_acquire(unsigned fail) {
             uint64_t *word=memory_word(b,i);
             if(!word || *word!=NATIVE_DUMMY)goto failed;
             s->translation[i]=s->original[i]=*word;
+            for(unsigned e=0;e<INTEL_BDW_TLB_ENGINES;e++)engine_cache[e][b][i]=*word;
         }
     }
     assert(step==ACQUIRE_STEPS);
+    if(!cache_policy(&cache_sample))goto failed;
+    admitted_cache=cache_sample;
     memory_open=true;
     if(!memory_vector(false) || !backing_clear())goto failed;
     for(unsigned b=0;b<2;b++)for(unsigned n=0;n<DESK_BANDS;n++)
@@ -206,7 +212,8 @@ failed:
 
 static enum intel_gt_write memory_exchange(unsigned b,unsigned i,uint64_t old,uint64_t next) {
     uint64_t *word=memory_word(b,i);
-    if(!word || revoked || desk.fault || live || programmed || !memory_open ||
+    if(!word || !engines_ready() || (!i && !cache_held()) ||
+       revoked || desk.fault || live || programmed || !memory_open ||
        !memory_held(&desk))return GT_WRITE_NONE;
     struct scanout_transfer_manifest m={
         .first=span(b).first,.pages=DESK_PAGES,.original=slots[b].original,
@@ -227,14 +234,16 @@ static enum intel_gt_write memory_exchange(unsigned b,unsigned i,uint64_t old,ui
     return result;
 }
 
-/* Keep simulated device translations independent of the CPU-visible PTEs.
- * A stale final translation must be caught even after reported completion. */
-static bool memory_invalidate(bool stale) {
+#include "pro121_invalidation_model.h"
+
+static bool memory_invalidate(void) {
     if(revoked || desk.fault || !pending_translation || live || programmed || !memory_layout())return false;
-    for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++) {
-        if(stale && b==1 && i==DESK_PAGES-1)continue;
-        slots[b].translation[i]=*memory_word(b,i);
-    }
+    if(pa==low_pa) {
+        /* Original low-address regression control only. */
+        for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++)
+            slots[b].translation[i]=*memory_word(b,i);
+    } else if(!desk.invalidations || desk.invalidations>4 ||
+              !invalidate_pair(&transactions[desk.invalidations-1]))return false;
     pending_translation=false;
     published=!published;
     return true;

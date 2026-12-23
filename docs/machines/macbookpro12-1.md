@@ -13119,3 +13119,68 @@ is the Pro desktop host fixture, host build rule and simulation-only
 protocol admission. Preserve the ordinary device gates. Next checkpoint
 is host failure injection and the shared cache and invalidation suites.
 No physical operations or boot changes.
+
+#### Cache policy and independent translation checks for the simulated pair
+
+The [host cache fixture](../../tools/pro121_cache_model.h) supplies
+a synthetic 39-bit CPU snapshot to the existing x86 cache evaluator.
+Each 4,160-page slot uses separate 1,400, 1,400 and 1,360-page runs.
+Every run must be uniformly write-back in the variable MTRRs, PAT
+and effective type. The 18 GGTT views and the control pages must be
+uncacheable in all three checks. A later change to the captured CPU
+context invalidates admission. A per-tile visibility ledger blocks an
+arm if a dirty tile remains after the simulated fence.
+
+The [translation fixture](../../tools/pro121_invalidation_model.h)
+runs the shared System Agent and five-engine protocols using synthetic
+register callbacks. Both high slots stay reserved through publication
+and restoration. The posting read checks ordering. It supplies no
+completion acknowledgement. Engine flush and memory retirement are
+separate assumed inputs. Both must cover all five engines before any
+table change and remain present during the protocol.
+
+For each bind or restore, the fixture exercises one System Agent
+sequence and six five-engine protocol instances under one synthetic
+clock budget. Each instance binds one contiguous allocation and its
+GPU subrange to the original loan. This division tests all six
+allocations without inventing a contiguous physical pair. It specifies
+no native request count. A fresh self-clear is required after each
+simulated request. The desktop then compares every PTE with the
+expected backing, the simulated System Agent translation and each of
+five independent engine views. Later checks include both slots and
+their full fetch and alignment tails. No failed operation retries,
+arms another frame or frees either slot.
+
+Run `make test-pro121-private-desktop`. Mode 28 now tests a conflicting
+cache type at every page position. Modes 34–45 add uncertain issue,
+failed posting, missing or lost engine prerequisites, cache drift,
+expired time, stale translations at completion and after a frame,
+and incomplete pixel visibility. Mode 38 takes a second argument
+0–29 to stall each allocation/engine combination on restoration.
+The low-address control remains separate.
+
+Host evidence on 2026-12-23
+
+* Passed 46 Pro modes across 75 process runs. All 8,320 individual
+  one-page UC conflicts were rejected. All 30 stalled engine cases
+  exhausted their 256-poll limit and retained both slots. The 33,280
+  interrupted exchanges, moving-frame pixel checks, both Air suites,
+  private allocator, ownership, original-plus-one, reader, event,
+  surface, address-space and GGTT tests passed.
+* The shared cache tests, 6,148 engine protocol cases and 1,248
+  System Agent cases under each of two time budgets passed. Compiled
+  negative controls and protocol sanitizer tests passed. Desktop
+  AddressSanitizer and UndefinedBehaviorSanitizer passed modes 0, 6,
+  7 and 23–45 with leak detection.
+* The two image-isolation checks initially rejected host links. Both
+  passed after listing the Pro host target and correcting the System
+  Agent test's stale list of existing Air host adapters. The native
+  image exclusion checks remain in force. Standalone GCC freestanding
+  -O2 builds of both invalidation objects were byte-identical to
+  bc432e670.
+
+These tests qualify behavior under synthetic cache, exclusion and
+retirement assumptions. No native cache or register access, engine
+retirement, GPU reset, VT-d activation, boot change or device trial.
+Real ownership, visibility and retirement evidence is still required
+before native page flipping.
