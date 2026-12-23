@@ -11,7 +11,7 @@ except ImportError:
     from stage import HERE, PORTS, ROOT, command, compiler, initialize_metadata
 
 
-def sources(output, bundle, libs_only=False, checkout=None):
+def sources(output, bundle, libs_only=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -36,8 +36,6 @@ def sources(output, bundle, libs_only=False, checkout=None):
             script = sdk/"git/build.sh"
             script.write_text(script.read_text().replace("/build/sdk/bootstrap/workcc", "/devkit/sdk/bin/cc")
                               .replace("/build/sdk/ar/ar", "/fat/bin/ar"))
-        if checkout:
-            checkout(sdk)
         (sdk/"build.sh").write_text(recipe)
         shutil.copyfile(HERE/"env.sh", sdk/"env.sh")
         for path in sdk.rglob("*"):

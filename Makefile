@@ -12948,8 +12948,9 @@ smoke-git-https: selfhost-sources
 # with the new USB image, without reseeding either source volume.
 GIT_SELFHOST_DIR ?= build/review/git-selfhost
 .PHONY: smoke-git-selfhost run-devkit-sources
-smoke-git-selfhost: selfhost-sources
-	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" --ca "$(HTTPS_CA)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+GIT_SEED_DISK ?= $(dir $(SELFHOST_USB_IMG))work.exfat
+smoke-git-selfhost:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" --git-disk "$(GIT_SEED_DISK)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
 
 run-devkit-sources: SELFHOST_USB_IMG = $(GIT_SELFHOST_DIR)/srvros.img
 run-devkit-sources: SELFHOST_MEMORY = 3072M

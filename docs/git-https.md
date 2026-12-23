@@ -138,82 +138,15 @@ Use the developer compiler from the sourced environment.
 
 ## Building SrvrOS from GitHub
 
-The opt-in build uses anonymous HTTPS and a fresh pair of persistent
-exFAT disks. It requires the matched self-hosting USB seed, its SDK,
-and the local Git objects for the pinned releases, including the
-submodules below. Use a new evidence directory and allow several GiB
-of free space. From the matched SrvrOS checkout on Linux, run
+Start with a self-hosted UEFI live image, the streaming HTTPS Git
+executable from an earlier SrvrOS build at `/devkit/sdk/bin/git`, and
+writable exFAT workspaces at `/devkit` and `/out`. Use a fresh live
+boot and empty checkout paths. A 512 MiB developer volume and a 1 GiB
+ports/output volume keep the checkouts within the file limits. The Git
+client needs the public roots from the live system. No other development
+disk contents, downloaded source kits or host build tools are required.
 
-```sh
-tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 SELFHOST_USB_IMG=.local/devkit/srvros.img
-```
-
-The default output is `build/review/git-selfhost`. Set
-`GIT_SELFHOST_DIR` to select another directory. The host stages the
-source kit for the HTTPS client, public trust roots, and a source
-adaptation plan. Inside SrvrOS the first VM builds the client and
-downloads full Git histories reachable from the following commits.
-
-| Checkout | Revision | Guest directory |
-| --- | --- | --- |
-| SrvrOS | `63acb62eb0826ed156744b6cc8fe0abe8270f736` | `/devkit/os` |
-| SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
-| SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
-| SrvrPorts | `88f7a4c4` | `/out/ports` |
-| cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
-
-The SrvrOS pin includes the app update, dependency management and package
-cleanup changes that followed the CA and catalog refresh builds documented below.
-The guest first builds the streaming Git client from a source kit
-staged from the same SrvrPorts revision that SrvrOS pins. It then
-clones SrvrOS from GitHub. Each parent commit supplies its child
-revisions and URLs. Git initializes one fresh path at a time, including
-only the nested dependencies used by the build. For example, in
-`/devkit/os` the SrvrPorts command is
-`git submodule update --init --directory=/out/ports ports`. The two
-volumes keep each working tree within the per-mount entry limit.
-Large checkouts can take many minutes without a new serial message.
-
-The guest uses the streaming HTTPS profile to write incoming packs to
-temporary files. It checks each pack before installing it. The checkout
-streams large blobs through the exFAT append API. The harness checks
-the guest's `git hash-object` results for the GCC, GDB and Python source
-archives against the blobs recorded in SrvrPorts. Older installed Git
-clients need a rebuild to use this path.
-
-The host [checkout.py](../tools/selfhost/checkout.py) script compares
-the pinned blobs with the staged SDK and emits copy ranges and inserted
-bytes for the SDK's source adaptations. In the guest,
-[checkout.c](../tools/selfhost/checkout.c) reads the cloned files,
-applies the edits and checks sizes and CRCs before writing each file
-under volatile `/build/sdk`. This includes the kernel, applications,
-USB installer code, build recipes and image writers. The cloned trees
-stay intact. The harness copies the bootstrap Makefile so the seed
-compiler uses the new SDK headers during its first pass. It also copies
-the kernel sources list, userspace commands, installation manifest,
-SDK inputs list and CA service settings
-to update older seeds. The seed provides a running OS, bootstrap compiler
-and prepared sources for tools including TinyCC and Limine.
-
-The package manager and CA worker share the Mbed TLS source kit used
-to build Git. The guest checks the source files during preparation and
-recompiles them with the rebuilt toolchain. The package manager reads
-the [system CA bundle](software-packages.md#background-trust-refresh)
-from the SrvrOS checkout. Git continues to use its separate SDK bundle.
-
-The guest rebuilds the compiler and libraries, bootloaders, kernel,
-userspace and initramfs, then writes the GPT USB image to
-`/out/srvros.img`. After shutdown, the host verifies each checked-out file
-against its committed blob, extracts the image unmodified and boots it
-offline in a second UEFI VM with neither source disk attached. The test
-compares the installed trust files and onboard SDK with the staged inputs,
-checks the CA service configuration and exercises the catalog controls
-in a temporary profile. It does not contact an update server. See
-`serial.log` and `boot/serial.log` in the evidence directory.
-
-To return to the source workspace, run
-`tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1` with the
-same `GIT_SELFHOST_DIR`. From the monitor, run
+From the monitor, mount both disks and start the shell.
 
 ```sh
 mount exfat virtio0 /devkit
@@ -221,26 +154,77 @@ mount exfat virtio1 /out
 run /fat/bin/sh
 ```
 
-In the shell, use the existing checkouts for another matched build.
-The preparation step expects unchanged inputs and overwrites volatile
-SDK files. It verifies the resulting sizes and CRCs.
+In the SrvrOS shell, replace REVISION with the full 40-character ID of
+a published SrvrOS commit containing the native build scripts.
 
 ```sh
-source /devkit/sdk/env.sh
-/devkit/apply-sdk /devkit/sdk/checkout.edits
-cp /devkit/sdk/checkout.Makefile /build/sdk/bootstrap/Makefile
-cp /devkit/sdk/checkout.sources /build/sdk/kernel/sources
-cp /devkit/sdk/checkout.commands /build/sdk/system/commands
-cp /devkit/sdk/checkout.inputs /build/sdk/system/inputs
-cp /devkit/sdk/checkout.files /build/sdk/system/files
-cp /devkit/sdk/checkout.ca-refresh.svc /build/sdk/system/ca-refresh.svc
-/fat/bin/sh /build/sdk/rebuild.sh usb
+export PATH=/devkit/sdk/bin:/fat/bin:/
+export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+dhcp
+git clone --revision=REVISION https://github.com/PaulMDemers/SrvrOS.git /devkit/os
+sh /devkit/os/tools/selfhost/native/fetch.sh
 ```
 
-The result is `/build/sdk/system/srvros.img`. The export command
-`/build/sdk/system/mkiso export-usb` needs a free destination name.
-Preserve or rename the previous `/out/srvros.img` before exporting again.
-Exit the shell and run `sync` at the monitor before closing the VM.
+Wait for `NATIVE_FETCH_READY`. The checkout can be quiet for many minutes.
+[fetch.sh](../tools/selfhost/native/fetch.sh) follows the parent gitlinks
+for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise and zlib. It also clones
+the pinned Limine protocol header, libarchive/bzip2 and XZ Embedded
+from GitHub. Only the dependencies required to build the image are needed.
+Use trusted repositories. The guest compiles and executes their contents.
+
+On a fresh boot with these checkouts already present, start here.
+Run each command after the previous one succeeds. Export writes
+`/out/srvros.img`. Preserve any earlier image before exporting.
+
+```sh
+/fat/bin/sh /devkit/os/tools/selfhost/native/prepare.sh
+/fat/bin/sh /build/sdk/rebuild.sh usb
+/build/sdk/system/mkiso export-usb
+sync
+```
+
+[prepare.sh](../tools/selfhost/native/prepare.sh) builds the archive
+decoders and SDK generator with the live compiler. The generator
+verifies the pinned release SHA-256 values before unpacking TinyCC,
+GNU Make, NASM, Limine, PicoEFI and Mbed TLS. It stages fresh sources
+under the volatile `/build/sdk`, applies the port patches and
+[TinyCC compatibility patch](../tools/selfhost/native/tinycc.patch),
+and derives the compile, installation and source lists. It checks the
+CA bundle against the checkout's notice. This profile uses the default
+disabled CA update schedule. A policy file requires separate review.
+
+Look for `NATIVE_SDK_READY`, `SELFHOST_COMPLETE` and `USB exported`.
+The guest rebuilds the toolchain, libraries, bootloaders, kernel,
+userspace and initramfs. The exported file is a complete raw GPT image.
+The original live USB remains unchanged.
+
+### Automated QEMU validation
+
+Run from a clean checkout of the published revision. Choose a new
+evidence directory. The previous image and Git disk are read-only.
+
+```sh
+tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 \
+  SELFHOST_USB_IMG=.local/devkit/validated-787d2ba1d/srvros.img \
+  GIT_SEED_DISK=.local/devkit/validated-787d2ba1d/work.exfat \
+  GIT_SELFHOST_DIR=build/review/native-github
+```
+
+The first VM installs Git and the live public CA bundle on a blank
+disk. The build VM receives that disk and an empty output disk. The
+host controls QEMU, supplies the checkout revision, and checks the
+result. The smoke target has no source staging prerequisite. After
+shutdown it checks the project and submodule files against Git,
+compares compiler output to the guest's own manifests, checks the
+onboard sources and system trust, and boots the exported USB alone
+without networking. To additionally compare every onboard input to
+an existing independent SDK, pass `--reference PATH` directly to
+`tools/git_selfhost_smoke.py`. This option only reads the reference
+after the build VM has shut down.
+
+To reopen the workspace, use `tools/host-env.sh make run-devkit-sources
+SELFHOST_KVM=1` with the same `GIT_SELFHOST_DIR`. Mount both volumes as
+above. The following dated workspaces used the previous build workflow.
 
 ### Verified workspace
 
