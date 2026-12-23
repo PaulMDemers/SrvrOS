@@ -12588,3 +12588,60 @@ wait for Ubuntu. Run `python3 -I -B collect.py` in the same directory.
 Compare scan.turn.tiers, release_us, positions, phase maxima, limits
 and intersections with the 51dbc941efb05478 baseline. Record operator
 observations of tearing, stutter and motion after release.
+
+### 2026-12-23 · Native third tier return 74f190dec478afa0
+
+Operator reported good visual results. Automatic Ubuntu return from
+aea7eac3-d4e4-4212-97da-ffacbc056ceb to 22e39a30-73a2-4f25-9e72-efad7a8f5884.
+Collected USB 8ADF-57E0 session-0006635084492020-00 for source 49e550148.
+Current, recovery, Ubuntu loaders, menu and release verified. Known
+GRUB warnings, direct next_entry empty. Only .srvros/meta changed among
+existing files. Normal exit after 15,002,794 µs, status 0, safe return,
+power quiesced and cleanup complete. Calibrated 100 Hz. Graphics scan
+clean, ownership probe writes=0 retire=0 grant=0, two SSD observations
+running without active commands, translation off, Wi-Fi fenced. No
+production, USB timing, PSR, GPU reset or ownership changes.
+
+All 96 automatic moves including the final six 1630 × 980 copies were
+admitted with zero overlap. All 16 stops verified. Final six launch to
+ordering times 2,153–2,197 µs. 670 frames, 784 rectangles, 2,147,780,720
+bytes, 414 manual batches, no dropped records. Zero stale admissions,
+copy overruns or unknown strips. One startup intersection outside dragging.
+
+| Largest allowance needed per manual movement | Moves | Moves with overlap |
+| --- | ---: | ---: |
+| 1,650 µs | 198 | 0 |
+| 1,800 µs | 114 | 0 |
+| 2,400 µs | 88 | 0 |
+| Beyond size limit | 13 | 9 |
+
+404/413 (97.8%) manual movements without measured overlap. Previous
+508/528 (96.2%) on a different trace. In the newly covered range,
+previously 20/26 with overlap, now 0/88. Of 88 third-tier rectangles
+87 admitted, one wait limit, 82 retries, longest physical write 2,194 µs,
+peak wait including final probe 9,139 µs. One second-tier wait limit.
+Neither limit intersected scanout. All 13 drag strip intersections came
+from area fallback beyond 1,600,000 pixels. Largest 1,940,864 pixels,
+longest fallback 2,619 µs. Overlaps indicate exposure, not visible tears.
+Of 124 rapid reversals two overlapped, both on area fallback.
+
+Poll to ordered completion across 413 manual movements averaged 10,566 µs,
+P95 15,380 µs, peak 18,928 µs. Sustained mean 10,596 µs versus 10,287 µs
+previously. One release observed with final motion, logical (426,205),
+ordered 10,526 µs after detection. This excludes device and queue time.
+
+The 10 ms requested wait bound is per rectangle. Peak update 304 used
+six rectangles. Waits of 8,037 µs on 606 and 3,929 µs on a 96 × 96
+rectangle (608) added to 11,966 µs. Separately, rectangle 613 had one
+retry with elapsed wait 10,677 µs, fresh sample at line 1320 and total
+update time 16,568 µs. Sustained logging cannot separate requested
+delay from late dispatch. Neither update overlapped. Before broadening
+desktop use, model a shared wait allowance across a complete presentation
+and measure requested versus elapsed waits. Retain ordinary fallback.
+
+Local analyze-return.py reproduced both native and VM receipts from
+this and the previous run. No further trial armed.
+
+- exit.log SHA-256 `bb842c273df544f5496dd6ce80195c96eddc9a8511e336a6da6dacb19b9685bc`
+- return.json SHA-256 `7d201280954e4f21dffe88e81744e57a4d77682299b06a5f3691dddf47d1eb0f`
+- manual.csv SHA-256 `698c34b85b5ca40dc94c9bac406cbecbfe9aaad29a9a288ac0d4b7c63bb70613`
