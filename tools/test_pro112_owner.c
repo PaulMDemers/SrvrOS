@@ -50,7 +50,8 @@ static uint32_t chip_sample,erom_sample;
 static const uint16_t expected_shadow[]={
     0x0001,0x0000,0x0112,0x106b,
     0x0000,0x0000,0x0000,0x0000,
-    0x0000,0x0000,0x0000,0x0000
+    0x0000,0x0000,0x0000,0x0000,
+    0x0000
 };
 enum { SHADOW_COUNT=sizeof expected_shadow/sizeof expected_shadow[0] };
 
@@ -79,6 +80,7 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 10:return pro112_synthetic_word9_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 11:return pro112_synthetic_word10_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 12:return pro112_synthetic_word11_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 13:return pro112_synthetic_word12_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     default:abort();
     }
 }
@@ -460,7 +462,7 @@ int main(int argc,char **argv) {
         "--synthetic-shadow","--synthetic-shadow-pair","--shadow-product","--shadow-vendor",
         "--synthetic-word4","--synthetic-word5","--synthetic-word6",
         "--synthetic-word7","--synthetic-word8","--synthetic-word9",
-        "--synthetic-word10","--synthetic-word11"
+        "--synthetic-word10","--synthetic-word11","--synthetic-word12"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==SHADOW_COUNT,"shadow mode count");
     if(argc==2)for(unsigned i=0;i<SHADOW_COUNT;i++)

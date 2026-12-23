@@ -6,11 +6,11 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The word 11 replay
+zero at read 96 and models D11 selectors 27 and 28. The word 12 replay
 returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
 captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
-Reads 101 through 108 return synthetic zeros at each halfword from
-+0x3808 through +0x3816. The owner stops before loading word 12 at +0x3818.
+Reads 101 through 109 return synthetic zeros at each halfword from
++0x3808 through +0x3818. The owner stops before loading word 13 at +0x381a.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -706,6 +706,20 @@ checks each 16-bit address and counts twelve returns, including eight
 consecutive synthetic zeros at words 4 through 11. STA then requested
 word 12 at +0x3818. The owner refused read 109 before loading it.
 
+Both RP03 profiles matched the archived STA request order. Each recorded
+28 selectors, 24 PCI reads, 159 callbacks and zero timers. The owner
+scrubbed scratch storage and verified stable PCI state and unmapped BARs.
+
+## Synthetic R11 word 12
+
+**Read 109 returned synthetic 0x0000 once at BAR0 +0x3818.** The
+identity capture omitted word 12, so its hardware value remains unknown.
+`pro112_synthetic_word12_once` uses the same archived inputs as the
+word 11 control. The [wrapped accessor](../../tools/test_pro112_owner_d11pair.inc)
+checks each 16-bit address and counts thirteen returns, including nine
+consecutive synthetic zeros at words 4 through 12. STA then requested
+word 13 at +0x381a. The owner refused read 110 before loading it.
+
 Each replay retains all preceding replies and stops at the next request.
 
 | Last shadow word | BAR0 offset | Reply | Source | Completed reads | Refused at |
@@ -723,9 +737,10 @@ Each replay retains all preceding replies and stops at the next request.
 | 9 | +0x3812 | 0x0000 | Synthetic | 106 | +0x3814 |
 | 10 | +0x3814 | 0x0000 | Synthetic | 107 | +0x3816 |
 | 11 | +0x3816 | 0x0000 | Synthetic | 108 | +0x3818 |
+| 12 | +0x3818 | 0x0000 | Synthetic | 109 | +0x381a |
 
 Both RP03 profiles matched the archived STA request order. Each recorded
-28 selectors, 24 PCI reads, 159 callbacks and zero timers. The owner
+28 selectors, 24 PCI reads, 160 callbacks and zero timers. The owner
 scrubbed scratch storage and verified stable PCI state and unmapped BARs.
 
 ## Verification
@@ -861,6 +876,11 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   repeating +0x3814 when +0x3816 is due, flipping each bit of word 11
   before and after its load, and requesting a write or DMA at +0x3818.
   The final accessor must stop without returning even a zero.
+- `--synthetic-word12` preserved all thirteen earlier stops. Each profile
+  rejected 648 faults and eleven exit-state changes. Tests include
+  repeating +0x3816 when +0x3818 is due, flipping each bit of word 12
+  before and after its load, and requesting a write or DMA at +0x381a.
+  Any reply to the word 13 request fails the test.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -891,8 +911,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The identity capture did not log word 12. A future RAM experiment could
-use the explicitly synthetic fixture value 0x0000 at +0x3818 and stop
-before +0x381a, keeping the current refusal as a control. The
+The identity capture did not log word 13. A future RAM experiment could
+use the explicitly synthetic fixture value 0x0000 at +0x381a and stop
+before +0x381c, keeping the current refusal as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

@@ -12,8 +12,8 @@ struct pro112_stop_receipt {
     unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
     unsigned shadow_request_width, shadow_reads;
-    /* Words 0, 1 and 4 through 11 are synthetic. Words 2 and 3 are the captured R11 product and vendor. */
-    uint16_t shadow_words[12];
+    /* Words 0, 1 and 4 through 12 are synthetic. Words 2 and 3 are the captured R11 product and vendor. */
+    uint16_t shadow_words[13];
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -133,6 +133,12 @@ const struct pro112_stop_receipt *pro112_synthetic_word10_once(const struct limi
 /* Return synthetic 0x0000 once per halfword from +0x3808 through +0x3816.
  * Refuse the next halfword at +0x3818. */
 const struct pro112_stop_receipt *pro112_synthetic_word11_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor);
+
+/* Return synthetic 0x0000 once per halfword from +0x3808 through +0x3818.
+ * Refuse the next halfword at +0x381a. */
+const struct pro112_stop_receipt *pro112_synthetic_word12_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor);
 
