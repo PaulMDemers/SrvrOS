@@ -2,6 +2,7 @@
 #define SRVPKG_PACKAGE_H
 
 #include <srvros/app_store.h>
+#include <srvros/package_history.h>
 
 #define PACKAGE_FILES 258
 #define PACKAGE_BYTES (32u << 20)

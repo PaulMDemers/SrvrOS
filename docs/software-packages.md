@@ -197,6 +197,35 @@ rollback target, and any generation with a running executable. After
 files once its applications exit. Complete bundles installed independently
 with `srvapp` and profile settings and documents are kept.
 
+### Inspect recent package history
+
+```sh
+srvpkg history
+srvpkg history example.hello
+srvpkg history --failed
+srvpkg history example.hello --failed
+```
+
+The current profile keeps up to 128 events, newest first. Each row shows
+the UTC time, result, action, package ID, release and detail. The package
+filter matches an exact ID. A dash means the field is unavailable or the
+event applies to the whole profile. For example, `clean` reports totals
+across packages, so inspect the unfiltered history to see those counts.
+
+Installs, upgrades, removals and rollbacks include separate events for
+affected dependencies. When an automatic rollback succeeds, `launch`
+identifies the failing release, `auto-rollback` shows the restored release,
+and `suspend` records the rejected release. A later `resume` shows the
+newer release that activated. Use `--failed` to find the original launch
+failure or a failed package operation. Omit it to see successful recovery.
+Previews, inventory queries and checks with nothing to update add no rows.
+
+History is a best-effort diagnostic stored in the profile's
+`$XDG_CONFIG_HOME/srvros/repository/history.tsv`. Writes can be skipped
+if the file is busy, damaged or unwritable. Package activation and recovery
+work independently of this file. Use `srvpkg list` and `srvpkg auto-update
+status PACKAGE-ID` to check current state.
+
 ### Automatically clean inactive generations
 
 Automatic cleanup starts disabled in each profile. Preview the number of

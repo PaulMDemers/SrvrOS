@@ -16,7 +16,8 @@ static const char *check_updates(const char *home) {
     char *refresh[] = {"srvpkg", "auto-refresh", "check", NULL};
     char *upgrade[] = {"srvpkg", "auto-update", "check", NULL};
     const char *error = package_repository(home, 3, refresh);
-    if (!error) error = package_repository(home, 3, upgrade);
+    if (error) srv_package_log(home, "refresh", NULL, NULL, error, NULL);
+    else error = package_repository(home, 3, upgrade);
     if (!error) maintain_profile(home);
     return error;
 }
@@ -47,6 +48,7 @@ static int usage(int error) {
           "       srvpkg download PACKAGE-ID OUTPUT\n"
           "       srvpkg install --repo PACKAGE-ID\n"
           "       srvpkg list\n"
+          "       srvpkg history [PACKAGE-ID] [--failed]\n"
           "       srvpkg rollback PACKAGE-ID\n"
           "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg clean\n"
@@ -90,6 +92,8 @@ static int rollback_group(const char *home, unsigned count, char **ids) {
         if (!items[i]) error = "Package is not active in this profile.";
     }
     if (!error) error = srv_package_store_error(srv_package_rollback_group(home, items, count));
+    for (unsigned i = 0; i < count; i++)
+        srv_package_log(home, "rollback", ids[i], error ? NULL : &items[i]->package, error, "group");
     if (!error) for (unsigned i = 0; i < count; i++)
         printf("Activated %s %s-%u.\n", ids[i], items[i]->package.version, items[i]->package.revision);
     free(inventory);
@@ -110,6 +114,18 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (argc >= 2 && !strcmp(argv[1], "history")) {
+        if (!home) return fail("An active persistent profile is required.");
+        const char *id = NULL;
+        int failed = 0;
+        for (int i = 2; i < argc; i++) {
+            if (!failed && !strcmp(argv[i], "--failed")) failed = 1;
+            else if (!id && argv[i][0] != '-' && srv_bundle_id_valid(argv[i])) id = argv[i];
+            else return usage(2);
+        }
+        const char *error = srv_package_history(home, id, failed);
+        return error ? fail(error) : 0;
+    }
     if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
         return rollback_group(home, argc - 3, argv + 3);
     if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
@@ -136,7 +152,10 @@ int main(int argc, char **argv) {
         if (!home) return fail("An active persistent profile is required.");
         const char *error = argc == 3 && !strcmp(argv[1], "auto-update") ?
             check_updates(home) : package_repository(home, argc, argv);
-        if (!error && !strcmp(argv[1], "install")) package_clean_after_install(home);
+        if (!strcmp(argv[1], "install")) {
+            if (error) srv_package_log(home, "install", argv[3], NULL, error, NULL);
+            else package_clean_after_install(home);
+        }
         return error ? fail(error) : 0;
     }
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");
@@ -153,6 +172,7 @@ int main(int argc, char **argv) {
     if (rollback) {
         struct srv_package_identity release;
         const char *error = srv_package_store_error(srv_package_rollback(home, argv[2], &release));
+        srv_package_log(home, "rollback", argv[2], error ? NULL : &release, error, NULL);
         if (error) return fail(error);
         printf("Activated %s %s-%u in profile %s.\n",
             release.id, release.version, release.revision, profile.id[0] ? profile.id : profile.home);
@@ -172,6 +192,7 @@ int main(int argc, char **argv) {
     }
     if (remove) {
         const char *error = srv_package_store_error(srv_package_remove(home, argv[2]));
+        srv_package_log(home, "remove", argv[2], NULL, error, NULL);
         if (error) return fail(error);
         printf("Removed %s from profile %s.\n", argv[2], profile.id[0] ? profile.id : profile.home);
         maintain_profile(home);
@@ -180,7 +201,11 @@ int main(int argc, char **argv) {
     struct package *pkg = calloc(1, sizeof(*pkg));
     if (!pkg) return fail("Not enough memory to read the package.");
     const char *error = package_read(pkg, argv[2], inspect ? NULL : home);
-    if (!error && install) error = package_install(pkg, home, 0);
+    if (install) {
+        const struct srv_package_identity *release = error ? NULL : &pkg->receipt.package;
+        if (!error) error = package_install(pkg, home, 0);
+        if (error) srv_package_log(home, "install", NULL, release, error, NULL);
+    }
     if (!error) {
         const struct srv_package_identity *item = &pkg->receipt.package;
         printf("%s\nPackage: %s %s-%u\nApplication: %s\nScope: profile\nPayload: %u bytes\n",
