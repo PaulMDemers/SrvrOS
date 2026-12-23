@@ -6,11 +6,11 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The word 19 replay
+zero at read 96 and models D11 selectors 27 and 28. The word 20 replay
 returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
 captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
-Reads 101 through 116 return synthetic zeros at each halfword from
-+0x3808 through +0x3826. The owner stops before loading word 20 at +0x3828.
+Reads 101 through 117 return synthetic zeros at each halfword from
++0x3808 through +0x3828. The owner stops before loading word 21 at +0x382a.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -830,6 +830,23 @@ checks each 16-bit address and counts twenty returns, including sixteen
 consecutive synthetic zeros at words 4 through 19. STA then requested
 word 20 at +0x3828. The owner refused read 117 before loading it.
 
+Both RP03 profiles matched the archived STA request order. Each recorded
+28 selectors, 24 PCI reads, 167 callbacks and zero timers. The owner
+scrubbed scratch storage and verified stable PCI state and unmapped BARs.
+
+## Synthetic R11 word 20
+
+**Read 117 returned synthetic 0x0000 once at BAR0 +0x3828.** The
+[host fixture](../../tools/test_pro112_attach.c) leaves bytes 40 and 41
+at zero. The identity capture omitted word 20, so its hardware value
+remains unknown.
+
+`pro112_synthetic_word20_once` uses the same archived inputs as the
+word 19 control. The [wrapped accessor](../../tools/test_pro112_owner_d11pair.inc)
+checks each 16-bit address and counts twenty-one returns, including seventeen
+consecutive synthetic zeros at words 4 through 20. STA then requested
+word 21 at +0x382a. The owner refused read 118 before loading it.
+
 Each replay retains all preceding replies and stops at the next request.
 
 | Last shadow word | BAR0 offset | Reply | Source | Completed reads | Refused at |
@@ -855,9 +872,10 @@ Each replay retains all preceding replies and stops at the next request.
 | 17 | +0x3822 | 0x0000 | Synthetic | 114 | +0x3824 |
 | 18 | +0x3824 | 0x0000 | Synthetic | 115 | +0x3826 |
 | 19 | +0x3826 | 0x0000 | Synthetic | 116 | +0x3828 |
+| 20 | +0x3828 | 0x0000 | Synthetic | 117 | +0x382a |
 
 Both RP03 profiles matched the archived STA request order. Each recorded
-28 selectors, 24 PCI reads, 167 callbacks and zero timers. The owner
+28 selectors, 24 PCI reads, 168 callbacks and zero timers. The owner
 scrubbed scratch storage and verified stable PCI state and unmapped BARs.
 
 ## Verification
@@ -1039,6 +1057,11 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   repeating +0x3824 when +0x3826 is due, flipping each bit of word 19
   before and after its load, and requesting a write or DMA at +0x3828.
   Any reply to the word 20 request fails the test.
+- `--synthetic-word20` preserved all twenty-one earlier stops. Each profile
+  rejected 968 faults and eleven exit-state changes. Tests include
+  repeating +0x3826 when +0x3828 is due, flipping each bit of word 20
+  before and after its load, and requesting a write or DMA at +0x382a.
+  Any reply to the word 21 request fails the test.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -1069,8 +1092,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The identity capture did not log word 20. A future RAM experiment could
-use the explicitly synthetic fixture value 0x0000 at +0x3828 and stop
-before +0x382a, keeping the current refusal as a control. The
+The identity capture did not log word 21. A future RAM experiment could
+use the explicitly synthetic fixture value 0x0000 at +0x382a and stop
+before +0x382c, keeping the current refusal as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.
