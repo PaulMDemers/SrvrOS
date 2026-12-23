@@ -12460,3 +12460,63 @@ at 2,400 µs. Use the 51dbc941efb05478 receipt, phase sweeps and repeated
 reversals to check copy exposure, fallback, accumulated delay, coalescing
 and final positioning. Keep the existing wait cap. No guest, production,
 timer, USB, PSR, GPU, VT-d, SSD, Wi-Fi or boot changes.
+
+### 2026-12-23 · Third copy allowance in RAM
+
+Run `python3 -B tools/pro121_extreme.py PATH/exit.log` on the archived
+51dbc941efb05478 session above. The tool verifies the log hash and
+replays the native receipt. Local simulation.json SHA-256
+`7e30b47795ad2c9f3101e1da349d42d6aeb5c4fc2a091ea3a4522acff8e90495`.
+The 52 host tests passed. The C fixture uses the diagnostic desktop
+retry loop, kernel delay calculation and strip classifier with a fake
+clock and a host-only third budget. Python and ASan/UBSan C agreed
+across 44,442 cases at nominal and ±0.2% line periods. 29,730 admitted,
+4,836 wait limits and 9,876 size fallbacks. No admitted strip overlap.
+Also tested failed probes, late delivery, a queued burst and final state.
+
+Of 26 recorded size fallbacks, the proposed tier at 10 ms gave one
+immediate copy, 24 delayed and one ordinary fallback. All 20 moves with
+recorded overlaps had a modeled opening. The fixed replay produced
+zero overlapping moves, versus 20 with the existing policy and three
+with a 6 ms cap on the third tier. C agreed on the 25 admissions and
+one limit. The model uses uniform strip cost and a 5 µs coherent probe.
+Largest measured write 2,153 µs, leaving 247 µs. Scaling the recorded
+durations up by 10% gave no overruns. At +12%, +15% and +25% there
+were respectively one, two and three. Count overruns as failures even
+if no strip intersection is detected.
+
+For the moving-clock comparison use each gesture's observed poll times
+and window positions as arrivals across 32 starting phases each. Merge
+queued positions up to 32 at a time. Recompute the window union after
+each wait. Observed medians on single exact boxes give 4,795 µs from
+poll to first probe and 1,388 µs per megapixel. Excludes cursor and
+other damage, raw input before polling, real scheduling and panel latency.
+Timing below is from latest modeled target to copy completion on drawn
+updates. The adaptive variant subtracts queue age, preparation time and
+the new reserve from one frame period before offering up to 10 ms.
+Only the new tier varies between policies.
+
+| Policy | Draws | Overlapping draws | Merged targets | Mean µs | P95 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Existing | 16,896 | 379 | 0 | 9,353 | 15,151 |
+| Third, 6 ms | 16,896 | 178 | 0 | 9,424 | 15,182 |
+| Third, 10 ms | 16,879 | 2 | 17 | 9,652 | 15,370 |
+| Adaptive | 16,894 | 27 | 2 | 9,591 | 15,294 |
+
+Every simulated gesture ended in the requested position. Both 10 ms
+and existing policies peaked at 15,283 µs to final position. Injecting
+500 µs extra dispatch latency increased third-tier P95 to 17,689 µs,
+with 65 merges and a peak elapsed wait of 10,495 µs. The cap bounds
+requested waiting, not time lost to descheduling. Always resample.
+
+Synthetic stress alternated a 303 × 106 logical step every 10 ms for
+161 targets at 32 starting phases. With the third tier at 10 ms, 3,104
+draws from 5,152 targets, 1,024 merged and 1,024 net-zero batches.
+No modeled overlap, but P95 reached 25,359 µs. Adaptive preserved
+5,152 draws with 2,050 overlaps and 15,708 µs P95. These stress
+cases bound neither real event rates nor visible tearing.
+
+Keep the third tier experimental. For a subsequent paired diagnostic,
+measure actual wait, copy and overrun per tier, intermediate positions
+and release latency under rapid reversals. Preserve current caps and
+fallback. No guest changes, installation or boot selection.
