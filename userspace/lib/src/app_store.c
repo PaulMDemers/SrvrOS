@@ -1308,7 +1308,7 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
 }
 
 /* Return zero on error, one for a retained app directory, or two when empty. */
-static int clean_app(DIR *dir, const char *app_path, const char *id,
+static int clean_app(DIR *dir, const char *app_path, const char *id, int preview,
                      srv_package_generation_busy busy, struct srv_package_cleanup *out) {
     int app = dirfd(dir);
     struct activation state;
@@ -1318,11 +1318,11 @@ static int clean_app(DIR *dir, const char *app_path, const char *id,
         struct srv_package_receipt receipt;
         if (open_generation(app_path, id, state.current, &bundle) != SRV_BUNDLE_OK) return 0;
         int owned = read_receipt(bundle.root, &receipt);
-        if (owned < 0 || (owned && state.legacy &&
+        if (owned < 0 || (!owned && !strncmp(state.current, "p-", 2)) || (owned && state.legacy &&
             !legacy_previous(app, app_path, id, &receipt.package, &state))) return 0;
     } else if (result != SRV_BUNDLE_MISSING) return 0;
 
-    if (result == SRV_BUNDLE_MISSING && !forget_dependency(app)) return 0;
+    if (!preview && result == SRV_BUNDLE_MISSING && !forget_dependency(app)) return 0;
     unsigned starting_in_use = out->in_use;
     int occupied = 0;
     for (;;) {
@@ -1344,7 +1344,7 @@ static int clean_app(DIR *dir, const char *app_path, const char *id,
                 if (!fstatat(app, name + 8, &st, AT_SYMLINK_NOFOLLOW)) continue;
                 if (errno != ENOENT) return 0;
             }
-            if (unlinkat(app, name, 0)) return 0;
+            if (!preview && unlinkat(app, name, 0)) return 0;
             out->pending_markers++;
         } else if (!pending && S_ISDIR(st.st_mode)) {
             char root[SRV_BUNDLE_PATH];
@@ -1365,10 +1365,19 @@ static int clean_app(DIR *dir, const char *app_path, const char *id,
                 out->in_use++;
                 continue;
             }
-            if (!discard_stage(app, name, 0)) return 0;
+            if (preview && state.legacy) {
+                /* A real pass revisits this marker once its directory is gone. */
+                char marker[GENERATION_BYTES + 8];
+                snprintf(marker, sizeof(marker), ".active-%.*s", GENERATION_BYTES - 1, name);
+                if (!fstatat(app, marker, &st, AT_SYMLINK_NOFOLLOW)) {
+                    if (S_ISREG(st.st_mode)) out->pending_markers++;
+                } else if (errno != ENOENT) return 0;
+            }
+            if (!preview && !discard_stage(app, name, 0)) return 0;
             out->generations++;
         } else continue;
 
+        if (preview) continue;
         /* SrvrOS can renumber directory entries after a successful deletion. */
         occupied = 0;
         out->in_use = starting_in_use;
@@ -1376,14 +1385,24 @@ static int clean_app(DIR *dir, const char *app_path, const char *id,
     }
 }
 
-enum srv_package_store_result srv_package_clean(const char *home, srv_package_generation_busy busy,
+static enum srv_package_store_result clean_store(const char *home, int preview, srv_package_generation_busy busy,
     struct srv_package_cleanup *out) {
     char store[SRV_BUNDLE_PATH];
     *out = (struct srv_package_cleanup){0};
-    if (!home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    if (!busy || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
     int fd = store_directory(store, 0);
     if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
-    int lock = package_lock(fd, F_WRLCK);
+    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
+    /* The writer recovers interrupted activation before scanning. A preview
+     * must never mistake a journaled generation for abandoned staging. */
+    if (preview && lock >= 0) {
+        struct group_record record;
+        if (!read_group(fd, &record) || record.count) {
+            close(lock);
+            close(fd);
+            return SRV_PACKAGE_STORAGE;
+        }
+    }
     DIR *dir = lock < 0 ? NULL : fdopendir(fd);
     if (!dir) {
         close(fd);
@@ -1415,22 +1434,33 @@ enum srv_package_store_result srv_package_clean(const char *home, srv_package_ge
             result = SRV_PACKAGE_STORAGE;
             break;
         }
-        int cleaned = clean_app(entries, app_path, item->d_name, busy, out);
+        int cleaned = clean_app(entries, app_path, item->d_name, preview, busy, out);
         if (closedir(entries) || !cleaned) {
             result = SRV_PACKAGE_STORAGE;
             break;
         }
-        if (cleaned == 2) {
+        if (!preview && cleaned == 2) {
             if (unlinkat(fd, item->d_name, AT_REMOVEDIR)) {
                 result = SRV_PACKAGE_STORAGE;
                 break;
             }
+            out->in_use = 0; /* Recount retained generations on the next scan. */
             rewinddir(dir);
         }
     }
     if (closedir(dir)) result = SRV_PACKAGE_STORAGE;
     close(lock);
     return result;
+}
+
+enum srv_package_store_result srv_package_clean_plan(const char *home, srv_package_generation_busy busy,
+    struct srv_package_cleanup *out) {
+    return clean_store(home, 1, busy, out);
+}
+
+enum srv_package_store_result srv_package_clean(const char *home, srv_package_generation_busy busy,
+    struct srv_package_cleanup *out) {
+    return clean_store(home, 0, busy, out);
 }
 
 static int package_directory(const char *home, const char *suffix, int create) {

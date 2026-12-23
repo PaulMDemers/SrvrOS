@@ -220,6 +220,9 @@ class PackageTest(unittest.TestCase):
         (raw_contents / "manifest.json").write_bytes(srvpkg.json_bytes(raw_manifest))
         (raw_contents / "bin").mkdir()
         (raw_contents / "bin/sketch").write_bytes(static_elf())
+        self.assertIn("Would remove 2 generation(s) and 1 pending marker(s)", self.native("auto-clean", "plan"))
+        self.assertTrue(abandoned.exists() and generations[0].exists())
+        self.assertTrue((store / ".active-p-1-1.app").exists())
         self.assertIn("Removed 2 generation(s) and 1 pending marker(s)", self.native("clean"))
         self.assertTrue(active.is_dir() and previous.is_dir() and raw.is_dir())
         self.assertFalse(abandoned.exists() or generations[0].exists())
@@ -247,6 +250,8 @@ class PackageTest(unittest.TestCase):
         pending = store / ".active-g-30-1.app"
         pending.write_text("g-30-1.app\n")
         shutil.copytree(store / "g-1-1.app", store / "g-30-1.app")
+        self.assertIn("Would remove 1 generation(s) and 1 pending marker(s)", self.native("auto-clean", "plan"))
+        self.assertTrue(pending.exists() and (store / "g-30-1.app").exists())
         self.assertIn("Removed 1 generation(s) and 1 pending marker(s)", self.native("clean"))
         self.assertEqual(marker.read_text(), "g-2-1.app\n")
         self.assertTrue((store / "g-1-1.app").is_dir())
