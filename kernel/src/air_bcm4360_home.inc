@@ -160,9 +160,6 @@ static bool bcm_desktop_start(void) {
 #ifdef SRVROS_AIR71_CONNECTED
     return false;
 #else
-#ifdef SRVROS_AIR72_S3_HOME
-    if(home_sleep_requested)air72_home_suspend();
-#endif
     return bcm_home_ready && !process_exit_status(bcm_home_pid,NULL);
 #endif
 }

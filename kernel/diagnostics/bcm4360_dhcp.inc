@@ -689,6 +689,23 @@ static void lease_client(struct net_bounded_probe *p) {
                 break;
             }
         }
+        /* Give Settings and a real link loss priority. Request normal
+         * teardown only for the first automatic saved connection. */
+        if(sleep_link.park && !sleep_link.requested && epoch==1 && profiles.autojoin==1 &&
+           !profiles.paused && !profiles.losses && !home.rejections && !session_only &&
+           personal.enabled && !personal.automatic && connection_clock.connected &&
+           now>=connection_clock.connected && now-connection_clock.connected>=5000000 &&
+           lease_idle(&secret.wire.data,epoch) && !air_bcm4360_home_exited()) {
+            const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
+                .owner=home.owner,.generation=epoch,.index=SRV_WIFI_NONE};
+            if(wifi_service_request(SRV_WIFI_DISCONNECT,&r)==SRV_WIFI_OK) {
+                if(!wifi_service_take(home.owner,&home,&home.command) ||
+                   home.command.operation!=SRV_WIFI_DISCONNECT || home.command.serial!=2)break;
+                home.disconnect=sleep_link.requested=true;
+                console_write("air72-wifi-sleep: epoch=1 connected=1 auto=1\n");
+                break;
+            }
+        }
         if(!air_bcm4360_connected_turn(epoch,lease.polls,lease.delivered,link_result.peer_beacons)) {
             home.disconnect=lease_serviceable() && home_exit_disconnect();
             break;

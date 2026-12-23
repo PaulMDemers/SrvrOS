@@ -2358,9 +2358,42 @@ after the panel returns. USB report counts belong to separate slots.
 Presentation counters cover the whole Home session. Zero input reports
 do not demonstrate interaction.
 
+### Revision 40 sleeps from connected Home
+
+Revision 39 passed the active input check. Its first Wi-Fi association
+started after wake. Revision 40 uses the private Air7,2 S3 entry marker
+to arm one sleep after five seconds on a saved connection. The controller
+requests a normal disconnect only when the transmit path is idle.
+A queued user disconnect or a detected loss takes priority.
+
+The first lease must stop and clear its address. Require the STA fence,
+balanced DMA mappings, cleared session keys, an idle network provider
+and a scrubbed pool. The controller blocks before a second connection
+can be published. Only the foreground freezes Home and retires input,
+audio, SMC and workspace activity. On wake the radio checks the retained
+pool, PCI identity, 520 BAR mappings, selector windows and chip layout
+with bus mastering disabled. Once the workspace and services return,
+rescan and reload the saved network catalog. Reuse the parked network
+worker for a fresh association and DHCP exchange.
+
+Run `make test-air72-bcm4360 test-air72-power-report`. The `homesleep`
+case checks the controller handoff, refusal of a dirty pool or running
+worker, recovery of the PCI window, rescan and second lease. The return
+checker requires the first lease to retire before the Home freeze, then
+a fresh link checkpoint, second lease and clean shutdown. A connection
+alone does not prove Internet access or preservation of open sockets.
+
+Use AC, an open lid, no SD card and only the direct workspace USB.
+Leave the saved network alone. If Home stays awake for a minute, exit
+normally and return for diagnosis. If the display stays dark 15 seconds
+after Home sleeps, tap power once and release immediately. After wake,
+wait for automatic Wi-Fi, try typing in Text and play a Settings tone.
+Exit while connected. The launcher prints the recovery steps before
+reboot.
+
 ## Remaining sleep work
 
-Validate revision 39 on the Air. It targets one transition during startup.
-Ordinary lid closure still uses connected idle. Suspending a busy session
-requires quiescing removable devices, audio streams and the associated
-radio, then supporting repeated cycles and lid wake.
+Validate revision 40 on the Air. It targets one transition during startup.
+Ordinary lid closure still uses connected idle. Further work includes
+busy audio streams, removable devices, on-demand sleep, repeated cycles
+and lid wake.

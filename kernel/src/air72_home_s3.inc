@@ -1,6 +1,5 @@
-/* One attended sleep at the first desktop, before handing STA its
- * rings. Home runs with its own input, audio and SMC workers while
- * the radio worker waits in BCM_OPEN_HOME. */
+/* One attended sleep from connected Home. The radio controller is
+ * blocked between fully retired and fresh connection generations. */
 #include "drivers/smc_air72_sleep.h"
 extern bool intel_air72_s3_cycle(bool (*sleep)(void));
 extern void intel_air72_s3_report(void);
@@ -97,10 +96,10 @@ static void air72_home_suspend(void) {
     uint64_t pid=bcm_home_pid;
     struct air72_power_sample before={0};
     bool held=false;
-    while (home_attached && bcm_home_ready && bcm_state()==BCM_OPEN_HOME &&
+    while (home_attached && bcm_home_ready && bcm_state()==BCM_SUSPENDING &&
            bcm_job.caller==scheduler_current_thread_id() && bcm_job.owner &&
            timer_monotonic_us()-start<10000000 && bcm_desktop_turn()) {
-        if (timer_monotonic_us()-start<6000000 || !gui_server_is_owner(pid) ||
+        if (!gui_server_is_owner(pid) ||
             !workspace_suspend_ready() || !scheduler_home_hold()) continue;
         if (!bcm_battery_started || !smc_air72_sleep_hold(&before)) {
             scheduler_desktop_thaw();
@@ -165,7 +164,7 @@ static void air72_home_suspend(void) {
     audio_status(&sound);
     console_printf("air72-home-resume: pid=%u smc=%u audio=%u codec=%x subsystem=%x radio_waiting=%u\n",
         pid,(uint64_t)(smc && bcm_battery_started),(uint64_t)sound.state,
-        (uint64_t)sound.codec_vendor,(uint64_t)sound.codec_subsystem,(uint64_t)(bcm_state()==BCM_OPEN_HOME));
+        (uint64_t)sound.codec_vendor,(uint64_t)sound.codec_subsystem,(uint64_t)(bcm_state()==BCM_SUSPENDING));
     if (!workspace_log_s3_checkpoint(S3_WORKSPACE_SERVICES)) air72_end_trial();
     home_wake_frames=intel_air72_s3_frames();
     scheduler_desktop_thaw();
@@ -183,7 +182,7 @@ static _Noreturn void air72_home_trial(void) {
     __asm__ volatile("cli" ::: "memory");
     bool clean=air_bcm4360_probe(AIR_BCM_TRANSFER);
     __asm__ volatile("sti" ::: "memory");
-    if (clean) {
+    if (clean && air_bcm4360_arm_sleep(air72_radio_park)) {
         bcm_controller_run(NULL,NULL,NULL,true);
         if (!bcm_battery_finish()) bcm_home_safe=false;
         if (s3_air72_resume_ticket()) {

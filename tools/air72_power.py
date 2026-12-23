@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|40))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -354,11 +354,26 @@ def _smc_sample(rows, phase):
     return rows.index(records[0]), tuple(map(int, sample.groups()))
 
 
+def _wifi_lease(rows, epoch, lower, upper):
+    # The controller emits address and retirement summaries at disconnect.
+    addresses = [r for r in rows if r.startswith("air-bcm4360: address_epoch=")]
+    leases = [r for r in rows if r.startswith("air-bcm4360: lease_epoch=")]
+    if (len(addresses) != 1 or len(leases) != 1 or
+            not lower < rows.index(addresses[0]) < rows.index(leases[0]) < upper or
+            not re.fullmatch(f"air-bcm4360: address_epoch={epoch} " +
+                             r"discover=[1-9]\d* offer=1 request=[1-9]\d* ack=1 delivered=[1-9]\d* end=1 elapsed_us=\d+",
+                             addresses[0]) or
+            not re.fullmatch(f"air-bcm4360: lease_epoch={epoch} " +
+                             r"worker=1 cleared=1 scrubbed=1 erased=1 tx=[1-9]\d* rx=[1-9]\d* syn=\d+ fin=\d+ unmaps=[1-9]\d*",
+                             leases[0])):
+        raise ValueError(f"Missing or conflicting DHCP and radio retirement for lease {epoch}")
+
+
 def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if not 21 <= revision <= 39 or not report.startswith(startup):
+    if not 21 <= revision <= 40 or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -421,6 +436,14 @@ def verify_wake_receipt(startup, report, session):
                 or not rows.index(parked[0]) < rows.index(park[0]) < rows.index(order[0])):
             raise ValueError("Missing or misordered Air keyboard and trackpad retirement")
         result["input_before"] = dict(keyboard=int(stopped[1]), trackpad=int(stopped[2]))
+    if revision >= 40:
+        linked = "air72-wifi-sleep: epoch=1 connected=1 auto=1"
+        fence = "air72-wifi-park: epoch=1 worker_idle=1 dma_idle=1 pool_blank=1"
+        if ([r for r in rows if r.startswith(("air72-wifi-", "air72-link:"))] != [linked, fence]
+                or not rows.index(keys) < rows.index(linked) < rows.index(fence) < rows.index(owners[0])):
+            raise ValueError("Air radio did not park before Home")
+        _wifi_lease(rows, 1, rows.index(linked), rows.index(fence))
+        result["wifi_parked"] = True
     if revision >= 30:
         watched = [r for r in rows if r.startswith("air72-watch:")]
         notices = [r for r in rows if r.startswith("air72-notice:")]
@@ -498,7 +521,7 @@ def verify_home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=3[4-9] ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|40) ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -528,7 +551,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if not 22 <= revision <= 39 or not final.startswith(receipt):
+    if not 22 <= revision <= 40 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -672,6 +695,17 @@ def verify_home_return(before, rows, revision, input_before=None):
         if not input_before or any(r.startswith(("air72-input-start:", "air72-input-park:")) for r in rows):
             raise ValueError("Conflicting Air input lifetime")
         costs["input_before"] = input_before
+    if revision >= 40:
+        _, link = once(rows, "air72-link: ", "worker=1 connected=1")
+        _, closed = once(rows, "air-bcm4360: exit_connected=", "1 epoch=2 stopped=1 cleared=1 retired=1")
+        _, saved = once(rows, "air-bcm4360: profiles=", r"[1-9]\d* saves=0 forgets=0 scans=[1-9]\d* auto=2 losses=0 error=0")
+        _, reconnect = once(rows, "air-bcm4360: reconnect_first=", "1 epoch=2 complete=1 same_worker=1")
+        _, completed = once(rows, "air-bcm4360-result: ", "match=1 phase=home-complete retired=1 ready=1")
+        if (not ready < link < closed < audio < down < saved < reconnect < exit_at < completed
+                or radio[1] != "1" or any(r.startswith("air72-wifi-") for r in rows)):
+            raise ValueError("Air saved Wi-Fi reconnect did not complete")
+        _wifi_lease(rows, 2, link, closed)
+        costs["wifi_reconnected"] = True
     if revision >= 34:
         for phase, lines, lower, upper in (("before", pre, start, pre.index("air72-step: 1 Stopping USB")),
                                            ("wake", rows, devices, display)):
@@ -705,9 +739,9 @@ def verify_home_return(before, rows, revision, input_before=None):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 39 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 40 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 39:
+    if 4 <= revision <= 40:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

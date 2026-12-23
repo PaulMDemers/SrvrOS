@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-22 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
@@ -12,14 +12,13 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 38 restored the same Home with working panel brightness,
-keyboard light and volume keys. The next
-[attended test](../air72-sleep.md#revision-39-starts-input-before-sleep)
-starts the internal keyboard and trackpad before sleep. It must retire
-the poll worker and stop both endpoints before handing USB to the S3
-path, then recover input on the same desktop. The direct workspace
-remains the only storage device. Ordinary lid closure still uses
-connected idle.
+Revision 39 resumed the running desktop with the built-in keyboard
+and trackpad active on both sides of S3. The next
+[attended test](../air72-sleep.md#revision-40-sleeps-from-connected-home)
+starts from a saved Wi-Fi connection. It must retire the first lease
+and stop radio DMA before freezing Home, then rescan and reconnect
+automatically after wake. The direct workspace remains the only
+storage device. Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
@@ -830,7 +829,20 @@ Revision 39 tests one S3 cycle with active built-in input. The scope
 is the Air7,2 startup path, the xHCI poll worker and its two internal
 HID endpoints, with return checks for both device lifetimes. The USB
 controller still uses the existing reset and read-only disk checks.
-Failure to retire input must prevent sleep. The physical run is pending.
+Release `2b01d878806cec32` at `e7832a33d` saved session
+`000663504484ea9a-00`. All 12 hashes and recovery verified. The operator
+reported success. The keyboard and trackpad delivered 2 and 297 reports
+before sleep. Both endpoints stopped. After wake the fresh slot delivered
+66 and 1,549 reports without error. Home PID 2 drew 654 additional frames
+with no display fault. All three hotkey groups worked. Wi-Fi connected,
+one test tone completed and Home exited cleanly.
+
+Revision 40 moves the Air7,2 S3 request from the initial survey to a
+completed BCM4360 disconnect. It depends on automatic saved-network join,
+normal worker and PCI retirement, profile reload from the verified
+workspace and fresh DHCP. The controller and foreground synchronize
+between leases. The radio stays blocked until Home services recover.
+A failed fence must prevent sleep. The physical check is pending.
 
 ## Unified Home on Air7,2
 

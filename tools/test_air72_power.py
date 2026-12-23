@@ -595,7 +595,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
@@ -610,6 +610,12 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     version = b"revision=39"
                     data = data.replace(b"air72-home: services=", active[0]+b"air72-home: services=")
                     data = data.replace(b"workspace: unmounted;", active[1]+b"workspace: unmounted;", 1)
+                if wifi is not None:
+                    version = b"revision=40"
+                    data = data.replace(b"air72-home-park:", wifi[0]+b"air72-home-park:")
+                    data = data.replace(b"air72-home-shutdown:", wifi[1]+b"air72-home-shutdown:")
+                    data = data.replace(b"air72-home-exit:", wifi[2]+b"air72-home-exit:")
+                    data = data.replace(b"after=15 clean=1\n", b"after=15 clean=1\n"+wifi[3])
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
                         .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
@@ -625,6 +631,8 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 files["link.log"] = final[:at]+extra
                 final = files["link.log"]+final[at:]
             result = verify_kernel_return(updated(start27),updated(wake27),final,session,files)
+            if wifi is not None:
+                return result["wifi_reconnected"]
             if active is not None:
                 return result["input_before"]
             return result["hotkeys"] if keys is not None else result["desktop"]
@@ -672,6 +680,29 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     (attach, stop.replace(b"30", b"19")), (attach+stop, b"")):
             with self.assertRaises(ValueError):
                 active_check(*bad)
+        lease1 = (b"air-bcm4360: address_epoch=1 discover=1 offer=1 request=1 ack=1 delivered=2 end=1 elapsed_us=40\n"
+                  b"air-bcm4360: lease_epoch=1 worker=1 cleared=1 scrubbed=1 erased=1 tx=3 rx=4 syn=0 fin=0 unmaps=259\n")
+        before_wifi = (b"air72-wifi-sleep: epoch=1 connected=1 auto=1\n"+lease1+
+                       b"air72-wifi-park: epoch=1 worker_idle=1 dma_idle=1 pool_blank=1\n")
+        after_wifi = (lease1.replace(b"epoch=1", b"epoch=2")+
+                      b"air-bcm4360: exit_connected=1 epoch=2 stopped=1 cleared=1 retired=1\n")
+        profiles = (b"air-bcm4360: profiles=1 saves=0 forgets=0 scans=1 auto=2 losses=0 error=0\n"
+                    b"air-bcm4360: reconnect_first=1 epoch=2 complete=1 same_worker=1\n")
+        complete = b"air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1\n"
+        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True):
+            return check_cache(mtrr, linked, pointer=capture+pad, audio=(parked+quiet, retained+fresh),
+                               smc=True, keys=(profile+enabled, b""), active=(attach, stop),
+                               wifi=(before, after, saved, end))
+        self.assertTrue(wifi_check())
+        for bad in (dict(before=before_wifi.replace(b"dma_idle=1", b"dma_idle=0")),
+                    dict(before=before_wifi+lease1), dict(before=before_wifi.replace(b"ack=1", b"ack=0")),
+                    dict(after=after_wifi.replace(b"epoch=2", b"epoch=1")),
+                    dict(after=after_wifi.replace(b"scrubbed=1", b"scrubbed=0")),
+                    dict(saved=profiles.replace(b"auto=2", b"auto=1")),
+                    dict(saved=profiles.replace(b"same_worker=1", b"same_worker=0")),
+                    dict(linked=False), dict(end=b"")):
+            with self.assertRaises(ValueError):
+                wifi_check(**bad)
         for bad in (b"", parked*2, parked.replace(b"lid=10", b"lid=1"), fresh):
             with self.assertRaises(ValueError):
                 power_check(bad+quiet, retained+fresh)

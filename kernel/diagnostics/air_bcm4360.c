@@ -473,6 +473,20 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
 
 #include "bcm4360_profiles.inc"
 #include "bcm4360_home.inc"
+/* Armed only by the attended Air7,2 foreground before the controller
+ * starts. A Settings disconnect or link loss never becomes a sleep request. */
+static struct {
+    bool (*park)(void);
+    bool requested,parked,restored;
+} sleep_link;
+
+bool air_bcm4360_arm_sleep(bool (*park)(void)) {
+    if(!park || sleep_link.park || layout!=&air72 || !probe_passed || preparing ||
+       !retired || exposed || epoch!=1 || !air_bcm4360_interactive())return false;
+    sleep_link.park=park;
+    return true;
+}
+
 #include "bcm4360_dhcp.inc"
 
 static void clear_proof(void) {
@@ -1200,6 +1214,22 @@ static void park_survey(uint64_t root) {
     connect_generation(root);
 }
 
+/* finish_generation has stopped the worker, cleared the address, removed
+ * session keys, verified mapping balance and scrubbed the pinned pool. */
+static bool sleep_lease_idle(void) {
+    const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
+    return sleep_link.requested && sleep_link.park && !sleep_link.restored &&
+        epoch==1 && home.started && home.connected && home.disconnect && !home.exit_connected &&
+        home.owner && !home.scanning && !home.rejections && !profiles.lost &&
+        rejoin.first && rejoin.surveyed && !rejoin.surveying && rejoin.worker==lease.service &&
+        lease.worker && lease.stopped && lease.cleared && !lease.dispatch && !deferred.size &&
+        provider_live && net_device_sole_selected_idle(&id) && proof_erased &&
+        retired && exposed && radio_result.stopped && radio_result.fenced && !radio_result.active &&
+        radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
+        dma_owner.passes==2 && !dma_owner.root && !dma_owner.pool &&
+        pool_owned(rejoin.root) && pool_blank();
+}
+
 /* Home owns the number of connections. A completed Disconnect first
  * exposes a fresh selectable generation, including on the final lease.
  * The foreground owner verifies the actual desktop exit status later. */
@@ -1215,10 +1245,21 @@ static void restart_radio(uint64_t root) {
             passed=rejoin.ended;
             return;
         }
+        bool sleeping=sleep_link.requested && !sleep_link.restored;
+        if(sleeping) {
+            if(!sleep_lease_idle() || root!=rejoin.root || sleep_link.parked)return;
+            /* Reload the saved catalog from the verified mount after wake. */
+            erase_private(&profiles.list,sizeof profiles.list);
+            sleep_link.parked=true;
+            console_write("air72-wifi-park: epoch=1 worker_idle=1 dma_idle=1 pool_blank=1\n");
+            if(!sleep_link.park() || !sleep_link.restored || !pool_owned(root) || !pool_blank())return;
+            sleep_link.parked=false;
+        }
         phase="rearm";
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
         if(personal.enabled && !personal.automatic) {
-            profiles.paused=!profiles.lost;
+            profiles.paused=!(profiles.lost || sleeping);
+            if(sleeping && !profile_rescan(2*epoch+home.rejections+1))return;
             if(profiles.lost && !session_only) {
                 profiles.lost=false;
                 profiles.retry_at=timer_monotonic_us()+2000000;
@@ -1684,13 +1725,16 @@ static bool resume_selector(unsigned offset,uint32_t value) {
         !(value&4095) && (wrapper_pages&(1u<<((value-0x18100000)/4096)));
 }
 
-/* Only at the initial Home rendezvous, before the first sta_prepare.
- * The radio worker is blocked. This check never grants bus mastering
- * or accounts for either of the normal Home DMA admission passes. */
+/* Accept either the initial pre-DMA rendezvous or the blocked
+ * controller between leases. Never grant bus mastering here. */
 bool air_bcm4360_resume_card(void) {
-    if (layout!=&air72 || !probe_passed || !preparing || !home.attempted || home.started ||
-        !rejoin.surveying || epoch!=1 || !retired || exposed || dma_owner.passes)
+    bool parked=sleep_link.parked;
+    if (layout!=&air72 || !probe_passed || !preparing || !home.attempted ||
+        (parked ? !sleep_lease_idle() :
+         (sleep_link.park || home.started || !rejoin.surveying || epoch!=1 ||
+          !retired || exposed || dma_owner.passes)))
         return resume_stop("owner",0,epoch,1);
+    uint64_t root=parked?rejoin.root:dma_owner.root;
     if (!card || !identity(card)) return resume_stop("identity",0,0,1);
     unsigned cmd=pci_read_config16(card,4);
     if (cmd!=(INTX_OFF|MEM)) return resume_stop("command",4,cmd,INTX_OFF|MEM);
@@ -1699,9 +1743,9 @@ bool air_bcm4360_resume_card(void) {
     unsigned header=cfg_read(cap_pcie);
     if (header!=cap_header) return resume_stop("express",cap_pcie,header,cap_header);
     if (!drained()) return resume_stop("drain",cap_pcie+10,1,0);
-    if (!vmm_kernel_root_current(dma_owner.root)) return resume_stop("root",0,0,1);
+    if (!vmm_kernel_root_current(root)) return resume_stop("root",0,0,1);
     for (unsigned i=0;i<PAGES;i++)
-        if (!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,layout->ram+i*4096,39,true))
+        if (!vmm_kernel_mmio_pat3_matches(root,aperture+i*4096,layout->ram+i*4096,39,true))
             return resume_stop("mapping",i,0,1);
 
     /* Only restore read request size, relaxed ordering, auxiliary power
@@ -1763,6 +1807,7 @@ bool air_bcm4360_resume_card(void) {
     if (after!=air72_control || !drained() || (device_status()&0x2e) ||
         pci_read_config16(card,4)!=(INTX_OFF|MEM))
         return resume_stop("control-readback",control,after,air72_control);
+    if (parked) sleep_link.restored=true;
     console_printf("air72-radio: pages=%u reset=%x chip=%x erom=%x layout=1\n",
         (uint64_t)PAGES,(uint64_t)reset,(uint64_t)id,(uint64_t)table);
     return true;
