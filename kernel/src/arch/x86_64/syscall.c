@@ -2892,6 +2892,9 @@ static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uin
 
 #ifdef SRVROS_PRO121_UPLOAD
 #include "../../drivers/pro121_upload.h"
+#ifdef SRVROS_PRO121_LAUNCH
+int pro121_launch_try(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+#endif
 #endif
 static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint64_t scale,struct service_window *window) {
     uint64_t x = request.x;
@@ -2959,6 +2962,18 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (!root_scope_begin(&scope)) { kfree(copy); return -1; }
 #if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
+#endif
+#ifdef SRVROS_PRO121_LAUNCH
+        /* Finish copying the first chunk before sampling. Never retry a
+         * partially issued rectangle. The caller releases its service window. */
+        if(!row && scale==1) {
+            int result=pro121_launch_try(pid,x,y,width,height);
+            if(result) {
+                root_scope_end(&scope);
+                kfree(copy);
+                return result;
+            }
+        }
 #endif
 #ifdef SRVROS_PRO121_JITTER
         jitter_mask_begin(JITTER_BLIT);

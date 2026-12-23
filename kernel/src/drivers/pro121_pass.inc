@@ -30,6 +30,9 @@ static bool pass_sample(struct upload_stamp *s) {
     }
     return upload.active && !upload.failed && upload_stamp(s);
 }
+#ifdef SRVROS_PRO121_LAUNCH
+#include "pro121_launch.inc"
+#endif
 void pro121_pass_unmute(void) {
     if(trace121.active)pass_fail();
 }
@@ -114,6 +117,15 @@ static void pass_emit(const char *tag,const uint64_t *v,unsigned n) {
 }
 #define PASS_STAMP(s) (s).begin,(s).end,(s).line,(s).frame,(s).after
 void pro121_pass_report(void) {
+#ifdef SRVROS_PRO121_LAUNCH
+    const uint64_t launch[]={launch_count,launch_pending};
+    pass_emit("pro121-launch-end:",launch,2);
+    for(unsigned i=0;i<launch_count;i++) {
+        const struct launch_attempt *r=&attempts121[i];
+        const uint64_t fields[]={i,r->index,r->x,r->y,r->w,r->h,r->attempt,r->action,r->delay,PASS_STAMP(r->stamp)};
+        pass_emit("pro121-launch:",fields,14);
+    }
+#endif
     const uint64_t meta[]={trace121.control,trace121.owner,trace121.begin,trace121.end,
         trace121.count,trace121.stops,trace121.failed,trace121.busy,trace121.waiting,trace121.active};
     pass_emit("pro121-pass:",meta,10);

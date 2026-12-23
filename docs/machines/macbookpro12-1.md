@@ -11816,3 +11816,37 @@ Next candidate is a diagnostic check after composition, before the
 first ordinary write, revalidating the scanline and latest damage
 after waiting. Preserve the stop guard and measure input latency and
 visual behavior separately. No production change or tear-free claim.
+
+### 2026-12-22 — pre-write scheduling for ordinary desktop rectangles
+
+Scope on device/macbookpro12-1/scanout-transfer from 8b3b96c4c,
+origin/main inspected at b4ee5fcd3, matched SrvrUI 4c05fc09c,
+SrvrApps 0f24b0aac and SrvrPorts d1868d112. Dedicated pro121-launch
+build reuses the wide profile, stop guard, display observer, console
+writer and 64 KiB chunk boundaries. Only this diagnostic kernel and
+desktop interpret positive blit replies as pre-write retry hints.
+Keep production scheduling, 100 Hz tick, USB timing, inherited display
+and PSR unchanged. No GPU reset, retirement, remapping, VT-d activation,
+SSD commands or Wi-Fi enablement.
+
+Schedule ordinary unscaled blits during the recorded comparison.
+After composition and first-chunk staging, reread the pipe before
+row zero. Keep 8 lines on each edge and 156 lines for the 1545 µs
+budget, 20 µs setup and line quantization. A miss unwinds the root
+scope, copy buffer and service window before the owner yields.
+Resubmit the same rectangle with fresh validation. No input dispatch
+or scene mutation between attempts. Never retry a partially written
+rectangle. At most 8 retries, 3072 yields and 10 ms of requested
+waiting per rectangle. Actual dispatch can run late. Oversize
+(>800 rows or >921600 pixels) or exhausted opportunities fall back
+to ordinary delivery with no timing credit. Missing ownership, mode
+or mapping checks invalidate the run. Save each attempt in RAM and
+correlate with physical chunks after desktop exit.
+
+23 related host tests passed. Actual C scheduling and retry code
+passed 8230 phase and geometry cases, ownership, damage, deadline,
+clock and retry faults under ASan and UBSan. Replay of the prior 112
+moves deferred 72 including all recorded conflicts with the original
+timestamps as inputs. This does not establish live timing or visibility.
+The first link reused the older syscall object. Corrected the target
+before staging and verified the relocation to pro121_launch_try.

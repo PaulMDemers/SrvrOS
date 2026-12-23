@@ -1,0 +1,107 @@
+"""Independently replay launch decisions and match every saved write to its rectangle."""
+from pro121_burst_trace import consistent,stats
+from pro121_pass import records,stamp
+
+DESKTOP='pro121-launch-desktop: wait_us=10000 retries=8'
+
+
+def expected(y,w,h,probe,attempt,elapsed,control):
+    if control:
+        return (5,100) if not attempt else (4,0)
+    if h>800 or w*h>921600:
+        return 3,0
+    a,b,line,f,g=probe
+    if f!=g or b-a>5:
+        delay=20
+    else:
+        # Test unwrapped intervals. Count the launch line conservatively
+        # and include an eight-line guard at both vertical boundaries.
+        reserve=1+(1565*537000+5440*998-1)//(5440*998)
+        if line>=y+h+8:
+            line-=1646
+        if line+reserve<=y-8:
+            return 0,0
+        delay=((y+h+8-line+1)*5440*1002+536999)//537000
+    return (2,0) if attempt>=8 or elapsed+delay>10000 else (1,delay)
+
+
+def check(text,writes,frames,vm):
+    if text.count('pro121-launch-desktop:')!=1 or DESKTOP not in text.splitlines():
+        raise ValueError('missing desktop launch marker')
+    [meta]=records(text,'pro121-launch-end:',2)
+    raw=records(text,'pro121-launch:',14)
+    if meta!=[len(raw),0] or not 1<=len(raw)<=1536:
+        raise ValueError('incomplete launch history')
+    cursor=retry=0
+    out=[]
+    last=0
+    for n,row in enumerate(raw):
+        seq,first,x,y,w,h,attempt,action,delay=row[:9]
+        sample=stamp(row[9:],vm)
+        if (seq!=n or first!=cursor or first>=len(writes) or retry!=attempt or attempt>8 or
+                not w or not h or x+w>2560 or y+h>1600 or not last<=sample[0]<=sample[1]<=writes[first][7]):
+            raise ValueError('invalid launch order, clock or bounds')
+        if not attempt:
+            initial=sample
+            rect=row[2:6]
+        elif rect!=row[2:6]:
+            raise ValueError('changed damage during retry')
+        last=sample[1]
+        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm):
+            raise ValueError('incorrect launch decision')
+        if delay:
+            retry+=1
+            continue
+        retry=0
+        step=16384//w
+        for j in range(0,h,step):
+            if cursor>=len(writes) or writes[cursor][2:7]!=[3,x,y+j,w,min(step,h-j)]:
+                raise ValueError('write outside approved rectangle')
+            cursor+=1
+        last=writes[cursor-1][13]
+        pre=writes[first][7:12]
+        post=writes[cursor-1][12:17]
+        # Record timing misses independently of whether admission was legal.
+        status=('admitted','wait','limit','size','control')[action]
+        if action==0:
+            if (pre[1]-sample[0]>20 or pre[3]!=pre[4] or
+                    not consistent(sample[2],pre[2],pre[0]-sample[1]-1,pre[1]-sample[0]+1)):
+                status='stale'
+            elif post[1]-sample[0]+1>1545:
+                status='overrun'
+        out.append(dict(first=first,chunks=cursor-first,attempts=attempt+1,
+                        initial_line=initial[2],line=sample[2],initial_us=initial[0],sample_us=sample[0],
+                        delay_us=sample[0]-initial[0],to_write_us=pre[0]-sample[0],status=status))
+    if retry or cursor!=len(writes):
+        raise ValueError('partial or unapproved writes')
+    by_start={r['first']:r for r in out}
+    matched=set()
+    for frame in frames:
+        i=frame['first_chunk']
+        end=i+frame['chunks']
+        selected=[]
+        while i<end:
+            r=by_start.get(i)
+            if not r or i in matched or r['initial_us']<frame['begin_us']:
+                raise ValueError('move does not own its launch')
+            matched.add(i)
+            selected.append(r)
+            i+=r['chunks']
+        if i!=end:
+            raise ValueError('partial launch')
+        tail=selected[-1]
+        ordered=frame['ordered_us']-tail['sample_us']+1
+        if tail['status']=='admitted' and ordered>1545:
+            tail['status']='overrun'
+        frame.update(delay_us=sum(r['delay_us'] for r in selected),last_launch_to_order_us=ordered,
+                     attempts=sum(r['attempts'] for r in selected),
+                     admitted=all(r['status']=='admitted' for r in selected))
+    def group(subset):
+        return dict(moves=len(subset),delayed=sum(r['attempts']>1 for r in subset),
+                    admitted=sum(r['admitted'] for r in subset),
+                    delays_us=stats([r['delay_us'] for r in subset if r['attempts']>1]),
+                    total_us=stats([r['ordered_us']-r['begin_us']+1 for r in subset]))
+    return dict(rectangles=len(out),attempts=len(raw),exercised=sum(r['status']=='control' for r in out),
+                admitted=sum(r['status']=='admitted' for r in out),
+                exceptions=[r for r in out if r['status'] not in ('control','admitted')],
+                automatic=group(frames[:96]),manual=group(frames[96:]),rows=out)

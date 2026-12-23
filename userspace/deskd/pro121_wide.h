@@ -46,6 +46,9 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
     if(!wide.opened) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
+#ifdef SRVROS_PRO121_LAUNCH
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8\n");
+#endif
     }
     damage_window(s,0);
     int dx=(wide.moves/6)%2 ? -64 : 64;

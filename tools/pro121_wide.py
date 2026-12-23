@@ -104,7 +104,11 @@ def measure(text,vm=False):
                     unknown=sum(f['band_overlap'] is None for f in chunk),
                     write_us=stats([f['write_us'] for f in chunk]),
                     travel_px=stats([abs(f['dx']) for f in chunk]))
-    return dict(control=vm,manual=len(frames)-96,complete_passes=0 if vm else 16,
+    result=dict(control=vm,manual=len(frames)-96,complete_passes=0 if vm else 16,
                 holds_us=None if vm else stats(holds),automatic=group(frames[:96]),drag=group(frames[96:]),
                 frames=frames,chunks=count,other=other,intersections=intersections,
                 uncertain=uncertain,visibility_verified=False)
+    if 'pro121-launch' in text:
+        from pro121_launch import check
+        result['launch']=check(text,writes,frames,vm)
+    return result

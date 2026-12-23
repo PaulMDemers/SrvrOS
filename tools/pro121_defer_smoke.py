@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 controls=sys.argv[2:]==['--controls']
-wide=sys.argv[2:]==['--wide']
+launch=sys.argv[2:]==['--launch']
+wide=launch or sys.argv[2:]==['--wide']
 coop=wide or sys.argv[2:]==['--coop']
 dispatch=coop or sys.argv[2:]==['--dispatch']
 glide=dispatch or sys.argv[2:]==['--glide']
@@ -204,6 +205,9 @@ with tempfile.TemporaryDirectory() as tmp:
      from pro121_wide import measure
      proof['wide']=measure(end.read_text(errors='replace'),vm=True)
      assert proof['wide']['manual']==16
+     if launch:
+      assert proof['wide']['launch']['exercised']==proof['wide']['launch']['rectangles']
+      assert not proof['wide']['launch']['admitted']
     elif coop:
      from pro121_coop import measure
      proof['coop']=measure(end.read_text(errors='replace'),vm=True)

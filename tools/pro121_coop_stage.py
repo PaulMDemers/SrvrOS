@@ -14,7 +14,7 @@ VERSION = 'ram-usb-v1-pro121-auto-desktop-8adf57e0'
 KERNEL = 'c46ba585ceebf8d2bf0ed680ea86d6ed4bc031fefb4be57244054382ed8fb87a'
 
 
-def stage(pass_kernel=None,wide=False):
+def stage(pass_kernel=None,wide=False,launch=False):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=boot.ROOT, text=True).strip()
 
@@ -25,7 +25,7 @@ def stage(pass_kernel=None,wide=False):
                'srvros.elf': 'pro121-scan/srvros.elf',
                'initramfs.tar': 'pro121-coop/initramfs.tar'}
     if pass_kernel:
-        folder = 'pro121-wide' if wide else 'pro121-pass'
+        folder = 'pro121-launch' if launch else 'pro121-wide' if wide else 'pro121-pass'
         sources.update({name:folder+'/'+name for name in ('srvros.elf','initramfs.tar')})
     boot.STAGE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=boot.STAGE) as tmp:
@@ -43,8 +43,13 @@ def stage(pass_kernel=None,wide=False):
             symbols = subprocess.check_output(['nm','--defined-only',target/'srvros.elf'],text=True)
             hooks = {row.split()[-1] for row in symbols.splitlines() if ' T ' in row}
             required = {'pro121_pass_command','pro121_pass_write','pro121_pass_done','pro121_pass_report'}
+            if launch:
+                required.add('pro121_launch_try')
+            desktop = (target/'initramfs.tar').read_bytes()
+            if launch != (b'pro121-launch-desktop: wait_us=10000 retries=8' in desktop):
+                raise ValueError('launch scheduling profile mismatch')
             tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
-            if (tag not in (target/'initramfs.tar').read_bytes() or
+            if (tag not in desktop or
                     not required.issubset(hooks)):
                 raise ValueError('wrong pass kernel or desktop')
         release = boot.release_id(hashes, VERSION)
@@ -66,7 +71,7 @@ def stage(pass_kernel=None,wide=False):
 if __name__ == '__main__':
     if len(sys.argv)==1:
         print(stage())
-    elif len(sys.argv)==3 and sys.argv[1] in ('--pass','--wide') and len(sys.argv[2])==64:
-        print(stage(sys.argv[2],sys.argv[1]=='--wide'))
+    elif len(sys.argv)==3 and sys.argv[1] in ('--pass','--wide','--launch') and len(sys.argv[2])==64:
+        print(stage(sys.argv[2],sys.argv[1]!='--pass',sys.argv[1]=='--launch'))
     else:
-        raise SystemExit('expected no arguments or (--pass|--wide) KERNEL_SHA256')
+        raise SystemExit('expected no arguments or (--pass|--wide|--launch) KERNEL_SHA256')

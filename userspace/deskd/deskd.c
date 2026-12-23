@@ -60,6 +60,9 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
     desk_clip(f->canvas,rect);desktop_draw_ordered(f->canvas,f->scene,f->order,1);
     if(f->timing)render_record_rect(f->timing,0,begin,(uint64_t)srv_monotonic_us(),(uint64_t)rect.w*rect.h);
 }
+#ifdef SRVROS_PRO121_LAUNCH
+#include "pro121_launch.h"
+#endif
 static int upload_frame_rect(void *context,struct desk_rect r) {
     struct present_frame *f=context;struct desk_canvas *c=f->canvas;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
@@ -75,7 +78,13 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
             desktop_fractional_band(c,band,f->scale,f->fractional_band);
             if(blitrect(band.x,band.y,band.w,band.h,f->fractional_band,band.w))result=-1;
         }
-    } else result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+    } else {
+#ifdef SRVROS_PRO121_LAUNCH
+        result=launch_rect(p,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+#else
+        result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+#endif
+    }
     if(f->timing)render_record_rect(f->timing,1,begin,(uint64_t)srv_monotonic_us(),(uint64_t)p.w*p.h);
     return result;
 }
