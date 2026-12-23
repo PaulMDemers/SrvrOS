@@ -11877,3 +11877,38 @@ drag horizontally on prompt, then release and wait for automatic
 return. Collect with `python3 -I -B collect.py`. Compare launch
 exceptions, delays, actual chunk intersections, pointer events and
 operator feedback on tearing and lag with 85141327db48a269.
+
+## 2026-12-22 · Restore the single diagnostic GRUB slot and retry launch
+
+The first attempt at 8dcfa4c11d481eaf stopped before installation.
+The Ubuntu boot ID recorded at staging had expired before invocation.
+There was no launch receipt, EFI trial, new menu entry or pending
+selection. USB session 0006634405102fd4-00 instead ran the standard
+67797f99737744c2 desktop and reported desktop_ok=0 cleanup_ok=1.
+Do not credit that session to the scanline scheduler.
+
+Scope is the Pro Ubuntu launcher and its tests. No guest or hardware
+policy changes. The refreshed local launch directory preserves the old
+manifest, menu, logs and USB inventory under `before-refresh/`. The
+473-file inventory changed only for those two logs and workspace
+metadata. Exact Q35 result reproduced from the exit log. New local
+launch manifest SHA-256
+`cb3a659046dfd14b6a9fcfb5ed9fd9de648977bb0eca76378f22b746f968a63e`.
+
+Use `sudo python3 -I clean-menu.py --apply` in the same launch directory
+to replace only the exact six-entry custom menu with an empty slot.
+Retain the EFI images. The rollback copy is
+`/boot/grub/custom.cfg.before-pro-43271c0273c60dff`. Use `--restore`
+only while the slot is still empty. Keep one diagnostic entry on future
+refreshes. Do not append superseded trials. Preserve generated Ubuntu,
+SrvrOS current and previous entries, the Ubuntu default and the timeout.
+
+Capture the Ubuntu boot ID at launch preflight, check it again before
+arming and record it for return correlation. The Pro helper requires a
+unique menu definition for the requested ID and prints the verified
+next_entry before requesting a restart. Tested the replacement, restore
+and rejection of unrelated edits on temporary files. 34 host tests passed
+(cycle, launch, pass, coalesce, phase, sweep, upload). Selection and
+restart were mocked. Physical scanline trial still pending. After menu
+cleanup, use `python3 -I -B launch.py` to verify, then the same one-shot
+and collection instructions above.

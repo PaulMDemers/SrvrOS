@@ -2,6 +2,8 @@
 import os
 import re
 import subprocess
+from pathlib import Path
+from uuid import UUID
 
 ENV = ["grub-editenv", "/boot/grub/grubenv"]
 TARGET = "srvros-current"
@@ -33,8 +35,16 @@ def pending():
             if s.startswith("next_entry=") and s != "next_entry="]
 
 
-def arm_and_reboot(config, menu):
-    _arm(config, menu, "reboot")
+def boot_session():
+    """Capture at launch preflight, independently of when the image was staged."""
+    value = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if str(UUID(value)) != value:
+        raise ValueError("Invalid Ubuntu boot ID")
+    return value
+
+
+def arm_and_reboot(config, menu, *, expected_boot=None):
+    _arm(config, menu, "reboot", expected_boot=expected_boot)
 
 
 def arm_and_poweroff(config, menu):
@@ -42,21 +52,26 @@ def arm_and_poweroff(config, menu):
     _arm(config, menu, "poweroff")
 
 
-def _arm(config, menu, action):
+def _arm(config, menu, action, *, expected_boot=None):
     """Call only after verifying Ubuntu default, release, recovery and USB."""
     if action not in ("reboot", "poweroff"):
         raise ValueError("Unexpected boot action")
+    entry = rf"^\s*menuentry\s+[^\n]*?\s+--id\s+{re.escape(TARGET)}\s+\{{"
     if (config.count(menu) != 1 or config.count("--id srvros-current ") != 1 or
+            len(re.findall(entry, config, re.M)) != 1 or not re.search(entry, menu, re.M) or
             not re.search(r'set default="\$\{next_entry\}"\s+set next_entry=\s+'
                           r'(?:(?!set default).)*?save_env next_entry\s', config, re.S)):
         raise RuntimeError("Missing unique menu or GRUB one-shot consumption")
     if pending():
         raise RuntimeError("Another boot is pending")
+    if expected_boot is not None and boot_session() != expected_boot:
+        raise RuntimeError("Ubuntu changed during preflight. No boot selected.")
     try:
         subprocess.run(["grub-reboot", TARGET], check=True)
         if pending() != [TARGET]:
             raise RuntimeError("One-shot readback failed")
         os.sync()
+        print(f"Verified GRUB next_entry={TARGET}. Requesting {action}.", flush=True)
         subprocess.run(["systemctl", action], check=True)
     except BaseException:
         if pending() == [TARGET]:

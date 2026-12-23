@@ -7,9 +7,52 @@ CFG = 'set default="${next_entry}"\nset next_entry=\nsave_env next_entry\n' + ME
 ARM = "next_entry=srvros-current"
 
 
+class Session(unittest.TestCase):
+    def test_read_fresh_boot(self):
+        first = "00000000-0000-4000-8000-000000000001"
+        second = "00000000-0000-4000-8000-000000000002"
+        with patch.object(cycle.Path, "read_text", side_effect=[first+"\n", second+"\n", ""]):
+            self.assertEqual(cycle.boot_session(), first)
+            self.assertEqual(cycle.boot_session(), second)
+            with self.assertRaises(ValueError):
+                cycle.boot_session()
+
+
 @patch("pro121_cycle.os.sync")
 @patch("pro121_cycle.subprocess")
 class Launch(unittest.TestCase):
+    def setUp(self):
+        self.message = self.enterContext(patch("builtins.print"))
+
+    def test_custom_trial(self, sp, sync):
+        target = "srvros-pro-8dcfa4c11d481eaf"
+        trial = f"menuentry 'SrvrOS Pro' --id {target} {{ }}"
+        config = CFG + "\n" + trial
+        with patch.object(cycle, "TARGET", target), patch.object(cycle, "boot_session", return_value="now"):
+            sp.check_output.return_value = "next_entry="
+            for cfg, menu in [(config, MENU), (CFG, MENU),
+                              (config + "\n" + trial.replace("Pro", "duplicate"), trial),
+                              (CFG + "\n# " + trial, trial)]:
+                with self.assertRaises(RuntimeError):
+                    cycle.arm_and_reboot(cfg, menu)
+            with self.assertRaisesRegex(RuntimeError, "changed during preflight"):
+                cycle.arm_and_reboot(config, trial, expected_boot="earlier")
+            sp.run.assert_not_called()
+            sp.check_output.side_effect = ["next_entry=", f"next_entry={target}"]
+            cycle.arm_and_reboot(config, trial, expected_boot="now")
+            self.message.assert_called_once_with(
+                f"Verified GRUB next_entry={target}. Requesting reboot.", flush=True)
+            self.assertEqual(sp.run.call_args_list, [
+                call(["grub-reboot", target], check=True),
+                call(["systemctl", "reboot"], check=True)])
+
+    def test_foreign_readback(self, sp, sync):
+        sp.check_output.side_effect = ["", "next_entry=other", "next_entry=other", "next_entry=other"]
+        with self.assertRaisesRegex(RuntimeError, "Check GRUB next_entry"):
+            cycle.arm_and_reboot(CFG, MENU)
+        self.message.assert_not_called()
+        sp.run.assert_called_once_with(["grub-reboot", cycle.TARGET], check=True)
+
     def test_success(self, sp, sync):
         sp.check_output.side_effect = ["next_entry=", ARM]
         cycle.arm_and_reboot(CFG, MENU)
