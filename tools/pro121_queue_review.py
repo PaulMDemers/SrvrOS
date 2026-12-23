@@ -27,6 +27,10 @@ def review(run, profile):
     for name, body in logs.items():
         if hashlib.sha256(body).hexdigest() != hashes[f'srvros-work/Logs/{session}/{name}']:
             raise ValueError('archived log changed')
+    return review_logs(profile, session, release, receipt['boot_id'], logs)
+
+
+def review_logs(profile, session, release, boot, logs):
     observed = replay(session, logs, release, **{profile: True})
     platform = platform_evidence(session, logs, release)
     text = logs['boot.log'].decode()
@@ -57,7 +61,7 @@ def review(run, profile):
         raise ValueError('mapping stages differ within this boot')
     before, held, after = route['samples']
     points = observed['blitter']['samples']
-    return dict(session=session, release=release, profile=profile, boot=receipt['boot_id'],
+    return dict(session=session, release=release, profile=profile, boot=boot,
                 mapping=stages[0], state=policy['state'], reservation=policy['reserved_gpu_pages'],
                 queue_samples=len(points), route_gaps_us=[held['begin_us'] - before['end_us'],
                                                          after['begin_us'] - held['end_us']],

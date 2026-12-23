@@ -1,0 +1,132 @@
+# MacBookPro12,1 private scanout evidence · 2026-12-23
+
+**Native page flipping remains blocked.** The Pro passed the CPU-side
+two-buffer rehearsal. The six RAM runs had already been released when
+the graphics engine survey began. No capture establishes device visibility,
+prior reader retirement or continuous ownership for a live pair.
+
+## Reproduce the review
+
+From SrvrOS with the local archives available, run
+
+```sh
+python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
+make test-pro121-private-desktop
+```
+
+The [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+and return records, distinct sessions and return boot IDs, workspace hashes,
+cumulative snapshot boundaries and pinned exit digests. It replays the
+existing decoders against the same bytes. Success means that the archived
+observations were reproduced. The output always denies admission. The
+host test needs no archives and cannot supply hardware evidence.
+
+| Archive | Physical observation | Limit |
+| --- | --- | --- |
+| `fourth-5867ae203e463aa4`, session `000663519677c4da-00` | Two unbound write-back surfaces, 8,192,000 pixels checked by CPU, 320 tail pages, four table passes and 8,320 shadow entries restored. All six releases precede `pro121-gt: enter`. | No hardware binding, GPU readback, flip or common protected lifetime. The pair's `retired=1` applies to the RAM model only. |
+| Same desktop boot | Two samples, 92 reads, five engines with no pending translation requests or flip waits. Primary active. No invalidations issued. | All eight [completion obligations](../../kernel/include/srvros/intel_completion_audit.h) open (`0xff`). Quiet samples give no completion fence. |
+| `stream-7808a276ec364cc6`, `compare-7431edf0a2f5341f`, `linear-e94df44528f72134` | Five observations each. The first two preserved a disabled blitter and the third preserved an enabled, empty queue. All reserved the same 64 KiB ring. | Neither queue state excludes firmware or peers. Each boot independently reported zero grants. |
+| `psr-dry-b2b455c25ea517ed` | Paired seven-register reader profile matched, including disabled VGA, FBC and PSR. 112 PSR observations, zero writes or grants. | Transient reader changes outside the samples remain possible. |
+| Desktop DMA observation | 23 other bus-master enables on the Wi-Fi isolation path, translation off. | Enable bits describe capability. They neither measure traffic nor prove that a destination is protected. |
+
+## What the next read-only check can establish
+
+The desktop boot evaluated PAT indices 0–3 over the inherited spare
+and aperture. Both had UC memory-type ranges. Index 2 selected UC−
+(PAT type 7), index 3 selected UC (type 0), and both produced effective
+UC there. The [host fixture](../../tools/pro121_cache_model.h) assumes
+strict UC at index 2. Replaying the four observed PAT bytes over a
+synthetic UC range rejects index 2 on all 20 candidate pages. Index 3
+passes only that hypothetical check. **Do not substitute a PAT index
+or change the native mapping policy from this result.**
+
+For a future read-only diagnostic, hold the two unbound allocations
+through the entire inventory. Record the real CPU, physical address
+width, address-space root, PAT and MTRR state, then repeat before
+release. Walk existing CPU aliases and compute the proposed types
+without creating writer mappings. Report unknown or absent leaves
+explicitly. Require all of the following for eventual live use.
+
+* Check all 8,320 frames across the six allocator runs, including the
+  tails, for WB range, PAT and effective type. Account for every alias
+  and permission, including direct maps, other roots and large pages.
+  Require only authorized kernel access and no type conflicts.
+* Fix the exact GPU intervals before deriving table addresses. The native
+  shadow rehearsal used starting GPU pages 65,536 and 69,760. The
+  [host desktop](../../kernel/src/drivers/intel_bdw_desktop.inc) uses
+  131,072 and 139,264. Neither pair carries a hardware reservation.
+  Each aligned interval covers 4,160 pages, or 16.25 MiB, with 4,000
+  image pages, 128 fetch pages and 32 padding pages. Require a 39-bit
+  high-memory encoding check for every frame without truncation.
+  The ordinary [planner](../../kernel/diagnostics/intel_bdw_ggtt.c)
+  retains its 4 GiB ceiling.
+* Derive nine GGTT table pages per slot at MMIO base + 0x800000 +
+  first GPU page × 8. Preserve the 448 neighboring entries in each
+  last page. Include the control pages at MMIO offsets 0x4000 and
+  0x101000. Verify strict UC range, PAT and effective type on these
+  20 pages and check every alias. A prospective policy still requires
+  validation of the actual leaves under protection before use.
+
+This check can reject an unsuitable layout early. It cannot cause a
+GPU read, demonstrate cache visibility or establish exclusive ownership.
+
+## Required order for future hardware evidence
+
+1. **Establish exclusion before taking a baseline.** Bind all evidence
+   to one boot, release, 8086:162b endpoint, display mode, CPU root,
+   allocation identities, table intervals and unique ownership generation.
+   Maintain the five [handoff assurances](../../kernel/include/srvros/scanout_handoff.h)
+   for firmware, engines, DMA, readers and cache. Require enforceable
+   exclusion of firmware re-entry and submissions, other CPUs, active
+   and suspended mappings, alternate MMIO and indexed I/O paths and
+   external DMA to backing, table pages and controls. Account for
+   in-flight traffic. EFI exit, quiet mailboxes, a software lock and
+   separate Linux or VM evidence cannot supply these assurances.
+   The [shared DMA unit](macbookpro12-1-vtd.md) stays unchanged.
+2. **Capture and protect the original.** Under that exclusion take fresh
+   full mapping, fence, plane, reader and buffer baselines. Preserve
+   GPU pages [0, 8704), the original scanout and [16111, 16127) blitter
+   ring in both states. The shared page aliases the first visible page
+   and the final guard, with 1,032,194 references including 983,039
+   upper non-guard entries. Treat aliases as occupied until explicitly
+   granted. Require protected GPU intervals and private RAM, stable
+   cache checks, and continuous control of primary, sprite, cursor,
+   VGA, FBC and PSR access.
+3. **Retire prior readers before changing translations.** Block new
+   submissions and require evidence for each of RCS, VCS0, VECS, VCS1
+   and BCS of a completed pipeline flush and retirement of memory
+   accesses under the same generation. Cover posted traffic, outstanding
+   fetches, prefetch, display and firmware readers. No such provider
+   exists here. Stop before any PTE store if these prerequisites are
+   missing.
+4. **Qualify one reversible off-screen page first.** Only after separate
+   authorization and the prerequisites above, prove a complete bind,
+   device read and restore cycle. For each direction record the exact
+   original and replacement, ordered store and posting evidence, the
+   [System Agent operation](../intel-ggtt-invalidation.md) and fresh
+   bounded [engine requests and self-clears](../intel-bdw-tlb-protocol.md).
+   A zero System Agent read proves no completion. Require an independent
+   device-side translation check excluding stale data after each change.
+   Repeat the retirement checks before restoration. The host model's
+   six per-run transactions do not specify a physical request count.
+5. **Prove visibility for the full off-screen pair.** Repeat under the
+   same protections for both complete slots. Use distinct generation,
+   slot and band patterns, including dirty tile boundaries and initialized
+   tails. Record CPU cache maintenance and ordering, then independently
+   verify the expected device-visible data and reject old generations,
+   cross-slot aliases or stale lines. CPU readback alone is insufficient.
+   Verify exact restoration and unchanged neighbors, original and ring.
+6. **Separate latch from reuse.** Only after off-screen qualification
+   consider one authorized original → private → original trial. Correlate
+   fresh frame and flip completion with programmed and live base, pitch,
+   tiling and reader state. Require a separate old-reader drain before
+   reuse, unbinding or freeing in each direction. Confirm original
+   scanout, translations, cache state and guards before releasing claims.
+   Alternating private buffers comes after this reversible trial.
+
+Revalidate ownership and sequence before and after every operation.
+Record timestamps, request identity, bounded completion and guard state.
+A gap, change and return to the same values, timeout or ambiguous issue
+invalidates the proof. Stop further writes and retain potentially exposed
+frames and claims until safe recovery is independently established.
+No step here authorizes a native write, reset, retirement or VT-d change.

@@ -13193,3 +13193,30 @@ specific requirements for cache visibility, retirement and continuous
 exclusion. Scope is offline evidence tooling, host-only cache controls,
 tests and this unit's documentation. No staging, boot, hardware writes
 or changes to the native admission policy.
+
+#### Evidence decision
+
+[Private scanout evidence and hardware requirements](macbookpro12-1-flip-evidence.md)
+records the ordered checks and scope of each observation. Running
+`python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1`
+reproduced five boots and 15 cumulative snapshots. Both inherited
+blitter states kept the ring reserved. All five handoff assurances
+remain unproven. The desktop boot released both private surfaces
+before engine sampling, with all eight completion obligations open.
+There is no native device visibility or reader retirement proof.
+
+The sampled PAT had UC− at index 2 and strict UC at index 3 over the
+inherited spare and aperture. The host replay rejected index 2 for
+all 18 synthetic table and two control pages. The live policy for
+those specific addresses is unknown. Next collect prospective cache
+types and existing aliases for the chosen intervals while the same
+six allocations are held, without adding any writer mappings.
+
+All 75 Pro desktop process runs passed, including the new PAT control.
+The private allocator, readers, reader events and x86 cache targets
+passed. All 22 Python report tests passed using the archived mapping
+VM fixture for the two tests requiring it. Five additional in-memory
+mutations of the desktop capture were rejected. No new VM boot or
+hardware trial. Native page flipping stays blocked. No changes to
+PSR, GPU mappings, reset, retirement, VT-d, USB timing, scheduling,
+SSD operation or the Wi-Fi fence.

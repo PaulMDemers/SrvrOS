@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False, first=False, readers=False):
+def verify_snapshots(session, snapshots, release):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -24,6 +24,11 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
                             + str(offset).encode() + rb' tail_limit=\d+\n', data[offset:]):
             raise ValueError(f'incomplete snapshot {name}')
         previous = data
+    return previous
+
+
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False, first=False, readers=False):
+    previous = verify_snapshots(session, snapshots, release)
     lines = previous.decode().splitlines()
 
     def one(prefix, pattern):

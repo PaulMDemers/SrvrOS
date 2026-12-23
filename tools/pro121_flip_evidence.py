@@ -1,0 +1,119 @@
+"""Offline gap report for the Pro12,1 private pair. Never issues an admission."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from bcm43602_inventory import isolation_observation
+from intel_display_capture import pro121_session
+from pro121_efi_report import FILES, verify_snapshots
+from pro121_queue_review import compare, review_logs
+from pro121_reader_report import replay as reader_replay
+
+# Pin the cumulative exit snapshots from this review independently of the
+# workspace manifest. A new profile or new evidence needs a separate review.
+CAPTURES = {
+    'fourth': ('5867ae203e463aa4', 'd8c49b010b551880f31f9c9b41b82c9d3fa9899e0dcf91847cdc01f22cc48c94'),
+    'stream': ('7808a276ec364cc6', 'f488afeceea3f65074ef5fbeb8ec7121da4a01ffbefc78608f936c7322af6f01'),
+    'compare': ('7431edf0a2f5341f', '4b466bd5a057699f7e42dc5d73cbe9dfa846cc204c575da7c8aeea23a0a21e3c'),
+    'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
+    'psr-dry': ('b2b455c25ea517ed', 'a4eafa8cfc810f05414ac9de9034ee23300da6df127daf5366764ddc6133e561'),
+}
+
+
+def validate_logs(session, logs, hashes, release, digest):
+    last = verify_snapshots(session, logs, release)
+    prefix = f'srvros-work/Logs/{session}/'
+    for name in FILES:
+        if hashlib.sha256(logs[name]).hexdigest() != hashes[prefix + name]:
+            raise ValueError(f'changed {name}')
+    if (hashlib.sha256(last).hexdigest() != digest or
+            re.findall(rb'^workspace-log: directory=(\S+)', last, re.M) !=
+            [('/work/' + prefix.rstrip('/')).encode()]):
+        raise ValueError('unexpected archive or session')
+
+
+def archive(root, profile):
+    release, digest = CAPTURES[profile]
+    run = root / f'{profile}-{release}'
+    launch = json.loads((run / 'launch.json').read_text())
+    receipt = json.loads((run / 'return.json').read_text())
+    session = Path(receipt['session']).name
+    desktop = profile == 'fourth'
+    if (not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session)
+            or launch['model'] != 'MacBookPro12,1' or launch['workspace'] != '8adf57e0'
+            or release != launch['release'] or release != receipt['release']
+            or not launch['boot_id'] or not receipt['boot_id'] or launch['boot_id'] == receipt['boot_id']
+            or receipt['session'] != (f'srvros-work/Logs/{session}' if desktop else session)
+            or (desktop and (receipt['efi_verified'] is not True or receipt['pending'] is not False))
+            or (not desktop and receipt['status'] != 'consistent')):
+        raise ValueError(f'unexpected {profile} receipt')
+    folder = (run if desktop else run / 'evidence') / session
+    logs = {name: (folder / name).read_bytes() for name in FILES}
+    validate_logs(session, logs, json.loads((run / 'workspace-after.json').read_text()), release, digest)
+    return session, receipt['boot_id'], logs
+
+
+def desktop_evidence(text, release):
+    data = pro121_session(text, release, require_pair=True, require_retirement=True,
+                          require_init=True, require_port=True)
+    dma = isolation_observation([s for s in text.splitlines() if s.startswith('bcm43602-dma:')], release)
+    ram, cpu = data['private_ram'], data['cpu_observation']
+    completion, policy = data['retirement_observation'], data['initialization']
+    if not (text.index('pro121-cpu: result=') < text.index('pro121-pair:') <
+            text.index('pro121-private: phase=6') < text.index('pro121-gt: enter') <
+            text.index('pro121-retire: samples=')):
+        raise ValueError('unexpected lifetime order')
+    if (data['scanout_ownership'] or ram['gpu_bound'] or ram['ownership_verified'] or ram['flip_allowed']
+            or completion['obligations_open'] != 255 or completion['readers_retired']
+            or completion['invalidation_issued'] or policy['mapping_allowed']
+            or policy['retirement_allowed'] or policy['firmware_excluded'] or policy['peers_excluded']
+            or dma['translation'] or dma['live_allowed'] or data['shared_page']['reuse_allowed']):
+        raise ValueError('outside the observation-only contract')
+    views = cpu['cache_policies']
+    if views != [[[0, 6, 0], [0, 4, 0], [0, 7, 0], [0, 0, 0]]]*2:
+        raise ValueError('cache profile changed')
+    return dict(private_ram=ram, released_before_gt_survey=True,
+                sampled_spare_and_aperture=views, strict_uc_indices=cpu['strict_uc_indices'],
+                mmio_policy_proven=False, device_visibility_proven=False,
+                primary_active=completion['primary'], engine_wait_and_pending=completion['engines'],
+                open_obligations=completion['obligations_open'], readers_retired=completion['readers_retired'],
+                shared_references=data['shared_page']['total_references'],
+                other_master_enables=dma['other_masters'], translation=dma['translation'],
+                queue_policy=policy)
+
+
+def audit(root):
+    rows, queues = {}, []
+    sessions, boots = set(), set()
+    for profile, (release, _) in CAPTURES.items():
+        session, boot, logs = archive(root, profile)
+        if session in sessions or boot in boots:
+            raise ValueError('repeated boot or session')
+        sessions.add(session)
+        boots.add(boot)
+        if profile == 'fourth':
+            evidence = desktop_evidence(logs['exit.log'].decode(), release)
+        elif profile == 'psr-dry':
+            result = reader_replay(session, logs, release, irq=True, psr=True)
+            evidence = dict(reader_profile_match=result['profile_match'], psr=result['psr'],
+                            continuous_reader_exclusion_proven=False)
+        else:
+            q = review_logs(profile, session, release, boot, logs)
+            queues.append(q)
+            evidence = {k: q[k] for k in ('state', 'reservation', 'queue_samples', 'unproven',
+                                         'open_obligations', 'readers_retired', 'grants')}
+        rows[profile] = dict(release=release, session=session, observation=evidence)
+    compare(queues)  # Both inherited states, with each boot independently blocked.
+    return dict(observations=rows, decision='blocked', grants=0,
+                missing=['device visibility', 'prior reader retirement', 'exclusive ownership'])
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archives', type=Path)
+    try:
+        print(json.dumps(audit(parser.parse_args().archives), indent=2))
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
+        parser.error(f'evidence incomplete, no admission ({exc})')

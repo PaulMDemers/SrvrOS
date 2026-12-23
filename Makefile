@@ -6076,6 +6076,7 @@ test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/
 test-core: test-pro121-private-desktop
 test-pro121-private-desktop: build/tests/pro121-private-desktop$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_desktop_gate.py "$(HOST_CC)"
+	$(PYTHON) tools/test_pro121_flip_evidence.py
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 39 40 41 42 43 44 45; do $< $$mode || exit 1; done
 	@for pos in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29; do $< 38 $$pos || exit 1; done
 	@echo "Pro12,1 private desktop PASS (RAM only, two 4160-page slots, original preserved)"

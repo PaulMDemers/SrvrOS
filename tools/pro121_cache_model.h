@@ -52,11 +52,34 @@ static bool cache_held(void) {
     return x86_cache_equal(&admitted_cache,&cache_sample) && cache_policy(&cache_sample);
 }
 
+/* Release 5867ae203e463aa4 reports PAT slots 0..3 for the inherited
+ * spare and aperture. Replay only those PAT bytes over the synthetic UC
+ * MTRR. This is not a measurement of the proposed MMIO pages. */
+static void check_observed_pat(void) {
+    struct x86_cache_snapshot s=cache_sample;
+    s.pat=(s.pat&~0xffffffffull)|0x00070406ull;
+    assert(!cache_policy(&s));
+    unsigned checked=0;
+    for(unsigned i=0;i<2*VIEWS+2;i++) {
+        uint64_t p=MODEL_MMIO;
+        if(i<2*VIEWS)p+=0x800000+span(i/VIEWS).first*8ull+(i%VIEWS)*4096ull;
+        else if(i==2*VIEWS)p+=INTEL_GGTT_INVALIDATE_REGISTER&~4095u;
+        else p+=intel_bdw_tlb_registers[0]&~4095u;
+        unsigned m,t,e;
+        assert(x86_cache_page(&s,p,2,&m,&t,&e) && m==0 && t==7 && e==0);
+        assert(!cache_uc(&s,p,2) && cache_uc(&s,p,3));
+        ++checked;
+    }
+    assert(checked==20);
+    puts("PASS observed lower PAT replay on 20 synthetic UC pages, index 2 refused, 3 candidate only");
+}
+
 /* Test every interior MTRR position as well as the visible/tail boundaries.
  * Evaluate the mutated policy directly so a changed snapshot alone cannot
  * explain the refusal. */
 static void model_cache_tests(void) {
     assert(cache_held());
+    check_observed_pat();
     struct x86_cache_snapshot s=cache_sample;
     s.mask[1]=MODEL_MASK(4096ull);
     unsigned tested=0;
