@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef PRO112_ROM_FAULTS
+#include <sys/mman.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 #include "../kernel/diagnostics/pro112_owner.h"
@@ -40,7 +43,7 @@ enum fault {
 static enum fault fault;
 static bool common,enumerating,returning,gen2,srom,chipstop,chipreply,d11pair;
 static unsigned shadow_words;
-static bool empty_mac;
+static bool empty_mac,chipwrite;
 #ifndef PRO112_PRIVATE
 static unsigned dirty_ram;
 #endif
@@ -128,7 +131,10 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
                                                   pi_sample,product,vendor,signature_sample,revision_sample);
     case FOOTER_WORD:return pro112_before_r11_footer_once(map,chip,erom,words,n,cc_sample,cc,
                          pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
-    case SHADOW_COUNT:return pro112_before_selector29_once(map,chip,erom,words,n,cc_sample,cc,
+    case SHADOW_COUNT:
+        if(chipwrite)return pro112_before_chipcontrol_write_once(map,chip,erom,words,n,cc_sample,cc,
+                         pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
+        return pro112_before_selector29_once(map,chip,erom,words,n,cc_sample,cc,
                          pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
     default:abort();
     }
@@ -140,11 +146,25 @@ static void check_shadow_retries(const struct limine_memmap_response *map,uint32
     assert(!shadow_case(map,chip,erom,SIGNATURE_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,MAC_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,FOOTER_WORD,product_sample,vendor_sample));
-    assert(!shadow_case(map,chip,erom,SHADOW_COUNT,product_sample,vendor_sample));
     assert(!pro112_before_r11_footer_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
            PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,!empty_mac));
-    assert(!pro112_before_selector29_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
-           PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,!empty_mac));
+    for(unsigned empty=0;empty<2;empty++) {
+        assert(!pro112_before_selector29_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
+               PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,empty));
+        assert(!pro112_before_chipcontrol_write_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
+               PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,empty));
+    }
+}
+
+static void check_chip_write(const struct pro112_stop_receipt *r) {
+    assert(r->requests==30 && r->core_steps==26 && r->completed_reads==330);
+    assert(words[3]==0x18000005 && words[6]==0x181000c5 && words[7]==0x18105185);
+    assert(r->simulated_window==(words[3]&0xfffff000u));
+    assert(r->simulated_wrapper==(words[6]&0xfffff000u));
+    assert(r->offset==0x70 && r->value==0x18100000 && r->wrapper_offset==0x70);
+    assert(r->refused==2 && r->detail==0x28 && r->denied_write_width==4);
+    assert(!r->denied_write_value && r->denied_write_value==cc_sample[5]);
+    assert(r->chipcontrol_reads==1 && r->chipcontrol==r->denied_write_value);
 }
 
 static unsigned walks,reads,ecam;
@@ -411,7 +431,11 @@ static void run_case(enum fault f,bool archived) {
     }
     if(shadow_words==SHADOW_COUNT && f==WARM) {
         check_footer(r);
-        printf("D11 +80=%08x +70=%08x selector %u +%x=%08x denied completed_reads=%u CRC unique\n",
+        if(chipwrite)
+            printf("ChipCommon +80=%08x +70=%08x ChipControl +%x W%u=%08x denied completed_reads=%u CRC unique\n",
+                   r->simulated_window,r->simulated_wrapper,r->detail,r->denied_write_width,
+                   r->denied_write_value,r->completed_reads);
+        else printf("D11 +80=%08x +70=%08x selector %u +%x=%08x denied completed_reads=%u CRC unique\n",
                r->simulated_window,r->simulated_wrapper,r->requests,r->offset,r->value,r->completed_reads);
     } else if(d11pair && f==WARM)
         printf("D11 +80=%08x +70=%08x BAR0 +%x R%u denied completed_reads=%u\n",
@@ -423,7 +447,7 @@ static void run_case(enum fault f,bool archived) {
 #ifdef PRO112_PRIVATE
         assert(r->allocated==(srom?3088u:gen2?2320u:2008u) && !r->timers);
         assert(r->peak==(srom?7264u:gen2?2360u:2024u));
-        assert(r->callbacks==(d11pair?147u+shadow_words+(shadow_words==SHADOW_COUNT):chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
+        assert(r->callbacks==(chipwrite?383u:d11pair?147u+shadow_words+(shadow_words==SHADOW_COUNT):chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
         check_shadow_receipt(r,shadow_words);
@@ -445,7 +469,8 @@ static void run_case(enum fault f,bool archived) {
                         if(chipreply) {
                             assert(r->chipcontrol_width==4 && !r->chipcontrol && r->chipcontrol==cc_sample[5]);
                             assert(r->completed_reads==96+shadow_words);
-                            if(d11pair) {
+                            if(chipwrite)check_chip_write(r);
+                            else if(d11pair) {
                                 assert(r->core_steps==24);
                                 if(shadow_words==SHADOW_COUNT)
                                     assert(r->requests==29 && r->refused==1 && r->detail==0x80);
@@ -460,8 +485,8 @@ static void run_case(enum fault f,bool archived) {
                             assert(r->requests==26 && r->core_steps==22 && r->completed_reads==95);
                             assert(r->chipcontrol_width==4 && r->refused==2 && r->detail==0x28);
                         } else assert(r->requests==23 && r->core_steps==18 && !r->chipcontrol_width);
-                        assert(r->simulated_window==(d11pair?0x18001000u:0x18000000u));
-                        assert(r->simulated_wrapper==(d11pair?0x18101000u:0x18100000u) && r->srom_reads==1);
+                        assert(r->simulated_window==(d11pair && !chipwrite?0x18001000u:0x18000000u));
+                        assert(r->simulated_wrapper==(d11pair && !chipwrite?0x18101000u:0x18100000u) && r->srom_reads==1);
                         assert(r->srom_control==cc_sample[4] && r->srom_control==0x23);
                     } else {
                         assert(r->requests==17 && r->simulated_window==0x18003000 && r->core_steps==12);
@@ -478,7 +503,8 @@ static void run_case(enum fault f,bool archived) {
                 assert(r->pci_header==0x20010 && ep[0xac/4]==0x20010);
                 assert(r->cc_reads==4 && !memcmp(r->cc_values,cc_sample,sizeof r->cc_values));
             } else assert(r->requests==3 && r->simulated_window==0x1810a000 && !r->cc_reads && !r->wrapper_offset);
-            if(shadow_words==SHADOW_COUNT)assert(r->offset==0x80 && r->value==0x18000000);
+            if(chipwrite)assert(r->offset==0x70 && r->value==0x18100000);
+            else if(shadow_words==SHADOW_COUNT)assert(r->offset==0x80 && r->value==0x18000000);
             else if(d11pair)assert(r->offset==0x70 && r->value==0x18101000);
             else if(chipstop)assert(r->offset==0x70 && r->value==0x18100000);
             else assert(r->offset==0x80 && r->value==(srom?0x18001000u:gen2?0x18004000u:0x18000000u));
@@ -539,8 +565,10 @@ int main(int argc,char **argv) {
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
-    empty_mac=argc==2 && (!strcmp(argv[1],"--r11-empty-mac") || !strcmp(argv[1],"--r11-empty-footer"));
-    if(argc==2 && (!strcmp(argv[1],"--r11-empty-footer") || !strcmp(argv[1],"--r11-synthetic-footer")))
+    empty_mac=argc==2 && (!strcmp(argv[1],"--r11-empty-mac") || !strcmp(argv[1],"--r11-empty-footer") ||
+                         !strcmp(argv[1],"--chipwrite-empty"));
+    chipwrite=argc==2 && (!strcmp(argv[1],"--chipwrite-empty") || !strcmp(argv[1],"--chipwrite-synthetic"));
+    if(chipwrite || (argc==2 && (!strcmp(argv[1],"--r11-empty-footer") || !strcmp(argv[1],"--r11-synthetic-footer"))))
         shadow_words=SHADOW_COUNT;
     else if(empty_mac || (argc==2 && !strcmp(argv[1],"--r11-synthetic-mac")))shadow_words=FOOTER_WORD;
     else if(argc==2 && !strcmp(argv[1],"--r11-before-mac"))shadow_words=MAC_WORD;
@@ -575,7 +603,9 @@ int main(int argc,char **argv) {
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
-            if(shadow_words==SHADOW_COUNT)
+            if(chipwrite)
+                printf("PASS eleven %s ChipControl write exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
+            else if(shadow_words==SHADOW_COUNT)
                 printf("PASS eleven %s footer exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
             else if(shadow_words==FOOTER_WORD)
                 printf("PASS eleven %s MAC exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
@@ -594,7 +624,9 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        if(shadow_words==SHADOW_COUNT)
+        if(chipwrite)
+            printf("PASS Pro owner %s stop before ChipControl write at +28\n",empty_mac?"empty":"synthetic");
+        else if(shadow_words==SHADOW_COUNT)
             printf("PASS Pro owner %s footer stop before selector 29\n",empty_mac?"empty":"synthetic");
         else if(shadow_words==FOOTER_WORD)
             printf("PASS Pro owner %s MAC stop before R11 footer at +39d2\n",empty_mac?"empty":"synthetic");

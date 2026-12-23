@@ -302,10 +302,16 @@ void *osl_reg_map(unsigned addr,unsigned n) {
     refuse(BAD_MAP,addr);return NULL;
 }
 void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller */
-static bool reg_ok(uintptr_t p,unsigned n,bool write) {
+static bool reg_ok(uintptr_t p,unsigned n,bool write,unsigned value) {
     result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
 #ifdef SRVROS_PRO112_OWNER
-    if(write || !pro112_owner_read(p,window,n))owner_stop(BAD_REG,result->last_reg);
+    if(write) {
+        pro112_owner_write_attempt(p,window,n,value);
+        owner_stop(BAD_REG,result->last_reg);
+    }
+    if(!pro112_owner_read(p,window,n))owner_stop(BAD_REG,result->last_reg);
+#else
+    (void)value;
 #endif
     budget();
     if((p&(n-1)) || (!inside(p,(uintptr_t)bus->regs,32768,n) &&
@@ -338,11 +344,11 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
 static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value);
 #define ACCESS(suffix,type) \
 type osl_read##suffix(volatile type *p) { \
-    if(!reg_ok((uintptr_t)p,sizeof(type),false))return (type)-1; \
+    if(!reg_ok((uintptr_t)p,sizeof(type),false,0))return (type)-1; \
     result->reads++;return *p; \
 } \
 void osl_write##suffix(type v,volatile type *p) { \
-    if(reg_ok((uintptr_t)p,sizeof(type),true) && !handle_queue_write((uintptr_t)p,sizeof(type),v)) { \
+    if(reg_ok((uintptr_t)p,sizeof(type),true,v) && !handle_queue_write((uintptr_t)p,sizeof(type),v)) { \
         result->writes++;*p=v; \
     } \
 }

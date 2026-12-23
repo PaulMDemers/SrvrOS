@@ -14,7 +14,8 @@ Reads 101 through 160 return synthetic zeros at each halfword from
 0x0634 and board revision 0x2420, followed by six synthetic zeros.
 Both station address variants complete all 234 R11 reads. Read 330 at
 +0x39d2 returns a format and CRC word computed for the selected fixture.
-The owner refuses selector request 29 before switching back to ChipCommon.
+The owner models selectors 29 and 30 in RAM, then interrupts STA before
+its first BAR store, a four-byte ChipControl echo at +0x28.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -1023,7 +1024,53 @@ from the returned words. The [host test](../../tools/test_pro112_owner.c)
 tries all 256 check bytes against each returned prefix. Exactly one
 passes per variant. Exchanging the two checksums fails, as does every
 single-bit mutation of the format or CRC. The two complete images differ
-only at words 72, 74 and 233.
+only at words 72, 74 and 233. These two controls stop at selector 29
+with 382 callbacks, preserving the D11 selection.
+
+## ChipCommon return and ChipControl write refusal
+
+**Both station fixtures reached the same first write request after 330
+reads. Neither executed the store.** The
+[owner](../../kernel/diagnostics/pro112_owner.c) checks the completed
+R11 image, retires its private shadow bytes and models the two selectors
+in its private PCI copy. The physical PCI snapshot remains unchanged.
+
+| STA request | Requested operation | Verified state |
+| --- | --- | --- |
+| 29 | PCI +0x80, 0x18000000 | ChipCommon primary selected, D11 wrapper still at 0x18101000 |
+| 30 | PCI +0x70, 0x18100000 | ChipCommon primary and first wrapper selected |
+| BAR access 331 | ChipCommon +0x28, W4 0x00000000 | Interrupted before the store, zero completed BAR writes |
+
+The Pro's two-pass EROM capture identifies ChipCommon revision 43.
+Word 3 is 0x18000005 and word 6 is 0x181000c5. The later descriptor at
+word 7 selects a second wrapper, 0x18105000, which is invalid for this
+request. The owner checks the fixed targets against the descriptors.
+It rejects an intervening access or reuse of the legacy +0xac selector.
+
+The earlier hosted traces for the Ubuntu, warm and cold PCI inputs
+use synthetic 0x12340000 for the ChipControl read. They agree on the
+selectors, write offset and width. The new replay uses the measured
+zero at read 96 and requires that exact value on the attempted write.
+The [adapter](../../kernel/diagnostics/bcm4360_sta.c) records the attempt
+and interrupts all owner writes unconditionally, including matching
+echoes. Matching read and write values do not prove a hardware store
+would have no side effects.
+
+A separate local test changed only the value returned to STA after
+the owner verified zero at read 96. It tried zero, all ones, both
+alternating bit patterns, 0x12340000 and every single bit set or
+cleared. STA proposed exactly the supplied value in all 69 cases
+for each station fixture and RP03 profile. Only zero met the owner's
+expected stop. All 276 attempts per build were refused. The normal
+and sanitized tests kept both simulated BARs inaccessible from the
+return of selector 30 through the adapter's interruption.
+
+A second local check tried every aligned byte, halfword and word
+destination on the first 4 KiB page. For each width it also changed
+each of the 64 address bits in turn starting at +0x28. All 7,360
+attempts per fixture and profile were interrupted. Only the four-byte
+request at the exact ChipControl address met the expected stop, even
+when a different address had the same low 32 bits.
 
 ## Shadow replay stops
 
@@ -1061,10 +1108,10 @@ Each replay retains all preceding replies and stops at the next request.
 | 64–71 | +0x3880 to +0x388e | 0x0634, 0x2420, six zeros | Verified signature and revision, synthetic zeros | 168 | +0x3890 |
 | 72–232 | +0x3890 to +0x39d0 | Three station words, 158 zeros | Synthetic or empty station fixture | 329 | +0x39d2 |
 | 233 | +0x39d2 | 0x430b or 0xd50b | Computed format and CRC | 330 | Selector 29 at PCI +0x80 |
+| None after 233 | — | Selectors 29 and 30 in RAM | Verified ChipCommon pair | 330 | Write at +0x28 |
 
 Both RP03 profiles matched the archived STA request order. Each recorded
-29 selector requests (28 applied in RAM), 24 PCI reads, 382 callbacks
-and zero timers. The owner
+30 selectors in RAM, 24 PCI reads, 383 callbacks and zero timers. The owner
 scrubbed scratch storage and verified stable PCI state and unmapped BARs.
 
 ## Verification
@@ -1301,15 +1348,33 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   tries extra accesses after the final word, flips each bit of selector
   29's target and tests incorrect offsets and width. The expected stop
   requires a four-byte request for 0x18000000 at PCI +0x80.
+- `--chipwrite-synthetic` and `--chipwrite-empty` use the same evidence
+  and preserve all 32 earlier stops on each profile. Each variant on
+  each profile rejected 9,721 faults and eleven exit-state changes.
+  The harness verifies the mutation and request checks for all 234
+  shadow words. Separate sweeps flip every bit of EROM words 3 and 6,
+  both selector targets and the proposed write value. Other cases
+  include the second wrapper, early accesses, changed widths and
+  offsets, a high-address alias, a read at the write address, a
+  stale synthetic value, extra selectors, DMA attempts and dirty RAM.
+- For the expected write the Linux fault harness uses `mprotect` to
+  deny all access to the first 4 KiB of the simulated aperture through
+  the adapter unwind. This catches even a zero store over an existing
+  zero. It restores access for the owner's exit checks and scrub.
+  The ordinary replay has no linker wrappers or page protection calls.
 - Repeated private RAM checks scan the 2 MiB buffer in aligned 64-bit
   words. The open harness checks each byte lane at both ends. Aperture
   and metadata checks and scratch erasure remain bytewise.
-- The fault processes for words 25–63, 64–71 and each station or footer variant
+- The fault processes for words 25–63, 64–71 and each later variant
   have limits of 180, 210 and 300 seconds respectively. The word 4–24 fault batches
   keep their 60-second limit. Individual replays retain 30 seconds.
   The driver deadlines and DMA policy are unchanged.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
+  The 68 normal and sanitized replay results matched, with 158,944
+  D11 faults per build. A separate GCC build with `-O3`,
+  `-fstack-protector-strong` and `_FORTIFY_SOURCE=3` repeated all
+  38,884 faults at the new write boundary and all four page guards.
   The earlier Air and complete hosted model comparison used 15fdcb589.
 
 ## Decision before native testing
@@ -1338,8 +1403,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment could model selectors 29 and 30 and verify the
-ChipCommon core and wrapper, then stop before the ChipControl write at
-+0x28. Retain both selector 29 refusals as controls. The
+Both owner variants stop at the first write. A later RAM-only experiment
+could compare a suppressed echo with an equal-value write in a separate
+model and check the next selector. Preserve both write refusals. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

@@ -205,7 +205,7 @@ static uint32_t isolate_probe(volatile uint32_t *p,bool write,uint32_t value) {
     intercepting=true;
     /* Run the adapter's budget, alignment, bounds and script checks,
      * without ever entering its volatile load/store or queue path. */
-    if(!reg_ok((uintptr_t)p,4,write))timeout(BAD_QUEUE,off);
+    if(!reg_ok((uintptr_t)p,4,write,value))timeout(BAD_QUEUE,off);
     intercepting=false;
     return value;
 }

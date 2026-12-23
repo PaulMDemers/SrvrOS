@@ -27,6 +27,10 @@ class OwnerInputs(unittest.TestCase):
                                       (owner, "--r11-empty-footer", 30),
                                       (cuts, "--r11-synthetic-footer", 300),
                                       (cuts, "--r11-empty-footer", 300),
+                                      (owner, "--chipwrite-synthetic", 30),
+                                      (owner, "--chipwrite-empty", 30),
+                                      (cuts, "--chipwrite-synthetic", 300),
+                                      (cuts, "--chipwrite-empty", 300),
                                       (cuts, "--chipcontrol-stop", 30)):
             with self.subTest(binary=binary, mode=mode):
                 run_case(binary, mode, b"fixture", cuts=cuts)

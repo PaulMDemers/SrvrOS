@@ -13,6 +13,7 @@ struct pro112_stop_receipt {
     uint32_t cc_values[PRO112_CC_READS];
     unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
+    unsigned denied_write_width, denied_write_value;
     unsigned shadow_request_width, shadow_reads;
     /* Captured words 2, 3, 64 and 65. Other replies are synthetic. */
     uint16_t shadow_words[PRO112_R11_FOOTER_INDEX+1];
@@ -240,9 +241,16 @@ const struct pro112_stop_receipt *pro112_before_selector29_once(const struct lim
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac);
 
+/* Model the return to ChipCommon in private RAM. Observe the attempted
+ * ChipControl echo at +0x28 without performing any register store. */
+const struct pro112_stop_receipt *pro112_before_chipcontrol_write_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac);
+
 #ifdef SRVROS_PRO112_OWNER
 /* Dedicated adapter linkage. The ordinary Air adapter cannot satisfy it. */
 bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width);
+void pro112_owner_write_attempt(uintptr_t address,unsigned window,unsigned width,unsigned value);
 bool pro112_owner_take(const struct sta_bus *,struct sta_result *);
 bool pro112_stop_attach(const struct sta_bus *,struct sta_result *);
 #endif
