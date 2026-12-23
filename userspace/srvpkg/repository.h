@@ -31,7 +31,7 @@ struct repo_catalog {
 
 /* Each input is a separate, NUL-terminated compact TUF document. */
 struct repo_documents {
-    const char *origin, *root, *timestamp, *snapshot, *targets, *ca;
+    const char *origin, *root, *timestamp, *snapshot, *targets, *ca, *extras;
 };
 
 uint32_t repo_version_number(const char *value);

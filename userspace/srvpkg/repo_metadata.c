@@ -106,18 +106,22 @@ enum { ROOT, SNAPSHOT, TARGETS, TIMESTAMP, ROLES };
 static const char *const names[] = {"root", "snapshot", "targets", "timestamp"};
 #define SPEC ",\"spec_version\":\"1.0.31\""
 
+static int read_key(const char **p, struct key *key) {
+    char raw[65];
+    return hex(p, key->id, 64) &&
+        take(p, "\":{\"keytype\":\"ed25519\",\"keyval\":{\"public\":\"") &&
+        hex(p, raw, 64) && package_unhex(raw, key->public, 32) &&
+        take(p, "\"},\"scheme\":\"ed25519\"}");
+}
+
 static uint32_t root(const char *p, const char *now, struct key roles[ROLES], const struct key *previous) {
     struct signature sig, prior = {0};
     struct key keys[ROLES];
     if (!start_signed(&p, &sig, &prior, "root") || !take(&p, ",\"consistent_snapshot\":false") ||
         !expires(&p, now) || !take(&p, ",\"keys\":{")) return 0;
     for (unsigned i = 0; i < ROLES; i++) {
-        char raw[65];
-        if (!take(&p, i ? ",\"" : "\"") || !hex(&p, keys[i].id, 64) ||
-            (i && strcmp(keys[i - 1].id, keys[i].id) >= 0) ||
-            !take(&p, "\":{\"keytype\":\"ed25519\",\"keyval\":{\"public\":\"") ||
-            !hex(&p, raw, 64) || !package_unhex(raw, keys[i].public, 32) ||
-            !take(&p, "\"},\"scheme\":\"ed25519\"}")) return 0;
+        if (!take(&p, i ? ",\"" : "\"") || !read_key(&p, &keys[i]) ||
+            (i && strcmp(keys[i - 1].id, keys[i].id) >= 0)) return 0;
     }
     if (!take(&p, "},\"roles\":{")) return 0;
     unsigned used = 0;
@@ -158,19 +162,26 @@ int repo_root_step(const char *trusted, const char *candidate) {
 #define HASH "\"hashes\":{\"sha256\":\""
 #define LENGTH "\"},\"length\":"
 
-static int link_metadata(const char *p, const char *now, unsigned role, const struct key *key,
-                         const char *child, uint32_t *version) {
-    struct signature sig;
+static int child_link(const char **p, const char *name, const char *child, uint32_t *linked) {
     char hash[65], actual[65];
-    uint32_t length, linked;
-    if (!start(&p, &sig, names[role]) || !expires(&p, now) || !take(&p, ",\"meta\":{\"") ||
-        !take(&p, role == TIMESTAMP ? "snapshot" : "targets") ||
-        !take(&p, ".json\":{" HASH) || !hex(&p, hash, 64) || !take(&p, LENGTH) ||
-        !positive(&p, &length) || length != strlen(child) || !take(&p, ",\"version\":") ||
-        !positive(&p, &linked) || !take(&p, "}}" SPEC) ||
-        !finish(p, &sig, key, version) || linked != *version) return 0;
+    uint32_t length;
+    if (!take(p, "\"") || !take(p, name) || !take(p, ".json\":{" HASH) ||
+        !hex(p, hash, 64) || !take(p, LENGTH) || !positive(p, &length) ||
+        length != strlen(child) || !take(p, ",\"version\":") || !positive(p, linked) ||
+        !take(p, "}")) return 0;
     package_digest((const unsigned char *)child, length, actual);
     return !strcmp(hash, actual);
+}
+
+static int link_metadata(const char *p, const char *now, unsigned role, const struct key *key,
+                         const char *child, const char *extras, uint32_t *version) {
+    struct signature sig;
+    uint32_t linked, delegated = 0;
+    if (!start(&p, &sig, names[role]) || !expires(&p, now) || !take(&p, ",\"meta\":{")) return 0;
+    if (extras && (!child_link(&p, "extras", extras, &delegated) || !take(&p, ","))) return 0;
+    return child_link(&p, role == TIMESTAMP ? "snapshot" : "targets", child, &linked) &&
+        take(&p, "}" SPEC) && finish(p, &sig, key, version) && linked == *version &&
+        (!extras || delegated == *version);
 }
 
 static int target(const char **p, struct repo_target *item, int system) {
@@ -187,24 +198,48 @@ static int target(const char **p, struct repo_target *item, int system) {
         positive(p, &item->length) && item->length <= PACKAGE_LIMIT && take(p, "}");
 }
 
-static int targets(const char *p, const char *now, const struct key *key, struct repo_catalog *catalog, int system) {
-    struct signature sig;
-    if (!start(&p, &sig, "targets") || !expires(&p, now) || !take(&p, SPEC ",\"targets\":{")) return 0;
-    catalog->count = 0;
-    do {
-        unsigned n = catalog->count;
-        if (n == REPO_ITEMS || !target(&p, &catalog->items[n], system)) return 0;
-        if (n && strcmp(catalog->items[n - 1].hash, catalog->items[n].hash) >= 0) return 0;
-        for (unsigned i = 0; i < n; i++)
-            if (!strcmp(catalog->items[i].package.id, catalog->items[n].package.id)) return 0;
-        catalog->count++;
-    } while (take(&p, ","));
-    return take(&p, "}") && finish(p, &sig, key, &catalog->version);
+/* One profile-only role, with exact sorted archive paths. Keep a cursor
+ * into the signed parent so each child entry must consume one authorization. */
+struct delegation {
+    struct key key;
+    const char *paths;
+};
+
+static int read_delegation(const char **p, const struct key keys[ROLES], struct delegation *role) {
+    char id[65];
+    if (!take(p, ",\"delegations\":{\"keys\":{\"") || !read_key(p, &role->key) ||
+        !take(p, "},\"roles\":[{\"keyids\":[\"") || !hex(p, id, 64) || strcmp(id, role->key.id) ||
+        !take(p, "\"],\"name\":\"extras\",\"paths\":[")) return 0;
+    for (unsigned i = 0; i < ROLES; ++i)
+        if (!strcmp(id, keys[i].id) || !memcmp(role->key.public, keys[i].public, 32)) return 0;
+    role->paths = *p;
+    const char *end = strchr(*p, ']');
+    if (!end) return 0;
+    *p = end;
+    return take(p, "],\"terminating\":true,\"threshold\":1}]}");
 }
 
-static const char *verify_links(const struct repo_documents *docs, int fresh, struct key *key,
+static int target_list(const char **p, const char *now, struct repo_catalog *catalog, int system,
+                       const char *paths) {
+    if (!expires(p, now) || !take(p, SPEC ",\"targets\":{")) return 0;
+    unsigned first = catalog->count;
+    if (**p != '}') do {
+        unsigned n = catalog->count;
+        if (n == REPO_ITEMS || !target(p, &catalog->items[n], system)) return 0;
+        const struct repo_target *item = catalog->items + n;
+        if (n > first && strcmp(catalog->items[n - 1].hash, item->hash) >= 0) return 0;
+        if (paths && (!take(&paths, n == first ? "\"pool/" : ",\"pool/") ||
+                      !take(&paths, item->hash) || !take(&paths, ".srvpkg\""))) return 0;
+        for (unsigned i = 0; i < n; i++)
+            if (!strcmp(catalog->items[i].package.id, item->package.id) ||
+                !strcmp(catalog->items[i].hash, item->hash)) return 0;
+        catalog->count++;
+    } while (take(p, ","));
+    return (!paths || *paths == ']') && take(p, "}");
+}
+
+static const char *verify_links(const struct repo_documents *docs, int fresh, struct key keys[ROLES],
                                 char now[21], uint32_t *version, int ca) {
-    struct key keys[ROLES];
     now[0] = 0;
     /* Expired cached metadata is useful only as a rollback floor on update. */
     if (fresh) {
@@ -218,11 +253,10 @@ static const char *verify_links(const struct repo_documents *docs, int fresh, st
     uint32_t timestamp, snapshot;
     uint32_t pinned = root(docs->root, now, keys, NULL);
     if (!pinned || (ca && pinned != 1)) return "Invalid or expired repository root.";
-    if (!link_metadata(docs->timestamp, now, TIMESTAMP, &keys[TIMESTAMP], docs->snapshot, &timestamp))
+    if (!link_metadata(docs->timestamp, now, TIMESTAMP, &keys[TIMESTAMP], docs->snapshot, NULL, &timestamp))
         return "Invalid or expired timestamp or snapshot mismatch.";
-    if (!link_metadata(docs->snapshot, now, SNAPSHOT, &keys[SNAPSHOT], docs->targets, &snapshot) ||
+    if (!link_metadata(docs->snapshot, now, SNAPSHOT, &keys[SNAPSHOT], docs->targets, docs->extras, &snapshot) ||
         snapshot != timestamp) return "Invalid or expired snapshot or targets mismatch.";
-    *key = keys[TARGETS];
     *version = snapshot;
     return NULL;
 }
@@ -230,10 +264,11 @@ static const char *verify_links(const struct repo_documents *docs, int fresh, st
 /* CA metadata has a separate root and exactly one content-addressed PEM.
  * Never interpret application targets as changes to system trust. */
 const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, int fresh) {
-    struct key key;
+    struct key keys[ROLES];
     uint32_t version;
     char now[21], hash[65];
-    const char *error = verify_links(docs, fresh, &key, now, &version, 1);
+    if (docs->extras) return "Unexpected CA delegation.";
+    const char *error = verify_links(docs, fresh, keys, now, &version, 1);
     if (error) return error;
     struct signature sig;
     const char *p = docs->targets;
@@ -241,20 +276,34 @@ const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release 
         !take(&p, SPEC ",\"targets\":{\"pool/") || !hex(&p, release->hash, 64) ||
         !take(&p, ".pem\":{" HASH) || !hex(&p, hash, 64) || strcmp(hash, release->hash) ||
         !take(&p, LENGTH) || !positive(&p, &release->length) || release->length > SYSTEM_CA_MAX ||
-        !take(&p, "}}") || !finish(p, &sig, &key, &release->version) || release->version != version)
+        !take(&p, "}}") || !finish(p, &sig, &keys[TARGETS], &release->version) || release->version != version)
         return "Invalid or expired CA target.";
     return NULL;
 }
 
 static const char *verify_catalog(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh, int system) {
-    struct key key;
+    struct key keys[ROLES];
     uint32_t version;
     char now[21];
-    const char *error = verify_links(docs, fresh, &key, now, &version, 0);
+    if (system && docs->extras) return "Unexpected system delegation.";
+    const char *error = verify_links(docs, fresh, keys, now, &version, 0);
     if (error) return error;
-    if (!targets(docs->targets, now, &key, catalog, system) || catalog->version != version)
+    struct signature sig;
+    struct delegation role;
+    const char *p = docs->targets;
+    catalog->count = 0;
+    if (!start(&p, &sig, "targets") || (docs->extras && !read_delegation(&p, keys, &role)) ||
+        !target_list(&p, now, catalog, system, NULL) ||
+        !finish(p, &sig, &keys[TARGETS], &catalog->version) || catalog->version != version)
         return "Invalid or expired targets.";
-    return NULL;
+    if (docs->extras) {
+        p = docs->extras;
+        uint32_t child;
+        if (!start(&p, &sig, "targets") || !target_list(&p, now, catalog, 0, role.paths) ||
+            !finish(p, &sig, &role.key, &child) || child != version)
+            return "Invalid or expired delegated targets.";
+    }
+    return catalog->count ? NULL : "Empty repository catalog.";
 }
 
 const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {

@@ -989,11 +989,25 @@ before upgrading a pinned dependency to a different release.
 ### Reference protocol limits
 
 The reference profile accepts compact canonical TUF 1.0.31 JSON, four
-distinct Ed25519 role keys with threshold one, a provisioned initial
-root, no delegations or consistent snapshots, and a shared positive version
-for timestamp, snapshot and targets. Each target is `pool/<sha256>.srvpkg`
-with custom fields `id`, `name`, `revision` and `version`. The targets file
-has at most 128 unique package IDs and 64 KiB.
+distinct top-level Ed25519 role keys with threshold one, a provisioned
+initial root and a shared positive version for timestamp, snapshot and
+targets. Consistent snapshots are disabled. Each target is
+`pool/<sha256>.srvpkg` with custom fields `id`, `name`, `revision` and
+`version`. A catalog supports 128 unique package IDs across all roles,
+with a 64 KiB limit per targets document.
+
+A profile mirror can delegate exact archive paths to one terminating role
+called `extras`. The parent lists the paths in sorted order and authorizes
+a separate Ed25519 key. The child must cover exactly that list, carry the
+same generation, and pass its own expiry and signature checks. The snapshot
+binds both documents by hash, length and version. The client rejects duplicate
+IDs and paths, wildcards, nested roles and missing delegated metadata. Once a
+source uses `extras`, keep publishing the role even when its list is empty.
+
+The client caches both indexes together and resolves packages and dependencies
+from their combined catalog. `srvpkg source` reports an active delegation.
+Publisher trust still applies to every archive. Live system and CA catalogs
+do not accept delegated roles.
 
 Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
 default port is 443. The TLS 1.2/1.3 client checks the chain, validity dates
