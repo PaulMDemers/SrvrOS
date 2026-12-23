@@ -13476,3 +13476,14 @@ The trial granted no hardware rights. No native boot or installation,
 display or PSR changes, GPU reset, retirement or VT-d activation.
 Production scheduling and USB timing are unchanged. The guest had no
 access to the physical SSD, GPU or Wi-Fi device.
+
+### 2026-12-23 · Two-CPU guest pair scope
+
+Starting at c9dc3f840 with origin/main 153305221 and open work
+inspected. Extend the dedicated synthetic pair guest with the existing
+Q35 xAPIC transport. Scope is the VM-only pair, window and peer tests,
+harness, build dependencies and evidence. Exercise remote translation
+invalidation, delayed or absent completion, stale deliveries and actual
+frame reuse in the guest. Preserve the single-CPU and earlier SMP
+profiles. No native staging, device access, production scheduling or
+USB changes, GPU reset or retirement, PSR, VT-d, SSD or Wi-Fi changes.
