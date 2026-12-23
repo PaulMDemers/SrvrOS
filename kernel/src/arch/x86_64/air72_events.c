@@ -468,7 +468,8 @@ static enum air72_cleanup wake_events(const struct air72_sources *s) {
 enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
     if (!s || !s->controller || !s->isolated || !s->runtime ||
         s->runtime->fixed!=POWER_BUTTON || s->isolated->fixed!=POWER_BUTTON ||
-        pack(s->runtime->gpe) || pack(s->runtime->gpe+8)!=0x0004004000000000ull ||
+        (s->controller->retained && !s->controller->desktop) ||
+        pack(s->runtime->gpe) || pack(s->runtime->gpe+8)!=(s->controller->retained?0:0x0004004000000000ull) ||
         pack(s->isolated->gpe) || pack(s->isolated->gpe+8)!=0x0001000000000000ull ||
         !masked()) return AIR72_CONTEXT;
 
@@ -601,18 +602,19 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
                         struct wake_sample *sample, const struct air72_checkpoint *checkpoint) {
     enum { OTHER=12, OTHER_BIT=0x40, NEIGHBOR=4, WAKE=0x8000 };
     uint8_t lid=0,sleep=255,live=0;
+    bool retained=checkpoint && checkpoint->controller && checkpoint->controller->retained;
     sample->before=s3_read_status(S3_STATUS_AIR72);
     if((sample->before!=1 && sample->before!=(WAKE|1)) || pack(active->gpe) ||
-       pack(active->gpe+8)!=0x0004004000000000ull || !sources_idle(active,sample->before) ||
+       pack(active->gpe+8)!=(retained?0:0x0004004000000000ull) || !sources_idle(active,sample->before) ||
        !read_field(ec,EC_SLEEP,&sleep) || sleep || !read_field(ec,EC_LID,&lid) || (lid&3)!=3 ||
        !read_field(ec,EC_WAKE,&live) || live!=armed || !sources_idle(active,sample->before))return false;
 
     struct snapshot isolated=*active;
     isolated.gpe[OTHER]=0;
-    outb(GPE_ENABLE+OTHER,0);
+    if(!retained)outb(GPE_ENABLE+OTHER,0);
     bool masked_other=sources_idle(&isolated,sample->before);
     isolated.gpe[LID_BYTE]=0;
-    if(masked_other)outb(GPE_ENABLE+LID_BYTE,0);
+    if(!retained && masked_other)outb(GPE_ENABLE+LID_BYTE,0);
     bool clean=masked_other && sources_idle(&isolated,sample->before);
     if(clean && (sample->before&WAKE)) {
         outw(PM_STATUS,WAKE);
@@ -642,9 +644,9 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     uint8_t current=inb(GPE_ENABLE+LID_BYTE);
     if(enable && (current&1))outb(GPE_ENABLE+LID_BYTE,current&~1u);
     current=inb(GPE_ENABLE+LID_BYTE);
-    if(masked_other && !(current&NEIGHBOR))outb(GPE_ENABLE+LID_BYTE,current|NEIGHBOR);
+    if(!retained && masked_other && !(current&NEIGHBOR))outb(GPE_ENABLE+LID_BYTE,current|NEIGHBOR);
     current=inb(GPE_ENABLE+OTHER);
-    if(!(current&OTHER_BIT))outb(GPE_ENABLE+OTHER,current|OTHER_BIT);
+    if(!retained && !(current&OTHER_BIT))outb(GPE_ENABLE+OTHER,current|OTHER_BIT);
     sample->final=s3_read_status(S3_STATUS_AIR72);
     sample->restored=active_unchanged(active);
     return held && sample->restored && sample->final==1 && sources_idle(active,1);
@@ -806,6 +808,10 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
 static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
                        const struct air72_checkpoint *checkpoint) {
     if (checkpoint && (check != AIR72_WAKE || !checkpoint->visit)) return false;
+    struct air72_controller *owner=checkpoint ? checkpoint->controller : NULL;
+    bool retained=owner && owner->retained;
+    if (retained && (!owner->desktop || owner->unsafe || owner->resumed || !owner->decoded ||
+        !masked())) return false;
     bool attend = check == AIR72_LID || check == AIR72_ROUTE;
     bool connect = check == AIR72_CONNECT || attend || check == AIR72_WAKE;
     bool check_sleep = check == AIR72_IRQ || connect;
@@ -822,7 +828,7 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
         (uint64_t)before.control, (uint64_t)before.fixed, pack(before.gpe), pack(before.gpe+8), (uint64_t)status);
     if (pack(original) != 0x0000004053434146ull || original[32] != 1 ||
         original[36] || original[37] || original[38] || original[39] ||
-        !route || before.control || (before.fixed & ~POWER_BUTTON) || (before.gpe[LID_BYTE] & 1) ||
+        !route || before.control != (unsigned)retained || (before.fixed & ~POWER_BUTTON) || (before.gpe[LID_BYTE] & 1) ||
         (before.gpe[EC_BYTE] & 0x40) || (inb(GPE_STATUS+LID_BYTE) & 1) || (status & EC_BUSY) ||
         (original[16] & 3) || pack(original+24)) return false;
     for (unsigned i = 12; i < 16; ++i) if (original[i]) return false;
@@ -835,10 +841,18 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
     }
     struct snapshot confirm = {0};
     if (!snapshot(&confirm) || !same_routes(&before, &confirm) || !same_enables(&before, &confirm) ||
-        confirm.control || confirm.fixed != before.fixed) return false;
+        confirm.control != before.control || confirm.fixed != before.fixed) return false;
 
-    /* Once requested, always send DISABLE, including on timeout. */
-    bool entered = mode(true);
+    /* A resumed Home already owns SCI_EN and has no firmware GPE
+     * subscribers. Borrow just the fixed button, never send an SMI or
+     * restore the old GPE enables on this path. */
+    if (retained) {
+        if (!pads_match(owner,0) || before.fixed || before.pic!=UINT16_MAX || before.low!=0x10000 || before.high ||
+            pack(before.gpe) || pack(before.gpe+8) || inw(PM_CONTROL)!=1 ||
+            inw(PM_ENABLE) || s3_read_status(S3_STATUS_AIR72)!=1) return false;
+        outw(PM_ENABLE,POWER_BUTTON);
+    }
+    bool entered = retained ? inw(PM_ENABLE)==POWER_BUTTON : mode(true);
     bool admitted = snapshot(&active) && entered && active.control == 1 &&
         !(active.fixed & ~POWER_BUTTON) && same_routes(&before, &active) &&
         same_enables(&before, &active);
@@ -848,7 +862,7 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
     bool read = admitted && read_field(&ec, EC_LID, &lid) && read_field(&ec, EC_WAKE, &wake);
     bool profile = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
         before.low == 0x10000 && !before.high && !pack(before.gpe) &&
-        pack(before.gpe+8) == 0x0004004000000000ull;
+        pack(before.gpe+8) == (retained?0:0x0004004000000000ull);
     if (connect)
         read = read && profile && (lid & 3) == 3 && connect_ec(&active, &ec, wake);
     /* Require idle on both sides of arming, even after successful initialization. */
@@ -871,12 +885,12 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
             (uint64_t)start_sleep, (uint64_t)end_sleep, (uint64_t)stable);
     }
     if (stable && attend) stable=lid_signal(&active,&ec,wake,check==AIR72_ROUTE);
-    bool exited = mode(false);
+    bool exited = retained ? inw(PM_CONTROL)==1 : mode(false);
     bool route_ok = snapshot(&final) && same_routes(&before, &final);
     bool enables = same_enables(&before, &final);
     /* Repair only an observed 0 -> PWRBTN_EN transition that survived
      * DISABLE. Never touch PM1 status or replay unrelated enable bits. */
-    bool repair = entered && exited && route_ok && enables && !final.control && !before.fixed &&
+    bool repair = entered && exited && route_ok && enables && final.control==before.control && !before.fixed &&
         active.fixed == POWER_BUTTON && final.fixed == POWER_BUTTON && inw(PM_ENABLE) == POWER_BUTTON;
     if (repair) {
         outw(PM_ENABLE, before.fixed);
@@ -884,7 +898,10 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
     }
     bool same = true;
     for (unsigned i = 0; i < sizeof original; ++i) if (original[i] != facs[i]) same = false;
-    bool restored = exited && route_ok && enables && !final.control && final.fixed == before.fixed && same;
+    bool restored = exited && route_ok && enables && final.control==before.control && final.fixed == before.fixed && same;
+    if (retained)
+        restored = restored && snapshot(&confirm) && same_routes(&before,&confirm) &&
+            same_enables(&before,&confirm) && confirm.control==1 && !confirm.fixed && pads_match(owner,0);
     if (checkpoint && checkpoint->controller && (!restored || ec.poisoned))
         checkpoint->controller->unsafe = true;
     console_printf("air72-events-active: entered=%u control=%x fixed=%x gpe0=%x gpe1=%x read=%u open=%u ac=%u ewlo=%u toggle=%u stable=%u phase=%u error=%u\n",

@@ -159,7 +159,7 @@ static uint16_t inw(uint16_t port) {
 }
 static uint8_t inb(uint16_t port) {
     if (port==PAD28 || port==PAD46) {
-        assert(m.controller && m.control && m.intervals==25);
+        assert(m.controller && m.control && (m.intervals==25 || (!m.requests && !m.intervals && !m.writes)));
         return port==PAD28 ? m.pad28 : m.pad46;
     }
     if (port==EC_COMMAND_PORT && m.fault==CT_TIMEOUT && m.prepare) return 2;
@@ -345,6 +345,12 @@ static void outw(uint16_t port, uint16_t value) {
         assert(!m.acks && m.writes==3 && (m.wake&1) && !pack(m.enables) && !pack(m.enables+8));
         m.acks++;
         if(m.fault!=WAKE_STUCK)m.pm1&=~value;
+        return;
+    }
+    if (!m.returning && port==PM_ENABLE && m.control && !m.requests && m.controller) {
+        assert(!m.exits && !pack(m.enables) && !pack(m.enables+8));
+        assert((value==POWER_BUTTON && !m.fixed) || (!value && m.fixed==POWER_BUTTON));
+        if (m.fault!=REPAIR_FAILED)m.fixed=value;
         return;
     }
     if (m.returning && port==PM_ENABLE && !value) {
@@ -785,6 +791,28 @@ static void controller_tests(void) {
     assert(run_events(m.facs,AIR72_WAKE,&handoff));
     assert(live.resumed && !live.unsafe && !m.exits && m.control==1 && !m.fixed && !m.pad46 &&
            !m.ecss && m.wake==0xa4 && m.visits==1 && !pack(m.enables) && !pack(m.enables+8));
+    /* Continue from the first return with the SCI owned and all GPEs
+     * masked. Reset only the model's per-transaction observations. */
+    for (unsigned trial=0;trial<6;trial++) {
+        m.requests=m.visits=m.writes=m.prepare=m.intervals=m.acks=m.pad_writes=0;
+        m.clear=m.watch=m.time=m.ecss_writes=0;
+        m.returning=false;
+        m.fault=trial==4 ? CT_REJECT : NORMAL;
+        live=(struct air72_controller){.decoded=decoded,.desktop=true,.retained=true};
+        if(trial==0)m.enables[12]=0x40;
+        if(trial==1)m.control=0;
+        if(trial==2)m.fixed=POWER_BUTTON;
+        if(trial==3)m.pm1|=POWER_BUTTON;
+        struct air72_checkpoint again={trial==4?controller_visit:firmware_wake_visit,&m,&live};
+        assert(run_events(m.facs,AIR72_WAKE,&again)==(trial==5));
+        assert(!m.exits && !m.requests && !live.unsafe && live.resumed==(trial==5));
+        if(trial<4) {
+            assert(!m.visits && !m.writes && m.fixed==(trial==2?POWER_BUTTON:0));
+            m.enables[12]=0; m.control=1; m.fixed=0; m.pm1=1;
+        } else assert(m.visits==1 && m.control==1 && !m.fixed && !m.pad46 &&
+                      !m.ecss && m.wake==0xa4 && !pack(m.enables) && !pack(m.enables+8));
+    }
+    puts("air72-controller: PASS retained SCI sleep, refusal and rollback without SMI or firmware GPE replay");
     for (unsigned i=0; i<=CT_TIMEOUT-CT_DECODE+1; ++i) {
         enum fault f=i ? CT_DECODE+i-1 : NORMAL;
         arm_reset(f);
