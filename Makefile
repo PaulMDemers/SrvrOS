@@ -11120,6 +11120,15 @@ test-core: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
 	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
+.PHONY: test-pro121-pair-vmm
+test-core: test-pro121-pair-vmm
+test-pro121-pair-vmm: build/tests/pro121-pair-vmm$(HOST_EXE)
+	$<
+	@for fault in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do $< $$fault || exit 1; done
+build/tests/pro121-pair-vmm$(HOST_EXE): tools/test_pro121_pair_vmm.c tools/test_vmm_user_range.c tools/pro121_high_ram.h kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/memory/vmm_reserved_guard.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
 .PHONY: test-pro121-cache
 test-core: test-pro121-cache
 test-pro121-cache: build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)

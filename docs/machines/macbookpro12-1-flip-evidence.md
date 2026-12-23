@@ -109,6 +109,86 @@ writers. The review therefore reports zero grants, even when the PAT
 and both sets of CPU aliases match. No native provider can be inferred
 by combining multiple sessions.
 
+## CPU exclusion for the private pair
+
+Run `make test-pro121-pair-vmm` to exercise the
+[host fixture](../../tools/test_pro121_pair_vmm.c) against the SrvrOS
+mapping APIs and whole-root walker. This is a **no-access interval**
+for CPU0. It is separate from the drawing simulation. No code can draw
+through the removed mappings. No native kernel behavior has changed.
+
+The test uses a single synthetic 39-bit root with interrupts excluded.
+Each of the six test runs lies inside a distinct writable supervisor
+1 GiB leaf with NX clear and PAT 0. The measured boot established one
+large leaf per run. It did not establish six distinct physical leaves
+or the synthetic addresses. The model rejects other source attributes
+and assumes fixed, private page-table storage with no hardware updates
+to accessed or dirty bits.
+
+1. Acquire a fresh VMM guard for the simulated reserved spare, all
+   2,048 GGTT pages, two invalidation controls, the fence and primary
+   control pages. Pin against early close. Check both runs of each
+   inventory batch under this one generation.
+2. Build six directories and 18 leaf tables before publishing any.
+   Initially preserve all translations. Then clear exactly the
+   8,320 private entries, including fetch tails and padding. Verify
+   whole-root absence. Compare all 1,572,864 page translations across
+   the six 1 GiB regions and verify neighboring permissions.
+3. The additional host filter in the VMM mutation gate permits one
+   preallocated scratch VA for unrelated RAM. Exercise the immediate
+   neighbor of every run. Refuse creation of roots, private aliases,
+   replacement of direct mappings and competing access to the
+   mapping pages. No other CPU or suspended root participates.
+4. Restore the small leaves first. Verify, merge and compare all six
+   original entries before dropping the guard. At each of the four
+   transitions require a modeled invalidation acknowledgement and an
+   independent per-page comparison of cached translations and leaf size.
+   A missing acknowledgement, stale translation, alias, partial removal,
+   permission change or context loss retains the guard and table storage.
+
+The test covers both desktop and shadow table layouts by excluding the
+whole GGTT. A new reference could otherwise appear in an unrelated
+entry. This guard cannot control indexed port I/O, direct table writes
+outside the VMM, hidden firmware, external DMA or cached device
+translations. Before considering native use, validate real guest CPU
+faults, translation invalidation and table lifetime in a VM. A live
+desktop would also need a separate writer lifetime for the back buffer.
+
+## Firmware and DMA coverage of the cache boot
+
+The [offline review](../../tools/pro121_flip_evidence.py) now checks
+the ordering of the remapper and requester observations against both
+private checkpoints in release `a5fd425aab55b9ec`. Its observations are
+specific to that capture.
+
+* Both shared-unit samples preceded private allocation. Translation was
+  off and a root was present. No remapper sample fell inside the private
+  lifetime. The final requester summary followed release. The union of
+  early and late bus-master enables contained 11 bridges and 12 other
+  functions, excluding Wi-Fi and graphics. Nine of those functions had
+  no engine sample in this capture. The SSD was enabled or busy.
+  These are capability and activity observations. They do not establish
+  a transfer to any private frame.
+* The four GPU endpoint samples bracketed the two table surveys. Bus
+  mastering was enabled, pending was clear, and ASLS and SWSCI were
+  nonzero. The [sampler](../../kernel/src/drivers/pro121_private.inc)
+  records nonzero fields, which cannot establish firmware activity or
+  exclusion. The gap between the end of the first CPU census and the
+  start of the second was 885,467 µs.
+* Three separate queue boots covered both blitter states. Their
+  firmware-routing sample gaps were 105,911–106,093 µs and
+  1,991–2,002 µs. Each reported zero firmware and peer exclusion.
+  Those records cannot fill a gap in the cache boot.
+
+Moving private storage above 4 GiB supplies no per-requester policy.
+Protection must cover the CPU page-table frames and guard metadata
+as well as private RAM, GGTT, controls and alternative submission paths.
+An outside writer could change a translation without writing the buffer
+itself. The [shared-unit review](macbookpro12-1-vtd.md) still lacks a
+transition that preserves the running SSD. Neither denser sampling nor
+CPU-only protection establishes the required peer drain and continuing
+firmware handoff. Native ownership remains blocked.
+
 ## Cache checks for a future binding
 
 The desktop boot evaluated PAT indices 0–3 over the inherited spare

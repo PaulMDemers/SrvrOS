@@ -13407,3 +13407,30 @@ firmware and DMA paths against archived Pro observations. Scope is
 host tests, their dependencies, offline analysis and machine notes.
 No native permission or page-table changes, scheduling or USB changes,
 GPU wake, PSR changes, reset, retirement, VT-d, SSD or Wi-Fi operations.
+
+### 2026-12-23 · Private-pair VMM exclusion and peer coverage
+
+The [CPU exclusion rehearsal](macbookpro12-1-flip-evidence.md#cpu-exclusion-for-the-private-pair)
+passed on the host. The actual SrvrOS VMM with a host-only filter
+denied CPU access to all 8,320 private pages, the complete 2,048-page
+GGTT and four controls in a synthetic sole root. It preserved neighbors
+and restored all six original large leaves. All 20 fault runs retained
+the guard. Translation invalidation and the table allocator are modeled.
+No drawing or writer grant occurred during exclusion.
+
+The [same-boot review](macbookpro12-1-flip-evidence.md#firmware-and-dma-coverage-of-the-cache-boot)
+found both DMA translation samples before allocation and an 885,467 µs
+gap between CPU inventories. No firmware or DMA exclusion was verified.
+Retain the native block. There was no hardware trial, change to the
+active OS, GPU reset, retirement, VT-d activation, PSR change, USB or
+scheduler adjustment, SSD operation or Wi-Fi enablement.
+
+Host validation passed, including 21,676 reserved-guard cases, 44 Python
+tests and the six-archive replay with zero grants.
+
+```sh
+make -j2 test-pro121-pair-vmm test-vmm-user-range test-vmm-alias-inventory test-pro121-cache build/tests/vmm-reserved-guard
+build/tests/vmm-reserved-guard
+PYTHONPATH=tools python3 -B -m unittest test_pro121_cache_trial test_pro121_flip_evidence test_pro121_exclusion test_pro121_vtd test_pro121_ssd_firmware test_bcm43602_inventory
+python3 -B tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
+```

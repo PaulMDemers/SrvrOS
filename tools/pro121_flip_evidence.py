@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 import re
 
-from bcm43602_inventory import isolation_observation
-from intel_display_capture import pro121_session
+from bcm43602_inventory import inventory, isolation_observation
+from intel_display_capture import pro121_page, pro121_session
+from pro121_exclusion import coverage
 from pro121_cache_trial import replay_logs as cache_replay
 from pro121_efi_report import FILES, verify_snapshots
 from pro121_queue_review import compare, review_logs
@@ -96,6 +97,44 @@ def cache_evidence(session, logs, release, receipt):
     return dict(observed, continuous_exclusion_proven=False)
 
 
+# Only the cache boot held the measured pair across both CPU checkpoints.
+# Require exact order. The remapper observations precede both checkpoints,
+# and the later requester report follows RAM release.
+PAIR_ORDER = (
+    'bcm43602-dma: sample=0 ', 'bcm43602-dma: sample=1 ', 'bcm43602-engines: complete=',
+    'pro121-private: begin ', 'pro121-page: sample=0 ', 'pro121-private: checkpoint=0 ',
+    'pro121-page: sample=1 ', 'pro121-cache: checkpoint=0 ', 'pro121-scan-end: checkpoint=0 ',
+    'pro121-page: sample=2 ', 'pro121-private: checkpoint=1 ', 'pro121-page: sample=3 ',
+    'pro121-cache: checkpoint=1 ', 'pro121-scan-end: checkpoint=1 ', 'pro121-private: phase=6 ',
+    'bcm43602-pin: held=', 'bcm43602-peers: count=',
+)
+
+
+def pair_interval(text):
+    rows = [s for s in text.splitlines() if s.startswith(PAIR_ORDER)]
+    if len(rows) != len(PAIR_ORDER) or any(not s.startswith(prefix) for s, prefix in zip(rows, PAIR_ORDER)):
+        raise ValueError('unexpected private pair observation order')
+    times = re.findall(r'^pro121-cache: checkpoint=[01] .* begin=(\d+) end=(\d+)$', text, re.M)
+    if len(times) != 2 or not 0 < int(times[0][0]) < int(times[0][1]) < int(times[1][0]) < int(times[1][1]):
+        raise ValueError('invalid CPU census times')
+    return int(times[1][0]) - int(times[0][1])
+
+
+def peer_evidence(text, release):
+    gap = pair_interval(text)
+    requester = pro121_page(text)
+    dma = inventory(text, release, require_pins=True)
+    peer = coverage(dma)
+    if (dma['domain_verified'] or dma['translation'] or dma['live_allowed'] or
+            dma['audit']['quiescence_verified'] or requester['hardware_owner'] or
+            requester['ggtt_writes'] or requester['pending'] or
+            not all(requester[k] for k in ('bus_master', 'asls_nonzero', 'swsci_nonzero'))):
+        raise ValueError('unexpected cache boot peer profile')
+    return dict(cpu_census_gap_us=gap, gpu_endpoint_samples=4, endpoint=requester,
+                dma_samples_before_allocation=2, dma_samples_during_pair=0,
+                peer_inventory=peer, firmware_exclusion_proven=False, dma_exclusion_proven=False)
+
+
 def audit(root):
     rows, queues = {}, []
     sessions, boots = set(), set()
@@ -109,6 +148,7 @@ def audit(root):
             evidence = desktop_evidence(logs['exit.log'].decode(), release)
         elif profile == 'cache':
             evidence = cache_evidence(session, logs, release, receipt)
+            evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile == 'psr-dry':
             result = reader_replay(session, logs, release, irq=True, psr=True)
             evidence = dict(reader_profile_match=result['profile_match'], psr=result['psr'],
@@ -117,7 +157,8 @@ def audit(root):
             q = review_logs(profile, session, release, boot, logs)
             queues.append(q)
             evidence = {k: q[k] for k in ('state', 'reservation', 'queue_samples', 'unproven',
-                                         'open_obligations', 'readers_retired', 'grants')}
+                                         'open_obligations', 'readers_retired', 'grants',
+                                         'route_gaps_us', 'firmware_excluded', 'peers_excluded')}
         rows[profile] = dict(release=release, session=session, observation=evidence)
     compare(queues)  # Both inherited states, with each boot independently blocked.
     # No OR across sessions or observation points. The broker in the host

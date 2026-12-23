@@ -65,6 +65,42 @@ class ArchiveTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, 'unbound cache'):
                 report.cache_evidence(self.session, self.logs, 'test', {'cache': changed})
 
+    def test_peer_interval_requires_exact_order(self):
+        rows = list(report.PAIR_ORDER)
+        for i, times in enumerate(['begin=10 end=20', 'begin=100 end=110']):
+            pos = rows.index(f'pro121-cache: checkpoint={i} ')
+            rows[pos] += 'bits=39 ' + times
+        self.assertEqual(report.pair_interval('\n'.join(rows)), 80)
+        for i in range(len(rows)):
+            for change in ([], [rows[i], rows[i]]):
+                with self.assertRaises(ValueError):
+                    report.pair_interval('\n'.join(rows[:i] + change + rows[i+1:]))
+        for i in range(len(rows)-1):
+            changed = rows.copy()
+            changed[i], changed[i+1] = rows[i+1], rows[i]
+            with self.assertRaises(ValueError):
+                report.pair_interval('\n'.join(changed))
+        with self.assertRaisesRegex(ValueError, 'census times'):
+            report.pair_interval('\n'.join(rows).replace('begin=100', 'begin=19'))
+
+    def test_peer_samples_supply_no_exclusion(self):
+        gpu = dict(bus_master=1, pending=0, asls_nonzero=1, swsci_nonzero=1,
+                   hardware_owner=False, ggtt_writes=0)
+        dma = dict(domain_verified=False, translation=False, live_allowed=False,
+                   audit=dict(quiescence_verified=False))
+        with patch.object(report, 'pair_interval', return_value=885467), \
+                patch.object(report, 'pro121_page', return_value=gpu), \
+                patch.object(report, 'inventory', return_value=dma), \
+                patch.object(report, 'coverage', return_value={}):
+            result = report.peer_evidence('sample', 'test')
+            self.assertFalse(result['dma_exclusion_proven'] or result['firmware_exclusion_proven'])
+            self.assertEqual(result['dma_samples_during_pair'], 0)
+            for fields, key in [(gpu, k) for k in gpu] + [(dma, k) for k in dma if k != 'audit'] + [
+                    (dma['audit'], 'quiescence_verified')]:
+                with self.subTest(key=key), patch.dict(fields, {key: not fields[key]}), \
+                        self.assertRaisesRegex(ValueError, 'peer profile'):
+                    report.peer_evidence('sample', 'test')
+
     def test_duplicate_boot_or_session(self):
         first = (self.session, 'a', self.logs, {})
         for other in [(self.session, 'b', self.logs, {}), ('other', 'a', self.logs, {})]:

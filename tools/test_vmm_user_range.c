@@ -69,7 +69,12 @@ void *pmm_phys_to_virt(uint64_t address) { table_reads++;
 #ifdef SRVROS_VMM_RANGE_TEST
     range_lookup_hook();
 #endif
-    return (void *)(uintptr_t)address; }
+#ifdef SRVROS_VMM_TEST_PHYS_TO_VIRT
+    return SRVROS_VMM_TEST_PHYS_TO_VIRT(address);
+#else
+    return (void *)(uintptr_t)address;
+#endif
+}
 
 static uint64_t *exec_tables[4];
 static void exec_check(uint64_t address,uint64_t root,bool expected)
