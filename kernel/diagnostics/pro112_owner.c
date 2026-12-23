@@ -30,7 +30,8 @@ enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI
                 STOP_AFTER_SYNTHETIC_WORD19, STOP_AFTER_SYNTHETIC_WORD20, STOP_AFTER_SYNTHETIC_WORD21,
                 STOP_AFTER_SYNTHETIC_WORD22, STOP_AFTER_SYNTHETIC_WORD23, STOP_AFTER_SYNTHETIC_WORD24,
                 STOP_BEFORE_R11_SIGNATURE, STOP_BEFORE_R11_MAC,
-                STOP_R11_SYNTHETIC_MAC, STOP_R11_EMPTY_MAC };
+                STOP_R11_SYNTHETIC_MAC, STOP_R11_EMPTY_MAC,
+                STOP_AFTER_SYNTHETIC_FOOTER, STOP_AFTER_EMPTY_FOOTER };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
@@ -42,24 +43,33 @@ enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
  * and revision come from the R11 identity capture, independently of PCI. */
 enum { PRODUCT_INDEX=2, VENDOR_INDEX=3, R11_PRODUCT=0x0112, R11_VENDOR=0x106b };
 enum { R11_SIGNATURE=0x0634, R11_REVISION=0x2420 };
-static const uint16_t shadow_fixture[PRO112_R11_FOOTER_INDEX]={
+static const uint16_t shadow_fixture[R11_WORDS]={
     0x0001,0x0000,R11_PRODUCT,R11_VENDOR,
     [PRO112_R11_SIGNATURE_INDEX]=R11_SIGNATURE, [PRO112_R11_REVISION_INDEX]=R11_REVISION,
-    [PRO112_R11_MAC_INDEX]=0x0200, [PRO112_R11_MAC_INDEX+2]=0x0001
+    [PRO112_R11_MAC_INDEX]=0x0200, [PRO112_R11_MAC_INDEX+2]=0x0001,
+    [PRO112_R11_FOOTER_INDEX]=0x430b
 };
 _Static_assert(R11_BASE+2*PRO112_R11_SIGNATURE_INDEX==0x3880,"R11 signature offset");
 _Static_assert(R11_BASE+2*PRO112_R11_REVISION_INDEX==0x3882,"R11 revision offset");
 _Static_assert(R11_BASE+2*PRO112_R11_MAC_INDEX==0x3890,"R11 station address offset");
 _Static_assert(R11_BASE+2*PRO112_R11_FOOTER_INDEX==0x39d2,"R11 footer offset");
+_Static_assert(PRO112_R11_FOOTER_INDEX+1==R11_WORDS,"R11 length");
 _Static_assert(sizeof shadow_fixture==sizeof receipt.shadow_words,"shadow receipt size");
 
+static bool complete_shadow(void) {
+    return stop_at==STOP_AFTER_SYNTHETIC_FOOTER || stop_at==STOP_AFTER_EMPTY_FOOTER;
+}
+
 static uint16_t shadow_expected(unsigned index) {
-    if(stop_at==STOP_R11_EMPTY_MAC && index>=PRO112_R11_MAC_INDEX && index<PRO112_R11_MAC_INDEX+3)
-        return 0;
+    if(stop_at==STOP_R11_EMPTY_MAC || stop_at==STOP_AFTER_EMPTY_FOOTER) {
+        if(index>=PRO112_R11_MAC_INDEX && index<PRO112_R11_MAC_INDEX+3)return 0;
+        if(index==PRO112_R11_FOOTER_INDEX)return 0xd50b;
+    }
     return shadow_fixture[index];
 }
 
 static unsigned shadow_limit(void) {
+    if(complete_shadow())return R11_WORDS;
     if(stop_at==STOP_R11_SYNTHETIC_MAC || stop_at==STOP_R11_EMPTY_MAC)return PRO112_R11_FOOTER_INDEX;
     if(stop_at==STOP_BEFORE_R11_MAC)return PRO112_R11_MAC_INDEX;
     if(stop_at==STOP_BEFORE_R11_SIGNATURE)return PRO112_R11_SIGNATURE_INDEX;
@@ -135,17 +145,37 @@ static _Alignas(4096) struct pro112_scratch {
     uint16_t pi,product,vendor,signature,revision;
 } scratch;
 
-static uint16_t shadow_reply(unsigned index) {
+static uint16_t shadow_prefix(unsigned index) {
     if(index==PRODUCT_INDEX)return scratch.product;
     if(index==VENDOR_INDEX)return scratch.vendor;
     if(index==PRO112_R11_SIGNATURE_INDEX)return scratch.signature;
     if(index==PRO112_R11_REVISION_INDEX)return scratch.revision;
-    if(stop_at==STOP_R11_SYNTHETIC_MAC) {
+    if(stop_at==STOP_R11_SYNTHETIC_MAC || stop_at==STOP_AFTER_SYNTHETIC_FOOTER) {
         /* Same private fixture bytes as synthetic_shadow: 145=2, 148=1. */
         if(index==PRO112_R11_MAC_INDEX)return 2u<<8;
         if(index==PRO112_R11_MAC_INDEX+2)return 1;
     }
     return index==0?0x0001:0x0000;
+}
+
+/* Feed the little-endian prefix and format byte, low bit first, into
+ * the normal (left-shifting) polynomial. r11_image independently checks
+ * the reflected residue over all 468 bytes, including the stored CRC. */
+static uint16_t shadow_reply(unsigned index) {
+    if(index!=PRO112_R11_FOOTER_INDEX)return shadow_prefix(index);
+    uint8_t crc=0xff;
+    for(unsigned i=0;i<R11_WORDS;i++) {
+        bool last=i==PRO112_R11_FOOTER_INDEX;
+        uint16_t word=last?11:shadow_prefix(i);
+        for(unsigned bit=0;bit<(last?8u:16u);bit++) {
+            unsigned feedback=(crc>>7)^((word>>bit)&1u);
+            crc=(uint8_t)((crc<<1)^(feedback?0xd5:0));
+        }
+    }
+    uint8_t stored=0;
+    for(unsigned bit=0;bit<8;bit++)
+        stored=(uint8_t)((stored<<1)|(((crc>>bit)&1u)^1u));
+    return ((uint16_t)stored<<8)|11u;
 }
 
 static bool blank(size_t length) {
@@ -359,6 +389,7 @@ static bool select_core(unsigned off,unsigned value) {
             if(value!=shadow_expected(i))return false;
             scratch.halves[R11_BASE/2+i]=value;
         }
+        if(complete_shadow() && r11_image(&scratch.halves[R11_BASE/2],R11_WORDS)!=R11_VALID)return false;
     }
     return true;
 }
@@ -368,6 +399,8 @@ static bool selector(unsigned off,unsigned value) {
     receipt.offset=off;
     receipt.value=value;
     if(result.step!=2 || result.refused)return false;
+    /* Record request 29 for the receipt, never apply it. */
+    if(complete_shadow() && receipt.requests==29)return false;
     if(stop_at>=STOP_AFTER_PI && receipt.requests>=5)return select_core(off,value);
     if(stop_at>=STOP_RESELECT && receipt.requests==4) {
         if(off!=LEGACY_WRAP || value!=COMMON_WRAPPER || receipt.simulated_window!=COMMON_PAGE ||
@@ -437,6 +470,7 @@ bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
             receipt.shadow_reads++;
             return true;
         }
+        if(complete_shadow())return false; /* Only a selector may follow word 233. */
         /* Match the next pointer without loading the refused halfword. */
         receipt.shadow_request_width=width;
         return false;
@@ -523,8 +557,12 @@ static bool expected_sequence(void) {
         unsigned offset=R11_BASE+2*supplied;
         for(unsigned i=0;i<supplied;i++)
             if(receipt.shadow_words[i]!=shadow_expected(i))return false;
-        if(receipt.shadow_reads!=supplied ||
-           receipt.shadow_request_width!=2 || receipt.detail!=offset || result.last_reg!=offset ||
+        if(receipt.shadow_reads!=supplied)return false;
+        if(complete_shadow()) {
+            if(receipt.shadow_request_width || receipt.refused!=1 || receipt.detail!=0x80 ||
+               receipt.offset!=0x80 || receipt.value!=COMMON_PAGE || result.last_reg!=offset-2 ||
+               r11_image(receipt.shadow_words,supplied)!=R11_VALID)return false;
+        } else if(receipt.shadow_request_width!=2 || receipt.detail!=offset || result.last_reg!=offset ||
            receipt.offset!=GEN2_WRAP || receipt.value!=D11_WRAPPER)return false;
     } else if(stop_at==STOP_CHIPCONTROL) {
         if(receipt.chipcontrol_width!=4 || receipt.chipcontrol_reads || receipt.detail!=CHIPCONTROL_OFFSET ||
@@ -553,8 +591,8 @@ static bool expected_sequence(void) {
            receipt.chipcontrol_reads!=1 || receipt.chipcontrol!=CHIPCONTROL_WORD ||
            receipt.completed_reads!=96+receipt.shadow_reads))return false;
         if(stop_at>=STOP_R11)
-            return receipt.core_steps==CORE_STEPS && receipt.requests==28 &&
-                receipt.callbacks==147+receipt.shadow_reads &&
+            return receipt.core_steps==CORE_STEPS && receipt.requests==28u+complete_shadow() &&
+                receipt.callbacks==147+receipt.shadow_reads+complete_shadow() &&
                 receipt.simulated_window==D11_PAGE && receipt.simulated_wrapper==D11_WRAPPER;
         if(receipt.simulated_window!=COMMON_PAGE || receipt.simulated_wrapper!=COMMON_WRAPPER)return false;
         if(stop_at==STOP_AFTER_SROM)
@@ -886,5 +924,12 @@ const struct pro112_stop_receipt *pro112_before_r11_footer_once(const struct lim
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac) {
     return observe_r11(map,empty_mac?STOP_R11_EMPTY_MAC:STOP_R11_SYNTHETIC_MAC,
+                       chip,erom,words,count,cc,ncc,pi,product,vendor,signature,revision);
+}
+
+const struct pro112_stop_receipt *pro112_before_selector29_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac) {
+    return observe_r11(map,empty_mac?STOP_AFTER_EMPTY_FOOTER:STOP_AFTER_SYNTHETIC_FOOTER,
                        chip,erom,words,count,cc,ncc,pi,product,vendor,signature,revision);
 }

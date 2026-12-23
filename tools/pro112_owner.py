@@ -151,17 +151,18 @@ def shadow_product_image(identity_folder, fullrom_folder):
 SHADOW_BATCH = "--synthetic-words25-63"
 R11_BEFORE_MAC = "--r11-before-mac"
 R11_STATIONS = ("--r11-synthetic-mac", "--r11-empty-mac")
+R11_FOOTERS = ("--r11-synthetic-footer", "--r11-empty-footer")
 
 
 def run_case(binary, mode, data, *, cuts):
-    # Each station variant exercises 9,489 faults in separate processes.
+    # The station and footer variants each exercise over 9,000 isolated faults.
     # Only the fault harness needs more time than a single replay.
     seconds = 30
     if binary == cuts and mode.startswith("--synthetic-word"):
         seconds = 180 if mode == SHADOW_BATCH else 60
     elif binary == cuts and mode == R11_BEFORE_MAC:
         seconds = 210
-    elif binary == cuts and mode in R11_STATIONS:
+    elif binary == cuts and mode in R11_STATIONS + R11_FOOTERS:
         seconds = 300
     subprocess.run([binary.resolve(), mode], input=data, timeout=seconds, check=True)
 
@@ -174,7 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
-                        help="replay verified R11 fields with synthetic and empty station addresses through word 232")
+                        help="replay verified R11 fields with both synthetic station fixtures through selector 29 refusal")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
@@ -219,7 +220,7 @@ if __name__ == "__main__":
                             cases.append((binary, SHADOW_BATCH, with_ids))
                             cases.append((binary, R11_BEFORE_MAC, measured + identity))
                             # Both fixed station variants take exactly the same evidence.
-                            for mode in R11_STATIONS:
+                            for mode in R11_STATIONS + R11_FOOTERS:
                                 cases.append((binary, mode, measured + identity))
     for binary, mode, data in cases:
         run_case(binary, mode, data, cuts=args.cuts)

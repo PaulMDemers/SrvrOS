@@ -587,6 +587,8 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
         data[last]=shadow_crc(data,last)^0xff;
         if(!(mask&(1u<<i)))data[last]^=1;
     }
+    if(full_only && mask==FULL_OK && !erased && signature==0x0634)
+        assert(data[466]==11 && data[467]==(populated?0x43:0xd5));
     for(unsigned i=0;i<3;i++)
         assert((shadow_crc(data,2*lengths[i])==0x9f)==!!(mask&(1u<<i)));
 }

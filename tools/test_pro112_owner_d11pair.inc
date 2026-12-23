@@ -6,14 +6,20 @@ enum d11_fault {
     DP_TARGET, DP_OFFSET, DP_LEGACY, DP_SHORT, DP_EARLY, DP_CONFIG, DP_STORE,
     DP_NEIGHBOR, DP_ALIAS, DP_WIDTH, DP_WRITE, DP_DMA, DP_EXTRA, DP_DIRTY,
     DP_CHANGED, DP_RETIRED, DP_REPEAT, DP_REWIND, DP_PRODUCT_INPUT, DP_VENDOR_INPUT, DP_SWAP,
-    DP_SIGNATURE_INPUT, DP_REVISION_INPUT, DP_HEADER_SWAP, DP_OK
+    DP_SIGNATURE_INPUT, DP_REVISION_INPUT, DP_HEADER_SWAP,
+    DP_OTHER_CRC, DP_NEXT_TARGET, DP_NEXT_OFFSET, DP_NEXT_SHORT, DP_NEXT_READ, DP_NEXT_CONFIG, DP_OK
 };
 static enum d11_fault dp_cut;
 static unsigned accepted,target_bit;
 static unsigned shadow_attempts,shadow_returned;
+static void d11_after_footer(void *os,unsigned off,unsigned n,unsigned value);
 
 static void d11_select(void *os,unsigned off,unsigned n,unsigned value) {
     unsigned i=selectors++-26;
+    if(i==2) {
+        d11_after_footer(os,off,n,value);
+        abort();
+    }
     assert(i<2 && accepted==i && chip_returned && loads==95 && halfwords==1 && caps==10);
     assert(n==4 && off==(i?0x70u:0x80u));
     assert((words[11+i]&0xfffu)==(i?0xc5u:0x05u) && value==(words[11+i]&0xfffff000u));
@@ -37,8 +43,9 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     assert(accepted==2 && selectors==28 && chip_returned && loads==95 && halfwords==1 && caps==10);
     unsigned i=shadow_attempts++;
     assert(i==shadow_returned && i<=shadow_words && (uintptr_t)p==(uintptr_t)aperture+0x3800+2*i);
-    if(dp_cut==DP_CHANGED && i==position) {
-        *p^=1u<<target_bit;
+    if((dp_cut==DP_CHANGED || dp_cut==DP_OTHER_CRC) && i==position) {
+        if(dp_cut==DP_OTHER_CRC)*p=empty_mac?0x430b:0xd50b;
+        else *p^=1u<<target_bit;
         (void)__real_osl_readw(p);
         abort();
     }
@@ -54,6 +61,7 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
         if(dp_cut==DP_RETIRED && i==position)*p^=1u<<target_bit;
         return value;
     }
+    assert(shadow_words!=SHADOW_COUNT || i<SHADOW_COUNT);
     unsigned total=0;
     unsigned long pa=0;
     switch(dp_cut) {
@@ -74,6 +82,35 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     default:break;
     }
     abort(); /* Even a zero return would be a failure. */
+}
+
+/* STA must request the primary ChipCommon selector immediately after the
+ * footer. Replace that call for the terminal fault cases, never return. */
+static void d11_after_footer(void *os,unsigned off,unsigned n,unsigned value) {
+    assert(shadow_words==SHADOW_COUNT && shadow_attempts==SHADOW_COUNT && shadow_returned==SHADOW_COUNT);
+    assert(accepted==2 && selectors==29 && off==0x80 && n==4 && value==0x18000000);
+    volatile uint16_t *next=(volatile uint16_t *)(aperture+0x3800/4)+SHADOW_COUNT;
+    unsigned total=0;
+    unsigned long pa=0;
+    switch(dp_cut) {
+    case DP_NEIGHBOR:(void)__real_osl_readw(next+1);break;
+    case DP_ALIAS:(void)__real_osl_readw((volatile uint16_t *)((uintptr_t)next+(1ull<<32)));break;
+    case DP_WIDTH:(void)osl_readb((volatile uint8_t *)next);break;
+    case DP_WRITE:osl_writew(0,next);break;
+    case DP_DMA:(void)osl_dma_alloc_consistent(NULL,4096,12,&total,&pa);break;
+    case DP_EXTRA:__real_osl_pci_write_config(os,0x80,4,0x18001000);break;
+    case DP_REPEAT:(void)__real_osl_readw(next-1);break;
+    case DP_REWIND:(void)__real_osl_readw(next-2-position);break;
+    case DP_NEXT_READ:(void)__real_osl_readw(next);break;
+    case DP_NEXT_CONFIG:(void)__real_osl_pci_read_config(os,off,n);break;
+    default:
+        if(dp_cut==DP_DIRTY)next[1]=1;
+        if(dp_cut==DP_NEXT_TARGET)value^=1u<<position;
+        if(dp_cut==DP_NEXT_OFFSET)off=position?0x70:0xac;
+        if(dp_cut==DP_NEXT_SHORT)n=2;
+        __real_osl_pci_write_config(os,off,n,value);
+    }
+    abort();
 }
 
 static void d11_case(const struct limine_memmap_response *map) {
@@ -121,7 +158,7 @@ static void d11_case(const struct limine_memmap_response *map) {
         return;
     }
     assert(r->entered && r->interrupted && !r->timed_out && r->exit_stable && r->exit_unmapped);
-    assert(r->unexpected==(dp_cut==DP_STALE_CHIP || dp_cut==DP_DIRTY ||
+    assert(r->unexpected==(dp_cut==DP_STALE_CHIP || dp_cut==DP_DIRTY || dp_cut==DP_OTHER_CRC ||
                            dp_cut==DP_CHANGED || dp_cut==DP_RETIRED));
     assert(r->allocated==3088 && r->peak==7264 && !r->timers);
     assert(chip_returned==(dp_cut!=DP_SKIP_CHIP) && r->chipcontrol_reads==(unsigned)chip_returned);
@@ -129,17 +166,25 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(accepted==(dp_cut<DP_TARGET?0u:dp_cut<=DP_STORE?position:2u));
     assert(r->simulated_window==(accepted?0x18001000u:0x18000000u));
     assert(r->simulated_wrapper==(accepted==2?0x18101000u:0x18100000u));
-    assert(shadow_attempts==(accepted==2?1u+shadow_returned:0u));
-    if((dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA) || dp_cut==DP_CHANGED || dp_cut==DP_REPEAT)
+    bool full=shadow_returned==SHADOW_COUNT;
+    assert(shadow_attempts==(accepted==2?shadow_returned+!full:0u));
+    if(full)assert(selectors==29);
+    if((dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA) || dp_cut==DP_CHANGED || dp_cut==DP_OTHER_CRC || dp_cut==DP_REPEAT)
         assert(shadow_returned==position);
     else if(accepted==2)assert(shadow_returned==shadow_words);
     check_shadow_receipt(r,shadow_returned);
-    assert(r->shadow_request_width==(dp_cut==DP_OK || dp_cut==DP_DIRTY || dp_cut==DP_RETIRED?2u:0u));
+    assert(r->shadow_request_width==(!full && (dp_cut==DP_OK || dp_cut==DP_DIRTY || dp_cut==DP_RETIRED)?2u:0u));
     if(dp_cut==DP_OK) {
         assert(shadow_returned==shadow_words);
-        assert(r->requests==28 && r->offset==0x70 && r->value==0x18101000);
-        assert(r->refused==2 && r->detail==0x3800+2*shadow_words);
-        assert(r->callbacks==147+shadow_words && r->cfg_reads==24);
+        if(full) {
+            check_footer(r);
+            assert(r->requests==29 && r->offset==0x80 && r->value==0x18000000);
+            assert(r->refused==1 && r->detail==0x80);
+        } else {
+            assert(r->requests==28 && r->offset==0x70 && r->value==0x18101000);
+            assert(r->refused==2 && r->detail==0x3800+2*shadow_words);
+        }
+        assert(r->callbacks==147+shadow_words+full && r->cfg_reads==24);
     }
 }
 
@@ -162,8 +207,11 @@ static void d11_faults(const struct limine_memmap_response *map) {
         else if(dp_cut==DP_SWAP)count=shadow_words>=4;
         else if(dp_cut==DP_SIGNATURE_INPUT || dp_cut==DP_REVISION_INPUT)count=shadow_words>=MAC_WORD?20:0;
         else if(dp_cut==DP_HEADER_SWAP)count=shadow_words>=MAC_WORD;
+        else if(dp_cut>=DP_OTHER_CRC && dp_cut<DP_OK)
+            count=shadow_words!=SHADOW_COUNT?0:dp_cut==DP_NEXT_TARGET?32:dp_cut==DP_NEXT_OFFSET?2:1;
         for(unsigned i=0;i<count;i++) {
             position=i;
+            if(dp_cut==DP_OTHER_CRC)position=FOOTER_WORD;
             if(dp_cut==DP_TARGET) { position=i%2;target_bit=i/2; }
             if(dp_cut==DP_CHANGED || dp_cut==DP_RETIRED) { position=i/16;target_bit=i%16; }
             if(dp_cut==DP_REPEAT)position=i+1;
@@ -185,15 +233,17 @@ static void d11_faults(const struct limine_memmap_response *map) {
     }
     if(shadow_words>=SIGNATURE_WORD) {
         unsigned first=shadow_words==SIGNATURE_WORD?FIRST_BATCH_WORD:
-                       shadow_words==MAC_WORD?SIGNATURE_WORD:MAC_WORD;
+                       shadow_words==MAC_WORD?SIGNATURE_WORD:shadow_words==FOOTER_WORD?MAC_WORD:FOOTER_WORD;
         for(unsigned i=first;i<shadow_words;i++) {
             assert(changed[i]==0xffff && retired[i]==0xffff && denied[i]==0x7f);
             printf("PASS word %u +%04x mutations=%04x/%04x denials=%02x%s\n",
                    i,0x3800+2*i,changed[i],retired[i],denied[i],
-                   shadow_words!=SHADOW_COUNT?"":empty_mac?" MAC=empty":" MAC=synthetic");
+                   shadow_words<FOOTER_WORD?"":empty_mac?" MAC=empty":" MAC=synthetic");
         }
         assert(denied[shadow_words]==0x7f);
         if(shadow_words==SHADOW_COUNT)
+            printf("PASS %u D11 pair faults and %s footer before selector 29 refusal\n",cases-1,empty_mac?"empty":"synthetic");
+        else if(shadow_words==FOOTER_WORD)
             printf("PASS %u D11 pair faults and %s MAC before footer refusal\n",cases-1,empty_mac?"empty":"synthetic");
         else if(shadow_words==MAC_WORD)
             printf("PASS %u D11 pair faults and R11 words 64-71 before station address refusal\n",cases-1);

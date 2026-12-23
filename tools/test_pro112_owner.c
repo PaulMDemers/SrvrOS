@@ -51,13 +51,38 @@ static uint32_t chip_sample,erom_sample;
 
 /* Only words 2, 3, 64 and 65 are captured. Check the count independently because
  * an untouched receipt slot and a synthetic zero have the same value. */
-enum { FIRST_BATCH_WORD=25, SIGNATURE_WORD=64, REVISION_WORD=65, MAC_WORD=72, SHADOW_COUNT=233 };
+enum { FIRST_BATCH_WORD=25, SIGNATURE_WORD=64, REVISION_WORD=65, MAC_WORD=72,
+       FOOTER_WORD=233, SHADOW_COUNT=234 };
 
 static uint16_t expected_shadow(unsigned i) {
     static const uint16_t prefix[MAC_WORD]={0x0001,0,0x0112,0x106b,[64]=0x0634,[65]=0x2420};
     static const uint16_t station[]={0x0200,0x0000,0x0001};
     if(i<MAC_WORD)return prefix[i];
+    if(i==FOOTER_WORD)return empty_mac?0xd50b:0x430b;
     return !empty_mac && i<MAC_WORD+3?station[i-MAC_WORD]:0;
+}
+
+/* Search all CRC bytes with the independent reflected R11 validator.
+ * Use the returned prefix, never the owner's generator. */
+static void check_footer(const struct pro112_stop_receipt *r) {
+    uint16_t image[SHADOW_COUNT];
+    memcpy(image,r->shadow_words,sizeof image);
+    assert(r11_image(image,SHADOW_COUNT)==R11_VALID);
+    unsigned matches=0;
+    for(unsigned byte=0;byte<256;byte++) {
+        image[FOOTER_WORD]=(byte<<8)|11;
+        if(r11_image(image,SHADOW_COUNT)==R11_VALID) {
+            assert(image[FOOTER_WORD]==r->shadow_words[FOOTER_WORD]);
+            matches++;
+        }
+    }
+    assert(matches==1);
+    image[FOOTER_WORD]=empty_mac?0x430b:0xd50b;
+    assert(r11_image(image,SHADOW_COUNT)==R11_CHECKSUM);
+    for(unsigned bit=0;bit<16;bit++) {
+        image[FOOTER_WORD]=r->shadow_words[FOOTER_WORD]^(1u<<bit);
+        assert(r11_image(image,SHADOW_COUNT)==(bit<8?R11_FORMAT:R11_CHECKSUM));
+    }
 }
 
 static void check_shadow_receipt(const struct pro112_stop_receipt *r,unsigned returned) {
@@ -101,7 +126,9 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case SIGNATURE_WORD:return pro112_before_r11_signature_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case MAC_WORD:return pro112_before_r11_mac_once(map,chip,erom,words,n,cc_sample,cc,
                                                   pi_sample,product,vendor,signature_sample,revision_sample);
-    case SHADOW_COUNT:return pro112_before_r11_footer_once(map,chip,erom,words,n,cc_sample,cc,
+    case FOOTER_WORD:return pro112_before_r11_footer_once(map,chip,erom,words,n,cc_sample,cc,
+                         pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
+    case SHADOW_COUNT:return pro112_before_selector29_once(map,chip,erom,words,n,cc_sample,cc,
                          pi_sample,product,vendor,signature_sample,revision_sample,empty_mac);
     default:abort();
     }
@@ -112,8 +139,11 @@ static void check_shadow_retries(const struct limine_memmap_response *map,uint32
         assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,SIGNATURE_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,MAC_WORD,product_sample,vendor_sample));
+    assert(!shadow_case(map,chip,erom,FOOTER_WORD,product_sample,vendor_sample));
     assert(!shadow_case(map,chip,erom,SHADOW_COUNT,product_sample,vendor_sample));
     assert(!pro112_before_r11_footer_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
+           PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,!empty_mac));
+    assert(!pro112_before_selector29_once(map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,
            PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample,signature_sample,revision_sample,!empty_mac));
 }
 
@@ -379,7 +409,11 @@ static void run_case(enum fault f,bool archived) {
                    (i==2 || i==3 || i==SIGNATURE_WORD || i==REVISION_WORD)?"Captured":"Synthetic",
                    0x3800+2*i,r->shadow_words[i],i+1);
     }
-    if(d11pair && f==WARM)
+    if(shadow_words==SHADOW_COUNT && f==WARM) {
+        check_footer(r);
+        printf("D11 +80=%08x +70=%08x selector %u +%x=%08x denied completed_reads=%u CRC unique\n",
+               r->simulated_window,r->simulated_wrapper,r->requests,r->offset,r->value,r->completed_reads);
+    } else if(d11pair && f==WARM)
         printf("D11 +80=%08x +70=%08x BAR0 +%x R%u denied completed_reads=%u\n",
                r->simulated_window,r->simulated_wrapper,r->detail,r->shadow_request_width,r->completed_reads);
     assert(r->entered && r->scrubbed && r->allocated && r->peak>=r->allocated && walks==2);
@@ -389,7 +423,7 @@ static void run_case(enum fault f,bool archived) {
 #ifdef PRO112_PRIVATE
         assert(r->allocated==(srom?3088u:gen2?2320u:2008u) && !r->timers);
         assert(r->peak==(srom?7264u:gen2?2360u:2024u));
-        assert(r->callbacks==(d11pair?147u+shadow_words:chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
+        assert(r->callbacks==(d11pair?147u+shadow_words+(shadow_words==SHADOW_COUNT):chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
         check_shadow_receipt(r,shadow_words);
@@ -407,13 +441,15 @@ static void run_case(enum fault f,bool archived) {
                     assert(!memcmp(r->offsets+14,second,sizeof second));
                     if(srom) {
                         assert(r->chipcontrol_reads==(unsigned)chipreply);
-                        assert(r->shadow_request_width==(d11pair?2u:0u));
+                        assert(r->shadow_request_width==(d11pair && shadow_words<SHADOW_COUNT?2u:0u));
                         if(chipreply) {
                             assert(r->chipcontrol_width==4 && !r->chipcontrol && r->chipcontrol==cc_sample[5]);
                             assert(r->completed_reads==96+shadow_words);
                             if(d11pair) {
-                                assert(r->requests==28 && r->core_steps==24);
-                                assert(r->refused==2 && r->detail==0x3800+2*shadow_words);
+                                assert(r->core_steps==24);
+                                if(shadow_words==SHADOW_COUNT)
+                                    assert(r->requests==29 && r->refused==1 && r->detail==0x80);
+                                else assert(r->requests==28 && r->refused==2 && r->detail==0x3800+2*shadow_words);
                                 assert(r->simulated_window==(words[11]&0xfffff000u));
                                 assert(r->simulated_wrapper==(words[12]&0xfffff000u));
                             } else {
@@ -442,7 +478,8 @@ static void run_case(enum fault f,bool archived) {
                 assert(r->pci_header==0x20010 && ep[0xac/4]==0x20010);
                 assert(r->cc_reads==4 && !memcmp(r->cc_values,cc_sample,sizeof r->cc_values));
             } else assert(r->requests==3 && r->simulated_window==0x1810a000 && !r->cc_reads && !r->wrapper_offset);
-            if(d11pair)assert(r->offset==0x70 && r->value==0x18101000);
+            if(shadow_words==SHADOW_COUNT)assert(r->offset==0x80 && r->value==0x18000000);
+            else if(d11pair)assert(r->offset==0x70 && r->value==0x18101000);
             else if(chipstop)assert(r->offset==0x70 && r->value==0x18100000);
             else assert(r->offset==0x80 && r->value==(srom?0x18001000u:gen2?0x18004000u:0x18000000u));
             assert(ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000);
@@ -502,8 +539,10 @@ int main(int argc,char **argv) {
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
-    empty_mac=argc==2 && !strcmp(argv[1],"--r11-empty-mac");
-    if(empty_mac || (argc==2 && !strcmp(argv[1],"--r11-synthetic-mac")))shadow_words=SHADOW_COUNT;
+    empty_mac=argc==2 && (!strcmp(argv[1],"--r11-empty-mac") || !strcmp(argv[1],"--r11-empty-footer"));
+    if(argc==2 && (!strcmp(argv[1],"--r11-empty-footer") || !strcmp(argv[1],"--r11-synthetic-footer")))
+        shadow_words=SHADOW_COUNT;
+    else if(empty_mac || (argc==2 && !strcmp(argv[1],"--r11-synthetic-mac")))shadow_words=FOOTER_WORD;
     else if(argc==2 && !strcmp(argv[1],"--r11-before-mac"))shadow_words=MAC_WORD;
     else if(argc==2 && !strcmp(argv[1],"--synthetic-words25-63"))shadow_words=SIGNATURE_WORD;
     else if(argc==2)for(unsigned i=0;i<FIRST_BATCH_WORD;i++)
@@ -537,6 +576,8 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             if(shadow_words==SHADOW_COUNT)
+                printf("PASS eleven %s footer exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
+            else if(shadow_words==FOOTER_WORD)
                 printf("PASS eleven %s MAC exit changes rejected after the intentional stop\n",empty_mac?"empty":"synthetic");
             else if(shadow_words==MAC_WORD)
                 puts("PASS eleven R11 words 64-71 exit changes rejected after the intentional stop");
@@ -554,6 +595,8 @@ int main(int argc,char **argv) {
 #endif
         run_case(WARM,true);
         if(shadow_words==SHADOW_COUNT)
+            printf("PASS Pro owner %s footer stop before selector 29\n",empty_mac?"empty":"synthetic");
+        else if(shadow_words==FOOTER_WORD)
             printf("PASS Pro owner %s MAC stop before R11 footer at +39d2\n",empty_mac?"empty":"synthetic");
         else if(shadow_words==MAC_WORD)puts("PASS Pro owner stop before R11 station address at +3890");
         else if(shadow_words==SIGNATURE_WORD)puts("PASS Pro owner stop before R11 signature at +3880");

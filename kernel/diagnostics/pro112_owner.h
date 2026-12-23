@@ -15,7 +15,7 @@ struct pro112_stop_receipt {
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
     unsigned shadow_request_width, shadow_reads;
     /* Captured words 2, 3, 64 and 65. Other replies are synthetic. */
-    uint16_t shadow_words[PRO112_R11_FOOTER_INDEX];
+    uint16_t shadow_words[PRO112_R11_FOOTER_INDEX+1];
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -231,6 +231,12 @@ const struct pro112_stop_receipt *pro112_before_r11_mac_once(const struct limine
 /* Two fixed synthetic station fixtures only. Stop before the format/CRC
  * halfword at +0x39d2. No station address or arbitrary image input. */
 const struct pro112_stop_receipt *pro112_before_r11_footer_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac);
+
+/* Compute the selected fixture's R11 footer. Refuse the ChipCommon
+ * primary selector at request 29 before changing the D11 window. */
+const struct pro112_stop_receipt *pro112_before_selector29_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor,uint16_t signature,uint16_t revision,bool empty_mac);
 
