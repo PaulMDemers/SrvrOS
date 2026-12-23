@@ -25,7 +25,12 @@ bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size){
 void process_revoke_reserved_append_path(const char *p){assert(!strcmp(p,path) && !path_busy && lookups==2 && !chmods);revocations++;}
 bool vfs_chmod(const char *p,uint64_t mode){assert(!strcmp(p,path) && mode==0600 && revocations==1);chmods++;return true;}
 int64_t process_path_utime(const char *p,uint64_t a,uint64_t m){assert(!strcmp(p,path) && a==11 && m==12);utimes++;return 0;}
-int64_t process_file_alloc(struct process *p,const struct vfs_node *n,const uint8_t *data,uint64_t size){(void)p;assert(n==&node && data==file_data && size==sizeof(file_data));allocations++;return 9;}
+int64_t process_file_alloc(struct process *p,const struct vfs_node *n,const uint8_t *data,uint64_t size){
+    (void)p;assert(n==&node);
+    if(n->type==VFS_NODE_NULL) assert(!data && !size);
+    else assert(data==file_data && size==sizeof(file_data));
+    allocations++;return 9;
+}
 static int64_t backend_result;
 bool vmm_user_range_mapped(uint64_t a,uint64_t n,bool w){
     (void)w;if(n>UINT64_MAX-a)return false;
@@ -98,6 +103,12 @@ int main(void){
     assert(syscall_open(path)==9 && lookups==1 && reads==1 && allocations==1);
     assert(syscall_chmod(path,0600)==0 && lookups==2 && chmods==1 && revocations==1);
     assert(syscall_utime(path,11,12)==0 && utimes==1);
+    /* Shell stdin redirects use SYS_OPEN. A device has no file snapshot. */
+    strcpy(path,"/dev/null");node.type=VFS_NODE_NULL;
+    creds=(struct process_credentials){.uid=10,.gid=20};access_result=SRV_ERR_ACCES;
+    assert(syscall_open(path)==SRV_ERR_ACCES && reads==1 && allocations==1);
+    access_result=0;
+    assert(syscall_open(path)==9 && reads==1 && allocations==2);
     struct isr_frame frame={.rax=SYS_FILE_STREAM};assert(namespace_syscall(&frame) && !syscall_io_safe(&frame));
     puts("file stream syscall: PASS");return 0;
 }

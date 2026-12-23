@@ -646,7 +646,8 @@ static int64_t write_buffer(uint64_t fd, const char *buffer, uint64_t length, bo
         return console_write_checked(fd,buffer,length,owned);
     }
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
-    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
+    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_NULL ||
+       file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
         return process_file_write(process_current(),fd,(const uint8_t *)buffer,length);
 #endif
     if(syscall_pipe_write_type(file->type))
@@ -688,7 +689,7 @@ static int64_t regular_user_io(uint64_t fd, void *buffer, uint64_t length,
     struct process_file *file = process_file_at(process_current(), fd);
     if (!user_buffer_ok(buffer, length, !writing)) result = SRV_ERR_FAULT;
     else if (!positional && (!file || (file->type != PROCESS_FILE_VFS &&
-             file->type != PROCESS_FILE_VFS_WRITE))) result = SRV_ERR_BADF;
+             file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL))) result = SRV_ERR_BADF;
     else if (positional) result = writing ?
         process_file_pwrite(process_current(), fd, buffer, length, offset) :
         process_file_pread(process_current(), fd, buffer, length, offset);
@@ -709,7 +710,7 @@ static int64_t syscall_write(uint64_t fd, const char *buffer, uint64_t length) {
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     if(file && (file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE))
         return process_file_pty_write_checked(process_current(),fd,length,pipe_user_copyin,(void *)buffer);
-    if (file && file->type == PROCESS_FILE_VFS_WRITE)
+    if (file && (file->type == PROCESS_FILE_VFS_WRITE || file->type == PROCESS_FILE_NULL))
         return regular_user_io(fd, (void *)buffer, length, true, false, 0);
 #endif
     return write_buffer(fd,buffer,length,false);
@@ -899,7 +900,7 @@ static int64_t read_buffer(uint64_t fd, char *buffer, uint64_t length, bool owne
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     return SRV_ERR_NOTSUP;
 #else
-    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE &&
+    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL &&
         file->type != PROCESS_FILE_PTY_MASTER && file->type != PROCESS_FILE_PTY_SLAVE) {
         return SRV_ERR_BADF;
     }
@@ -954,7 +955,8 @@ static int64_t syscall_read(uint64_t fd, char *buffer, uint64_t length) {
         struct pipe_user_iov out={&iov,1};
         return process_file_pty_read_checked(process_current(),fd,length,pipe_user_copyout,&out);
     }
-    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE))
+    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE ||
+                 file->type == PROCESS_FILE_NULL))
         return regular_user_io(fd, buffer, length, false, false, 0);
 #endif
     return read_buffer(fd,buffer,length,false);
@@ -1335,6 +1337,8 @@ static int64_t syscall_open(const char *user_path) {
 
     if(fs_stream_busy(path,false))return SRV_ERR_BUSY;
     const struct vfs_node *node = vfs_lookup(path);
+    if (node && node->type == VFS_NODE_NULL)
+        return process_file_alloc(process_current(), node, NULL, 0);
     const uint8_t *data;
     uint64_t size;
     if (node == NULL || !vfs_read_all(node, &data, &size)) {

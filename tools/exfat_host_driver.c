@@ -19,6 +19,17 @@
 #include <srvros/exfat.h>
 #include <srvros/vfs.h>
 #include <srvros/autotest_storage.h>
+/* Exercise real shared VFS exhaustion without tens of thousands of
+ * sidecar rewrites. Hold the other slots throughout mount and retry. */
+static void occupy_other_slots(unsigned keep) {
+    static char paths[VFS_MAX_NODES][32];
+    for (unsigned n=0;vfs_free_nodes()>keep;n++) {
+        assert(n<VFS_MAX_NODES);
+        snprintf(paths[n],sizeof(paths[n]),"/occupied-%u",n);
+        assert(vfs_register_directory(paths[n]));
+    }
+}
+
 static int fd;
 static uint64_t read_calls,read_bytes,write_bytes;
 static unsigned writes, flushes, fail_at, crash_at, fail_flush_at, crash_flush_at, tear_at;
@@ -445,7 +456,12 @@ int main(int argc, char **argv) {
         equal("/vol/resumed",(const uint8_t *)"saved",5);
         puts("allocation refusal before writes and successful retry PASS");close(fd);return 0;
     } else if(!strcmp(argv[2],"scale")) {
-        assert(vfs_count()>4096);
+        assert(vfs_count()>8192);
+        assert(vfs_lookup("/vol/bulk/f8192") && !vfs_lookup("/vol/bulk/F8192"));
+        assert(!exfat_write_file("/vol/bulk/F8192",(const uint8_t *)"duplicate",9));
+        assert(!vfs_lookup("/vol/bulk/F8192"));
+        assert(!exfat_creation_capacity("/vol/bulk",vfs_free_nodes(),1));
+        assert(!exfat_creation_capacity("/vol/bulk",UINT64_MAX,UINT64_MAX));
         const struct vfs_node *anchor=vfs_lookup("/vol/bulk/anchor.txt");assert(anchor);
         const void *private_data=anchor->private_data;const char *path=anchor->path;
         uint64_t inode=anchor->metadata.inode;
@@ -558,15 +574,16 @@ int main(int argc, char **argv) {
     } else if(!strcmp(argv[2],"file-capacity")) {
         char path[160],last[160]; unsigned count=0;
         if(!vfs_lookup("/vol/bulk")) assert(exfat_create_directory("/vol/bulk"));
+        occupy_other_slots(12);
         for(;;) {
             snprintf(path,sizeof(path),"/vol/bulk/file-%04u-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz.txt",count);
             if(!vfs_lookup(path) && !exfat_write_file(path,NULL,0)) break;
             strcpy(last,path); count++; assert(count<10000);
         }
-        assert(count>512 && exfat_is_writable("/vol") && !vfs_lookup(path));
+        assert(count>8192 && exfat_is_writable("/vol") && !vfs_lookup(path));
         unsigned before=writes;
         assert(!exfat_creation_capacity("/vol/new",1,0));
-        assert(exfat_creation_capacity("/vol/new",0,1));
+        assert(!exfat_creation_capacity("/vol/new",0,1));
         assert(!exfat_creation_capacity("/vol/new",UINT64_MAX,0) && writes==before);
         assert(exfat_write_file(last,NULL,0));
         const struct vfs_node *meta=vfs_lookup("/vol/.srvros/meta"); assert(meta && meta->size>65536);
@@ -578,13 +595,14 @@ int main(int argc, char **argv) {
         assert(exfat_is_writable("/vol"));
         printf("file table exhaustion and >64KiB sidecar remount PASS files=%u\n",count);
     } else if(!strcmp(argv[2],"dir-capacity")) {
+        occupy_other_slots(2060);
         char path[40],last[40]; unsigned count=0;
         for(;;) {
             snprintf(path,sizeof(path),"/vol/directory-%04u",count);
             if(!exfat_create_directory(path)) break;
             strcpy(last,path); count++; assert(count<10000);
         }
-        assert(count>128 && exfat_is_writable("/vol") && !vfs_lookup(path));
+        assert(count>2048 && exfat_is_writable("/vol") && !vfs_lookup(path));
         assert(exfat_delete_directory("/vol/directory-0000"));
         assert(exfat_creation_capacity("/vol/reused-hole",0,1));
         assert(exfat_create_directory("/vol/reused-hole"));

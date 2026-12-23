@@ -63,7 +63,7 @@ class TestSyncContent(unittest.TestCase):
                 (b'end_generation=12', b'end_generation=10'),
                 (b'end_generation=12', b'end_generation=13'),
                 (b'live_size=65573', b'live_size=65535'),
-                (b'live_size=65573', b'live_size=16777217'),
+                (b'live_size=65573', b'live_size=134217729'),
                 (b'committed_size=65536', b'committed_size=65535'),
                 (b'committed_size=65536', b'committed_size=65573'),
                 (b'append_calls=1', b'append_calls=0'),
@@ -104,7 +104,7 @@ class TestSyncContent(unittest.TestCase):
                    (b'pid=7 id=100 slot=', b'pid=8 id=100 slot='),
                    (b'start_us=101', b'start_us=99'), (b'end_us=130', b'end_us=141'),
                    (b'end_us=130', b'end_us=100'), (b'identity=10', b'identity=0'),
-                   (b'slot=0 identity', b'slot=192 identity'), (b'size=65536', b'size=16777217'),
+                   (b'slot=0 identity', b'slot=192 identity'), (b'size=65536', b'size=134217729'),
                    (b'ok=1 dirty_after=0', b'ok=0 dirty_after=0'),
                    (b'ok=1 dirty_after=0', b'ok=1 dirty_after=1')]
         for before, after in changes:

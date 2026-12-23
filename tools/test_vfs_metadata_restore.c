@@ -37,7 +37,41 @@ static void unchanged_refusal(const char *prefix,struct vfs_metadata_restore *e,
  for(uint64_t i=0;i<n;i++)assert(!memcmp(&before[i],&vfs_node_at(i)->metadata,sizeof *before));
  free(before);
 }
+/* Full live-set permutation with both low and high slots, followed by an
+ * outside collision at the last record. No temporary heap is available. */
+static void large_restore(void) {
+    enum { COUNT = VFS_MAX_NODES - 2 };
+    static struct vfs_metadata_restore batch[COUNT];
+    static char paths[COUNT][28];
+    fail_alloc=false;
+    vfs_init();
+    assert(vfs_register_directory("/work"));
+    for (unsigned i=0;i<COUNT;i++) {
+        snprintf(paths[i],sizeof(paths[i]),"/work/src%u",i);
+        assert(vfs_register_file(paths[i],0,NULL,read_test));
+        batch[i].node=vfs_lookup(paths[i]);
+        assert(batch[i].node);
+        batch[i].metadata=batch[i].node->metadata;
+    }
+    assert(vfs_free_nodes()==0 && !vfs_register_directory("/overflow"));
+    for (unsigned i=0;i<COUNT;i++)
+        batch[i].metadata.inode=batch[(i+1)%COUNT].node->metadata.inode;
+    fail_alloc=true;
+    assert(vfs_restore_metadata("/work",batch,COUNT));
+    for (unsigned i=0;i<COUNT;i++)
+        assert(batch[i].node->metadata.inode==batch[i].metadata.inode);
+    batch[COUNT-1].metadata.inode=vfs_lookup("/")->metadata.inode;
+    unchanged_refusal("/work",batch,COUNT);
+    batch[COUNT-1].metadata.inode=batch[0].metadata.inode;
+    unchanged_refusal("/work",batch,COUNT);
+    batch[COUNT-1].node=(const struct vfs_node *)((const char *)batch[0].node+1);
+    unchanged_refusal("/work",batch,COUNT);
+    fail_alloc=false;
+    vfs_init();
+}
+
 int main(void){
+ large_restore();
  setup(544);assert(vfs_lookup("/work/.srvros/meta")->metadata.inode==1114);unsigned shifted=0;
  for(unsigned i=0;i<568;i++){assert(vfs_set_metadata(entries[i].node->path,&entries[i].metadata));if(entries[i].node->metadata.inode!=entries[i].metadata.inode){assert(i<75 && entries[i].node->metadata.inode==entries[i].metadata.inode+1);shifted++;}}
  assert(shifted==75); /* Same cascade shape as the physical diff,not causality proof. */

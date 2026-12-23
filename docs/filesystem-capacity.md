@@ -7,14 +7,13 @@ its older limits.
 
 | Resource | Budget | Allocation |
 | --- | ---: | --- |
-| exFAT files per volume | 8,192 | Stable blocks of 64 file records and paths |
-| exFAT directories per volume | 2,048, including mount root | Stable blocks of 64 directory records |
+| exFAT files and directories, including mount roots | Shared VFS node pool | Stable blocks of 64 records of each type |
 | Mounted exFAT volumes | 4 | Independent tables and metadata scratch |
 | VFS nodes across all filesystems | 32,768 | Bootstrap block of 256, then stable blocks of 256 |
-| exFAT path | 159 bytes plus terminator | Unchanged |
+| exFAT path | 1,023 bytes plus terminator | Unchanged |
 
-These are admission budgets, not preallocated arrays or a promise that every
-combination fits available RAM. `vfs_free_nodes()` reports unused budget;
+Boot files, mount roots, directories and temporary metadata files all
+consume VFS slots. Memory and disk space can limit admission earlier. `vfs_free_nodes()` reports unused budget;
 `vfs_reserve_nodes()` attempts the corresponding memory allocation. Before disk
 mutation, exFAT reserves file/directory blocks, VFS nodes, metadata replacement
 nodes and serialization scratch. An allocation refusal at that stage performs
@@ -30,16 +29,20 @@ reuses that bounded high-water allocation. Kernel heap initialization precedes
 VFS imports so larger boot archives can allocate nodes safely.
 
 The VFS keeps a sorted dense list of live slot IDs. Indexed enumeration is
-constant-time and preserves slot order; prefix removal compacts it once. Path
-and inode lookup remain linear. exFAT still rewrites the complete metadata sidecar
+constant-time and preserves slot order. Prefix removal compacts it once.
+Path lookup selects a hash bucket with ASCII folding, then checks exact
+spelling. exFAT checks the same bucket for case collisions. Batch inode
+restoration validates the entire request before publishing metadata and
+uses a bounded index to resolve displaced IDs. exFAT still rewrites the complete metadata sidecar
 on each ordinary mutation. The scratch buffer grows on demand to a worst-case
 bound derived from the node/path budgets, and cannot move while a nested sidecar
 write references it. The sidecar and exFAT disk formats are unchanged.
 
 Use [workspace admission and verified archival](ubuntu-device-agent-setup.md#workspace-log-capacity-and-verified-archival)
 even with the larger budget. Retention never deletes unknown files automatically.
-Linux preflight reads limits from the checkout: validate and install the matching
-payload before relying on increased capacity on physical media.
+The Linux archival tool keeps the previous per-volume budgets to admit
+media used with earlier installed kernels. Verify the matching payload
+on the target before relying on additional capacity.
 
 ## Validation
 
@@ -55,11 +58,11 @@ media, exercises save/remount/reopen and automatic return, checks preserved file
 and retains the consumed-request and read-only-failure negative cases. It does
 not install or reboot the host.
 
-The host scale fixture imports 5,000 files, grows/reuses 96 files and 320
+The host scale fixture imports 12,000 files, grows/reuses 96 files and 320
 directories, verifies retained references and identities, edits/renames/remounts,
 and checks exact contents with an independent parser and `fsck.exfat`. Allocation
 faults cover mount rollback/retry and mutation refusal before writes. The hardening
-suite additionally reaches both budgets, serializes a large metadata sidecar,
+suite reaches VFS exhaustion with both files and directories, serializes a large metadata sidecar,
 reuses directory holes at exhaustion, and injects write/flush/power-cut failures.
 
 ## Transaction-local read reuse
