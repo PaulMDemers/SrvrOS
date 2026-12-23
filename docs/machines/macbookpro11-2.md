@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### ChipControl echo comparison · 23 December 2026
+
+**Omitting the first ChipControl store left the hosted request sequence
+unchanged.** All eight [comparison runs](macbookpro11-2-bcm4360-query.md#suppressing-the-first-store-in-the-hosted-query)
+at `e040ef81a` selected the same D11 and ChipCommon windows. All 472
+interruptions matched their expected prefixes. Both bounded owner
+variants still refuse the first store after 330 reads.
+
+The separate [Linux test](macbookpro11-2-bcm4360-query.md#protected-continuation-to-pmu-control)
+kept both simulated BARs inaccessible, suppressed three writes and
+stopped at the unanswered PMU control read at +0x600. The 816 cases
+agreed across normal and sanitized builds. Both builds also passed
+158,944 injected faults each, with all 68 owner results matching the
+previous baseline. All 187 Pro Python tests and 376 input length checks
+passed. Same STA object and companion pins as `1037d2f39`.
+
+The PMU capabilities at +0x604 cannot supply the missing control value.
+Keep [native attachment and DMA on hold](macbookpro11-2-bcm4360-reset-trial.md).
+This work made no hardware accesses or changes to boot policy.
+
 ### ChipCommon return and ChipControl write refusal · 23 December 2026
 
 **Both station fixtures reached the first BAR write after 330 reads.
@@ -1270,6 +1290,13 @@ The private object itself is uninstrumented. No device access, bus master
 grant, packet mappings, queue publication or native policy change.
 Next establish independent evidence for +88 and +d4 before relying on
 either value, and keep the synthetic revision separate from approval.
+
+### Complete access comparison · 21 December 2026
+
+At 075dbc1c1, main ed685b4dd and open PRs reviewed. Account for all
+refusals in the Pro descriptor replay and compare with Air accessors
+in host RAM. Next checkpoint is a separate synthetic acceptance test.
+No change to native policies or DMA.
 
 ### Descriptor storage replay · 21 December 2026
 

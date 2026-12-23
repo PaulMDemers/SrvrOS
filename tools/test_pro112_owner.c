@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef PRO112_ROM_FAULTS
+#if defined(PRO112_ROM_FAULTS) || defined(PRO112_AFTER_ECHO)
 #include <sys/mman.h>
 #endif
 #include <sys/wait.h>
@@ -342,6 +342,8 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
 
 #ifdef PRO112_ROM_FAULTS
 #include "test_pro112_owner_erom.inc"
+#elif defined(PRO112_AFTER_ECHO)
+#include "test_pro112_owner_after.inc"
 #endif
 
 static void run_case(enum fault f,bool archived) {
@@ -368,6 +370,11 @@ static void run_case(enum fault f,bool archived) {
     struct limine_memmap_entry *entries[]={&area};
     struct limine_memmap_response map={.entry_count=1,.entries=entries};
     assert(!pro112_stop_attach(NULL,NULL));
+#ifdef PRO112_AFTER_ECHO
+    assert(archived && chipwrite && f==WARM);
+    after_echo_cases(&map);
+    return;
+#endif
 #ifdef PRO112_ROM_FAULTS
     if(d11pair) { d11_faults(&map);return; }
     if(chipstop || chipreply) { chip_faults(&map);return; }
@@ -565,9 +572,15 @@ int main(int argc,char **argv) {
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
+#ifdef PRO112_AFTER_ECHO
+    assert(argc==2 && (!strcmp(argv[1],"--after-echo-empty") || !strcmp(argv[1],"--after-echo-synthetic")));
+    empty_mac=!strcmp(argv[1],"--after-echo-empty");
+    chipwrite=true;
+#else
     empty_mac=argc==2 && (!strcmp(argv[1],"--r11-empty-mac") || !strcmp(argv[1],"--r11-empty-footer") ||
                          !strcmp(argv[1],"--chipwrite-empty"));
     chipwrite=argc==2 && (!strcmp(argv[1],"--chipwrite-empty") || !strcmp(argv[1],"--chipwrite-synthetic"));
+#endif
     if(chipwrite || (argc==2 && (!strcmp(argv[1],"--r11-empty-footer") || !strcmp(argv[1],"--r11-synthetic-footer"))))
         shadow_words=SHADOW_COUNT;
     else if(empty_mac || (argc==2 && !strcmp(argv[1],"--r11-synthetic-mac")))shadow_words=FOOTER_WORD;
@@ -599,6 +612,11 @@ int main(int argc,char **argv) {
             assert(fread(&revision_sample,sizeof revision_sample,1,stdin)==1);
         }
         assert(getchar()==EOF && !ferror(stdin));
+#ifdef PRO112_AFTER_ECHO
+        assert(chipwrite);
+        run_case(WARM,true);
+        return 0;
+#endif
 #ifndef PRO112_ROM_FAULTS
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);

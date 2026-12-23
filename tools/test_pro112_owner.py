@@ -3,13 +3,28 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pro112_owner import (chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
+from pro112_owner import (after_echo_image, chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
                           run_case, shadow_board_image, shadow_identity_image, shadow_product_image, srom_control)
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
 
 class OwnerInputs(unittest.TestCase):
+    def test_after_echo_subsystem(self):
+        data = bytearray(878)
+        board = bytes.fromhex("12016b1034062024")
+        struct.pack_into("<I", data, 256 + 0x2c, 0x0134106b)
+        self.assertEqual(after_echo_image(bytes(data), board), bytes(data) + board)
+        for value in (0x0112106b, 0x013414e4, 0x106b0134, 0, 0xffffffff):
+            wrong = bytearray(data)
+            struct.pack_into("<I", wrong, 256 + 0x2c, value)
+            with self.assertRaises(ValueError):
+                after_echo_image(wrong, board)
+        for raw, fields in ((data[:-1], board), (data + b"x", board), (data, board[2:]),
+                            (data, b"\x34\x01" + board[2:])):
+            with self.assertRaises(ValueError):
+                after_echo_image(raw, fields)
+
     @patch("pro112_owner.subprocess.run")
     def test_shadow_batch_timeout(self, run):
         owner, cuts = Path("test-owner"), Path("test-owner-cuts")
@@ -29,6 +44,8 @@ class OwnerInputs(unittest.TestCase):
                                       (cuts, "--r11-empty-footer", 300),
                                       (owner, "--chipwrite-synthetic", 30),
                                       (owner, "--chipwrite-empty", 30),
+                                      (owner, "--after-echo-synthetic", 30),
+                                      (owner, "--after-echo-empty", 30),
                                       (cuts, "--chipwrite-synthetic", 300),
                                       (cuts, "--chipwrite-empty", 300),
                                       (cuts, "--chipcontrol-stop", 30)):

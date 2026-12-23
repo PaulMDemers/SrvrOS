@@ -13031,7 +13031,18 @@ PRO112_OWNER_CC := $(PRO112_ATTACH_CC) -no-pie -DSRVROS_PRO112_OWNER -I shared/i
 PRO112_OWNER_TEST := tools/test_pro112_owner.c tools/test_pro112_owner_erom.inc tools/test_pro112_owner_return.inc tools/test_pro112_owner_pi.inc \
                      tools/test_pro112_owner_srom.inc tools/test_pro112_owner_chipstop.inc tools/test_pro112_owner_d11pair.inc \
                      $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
-.PHONY: test-pro112-owner test-pro112-owner-local
+.PHONY: test-pro112-owner test-pro112-owner-local test-pro112-after-echo-local
+test-pro112-after-echo-local: $(PRO112_OWNER_TEST) tools/test_pro112_owner_after.inc $(BCM4360_DIR)/sta.o
+	@test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_PCIEPI_SESSION))" && \
+		test -n "$(strip $(PRO112_CHIPWORD_SESSION))" && test -n "$(strip $(PRO112_SHADOWID_SESSION))" && test -n "$(strip $(PRO112_FULLROM_SESSION))" || \
+		{ echo "Protected continuation requires clock, EROM, Gen2, ChipControl, shadow identity and full ROM sessions" >&2; exit 1; }
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $(BCM4360_DIR)/sta.o" | sha256sum -c -
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE -DPRO112_AFTER_ECHO -Wl,--wrap=osl_malloc,--wrap=osl_mfree,--wrap=osl_readl,--wrap=osl_writel,--wrap=pro112_stop_attach,--wrap=osl_pci_write_config,--wrap=osl_pci_read_config \
+		$< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-after-echo"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-after-echo" "$(PRO112_CLOCK_SESSION)" --after-echo \
+		--erom "$(PRO112_SESSION)" --pciepi "$(PRO112_PCIEPI_SESSION)" --chipword "$(PRO112_CHIPWORD_SESSION)" \
+		--shadow-product "$(PRO112_SHADOWID_SESSION)" "$(PRO112_FULLROM_SESSION)"
+
 test-pro112-owner: $(PRO112_OWNER_TEST)
 	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test
 	ulimit -c 0; timeout 30 build/pro112-owner/test

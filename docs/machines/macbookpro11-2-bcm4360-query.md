@@ -97,6 +97,9 @@ access.
   ChipControl inputs and storing or suppressing the first RAM write.
   `make test-pro112-echo-cuts-local` also interrupts every isolated DMA
   probe in a fresh process for each of the eight scenarios.
+- `make test-pro112-after-echo-local` uses the six archive inputs for
+  the complete R11 owner replay. Its separate Linux executable links
+  the same owner objects and adds test-only callback wrappers.
 - `make test-pro112-attach-local` retains the original comparison and
   descriptor, allocation failure, radio and board controls.
 
@@ -1116,6 +1119,51 @@ DMA protection. All 472 injected interruptions matched the corresponding
 uninterrupted prefixes. Each stopped before query and detach, with no
 DMA grant, packet mapping or retry. The normal and sanitized host
 builds agreed. This comparison cannot establish hardware side effects.
+
+## Protected continuation to PMU control
+
+The [Linux test](../../tools/test_pro112_owner_after.inc) uses the
+same verified inputs as the write refusal. After selector 30 it makes
+the 32 KiB register array and the 2 MiB device RAM array inaccessible.
+STA can still allocate from the separate CPU pool. A test wrapper
+checks the exact requests in order, tracks its own selector pair,
+supplies PCI read 25 from the saved endpoint and consumes the three
+attempted writes at +0x28, +0x58 and +0x5c without accessing either
+array. The last stop is the **unanswered** read at +0x600. No PMU
+control value is inferred from +0x604.
+
+Each of the 13 events from the first write through that read is a
+separate stopping point in a fresh child. The test passes the last
+request through to the unchanged adapter for refusal. Only the original
+stop at 331 can yield a successful owner receipt. The other 12 are
+deliberately outside that policy. The owner's PCI copy still selects
+ChipCommon. Its receipt always accounts for 330 completed BAR reads,
+zero completed BAR writes and no DMA. Page access returns only after
+interruption for the owner to check and erase the scratch storage.
+
+Between selector 32 and PCI read 25, STA requests two more allocations
+and frees two blocks. The pool cursor never moves back on a free.
+
+| Event | Bytes outstanding | Pool high-water mark |
+| --- | ---: | ---: |
+| Through selector 32 | 3,088 | 7,264 |
+| Allocate 4,096 | 7,184 | 11,376 |
+| Allocate 3,179 | 10,363 | 14,571 |
+| Free 4,096 | 6,267 | 14,571 |
+| Free earlier 768 | 5,499 | 14,571 |
+
+For each allocation, a null return and a separate real allocator
+refusal both led to error 1, no PCI read 25 and zero bytes outstanding.
+The refusal test requests the full capacity of an already occupied
+pool. In contrast, directly interrupting at PCI read 25 leaves 5,499
+bytes outstanding for the owner to scrub. Scrubbing does not establish
+that STA performed its own cleanup.
+
+Both station fixtures on each RP03 profile ran the 13 stops and four
+allocation failures with a stable exit and eleven changed exits apiece.
+All 816 children agreed across normal and sanitized builds. Separate
+checks on copies reject each changed bit in the address, width, value,
+primary and wrapper and every wrong operation type.
 
 ## Shadow replay stops
 

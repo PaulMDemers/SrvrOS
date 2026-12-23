@@ -154,6 +154,16 @@ R11_STATIONS = ("--r11-synthetic-mac", "--r11-empty-mac")
 R11_FOOTERS = ("--r11-synthetic-footer", "--r11-empty-footer")
 CHIP_WRITES = ("--chipwrite-synthetic", "--chipwrite-empty")
 FULL_BATCHES = R11_STATIONS + R11_FOOTERS + CHIP_WRITES
+AFTER_ECHO = ("--after-echo-synthetic", "--after-echo-empty")
+
+
+def after_echo_image(measured, identity):
+    # Read 25 comes from the saved endpoint, never from the R11 product.
+    require(len(measured) == 135*4 + 8 + 76*4 + 4*4 + 2 + 4 + 4 and
+            struct.unpack_from("<I", measured, 256 + 0x2c)[0] == 0x0134106b,
+            "unexpected Pro PCI subsystem")
+    require(identity == bytes.fromhex("12016b1034062024"), "unexpected R11 board fields")
+    return measured + identity
 
 
 def run_case(binary, mode, data, *, cuts):
@@ -179,7 +189,10 @@ if __name__ == "__main__":
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
                         help="replay both R11 fixtures through the ChipControl write refusal")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
+    parser.add_argument("--after-echo", action="store_true", help="dedicated protected BAR continuation test")
     args = parser.parse_args()
+    if args.after_echo and (args.cuts or not args.shadow_product):
+        parser.error("--after-echo requires --shadow-product and a separate executable without --cuts")
     if (args.cuts or args.pciepi) and not args.erom:
         parser.error("--cuts and --pciepi require --erom")
     if args.chipword and not args.pciepi:
@@ -208,6 +221,11 @@ if __name__ == "__main__":
             if args.chipword:
                 measured = shadow + control + chipcontrol_image(args.chipword, pci)
                 identity = shadow_board_image(*args.shadow_product) if args.shadow_product else None
+                if args.after_echo:
+                    image = after_echo_image(measured, identity)
+                    for mode in AFTER_ECHO:
+                        run_case(args.executable, mode, image, cuts=None)
+                    raise SystemExit(0)
                 for binary in (args.executable, args.cuts):
                     if binary:
                         for mode in ("--chipcontrol-archive", "--d11-pair", "--synthetic-shadow",
