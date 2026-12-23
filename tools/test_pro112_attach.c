@@ -1700,12 +1700,15 @@ int main(int argc,char **argv) {
         const char *names[]={"split","frozen","shared","clear-update"};
         for(unsigned i=0;i<4;i++)
             if(!strcmp(argv[8],names[i]))pmu_view=(enum pmu_view)(i+1);
-        /* Select only the 68 predefined patterns. No device addresses. */
-        unsigned seed;
-        char extra;
-        assert(pmu_view && sscanf(argv[9],"%2u%c",&seed,&extra)==1 && seed<68);
-        static const uint32_t patterns[]={0,UINT32_MAX,0xaaaaaaaa,0x55555555};
-        pmu_value=seed<4?patterns[seed]:((1u<<((seed-4)/2))^(seed&1?UINT32_MAX:0));
+        assert(pmu_view);
+        if(!strcmp(argv[9],"warm"))pmu_value=0x01770381;
+        else {
+            unsigned seed;
+            char extra;
+            assert(sscanf(argv[9],"%2u%c",&seed,&extra)==1 && seed<68);
+            static const uint32_t patterns[]={0,UINT32_MAX,0xaaaaaaaa,0x55555555};
+            pmu_value=seed<4?patterns[seed]:((1u<<((seed-4)/2))^(seed&1?UINT32_MAX:0));
+        }
         echo_case(8,argv);
         assert(pmu_events==8);
         return 0;

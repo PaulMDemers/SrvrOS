@@ -30,6 +30,9 @@ def fixture(empty=False, chip=0):
     select(35, 333, 4096)
     select(37, 333, 0)
     rows.extend(["BAR 2 334 38 18000000 18100000 R4 600 0", "BAR 2 335 38 18000000 18100000 W4 600 200"])
+    for n in range(39, 53, 2):
+        select(n, 335, 4096 if n in (39, 43, 47, 49) else 0)
+    rows.append("BAR 2 336 52 18000000 18100000 R4 608 0")
     return rows, words
 
 

@@ -573,8 +573,10 @@ int main(int argc,char **argv) {
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
 #ifdef PRO112_AFTER_ECHO
-    assert(argc==2 && (!strcmp(argv[1],"--after-echo-empty") || !strcmp(argv[1],"--after-echo-synthetic")));
-    empty_mac=!strcmp(argv[1],"--after-echo-empty");
+    assert(argc==2);
+    replay_pmu=!strcmp(argv[1],"--pmu-empty") || !strcmp(argv[1],"--pmu-synthetic");
+    assert(replay_pmu || !strcmp(argv[1],"--after-echo-empty") || !strcmp(argv[1],"--after-echo-synthetic"));
+    empty_mac=!strcmp(argv[1],"--after-echo-empty") || !strcmp(argv[1],"--pmu-empty");
     chipwrite=true;
 #else
     empty_mac=argc==2 && (!strcmp(argv[1],"--r11-empty-mac") || !strcmp(argv[1],"--r11-empty-footer") ||
@@ -611,6 +613,12 @@ int main(int argc,char **argv) {
             assert(fread(&signature_sample,sizeof signature_sample,1,stdin)==1);
             assert(fread(&revision_sample,sizeof revision_sample,1,stdin)==1);
         }
+#ifdef PRO112_AFTER_ECHO
+        if(replay_pmu) {
+            assert(rp[18]==0x11000e && fread(&pmu_sample,sizeof pmu_sample,1,stdin)==1);
+            assert(pmu_sample==0x01770381);
+        }
+#endif
         assert(getchar()==EOF && !ferror(stdin));
 #ifdef PRO112_AFTER_ECHO
         assert(chipwrite);

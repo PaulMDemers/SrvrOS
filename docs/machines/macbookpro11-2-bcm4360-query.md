@@ -18,6 +18,10 @@ The owner models selectors 29 and 30 in RAM, then interrupts STA before
 its first BAR store, a four-byte ChipControl echo at +0x28.
 Neither path is in a Pro boot image.
 
+The [warm PMU measurement](#measured-warm-pmu-control) extends the
+separate protected host test through request 336 at +0x608. Synthetic
+status replies then reach two different requests at 337.
+
 ## What ran on this card
 
 The successful Ubuntu measurement was a temporary modification of the
@@ -1209,6 +1213,59 @@ The decoder checks the two snapshots, exact offset and width, profile,
 fence and teardown. A pre-attachment sample cannot establish the later
 readbacks after STA has requested changes. The bounded owner continues
 to refuse the first store at 331.
+
+## Measured warm PMU control
+
+On 23 December release `f7de595a4c9ee2d2` read **0x01770381** twice at
+fixed +0x3600 before attachment. The +0x3604 guard was 0x10a22b11.
+NOILPONW was set and PLL update was clear. Both snapshots agreed.
+Only the fixed window was sampled, before any STA requests.
+
+Add `PRO112_PMUCTL_SESSION="$pmu"` to either
+`make test-pro112-pmu-views-local` or `make test-pro112-after-echo-local`
+with the usual local archives. The decoder checks the fence, interrupt
+and remapper samples, cleanup and the exact measured pair. The clock
+and PMU sessions must both have RP03 0x11000e. The protected test
+also requires a matching ChipControl session. The 0x10000e profile
+retains the original stops without this input.
+
+The extra 16 full traces assume that banked +0x600 initially returns
+the fixed sample. STA requested the unchanged 0x01770381 at BAR 335.
+With the frozen, shared and clear-update models, both later fixed
+writes requested 0x01770781. Only the shared model retained bit 0x400
+on readback. The split control case used zero on the fixed page and
+requested 0x400 there. All other events matched the respective zero
+traces. These results cannot establish the effects of a physical store.
+
+The measured replay supplies exactly one reply after selector 30 to a
+BAR read, at request 334. One stop refuses the echo at 335. Later
+stops suppress it and follow selectors 39–52, selecting D11, ChipCommon,
+D11, ChipCommon, D11, D11 again and ChipCommon. The first attempt
+to model the next BAR request directly caught the missing selectors.
+The last stop refuses the four-byte read at +0x608 (BAR 336). Its
+hardware value is unknown. Both simulated BARs stayed inaccessible.
+The 16 additional stops, two station fixtures and 12 exit variations
+added 384 cases. All 1,200 protected cases and 1,104 full traces
+agreed in normal and ASan/UBSan builds of the host code.
+
+### Synthetic PMU status branches
+
+A separate sweep varies only the +0x608 reply, using the same 68
+patterns as the control sweep. An exploratory run of the zero-status
+script stopped on an unexpected write in 34 cases. The protected
+test now checks both paths up to BAR request 337 for both stations.
+
+| Bit 0x100 of synthetic status | Selector requests after 336 | Refused request at 337 |
+| --- | --- | --- |
+| Clear in 34 inputs | 53–58 select D11, ChipCommon, ChipCommon | Read four bytes at +0x1e0 |
+| Set in 34 inputs | None | Write 0x80000000 at +0x66c |
+
+For zero and 0x100, each intervening selector and each final request
+also gets all eleven exit changes. The other 66 cases per station
+stop at 337 with a stable exit. These 324 additional cases bring
+the protected total to 1,524. No +0x66c store is consumed and no
++0x1e0 reply is supplied. The observed split applies to the tested
+patterns. It gives no basis for assuming zero on the card.
 
 ## Shadow replay stops
 

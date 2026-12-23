@@ -29,6 +29,10 @@ def check_boundary(events, words, empty, chip):
         "CFG 2 333 37 80 18000000", "CFG 2 333 38 70 18100000",
         f"BAR 2 334 38 {common} R4 600 0", f"BAR 2 335 38 {common} W4 600 200",
     ])
+    for i, pair in enumerate((d11, common, d11, common, d11, d11, common)):
+        base, wrapper = pair.split()
+        prefix.extend([f"CFG 2 335 {39+2*i} 80 {base}", f"CFG 2 335 {40+2*i} 70 {wrapper}"])
+    prefix.append(f"BAR 2 336 52 {common} R4 608 0")
     i = events.index(start)
     require(events[i:i+len(prefix)] == prefix and events.count(prefix[-1]) == 1,
             "different R11, echo or post-echo sequence")
@@ -104,11 +108,13 @@ def compare(command, rom, words, cuts):
         print("PASS all 472 DMA probe interruptions matched the uninterrupted prefixes")
 
 
-def compare_pmu(command, rom, words):
+def compare_pmu(command, rom, words, measured=None):
     """Only the eight PMU values may differ from the verified zero trace."""
     seeds = [0, 0xffffffff, 0xaaaaaaaa, 0x55555555]
     for bit in range(32):
         seeds.extend((1 << bit, 0xffffffff ^ (1 << bit)))
+    inputs = list(enumerate(seeds)) if measured is None else [("warm", measured)]
+    label = "68 synthetic inputs" if measured is None else f"warm input {measured:#010x}"
     for station, policy in product(("synthetic", "empty"), ("store", "suppress")):
         args = command[2:] + [station, "zero", policy]
         baseline = run([command[0], "--echo", *args], rom)
@@ -123,7 +129,7 @@ def compare_pmu(command, rom, words):
             require(baseline.count(row) == 1, f"unexpected PMU control request {number}")
             positions.append(baseline.index(row))
         for mode in ("split", "frozen", "shared", "clear-update"):
-            for index, seed in enumerate(seeds):
+            for index, seed in inputs:
                 first = seed | 0x200
                 fixed = {"split": 0, "frozen": seed, "shared": first, "clear-update": first}[mode]
                 reply = {"split": 0, "frozen": seed, "shared": first | 0x400,
@@ -134,4 +140,4 @@ def compare_pmu(command, rom, words):
                     expected[i] = baseline[i].rsplit(" ", 1)[0] + f" {value:x}"
                 actual = run([command[0], "--pmu-views", *args, mode, str(index)], rom)
                 require(actual == expected, f"PMU trace drift at {station} {policy} {mode} {seed:#x}")
-        print(f"PASS {station} {policy} 4 PMU models x {len(seeds)} synthetic inputs, full traces matched")
+        print(f"PASS {station} {policy} 4 PMU models x {label}, full traces matched")

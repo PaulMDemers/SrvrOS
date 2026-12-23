@@ -11,6 +11,7 @@ import pro112_selector
 import pro112_erom
 import pro112_fullrom
 import pro112_pciepi
+import pro112_pmuctl
 import pro112_shadowid
 import pro112_inherited as history
 from pro112_binding import require
@@ -190,7 +191,10 @@ if __name__ == "__main__":
                         help="replay both R11 fixtures through the ChipControl write refusal")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     parser.add_argument("--after-echo", action="store_true", help="dedicated protected BAR continuation test")
+    parser.add_argument("--pmuctl", type=Path, help="also replay the measured warm PMU control reply")
     args = parser.parse_args()
+    if args.pmuctl and not args.after_echo:
+        parser.error("--pmuctl requires --after-echo")
     if args.after_echo and (args.cuts or not args.shadow_product):
         parser.error("--after-echo requires --shadow-product and a separate executable without --cuts")
     if (args.cuts or args.pciepi) and not args.erom:
@@ -223,8 +227,14 @@ if __name__ == "__main__":
                 identity = shadow_board_image(*args.shadow_product) if args.shadow_product else None
                 if args.after_echo:
                     image = after_echo_image(measured, identity)
-                    for mode in AFTER_ECHO:
-                        run_case(args.executable, mode, image, cuts=None)
+                    batches = [(AFTER_ECHO, image)]
+                    if args.pmuctl:
+                        port = struct.unpack_from("<I", pci, 0x48)[0]
+                        value = pro112_pmuctl.replay_value(args.pmuctl, port)
+                        batches.append((("--pmu-synthetic", "--pmu-empty"), image + struct.pack("<I", value)))
+                    for modes, data in batches:
+                        for mode in modes:
+                            run_case(args.executable, mode, data, cuts=None)
                     raise SystemExit(0)
                 for binary in (args.executable, args.cuts):
                     if binary:

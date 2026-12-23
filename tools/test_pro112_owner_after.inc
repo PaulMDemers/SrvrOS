@@ -38,16 +38,51 @@ static const struct post_step following[]={
     {{SELECT,0x70,4,D11_WRAP},D11_BASE,CC_WRAP},
     {{SELECT,0x80,4,CC_BASE},D11_BASE,D11_WRAP},
     {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
-    {{LOAD,0x600,4,0},CC_BASE,CC_WRAP}
+    {{LOAD,0x600,4,0},CC_BASE,CC_WRAP},
+    {{STORE,0x600,4,0x01770381},CC_BASE,CC_WRAP},
+    {{SELECT,0x80,4,D11_BASE},CC_BASE,CC_WRAP},
+    {{SELECT,0x70,4,D11_WRAP},D11_BASE,CC_WRAP},
+    {{SELECT,0x80,4,CC_BASE},D11_BASE,D11_WRAP},
+    {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
+    {{SELECT,0x80,4,D11_BASE},CC_BASE,CC_WRAP},
+    {{SELECT,0x70,4,D11_WRAP},D11_BASE,CC_WRAP},
+    {{SELECT,0x80,4,CC_BASE},D11_BASE,D11_WRAP},
+    {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
+    {{SELECT,0x80,4,D11_BASE},CC_BASE,CC_WRAP},
+    {{SELECT,0x70,4,D11_WRAP},D11_BASE,CC_WRAP},
+    /* Requests 49 and 50 select D11 a second time. */
+    {{SELECT,0x80,4,D11_BASE},D11_BASE,D11_WRAP},
+    {{SELECT,0x70,4,D11_WRAP},D11_BASE,D11_WRAP},
+    {{SELECT,0x80,4,CC_BASE},D11_BASE,D11_WRAP},
+    {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
+    {{LOAD,0x608,4,0},CC_BASE,CC_WRAP},
+    /* Synthetic status with bit 8 clear. */
+    {{SELECT,0x80,4,D11_BASE},CC_BASE,CC_WRAP},
+    {{SELECT,0x70,4,D11_WRAP},D11_BASE,CC_WRAP},
+    {{SELECT,0x80,4,CC_BASE},D11_BASE,D11_WRAP},
+    {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
+    {{SELECT,0x80,4,CC_BASE},CC_BASE,CC_WRAP},
+    {{SELECT,0x70,4,CC_WRAP},CC_BASE,CC_WRAP},
+    {{LOAD,0x1e0,4,0},CC_BASE,CC_WRAP}
 };
-enum { POST_STEPS=sizeof following/sizeof *following, REG_BYTES=32768, RAM_BYTES=2097152 };
+static const struct post_step crystal={{STORE,0x66c,4,0x80000000},CC_BASE,CC_WRAP};
+enum { PMU_READ=12, PMU_WRITE=13, STATUS_READ=28, POST_STEPS=sizeof following/sizeof *following,
+       REG_BYTES=32768, RAM_BYTES=2097152 };
+static uint32_t pmu_sample,synthetic_status;
+static bool replay_pmu;
+
+static const struct post_step *step_at(unsigned index) {
+    if(index>STATUS_READ && (synthetic_status&0x100))
+        return index==STATUS_READ+1?&crystal:NULL;
+    return index<POST_STEPS?&following[index]:NULL;
+}
 static const struct sta_bus *host_bus;
 static struct sta_result *host_result;
 static unsigned selectors,config_reads,cut;
 static bool guarded,released;
 struct post_state {
     unsigned index,primary,wrapper,omitted,subsystem;
-    bool stopped;
+    bool stopped,answered,status_answered;
 };
 static struct post_state model={.primary=CC_BASE,.wrapper=CC_WRAP};
 
@@ -88,8 +123,8 @@ void __wrap_osl_mfree(void *os,void *p,unsigned n) {
 }
 
 static bool matches(const struct post_state *s,struct post_request actual) {
-    if(s->stopped || s->index>=POST_STEPS)return false;
-    const struct post_step *step=&following[s->index];
+    const struct post_step *step=step_at(s->index);
+    if(s->stopped || !step)return false;
     const struct post_request *expected=&step->request;
     return step->primary==s->primary && step->wrapper==s->wrapper &&
         actual.op==expected->op && actual.width==expected->width &&
@@ -141,6 +176,15 @@ static bool consume(struct post_request actual) {
     } else if(actual.op==SUBSYSTEM) {
         assert(!model.subsystem);
         model.subsystem=actual.value;
+    } else if(actual.op==LOAD) {
+        assert(replay_pmu && !model.status_answered);
+        if(model.index==PMU_READ) {
+            assert(!model.answered);
+            model.answered=true;
+        } else {
+            assert(model.index==STATUS_READ && model.answered);
+            model.status_answered=true;
+        }
     } else {
         assert(actual.op==STORE);
         model.omitted++;
@@ -206,8 +250,9 @@ void __wrap_osl_writel(uint32_t value,volatile uint32_t *p) {
 uint32_t __wrap_osl_readl(volatile uint32_t *p) {
     if(!guarded)return __real_osl_readl(p);
     uintptr_t off=(uintptr_t)p-(uintptr_t)host_bus->regs;
-    /* No PMU value is returned. The last field is unused on a BAR read. */
-    assert(!consume((struct post_request){LOAD,off,4,0}));
+    /* The fixed-page sample is a hypothesis for the banked view only. */
+    if(consume((struct post_request){LOAD,off,4,0}))
+        return model.status_answered?synthetic_status:pmu_sample;
     (void)__real_osl_readl(p);
     abort();
 }
@@ -215,10 +260,12 @@ uint32_t __wrap_osl_readl(volatile uint32_t *p) {
 static void after_echo_case(const struct limine_memmap_response *map) {
     const struct pro112_stop_receipt *r=shadow_case(map,chip_sample,erom_sample,
                                                    SHADOW_COUNT,product_sample,vendor_sample);
-    const struct post_request *last=&following[cut].request;
+    const struct post_request *last=&step_at(cut)->request;
     bool pci=last->op==SUBSYSTEM || last->op==SELECT;
     assert(released && !guarded && model.index==cut && model.stopped==!fail_at);
-    assert(model.omitted==(unsigned)(cut>0)+(cut>6)+(cut>7));
+    assert(model.omitted==(unsigned)(cut>0)+(cut>6)+(cut>7)+(cut>PMU_WRITE));
+    assert(model.answered==(cut>PMU_READ));
+    assert(model.status_answered==(cut>STATUS_READ));
     assert(model.subsystem==(cut>3?0x0134106bu:0u));
     assert(r && r->entered && r->interrupted && r->scrubbed && !r->unexpected && !r->timed_out);
     assert(r->exit_unmapped==(fault!=EXIT_ALIAS) && r->exit_stable==(fault==WARM || fault==EXIT_ALIAS));
@@ -244,31 +291,59 @@ static void after_echo_case(const struct limine_memmap_response *map) {
     check_shadow_retries(map,chip_sample,erom_sample);
 }
 
-static void after_echo_cases(const struct limine_memmap_response *map) {
-    for(unsigned i=0;i<POST_STEPS+4;i++) {
-        cut=i<POST_STEPS?i:3;
-        fail_at=i<POST_STEPS?0:5+(i-POST_STEPS)/2;
-        exhausted=fail_at && (i-POST_STEPS)%2;
-        for(unsigned variation=0;variation<12;variation++) {
-            pid_t pid=fork();
-            assert(pid>=0);
-            if(!pid) {
-                fault=!variation?WARM:variation==11?EXIT_HEADER:EXIT_MASTER+variation-1;
-                after_echo_case(map);
-                _exit(0);
-            }
-            int status;
-            assert(waitpid(pid,&status,0)==pid);
-            if(!WIFEXITED(status) || WEXITSTATUS(status)) {
-                fprintf(stderr,"after echo case %u exit change %u failed\n",i,variation);
-                abort();
-            }
+static void check_exits(const struct limine_memmap_response *map,unsigned variations) {
+    for(unsigned variation=0;variation<variations;variation++) {
+        pid_t pid=fork();
+        assert(pid>=0);
+        if(!pid) {
+            fault=!variation?WARM:variation==11?EXIT_HEADER:EXIT_MASTER+variation-1;
+            after_echo_case(map);
+            _exit(0);
         }
+        int status;
+        assert(waitpid(pid,&status,0)==pid);
+        if(!WIFEXITED(status) || WEXITSTATUS(status)) {
+            fprintf(stderr,"after echo cut %u status %08x exit change %u failed\n",cut,synthetic_status,variation);
+            abort();
+        }
+    }
+}
+
+static void status_cases(const struct limine_memmap_response *map) {
+    static const uint32_t patterns[]={0,UINT32_MAX,0xaaaaaaaa,0x55555555};
+    unsigned crystal_stops=0;
+    for(unsigned i=0;i<68;i++) {
+        synthetic_status=i<4?patterns[i]:((1u<<((i-4)/2))^(i&1?UINT32_MAX:0));
+        bool measure=synthetic_status&0x100;
+        unsigned last=measure?STATUS_READ+1:POST_STEPS-1;
+        /* Cover every intermediate stop and exit fault on the two
+         * minimal inputs. All other patterns stop at BAR 337. */
+        bool full=synthetic_status==0 || synthetic_status==0x100;
+        for(cut=full?STATUS_READ+1:last;cut<=last;cut++)check_exits(map,full?12:1);
+        crystal_stops+=measure;
+    }
+    assert(crystal_stops==34);
+    puts("PASS 68 synthetic +608 inputs, 34 +66c stores and 34 +1e0 reads refused");
+}
+
+static void after_echo_cases(const struct limine_memmap_response *map) {
+    unsigned steps=replay_pmu?STATUS_READ+1:PMU_READ+1;
+    unsigned end=steps+(replay_pmu?0:4);
+    for(unsigned i=replay_pmu?PMU_WRITE:0;i<end;i++) {
+        cut=i<steps?i:3;
+        fail_at=i<steps?0:5+(i-steps)/2;
+        exhausted=fail_at && (i-steps)%2;
+        check_exits(map,12);
         if(fail_at)
             printf("PASS allocation %u %s, all freed, 11 exit changes\n",fail_at,exhausted?"pool refusal":"null");
         else printf("PASS stop %u op=%u +%lx, 11 exit changes, both BARs inaccessible\n",
                     cut,following[cut].request.op,(unsigned long)following[cut].request.offset);
     }
-    printf("PASS RP03=%x %s selectors 31-38, PCI +2c=%08x, +28/+58/+5c suppressed, +600 unanswered\n",
-           rp[18],empty_mac?"empty":"synthetic",ep[0x2c/4]);
+    if(replay_pmu) {
+        status_cases(map);
+        printf("PASS RP03=%x %s +600=%08x, echo refused then suppressed, +608 stop and synthetic branches\n",
+               rp[18],empty_mac?"empty":"synthetic",pmu_sample);
+    } else
+        printf("PASS RP03=%x %s selectors 31-38, PCI +2c=%08x, +28/+58/+5c suppressed, +600 unanswered\n",
+               rp[18],empty_mac?"empty":"synthetic",ep[0x2c/4]);
 }

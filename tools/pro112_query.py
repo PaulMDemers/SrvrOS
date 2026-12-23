@@ -1,4 +1,4 @@
-"""Exercise the host-only query against two separately fenced historical boots."""
+"""Exercise the host-only query against separately fenced historical boots."""
 import argparse
 from pathlib import Path
 import struct
@@ -7,6 +7,7 @@ import subprocess
 import pro112_d11clock
 import pro112_echo
 import pro112_erom
+import pro112_pmuctl
 from pro112_binding import require
 
 
@@ -25,14 +26,16 @@ def replay(args):
     command = [args.program.resolve(), "--query-only",
                *(fixtures / f"pro112-ubuntu-{name}.txt" for name in ("pci-pair", "radio", "sta"))]
     rom = struct.pack("<76I", *words)
-    if args.compare_chipcontrol or args.compare_echo or args.echo_cuts or args.pmu_views:
+    if args.compare_chipcontrol or args.compare_echo or args.echo_cuts or args.pmu_views or args.pmuctl:
         # Pin both replies and their fixed-page identity guards.
         require((fixtures / "pro112-ubuntu-chipcontrol.txt").read_bytes() == (
             b"pro112chip v1 pci=0000:02:00.0 device=14e4:43a0 sub=106b:0134 "
             b"chip=15034360 erom=1810a000 bar0=3028 width=4 a=00000000 b=00000000 "
             b"win=18001000 wrap=18101000 writes=0\n"), "unexpected Ubuntu ChipControl receipt")
-    if args.pmu_views:
-        pro112_echo.compare_pmu(command, rom, words)
+    if args.pmu_views or args.pmuctl:
+        port = int(clock["boundaries"]["00:1c.2"]["before"]["device"], 16)
+        value = pro112_pmuctl.replay_value(args.pmuctl, port) if args.pmuctl else None
+        pro112_echo.compare_pmu(command, rom, words, value)
     elif args.compare_echo or args.echo_cuts:
         command[1] = "--echo"
         pro112_echo.compare(command, rom, words, args.echo_cuts)
@@ -61,4 +64,5 @@ if __name__ == "__main__":
     mode.add_argument("--compare-echo", action="store_true", help="compare stored and suppressed RAM echoes")
     mode.add_argument("--echo-cuts", action="store_true", help="also interrupt each isolated DMA probe")
     mode.add_argument("--pmu-views", action="store_true", help="vary synthetic banked and fixed PMU control replies")
+    mode.add_argument("--pmuctl", type=Path, help="compare PMU models with the warm fixed-page sample")
     replay(parser.parse_args())

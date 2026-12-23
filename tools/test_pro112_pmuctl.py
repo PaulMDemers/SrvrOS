@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pro112_chipword
 import pro112_pmuctl
 from test_pro112_chipword import fixture as chipword
+from test_pro112_reset_audit import record
 
 
 def fixture(value):
@@ -15,6 +16,30 @@ def fixture(value):
 
 
 class PmuControl(unittest.TestCase):
+    @patch.object(pro112_pmuctl, "verify")
+    def test_warm_replay(self, verify):
+        value = 0x01770381
+        data = record("warm")
+        port = {"device": "0x11000e"}
+        data["boundaries"] = {"00:1c.2": dict(before=port, after=port)}
+        data["pmuctl"] = pro112_pmuctl.receipt(fixture(value), True)
+        verify.return_value = data
+        reply = pro112_pmuctl.replay_value
+        self.assertEqual(reply(None, 0x11000e), value)
+        for source, clock in (("0x11000e", 0x10000e), ("0x10000e", 0x11000e), ("0x10000e", 0x10000e)):
+            port["device"] = source
+            with self.subTest(source=source, clock=clock), self.assertRaisesRegex(ValueError, "RP03"):
+                reply(None, clock)
+        port["device"] = "0x11000e"
+        for wrong in [0, 0x10a22b11] + [value ^ (1 << bit) for bit in range(32)]:
+            data["pmuctl"] = pro112_pmuctl.receipt(fixture(wrong), True)
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "control value"):
+                reply(None, 0x11000e)
+        data["pmuctl"] = pro112_pmuctl.receipt(fixture(value), True)
+        data["sample"]["raw_samples"][1][-1][1] ^= 1
+        with self.assertRaisesRegex(ValueError, "GSTS"):
+            reply(None, 0x11000e)
+
     def test_guarded_pair(self):
         for value in (0, 1, 0x200, 0x400, 0x600, 0x12340000, 0xfffffffe):
             pair = pro112_pmuctl.receipt(fixture(value), True)

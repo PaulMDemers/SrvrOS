@@ -5,6 +5,7 @@ import re
 import sys
 
 import pro112_fence
+import pro112_reset_audit
 from pro112_binding import require
 from pro112_chipword import check_port, fixed_pair
 
@@ -26,6 +27,17 @@ def verify(folder):
     require(sample == receipt((folder / "exit.log").read_text(), True), "PMU control exit mismatch")
     result["pmuctl"] = sample
     return result
+
+
+def replay_value(folder, clock_port):
+    """Only the paired warm profile has a measured pre-attachment value."""
+    evidence = verify(folder)
+    pro112_reset_audit.summarize([evidence])
+    device = evidence["boundaries"]["00:1c.2"]["before"]["device"]
+    require(int(device, 16) == clock_port == 0x11000e, "mismatched warm RP03 profile")
+    value = int(evidence["pmuctl"]["value"], 16)
+    require(value == 0x01770381, "unrecognized warm PMU control value")
+    return value
 
 
 if __name__ == "__main__":
