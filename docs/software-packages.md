@@ -371,6 +371,43 @@ pinned root and new HTTPS settings. Use `--system-ca` in the CA file
 position to switch from explicit trust to system trust. Omitting a private
 CA by mistake cannot switch trust. Changes require a successful refresh.
 
+### Choose a source
+
+An existing profile keeps its original catalog as `default`. Use a name
+of up to 31 lowercase ASCII letters, digits or hyphens starting with a
+letter. A profile supports 16 sources. Each has its own root, origin, TLS
+choice, generation floor, cache and automatic refresh permission.
+
+```sh
+srvpkg --source extras update https://extras.example.org /fat/extras/root.json
+srvpkg sources
+srvpkg update --all
+srvpkg search --all Hello
+srvpkg --source extras plan example.hello
+srvpkg --source extras install --repo example.hello
+srvpkg --source extras auto-refresh enable
+srvpkg --source extras auto-update enable example.hello
+srvpkg auto-update check --all
+```
+
+Use the same prefix for `source`, `download`, `list --upgradable`, `upgrade`
+and their planning commands. Without a prefix these commands use `default`.
+All-source output labels each catalog in name order. A failed source gives a
+nonzero exit after processing the others. A plan uses one catalog for all
+downloads. Existing profile packages can satisfy dependencies. There is no
+implicit fallback or preference for a newer release on a different mirror.
+
+Installed packages, trusted app publishers, holds and recovery settings
+belong to the profile. Enabling automatic updates for a package explicitly
+selects one source and replaces its previous enrollment, even if the origins
+match. Disable the enrollment from that source. The desktop worker and
+`auto-update check --all` visit sources with automatic refresh configured,
+recheck consent for each and run maintenance once after a successful check.
+Use `--source extras auto-refresh disable` to stop scheduled checks without
+discarding the pin or the rollback floor.
+
+### Catalog validation
+
 The client refuses a downgrade to HTTP after accepting HTTPS. It verifies
 the root, timestamp, snapshot and targets signatures, metadata expiry and
 linked lengths, hashes and versions.
@@ -842,8 +879,7 @@ the rebuilt TinyCC to compile the TLS libraries inside SrvrOS.
 
 For existing local fixtures, `srvpkg update http://IPv4:PORT ROOT-FILE`
 still works in a profile that has never accepted HTTPS. Plain HTTP exposes
-requests and can be disrupted. Native TUF root rotation, multiple sources
-and version ranges remain open.
+requests and can be disrupted. Native TUF root rotation and version ranges remain open.
 
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and

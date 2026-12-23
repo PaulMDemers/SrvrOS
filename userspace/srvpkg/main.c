@@ -12,15 +12,44 @@ static void maintain_profile(const char *home) {
 
 /* A manual catalog check remains metadata-only. App updates require a
  * successful online catalog check and a second per-installation opt-in. */
-static const char *check_updates(const char *home) {
+static const char *check_updates(const char *home, const char *name) {
     char *refresh[] = {"srvpkg", "auto-refresh", "check", NULL};
     char *upgrade[] = {"srvpkg", "auto-update", "check", NULL};
-    const char *error = package_repository(home, 3, refresh);
+    const char *error = package_repository_for(home, 3, refresh, name);
     if (error) srv_package_log(home, "refresh", NULL, NULL, error, NULL);
-    else error = package_repository(home, 3, upgrade);
-    if (!error) maintain_profile(home);
+    else error = package_repository_for(home, 3, upgrade, name);
     return error;
 }
+
+/* A broken mirror must not starve the remaining sources. Each invocation
+ * reacquires the lock and checks the current policy for that source. */
+static const char *all_sources(const char *home, int argc, char **argv) {
+    struct package_sources list;
+    int automatic = !argv;
+    const char *error = package_sources(home, &list, automatic);
+    if (error) return error;
+    if (!list.count) {
+        if (automatic) return "No repositories enabled for automatic refresh.";
+        puts("No configured repositories.");
+        return NULL;
+    }
+    unsigned succeeded = 0;
+    for (unsigned i = 0; i < list.count; i++) {
+        const char *name = list.names[i];
+        printf("[%s]\n", name);
+        error = automatic ? check_updates(home, name) : package_repository_for(home, argc, argv, name);
+        if (error) fprintf(stderr, "[%s] %s\n", name, error);
+        else succeeded++;
+    }
+    if (automatic && succeeded) maintain_profile(home);
+    return succeeded == list.count ? NULL : "One or more repository sources failed.";
+}
+
+#ifndef SRVPKG_HOST
+static const char *scheduled_updates(const char *home) {
+    return all_sources(home, 0, NULL);
+}
+#endif
 
 #ifndef SRVPKG_HOST
 #include "refresh_schedule.h"
@@ -32,6 +61,8 @@ static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
+          "       srvpkg [--source NAME] source|update|search|plan|download|install --repo|list --upgradable|upgrade|auto-refresh|auto-update ...\n"
+          "       srvpkg sources | update --all | search --all TEXT | auto-update check --all\n"
           "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg auto-refresh enable|disable|status|check\n"
@@ -119,12 +150,35 @@ int main(int argc, char **argv) {
 #ifndef SRVPKG_HOST
     if (argc == 2 && !strcmp(argv[1], "--catalog-worker")) {
         if (!home) return fail("An active persistent profile is required.");
-        return refresh_loop("srvpkg", "catalog verified.", check_updates, home);
+        return refresh_loop("srvpkg", "catalog verified.", scheduled_updates, home);
     }
     if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    const char *name = "default";
+    int selected = argc >= 2 && !strcmp(argv[1], "--source");
+    if (selected) {
+        if (argc < 4) return usage(2);
+        name = argv[2];
+        argc -= 2;
+        argv += 2;
+        if (strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
+            strcmp(argv[1], "plan") && strcmp(argv[1], "download") && strcmp(argv[1], "upgrade") &&
+            strcmp(argv[1], "auto-update") && strcmp(argv[1], "auto-refresh") &&
+            !(argc == 4 && !strcmp(argv[1], "install") && !strcmp(argv[2], "--repo")) &&
+            !(argc == 3 && !strcmp(argv[1], "list") && !strcmp(argv[2], "--upgradable"))) return usage(2);
+    } else if ((argc == 2 && !strcmp(argv[1], "sources")) ||
+               (argc == 3 && !strcmp(argv[1], "update") && !strcmp(argv[2], "--all")) ||
+               (argc == 4 && !strcmp(argv[1], "search") && !strcmp(argv[2], "--all")) ||
+               (argc == 4 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check") &&
+                !strcmp(argv[3], "--all"))) {
+        if (!home) return fail("An active persistent profile is required.");
+        int automatic = !strcmp(argv[1], "auto-update");
+        char *args[] = {"srvpkg", argc == 2 ? "source" : argv[1], argc == 4 ? argv[3] : NULL, NULL};
+        const char *error = all_sources(home, argc == 4 ? 3 : 2, automatic ? NULL : args);
+        return error ? fail(error) : 0;
+    }
     if ((argc == 3 && (!strcmp(argv[1], "show") || !strcmp(argv[1], "why"))) ||
         (argc == 2 && !strcmp(argv[1], "check"))) {
         if (!home) return fail("An active persistent profile is required.");
@@ -189,8 +243,9 @@ int main(int argc, char **argv) {
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
         if (!home) return fail("An active persistent profile is required.");
-        const char *error = argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check") ?
-            check_updates(home) : package_repository(home, argc, argv);
+        int automatic = argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check");
+        const char *error = automatic ? check_updates(home, name) : package_repository_for(home, argc, argv, name);
+        if (!error && automatic) maintain_profile(home);
         if (!strcmp(argv[1], "install")) {
             if (error) srv_package_log(home, "install", argv[3], NULL, error, NULL);
             else package_clean_after_install(home);
@@ -199,6 +254,7 @@ int main(int argc, char **argv) {
             package_clean_after_install(home);
         return error ? fail(error) : 0;
     }
+    if (selected) return usage(2);
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");
     int verify = argc == 3 && !strcmp(argv[1], "verify");
     int install = argc == 3 && !strcmp(argv[1], "install");
