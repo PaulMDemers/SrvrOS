@@ -1,6 +1,12 @@
 # Git over HTTPS on SrvrOS
 
-The network-enabled developer workspace uses the same read-only UEFI
+The self-hosted UEFI image includes `/fat/bin/git` with libcurl,
+Mbed TLS and zlib linked in. It verifies peers with the live system's
+`/etc/ssl/certs/ca-certificates.crt` by default. See
+[Building SrvrOS from GitHub](#building-srvros-from-github) for a
+fresh build using only the live image and empty writable volumes.
+
+The optional network-enabled developer workspace uses the same read-only UEFI
 image as the [offline developer disk](devkit.md) and a separate copy of
 the consolidated 1 GiB disk. The copy includes Mbed TLS 3.6.8, libcurl
 8.24.0 and a Smart HTTP v0 client integrated into Git 2.56.1. Changes
@@ -138,66 +144,15 @@ Use the developer compiler from the sourced environment.
 
 ## Building SrvrOS from GitHub
 
-The opt-in build uses anonymous HTTPS and a fresh pair of persistent
-exFAT disks. It requires the matched self-hosting USB seed, its SDK,
-and the local Git objects for the pinned releases, including the
-submodules below. Use a new evidence directory and allow several GiB
-of free space. From the matched SrvrOS checkout on Linux, run
+Start with a self-hosted UEFI image containing `/fat/bin/git`, a
+network connection, a working clock and entropy. For QEMU use 3 GiB
+RAM, virtio-net with DHCP and virtio-rng. Attach two fresh, writable
+exFAT volumes. Use 512 MiB at `/devkit` for SrvrOS and 1 GiB at `/out`
+for SrvrPorts and the finished image. Splitting the checkouts keeps
+each volume within the filesystem's file count limit. Neither needs
+an installed SDK, credentials or a copy of Git.
 
-```sh
-tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 SELFHOST_USB_IMG=.local/devkit/srvros.img
-```
-
-The default output is `build/review/git-selfhost`. Set
-`GIT_SELFHOST_DIR` to select another directory. The host stages the
-source kit for the HTTPS client, public trust roots, and a source
-adaptation plan. Inside SrvrOS the first VM builds the client and
-downloads full Git histories reachable from the following commits.
-
-| Checkout | Revision | Guest directory |
-| --- | --- | --- |
-| SrvrOS | `ed685b4dd9d28e80218e28a98715251a8b56b89a` | `/devkit/os` |
-| SrvrApps | `c831f780` | `/devkit/os/userspace/apps` |
-| SrvrUI | `4c05fc09` | `/devkit/os/userspace/widgets` |
-| SrvrPorts | `d1868d11` | `/out/ports` |
-| cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
-
-The base matches the local SDK. Each child revision and URL comes from
-its parent commit. Git initializes one fresh path at a time, including
-only the nested dependencies used by the build. For example, in
-`/devkit/os` the SrvrPorts command is
-`git submodule update --init --directory=/out/ports ports`. The two
-volumes keep each working tree within the per-mount entry limit.
-Large checkouts can take many minutes without a new serial message.
-
-The pinned commits predate the self-hosting changes. The host
-script [checkout.py](../tools/selfhost/checkout.py) compares the pinned
-blobs with the matching staged SDK and emits copy ranges and inserted
-bytes for local changes. In the guest, [checkout.c](../tools/selfhost/checkout.c)
-reads the cloned files, applies the edits, checks output sizes and CRCs,
-and replaces the corresponding inputs in volatile `/build/sdk`. The
-checkout stays intact. The onboard seed supplies the remaining inputs,
-including TinyCC, four compiler headers, build recipes, Limine sources
-and the USB installer include. This test continues to use the seed
-and adaptation plan to reproduce the original build.
-
-Keep the pins above for the guest test. The published toolchain in
-[SrvrPorts #27](https://github.com/PaulMDemers/SrvrPorts/pull/27) adds
-upstream archives. A local full pack of `9b45e884` was 155,213,801 bytes,
-over the guest client's 128 MiB response limit. The GCC, GDB and Python
-source archives also exceed the ordinary 16 MiB checkout write limit.
-Use host Git to prepare the current matched checkout. The guest test
-downloads the earlier pinned histories from GitHub.
-
-The guest rebuilds the compiler and libraries, bootloaders, kernel,
-userspace and initramfs, then writes the GPT USB image to
-`/out/srvros.img`. The host extracts the image unmodified and boots it
-offline in a second UEFI VM with neither source disk attached. See
-`serial.log` and `boot/serial.log` in the evidence directory.
-
-To return to the source workspace, run
-`tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1` with the
-same `GIT_SELFHOST_DIR`. From the monitor, run
+From the monitor, mount both disks and start the shell.
 
 ```sh
 mount exfat virtio0 /devkit
@@ -205,37 +160,160 @@ mount exfat virtio1 /out
 run /fat/bin/sh
 ```
 
-In the shell, use the existing checkouts for another matched build.
-The preparation step requires unchanged inputs. It overwrites volatile
-SDK files and will reject unplanned edits.
+In the SrvrOS shell, replace REVISION with the full 40-character ID of
+a published SrvrOS commit containing the native build scripts.
 
 ```sh
-source /devkit/sdk/env.sh
-/devkit/apply-sdk /devkit/sdk/checkout.edits
-/fat/bin/sh /build/sdk/rebuild.sh usb
+export PATH=/fat/bin:/
+git --version
+dhcp
+export revision=REVISION
+git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os
+sh /devkit/os/tools/selfhost/native/fetch.sh
 ```
 
-The result is `/build/sdk/system/srvros.img`. The export command
-`/build/sdk/system/mkiso export-usb` needs a free destination name.
-Preserve or rename the previous `/out/srvros.img` before exporting again.
-Exit the shell and run `sync` at the monitor before closing the VM.
+Wait for `NATIVE_FETCH_READY`. The checkout can be quiet for many minutes.
+[fetch.sh](../tools/selfhost/native/fetch.sh) follows the parent gitlinks
+for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise and zlib. It also clones
+the pinned Limine protocol header, libarchive/bzip2 and XZ Embedded
+from GitHub. Only the dependencies required to build the image are needed.
+Use trusted repositories. The guest compiles and executes their contents.
+
+On a fresh boot with these checkouts already present, start here.
+Run each command after the previous one succeeds. Export writes
+`/out/srvros.img`. Preserve any earlier image before exporting.
+
+```sh
+/fat/bin/sh /devkit/os/tools/selfhost/native/prepare.sh
+/fat/bin/sh /build/sdk/rebuild.sh usb
+/build/sdk/system/mkiso export-usb
+sync
+```
+
+[prepare.sh](../tools/selfhost/native/prepare.sh) builds the archive
+decoders and SDK generator with the live compiler. The generator
+verifies the pinned release SHA-256 values before unpacking TinyCC,
+GNU Make, NASM, Limine, PicoEFI, Mbed TLS, curl and Git. It stages fresh sources
+under the volatile `/build/sdk`, applies the port patches and
+[TinyCC compatibility patch](../tools/selfhost/native/tinycc.patch),
+and derives the compile, installation and source lists. It checks the
+CA bundle against the checkout's notice. This profile uses the default
+disabled CA update schedule. A policy file requires separate review.
+
+Look for `NATIVE_SDK_READY`, `SELFHOST_GIT_HTTPS`, `SELFHOST_COMPLETE`
+and `USB exported`.
+The guest rebuilds the toolchain, libraries, bootloaders, kernel,
+userspace and initramfs. The exported file is a complete raw GPT image.
+The original live USB remains unchanged.
+
+### Automated QEMU validation
+
+Run from a clean checkout of the published revision. Choose a new
+evidence directory. The seed image is read-only.
+
+```sh
+tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 \
+  SELFHOST_USB_IMG=build/review/selfhost-usb/srvros.img \
+  GIT_SELFHOST_DIR=build/review/native-github
+```
+
+The build VM starts with two freshly formatted data disks. The
+host controls QEMU, supplies the checkout revision, and checks the
+result. The smoke target has no source staging prerequisite. After
+shutdown it checks the project and submodule files against Git,
+compares compiler output to the guest's own manifests, checks the
+onboard sources and system trust, and boots the exported USB alone
+without networking. A final network boot of the exported image clones
+the pinned cJSON revision into RAM with no data disks attached.
+To additionally compare every onboard input to
+an existing independent SDK, pass `--reference PATH` directly to
+`tools/git_selfhost_smoke.py`. This option only reads the reference
+after the build VM has shut down.
+
+To reopen the workspace, use `tools/host-env.sh make run-devkit-sources
+SELFHOST_KVM=1` with the same `GIT_SELFHOST_DIR`. Mount both volumes as
+above. The following dated workspaces used the previous build workflow.
 
 ### Verified workspace
 
-On 2026-12-22 the guest downloaded seven packs and prepared 1,658 SDK
-inputs using 29,054,849 bytes copied from the checkouts. It ran all
-252 kernel and 112 userspace manifest commands. The exported 218,103,808
-byte image matched the boot seed byte for byte. SHA-256 was
-`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
+On 2026-12-22 two fresh Q35 KVM builds cloned SrvrOS `5419d5b93`
+and the six pinned submodules above. Each verified 11,312 Git blobs.
+The first used the merged build recipes. Its image booted but omitted
+the system trust snapshot and CA worker, and `srvpkg` lacked HTTPS.
+That baseline remains in `.local/devkit/baseline-5419d5b93`.
+
+The second run booted that baseline, cloned the same revisions again
+and applied the updated self-host build recipes. It prepared 1,710
+checkout inputs and 250 Mbed TLS inputs, ran 253 kernel and 132
+userspace commands and exported a 208 MiB UEFI USB image with SHA-256
+`895c38e97ddcf312bb6ff965fdec6b8be300377a4769f6c4366238bf0dc701f1`.
+Both source disks passed guest and host filesystem checks. All 2,486
+onboard SDK files matched the staged inputs.
+
+The image booted offline, validated the CA service configuration,
+compiled and ran C and opened Terminal and Sketch. A separate boot of
+the same image rejected a local HTTPS mirror's untrusted certificate.
+After the test profile selected the mirror's public CA, desktop login
+refreshed the signed catalog from generation 1 to 2 without installing
+packages. The service stayed disabled on the saved image because no
+CA update policy was provisioned.
+
+The saved image also built a disposable child with a local test CA and
+an explicit update policy. Its worker retried after an unavailable
+timestamp, activated the signed CA generation once, scheduled the next
+check for six hours later and stopped on disable. The test CA and policy
+were confined to that fixture. Both saved source volumes reopened
+read-write in a separate VM using temporary disk snapshots.
+
+To reopen the workspace on the development machine, run
+
+```sh
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/validated-5419d5b93
+```
+
+### Streaming Git validation
+
+On 2026-12-22 the guest booted the previous `merged-sources` image and
+cloned SrvrOS `0b5f15296` and the six submodule revisions listed above
+over HTTPS. The SrvrPorts pack
+was 155,326,405 bytes. All 11,304 checked-out files matched their Git
+blobs. The guest prepared 1,704 SDK inputs from 29,327,712 source bytes,
+ran all 253 kernel and 113 userspace commands and exported a 208 MiB
+UEFI USB image. Both source volumes passed guest and host checks.
+The exported image has SHA-256
+`42d71e122635e469a1a32c3047ce18bfd719f14062a6d3dbec538b83f9df7a5f`.
+
+An offline QEMU boot from this image compiled and ran a C program,
+launched Terminal and opened Sketch with its welcome resource.
+The development machine retains the image, both source disks, logs
+and screenshots in the directory used by this command.
+
+```sh
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/validated-0b5f15296
+```
+
+### Previous seed
+
+The earlier 2026-12-22 validation used SrvrOS `3f191f990` and SrvrUI `4c05fc09`
+before the package repository changes. The guest downloaded seven packs, including the
+155,307,064-byte SrvrPorts pack. All 11,296 checked-out files matched
+their Git blobs. The guest prepared 1,699 SDK inputs using 29,292,748
+bytes copied from the checkouts and ran all 253 kernel and 112 userspace
+manifest commands. The 208 MiB image had SHA-256
+`a13ad0f172bd0986b4274a4e2ace8316ba90e333059f84ed967cf94b7a40470e`.
 An offline QEMU boot compiled and ran a C program and launched Sketch
-with its bundled resource. Both writable source volumes passed the
-guest and host filesystem checks.
+with its bundled resource. Both writable source volumes passed guest
+and host filesystem checks.
 
 A persistent copy on the development machine is available with
 
 ```sh
-tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/sources
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/merged-sources
 ```
+
+The earlier `.local/devkit/sources` workspace uses the pre-merge revisions
+and client. Its image has SHA-256
+`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
 
 ## Repeat the test
 

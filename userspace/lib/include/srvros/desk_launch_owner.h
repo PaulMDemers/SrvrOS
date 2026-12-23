@@ -3,6 +3,8 @@
 #include <srvros/sys.h>
 #include <srvros/profile_session.h>
 #include <srvros/app_bundle.h>
+#include <srvros/app_store.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <string.h>
 /* One private request pipe and one reply pipe; neither is inherited by apps.
@@ -20,6 +22,7 @@ struct desk_launch_reply { uint64_t magic,sequence,status;int64_t result; };
 struct desk_launch_owner {
     long pid;int reader,writer,failed;
     uint64_t sequence,children[DESK_LAUNCH_CHILDREN],launches,reaps;
+    struct srv_package_watch watches[DESK_LAUNCH_CHILDREN];
 };
 static inline int desk_launch_exact(int fd,void *data,size_t bytes,int writing) {
     size_t done=0;
@@ -79,7 +82,13 @@ static inline long desk_launch_owner_launch_bundle(struct desk_launch_owner *o,c
     struct desk_launch_request q={.operation=1,.profile=*profile};struct desk_launch_reply a;
     strcpy(q.program,program);strcpy(q.role,role);strcpy(q.path,path);strcpy(q.bundle,bundle);
     if(desk_launch_rpc(o,&q,&a))return SRV_ERR_IO;
-    if(a.result>0){__atomic_store_n(&o->children[slot],(uint64_t)a.result,__ATOMIC_RELEASE);o->launches++;}
+    if(a.result>0) {
+        /* The launcher holds the store reader until we return. Capture the
+         * actual resolved generation before publishing this PID. */
+        srv_package_watch_start(profile->home,bundle,&o->watches[slot]);
+        __atomic_store_n(&o->children[slot],(uint64_t)a.result,__ATOMIC_RELEASE);
+        o->launches++;
+    }
     return a.result;
 }
 static inline long desk_launch_owner_launch(struct desk_launch_owner *o,const char *program,
@@ -108,9 +117,21 @@ static inline long desk_launch_exec(const char *program,const char *role,const c
 static inline long desk_launch_owner_wait(struct desk_launch_owner *o,uint64_t pid,uint64_t *status,uint64_t flags) {
     int slot=desk_launch_index(o->children,pid);
     if(slot<0)return srv_wait(pid,status,flags);
+    const struct srv_package_watch *watch=&o->watches[slot];
+    if(*watch->current)flags|=SRV_WAIT_POSIX;
     struct desk_launch_request q={.operation=2,.pid=pid,.flags=flags};struct desk_launch_reply a;
     if(desk_launch_rpc(o,&q,&a))return SRV_ERR_IO;
-    if(a.result==(int64_t)pid){__atomic_store_n(&o->children[slot],0,__ATOMIC_RELEASE);o->reaps++;if(status)*status=a.status;}
+    if(a.result==(int64_t)pid) {
+        if(*watch->current) {
+            int encoded=(int)a.status;
+            srv_package_watch_finish(watch,encoded);
+            /* Preserve the desktop's existing native exit-code contract. */
+            a.status=WIFSIGNALED(encoded)?128+WTERMSIG(encoded):WEXITSTATUS(encoded);
+        }
+        __atomic_store_n(&o->children[slot],0,__ATOMIC_RELEASE);
+        o->reaps++;
+        if(status)*status=a.status;
+    }
     return a.result;
 }
 static inline int desk_launch_owner_finish(struct desk_launch_owner *o) {
@@ -151,7 +172,7 @@ static inline int desk_launch_owner_serve(void) {
                 a.result=desk_launch_exec(q.program,q.role,q.path,q.bundle,&q.profile);
                 if(a.result>0)children[slot]=(uint64_t)a.result;
             }
-        } else if(q.operation==2 && !(q.flags&~SRV_WAIT_NOHANG)) {
+        } else if(q.operation==2 && !(q.flags&~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX))) {
             int slot=desk_launch_index(children,q.pid);
             if(q.pid && slot>=0) {
                 a.result=srv_wait(q.pid,&a.status,q.flags);

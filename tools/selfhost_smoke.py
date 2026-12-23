@@ -57,7 +57,7 @@ def command(serial, wait, line, success, timeout=60):
     wait(b"srv> ", timeout)
 
 
-def rebuild(wait, serial, output, manifests=None, usb=False):
+def rebuild(wait, serial, output, manifests=None, usb=False, guest_manifests=False):
     if MARKER not in output or b"init: guest-built system" not in output:
         raise RuntimeError("wrong seed OS")
     script = "run /fat/bin/sh /build/sdk/rebuild.sh" + (" usb" if usb else "")
@@ -77,13 +77,20 @@ def rebuild(wait, serial, output, manifests=None, usb=False):
         for marker in (b"PE BOOTX64.EFI (", b"SELFHOST_UEFI", media):
             if marker not in output:
                 raise RuntimeError(f"missing UEFI build step {marker!r}")
+    # Git builds generate the manifests inside SrvrOS. Validate their
+    # serial compilation records against the exported image after shutdown.
+    if not guest_manifests:
+        verify_compilation(output, manifests)
+    command(serial, wait, "fsck /build", b"leaks=0 fat=0 errors=0 ok", 120)
+    command(serial, wait, "fsck /fat", b"leaks=0 fat=0 errors=0 ok", 120)
+
+
+def verify_compilation(output, manifests):
     for label, name in ((b"CC ", "kernel/sources"), (b"USERCC ", "system/commands")):
         actual = [line[len(label):] for line in output.splitlines() if line.startswith(label)]
         expected = manifests[name] if manifests else (SDK/name).read_bytes()
         if actual != expected.splitlines():
             raise RuntimeError(f"incomplete compilation of {name}")
-    command(serial, wait, "fsck /build", b"leaks=0 fat=0 errors=0 ok", 120)
-    command(serial, wait, "fsck /fat", b"leaks=0 fat=0 errors=0 ok", 120)
 
 
 def transition(qmp, wait, serial, evidence, output, usb=False):

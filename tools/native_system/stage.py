@@ -3,6 +3,12 @@ from pathlib import Path
 import argparse
 import json
 import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_system_ca
+from mk_exfat_image import ca_refresh_service
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-boot", action="store_true")
@@ -100,6 +106,34 @@ def groups(name, paths, flags=""):
     return parts
 
 
+def package_tls():
+    # Use the same verified SrvrPorts profile and translation units as
+    # tools/srvpkg_tls.mk. Only the guest compiler produces the objects.
+    tls = out/"mbedtls"
+    subprocess.run([sys.executable, "ports/srvros/mbedtls/stage.py", tls], check=True)
+    units = [line.split()[-1] for line in (tls/"build.sh").read_text().splitlines()
+             if line.startswith("/devkit/sdk/bin/cc ")]
+    if "library/srvr_platform.c" not in units:
+        raise ValueError("missing Mbed TLS platform source")
+    for p in tls.rglob("*"):
+        if (p.is_file() and p.suffix != ".h" and p.name not in ("LICENSE", "build.sh")
+                and p.relative_to(tls).as_posix() not in units):
+            p.unlink()
+    return groups("tls", ["mbedtls/"+unit for unit in units], "-Imbedtls/include -Imbedtls/library")
+
+
+def system_trust():
+    trust = Path("initramfs/etc/ssl")
+    check_system_ca.check(trust)
+    for rel in ("certs/ca-certificates.crt", "NOTICE", "MPL-2.0.txt"):
+        stage(trust/rel)
+    policy = trust/"ca-update.conf"
+    if policy.exists():
+        stage(policy)
+    (out/"ca-refresh.svc").write_bytes(ca_refresh_service(policy.exists()))
+    files.append(("ca-refresh.svc", "etc/services/ca-refresh.svc"))
+
+
 # Keep command-line tools free of the full graphical widget/font payload.
 b = "../bootstrap/"
 commands.append("-I../bootstrap -r -o obj/base.o " +
@@ -145,6 +179,18 @@ for name in ["init"] + base + gui:
                   "../kernel/kernel/src/sha256.c"]
         copy_headers("userspace/localauth/vendor")
         extra += zparts
+        if source_boot:
+            system_trust()
+            flags += " -DSRVPKG_TLS -Imbedtls/include"
+            # Both programs use the repository verifier and TLS client. Keep
+            # the GUI and its entry point out of the background worker.
+            frontend = ["userspace/srvpkg/main.c", "userspace/srvpkg/review.c"]
+            extra += groups("repo", [p for p in paths if p not in frontend], flags)
+            extra += package_tls()
+            worker = stage(Path("userspace/ca-refresh/main.c"))
+            commands.append(f"{flags} -o bin/ca-refresh {worker} " + " ".join(extra))
+            files.append(("bin/ca-refresh", "bin/ca-refresh"))
+            paths = frontend
     if not paths:
         raise ValueError(name)
     if len(paths) > 1:

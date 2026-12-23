@@ -32,9 +32,15 @@ reboot and both guest and host filesystem checks.
 
 The [live GitHub source build](git-https.md#building-srvros-from-github)
 is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
-with the matched `SELFHOST_USB_IMG` and a fresh `GIT_SELFHOST_DIR`.
-It checks the seven pinned revisions, the adapted SDK inputs, full USB
-rebuild, both source filesystems and an independent offline UEFI boot.
+with a self-hosted `SELFHOST_USB_IMG` containing `/fat/bin/git` and a
+new `GIT_SELFHOST_DIR`. Starting with two fresh exFAT volumes, the
+guest clones the published HEAD, six matched gitlinks and three
+pinned upstream dependencies. It hashes the GCC, GDB and Python
+archives, builds the source preparation tool and rebuilds the USB image.
+Check both filesystems, project and submodule blobs, system trust and
+onboard inputs. The offline UEFI boot checks CA service configuration,
+catalog controls, compiler, Git and desktop. A separate network boot
+clones the pinned cJSON revision into RAM without either data disk.
 
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 

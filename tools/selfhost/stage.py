@@ -33,15 +33,48 @@ def change(file, old, new):
     p.write_text(src.replace(old, new))
 
 
+# The first compiler still defaults to the boot image's /fat/sdk/include.
+# Build the new runtime and compiler against the checkout's headers.
+change("bootstrap/Makefile", "$(CC_PREFIX)cc ", "$(CC_PREFIX)cc -I../include ")
 for file in ("kernel/kbuild.c", "kernel/Makefile", "system/Makefile", "system/build.c"):
     change(file, "/fat/sdk/bootstrap/cc", "/build/sdk/bootstrap/workcc")
 change("kernel/kbuild.c", '"-mno-sse"', '"-DSRVROS_SELFHOST", "-mno-sse"')
-change("system/Makefile", "-I. -o mkiso", "-DSRVROS_SELFHOST -I. -o mkiso")
+policy = (sdk/"system/initramfs/etc/ssl/ca-update.conf").is_file()
+flags = "-DSRVROS_SELFHOST" + (" -DSRVROS_CA_POLICY" if policy else "")
+change("system/Makefile", "-I. -o mkiso", flags+" -I. -o mkiso")
 with (sdk/"system/Makefile").open("a") as makefile:
     makefile.write("\nusb: userbuild writer\n\t./mkiso usb\n")
 change("system/mkiso.c", "/fat/sdk/system/", "/build/sdk/system/")
 change("system/limine.conf", "srvros.ram-writable=on",
        "srvros.ram-writable=on srvros.build=ram srvros.virtio=on")
+
+# Build the same Git profile on the transition disk as native/https.h.
+# All executables, libraries and objects are produced later by SrvrOS.
+net = sdk/"net"
+net.mkdir()
+shutil.copyfile(here/"network.sh", net/"build.sh")
+for name in ("lock.h", "heap.inc"):
+    shutil.copyfile(here.parent/"devkit"/name, net/("devkit_"+name))
+shutil.copyfile(sdk/"bootstrap/lib/posix_file.c", net/"posix_file.c")
+change("net/posix_file.c", "/devkit/.null-", "/fat/tmp/.null-")
+(net/"driver.c").write_text(
+    '#define SDK "/build/sdk"\n#define SRVROS_ARCHIVES\n#define SRVROS_DEVKIT\n' +
+    (sdk/"bootstrap/tinycc/cc.c").read_text())
+change("net/driver.c", 'SDK "/lib/libc.a"', 'SDK "/net/libc.a"')
+for package in ("git", "curl"):
+    dest = sdk/"system"/package
+    subprocess.run([sys.executable, f"ports/srvros/{package}/stage.py", dest,
+                    *(["--https"] if package == "git" else [])], check=True)
+for name in ("git/sources", "git/smoke.sh", "curl/probe.c"):
+    (sdk/"system"/name).unlink()
+for name in ("mbedtls", "curl"):
+    change(f"system/{name}/build.sh", "/devkit/sdk/bin/cc", "/build/sdk/net/cc")
+    change(f"system/{name}/build.sh", "/fat/bin/ar", "/build/sdk/ar/ar")
+change("system/git/build.sh", "/build/sdk/bootstrap/workcc", "/build/sdk/net/cc")
+change("system/git/srvr-https.c", "/devkit/sdk/certs.pem", "/etc/ssl/certs/ca-certificates.crt")
+with (sdk/"system/files").open("a") as files:
+    files.write("git/git bin/git\ngit/COPYING licenses/Git\n"
+                "git/sha1dc/LICENSE.txt licenses/sha1dc\ncurl/COPYING licenses/curl\n")
 
 # This list copies itself along with the sources. It never includes a
 # previous generation's compiler, runtime, binary tree, objects or ISO.
