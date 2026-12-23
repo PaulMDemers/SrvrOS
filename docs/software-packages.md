@@ -10,7 +10,8 @@ The host tool packs, inspects, and verifies both scopes. SrvrOS installs
 profile packages from Files and Terminal. Terminal also supports a local
 [reference repository](#reference-repository) for profile packages. Image
 administrators can [install system packages](#system-installation) in a
-separate system image on the build host.
+separate system image on the build host. Administrators can also
+[install live add-ons](#live-system-installation) from a provisioned guest.
 
 ## Format 1
 
@@ -1075,3 +1076,59 @@ boot-slot flow.
 
 [Filesystem namespace](filesystem-layout.md#namespace-proof-interface-and-migration-boundary)
 · [System-disk recovery direction](disk-installation.md#upgrade-and-recovery-direction)
+
+## Live system installation
+
+Provision a dedicated Ed25519 system publisher public key through the trusted
+boot image. Place its 64 lowercase hexadecimal characters and an optional
+newline in `initramfs/etc/srvpkg-system.pub` before building the ISO. The
+image builder makes the copy read-only. Keep the signing key off the guest.
+A stock boot without a pin cannot use these commands. Only real and effective
+UID 0 can change the live selection. Profile publisher trust has no effect.
+
+Use the administrative shell on a backed-up volume with sufficient free
+space. Close affected apps and keep other installers and launches stopped
+throughout the transaction. For a coordinated update supply all changed
+archives together.
+
+```sh
+srvpkg system verify /fat/repo/tools.srvpkg
+srvpkg system plan /fat/repo/tools.srvpkg /fat/repo/sdk.srvpkg
+srvpkg system install /fat/repo/tools.srvpkg /fat/repo/sdk.srvpkg
+srvpkg system list
+srvpkg system check
+srvpkg system rollback
+srvpkg system clean
+```
+
+`verify` checks individual signed archives. `plan` checks ownership, file
+contents, modes, dependencies and versions against the current selection
+without activating anything. `install` repeats those checks. `remove ID ...`
+refuses to break a dependency. Existing image files stay outside live
+ownership. Packages may add commands under `bin`, data under `share`,
+headers under `include`, libraries under `lib` and up to one app under
+`apps`. Use the same public paths as for an offline image. Replacements
+keep the app ID and bundle location. A running app blocks its replacement
+or removal. Shared directories can remain after removal.
+
+The private store under `/fat/var/srvpkg` holds signed archives and a
+catalog. `rollback` swaps the last two whole selections, including the
+empty selection before the first install. It retains the highest release
+and digest seen for each ID. Ordinary installs reject downgrades and
+changed bytes at the same release even after removal. `clean` discards
+archives outside the active and rollback selections.
+
+The installer locks the store, records a pending selection, replaces files
+individually, publishes app manifests last and then commits the catalog.
+Changes across paths are visible in stages. After an interruption run
+`srvpkg system recover` before launching software, followed by
+`srvpkg system check`. Recovery verifies the signed archives and restores
+the last committed selection. Unexpected contents block recovery. Preserve
+the volume for investigation in that case. This mechanism assumes an
+intact filesystem and trusted boot image. It does not provide power-loss
+atomicity or boot-slot recovery.
+
+Live limits are 16 active packages, 64 historical IDs, 258 entries per
+archive, 16 MiB per archive and file, 32 MiB unpacked per package, 64 MiB
+of expanded tar data across current and incoming packages, and 64 MiB of
+incoming archive data. Use the offline image builder for larger sets.

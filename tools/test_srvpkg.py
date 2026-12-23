@@ -123,7 +123,7 @@ class PackageTest(unittest.TestCase):
             self.skipTest("native package executable was not built")
         home = self.root / "home"
         home.mkdir(exist_ok=True)
-        env = {**os.environ,
+        env = {**os.environ, "SRVPKG_SYSTEM_ROOT": str(self.root),
             "HOME": str(home), "SRVROS_DESKTOP_HOME": str(home),
             "SRVROS_PROFILE_ID": "12345678-1234-4234-8234-123456789abc",
             "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
@@ -431,6 +431,48 @@ class PackageTest(unittest.TestCase):
         removed = system.transaction(store, keys, "remove", list(pair["active"]))
         self.assertFalse(removed["active"])
         self.assertEqual(system.transaction(store, keys, "rollback", [])["active"], pair["active"])
+
+    def test_live_system_trust_modes_and_history(self):
+        self.metadata["scope"] = "system"
+        command = self.payload / "bin/sketch-convert"
+        command.parent.mkdir()
+        command.write_bytes(static_elf())
+        command.chmod(0o755)
+        self.pack()
+        self.trust_native()
+        self.native("verify", self.output, failure="separate installer")
+        self.native("system", "install", self.output, failure="publisher key")
+        volume = self.root / "fat"
+        volume.mkdir(mode=0o755)
+        key = self.root / "etc/srvpkg-system.pub"
+        key.parent.mkdir(mode=0o755)
+        shutil.copyfile(self.root / "publisher.hex", key)
+        key.chmod(0o666)
+        self.native("system", "install", self.output, failure="publisher key")
+        key.chmod(0o644)
+        self.native("system", "plan", self.output)
+        self.assertFalse((volume / "bin").exists())
+        self.native("system", "install", self.output)
+        installed = volume / "bin/sketch-convert"
+        self.assertEqual(installed.read_bytes(), command.read_bytes())
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
+        installed.chmod(0o644)
+        self.native("system", "check", failure="modified")
+        installed.chmod(0o755)
+        self.metadata["name"] = "Changed"
+        self.output.unlink()
+        self.pack()
+        self.native("system", "install", self.output, failure="changed release")
+        for revision in (2, 3):
+            self.output.unlink()
+            self.metadata["revision"] = revision
+            self.pack()
+            self.native("system", "install", self.output)
+        self.assertIn("Removed 1", self.native("system", "clean"))
+        self.native("system", "rollback")
+        self.assertIn("1.2.0-2", self.native("system", "check"))
+        self.native("system", "remove", self.metadata["id"])
+        self.assertFalse(installed.exists())
 
     def test_system_payload_and_scope_trust(self):
         self.metadata["scope"] = "system"

@@ -59,6 +59,9 @@ static const char *scheduled_updates(const char *home) {
 
 static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
+          "       srvpkg system verify|plan|install FILE [FILE ...]\n"
+          "       srvpkg system remove PACKAGE-ID [PACKAGE-ID ...]\n"
+          "       srvpkg system list|check|rollback|recover|clean\n"
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
           "       srvpkg [--source NAME] source|update|search|plan|download|install --repo|list --upgradable|upgrade|auto-refresh|auto-update ...\n"
@@ -157,6 +160,11 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (argc >= 2 && !strcmp(argv[1], "system")) {
+        if (argc < 3) return usage(2);
+        const char *error = package_system(argc - 2, argv + 2);
+        return error ? fail(error) : 0;
+    }
     const char *name = "default";
     int selected = argc >= 2 && !strcmp(argv[1], "--source");
     if (selected) {
