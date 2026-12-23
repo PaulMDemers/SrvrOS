@@ -1043,7 +1043,7 @@ static int group_acyclic(const struct srv_package_change *changes, unsigned coun
 
 static enum srv_package_store_result change_group(const char *home, const char *store, int directory,
     struct srv_package_change *changes, unsigned count, srv_package_populate populate,
-    struct srv_package_receipt *previous, const struct srv_bundle *failed) {
+    struct srv_package_receipt *previous, const struct srv_bundle *failed, int preview) {
     struct group_record record = {.count = count};
     for (unsigned i = 0; i < count; i++) {
         struct srv_package_listing *item = changes[i].active;
@@ -1072,7 +1072,7 @@ static enum srv_package_store_result change_group(const char *home, const char *
             /* Never replace a package or independently installed app that
              * appeared while the updater was downloading a missing pin. */
             const struct srv_package_receipt *added = changes[i].receipt;
-            if (previous || *item->previous || found != SRV_BUNDLE_MISSING ||
+            if (preview || previous || *item->previous || found != SRV_BUNDLE_MISSING ||
                 !added || !receipt_valid(added) || strcmp(added->package.id, item->package.id) ||
                 strcmp(added->signer, item->signer)) return SRV_PACKAGE_CONFLICT;
             continue;
@@ -1144,6 +1144,7 @@ static enum srv_package_store_result change_group(const char *home, const char *
         if (unchanged || (*item->current ? strcmp(owner, item->application) : *owner))
             return SRV_PACKAGE_CONFLICT;
     }
+    if (preview) return SRV_PACKAGE_STORED;
     /* Failed or interrupted private stages are unreachable and eligible
      * for srvpkg clean. Never remove a stage after an uncertain rename. */
     for (unsigned i = 0; !previous && i < count; i++) {
@@ -1173,23 +1174,29 @@ static enum srv_package_store_result change_group(const char *home, const char *
 }
 
 static enum srv_package_store_result locked_group(const char *home, struct srv_package_change *changes,
-    unsigned count, srv_package_populate populate, struct srv_package_receipt *previous) {
+    unsigned count, srv_package_populate populate, struct srv_package_receipt *previous, int preview) {
     char store[SRV_BUNDLE_PATH];
     if (!home || !strcmp(home, "/") || !profile_root(store, home) || !changes ||
-        count < 2 || count > SRV_PACKAGE_GROUP_MAX || (!populate && !previous)) return SRV_PACKAGE_INVALID;
+        !count || count > SRV_PACKAGE_GROUP_MAX ||
+        (!preview && (count < 2 || (!populate && !previous)))) return SRV_PACKAGE_INVALID;
     int directory = store_directory(store, 0);
     if (directory < 0) return SRV_PACKAGE_STORAGE;
-    int lock = package_lock(directory, F_WRLCK);
+    int lock = package_lock(directory, preview ? F_RDLCK : F_WRLCK);
     enum srv_package_store_result result = lock < 0 ? SRV_PACKAGE_STORAGE :
-        change_group(home, store, directory, changes, count, populate, previous, NULL);
+        change_group(home, store, directory, changes, count, populate, previous, NULL, preview);
     if (lock >= 0) close(lock);
     close(directory);
     return result;
 }
 
+enum srv_package_store_result srv_package_upgrade_plan(const char *home, struct srv_package_change *changes,
+    unsigned count) {
+    return locked_group(home, changes, count, NULL, NULL, 1);
+}
+
 enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
     unsigned count, srv_package_populate populate) {
-    return locked_group(home, changes, count, populate, NULL);
+    return locked_group(home, changes, count, populate, NULL, 0);
 }
 
 enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,
@@ -1199,7 +1206,7 @@ enum srv_package_store_result srv_package_rollback_group(const char *home, struc
     for (unsigned i = 0; i < count; i++) changes[i].active = items[i];
     struct srv_package_receipt *previous = calloc(count, sizeof(*previous));
     if (!previous) return SRV_PACKAGE_STORAGE;
-    enum srv_package_store_result result = locked_group(home, changes, count, NULL, previous);
+    enum srv_package_store_result result = locked_group(home, changes, count, NULL, previous, 0);
     free(previous);
     return result;
 }
@@ -1618,7 +1625,7 @@ static int recover_group(const char *home, const char *store, int directory, int
     struct srv_package_receipt *previous = calloc(record->count, sizeof(*previous));
     if (!previous) return 0;
     enum srv_package_store_result result = change_group(home, store, directory, changes,
-        record->count, NULL, previous, failed);
+        record->count, NULL, previous, failed, 0);
     if (result != SRV_PACKAGE_STORED) {
         free(previous);
         return 0;

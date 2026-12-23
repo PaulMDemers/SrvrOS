@@ -416,11 +416,12 @@ const char *package_upgrade(struct package *pkg, const char *home, struct srv_pa
         srv_package_upgrade(home, pkg->application, &pkg->receipt, populate, pkg, expected));
 }
 
-const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count) {
-    if (count == 1) return package_upgrade(changes->context, home, changes->active);
+const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count, int preview) {
+    if (!preview && count == 1) return package_upgrade(changes->context, home, changes->active);
     for (unsigned i = 0; i < count; i++) {
         const char *error = file_size_limit(changes[i].context);
         if (error) return error;
     }
+    if (preview) return srv_package_store_error(srv_package_upgrade_plan(home, changes, count));
     return srv_package_store_error(srv_package_upgrade_group(home, changes, count, populate));
 }

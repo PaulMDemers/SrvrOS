@@ -48,7 +48,10 @@ static int usage(int error) {
           "       srvpkg search TEXT\n"
           "       srvpkg download PACKAGE-ID OUTPUT\n"
           "       srvpkg install --repo PACKAGE-ID\n"
-          "       srvpkg list\n"
+          "       srvpkg list [--upgradable]\n"
+          "       srvpkg upgrade --plan PACKAGE-ID [PACKAGE-ID ...]\n"
+          "       srvpkg upgrade PACKAGE-ID\n"
+          "       srvpkg upgrade --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg show PACKAGE-ID\n"
           "       srvpkg why PACKAGE-ID\n"
           "       srvpkg check\n"
@@ -176,6 +179,10 @@ int main(int argc, char **argv) {
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
         ((argc == 3 || argc == 4) && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "plan")) ||
         (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
+        (argc == 3 && !strcmp(argv[1], "list") && !strcmp(argv[2], "--upgradable")) ||
+        (argc == 3 && !strcmp(argv[1], "upgrade")) ||
+        (argc >= 4 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--plan")) ||
+        (argc >= 5 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--group")) ||
         (argc == 2 && (!strcmp(argv[1], "source") || !strcmp(argv[1], "holds"))) ||
         (argc == 3 && (!strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold"))) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
@@ -188,6 +195,8 @@ int main(int argc, char **argv) {
             if (error) srv_package_log(home, "install", argv[3], NULL, error, NULL);
             else package_clean_after_install(home);
         }
+        if (!error && !strcmp(argv[1], "upgrade") && strcmp(argv[2], "--plan"))
+            package_clean_after_install(home);
         return error ? fail(error) : 0;
     }
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");
