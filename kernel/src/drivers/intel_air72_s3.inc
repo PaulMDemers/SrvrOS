@@ -10,7 +10,8 @@ static struct {
     struct bdw_edp_source_image image;
     bool (*sleep)(void);
     unsigned step,command;
-    bool complete;
+    bool complete, repeat, requested;
+    uint32_t well_before, well_after;
     uint32_t offset,value;
     struct {
         uint32_t vga,clock,buffer,transport,mask;
@@ -228,23 +229,46 @@ static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_sou
     return lost?BDW_EDP_DARK_S3_BUFFER_RESET:BDW_EDP_DARK_RESET_RECOVERED;
 }
 
-bool intel_air72_s3_cycle(bool (*sleep)(void)) {
-    if (!desk_s3 || (panel_s3.step && !panel_s3.complete) || !sleep || !desk_active() || !desk.parked ||
+static bool panel_begin(bool (*sleep)(void)) {
+    bool repeat=panel_s3.step!=0;
+    if (!desk_s3 || !sleep || !desk_active() || !desk.parked || !desk.token.epoch ||
         desk.saved_front>1 || !desk_vector(false)) return false;
+    if (repeat && (!panel_s3.complete || panel_s3.step!=8 ||
+        panel_s3.image.epoch!=desk.token.epoch || panel_s3.image.backing!=&desk)) return false;
     /* Only a verified handback can be superseded by another baseline. */
     __builtin_memset(&panel_s3,0,sizeof panel_s3);
     panel_s3.command=7;
     panel_s3.sleep=sleep;
     panel_s3.step=1;
+    panel_s3.repeat=repeat;
+    return true;
+}
+
+/* EFI leaves the well powered without a driver request. After the
+ * first verified wake our request remains asserted under the same
+ * display lease. Never toggle it while the pipe is scanning out. */
+static bool panel_request_well(void) {
+    const uint32_t owned=BDW_EDP_WELL_REQUEST|BDW_EDP_WELL_ON;
+    if (!panel_read(&panel_s3,BDW_EDP_WELL_DRIVER,&panel_s3.well_before) ||
+        panel_s3.well_before!=(panel_s3.repeat?owned:BDW_EDP_WELL_ON)) return false;
+    if (!panel_s3.repeat) {
+        if (panel_write(&panel_s3,BDW_EDP_WELL_DRIVER,BDW_EDP_WELL_REQUEST)!=GT_WRITE_DONE)
+            return false;
+        panel_s3.requested=true;
+    }
+    return panel_read(&panel_s3,BDW_EDP_WELL_DRIVER,&panel_s3.well_after) &&
+        panel_s3.well_after==owned;
+}
+
+bool intel_air72_s3_cycle(bool (*sleep)(void)) {
+    if (!panel_begin(sleep)) return false;
     const struct bdw_edp_baseline_io io={&panel_s3,panel_owned,panel_snapshot,panel_read,panel_write,panel_now,panel_delay};
     const struct bdw_edp_source_io source={&panel_s3,panel_source,panel_read,panel_write,panel_now,panel_delay,panel_hash};
     struct bdw_edp_baseline_report *base=&panel_s3.baseline;
     struct bdw_edp_source_image *image=&panel_s3.image;
-    uint32_t well,clock;
+    uint32_t clock;
     if (!panel_read(&panel_s3,BDW_EDP_SOUTH_CHICKEN2,&clock) || clock!=BDW_EDP_AIR72_CHICKEN2 ||
-        !intel_bdw_edp_baseline(&io,base) || !panel_read(&panel_s3,BDW_EDP_WELL_DRIVER,&well) ||
-        well!=BDW_EDP_WELL_ON || panel_write(&panel_s3,BDW_EDP_WELL_DRIVER,BDW_EDP_WELL_REQUEST)!=GT_WRITE_DONE)
-        return false;
+        !intel_bdw_edp_baseline(&io,base) || !panel_request_well()) return false;
     panel_s3.step=2;
     *image=(struct bdw_edp_source_image){.backing=&desk,.epoch=desk.token.epoch,
         .mapped_bytes=DESK_BYTES,.backing_physical=NATIVE_DUMMY&~4095ull,
@@ -262,6 +286,9 @@ uint64_t intel_air72_s3_frames(void) { return desk.frames; }
 void intel_air72_s3_report(void) {
     struct bdw_edp_cycle_report *c=&panel_s3.cycle;
     const struct bdw_edp_pwm_report *light=&panel_s3.light;
+    console_printf("air72-well: repeat=%u before=%x requested=%u after=%x\n",
+        (uint64_t)panel_s3.repeat,(uint64_t)panel_s3.well_before,
+        (uint64_t)panel_s3.requested,(uint64_t)panel_s3.well_after);
     console_printf("air72-pwm: before=%x control=%x data=%x after=%x writes=%u complete=%u retained=%u\n",
         (uint64_t)light->clock_before,(uint64_t)light->before.control,(uint64_t)light->before.data,
         (uint64_t)light->clock_after,(uint64_t)light->writes,(uint64_t)light->complete,(uint64_t)light->retained);

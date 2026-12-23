@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-5]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-6]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -380,7 +380,7 @@ def verify_wake_receipt(startup, report, session):
     header = startup.decode(errors="replace")
     entry = verify_entry_start(header)
     revision = entry["revision"]
-    if not 21 <= revision <= 45 or not report.startswith(startup):
+    if not 21 <= revision <= 46 or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -576,7 +576,7 @@ def verify_home_progress(receipt, stages, final=None):
     markers = _home_progress(receipt, first, final)
     if len(first) == len(stages):
         return markers
-    if (not re.search(rb"^air72-wake: revision=45 ", receipt, re.M) or "link.log" not in first or
+    if (not re.search(rb"^air72-wake: revision=4[56] ", receipt, re.M) or "link.log" not in first or
             SECOND_WAKE not in stages or set(stages) - set(HOME_STAGES + SECOND_STAGES)):
         raise ValueError("Unexpected second resume checkpoint")
     second = stages[SECOND_WAKE]
@@ -594,7 +594,7 @@ def _home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-5]) ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-6]) ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -624,9 +624,9 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if not 22 <= revision <= 45 or not final.startswith(receipt):
+    if not 22 <= revision <= 46 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
-    if revision == 45:
+    if revision >= 45:
         if not stages or len(verify_home_progress(receipt, stages, final)) != 12:
             raise ValueError("Incomplete double wake")
         entry = verify_entry_start(startup.decode(errors="replace"))
@@ -658,7 +658,7 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
     required = ["air72-input: keyboard_trackpad=1", "workspace: ready at /work/srvros-work",
-                f"s3-workspace: same_task=1 generation={4 if revision==45 and not continuation else 2} mounted=1",
+                f"s3-workspace: same_task=1 generation={4 if revision >= 45 and not continuation else 2} mounted=1",
                 "air72-s3: kernel_resumed=1 scheduler=1 workspace=1"]
     if revision >= 27:
         required = required[1:] + required[:1]
@@ -674,7 +674,7 @@ def _kernel_cycle(startup, receipt, final, session, revision, proof, continuatio
             raise ValueError("Unexpected Air topology replay after wake")
         result["ethernet_deferred"] = proof["ethernet_deferred"]
     if revision >= 44:
-        result.update(verify_resumed_hardware(rows, proof["workspace_port"], 3 if revision==45 else 2))
+        result.update(verify_resumed_hardware(rows, proof["workspace_port"], 3 if revision >= 45 else 2))
     if revision >= 23:
         result.update(verify_home_return(receipt[len(startup):].decode(errors="replace"), rows, revision,
                                          proof.get("input_before"), proof.get("keyboard_level"),
@@ -784,6 +784,13 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
                          control in (0, 0x40000000) and data in (0, 0x0ad90000))
             if not valid or not devices < at < display:
                 raise ValueError("Invalid Air backlight clock recovery")
+            if revision >= 46:
+                repeat = int(continuation is None)
+                prior = "c0000000" if repeat else "40000000"
+                _, well = once(rows, "air72-well: ", f"repeat={repeat} before=0x0*{prior} "
+                               f"requested={1-repeat} after=0x0*c0000000")
+                if not devices < well < at:
+                    raise ValueError("Misordered Air display power well report")
             if revision >= 29:
                 regs, sampled = once(rows, "air72-panel-reset: ", r"vga=0x[0-9a-f]+ clock=0x0*e0000000 "
                                      r"buffer=0x([0-9a-f]+) transport=0x([0-9a-f]+) mask=0x([0-9a-f]+) "
@@ -849,7 +856,7 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
             raise ValueError("Unexpected Wi-Fi state after resume")
         costs["wifi_reconnected"] = True
     if revision >= 40 and not continuation:
-        epoch = 3 if revision == 45 else 2
+        epoch = 3 if revision >= 45 else 2
         _, closed = once(rows, "air-bcm4360: exit_connected=", f"1 epoch={epoch} stopped=1 cleared=1 retired=1")
         _, saved = once(rows, "air-bcm4360: profiles=", rf"[1-9]\d* saves=0 forgets=0 scans=[1-9]\d* auto={epoch} losses=0 error=0")
         _, reconnect = once(rows, "air-bcm4360: reconnect_first=", f"1 epoch={epoch} complete=1 same_worker=1")
@@ -893,9 +900,9 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 45 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 46 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 45:
+    if 4 <= revision <= 46:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

@@ -39,7 +39,15 @@ static bool desk_live(unsigned slot) { return slot==2; }
 static bool desk_vector(bool bound) { return !bound; }
 static uint64_t desk_clock(void) { return 1; }
 static bool timer_delay_us(uint64_t us) { return us>0; }
-static void desk_fence(void) { *desk_reg(9,8)=0; }
+static unsigned well_writes;
+static void desk_fence(void) {
+    *desk_reg(9,8)=0;
+    volatile uint32_t *driver=desk_reg(23,BDW_EDP_WELL_DRIVER);
+    if (*driver==BDW_EDP_WELL_REQUEST) {
+        well_writes++;
+        if (fault!=13) *driver|=BDW_EDP_WELL_ON;
+    }
+}
 static void console_printf(const char *fmt,...) { (void)fmt; }
 const struct pci_device *pci_device_at(uint64_t i) { return i?&gpu:&host; }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) {
@@ -89,7 +97,46 @@ static bool dark(void) {
     return true;
 }
 
+static void test_well(void) {
+    volatile uint32_t *driver=desk_reg(23,BDW_EDP_WELL_DRIVER);
+    const uint32_t owned=BDW_EDP_WELL_REQUEST|BDW_EDP_WELL_ON;
+    const uint32_t states[]={0,BDW_EDP_WELL_ON,BDW_EDP_WELL_REQUEST,owned,owned|1,UINT32_MAX};
+    command=7;
+    desk.parked=desk_pwm.blank_pending=true;
+    desk.front=DESK_ORIGINAL;
+    desk.token.epoch=1;
+    for (unsigned pass=0;pass<2;pass++) {
+        for (unsigned i=0;i<sizeof states/sizeof states[0];i++) {
+            memset(&panel_s3,0,sizeof panel_s3);
+            if (pass) {
+                panel_s3.step=8;
+                panel_s3.image.backing=&desk;
+                panel_s3.image.epoch=1;
+                assert(!panel_begin(dark));
+                panel_s3.complete=true;
+                desk.token.epoch=2;
+                assert(!panel_begin(dark));
+                desk.token.epoch=1;
+            }
+            well_writes=0;
+            *driver=states[i];
+            assert(panel_begin(dark));
+            bool expected=states[i]==(pass?owned:BDW_EDP_WELL_ON);
+            assert(panel_request_well()==expected);
+            assert(well_writes==(!pass && expected));
+            assert(*driver==(expected?owned:states[i]));
+            assert(!panel_begin(dark));
+        }
+    }
+    memset(&panel_s3,0,sizeof panel_s3);
+    fault=13;
+    *driver=BDW_EDP_WELL_ON;
+    assert(panel_begin(dark) && !panel_request_well() && !panel_begin(dark));
+    puts("Air7,2 well: PASS initial request, retained request without rewrite, stale lease and failed readback");
+}
+
 int main(void) {
+    test_well();
     for (unsigned i=0;i<=12;i++) {
         memset(&panel_s3,0,sizeof panel_s3);
         memset(table,0,sizeof table);

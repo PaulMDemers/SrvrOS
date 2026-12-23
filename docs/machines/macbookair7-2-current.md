@@ -46,7 +46,14 @@ automatic Sleep request, power-button wake and reconnection. In session
 wake. The operator exited manually. Automatic exit was waiting on the
 original Wi-Fi provider, which the post-wake rescan replaces.
 
-The [revision 45 trial](../air72-sleep.md#revision-45-exercises-two-sleeps-in-one-home-session)
+Revision 45, release `5467dd80d51a9c9e` from `94ac2a793`, saved session
+`000663548d4dbfaf-00`. All 12 hashes verified. Home resumed and requested
+a second sleep. USB, DMA, ACPI and PCI passed the second preparation.
+The display driver rejected its own retained power request before S3
+entry. The workspace reopened and saved the refusal before restart.
+
+The [revision 46 trial](../air72-sleep.md#revision-46-retains-the-display-power-request)
+checks that the same display owner retains the request across wake. It
 requests two sleeps in the same Home session. Keep AC, workspace USB
 and the optional AX88179 attached, lid open and SD slot empty. Tap power
 once after 15 seconds of darkness for each sleep. Leave Home alone

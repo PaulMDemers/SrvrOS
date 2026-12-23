@@ -2587,6 +2587,31 @@ After the second, wait for automatic exit to Ubuntu. If Home stays
 awake for two minutes, exit normally. If still dark 60 seconds after a
 tap, power off and restart. Photograph a persistent stop message.
 
+### Revision 46 retains the display power request
+
+Revision 45 (`94ac2a793`, release `5467dd80d51a9c9e`) returned one
+session, `000663548d4dbfaf-00`. All 12 hashes matched. The first
+power-button wake restored Home PID 2 and passed both panel CRCs. Home
+presented four more frames, rejoined Wi-Fi and requested sleep again.
+The second lease retired and the USB, PCI, DMA and ACPI checks passed.
+The driver stopped before the second USB halt and S3 entry. It reopened
+the workspace, saved the exit log and restarted. There is no second
+wake receipt.
+
+The second baseline passed. At step 1 the driver read `0xc0000000`
+from `0x45404`. The first park had asserted the driver request, and
+that request was still set along with the power status. The old entry
+check required the initial firmware state on both passes.
+
+Revision 46 requires `0x40000000` on first entry, issues one driver
+request and verifies `0xc0000000`. On repeat it requires a completed
+panel handback, the same pinned display epoch and backing, and two
+reads of `0xc0000000` without another request. A missing request or
+changed lease stops entry. The ordinary post-reset recovery still
+reopens the well if S3 resets it. The return checker requires the two
+distinct `air72-well` records in addition to the existing two-cycle
+checks. Use the same attended procedure above.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure

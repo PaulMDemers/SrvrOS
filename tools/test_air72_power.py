@@ -780,6 +780,24 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 with self.assertRaises(ValueError):
                     verify_kernel_return(start45, first45, final45.replace(old,new), session,
                                          {k: v.replace(old,new) for k,v in files.items()})
+            # Revision 46 holds the driver's request across the second park.
+            initial = b"air72-well: repeat=0 before=0x40000000 requested=1 after=0xc0000000\n"
+            retained = b"air72-well: repeat=1 before=0xc0000000 requested=0 after=0xc0000000\n"
+            def check_wells(first, second):
+                def with_wells(data):
+                    data = data.replace(f"startup_bytes={len(link45)}".encode(),
+                                        f"startup_bytes={len(link45)+len(first)}".encode())
+                    parts = data.replace(b"revision=45", b"revision=46").split(b"air72-pwm:")
+                    return parts[0]+b"".join(w+b"air72-pwm:"+part for w,part in zip((first,second),parts[1:]))
+                return verify_kernel_return(with_wells(start45), with_wells(first45), with_wells(final45),
+                                            session, {k: with_wells(v) for k,v in files.items()})
+            self.assertTrue(check_wells(initial, retained)["automatic"])
+            for bad in (b"", initial, retained*2, retained.replace(b"requested=0", b"requested=1"),
+                        retained.replace(b"after=0xc", b"after=0x4")):
+                with self.assertRaises(ValueError):
+                    check_wells(initial, bad)
+            with self.assertRaises(ValueError):
+                check_wells(retained, retained)
             for name in repeated:
                 with self.assertRaises(ValueError):
                     verify_kernel_return(start45, first45, final45, session,
