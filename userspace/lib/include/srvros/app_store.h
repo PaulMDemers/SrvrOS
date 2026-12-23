@@ -37,10 +37,17 @@ enum srv_package_store_result srv_package_install(const char *home, const char *
 enum srv_package_store_result srv_package_remove(const char *home, const char *id);
 enum srv_package_store_result srv_package_check(const char *home, const char *application,
     const struct srv_package_receipt *receipt);
+#define SRV_PACKAGE_GENERATION 40
 struct srv_package_listing {
     struct srv_package_identity package;
     char application[SRV_BUNDLE_ID], signer[65];
+    char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
 };
+int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b);
+/* Upgrade only the observed installation. On success return its new activation. */
+enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context,
+    struct srv_package_listing *expected);
 struct srv_package_inventory {
     unsigned count;
     struct srv_package_listing items[SRV_BUNDLE_LOOKUP_MAX];

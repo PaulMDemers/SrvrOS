@@ -217,7 +217,104 @@ const char *repo_fetch(const struct repo_documents *source, const struct repo_ta
     return error;
 }
 
+/* A policy only follows upgrades made here. Manual changes to either side
+ * of the activation record, including rollback, invalidate the opt-in. */
+#define APP_POLICY_NAME (SRV_BUNDLE_ID + 8)
+static int app_policy(int dir, const struct srv_package_listing *item, int enable) {
+    char name[APP_POLICY_NAME], source[POLICY_BYTES], expected[1024], saved[1024];
+    snprintf(name, sizeof(name), "update-%s", item->package.id);
+    if (!package_read_record(dir, "auto-refresh", source, sizeof(source))) return 0;
+    int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n%s\n%s\n", source,
+        item->package.id, item->application, item->signer, item->current, item->previous);
+    if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
+    if (enable) return save_record(dir, name, expected, (size_t)n, 0600);
+    return package_read_record(dir, name, saved, sizeof(saved)) && !strcmp(saved, expected);
+}
+
+static const struct repo_target *find_target(const struct repo_catalog *catalog, const char *id) {
+    for (unsigned i = 0; i < catalog->count; ++i)
+        if (!strcmp(catalog->items[i].package.id, id)) return catalog->items + i;
+    return NULL;
+}
+
+static const char *app_settings(int dir, const struct repo_documents *docs, const struct repo_catalog *catalog,
+                                struct srv_package_inventory *inventory, const char *action, const char *id) {
+    int enable = !strcmp(action, "enable");
+    int allowed = policy(dir, docs, 0);
+    if (enable && !allowed) return "Enable automatic catalog refresh for this HTTPS source first.";
+    struct srv_package_listing *item = NULL;
+    for (unsigned i = 0; i < inventory->count; ++i)
+        if (!strcmp(inventory->items[i].package.id, id)) item = inventory->items + i;
+    if (enable && !item) return "Package is not active in this profile.";
+    if (enable && !find_target(catalog, id)) return "Package is not in this catalog.";
+    int enabled = allowed && item && app_policy(dir, item, enable);
+    if (enable && !enabled) return "Cannot enable automatic app updates.";
+    printf("Automatic updates for %s %s.\n", id, enabled ? "enabled" : "disabled");
+    return NULL;
+}
+
+static const char *upgrade_apps(int dir, int fd, struct state *state, const struct repo_documents *docs,
+                                const char *home, struct srv_package_inventory *inventory, const char *baseline) {
+    if (!policy(dir, docs, 0)) return "Automatic catalog refresh is disabled for this source.";
+    struct repo_documents source = *docs;
+    const char *failure = NULL;
+    for (unsigned i = 0; i < inventory->count; ++i) {
+        struct srv_package_listing *item = inventory->items + i;
+        const struct repo_target *target = find_target(&state->catalog, item->package.id);
+        if (!target || srv_package_compare_release(&target->package, &item->package) <= 0 ||
+            !app_policy(dir, item, 0)) continue;
+        if (!state->system_ca) {
+            const char *error = resolve_trust(state, &source, CA_READ);
+            if (error) return error;
+        }
+        if (!set_lock(fd, F_UNLCK)) return "Could not release repository lock.";
+        struct package *pkg = calloc(1, sizeof(*pkg));
+        if (!pkg) return "Cannot allocate package.";
+        const char *error = repo_fetch(&source, target, home, pkg, NULL);
+        /* Recheck the catalog, consent and freshness after each network wait.
+         * The store checks the observed activation under its own writer lock. */
+        char current[65];
+        if (!set_lock(fd, F_WRLCK) || !policy(dir, docs, 0) ||
+            !package_read_record(dir, "active", state->next, sizeof(state->next))) {
+            package_release(pkg);
+            return "App update canceled. Repository busy or settings changed.";
+        }
+        package_digest((const unsigned char *)state->next, strlen(state->next), current);
+        if (strcmp(current, baseline) || repo_verify(docs, &state->catalog, 1)) {
+            package_release(pkg);
+            return "Catalog changed or expired during automatic update.";
+        }
+        if (!app_policy(dir, item, 0)) error = "Automatic update disabled during download.";
+        if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
+        if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
+        /* Never resolve or install new dependencies without explicit consent. */
+        if (!error) error = package_upgrade(pkg, home, item);
+        package_release(pkg);
+        if (!error) {
+            printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
+            if (!app_policy(dir, item, 1)) error = "Updated, but could not renew automatic updates.";
+        }
+        if (error) {
+            fprintf(stderr, "%s: %s\n", item->package.id, error);
+            failure = "One or more automatic updates failed.";
+        }
+    }
+    return failure;
+}
+
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
+    int apps = !strcmp(argv[1], "auto-update");
+    int upgrade = apps && !strcmp(argv[2], "check");
+    if (apps && !upgrade) {
+        if (!srv_bundle_id_valid(argv[3])) return "Invalid package ID.";
+        if (!strcmp(argv[2], "disable")) {
+            char name[APP_POLICY_NAME];
+            snprintf(name, sizeof(name), "update-%s", argv[3]);
+            if (unlinkat(dir, name, 0) && errno != ENOENT) return "Cannot disable automatic updates.";
+            printf("Automatic updates for %s disabled.\n", argv[3]);
+            return NULL;
+        }
+    }
     int settings = !strcmp(argv[1], "auto-refresh");
     int automatic = settings && !strcmp(argv[2], "check");
     int refresh = !strcmp(argv[1], "update");
@@ -233,12 +330,21 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
         if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)))
             return "Cannot read the repository cache.";
-        if (automatic) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
+        if (automatic || upgrade) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
-        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings);
+        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings && !(apps && !strcmp(argv[2], "status")));
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
+    }
+    if (apps) {
+        struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+        if (!inventory) return "Cannot allocate package inventory.";
+        const char *error = srv_package_store_error(srv_package_list(home, inventory));
+        if (!error) error = upgrade ? upgrade_apps(dir, fd, state, &old, home, inventory, baseline) :
+            app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3]);
+        free(inventory);
+        return error;
     }
     if (refresh || automatic) return update(dir, state, &old, argc, argv, automatic ? fd : -1, baseline);
     if (settings) {
@@ -290,7 +396,8 @@ const char *package_repository(const char *home, int argc, char **argv) {
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const char *error = "Could not lock repository.";
-    int automatic = !strcmp(argv[1], "auto-refresh") && !strcmp(argv[2], "check");
+    int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
+        !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic ? F_SETLK : F_SETLKW, &lock)) {
         struct state *state = calloc(1, sizeof(*state));
         error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
