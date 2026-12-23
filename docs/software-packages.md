@@ -1122,7 +1122,7 @@ temporary outage, recovery and disable flow.
 
 An image administrator selects a dedicated offline store and explicitly
 supplies the trusted **system publisher** public key in PEM form. Profile
-trust and background updates cannot install system packages. The image
+trust and profile updates cannot install system packages. The image
 builder stages add-ons for every user of the resulting volume. It leaves the
 running host, live guest, base development image and boot slots alone.
 
@@ -1272,8 +1272,7 @@ signed archives, reuse compatible installed dependencies and fetch missing
 or incompatible prerequisites from the same catalog. The plan leaves the
 selection and archive cache unchanged. `upgrade` considers all live IDs
 offered by the system catalog and skips absent or older releases. Review
-the plan before upgrading, including after a manual rollback. No background
-worker runs these commands.
+the plan before upgrading, including after a manual rollback.
 
 The boot policy, cached metadata and root history are independent of all
 profile sources. Only explicitly system-scoped targets are eligible. HTTPS,
@@ -1286,3 +1285,77 @@ or repeat `rotate-root` for an unfinished sequence. A boot pin supports up
 to 64 steps. Keep the policy unchanged across boots of the same volume.
 Use a fresh store on a new volume for a different policy. Local archive
 management and rollback work independently of network availability.
+
+### Automatic live system updates
+
+A new volume starts with automatic updates off and the `system-update`
+service disabled. Only an administrator can enroll the system. Verify the
+boot policy, publisher pin and first catalog before choosing an update scope.
+
+```sh
+srvpkg system update
+srvpkg system auto-update status
+srvpkg system auto-update refresh-only
+srvpkg system auto-update check
+srvpkg system upgrade --plan
+```
+
+`refresh-only` allows signed catalog updates without installing packages.
+Each `check` must fetch and verify fresh metadata. A failed refresh stops
+the check even if the previous catalog is still valid. To allow upgrades
+of installed packages, including already installed dependencies, run
+
+```sh
+srvpkg system auto-update enable
+srvpkg system auto-update plan
+srvpkg system auto-update check
+```
+
+`plan` previews the enrolled scope using the current cached catalog. For
+upgrades it downloads, verifies and preflights the entire proposed selection
+without retaining archives or activating files. A later check may see a newer
+release. If any upgrade needs an additional package, the whole check stops.
+To authorize new dependencies from the same catalog, use
+`srvpkg system auto-update enable --with-dependencies`. This still skips
+unrelated new packages. No automatic operation removes packages or rotates
+the repository root.
+
+The enrollment in `/fat/var/srvpkg/auto-update` binds the selected scope
+to the boot policy, current signed root and system publisher. A damaged
+record or changed identity blocks automatic updates. A manual `rollback`
+or `rotate-root` clears enrollment before it changes state, even if the
+operation later fails. Review the result and enroll again explicitly.
+Automatic upgrades share the live writer lock, running application and
+file checks, release floors, and transaction journal. A pending transaction
+blocks the next check until recovery. Close affected applications and
+resolve local file changes before retrying.
+
+To schedule checks, enroll first and then enable the independent boot
+service on a volume that includes the worker and its service file.
+
+```sh
+service system-update check-config
+service enable system-update
+service system-update status
+service system-update tail 20
+```
+
+The supervisor `svscan` runs `/fat/bin/system-update` without a desktop
+login. The worker waits for network readiness, polling every 15 seconds.
+It runs the same check immediately when online and six hours after each
+success. After an error it retries after 15 seconds, doubling up to one hour.
+A restart resets the timer. Service output goes to
+`/fat/var/log/system-update.log` with a 16 KiB rotation limit.
+
+To stop updates, revoke the enrollment before stopping the worker.
+
+```sh
+srvpkg system auto-update disable
+service disable system-update
+```
+
+Revocation can proceed during downloads or with a pending journal.
+An in-flight refresh may still save verified metadata. The installer
+rechecks consent before starting a commit. Revocation waits for an
+already started commit to finish. Disabling the service alone preserves
+the enrollment for manual checks.

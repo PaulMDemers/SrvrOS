@@ -67,11 +67,11 @@ done:
 
 const char *live_source_open(struct live_source *src, int etc, int dir, const char *action, const char *arg) {
     int rotate = !strcmp(action, "rotate-root"), update = rotate || !strcmp(action, "update");
-    int search = !strcmp(action, "search");
+    int search = !strcmp(action, "search"), status = !strcmp(action, "auto-status");
     const char *file = "srvpkg-system.conf";
     if (trusted_file(etc, file) != 1 || !package_read_record(etc, file, src->policy, sizeof(src->policy)))
         return "Missing or unsafe system repository policy.";
-    char binding[65];
+    char *binding = src->binding;
     package_digest((unsigned char *)src->policy, strlen(src->policy), binding);
     char *cursor = src->policy;
     struct repo_documents *docs = &src->docs;
@@ -103,7 +103,7 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
     uint32_t requested = rotate ? repo_version_number(arg) : 0;
     if (rotate && (requested <= initial || requested - initial > MAX_ROTATIONS))
         return "Expected a system root version within 64 steps of the boot pin.";
-    if (!search) {
+    if (!search && !status) {
         const char *error = repo_load_ca(&src->ca, CA_READ);
         if (error) return error;
         docs->ca = src->ca;
@@ -115,7 +115,7 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
     char candidate[REPO_ROOT + 1];
     for (;;) {
         if (cached && current == cached_root) {
-            const char *error = repo_verify_system(docs, &src->catalog, !update);
+            const char *error = repo_verify_system(docs, &src->catalog, !update && !status);
             if (error) return error;
             if (src->catalog.version < floor) return "System catalog is older than the boot minimum.";
             floor = src->catalog.version;

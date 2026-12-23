@@ -37,7 +37,10 @@ struct selection {
     unsigned count;
 };
 
+enum auto_mode { AUTO_OFF, AUTO_REFRESH, AUTO_INSTALLED, AUTO_DEPENDENCIES };
+
 struct live {
+    enum auto_mode mode;
     int volume, store, etc;
     struct live_source *source;
     unsigned char key[32];
@@ -661,6 +664,8 @@ static const char *request(struct live *live, const struct repo_target *target) 
         return "System repository archive limit exceeded.";
     struct entry *entry = find_entry(&live->next, target->package.id);
     if (entry && !strcmp(entry->current, target->hash)) return NULL;
+    if (live->mode == AUTO_INSTALLED && (!entry || !*entry->current))
+        return "New system dependency requires auto-update enable --with-dependencies.";
     if (live->count - live->before.count >= LIVE_ACTIVE) return "Too many system downloads.";
     struct package *pkg = calloc(1, sizeof(*pkg));
     if (!pkg) return "Cannot allocate system download.";
@@ -712,13 +717,128 @@ static const char *resolve(struct live *live, int upgrade, int count, char **ids
     return repo_verify_system(&live->source->docs, &live->source->catalog, 1);
 }
 
+static void source_close(struct live *live) {
+    if (live->source) {
+        free(live->source->ca);
+        free(live->source);
+        live->source = NULL;
+    }
+}
+
 static const char *source_open(struct live *live, const char *action, const char *arg) {
+    source_close(live);
     live->source = calloc(1, sizeof(*live->source));
     if (!live->source) return "Cannot allocate system source.";
     int dir = directory(live->store, "repository", 1, 0700);
     if (dir < 0) return "Cannot open system repository state.";
     const char *error = live_source_open(live->source, live->etc, dir, action, arg);
     close(dir);
+    return error;
+}
+
+static int store_lock(int store, const char *name) {
+    int fd = openat(store, name, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    if (!fcntl(fd, F_SETLKW, &writer)) return fd;
+    close(fd);
+    return -1;
+}
+
+static void report_policy(enum auto_mode mode) {
+    const char *names[] = {"disabled", "refresh only", "installed packages",
+                           "installed packages and new dependencies"};
+    printf("Automatic system updates: %s.\n", names[mode]);
+}
+
+/* A private record binds the selected scope to the boot policy, current
+ * signed root and system publisher. Catalog generation can advance. */
+static void policy_digest(struct live *live, enum auto_mode mode, char out[65]) {
+    char root[65], publisher[65], input[256];
+    package_digest((unsigned char *)live->source->root, strlen(live->source->root), root);
+    package_digest(live->key, sizeof(live->key), publisher);
+    snprintf(input, sizeof(input), "system-auto-v1 %u %s %s %s", (unsigned)mode,
+             live->source->binding, root, publisher);
+    package_digest((unsigned char *)input, strlen(input), out);
+}
+
+static enum auto_mode read_policy(struct live *live) {
+    char saved[65], expected[65];
+    struct stat st;
+    if (fstatat(live->store, "auto-update", &st, AT_SYMLINK_NOFOLLOW) ||
+        !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0022) ||
+        !package_read_record(live->store, "auto-update", saved, sizeof(saved))) return AUTO_OFF;
+    for (enum auto_mode mode = AUTO_REFRESH; mode <= AUTO_DEPENDENCIES; ++mode) {
+        policy_digest(live, mode, expected);
+        if (!strcmp(saved, expected)) return mode;
+    }
+    return AUTO_OFF;
+}
+
+/* Revocation can proceed during a network wait or pending recovery. The
+ * store writer takes this second lock only to enroll or commit. */
+static const char *set_policy(struct live *live, enum auto_mode mode, int explicit) {
+    int lock = store_lock(live->store, "auto-update.lock");
+    if (lock < 0) return "Cannot lock automatic system update policy.";
+    const char *error = NULL;
+    if (mode == AUTO_OFF) {
+        if (!unlinkat(live->store, "auto-update", 0)) {
+            explicit = 1;
+            if (!sync_directory(live->store)) error = "Cannot sync automatic system update policy.";
+        } else if (errno != ENOENT) error = "Cannot disable automatic system updates.";
+    } else {
+        char record[65];
+        policy_digest(live, mode, record);
+        if (!write_record(live->store, "auto-update", record, 64, 0600))
+            error = "Cannot save automatic system update policy.";
+    }
+    close(lock);
+    if (!error && explicit) report_policy(mode);
+    return error;
+}
+
+static const char *automatic(struct live *live, int argc, char **argv, int *upgrade, int *plan) {
+    int enable = argc >= 2 && !strcmp(argv[1], "enable");
+    if (argc != 2 && !(enable && argc == 3 && !strcmp(argv[2], "--with-dependencies")))
+        return "Expected system auto-update status|refresh-only|enable [--with-dependencies]|plan|check|disable.";
+    int refresh = !strcmp(argv[1], "refresh-only");
+    const char *error;
+    if (enable || refresh) {
+        /* Require a previously verified, fresh catalog for enrollment. */
+        error = source_open(live, "upgrade", NULL);
+        if (error) return error;
+        return set_policy(live, refresh ? AUTO_REFRESH :
+                          argc == 3 ? AUTO_DEPENDENCIES : AUTO_INSTALLED, 1);
+    }
+
+    int status = !strcmp(argv[1], "status");
+    *plan = !strcmp(argv[1], "plan");
+    if (!status && !*plan && strcmp(argv[1], "check")) return "Invalid system auto-update command.";
+    struct stat st;
+    if (fstatat(live->store, "auto-update", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT) {
+        if (!status) return "Automatic system updates are disabled.";
+        report_policy(AUTO_OFF);
+        return NULL;
+    }
+    /* Expired metadata can identify an enrollment for refresh only. A plan
+     * or install always reopens the saved catalog with freshness enforced. */
+    if ((error = source_open(live, "auto-status", NULL))) return error;
+    live->mode = read_policy(live);
+    if (!live->mode) return "Invalid or stale automatic system update policy. Disable and enroll again.";
+    report_policy(live->mode);
+    if (status) return NULL;
+    if (!*plan && (error = source_open(live, "update", NULL))) return error;
+    if (read_policy(live) != live->mode) return "Automatic system update policy changed.";
+    *upgrade = live->mode != AUTO_REFRESH;
+    return NULL;
+}
+
+static const char *automatic_commit(struct live *live) {
+    int lock = store_lock(live->store, "auto-update.lock");
+    if (lock < 0) return "Cannot lock automatic system update policy.";
+    const char *error = read_policy(live) == live->mode ?
+        commit(live) : "Automatic system update policy changed.";
+    close(lock);
     return error;
 }
 
@@ -730,7 +850,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     int list = !strcmp(action, "list"), check = !strcmp(action, "check"), clean = !strcmp(action, "clean");
     int metadata = (!strcmp(action, "update") && argc == 1) || (!strcmp(action, "search") && argc <= 2) ||
                    (!strcmp(action, "rotate-root") && argc == 2);
-    int upgrade = !strcmp(action, "upgrade");
+    int upgrade = !strcmp(action, "upgrade"), auto_update = !strcmp(action, "auto-update");
     int remote = (plan || install) && argc >= 2 && !strcmp(argv[1], "--repo");
     if (upgrade) {
         if (argc > 2 || (argc == 2 && strcmp(argv[1], "--plan"))) return "Expected system upgrade [--plan].";
@@ -739,12 +859,21 @@ static const char *transaction(struct live *live, int argc, char **argv) {
         if (argc < 3 || argc > LIVE_ACTIVE + 2) return "Expected 1 to 16 repository IDs.";
     } else if (verify || plan || install || remove) {
         if (argc < 2 || argc > LIVE_ACTIVE + 1) return "Expected 1 to 16 system packages.";
-    } else if (!metadata && (argc != 1 || !(recover || rollback || list || check || clean))) return "Invalid system command.";
+    } else if (!metadata && !auto_update && (argc != 1 || !(recover || rollback || list || check || clean))) return "Invalid system command.";
 
     enum recovery_action recovery;
-    const char *error = load_transaction(live, &recovery);
+    const char *error;
+    if (rollback || (metadata && !strcmp(action, "rotate-root"))) {
+        error = set_policy(live, AUTO_OFF, 0);
+        if (error) return error;
+    }
+    error = load_transaction(live, &recovery);
     if (error) return error;
     if (recovery != NONE && !recover) return "Interrupted system change. Run srvpkg system recover.";
+    if (auto_update) {
+        error = automatic(live, argc, argv, &upgrade, &plan);
+        if (error || !upgrade) return error;
+    }
     if (metadata) return source_open(live, action, argc == 2 ? argv[1] : NULL);
     error = select_packages(live, &live->active, &live->before);
     if (error) return error;
@@ -777,7 +906,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
         strcpy(entry->previous, live->active.entries[i].current);
     }
     if (remote || upgrade) {
-        error = source_open(live, action, NULL);
+        error = source_open(live, upgrade ? "upgrade" : action, NULL);
         if (!error) error = resolve(live, upgrade, upgrade ? 0 : argc - 2, upgrade ? NULL : argv + 2);
         if (error) return error;
     }
@@ -804,7 +933,8 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     if (!error) error = preflight(live, &live->before, &live->after, 0);
     if (error) return error;
     if (!changes(live)) { puts("No live system changes."); return NULL; }
-    return plan ? NULL : commit(live);
+    if (plan) return NULL;
+    return auto_update ? automatic_commit(live) : commit(live);
 }
 
 static const char *run_system(struct live *live, int argc, char **argv) {
@@ -837,10 +967,11 @@ static const char *run_system(struct live *live, int argc, char **argv) {
     live->store = directory(var, "srvpkg", 1, 0700);
     close(var);
     if (live->store < 0) return "Cannot access system package store.";
-    int lock = openat(live->store, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
-    struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    if (argc == 2 && !strcmp(argv[0], "auto-update") && !strcmp(argv[1], "disable"))
+        return set_policy(live, AUTO_OFF, 1);
+    int lock = store_lock(live->store, "lock");
     const char *error = "Cannot lock live system store.";
-    if (lock >= 0 && !fcntl(lock, F_SETLKW, &writer)) {
+    if (lock >= 0) {
         if (!unlinkat(live->store, LIVE_TEMP, 0) || errno == ENOENT)
             error = transaction(live, argc, argv);
         else error = "Cannot clear system staging file.";
@@ -858,10 +989,7 @@ const char *package_system(int argc, char **argv) {
         if (live->incoming[i].data) munmap(live->incoming[i].data, live->incoming[i].size);
         package_release(live->packages[i]);
     }
-    if (live->source) {
-        free(live->source->ca);
-        free(live->source);
-    }
+    source_close(live);
     if (live->etc >= 0) close(live->etc);
     if (live->store >= 0) close(live->store);
     if (live->volume >= 0) close(live->volume);

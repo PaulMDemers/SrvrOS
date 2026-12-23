@@ -65,6 +65,8 @@ static int usage(int error) {
           "       srvpkg system rotate-root VERSION\n"
           "       srvpkg system plan|install --repo PACKAGE-ID [PACKAGE-ID ...]\n"
           "       srvpkg system upgrade [--plan]\n"
+          "       srvpkg system auto-update status|refresh-only|plan|check|disable\n"
+          "       srvpkg system auto-update enable [--with-dependencies]\n"
           "       srvpkg system remove PACKAGE-ID [PACKAGE-ID ...]\n"
           "       srvpkg system list|check|rollback|recover|clean\n"
           "       srvpkg verify FILE\n"

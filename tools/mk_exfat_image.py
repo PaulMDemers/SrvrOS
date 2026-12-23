@@ -174,6 +174,15 @@ def ca_refresh_service(schedule_ca):
             "max_log=16384\n").encode("ascii")
 
 
+def system_update_service():
+    return (b"command=/fat/bin/system-update\n"
+            b"process=system-update\n"
+            b"log=/fat/var/log/system-update.log\n"
+            b"enabled=false\n"
+            b"restart=always\n"
+            b"max_log=16384\n")
+
+
 def system_files(store, keys, commands, bundles):
     """Verify the selected generation and exclude ownership of built-in files."""
     import srvpkg
@@ -431,6 +440,8 @@ def main():
     ]
     if "ca-refresh" in app_data:
         service_files.append(("ca-refresh.svc", ca_refresh_service(schedule_ca)))
+    if "system-update" in app_data:
+        service_files.append(("system-update.svc", system_update_service()))
     help_files = [
         ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
          b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
