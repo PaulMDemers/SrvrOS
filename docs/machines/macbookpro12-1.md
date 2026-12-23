@@ -12335,3 +12335,60 @@ Preserve the original small-copy reserve, retry bounds and fallback.
 Exercise the new range automatically, then compare large title-bar drags
 and reversals. No production scheduling, 100 Hz tick, USB timing, SSD,
 Wi-Fi, PSR, GPU reset, retirement or VT-d changes.
+
+### Large copy limits and replay
+
+The launch diagnostic keeps the 1,650 µs allowance for rectangles up to
+960,000 pixels and 832 rows. Above either threshold it reserves 1,800 µs
+through ordering up to 1,150,000 pixels and 912 rows, inclusive. Both use
+20 µs setup, the shortest modeled line period, one quantization line and
+eight guard lines on each side. Fresh checks on retry, eight retries and
+the 10 ms wait budget remain. An unschedulable phase or larger extent can
+still use ordinary copying. No guarantee of tear-free presentation.
+The final 24 automated steps now cover 1224 × 908 physical pixels.
+The detailed receipt checks each launch. Later receipts check the final
+line and per-size overrun totals but cannot prove earlier probe coherence.
+
+Matched Pro source ebb3cddbe, SrvrUI 4c05fc09c, SrvrApps 0f24b0aac,
+SrvrPorts d1868d112. 46 host tests passed. ASan/UBSan fixture passed
+32,920 phases including full-reserve synthetic strip timing, 6,584 Q35
+geometry phases, late and incoherent retries, rejection of changed damage,
+and overrun checks at both boundaries. Replayed the previous 60 native
+fallbacks through the host fixture. Three immediate, 56 delayed, one wait
+limit. These are fixed-input simulations. Prior native and VM receipts
+still reproduced. Local checks in ../hardware-macbookpro12-1/large-check-FJTp7y/.
+
+Two stage attempts refused a missing contiguous kernel tag. The optimized
+logger split both the short and extended tags. Prevented inlining for
+post-measurement launch reporting only. Kept both stage and receipt
+checks. First Q35 run (build/review/auto-121-1798000824279725255) ended
+cleanly but failed coverage. Only 14 of 16 large moves were recorded in
+the last gesture. Retried the unchanged release and assertions.
+
+### Large drag one-shot handoff 51dbc941efb05478
+
+Exact-stage Q35 repeat passed (build/review/auto-121-1798000876774920637).
+Four presses and releases, 58 observed moves including 19 reversals.
+16 manual rectangles in the new tier. Both first displacements and
+reversals covered fitting, area, height and combined cases. 199 rectangles
+each retried once in control mode, 7,481 detailed strips, 720,405,696
+bytes across all intervals. No dropped records. Physical probes refused,
+save, unmount and automatic reset verified. Matched the archived receipt
+and rejected six corruptions. No native timing or visibility credit.
+
+- Kernel SHA-256 `7bb3c4a52c48ed4ec6d19a152e99f93789c6f8c3739a007c31b8a237775545f1`
+- Initramfs SHA-256 `28c8023b8983164f1be4aaf8230b5b07d793a0c27f81067ecd3a205ddfbf7e2c`
+- VM receipt SHA-256 `ab6c4ae0b9eff43380404a4d1eeb60528cf1cadce6ae3f2d0cf9befd2b3ff0bd`
+- Launch manifest SHA-256 `cebf1e2d7b9abafddb5ba7ead755e8c5009eba2374897816aec57936917ae74f`
+
+Local `../hardware-macbookpro12-1/large-51dbc941efb05478/`.
+Dry run on Ubuntu c71f8dab-11d2-42c7-add7-6765f447086c verified the Pro,
+USB 8ADF-57E0 (490 files), EFI 8021-69D8, Ubuntu, current 67797f99737744c2,
+previous f9cbab44a38847a8 and exFAT inspector. Known GRUB lookup warnings.
+Direct next_entry empty. No installation or boot selection yet.
+Run `sudo python3 -I launch.py --run` in that directory for one trial.
+After the sweeps use fast diagonal title-bar drags with reversals,
+release and repeat, then release at the prompt and wait for Ubuntu.
+Collect with `python3 -I -B collect.py`. Compare scan.turn.large_drag,
+phase overruns, size and wait fallbacks, overlaps and observed lag
+against d79cb49ffae5e192. Keep standard and recovery images intact.
