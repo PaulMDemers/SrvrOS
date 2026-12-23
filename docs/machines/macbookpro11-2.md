@@ -10,6 +10,29 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### R11 station address variants · 23 December 2026
+
+**Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-station-address-comparison)
+stopped before the format and CRC at word 233, +0x39d2.** The synthetic
+station words 0x0200, 0x0000, 0x0001 and the empty variant (three zeros)
+changed only replies 169 and 171. Words 75–232 were synthetic zeros
+through read 329. No hardware station address or calibration was used.
+
+Host-only change `f6f76eacf` extends `bcef66825` on the same pins. Main
+`100879de8` and open PRs were reviewed. Both RP03 profiles preserved
+28 earlier stops and matched the archived requests. Each variant on
+each profile rejected 9,489 faults and eleven exit-state changes, with
+separate checks for all 161 new words. All 60 normal and sanitized
+receipts agreed. The new fault batches have 300-second host limits.
+All 181 Pro Python tests passed. In the separate full descriptor test,
+the empty fixture ended with error 22 before query. The populated one
+queried and detached. Both freed all allocations. No hardware access,
+DMA grant, driver deadline or boot changes.
+
+**Next RAM-only question.** Can each synthetic fixture supply a separately
+verified format and CRC halfword, then stop before selector request 29?
+Retain both footer refusals as controls.
+
 ### R11 signature and revision replay · 23 December 2026
 
 **The [RAM replay](macbookpro11-2-bcm4360-query.md#r11-signature-and-board-revision)
@@ -28,7 +51,7 @@ receipts agreed. All 181 Pro Python tests and the hosted query regression
 passed. Only the new host fault batch uses a 210-second timeout.
 No live hardware access, DMA grant or boot changes.
 
-**Next RAM-only question.** How does STA handle the synthetic and empty
+**Question after words 64–71.** How does STA handle the synthetic and empty
 station address variants at words 72–74? Retain the +0x3890 refusal.
 
 ### R11 words 25–63 in one replay · 23 December 2026
