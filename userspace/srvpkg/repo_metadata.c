@@ -173,26 +173,27 @@ static int link_metadata(const char *p, const char *now, unsigned role, const st
     return !strcmp(hash, actual);
 }
 
-static int target(const char **p, struct repo_target *item) {
+static int target(const char **p, struct repo_target *item, int system) {
     char hash[65];
     struct srv_package_identity *pkg = &item->package;
     return take(p, "\"pool/") && hex(p, item->hash, 64) && take(p, ".srvpkg\":{\"custom\":{\"id\":") &&
-        text(p, pkg->id, sizeof(pkg->id)) && srv_bundle_id_valid(pkg->id) && strncmp(pkg->id, "srvros.", 7) &&
+        text(p, pkg->id, sizeof(pkg->id)) && srv_bundle_id_valid(pkg->id) && (system || strncmp(pkg->id, "srvros.", 7)) &&
         take(p, ",\"name\":") && text(p, item->name, sizeof(item->name)) &&
         take(p, ",\"revision\":") && positive(p, &pkg->revision) &&
+        (!system || take(p, ",\"scope\":\"system\"")) &&
         take(p, ",\"version\":") && text(p, pkg->version, sizeof(pkg->version)) &&
         srv_package_version_valid(pkg->version) && take(p, "}," HASH) &&
         hex(p, hash, 64) && !strcmp(hash, item->hash) && take(p, LENGTH) &&
         positive(p, &item->length) && item->length <= PACKAGE_LIMIT && take(p, "}");
 }
 
-static int targets(const char *p, const char *now, const struct key *key, struct repo_catalog *catalog) {
+static int targets(const char *p, const char *now, const struct key *key, struct repo_catalog *catalog, int system) {
     struct signature sig;
     if (!start(&p, &sig, "targets") || !expires(&p, now) || !take(&p, SPEC ",\"targets\":{")) return 0;
     catalog->count = 0;
     do {
         unsigned n = catalog->count;
-        if (n == REPO_ITEMS || !target(&p, &catalog->items[n])) return 0;
+        if (n == REPO_ITEMS || !target(&p, &catalog->items[n], system)) return 0;
         if (n && strcmp(catalog->items[n - 1].hash, catalog->items[n].hash) >= 0) return 0;
         for (unsigned i = 0; i < n; i++)
             if (!strcmp(catalog->items[i].package.id, catalog->items[n].package.id)) return 0;
@@ -245,13 +246,21 @@ const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release 
     return NULL;
 }
 
-const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+static const char *verify_catalog(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh, int system) {
     struct key key;
     uint32_t version;
     char now[21];
     const char *error = verify_links(docs, fresh, &key, now, &version, 0);
     if (error) return error;
-    if (!targets(docs->targets, now, &key, catalog) || catalog->version != version)
+    if (!targets(docs->targets, now, &key, catalog, system) || catalog->version != version)
         return "Invalid or expired targets.";
     return NULL;
+}
+
+const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+    return verify_catalog(docs, catalog, fresh, 0);
+}
+
+const char *repo_verify_system(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+    return verify_catalog(docs, catalog, fresh, 1);
 }

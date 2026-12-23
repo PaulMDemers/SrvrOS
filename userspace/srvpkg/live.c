@@ -2,7 +2,7 @@
  * The two catalogs retain immutable, signed inputs for interruption recovery.
  * Only a complete file set can advance the active catalog. */
 #define _DEFAULT_SOURCE
-#include "package.h"
+#include "repository.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -37,7 +37,8 @@ struct selection {
 };
 
 struct live {
-    int volume, store;
+    int volume, store, etc;
+    struct live_source *source;
     unsigned char key[32];
     char path[512];
     struct catalog active, next;
@@ -511,15 +512,100 @@ static const char *commit(struct live *live) {
         "Live system change failed. Previous selection restored.";
 }
 
+static const struct repo_target *target_for(struct live *live, const char *id) {
+    const struct repo_catalog *catalog = &live->source->catalog;
+    for (unsigned i = 0; i < catalog->count; ++i)
+        if (!strcmp(id, catalog->items[i].package.id)) return catalog->items + i;
+    return NULL;
+}
+
+/* Fetch one current release per ID. Preserve the verified snapshot until the
+ * whole graph passes preflight so a rejected plan cannot populate the store. */
+static const char *request(struct live *live, const struct repo_target *target) {
+    if (!target) return "Package unavailable from the system repository.";
+    if (target->length > LIVE_FILE || target->length > LIVE_BYTES - live->compressed)
+        return "System repository archive limit exceeded.";
+    struct entry *entry = find_entry(&live->next, target->package.id);
+    if (entry && !strcmp(entry->current, target->hash)) return NULL;
+    if (live->count - live->before.count >= LIVE_ACTIVE) return "Too many system downloads.";
+    struct package *pkg = calloc(1, sizeof(*pkg));
+    if (!pkg) return "Cannot allocate system download.";
+    unsigned index = live->count++;
+    live->packages[index] = pkg;
+    pkg->system_key = live->key;
+    live->incoming[index].size = target->length;
+    const char *error = repo_download(&live->source->docs, target, NULL, pkg, &live->incoming[index].data);
+    if (error) return error;
+    if (pkg->tar_size > LIVE_BYTES - live->bytes) return "Live transaction exceeds 64 MiB expanded.";
+    live->bytes += pkg->tar_size;
+    live->compressed += target->length;
+    describe("Downloaded", pkg);
+    return choose(&live->next, pkg);
+}
+
+static const char *resolve(struct live *live, int upgrade, int count, char **ids) {
+    const char *error;
+    if (upgrade) {
+        for (unsigned i = 0; i < live->before.count; ++i) {
+            struct package *pkg = live->before.items[i];
+            const struct repo_target *target = target_for(live, pkg->receipt.package.id);
+            if (!target || srv_package_compare_release(&target->package, &pkg->receipt.package) < 0) continue;
+            if ((error = request(live, target))) return error;
+        }
+    } else for (int i = 0; i < count; ++i) {
+        for (int j = 0; j < i; ++j) if (!strcmp(ids[i], ids[j])) return "Duplicate system package request.";
+        if ((error = request(live, target_for(live, ids[i])))) return error;
+    }
+    /* Newly fetched dependencies extend this bounded work list. Check all
+     * reverse edges and cycles in select_packages before publishing. */
+    for (unsigned i = live->before.count; i < live->count; ++i) {
+        const struct srv_package_receipt *receipt = &live->packages[i]->receipt;
+        for (unsigned j = 0; j < receipt->dependencies; ++j) {
+            const char *id = receipt->requires[j].id;
+            const struct entry *entry = find_entry(&live->next, id);
+            if (entry && *entry->current) {
+                struct package *current = NULL;
+                error = open_archive(live, live->store, entry->current, 0, &current);
+                if (error) return error;
+                if (srv_package_satisfies(receipt, j, &current->receipt.package)) continue;
+            }
+            const struct repo_target *target = target_for(live, id);
+            if (!target || !srv_package_satisfies(receipt, j, &target->package))
+                return "No compatible dependency in system repository.";
+            if ((error = request(live, target))) return error;
+        }
+    }
+    return repo_verify_system(&live->source->docs, &live->source->catalog, 1);
+}
+
+static const char *source_open(struct live *live, const char *action, const char *arg) {
+    live->source = calloc(1, sizeof(*live->source));
+    if (!live->source) return "Cannot allocate system source.";
+    int dir = directory(live->store, "repository", 1, 0700);
+    if (dir < 0) return "Cannot open system repository state.";
+    const char *error = live_source_open(live->source, live->etc, dir, action, arg);
+    close(dir);
+    return error;
+}
+
 static const char *transaction(struct live *live, int argc, char **argv) {
     const char *action = argv[0];
     int verify = !strcmp(action, "verify"), plan = !strcmp(action, "plan");
     int remove = !strcmp(action, "remove"), install = !strcmp(action, "install");
     int recover = !strcmp(action, "recover"), rollback = !strcmp(action, "rollback");
     int list = !strcmp(action, "list"), check = !strcmp(action, "check"), clean = !strcmp(action, "clean");
-    if (verify || plan || install || remove) {
+    int metadata = (!strcmp(action, "update") && argc == 1) || (!strcmp(action, "search") && argc <= 2) ||
+                   (!strcmp(action, "rotate-root") && argc == 2);
+    int upgrade = !strcmp(action, "upgrade");
+    int remote = (plan || install) && argc >= 2 && !strcmp(argv[1], "--repo");
+    if (upgrade) {
+        if (argc > 2 || (argc == 2 && strcmp(argv[1], "--plan"))) return "Expected system upgrade [--plan].";
+        plan = argc == 2;
+    } else if (remote) {
+        if (argc < 3 || argc > LIVE_ACTIVE + 2) return "Expected 1 to 16 repository IDs.";
+    } else if (verify || plan || install || remove) {
         if (argc < 2 || argc > LIVE_ACTIVE + 1) return "Expected 1 to 16 system packages.";
-    } else if (argc != 1 || !(recover || rollback || list || check || clean)) return "Invalid system command.";
+    } else if (!metadata && (argc != 1 || !(recover || rollback || list || check || clean))) return "Invalid system command.";
 
     live->active.magic = LIVE_MAGIC;
     if (load_catalog(live->store, "active", &live->active) < 0) return "Invalid active system catalog.";
@@ -527,6 +613,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     if (pending < 0 || (pending && live->next.generation != live->active.generation + 1))
         return "Invalid pending system catalog.";
     if (pending && !recover) return "Interrupted system change. Run srvpkg system recover.";
+    if (metadata) return source_open(live, action, argc == 2 ? argv[1] : NULL);
     const char *error = select_packages(live, &live->active, &live->before);
     if (error) return error;
     if (pending) {
@@ -550,8 +637,13 @@ static const char *transaction(struct live *live, int argc, char **argv) {
         if (rollback) strcpy(entry->current, live->active.entries[i].previous);
         strcpy(entry->previous, live->active.entries[i].current);
     }
+    if (remote || upgrade) {
+        error = source_open(live, action, NULL);
+        if (!error) error = resolve(live, upgrade, upgrade ? 0 : argc - 2, upgrade ? NULL : argv + 2);
+        if (error) return error;
+    }
     const char *ids[LIVE_ACTIVE];
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 1; !remote && !upgrade && i < argc; ++i) {
         if (remove) {
             struct entry *entry = find_entry(&live->next, argv[i]);
             if (!entry || !*entry->current) return "System package is not installed.";
@@ -596,7 +688,7 @@ static const char *run_system(struct live *live, int argc, char **argv) {
         S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
         package_read_record(etc, "srvpkg-system.pub", key, sizeof(key)) &&
         (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
-    if (etc >= 0) close(etc);
+    live->etc = etc;
     if (pinned) live->volume = directory(base, "fat", 0, 0);
     close(base);
     if (!pinned) return "Boot image has no valid system publisher key.";
@@ -621,12 +713,17 @@ static const char *run_system(struct live *live, int argc, char **argv) {
 const char *package_system(int argc, char **argv) {
     struct live *live = calloc(1, sizeof(*live));
     if (!live) return "Not enough memory for live system selection.";
-    live->volume = live->store = -1;
+    live->etc = live->volume = live->store = -1;
     const char *error = run_system(live, argc, argv);
     for (unsigned i = 0; i < live->count; ++i) {
         if (live->incoming[i].data) munmap(live->incoming[i].data, live->incoming[i].size);
         package_release(live->packages[i]);
     }
+    if (live->source) {
+        free(live->source->ca);
+        free(live->source);
+    }
+    if (live->etc >= 0) close(live->etc);
     if (live->store >= 0) close(live->store);
     if (live->volume >= 0) close(live->volume);
     free(live);

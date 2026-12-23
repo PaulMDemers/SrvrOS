@@ -1132,3 +1132,42 @@ Live limits are 16 active packages, 64 historical IDs, 258 entries per
 archive, 16 MiB per archive and file, 32 MiB unpacked per package, 64 MiB
 of expanded tar data across current and incoming packages, and 64 MiB of
 incoming archive data. Use the offline image builder for larger sets.
+
+### Live system repository
+
+To install by ID, provision `initramfs/etc/srvpkg-system.conf` alongside
+the system publisher pin. Use SrvrAppRepo's `system-config` command on a
+verified system mirror. Its output contains one HTTPS origin, one positive
+minimum generation and the compact signed TUF root, separated by newlines.
+Use a certificate trusted by the system CA bundle. Set the guest clock and
+bring up networking before the first update.
+
+```sh
+srvpkg system update
+srvpkg system search Hello
+srvpkg system plan --repo example.system-hello
+srvpkg system install --repo example.system-hello
+srvpkg system upgrade --plan
+srvpkg system upgrade
+```
+
+`update` authenticates and caches metadata only. `search` rechecks the
+saved catalog locally. Both repository installation commands download
+signed archives, reuse compatible installed dependencies and fetch missing
+or incompatible prerequisites from the same catalog. The plan leaves the
+selection and archive cache unchanged. `upgrade` considers all live IDs
+offered by the system catalog and skips absent or older releases. Review
+the plan before upgrading, including after a manual rollback. No background
+worker runs these commands.
+
+The boot policy, cached metadata and root history are independent of all
+profile sources. Only explicitly system-scoped targets are eligible. HTTPS,
+signed metadata, target length, hash, identity and the separate publisher
+signature must all validate. Use `srvpkg system rotate-root 2` to accept a
+publisher rotation from root 1 to root 2. Each consecutive root must pass
+both signature checks. Each retained step immediately prevents installation
+from the old catalog. Retry `system update` if the last catalog fetch failed,
+or repeat `rotate-root` for an unfinished sequence. A boot pin supports up
+to 64 steps. Keep the policy unchanged across boots of the same volume.
+Use a fresh store on a new volume for a different policy. Local archive
+management and rollback work independently of network availability.

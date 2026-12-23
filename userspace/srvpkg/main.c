@@ -60,6 +60,10 @@ static const char *scheduled_updates(const char *home) {
 static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg system verify|plan|install FILE [FILE ...]\n"
+          "       srvpkg system update|search [TEXT]\n"
+          "       srvpkg system rotate-root VERSION\n"
+          "       srvpkg system plan|install --repo PACKAGE-ID [PACKAGE-ID ...]\n"
+          "       srvpkg system upgrade [--plan]\n"
           "       srvpkg system remove PACKAGE-ID [PACKAGE-ID ...]\n"
           "       srvpkg system list|check|rollback|recover|clean\n"
           "       srvpkg verify FILE\n"
