@@ -34,13 +34,34 @@ int srv_package_version_valid(const char *version);
 typedef int (*srv_package_populate)(void *context, const char *root);
 enum srv_package_store_result srv_package_install(const char *home, const char *application,
     const struct srv_package_receipt *receipt, srv_package_populate populate, void *context);
+/* Record only a first installation made on behalf of another package. */
+enum srv_package_store_result srv_package_install_dependency(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context);
 enum srv_package_store_result srv_package_remove(const char *home, const char *id);
 enum srv_package_store_result srv_package_check(const char *home, const char *application,
     const struct srv_package_receipt *receipt);
+#define SRV_PACKAGE_GENERATION 40
 struct srv_package_listing {
     struct srv_package_identity package;
     char application[SRV_BUNDLE_ID], signer[65];
+    char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
 };
+int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b);
+/* Upgrade only the observed installation. On success return its new activation. */
+enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context,
+    struct srv_package_listing *expected);
+#define SRV_PACKAGE_GROUP_MAX 16
+struct srv_package_change {
+    struct srv_package_listing *active;
+    const struct srv_package_receipt *receipt;
+    void *context;
+};
+enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
+    unsigned count, srv_package_populate populate);
+enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,
+    unsigned count);
+
 struct srv_package_inventory {
     unsigned count;
     struct srv_package_listing items[SRV_BUNDLE_LOOKUP_MAX];
@@ -52,6 +73,11 @@ typedef int (*srv_package_generation_busy)(const char *root);
 enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out);
 enum srv_package_store_result srv_package_rollback(const char *home, const char *id,
     struct srv_package_identity *release);
+/* The retention callback runs under the store lock. Nonzero protects the
+ * package and its dependencies. Output is in safe deactivation order. */
+typedef int (*srv_package_retain)(void *context, const char *id, const char *root);
+enum srv_package_store_result srv_package_autoremove(const char *home, int preview,
+    srv_package_retain retain, void *context, struct srv_package_inventory *out);
 enum srv_package_store_result srv_package_clean(const char *home, srv_package_generation_busy busy,
     struct srv_package_cleanup *out);
 int srv_package_repository_directory(const char *home, int create);

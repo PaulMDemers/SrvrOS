@@ -217,7 +217,274 @@ const char *repo_fetch(const struct repo_documents *source, const struct repo_ta
     return error;
 }
 
+/* A policy only follows upgrades made here. Manual changes to either side
+ * of the activation record, including rollback, invalidate the opt-in. */
+enum update_mode { UPDATES_OFF, UPDATES_ONLY, INSTALL_MISSING };
+#define APP_POLICY_NAME (SRV_BUNDLE_ID + 8)
+static int app_policy(int dir, const struct srv_package_listing *item, int enable) {
+    char name[APP_POLICY_NAME], source[POLICY_BYTES], expected[1024], saved[1024];
+    snprintf(name, sizeof(name), "update-%s", item->package.id);
+    if (!package_read_record(dir, "auto-refresh", source, sizeof(source))) return 0;
+    int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n%s\n%s\n", source,
+        item->package.id, item->application, item->signer, item->current, item->previous);
+    if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
+    /* Existing enrollment records grant upgrade-only consent. */
+    static const char extra[] = "install-missing\n";
+    if (enable) {
+        if (enable == INSTALL_MISSING) {
+            if ((size_t)n + sizeof(extra) > sizeof(expected)) return UPDATES_OFF;
+            memcpy(expected + n, extra, sizeof(extra));
+            n += sizeof(extra) - 1;
+        }
+        return save_record(dir, name, expected, (size_t)n, 0600) ? enable : UPDATES_OFF;
+    }
+    if (!package_read_record(dir, name, saved, sizeof(saved)) || strncmp(saved, expected, n))
+        return UPDATES_OFF;
+    if (!saved[n]) return UPDATES_ONLY;
+    return !strcmp(saved + n, extra) ? INSTALL_MISSING : UPDATES_OFF;
+}
+
+static const struct repo_target *find_target(const struct repo_catalog *catalog, const char *id) {
+    for (unsigned i = 0; i < catalog->count; ++i)
+        if (!strcmp(catalog->items[i].package.id, id)) return catalog->items + i;
+    return NULL;
+}
+
+static const char *app_settings(int dir, const struct repo_documents *docs, const struct repo_catalog *catalog,
+                                struct srv_package_inventory *inventory, const char *action, const char *id,
+                                int install_missing) {
+    int enable = !strcmp(action, "enable") ? (install_missing ? INSTALL_MISSING : UPDATES_ONLY) : UPDATES_OFF;
+    int allowed = policy(dir, docs, 0);
+    if (enable && !allowed) return "Enable automatic catalog refresh for this HTTPS source first.";
+    struct srv_package_listing *item = NULL;
+    for (unsigned i = 0; i < inventory->count; ++i)
+        if (!strcmp(inventory->items[i].package.id, id)) item = inventory->items + i;
+    if (enable && !item) return "Package is not active in this profile.";
+    if (enable && !find_target(catalog, id)) return "Package is not in this catalog.";
+    int enabled = allowed && item ? app_policy(dir, item, enable) : UPDATES_OFF;
+    if (enable && !enabled) return "Cannot enable automatic app updates.";
+    printf("Automatic updates for %s %s.\n", id, enabled ? "enabled" : "disabled");
+    if (enabled) printf("Automatic installation of missing dependencies %s.\n",
+                        enabled == INSTALL_MISSING ? "enabled" : "disabled");
+    return NULL;
+}
+
+/* Keep only releases that could not activate on their own. The bounds
+ * match the foreground planner and include expanded payloads. */
+struct deferred {
+    struct srv_package_change items[SRV_PACKAGE_GROUP_MAX];
+    struct srv_package_listing additions[SRV_PACKAGE_GROUP_MAX];
+    const struct srv_package_listing *authorizer[SRV_PACKAGE_GROUP_MAX];
+    unsigned count;
+    size_t bytes;
+};
+
+static int requires(const struct srv_package_receipt *a, const struct srv_package_receipt *b) {
+    for (unsigned i = 0; i < a->dependencies; i++)
+        if (!strcmp(a->requires[i].id, b->package.id)) return 1;
+    return 0;
+}
+
+static const char *record_upgrade(int dir, const struct srv_package_listing *item, int mode) {
+    if (!mode) {
+        printf("Installed dependency %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
+        return NULL;
+    }
+    printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
+    return app_policy(dir, item, mode) ? NULL : "Updated, but could not renew automatic updates.";
+}
+
+/* Group connected pins, including multiple apps sharing one dependency.
+ * A broken group must not prevent unrelated groups from activating. */
+static const char *apply_deferred(int dir, const char *home, const struct deferred *pending) {
+    unsigned used = 0;
+    const char *failure = NULL;
+    for (unsigned i = 0; i < pending->count; i++) {
+        if (used & (1u << i)) continue;
+        struct srv_package_change group[SRV_PACKAGE_GROUP_MAX] = {pending->items[i]};
+        unsigned count = 1;
+        used |= 1u << i;
+        for (unsigned j = 0; j < count; j++) {
+            for (unsigned k = 0; k < pending->count; k++) {
+                if (used & (1u << k)) continue;
+                const struct srv_package_receipt *other = pending->items[k].receipt;
+                if (requires(group[j].receipt, other) || requires(other, group[j].receipt)) {
+                    group[count++] = pending->items[k];
+                    used |= 1u << k;
+                }
+            }
+        }
+        const char *error = NULL;
+        int modes[SRV_PACKAGE_GROUP_MAX] = {0};
+        for (unsigned j = 0; j < count; j++) {
+            if (!*group[j].active->current) continue;
+            modes[j] = app_policy(dir, group[j].active, 0);
+            if (!modes[j]) error = "Automatic update disabled during download.";
+            for (unsigned k = 0; k < count; k++)
+                if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
+                    modes[j] != INSTALL_MISSING) error = "Missing dependency installation requires opt-in.";
+        }
+        if (!error) error = package_upgrade_set(home, group, count);
+        if (!error) for (unsigned j = 0; j < count; j++) {
+            const char *warning = record_upgrade(dir, group[j].active, modes[j]);
+            if (warning) error = warning;
+        }
+        if (error) {
+            fprintf(stderr, "%s: %s\n", group[0].active->package.id, error);
+            failure = "One or more automatic updates failed.";
+        }
+    }
+    return failure;
+}
+
+struct update_source {
+    int dir, fd;
+    struct state *state;
+    const struct repo_documents *docs;
+    struct repo_documents source;
+    const char *home, *baseline;
+};
+
+/* Report a transport or package failure separately from loss of the
+ * repository lock or a changed catalog, which abort the whole pass. */
+static const char *fetch_update(struct update_source *u, const struct repo_target *target,
+                                struct package *pkg, const char **error) {
+    if (!set_lock(u->fd, F_UNLCK)) return "Could not release repository lock.";
+    *error = repo_fetch(&u->source, target, u->home, pkg, NULL);
+    struct state *state = u->state;
+    if (!set_lock(u->fd, F_WRLCK) || !policy(u->dir, u->docs, 0) ||
+        !package_read_record(u->dir, "active", state->next, sizeof(state->next)))
+        return "App update canceled. Repository busy or settings changed.";
+    char current[65];
+    package_digest((const unsigned char *)state->next, strlen(state->next), current);
+    if (strcmp(current, u->baseline) || repo_verify(u->docs, &state->catalog, 1))
+        return "Catalog changed or expired during automatic update.";
+    return NULL;
+}
+
+/* Walk signed requirements breadth first. Only packages absent from the
+ * starting inventory qualify. Installed versions still need their own
+ * upgrade consent, even if they disappear during a network wait. */
+static const char *collect_missing(struct deferred *plan, struct update_source *u,
+                                   const struct srv_package_inventory *inventory) {
+    unsigned attempts = plan->count;
+    for (unsigned i = 0; i < plan->count; i++) {
+        const struct srv_package_listing *root = plan->authorizer[i];
+        const struct srv_package_receipt *parent = plan->items[i].receipt;
+        for (unsigned j = 0; j < parent->dependencies; j++) {
+            if (app_policy(u->dir, root, 0) != INSTALL_MISSING) break;
+            const struct srv_package_identity *pin = parent->requires + j;
+            int known = 0;
+            for (unsigned k = 0; k < inventory->count; k++)
+                if (!strcmp(pin->id, inventory->items[k].package.id)) known = 1;
+            for (unsigned k = 0; k < plan->count; k++)
+                if (!strcmp(pin->id, plan->items[k].receipt->package.id)) known = 1;
+            if (known) continue;
+            const struct repo_target *target = find_target(&u->state->catalog, pin->id);
+            if (!target || srv_package_compare_release(pin, &target->package)) continue;
+            if (attempts++ >= SRV_PACKAGE_GROUP_MAX) return "Automatic dependency plan exceeds 16 packages.";
+            struct package *pkg = calloc(1, sizeof(*pkg));
+            if (!pkg) return "Cannot allocate dependency.";
+            const char *error = NULL;
+            const char *fatal = fetch_update(u, target, pkg, &error);
+            if (fatal) {
+                package_release(pkg);
+                return fatal;
+            }
+            if (app_policy(u->dir, root, 0) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
+            if (!error && strcmp(pkg->receipt.signer, parent->signer)) error = "Dependency publisher differs.";
+            if (!error && pkg->tar_size > (64u << 20) - plan->bytes) error = "Dependency plan exceeds 64 MiB.";
+            if (error) {
+                /* Leave the pin unsatisfied. The store rejects its group. */
+                fprintf(stderr, "%s: %s\n", pin->id, error);
+                package_release(pkg);
+                continue;
+            }
+            unsigned slot = plan->count++;
+            struct srv_package_listing *added = plan->additions + slot;
+            added->package = pkg->receipt.package;
+            strcpy(added->application, pkg->application);
+            strcpy(added->signer, pkg->receipt.signer);
+            plan->items[slot] = (struct srv_package_change){added, &pkg->receipt, pkg};
+            plan->authorizer[slot] = root;
+            plan->bytes += pkg->tar_size;
+        }
+    }
+    return NULL;
+}
+
+static const char *collect_apps(struct deferred *pending, struct update_source *u,
+                                struct srv_package_inventory *inventory) {
+    int dir = u->dir;
+    const char *home = u->home;
+    if (!policy(dir, u->docs, 0)) return "Automatic catalog refresh is disabled for this source.";
+    const char *failure = NULL;
+    for (unsigned i = 0; i < inventory->count; ++i) {
+        struct srv_package_listing *item = inventory->items + i;
+        const struct repo_target *target = find_target(&u->state->catalog, item->package.id);
+        if (!target || srv_package_compare_release(&target->package, &item->package) <= 0 ||
+            !app_policy(dir, item, 0)) continue;
+        if (!u->state->system_ca) {
+            const char *error = resolve_trust(u->state, &u->source, CA_READ);
+            if (error) return error;
+        }
+        struct package *pkg = calloc(1, sizeof(*pkg));
+        if (!pkg) return "Cannot allocate package.";
+        const char *error = NULL;
+        const char *fatal = fetch_update(u, target, pkg, &error);
+        if (fatal) {
+            package_release(pkg);
+            return fatal;
+        }
+        int mode = app_policy(dir, item, 0);
+        if (!mode) error = "Automatic update disabled during download.";
+        if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
+        if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
+        if (!error && srv_package_check(home, pkg->application, &pkg->receipt) == SRV_PACKAGE_DEPENDENCY) {
+            if (pending->count == SRV_PACKAGE_GROUP_MAX || pkg->tar_size > (64u << 20) - pending->bytes)
+                error = "Automatic dependency plan exceeds 16 packages or 64 MiB.";
+            else {
+                pending->bytes += pkg->tar_size;
+                pending->authorizer[pending->count] = item;
+                pending->items[pending->count++] = (struct srv_package_change){item, &pkg->receipt, pkg};
+                continue;
+            }
+        }
+        if (!error) error = package_upgrade(pkg, home, item);
+        package_release(pkg);
+        if (!error) error = record_upgrade(dir, item, mode);
+        if (error) {
+            fprintf(stderr, "%s: %s\n", item->package.id, error);
+            failure = "One or more automatic updates failed.";
+        }
+    }
+    const char *error = collect_missing(pending, u, inventory);
+    if (!error) error = apply_deferred(dir, home, pending);
+    return error ? error : failure;
+}
+
+static const char *upgrade_apps(int dir, int fd, struct state *state, const struct repo_documents *docs,
+                                const char *home, struct srv_package_inventory *inventory, const char *baseline) {
+    struct deferred pending = {0};
+    struct update_source source = {dir, fd, state, docs, *docs, home, baseline};
+    const char *error = collect_apps(&pending, &source, inventory);
+    for (unsigned i = 0; i < pending.count; i++) package_release(pending.items[i].context);
+    return error;
+}
+
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
+    int apps = !strcmp(argv[1], "auto-update");
+    int upgrade = apps && !strcmp(argv[2], "check");
+    if (apps && !upgrade) {
+        if (!srv_bundle_id_valid(argv[3])) return "Invalid package ID.";
+        if (!strcmp(argv[2], "disable")) {
+            char name[APP_POLICY_NAME];
+            snprintf(name, sizeof(name), "update-%s", argv[3]);
+            if (unlinkat(dir, name, 0) && errno != ENOENT) return "Cannot disable automatic updates.";
+            printf("Automatic updates for %s disabled.\n", argv[3]);
+            return NULL;
+        }
+    }
     int settings = !strcmp(argv[1], "auto-refresh");
     int automatic = settings && !strcmp(argv[2], "check");
     int refresh = !strcmp(argv[1], "update");
@@ -233,12 +500,21 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
         if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)))
             return "Cannot read the repository cache.";
-        if (automatic) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
+        if (automatic || upgrade) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
-        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings);
+        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings && !(apps && !strcmp(argv[2], "status")));
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
+    }
+    if (apps) {
+        struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+        if (!inventory) return "Cannot allocate package inventory.";
+        const char *error = srv_package_store_error(srv_package_list(home, inventory));
+        if (!error) error = upgrade ? upgrade_apps(dir, fd, state, &old, home, inventory, baseline) :
+            app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
+        free(inventory);
+        return error;
     }
     if (refresh || automatic) return update(dir, state, &old, argc, argv, automatic ? fd : -1, baseline);
     if (settings) {
@@ -284,18 +560,65 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     return search ? NULL : "Package ID not in repository.";
 }
 
+/* Any update enrollment (even a stale one) is evidence of user intent.
+ * The repository lock also excludes a half-applied foreground install plan. */
+static int retain_dependency(void *context, const char *id, const char *root) {
+    char name[APP_POLICY_NAME];
+    snprintf(name, sizeof(name), "update-%s", id);
+    struct stat st;
+    return !fstatat(*(int *)context, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT ||
+        package_generation_busy(root);
+}
+
+static const char *removal_settings(int dir, const char *home, const char *action) {
+    static const char consent[] = "enabled\n";
+    char record[sizeof(consent)];
+    int enabled = package_read_record(dir, "auto-remove", record, sizeof(record)) && !strcmp(record, consent);
+    int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
+    if (!strcmp(action, "enable")) {
+        if (!save_record(dir, "auto-remove", consent, sizeof(consent) - 1, 0600))
+            return "Cannot enable automatic dependency removal.";
+        enabled = 1;
+    } else if (!strcmp(action, "disable")) {
+        if (unlinkat(dir, "auto-remove", 0) && errno != ENOENT)
+            return "Cannot disable automatic dependency removal.";
+        enabled = 0;
+    } else if (preview || sweep || !strcmp(action, "check")) {
+        if (!preview && !enabled) return sweep ? NULL : "Automatic dependency removal disabled.";
+        struct srv_package_inventory *removed = malloc(sizeof(*removed));
+        if (!removed) return "Cannot allocate dependency inventory.";
+        const char *error = srv_package_store_error(
+            srv_package_autoremove(home, preview, retain_dependency, &dir, removed));
+        for (unsigned i = 0; i < removed->count; i++)
+            printf("%s unused dependency %s.\n", preview ? "Would remove" : "Removed",
+                   removed->items[i].package.id);
+        if (!error && !removed->count && !sweep) puts("No unused dependencies.");
+        free(removed);
+        return error;
+    }
+    printf("Automatic dependency removal %s.\n", enabled ? "enabled" : "disabled");
+    return NULL;
+}
+
 const char *package_repository(const char *home, int argc, char **argv) {
-    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update"));
+    int removal = !strcmp(argv[1], "auto-remove");
+    int sweep = removal && !strcmp(argv[2], "sweep");
+    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (removal && !sweep));
+    if (dir < 0 && sweep && errno == ENOENT) return NULL;
     if (dir < 0) return "Repository unavailable. Run srvpkg update first.";
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const char *error = "Could not lock repository.";
-    int automatic = !strcmp(argv[1], "auto-refresh") && !strcmp(argv[2], "check");
-    if (fd >= 0 && !fcntl(fd, automatic ? F_SETLK : F_SETLKW, &lock)) {
-        struct state *state = calloc(1, sizeof(*state));
-        error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
-        if (state) free(state->system_ca);
-        free(state);
+    int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
+        !strcmp(argv[2], "check");
+    if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
+        if (removal) error = removal_settings(dir, home, argv[2]);
+        else {
+            struct state *state = calloc(1, sizeof(*state));
+            error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
+            if (state) free(state->system_ca);
+            free(state);
+        }
     }
     if (fd >= 0) close(fd);
     close(dir);

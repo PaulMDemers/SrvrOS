@@ -285,12 +285,154 @@ choice. Run `enable` again to authorize a different mirror or CA choice.
 of an in-flight result. Manual `srvpkg update` remains available.
 
 The worker reads the current CA store for system-trusted sources. It
-fetches only signed metadata and applies the same verification and
+refreshes signed metadata and applies the same verification and
 rollback checks as a manual update. Searches can use the previous
 unexpired catalog during downloads. If the cache changes during the
 check, the worker discards its result. A failed check leaves the existing
-catalog intact. App downloads, installations and upgrades require a
-separate command.
+catalog intact. `srvpkg auto-refresh check` always stops after metadata
+verification. The desktop worker also checks for app upgrades if you
+have enabled them separately.
+
+### Automatic app updates
+
+Start with an installed package and an HTTPS source with automatic
+catalog refresh enabled. Each package defaults to manual upgrades.
+
+```sh
+srvpkg auto-update enable example.hello
+srvpkg auto-update status example.hello
+srvpkg auto-update check
+srvpkg list
+```
+
+The desktop checks enrolled packages after each successful scheduled
+refresh. The optional `auto-update check` runs the same sequence immediately
+for all enrolled packages in the current profile. It requires a successful
+online refresh. Use `srvpkg auto-update disable example.hello` to opt out
+of that package. Disabling automatic catalog refresh pauses all automatic
+app updates for that source.
+
+Each opt-in covers the current HTTPS source and trust settings, package,
+application ID, signing key and installed generation. The client downloads
+only newer releases. It verifies the archive against the signed catalog
+and requires the installed publisher's key to remain trusted. It checks
+consent and catalog freshness again after download. The store rechecks
+the activation and exact dependencies under its writer lock. Changes
+that would break another app require compatible updates for all affected
+apps. Installing a missing package requires separate consent.
+
+Independent upgrades commit separately and keep the previous release available
+for `srvpkg rollback`. A failed upgrade leaves that app's active release
+in place. A manual replacement, removal or rollback during download takes
+precedence. Check `auto-update status` and explicitly enable updates again
+after a rollback. The worker never starts an upgraded app.
+
+Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
+launch and rollback on a disposable guest disk.
+
+### Automatic dependency updates
+
+An app with an exact dependency may need to move together with that
+dependency. For example, Postcard revision 1 requires Hello revision 1.
+Install both, enable automatic catalog refresh and opt in to each package.
+
+```sh
+srvpkg auto-update enable example.hello
+srvpkg auto-update enable example.postcard
+srvpkg auto-update check
+```
+
+If the catalog offers Hello revision 2 and a new Postcard requiring it,
+the updater verifies both archives, checks the proposed releases against
+all installed packages and stages the pair under the store lock. It
+rejects cycles and conflicting pins. A third app that still requires
+Hello revision 1 blocks the upgrade. Already installed packages need their
+own update opt-in to change releases.
+
+One activation record publishes each coordinated set. Readers follow it
+until the individual app markers agree. If the worker exits during that
+step, the next store writer finishes it. The updater can hold up to 16
+deferred packages and 64 MiB of expanded archives per check.
+
+To restore a compatible set, specify every package to roll back together.
+The store checks the previous releases as a group before switching them.
+
+```sh
+srvpkg rollback --group example.hello example.postcard
+srvpkg list
+```
+
+Check the opt-in state after rollback. Run `make vm-dependency-updates`
+in SrvrAppRepo to exercise this sequence on a disposable guest.
+
+### Install missing dependencies during an automatic update
+
+By default, automatic updates can use installed packages only. To allow
+an enrolled app to bring in new dependencies, enable the option for that
+app in its persistent profile.
+
+```sh
+srvpkg auto-update enable example.postcard --install-missing
+srvpkg auto-update status example.postcard
+srvpkg auto-update check
+```
+
+This permission follows successful automatic upgrades of the selected app.
+Use `srvpkg auto-update enable example.postcard` without the flag to keep
+upgrading Postcard while turning off new installations. Use
+`srvpkg auto-update disable example.postcard` to stop both.
+
+The updater follows exact requirements in verified package manifests,
+including transitive requirements. Each missing package must be available
+at the pinned release in the same HTTPS catalog and signed by the same
+trusted key as its requesting package. The 16-package and 64 MiB limits
+include new dependencies. An installed package at the wrong release
+still requires its own update authorization.
+
+New dependencies activate with their requesting app. If verification,
+consent or staging fails, that group stays on its previous releases.
+Newly installed dependencies start with automatic updates disabled.
+Rolling back the requesting app leaves those packages installed. Use
+`srvpkg remove PACKAGE-ID` to remove an unused dependency. The store
+rejects removal while any active app requires it.
+
+Run `make vm-missing-dependencies` in SrvrAppRepo to upgrade a standalone
+Postcard to a release that needs Hello and exercise rollback.
+
+### Remove unused dependencies automatically
+
+Removal is off by default and applies to one profile. Preview the current
+candidates before opting in. Enabling the policy alone leaves all apps in place.
+
+```sh
+srvpkg auto-remove status
+srvpkg auto-remove plan
+srvpkg auto-remove enable
+srvpkg auto-remove check
+srvpkg auto-remove disable
+```
+
+A successful `srvpkg remove` or `srvpkg auto-update check` (including the
+desktop worker) triggers a local pass while enabled. Use `check` to retry
+immediately, even offline. A busy repository can defer an automatic pass.
+Manual catalog refresh stays metadata-only.
+
+The store marks a new dependency installed by `install --repo` or
+`--install-missing` with its generation, package ID, signer and archive
+digest. An explicit install of that package, even at the identical release,
+makes it permanent until manually removed. Older and unmarked installations
+stay in place. Any update enrollment record, even a stale one, protects the
+package until cleared with `srvpkg auto-update disable PACKAGE-ID`.
+
+A pass checks active and rollback receipts under the store lock. It skips
+running dependencies and packages with a rollback generation. Removing a
+dependent first can free its own dependencies in the same pass. Shared
+dependencies remain until their last pin disappears. Each removal deactivates
+one package, so an interrupted pass can be retried. Profile data and inactive
+generations remain on disk. Run `srvpkg clean` separately to reclaim space.
+
+Run `make vm-auto-remove` in SrvrAppRepo to verify that rolling back Postcard
+keeps Hello available until Postcard itself is removed.
 
 ### Plan a repository install
 

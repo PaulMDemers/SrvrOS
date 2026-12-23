@@ -2,19 +2,32 @@
 #include "package.h"
 
 #include <srvros/profile_session.h>
+#include <stdio.h>
+
+static void remove_unused(const char *home) {
+    char *args[] = {"srvpkg", "auto-remove", "sweep", NULL};
+    const char *error = package_repository(home, 3, args);
+    if (error) fprintf(stderr, "Automatic dependency removal deferred. %s\n", error);
+}
+
+/* A manual catalog check remains metadata-only. App updates require a
+ * successful online catalog check and a second per-installation opt-in. */
+static const char *check_updates(const char *home) {
+    char *refresh[] = {"srvpkg", "auto-refresh", "check", NULL};
+    char *upgrade[] = {"srvpkg", "auto-update", "check", NULL};
+    const char *error = package_repository(home, 3, refresh);
+    if (!error) error = package_repository(home, 3, upgrade);
+    if (!error) remove_unused(home);
+    return error;
+}
+
 #ifdef SRVPKG_HOST
 #include <dirent.h>
 #include <unistd.h>
 #else
 #include "refresh_schedule.h"
-
-static const char *check_catalog(const char *home) {
-    char *args[] = {"srvpkg", "auto-refresh", "check", NULL};
-    return package_repository(home, 3, args);
-}
 #endif
 
-#include <stdio.h>
 #include <stdlib.h>
 
 static int usage(int error) {
@@ -24,6 +37,10 @@ static int usage(int error) {
           "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg auto-refresh enable|disable|status|check\n"
+          "       srvpkg auto-update enable|disable|status PACKAGE-ID\n"
+          "       srvpkg auto-update enable PACKAGE-ID --install-missing\n"
+          "       srvpkg auto-update check\n"
+          "       srvpkg auto-remove enable|disable|status|plan|check\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -31,6 +48,7 @@ static int usage(int error) {
           "       srvpkg install --repo PACKAGE-ID\n"
           "       srvpkg list\n"
           "       srvpkg rollback PACKAGE-ID\n"
+          "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg clean\n"
           "       srvpkg remove PACKAGE-ID\n"
           "       srvpkg trust PUBLIC-KEY-FILE PUBLISHER\n", error ? stderr : stdout);
@@ -42,7 +60,7 @@ static int fail(const char *error) {
     return 1;
 }
 
-static int generation_busy(const char *root) {
+int package_generation_busy(const char *root) {
 #ifndef SRVPKG_HOST
     long result = srv_proc_control(SRV_PROC_EXEC_TREE_BUSY, (uintptr_t)root, 0);
     return result < 0 ? -1 : result != 0;
@@ -83,6 +101,25 @@ static int list_installed(const char *home) {
     return error ? fail(error) : 0;
 }
 
+static int rollback_group(const char *home, unsigned count, char **ids) {
+    if (!home) return fail("An active persistent profile is required.");
+    if (count > SRV_PACKAGE_GROUP_MAX) return fail("Too many packages for group rollback.");
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    if (!inventory) return fail("Cannot allocate package inventory.");
+    struct srv_package_listing *items[SRV_PACKAGE_GROUP_MAX] = {0};
+    const char *error = srv_package_store_error(srv_package_list(home, inventory));
+    for (unsigned i = 0; !error && i < count; i++) {
+        for (unsigned j = 0; j < inventory->count; j++)
+            if (!strcmp(ids[i], inventory->items[j].package.id)) items[i] = inventory->items + j;
+        if (!items[i]) error = "Package is not active in this profile.";
+    }
+    if (!error) error = srv_package_store_error(srv_package_rollback_group(home, items, count));
+    if (!error) for (unsigned i = 0; i < count; i++)
+        printf("Activated %s %s-%u.\n", ids[i], items[i]->package.version, items[i]->package.revision);
+    free(inventory);
+    return error ? fail(error) : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) return usage(0);
     struct srv_profile_session profile;
@@ -90,22 +127,33 @@ int main(int argc, char **argv) {
 #ifndef SRVPKG_HOST
     if (argc == 2 && !strcmp(argv[1], "--catalog-worker")) {
         if (!home) return fail("An active persistent profile is required.");
-        return refresh_loop("srvpkg", "catalog verified.", check_catalog, home);
+        return refresh_loop("srvpkg", "catalog verified.", check_updates, home);
     }
     if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
+        return rollback_group(home, argc - 3, argv + 3);
     if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
+        (argc == 3 && !strcmp(argv[1], "auto-remove") &&
+         (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status") ||
+          !strcmp(argv[2], "plan") || !strcmp(argv[2], "check"))) ||
         (argc == 3 && !strcmp(argv[1], "auto-refresh") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") ||
           !strcmp(argv[2], "status") || !strcmp(argv[2], "check"))) ||
+        (argc == 5 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "enable") &&
+         !strcmp(argv[4], "--install-missing")) ||
+        (argc == 4 && !strcmp(argv[1], "auto-update") &&
+         (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
+        (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
         (argc == 2 && !strcmp(argv[1], "source")) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
         if (!home) return fail("An active persistent profile is required.");
-        const char *error = package_repository(home, argc, argv);
+        const char *error = argc == 3 && !strcmp(argv[1], "auto-update") ?
+            check_updates(home) : package_repository(home, argc, argv);
         return error ? fail(error) : 0;
     }
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");
@@ -129,7 +177,7 @@ int main(int argc, char **argv) {
     }
     if (clean) {
         struct srv_package_cleanup cleaned;
-        const char *error = srv_package_store_error(srv_package_clean(home, generation_busy, &cleaned));
+        const char *error = srv_package_store_error(srv_package_clean(home, package_generation_busy, &cleaned));
         printf("Removed %u generation(s) and %u pending marker(s). Kept %u in use.\n",
             cleaned.generations, cleaned.pending_markers, cleaned.in_use);
         return error ? fail(error) : 0;
@@ -145,12 +193,13 @@ int main(int argc, char **argv) {
         const char *error = srv_package_store_error(srv_package_remove(home, argv[2]));
         if (error) return fail(error);
         printf("Removed %s from profile %s.\n", argv[2], profile.id[0] ? profile.id : profile.home);
+        remove_unused(home);
         return 0;
     }
     struct package *pkg = calloc(1, sizeof(*pkg));
     if (!pkg) return fail("Not enough memory to read the package.");
     const char *error = package_read(pkg, argv[2], inspect ? NULL : home);
-    if (!error && install) error = package_install(pkg, home);
+    if (!error && install) error = package_install(pkg, home, 0);
     if (!error) {
         const struct srv_package_identity *item = &pkg->receipt.package;
         printf("%s\nPackage: %s %s-%u\nApplication: %s\nScope: profile\nPayload: %u bytes\n",

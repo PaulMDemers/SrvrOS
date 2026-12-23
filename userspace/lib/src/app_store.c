@@ -16,7 +16,7 @@
 #define STORE_ENTRIES 256
 #define STORE_DEPTH 8
 #define STORE_BYTES (32u * 1024u * 1024u)
-#define GENERATION_BYTES 40
+#define GENERATION_BYTES SRV_PACKAGE_GENERATION
 
 struct copy_budget {
     unsigned count;
@@ -114,13 +114,15 @@ static int copy_file(int input, int directory, const char *name, const struct st
     return ok;
 }
 
+static int finish_group(int store);
+
 static int package_lock(int store, short type) {
     int fd = openat(store, ".install-lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     struct flock lock = {.l_type = type, .l_whence = SEEK_SET};
     int result;
     do { result = fcntl(fd, F_SETLKW, &lock); } while (result < 0 && errno == EINTR);
-    if (result < 0) {
+    if (result < 0 || (type == F_WRLCK && !finish_group(store))) {
         close(fd);
         return -1;
     }
@@ -195,6 +197,37 @@ static int generation_valid(const char *name) {
     return n && !strcmp(p + n, ".app");
 }
 
+/* One rename publishes the complete set. Until all per-app markers are
+ * materialized, this record takes precedence, including after interruption. */
+#define GROUP_RECORD ".package-group"
+struct group_entry {
+    char application[SRV_BUNDLE_ID], current[GENERATION_BYTES], previous[GENERATION_BYTES];
+};
+struct group_record {
+    uint32_t count;
+    struct group_entry entries[SRV_PACKAGE_GROUP_MAX];
+};
+
+static int read_group(int store, struct group_record *record) {
+    record->count = 0;
+    int fd = openat(store, GROUP_RECORD, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return errno == ENOENT;
+    struct stat st;
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == sizeof(*record) &&
+        read_retry(fd, record, sizeof(*record)) == sizeof(*record);
+    if (close(fd) || !ok || record->count < 2 || record->count > SRV_PACKAGE_GROUP_MAX) return 0;
+    for (unsigned i = 0; i < record->count; i++) {
+        const struct group_entry *entry = record->entries + i;
+        if (entry->application[SRV_BUNDLE_ID-1] || !allowed_id(entry->application) ||
+            entry->current[GENERATION_BYTES-1] || entry->previous[GENERATION_BYTES-1] ||
+            !generation_valid(entry->current) || (*entry->previous && !generation_valid(entry->previous)) ||
+            !strcmp(entry->current, entry->previous)) return 0;
+        for (unsigned j = 0; j < i; j++)
+            if (!strcmp(entry->application, record->entries[j].application)) return 0;
+    }
+    return 1;
+}
+
 static enum srv_bundle_result read_activation(int app, struct activation *state) {
     *state = (struct activation){0};
     int fd = openat(app, "active", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -241,17 +274,37 @@ int srv_bundle_launch_lock(const char *home, const char *selector) {
     return lock < 0 ? SRV_BUNDLE_LOCK_ERROR : lock;
 }
 
-enum srv_bundle_result srv_bundle_find_profile(const char *home, const char *id, struct srv_bundle *out) {
+static enum srv_bundle_result find_profile(const char *home, const char *id, struct srv_bundle *out,
+    struct activation *state) {
     char store[SRV_BUNDLE_PATH], app[SRV_BUNDLE_PATH];
     if (!allowed_id(id) || !profile_root(store, home) || !joined(app, sizeof(app), store, id))
         return SRV_BUNDLE_INVALID;
+    int dir = store_directory(store, 0);
+    if (dir < 0) return errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
+    struct group_record record;
+    int ok = read_group(dir, &record);
+    close(dir);
+    if (!ok) return SRV_BUNDLE_IO;
+    for (unsigned i = 0; i < record.count; i++) {
+        const struct group_entry *entry = record.entries + i;
+        if (!strcmp(entry->application, id)) {
+            strcpy(state->current, entry->current);
+            strcpy(state->previous, entry->previous);
+            state->legacy = 0;
+            return open_generation(app, id, state->current, out);
+        }
+    }
     int fd = store_directory(app, 0);
     if (fd < 0) return errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
-    struct activation state;
-    enum srv_bundle_result result = read_activation(fd, &state);
+    enum srv_bundle_result result = read_activation(fd, state);
     close(fd);
     if (result != SRV_BUNDLE_OK) return result;
-    return open_generation(app, id, state.current, out);
+    return open_generation(app, id, state->current, out);
+}
+
+enum srv_bundle_result srv_bundle_find_profile(const char *home, const char *id, struct srv_bundle *out) {
+    struct activation state;
+    return find_profile(home, id, out, &state);
 }
 
 enum srv_bundle_result srv_bundle_catalog_documents(const char *home, const char *path,
@@ -387,6 +440,41 @@ static int publish(int app, const char *generation, const char *previous) {
     return ok && !renameat(app, pending, app, "active");
 }
 
+/* Called with the store writer lock. An incomplete flush is retryable. */
+static int finish_group(int store) {
+    struct group_record record;
+    if (!read_group(store, &record)) return 0;
+    if (!record.count) return 1;
+    for (unsigned i = 0; i < record.count; i++) {
+        const struct group_entry *entry = record.entries + i;
+        int app = openat(store, entry->application, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (app < 0) return 0;
+        struct activation state;
+        enum srv_bundle_result found = read_activation(app, &state);
+        int ok = found == SRV_BUNDLE_OK && !strcmp(state.current, entry->current) &&
+            !strcmp(state.previous, entry->previous);
+        /* An empty previous generation means this was a first installation. */
+        if (!ok && ((found == SRV_BUNDLE_MISSING && !*entry->previous) ||
+                    (found == SRV_BUNDLE_OK && !strcmp(state.current, entry->previous))))
+            ok = publish(app, entry->current, entry->previous);
+        close(app);
+        if (!ok) return 0;
+    }
+    return !unlinkat(store, GROUP_RECORD, 0);
+}
+
+static int commit_group(int store, const struct group_record *record) {
+    const char *pending = GROUP_RECORD ".pending";
+    if (unlinkat(store, pending, 0) && errno != ENOENT) return 0;
+    int fd = openat(store, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    int ok = write_all(fd, record, sizeof(*record)) && sync_file(fd);
+    if (close(fd) || !ok || renameat(store, pending, store, GROUP_RECORD)) return 0;
+    /* Readers already see the full set. A later writer can finish this. */
+    (void)finish_group(store);
+    return 1;
+}
+
 static int read_receipt(const char *bundle, struct srv_package_receipt *receipt);
 
 enum srv_bundle_result srv_bundle_install(const char *home, const struct srv_bundle *source,
@@ -499,7 +587,7 @@ static int read_receipt(const char *bundle, struct srv_package_receipt *receipt)
     return ok && receipt_valid(receipt) ? 1 : -1;
 }
 
-static int compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b) {
+int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b) {
     const char *left = a->version, *right = b->version;
     for (unsigned i = 0; i < 3; i++) {
         char *end_left, *end_right;
@@ -516,7 +604,8 @@ static int compare_release(const struct srv_package_identity *a, const struct sr
 
 static enum srv_package_store_result package_scan(const char *home, const char *store,
     const char *application, const char *id, const struct srv_package_receipt *candidate,
-    char owner[SRV_BUNDLE_ID], int *unchanged, int rollback) {
+    char owner[SRV_BUNDLE_ID], int *unchanged, int rollback,
+    const struct srv_package_change *group, unsigned count) {
     int fd = store_directory(store, 0);
     if (fd < 0) {
         if (errno != ENOENT) return SRV_PACKAGE_STORAGE;
@@ -568,7 +657,7 @@ static enum srv_package_store_result package_scan(const char *home, const char *
         if (same) {
             strcpy(owner, bundle.id);
             if (candidate) {
-                int order = compare_release(&candidate->package, &installed.package);
+                int order = srv_package_compare_release(&candidate->package, &installed.package);
                 if ((!rollback && order < 0) || (!order && strcmp(candidate->archive, installed.archive))) {
                     result = SRV_PACKAGE_CONFLICT;
                     break;
@@ -576,14 +665,22 @@ static enum srv_package_store_result package_scan(const char *home, const char *
                 *unchanged = !order;
             }
         }
+        /* Check both forward and reverse pins against the proposed set.
+         * Ownership and version checks above always use the real receipt. */
+        if (!same) for (unsigned i = 0; i < count; i++) {
+            if (!strcmp(group[i].receipt->package.id, installed.package.id)) {
+                installed = *group[i].receipt;
+                break;
+            }
+        }
         for (unsigned i = 0; candidate && i < candidate->dependencies; i++) {
             const struct srv_package_identity *req = candidate->requires + i;
-            if (!strcmp(req->id, installed.package.id) && !compare_release(req, &installed.package))
+            if (!strcmp(req->id, installed.package.id) && !srv_package_compare_release(req, &installed.package))
                 matched |= UINT64_C(1) << i;
         }
         for (unsigned i = 0; i < installed.dependencies; i++) {
             const struct srv_package_identity *req = installed.requires + i;
-            if (!strcmp(req->id, id) && (!candidate || compare_release(req, &candidate->package)))
+            if (!strcmp(req->id, id) && (!candidate || srv_package_compare_release(req, &candidate->package)))
                 breaks_dependency = 1;
         }
     }
@@ -591,6 +688,17 @@ static enum srv_package_store_result package_scan(const char *home, const char *
     if (result != SRV_PACKAGE_STORED) return result;
     if (!candidate && !*owner) return SRV_PACKAGE_MISSING;
     if (candidate && !target_seen && scanned == SRV_BUNDLE_LOOKUP_MAX) return SRV_PACKAGE_STORAGE;
+    /* New dependencies have no active receipt for the directory scan.
+     * Include their exact releases only for this proposed group. */
+    for (unsigned i = 0; candidate && i < count; i++) {
+        if (*group[i].active->current) continue;
+        const struct srv_package_identity *added = &group[i].receipt->package;
+        for (unsigned j = 0; j < candidate->dependencies; j++) {
+            const struct srv_package_identity *req = candidate->requires + j;
+            if (!strcmp(req->id, added->id) && !srv_package_compare_release(req, added))
+                matched |= UINT64_C(1) << j;
+        }
+    }
     if (breaks_dependency && (candidate || !rollback)) return SRV_PACKAGE_DEPENDENCY;
     if (candidate && candidate->dependencies) {
         uint64_t required = UINT64_MAX >> (64 - candidate->dependencies);
@@ -612,7 +720,7 @@ enum srv_package_store_result srv_package_check(const char *home, const char *ap
     if (!package_paths(home, application, receipt, store)) return SRV_PACKAGE_INVALID;
     if (srv_bundle_find(application, &(struct srv_bundle){0}) != SRV_BUNDLE_MISSING)
         return SRV_PACKAGE_CONFLICT;
-    return package_scan(home, store, application, receipt->package.id, receipt, owner, &unchanged, 0);
+    return package_scan(home, store, application, receipt->package.id, receipt, owner, &unchanged, 0, NULL, 0);
 }
 
 /* Clean up an unsuccessful stage while it is still private. A stage left by
@@ -643,34 +751,13 @@ static int discard_stage(int parent, const char *name, unsigned depth) {
     return ok && !unlinkat(parent, name, AT_REMOVEDIR);
 }
 
-enum srv_package_store_result srv_package_install(const char *home, const char *application,
-    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context) {
-    char store[SRV_BUNDLE_PATH], app_path[SRV_BUNDLE_PATH], owner[SRV_BUNDLE_ID] = {0};
-    if (!package_paths(home, application, receipt, store) ||
-        !joined(app_path, sizeof(app_path), store, application)) return SRV_PACKAGE_INVALID;
+static enum srv_package_store_result stage_package(int app, const char *app_path, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context, char *generation) {
+    char root[SRV_BUNDLE_PATH];
     struct stat st;
-    if (lstat(home, &st) || !S_ISDIR(st.st_mode)) return SRV_PACKAGE_STORAGE;
-    int directory = store_directory(store, 1);
-    if (directory < 0) return SRV_PACKAGE_STORAGE;
-    int lock = package_lock(directory, F_WRLCK);
-    close(directory);
-    if (lock < 0) return SRV_PACKAGE_STORAGE;
-    int unchanged = 0;
-    enum srv_package_store_result result = srv_bundle_find(application, &(struct srv_bundle){0}) == SRV_BUNDLE_MISSING
-        ? package_scan(home, store, application, receipt->package.id, receipt, owner, &unchanged, 0)
-        : SRV_PACKAGE_CONFLICT;
-    if (result != SRV_PACKAGE_STORED || unchanged) {
-        close(lock);
-        return result;
-    }
-
-    char root[SRV_BUNDLE_PATH], generation[GENERATION_BYTES];
-    int app = store_directory(app_path, 1);
-    struct activation active = {0};
-    int can_stage = app >= 0 && (!*owner || read_activation(app, &active) == SRV_BUNDLE_OK);
-    int stage = can_stage ? stage_directory(app, 'p', generation) : -1;
+    int stage = stage_directory(app, 'p', generation);
     int ok = stage >= 0 && joined(root, sizeof(root), app_path, generation) && populate(context, root);
-    result = SRV_PACKAGE_STORAGE;
+    enum srv_package_store_result result = SRV_PACKAGE_STORAGE;
     if (ok) {
         struct srv_bundle bundle;
         if (srv_bundle_open(root, &bundle) != SRV_BUNDLE_OK || strcmp(bundle.id, application) ||
@@ -686,12 +773,112 @@ enum srv_package_store_result srv_package_install(const char *home, const char *
         if (fd >= 0 && close(fd)) ok = 0;
     }
     if (stage >= 0 && close(stage)) ok = 0;
-    if (ok) {
-        if (publish(app, generation, active.current)) result = SRV_PACKAGE_STORED;
-    } else if (stage >= 0) discard_stage(app, generation, 0);
+    if (!ok && stage >= 0) discard_stage(app, generation, 0);
+    return ok ? SRV_PACKAGE_STORED : result;
+}
+
+/* Outside the payload and bound to a specific first activation. An
+ * interrupted stage, older installation or unreadable mark grants nothing. */
+static int forget_dependency(int app) {
+    return !unlinkat(app, ".dependency", 0) || errno == ENOENT;
+}
+
+static int dependency_mark(int app, const char *generation, const struct srv_package_receipt *receipt,
+                           int create) {
+    char record[GENERATION_BYTES + SRV_BUNDLE_ID + 140], saved[sizeof(record)];
+    int n = snprintf(record, sizeof(record), "%s\n%s\n%s\n%s\n", generation,
+                     receipt->package.id, receipt->signer, receipt->archive);
+    if (n < 0 || (size_t)n >= sizeof(record)) return 0;
+    if (create && !forget_dependency(app)) return 0;
+    int flags = create ? O_WRONLY | O_CREAT | O_EXCL : O_RDONLY | O_NONBLOCK;
+    int fd = openat(app, ".dependency", flags | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    struct stat st;
+    int ok = create ? write_all(fd, record, n) && sync_file(fd) :
+        !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == n &&
+        read_retry(fd, saved, sizeof(saved)) == n && !memcmp(record, saved, n);
+    return !close(fd) && ok;
+}
+
+static enum srv_package_store_result install_package(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context,
+    struct srv_package_listing *expected, int dependency) {
+    char store[SRV_BUNDLE_PATH], app_path[SRV_BUNDLE_PATH], owner[SRV_BUNDLE_ID] = {0};
+    if (!package_paths(home, application, receipt, store) ||
+        !joined(app_path, sizeof(app_path), store, application)) return SRV_PACKAGE_INVALID;
+    struct stat st;
+    if (lstat(home, &st) || !S_ISDIR(st.st_mode)) return SRV_PACKAGE_STORAGE;
+    int directory = store_directory(store, 1);
+    if (directory < 0) return SRV_PACKAGE_STORAGE;
+    int lock = package_lock(directory, F_WRLCK);
+    close(directory);
+    if (lock < 0) return SRV_PACKAGE_STORAGE;
+    int unchanged = 0;
+    enum srv_package_store_result result = srv_bundle_find(application, &(struct srv_bundle){0}) == SRV_BUNDLE_MISSING
+        ? package_scan(home, store, application, receipt->package.id, receipt, owner, &unchanged, 0, NULL, 0)
+        : SRV_PACKAGE_CONFLICT;
+    if (expected && result == SRV_PACKAGE_STORED && (unchanged || !*owner ||
+        strcmp(expected->application, application) || strcmp(expected->package.id, receipt->package.id) ||
+        strcmp(expected->signer, receipt->signer) ||
+        srv_package_compare_release(&receipt->package, &expected->package) <= 0))
+        result = SRV_PACKAGE_CONFLICT;
+    /* An explicit reinstall also promotes an identical dependency. */
+    if (result == SRV_PACKAGE_STORED && unchanged && !dependency) {
+        int app = store_directory(app_path, 0);
+        if (app < 0 || !forget_dependency(app)) result = SRV_PACKAGE_STORAGE;
+        if (app >= 0) close(app);
+    }
+    if (result != SRV_PACKAGE_STORED || unchanged) {
+        close(lock);
+        return result;
+    }
+
+    char generation[GENERATION_BYTES];
+    int app = store_directory(app_path, 1);
+    struct activation active = {0};
+    int can_stage = app >= 0 && (!*owner || read_activation(app, &active) == SRV_BUNDLE_OK);
+    /* A manual replacement, rollback or removal during the download wins. */
+    if (expected && (!can_stage || strcmp(active.current, expected->current) ||
+                     strcmp(active.previous, expected->previous))) {
+        if (app >= 0) close(app);
+        close(lock);
+        return SRV_PACKAGE_CONFLICT;
+    }
+    result = can_stage ? stage_package(app, app_path, application, receipt, populate, context, generation)
+                       : SRV_PACKAGE_STORAGE;
+    if (result == SRV_PACKAGE_STORED) {
+        result = SRV_PACKAGE_STORAGE;
+        int marked = dependency && !*owner ? dependency_mark(app, generation, receipt, 1)
+                                            : forget_dependency(app);
+        if (marked && publish(app, generation, active.current)) {
+            result = SRV_PACKAGE_STORED;
+            if (expected) {
+                expected->package = receipt->package;
+                strcpy(expected->previous, active.current);
+                strcpy(expected->current, generation);
+            }
+        }
+    }
     if (app >= 0) close(app);
     close(lock);
     return result;
+}
+
+enum srv_package_store_result srv_package_install(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context) {
+    return install_package(home, application, receipt, populate, context, NULL, 0);
+}
+
+enum srv_package_store_result srv_package_install_dependency(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context) {
+    return install_package(home, application, receipt, populate, context, NULL, 1);
+}
+
+enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,
+    const struct srv_package_receipt *receipt, srv_package_populate populate, void *context,
+    struct srv_package_listing *expected) {
+    if (!expected) return SRV_PACKAGE_INVALID;
+    return install_package(home, application, receipt, populate, context, expected, 0);
 }
 
 enum srv_package_store_result srv_package_remove(const char *home, const char *id) {
@@ -704,10 +891,11 @@ enum srv_package_store_result srv_package_remove(const char *home, const char *i
     close(directory);
     if (lock < 0) return SRV_PACKAGE_STORAGE;
     int unchanged = 0;
-    enum srv_package_store_result result = package_scan(home, store, NULL, id, NULL, owner, &unchanged, 0);
+    enum srv_package_store_result result = package_scan(home, store, NULL, id, NULL, owner, &unchanged, 0, NULL, 0);
     if (result == SRV_PACKAGE_STORED) {
         int app = joined(app_path, sizeof(app_path), store, owner) ? store_directory(app_path, 0) : -1;
         if (app < 0 || unlinkat(app, "active", 0)) result = SRV_PACKAGE_STORAGE;
+        else forget_dependency(app);
         if (app >= 0) close(app);
     }
     close(lock);
@@ -719,19 +907,8 @@ static int listing_order(const void *left, const void *right) {
     return strcmp(a->package.id, b->package.id);
 }
 
-enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out) {
-    char store[SRV_BUNDLE_PATH];
+static enum srv_package_store_result list_locked(const char *home, DIR *dir, struct srv_package_inventory *out) {
     out->count = 0;
-    if (!home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
-    int fd = store_directory(store, 0);
-    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
-    int lock = package_lock(fd, F_RDLCK);
-    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
-    if (!dir) {
-        close(fd);
-        if (lock >= 0) close(lock);
-        return SRV_PACKAGE_STORAGE;
-    }
     enum srv_package_store_result result = SRV_PACKAGE_STORED;
     unsigned scanned = 0;
     while (result == SRV_PACKAGE_STORED) {
@@ -747,24 +924,44 @@ enum srv_package_store_result srv_package_list(const char *home, struct srv_pack
             break;
         }
         struct srv_bundle bundle;
-        enum srv_bundle_result found = srv_bundle_find_profile(home, item->d_name, &bundle);
+        struct activation active;
+        enum srv_bundle_result found = find_profile(home, item->d_name, &bundle, &active);
         if (found == SRV_BUNDLE_MISSING) continue;
         struct srv_package_receipt receipt;
         int owned = found == SRV_BUNDLE_OK ? read_receipt(bundle.root, &receipt) : -1;
-        if (owned < 0) result = SRV_PACKAGE_STORAGE;
+        if (owned < 0 || (!owned && !strncmp(active.current, "p-", 2))) result = SRV_PACKAGE_STORAGE;
         if (owned > 0) {
             struct srv_package_listing *entry = out->items + out->count++;
             entry->package = receipt.package;
             strcpy(entry->application, bundle.id);
             strcpy(entry->signer, receipt.signer);
+            strcpy(entry->current, active.current);
+            strcpy(entry->previous, active.previous);
         }
     }
-    if (closedir(dir)) result = SRV_PACKAGE_STORAGE;
-    close(lock);
     if (result != SRV_PACKAGE_STORED) return result;
     qsort(out->items, out->count, sizeof(out->items[0]), listing_order);
     for (unsigned i = 1; i < out->count; i++)
         if (!listing_order(out->items + i - 1, out->items + i)) return SRV_PACKAGE_CONFLICT;
+    return result;
+}
+
+enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out) {
+    char store[SRV_BUNDLE_PATH];
+    out->count = 0;
+    if (!home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    int fd = store_directory(store, 0);
+    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
+    int lock = package_lock(fd, F_RDLCK);
+    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        if (lock >= 0) close(lock);
+        return SRV_PACKAGE_STORAGE;
+    }
+    enum srv_package_store_result result = list_locked(home, dir, out);
+    if (closedir(dir)) result = SRV_PACKAGE_STORAGE;
+    close(lock);
     return result;
 }
 
@@ -774,6 +971,163 @@ static int generation_receipt(const char *app, const char *id, const char *gener
     struct stat st;
     return open_generation(app, id, generation, &bundle) == SRV_BUNDLE_OK &&
         !stat(bundle.executable, &st) && (st.st_mode & 0111) && read_receipt(bundle.root, receipt) == 1;
+}
+
+/* Only edges within the changed set can introduce a new cycle. An unchanged
+ * dependent would still pin the old release and fail the reverse check. */
+static int group_acyclic(const struct srv_package_change *changes, unsigned count) {
+    unsigned done = 0;
+    for (unsigned pass = 0; pass < count; pass++) {
+        unsigned before = done;
+        for (unsigned i = 0; i < count; i++) {
+            if (done & (1u << i)) continue;
+            const struct srv_package_receipt *r = changes[i].receipt;
+            int ready = 1;
+            for (unsigned j = 0; j < r->dependencies; j++)
+                for (unsigned k = 0; k < count; k++)
+                    if (!(done & (1u << k)) && !strcmp(r->requires[j].id, changes[k].receipt->package.id))
+                        ready = 0;
+            if (ready) done |= 1u << i;
+        }
+        if (done == before) break;
+    }
+    return done == (1u << count) - 1;
+}
+
+static enum srv_package_store_result change_group(const char *home, const char *store, int directory,
+    struct srv_package_change *changes, unsigned count, srv_package_populate populate,
+    struct srv_package_receipt *previous) {
+    struct group_record record = {.count = count};
+    for (unsigned i = 0; i < count; i++) {
+        struct srv_package_listing *item = changes[i].active;
+        struct group_entry *entry = record.entries + i;
+        char path[SRV_BUNDLE_PATH];
+        if (!item || !allowed_id(item->application) || !joined(path, sizeof(path), store, item->application))
+            return SRV_PACKAGE_INVALID;
+        for (unsigned j = 0; j < i; j++)
+            if (!strcmp(changes[j].active->package.id, item->package.id) ||
+                !strcmp(changes[j].active->application, item->application)) return SRV_PACKAGE_CONFLICT;
+        struct srv_bundle bundle;
+        struct activation active;
+        struct srv_package_receipt installed;
+        if (srv_bundle_find(item->application, &bundle) != SRV_BUNDLE_MISSING)
+            return SRV_PACKAGE_CONFLICT;
+        strcpy(entry->application, item->application);
+        enum srv_bundle_result found = find_profile(home, item->application, &bundle, &active);
+        if (!*item->current) {
+            /* Never replace a package or independently installed app that
+             * appeared while the updater was downloading a missing pin. */
+            const struct srv_package_receipt *added = changes[i].receipt;
+            if (previous || *item->previous || found != SRV_BUNDLE_MISSING ||
+                !added || !receipt_valid(added) || strcmp(added->package.id, item->package.id) ||
+                strcmp(added->signer, item->signer)) return SRV_PACKAGE_CONFLICT;
+            continue;
+        }
+        if (found != SRV_BUNDLE_OK ||
+            strcmp(active.current, item->current) || strcmp(active.previous, item->previous) ||
+            read_receipt(bundle.root, &installed) != 1 || strcmp(installed.signer, item->signer) ||
+            strcmp(installed.package.id, item->package.id) ||
+            srv_package_compare_release(&installed.package, &item->package)) return SRV_PACKAGE_CONFLICT;
+        strcpy(entry->previous, active.current);
+        if (previous) {
+            if (!*active.previous) return SRV_PACKAGE_NO_ROLLBACK;
+            if (!generation_receipt(path, item->application, active.previous, previous + i))
+                return SRV_PACKAGE_INVALID;
+            changes[i].receipt = previous + i;
+            strcpy(entry->current, active.previous);
+        }
+        const struct srv_package_receipt *r = changes[i].receipt;
+        if (!r || !receipt_valid(r) || strcmp(r->package.id, item->package.id) ||
+            strcmp(r->signer, item->signer) ||
+            (!previous && srv_package_compare_release(&r->package, &item->package) <= 0))
+            return SRV_PACKAGE_CONFLICT;
+    }
+    if (!group_acyclic(changes, count)) return SRV_PACKAGE_DEPENDENCY;
+    for (unsigned i = 0; i < count; i++) {
+        if (*changes[i].active->current) continue;
+        const struct srv_package_receipt *added = changes[i].receipt;
+        int needed = 0;
+        for (unsigned j = 0; j < count; j++) {
+            const struct srv_package_receipt *parent = changes[j].receipt;
+            for (unsigned k = 0; k < parent->dependencies; k++) {
+                const struct srv_package_identity *pin = parent->requires + k;
+                if (strcmp(pin->id, added->package.id)) continue;
+                if (srv_package_compare_release(pin, &added->package) || strcmp(parent->signer, added->signer))
+                    return SRV_PACKAGE_DEPENDENCY;
+                needed = 1;
+            }
+        }
+        if (!needed) return SRV_PACKAGE_DEPENDENCY;
+        /* Reserve all new app directories before enforcing the store limit.
+         * A directory without an active marker does not expose an app. */
+        const char *app = changes[i].active->application;
+        if (mkdirat(directory, app, 0700) && errno != EEXIST) return SRV_PACKAGE_STORAGE;
+    }
+    for (unsigned i = 0; i < count; i++) {
+        char owner[SRV_BUNDLE_ID] = {0};
+        int unchanged = 0;
+        struct srv_package_listing *item = changes[i].active;
+        enum srv_package_store_result result = package_scan(home, store, item->application, item->package.id,
+            changes[i].receipt, owner, &unchanged, previous != NULL, changes, count);
+        if (result != SRV_PACKAGE_STORED) return result;
+        if (unchanged || (*item->current ? strcmp(owner, item->application) : *owner))
+            return SRV_PACKAGE_CONFLICT;
+    }
+    /* Failed or interrupted private stages are unreachable and eligible
+     * for srvpkg clean. Never remove a stage after an uncertain rename. */
+    for (unsigned i = 0; !previous && i < count; i++) {
+        struct group_entry *entry = record.entries + i;
+        char path[SRV_BUNDLE_PATH];
+        if (!joined(path, sizeof(path), store, entry->application)) return SRV_PACKAGE_INVALID;
+        int app = store_directory(path, 0);
+        if (app < 0) return SRV_PACKAGE_STORAGE;
+        enum srv_package_store_result result = stage_package(app, path, entry->application,
+            changes[i].receipt, populate, changes[i].context, entry->current);
+        if (result == SRV_PACKAGE_STORED && !*entry->previous &&
+            !dependency_mark(app, entry->current, changes[i].receipt, 1)) result = SRV_PACKAGE_STORAGE;
+        close(app);
+        if (result != SRV_PACKAGE_STORED) return result;
+    }
+    if (!commit_group(directory, &record)) return SRV_PACKAGE_STORAGE;
+    for (unsigned i = 0; i < count; i++) {
+        struct srv_package_listing *item = changes[i].active;
+        item->package = changes[i].receipt->package;
+        strcpy(item->previous, record.entries[i].previous);
+        strcpy(item->current, record.entries[i].current);
+    }
+    return SRV_PACKAGE_STORED;
+}
+
+static enum srv_package_store_result locked_group(const char *home, struct srv_package_change *changes,
+    unsigned count, srv_package_populate populate, struct srv_package_receipt *previous) {
+    char store[SRV_BUNDLE_PATH];
+    if (!home || !strcmp(home, "/") || !profile_root(store, home) || !changes ||
+        count < 2 || count > SRV_PACKAGE_GROUP_MAX || (!populate && !previous)) return SRV_PACKAGE_INVALID;
+    int directory = store_directory(store, 0);
+    if (directory < 0) return SRV_PACKAGE_STORAGE;
+    int lock = package_lock(directory, F_WRLCK);
+    enum srv_package_store_result result = lock < 0 ? SRV_PACKAGE_STORAGE :
+        change_group(home, store, directory, changes, count, populate, previous);
+    if (lock >= 0) close(lock);
+    close(directory);
+    return result;
+}
+
+enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
+    unsigned count, srv_package_populate populate) {
+    return locked_group(home, changes, count, populate, NULL);
+}
+
+enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,
+    unsigned count) {
+    if (!items || count < 2 || count > SRV_PACKAGE_GROUP_MAX) return SRV_PACKAGE_INVALID;
+    struct srv_package_change changes[SRV_PACKAGE_GROUP_MAX] = {0};
+    for (unsigned i = 0; i < count; i++) changes[i].active = items[i];
+    struct srv_package_receipt *previous = calloc(count, sizeof(*previous));
+    if (!previous) return SRV_PACKAGE_STORAGE;
+    enum srv_package_store_result result = locked_group(home, changes, count, NULL, previous);
+    free(previous);
+    return result;
 }
 
 /* Format 1 initially stored only the active name. Completed older releases
@@ -808,8 +1162,8 @@ static int legacy_previous(int app, const char *app_path, const char *applicatio
         }
         struct srv_package_receipt candidate;
         if (!generation_receipt(app_path, application, name, &candidate) ||
-            strcmp(active->id, candidate.package.id) || compare_release(&candidate.package, active) >= 0) continue;
-        int order = *state->previous ? compare_release(&candidate.package, &best) : 1;
+            strcmp(active->id, candidate.package.id) || srv_package_compare_release(&candidate.package, active) >= 0) continue;
+        int order = *state->previous ? srv_package_compare_release(&candidate.package, &best) : 1;
         if (order > 0 || (!order && strcmp(name, state->previous) > 0)) {
             strcpy(state->previous, name);
             best = candidate.package;
@@ -817,6 +1171,100 @@ static int legacy_previous(int app, const char *app_path, const char *applicatio
     }
     if (closedir(dir)) ok = 0;
     return ok;
+}
+
+struct removal_node {
+    unsigned pins;
+    int eligible;
+    unsigned char requires[SRV_BUNDLE_LOOKUP_MAX];
+};
+
+/* Count each dependent once, even when both releases reference the same ID.
+ * A rollback pin protects the ID even if its exact version is not active. */
+static void add_pins(const struct srv_package_inventory *inventory, struct removal_node *nodes,
+                     unsigned from, const struct srv_package_receipt *receipt) {
+    for (unsigned i = 0; i < receipt->dependencies; i++) {
+        for (unsigned j = 0; j < inventory->count; j++) {
+            if (!strcmp(receipt->requires[i].id, inventory->items[j].package.id) &&
+                !nodes[from].requires[j]) {
+                nodes[from].requires[j] = 1;
+                nodes[j].pins++;
+            }
+        }
+    }
+}
+
+static int removal_graph(const char *store, const struct srv_package_inventory *inventory,
+                         struct removal_node *nodes, srv_package_retain retain, void *context) {
+    for (unsigned i = 0; i < inventory->count; i++) {
+        const struct srv_package_listing *item = inventory->items + i;
+        char path[SRV_BUNDLE_PATH], root[SRV_BUNDLE_PATH];
+        if (!joined(path, sizeof(path), store, item->application) ||
+            !joined(root, sizeof(root), path, item->current)) return 0;
+        int app = store_directory(path, 0);
+        if (app < 0) return 0;
+        struct activation state;
+        struct srv_package_receipt receipt;
+        int ok = read_activation(app, &state) == SRV_BUNDLE_OK && !strcmp(state.current, item->current) &&
+            generation_receipt(path, item->application, state.current, &receipt) &&
+            !strcmp(receipt.package.id, item->package.id) &&
+            (!state.legacy || legacy_previous(app, path, item->application, &receipt.package, &state));
+        if (ok) {
+            add_pins(inventory, nodes, i, &receipt);
+            if (*state.previous) {
+                ok = generation_receipt(path, item->application, state.previous, &receipt) &&
+                    !strcmp(receipt.package.id, item->package.id);
+                if (ok) add_pins(inventory, nodes, i, &receipt);
+            } else if (!state.legacy && dependency_mark(app, item->current, &receipt, 0)) {
+                nodes[i].eligible = !retain(context, item->package.id, root);
+            }
+        }
+        close(app);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+/* Validate the whole graph before mutation. Removing dependents first keeps
+ * each committed prefix safe after an interruption. Cycles stay installed. */
+enum srv_package_store_result srv_package_autoremove(const char *home, int preview,
+    srv_package_retain retain, void *context, struct srv_package_inventory *out) {
+    char store[SRV_BUNDLE_PATH];
+    out->count = 0;
+    if (!retain || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    int fd = store_directory(store, 0);
+    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
+    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
+    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    struct removal_node *nodes = calloc(SRV_BUNDLE_LOOKUP_MAX, sizeof(*nodes));
+    enum srv_package_store_result result = dir && inventory && nodes ?
+        list_locked(home, dir, inventory) : SRV_PACKAGE_STORAGE;
+    if (result == SRV_PACKAGE_STORED && !removal_graph(store, inventory, nodes, retain, context))
+        result = SRV_PACKAGE_STORAGE;
+    while (result == SRV_PACKAGE_STORED) {
+        unsigned i = 0;
+        while (i < inventory->count && (!nodes[i].eligible || nodes[i].pins)) i++;
+        if (i == inventory->count) break;
+        const struct srv_package_listing *item = inventory->items + i;
+        if (!preview) {
+            int app = openat(fd, item->application, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+            if (app < 0 || unlinkat(app, "active", 0)) result = SRV_PACKAGE_STORAGE;
+            else forget_dependency(app);
+            if (app >= 0) close(app);
+            if (result != SRV_PACKAGE_STORED) break;
+        }
+        out->items[out->count++] = *item;
+        nodes[i].eligible = 0;
+        for (unsigned j = 0; j < inventory->count; j++)
+            if (nodes[i].requires[j]) nodes[j].pins--;
+    }
+    free(nodes);
+    free(inventory);
+    if (dir) closedir(dir);
+    else close(fd);
+    if (lock >= 0) close(lock);
+    return result;
 }
 
 enum srv_package_store_result srv_package_rollback(const char *home, const char *id,
@@ -830,7 +1278,7 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
     close(fd);
     if (lock < 0) return SRV_PACKAGE_STORAGE;
     int unchanged = 0;
-    enum srv_package_store_result result = package_scan(home, store, NULL, id, NULL, owner, &unchanged, 1);
+    enum srv_package_store_result result = package_scan(home, store, NULL, id, NULL, owner, &unchanged, 1, NULL, 0);
     if (result == SRV_PACKAGE_STORED) {
         int app = joined(app_path, sizeof(app_path), store, owner) ? store_directory(app_path, 0) : -1;
         struct activation state;
@@ -846,7 +1294,7 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
             result = SRV_PACKAGE_INVALID;
         } else {
             char confirmed_owner[SRV_BUNDLE_ID] = {0};
-            result = package_scan(home, store, owner, id, &receipt, confirmed_owner, &unchanged, 1);
+            result = package_scan(home, store, owner, id, &receipt, confirmed_owner, &unchanged, 1, NULL, 0);
             if (result == SRV_PACKAGE_STORED) {
                 if (strcmp(owner, confirmed_owner) || unchanged ||
                     !publish(app, state.previous, state.current)) result = SRV_PACKAGE_STORAGE;
@@ -874,6 +1322,7 @@ static int clean_app(DIR *dir, const char *app_path, const char *id,
             !legacy_previous(app, app_path, id, &receipt.package, &state))) return 0;
     } else if (result != SRV_BUNDLE_MISSING) return 0;
 
+    if (result == SRV_BUNDLE_MISSING && !forget_dependency(app)) return 0;
     unsigned starting_in_use = out->in_use;
     int occupied = 0;
     for (;;) {

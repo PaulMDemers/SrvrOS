@@ -36,6 +36,7 @@ int package_write_all(int fd, const void *in, size_t length);
 int package_read_record(int directory, const char *name, char *out, size_t cap);
 unsigned char *package_archive_buffer(size_t length);
 const char *package_envelope(struct package *pkg, const unsigned char *snapshot, size_t length, const char *home);
+int package_generation_busy(const char *root);
 const char *package_repository(const char *home, int argc, char **argv);
 
 const char *package_manifest(struct package *pkg, const char *json);
@@ -44,7 +45,9 @@ void package_release(struct package *pkg);
 const char *package_read(struct package *pkg, const char *path, const char *home);
 const char *package_trust(const char *home, const char *path, const char *publisher, char fingerprint[65]);
 const char *package_ready(struct package *pkg, const char *home);
-const char *package_install(struct package *pkg, const char *home);
+const char *package_install(struct package *pkg, const char *home, int dependency);
+const char *package_upgrade(struct package *pkg, const char *home, struct srv_package_listing *expected);
+const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count);
 int package_review(const char *path, const char *home);
 
 #endif
