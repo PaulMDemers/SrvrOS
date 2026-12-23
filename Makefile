@@ -6076,10 +6076,10 @@ test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/
 test-core: test-pro121-private-desktop
 test-pro121-private-desktop: build/tests/pro121-private-desktop$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_desktop_gate.py "$(HOST_CC)"
-	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31; do $< $$mode || exit 1; done
+	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33; do $< $$mode || exit 1; done
 	@echo "Pro12,1 private desktop PASS (RAM only, two 4160-page slots, original preserved)"
 build/tests/pro121-private-desktop$(HOST_EXE): private DESK_FLAGS := -DSRVROS_PRO121_DESKTOP_MODEL
-build/tests/pro121-private-desktop$(HOST_EXE): tools/pro121_desktop_model.h tools/pro121_graphics_memory.h kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_ggtt.c
+build/tests/pro121-private-desktop$(HOST_EXE): tools/pro121_desktop_model.h tools/pro121_graphics_memory.h tools/pro121_high_ram.h kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_ggtt.c
 .PHONY: test-intel-gt-air71-desktop
 test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) test-air71-desktop-admission
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
@@ -11118,9 +11118,9 @@ test-core: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
 	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
-build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+	$(HOST_CC) -DSRVROS_PRO121_DESKTOP_MODEL -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
 # Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
 .PHONY: test-pro121-mapping

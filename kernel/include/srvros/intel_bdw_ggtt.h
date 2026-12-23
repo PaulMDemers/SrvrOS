@@ -50,6 +50,19 @@ bool intel_bdw_ggtt_table_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t
                                void *ctx, bool (*held)(void *),
                                bool (*read)(void *, uint32_t, uint64_t *));
 
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#if !__STDC_HOSTED__ || defined(SRVROS_AIR71_SCANOUT)
+#error Pro high physical addressing is restricted to the host simulation
+#endif
+/* Only the simulated Pro pair uses high backing. Preserve the final GPU
+ * guard page and keep the ordinary native planner and alias checks narrow. */
+bool intel_bdw_model_pro121_entry(const struct scanout_transfer_manifest *, uint32_t index,
+                                  uint64_t physical, struct intel_bdw_ggtt_page *);
+bool intel_bdw_model_pro121_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t pages,
+                                  void *ctx, bool (*held)(void *),
+                                  bool (*read)(void *, uint32_t index, uint64_t *));
+#endif
+
 /* Pure one-page encoding for private, aligned addresses below 4 GiB.
  * It retains the exact original word and rejects the protected fence.
  * The caller still needs live ownership, RAM/cache admission and completion. */

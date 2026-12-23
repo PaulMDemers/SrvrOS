@@ -59,12 +59,14 @@ static bool read_table(void *ctx,uint32_t index,uint64_t *value) {
 }
 
 /* No band may overlap another, including a tail or padding page in
- * the opposite slot. The encoder only accepts low 32-bit addresses. */
+ * the opposite slot. Select a single policy for the entire acquisition. */
 static bool backing_valid(const uint64_t base[2][DESK_BANDS]) {
+    uint64_t minimum=pa==low_pa?4096:1ull<<32;
+    uint64_t limit=pa==low_pa?1ull<<32:1ull<<39;
     for(unsigned i=0;i<2*DESK_BANDS;i++) {
         uint64_t start=base[i/DESK_BANDS][i%DESK_BANDS];
         uint64_t size=pages[i%DESK_BANDS]*4096ull;
-        if(!start || start%4096 || start>0x100000000ull-size)return false;
+        if(start<minimum || start%4096 || start>limit-size)return false;
         for(unsigned j=0;j<i;j++) {
             uint64_t other=base[j/DESK_BANDS][j%DESK_BANDS];
             if(other<start+size && start<other+pages[j%DESK_BANDS]*4096ull)return false;
@@ -74,9 +76,11 @@ static bool backing_valid(const uint64_t base[2][DESK_BANDS]) {
 }
 
 static bool backing_clear(void) {
+    bool (*clear)(uint64_t,uint64_t,uint32_t,void *,bool (*)(void *),
+                  bool (*)(void *,uint32_t,uint64_t *))=
+        pa==low_pa?intel_bdw_ggtt_table_clear:intel_bdw_model_pro121_clear;
     for(unsigned b=0;b<2;b++)for(unsigned n=0;n<DESK_BANDS;n++)
-        if(!intel_bdw_ggtt_table_clear(sizeof ggtt,pa[b][n],pages[n],&desk,
-                                       memory_held,read_table))return false;
+        if(!clear(sizeof ggtt,pa[b][n],pages[n],&desk,memory_held,read_table))return false;
     return true;
 }
 
@@ -211,7 +215,10 @@ static enum intel_gt_write memory_exchange(unsigned b,unsigned i,uint64_t old,ui
     struct intel_bdw_ggtt_page plan;
     unsigned n=i/pages[0];
     uint64_t physical=pa[b][n]+4096ull*(i%pages[0]);
-    if(!intel_bdw_ggtt_plan_gpu_entry(&m,MODEL_ENTRIES,m.first+i,physical,&plan) ||
+    bool planned=pa==low_pa
+        ? intel_bdw_ggtt_plan_gpu_entry(&m,MODEL_ENTRIES,m.first+i,physical,&plan)
+        : intel_bdw_model_pro121_entry(&m,m.first+i,physical,&plan);
+    if(!planned || plan.physical!=physical || plan.gpu_address!=desk_gpu[b]+4096ull*i ||
        plan.mmio_offset!=0x800000+(word-ggtt)*sizeof(*word) ||
        old!=(published?plan.replacement:plan.original) ||
        next!=(published?plan.original:plan.replacement))return GT_WRITE_NONE;

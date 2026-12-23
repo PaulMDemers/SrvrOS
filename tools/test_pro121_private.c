@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <srvros/pmm.h>
+#include <srvros/intel_bdw_ggtt.h>
+#include "pro121_high_ram.h"
 #include "../kernel/src/drivers/pro121_fences.h"
 #define PRO121_PRIVATE_TEST
 #include "../kernel/src/drivers/pro121_private.inc"
@@ -10,7 +12,7 @@ static struct private_trial t;
 static unsigned allocations,frees,fail_at;
 static uint32_t storage[6][1400*1024];
 static bool active[6];
-static uint64_t base(unsigned n){return 0x100000000ull+0x1000000ull*n;}
+static uint64_t base(unsigned n){return pro121_high_pa[n/3][n%3];}
 static unsigned slot(uint64_t pa) {
     for(unsigned i=0;i<6;i++)if(pa==base(i))return i;
     assert(0);return 3;
@@ -98,6 +100,50 @@ static void prepare(void) {
         assert(scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[1]));
     }
 }
+/* Compare every physical address from the allocator and its original
+ * RAM-only rehearsal with the shared planner used by the desktop. */
+static void check_high_entries(void) {
+    unsigned checked=0;
+    for(unsigned b=0;b<2;b++) {
+        struct scanout_transfer_manifest m={
+            .first=pair_range(b).first,.pages=P121_SPAN,.aperture_bytes=0x10000000,
+            .fence_end=PAIR_FENCE,.original=table+pair_range(b).first
+        };
+        unsigned i=0;
+        struct intel_bdw_ggtt_page plan;
+        for(unsigned n=0;n<P121_BANDS;n++) {
+            struct private_band *band=&t.band[b*P121_BANDS+n];
+            const struct scanout_memory_hold *hold=&band->hold[1];
+            assert(scanout_memory_hold_live(hold) && hold->physical==band->base);
+            assert(hold->bytes==band->pages*4096ull);
+            for(unsigned j=0;j<band->pages;j++,i++) {
+                uint64_t physical=hold->physical+4096ull*j;
+                assert(!intel_bdw_ggtt_plan_gpu_entry(&m,P121_MAX_TABLE,m.first+i,physical,&plan));
+                assert(intel_bdw_model_pro121_entry(&m,m.first+i,physical,&plan));
+                assert(plan.physical==physical && plan.replacement==pair_word(&t,b*P121_SPAN+i));
+                assert(plan.index==m.first+i && plan.gpu_address==4096ull*(m.first+i));
+                assert(plan.original==table[plan.index] && plan.mmio_offset==0x800000+8*plan.index);
+                ++checked;
+            }
+        }
+        assert(i==P121_SPAN);
+        assert(!intel_bdw_model_pro121_entry(&m,m.first-1,base(0),&plan));
+        assert(!intel_bdw_model_pro121_entry(&m,m.first+i,base(0),&plan));
+        const uint64_t bad[]={0,0xfffff000,base(0)+1,1ull<<39,UINT64_MAX-4095};
+        for(unsigned j=0;j<sizeof bad/sizeof bad[0];j++)
+            assert(!intel_bdw_model_pro121_entry(&m,m.first,bad[j],&plan));
+        for(uint64_t high=1;high<128;high++) {
+            uint64_t physical=(high<<32)|0x12345000;
+            assert(intel_bdw_model_pro121_entry(&m,m.first,physical,&plan));
+            assert(plan.replacement==(physical|1) && plan.physical==physical);
+        }
+        m.first=P121_MAX_TABLE-P121_SPAN; /* Includes the final guard. */
+        assert(!intel_bdw_model_pro121_entry(&m,m.first,base(0),&plan));
+    }
+    assert(checked==PAIR_WORDS);
+    puts("PASS 8320 high allocator pages match the Pro pair rehearsal, ordinary planner refused all");
+}
+
 static void negative(const char *mode) {
     struct scanout_interval competitor={0};
     if(!strcmp(mode,"collision")) {
@@ -168,6 +214,7 @@ int main(int argc,char **argv) {
         assert(!private_return(&t) && !frees);
         return 0;
     }
+    check_high_entries();
     t.watch.hits=1;
     assert(!private_finish_scan(&t,1,true,lo,hi) && !pair.owner && !frees);
     t.watch.hits=0;

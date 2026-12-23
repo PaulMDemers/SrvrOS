@@ -55,4 +55,13 @@ with tempfile.TemporaryDirectory() as temp:
             raise SystemExit(f'Expected host-only refusal for {src}: {result.stderr}')
         if src.startswith('tools/') and 'Pro graphics memory is restricted' not in result.stderr:
             raise SystemExit(f'Expected host-only memory adapter refusal: {result.stderr}')
-print('PASS normal Pro refusal, simulated extent checks, freestanding exclusion')
+    ggtt = 'kernel/diagnostics/intel_bdw_ggtt.c'
+    for excluded in ['-ffreestanding','-DSRVROS_AIR71_SCANOUT']:
+        result = subprocess.run(flags+[model,excluded,'-fsyntax-only',ggtt],
+                                cwd=root,capture_output=True,text=True)
+        if not result.returncode or 'Pro high physical addressing is restricted' not in result.stderr:
+            raise SystemExit(f'Expected high-address refusal for {excluded}: {result.stderr}')
+    normal = subprocess.check_output(flags+['-ffreestanding','-E',ggtt],cwd=root,text=True)
+    if 'intel_bdw_model_pro121_' in normal:
+        raise SystemExit('High-address model visible to the freestanding driver')
+print('PASS normal Pro refusal, simulated extent checks, high-address and freestanding exclusion')

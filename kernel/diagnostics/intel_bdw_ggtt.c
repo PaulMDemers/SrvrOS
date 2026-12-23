@@ -22,14 +22,15 @@ void intel_bdw_ggtt_observe_span(struct intel_bdw_ggtt_span *span, uint32_t inde
 
 /* Broadwell PRM Vol5 pp7,44-45; Linux v6.12 gen8_ggtt_pte_encode.
  * GTTMMADR+8MiB is the modification aperture. Gen8 entries are 64 bits.
- * This deliberately supports only a present entry with a low 32-bit address. */
+ * Native callers always require low 32-bit backing. Physical limits and the
+ * GPU address-space size are independent, even for a 4 GiB GGTT. */
 static bool plan_entry(const struct scanout_transfer_manifest *m, uint32_t index,
-                       uint64_t physical, uint64_t address_bytes,
+                       uint64_t physical, uint64_t physical_limit, uint64_t address_bytes,
                        struct intel_bdw_ggtt_page *out)
 {
     if (!m || !out || !m->original || !m->pages || m->pages > SCANOUT_TRANSFER_PAGES ||
         index < m->first || index - m->first >= m->pages ||
-        !physical || (physical & 4095) || physical >= 0x100000000ull ||
+        !physical || (physical & 4095) || physical >= physical_limit ||
         !m->aperture_bytes || m->aperture_bytes > 0x100000000ull ||
         m->fence_begin >= m->fence_end || m->fence_end > m->aperture_bytes)
         return false;
@@ -61,7 +62,7 @@ bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *m,
                                uint32_t index, uint64_t physical,
                                struct intel_bdw_ggtt_page *out)
 {
-    return m && plan_entry(m, index, physical, m->aperture_bytes, out);
+    return m && plan_entry(m, index, physical, 1ull<<32, m->aperture_bytes, out);
 }
 
 bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *m,
@@ -70,15 +71,15 @@ bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *m,
 {
     return m && address_pages <= 0x800000u / sizeof(uint64_t) &&
            (uint64_t)m->first * 4096 >= m->aperture_bytes &&
-           plan_entry(m, index, physical, (uint64_t)address_pages * 4096, out);
+           plan_entry(m, index, physical, 1ull<<32, (uint64_t)address_pages * 4096, out);
 }
 
-static bool ggtt_clear(uint32_t slots, uint64_t physical, uint32_t pages, void *ctx,
+static bool ggtt_clear(uint32_t slots, uint64_t physical_limit, uint64_t physical, uint32_t pages, void *ctx,
                        bool (*held)(void *), bool (*read)(void *, uint32_t, uint64_t *))
 {
     if (!slots || !physical || physical % 4096 ||
-        physical >= 0x100000000ull || !pages ||
-        (uint64_t)pages * 4096 > 0x100000000ull - physical || !held || !read)
+        physical >= physical_limit || !pages ||
+        (uint64_t)pages * 4096 > physical_limit - physical || !held || !read)
         return false;
 
     const uint64_t end = physical + (uint64_t)pages * 4096;
@@ -99,15 +100,36 @@ bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, u
                                   bool (*read)(void *, uint32_t, uint64_t *))
 {
     return aperture_bytes <= SCANOUT_SPACE_PAGES * 4096ull && !(aperture_bytes % 4096) &&
-           ggtt_clear(aperture_bytes / 4096, physical, pages, ctx, held, read);
+           ggtt_clear(aperture_bytes / 4096, 1ull<<32, physical, pages, ctx, held, read);
 }
 
 bool intel_bdw_ggtt_table_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t pages,
                                void *ctx, bool (*held)(void *),
                                bool (*read)(void *, uint32_t, uint64_t *))
 {
-    return ggtt_bytes == 0x800000 && ggtt_clear(ggtt_bytes / sizeof(uint64_t), physical, pages, ctx, held, read);
+    return ggtt_bytes == 0x800000 && ggtt_clear(ggtt_bytes / sizeof(uint64_t), 1ull<<32, physical, pages, ctx, held, read);
 }
+
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+/* Model the address bits in the Pro private RAM rehearsal. The present
+ * marker is synthetic. No change to the normal 32-bit entry points. */
+bool intel_bdw_model_pro121_entry(const struct scanout_transfer_manifest *m,
+                                  uint32_t index, uint64_t physical, struct intel_bdw_ggtt_page *out)
+{
+    return m && m->pages == 4160 && m->aperture_bytes == 0x10000000 &&
+           m->first >= m->aperture_bytes / 4096 && !(m->first % 64) &&
+           physical >= (1ull<<32) &&
+           plan_entry(m, index, physical, 1ull<<39, (1ull<<32)-4096, out);
+}
+
+bool intel_bdw_model_pro121_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t pages,
+                                  void *ctx, bool (*held)(void *),
+                                  bool (*read)(void *, uint32_t, uint64_t *))
+{
+    return ggtt_bytes == 0x800000 && physical >= (1ull<<32) &&
+           ggtt_clear(ggtt_bytes / sizeof(uint64_t), 1ull<<39, physical, pages, ctx, held, read);
+}
+#endif
 
 bool intel_bdw_ggtt_page_plan(const struct scanout_transfer_manifest *m,
                             uint64_t physical,struct intel_bdw_ggtt_page *out) {

@@ -14,14 +14,16 @@ static uint64_t *table[2]; /* Raw test oracle and fault injection only. */
 static uint32_t recovery[MODEL_FENCE*1024], ring_image[16*1024];
 static uint32_t *allocation[2][3];
 static const unsigned pages[]={1400,1400,1360};
-/* Deliberately interleave nonadjacent physical runs across the two slots. */
-static const uint64_t pa[2][3]={
+#include "pro121_high_ram.h"
+/* Retain the original low-address run as a separate regression control. */
+static const uint64_t low_pa[2][3]={
     {0x60000000,0x64000000,0x62000000},
     {0x63000000,0x61000000,0x65000000}
 };
+static const uint64_t (*pa)[3]=pro121_high_pa;
 enum { MODEL_CUTS=22, MODEL_FLUSH, MODEL_REVOKE, MODEL_RESTORE_INVALIDATE,
        MODEL_RESTORE_WRITE, MODEL_DRAG, MODEL_ACQUIRE, MODEL_VIEW_LOST,
-       MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS };
+       MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS, MODEL_TRUNCATED, MODEL_LOW };
 static unsigned published, seen_flushes, cut, mode;
 static bool after_store, revoked;
 static bool visible=true;
@@ -57,13 +59,28 @@ static void model_init(void) {
     assert(scanout_interval_protect_boot_framebuffer(MODEL_ENDPOINT));
     for(unsigned b=0;b<2;b++)table[b]=ggtt+span(b).first;
 }
+/* Decode the simulated translation independently of the GPU slot and
+ * tile number. A truncated or ambiguous physical address has no match. */
+static uint32_t *resolve_tile(uint64_t entry) {
+    uint32_t *result=NULL;
+    if((entry&4095)!=1)return NULL;
+    uint64_t physical=entry-1;
+    for(unsigned b=0;b<2;b++)for(unsigned n=0;n<DESK_BANDS;n++) {
+        uint64_t offset=physical-pa[b][n];
+        if(offset>=4096ull*pages[n])continue;
+        if(result)return NULL;
+        result=allocation[b][n]+offset/sizeof(uint32_t);
+    }
+    return result;
+}
 static void model_check_frame(const uint32_t *pixels) {
     unsigned b=desk.front;
     /* Resolve each live tile via the simulated GGTT, then compare all pixels. */
     for(unsigned i=0;i<4000;i++) {
         assert(ggtt[live/4096+i]==expected_pte(b,i,true));
         assert(slots[b].translation[i]==expected_pte(b,i,true));
-        uint32_t *tile=model_page(b,i);
+        uint32_t *tile=resolve_tile(slots[b].translation[i]);
+        assert(tile==model_page(b,i));
         for(unsigned y=0;y<8;y++)
             assert(!memcmp(tile+y*128,pixels+(i/20*8+y)*2560+i%20*128,512));
     }
@@ -256,12 +273,36 @@ static void model_released(void) {
     }
 }
 
+static void model_high_aliases(void) {
+    const uint64_t last=(1ull<<39)-4096;
+    const unsigned index=MODEL_ENTRIES-2;
+    assert(pa==pro121_high_pa && (uint32_t)pa[0][1]==(uint32_t)pa[1][1]);
+    assert(!intel_bdw_ggtt_table_clear(sizeof ggtt,pa[0][1],1,&desk,memory_held,read_table));
+    assert(!intel_bdw_model_pro121_clear(sizeof ggtt,0xfffff000,2,&desk,memory_held,read_table));
+    assert(!intel_bdw_model_pro121_clear(sizeof ggtt,last,2,&desk,memory_held,read_table));
+    assert(!intel_bdw_model_pro121_clear(sizeof ggtt,1ull<<39,1,&desk,memory_held,read_table));
+    assert(!intel_bdw_model_pro121_clear(sizeof ggtt-8,last,1,&desk,memory_held,read_table));
+    assert(intel_bdw_model_pro121_clear(sizeof ggtt,last,1,&desk,memory_held,read_table));
+    /* Same low word, three different physical pages. Only the complete
+     * 39-bit address matches. Ignore non-address flags on present entries. */
+    ggtt[index]=(uint32_t)pa[0][1]|1;
+    assert(backing_clear());
+    for(unsigned b=0;b<2;b++) {
+        ggtt[index]=pa[b][1]|(1ull<<61)|3;
+        assert(!intel_bdw_model_pro121_clear(sizeof ggtt,pa[b][1],1,&desk,memory_held,read_table));
+        assert(intel_bdw_model_pro121_clear(sizeof ggtt,pa[1-b][1],1,&desk,memory_held,read_table));
+    }
+    ggtt[index]=initial_pte(index);
+}
+
 static void model_acquisition_tests(void) {
     uint64_t bad[2][DESK_BANDS];
     memcpy(bad,pa,sizeof bad);
     bad[1][2]=pa[0][2]+4096ull*(pages[2]-1);
     assert(!backing_valid(bad));
     bad[1][2]=0x100000000ull-4096;
+    assert(!backing_valid(bad));
+    bad[1][2]=pa[1][2]+4096; /* Last page exceeds 39 bits. */
     assert(!backing_valid(bad));
     bad[1][2]=pa[1][2]+1;
     assert(!backing_valid(bad));
@@ -291,6 +332,7 @@ static void model_acquisition_tests(void) {
         }
     }
     assert(memory_acquire(0) && !memory_acquire(0));
+    model_high_aliases();
     revoked=true;
     assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
     revoked=false;
@@ -327,6 +369,19 @@ static void model_acquisition_tests(void) {
 
 static void model_lifetime_tests(void) {
     assert(display_present_begin(7) && display_present_frame(7));
+    if(mode==MODEL_TRUNCATED) {
+        unsigned i=1400;
+        assert((uint32_t)table[0][i]==(uint32_t)table[1][i] && table[0][i]!=table[1][i]);
+        assert(!resolve_tile((uint32_t)table[1][i]));
+        /* Corrupt both CPU and device copies identically. Matching each
+         * other alone cannot establish that the page still belongs to us. */
+        slots[1].translation[i]=table[1][i]=(uint32_t)table[1][i];
+        display_present_damage(0,0,1,1);
+        assert(!display_present_frame(7) && arms==1 && flushes==DESK_TILES);
+        model_finish(false);
+        puts("PASS truncated high translation blocked the next copy and retained both slots");
+        return;
+    }
     if(mode==MODEL_VIEW_LOST) {
         slots[1].view[VIEWS-1].words=NULL;
         display_present_damage(0,0,1,1);

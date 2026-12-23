@@ -13053,3 +13053,58 @@ Makefile rules. Preserve the low-address production APIs and native
 refusal. Compare the allocator rehearsal against the desktop encoding,
 then check boundary errors, aliasing, full rotation and recovery. No
 changes to either Air desktop, physical driver policy or boot state.
+
+#### Simulated high backing for both desktop slots
+
+The two GPU addresses remain 0x20000000 and 0x22000000. The
+[host-only planner](../../kernel/diagnostics/intel_bdw_ggtt.c) checks
+the complete 4,160-page GPU span against the aperture and final guard
+separately from the physical address of each 4 KiB page. The shared
+entry and alias-checking internals accept an explicit physical ceiling.
+The ordinary entry points keep the 4 GiB ceiling. Only the Pro host
+model admits aligned RAM from 4 GiB up to the exclusive 39-bit limit.
+The low present bit in the RAM rehearsal remains a simulated marker.
+
+Both fixtures use the [same synthetic allocator responses](../../tools/pro121_high_ram.h).
+The allocator test checks every held physical page against the original
+Pro pair rehearsal and the new planner. The desktop independently
+resolves a cached physical translation to a backing allocation before
+checking pixels. Both slots intentionally include pages with equal low
+32 bits. Tests exercise the first and last permitted pages, all 127
+nonzero high words, the allocation tail, unaligned and out-of-range
+addresses, the final GPU guard, aliases and high attribute bits.
+
+Run `make test-pro121-private test-pro121-private-desktop`. Modes 0–31
+now use high RAM. Mode 32 truncates the same mapping in the CPU table
+and simulated GPU cache between frames and requires the session to stop
+before the next copy, retaining both slots. Mode 33 runs the original
+low-address desktop as a control. The model makes no claim about
+installed RAM capacity or the hardware interpretation of these bits.
+No physical address, translation or ownership grant is imported from
+the Mac.
+
+Host results on 2026-12-23
+
+* All 8,320 high physical pages matched the original pair rehearsal.
+  The ordinary GPU-only planner refused all 8,320. The shared GGTT
+  test checked 1,048,575 low addresses. The host gate rejected a
+  freestanding high-address model and the mixed Air7,1 profile.
+* All 34 Pro desktop modes passed, including 33,280 bind/restore
+  interruptions and 32 moving frames with full pixel comparison. Both
+  Air desktop suites, private allocator, original-plus-one, ownership,
+  surface, reader, reader-event and scanout-space tests passed.
+* GCC AddressSanitizer and UndefinedBehaviorSanitizer passed desktop
+  modes 0, 6, 7 and 23–33 and the private allocator test.
+* A standalone freestanding GCC -O2 build against a77967573 had no
+  model symbols in either object. Object files differed in internal
+  helper order and constant-propagation names. With separate function
+  sections and those suffixes normalized, the only disassembly
+  difference was exchanged addends in the alias walker's LEA.
+* The first parallel run hit the 10-second subprocess timeout in four
+  existing-flip cases. Roundtrip, stale image, uncertain return and
+  reader pending passed separately. A standalone rerun of the full
+  unmodified scanout-transfer suite passed all 621 cases in 21.121 s.
+
+No VM or native boot. High backing remains simulation-only. Native
+page flipping still requires independent ownership, cache, DMA and
+retirement proofs. All hardware restrictions remain in place.

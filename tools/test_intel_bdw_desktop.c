@@ -252,6 +252,7 @@ int main(int argc,char **argv) {
     desk.root=root;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;
+    if(mode==MODEL_LOW) {pa=low_pa;mode=NORMAL;}
     model_init();
 #else
     for (unsigned b=0;b<2;b++) {
@@ -272,7 +273,9 @@ int main(int argc,char **argv) {
 #endif
     interrupts=true;root=0x2000;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
-    if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST) {model_lifetime_tests();return 0;}
+    if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST || mode==MODEL_TRUNCATED) {
+        model_lifetime_tests();return 0;
+    }
     if(mode==MODEL_DRAG) {model_drag();return 0;}
     if(mode>=MODEL_FLUSH) {model_failure();return 0;}
 #else
