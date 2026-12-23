@@ -2643,6 +2643,23 @@ before the callback signals 1–2. In either case reset requires a verified
 halted controller with bus mastering disabled. An uncertain state stays
 parked. Use the same attended procedure above.
 
+**Physical result on December 23.** Release `e4ad450a4ea51579` from
+`2bf35cad6` produced session `000663558902fdbb-00`. The first wake
+restored Home through a fresh link. The second preparation saved
+`00000002-park.log`, verified PCI and DMA, blanked the display and
+halted USB. The first EC arm passed. In the second arm the source
+check saw PM status 1 and returned before pairing or collecting any
+samples. The event owner restored the prior state. The awake abort
+at stage 8 rebuilt USB, unparked the scheduler, reopened the volume
+and saved `exit.log`. All 13 return hashes verified. The second S3
+request never reached the sleep instruction.
+
+EC status was `0x20` at rearm and event setup. An outstanding SCI
+notification would fail the initial `sources_idle` check before the
+later notification handler runs. The failing predicate was not logged.
+When work resumes, capture the reason at the initial source checks
+before deciding how to service a retained notification.
+
 ## Remaining sleep work
 
 The two-cycle path needs physical validation. Ordinary lid closure
