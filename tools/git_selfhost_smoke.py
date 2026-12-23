@@ -2,20 +2,19 @@
 import argparse
 import hashlib
 from pathlib import Path
-import shutil
+import re
+import subprocess
 import tarfile
 import tempfile
 
-from devkit.https import sources
-from devkit.stage import ROOT, SDK, command as generate
-from devkit_smoke import check_run
+from devkit.stage import ROOT, initialize_metadata, command as generate
+from devkit_smoke import check_program
 from exfat_test_image import ExfatFixture, check_clean_image
-from git_https_smoke import devices
+from git_https_smoke import devices, shell
 from install_devkit_https import read_disk
 from native_system_smoke import boot
-from selfhost import checkout
 from selfhost_smoke import (command, run_guest, ovmf_args, rebuild,
-                            usb_session)
+                            usb_session, verify_compilation)
 import selfhost_usb
 
 ARCHIVES = ("upstream/gcc/gcc-core-4.2.4.tar.bz2",
@@ -23,44 +22,73 @@ ARCHIVES = ("upstream/gcc/gcc-core-4.2.4.tar.bz2",
             "upstream/python3/Python-3.10.19.tar.xz")
 
 
-def checkout_sources(sdk):
-    checkout.generate(SDK, sdk/"checkout.edits")
-    shutil.copyfile(ROOT/"tools/selfhost/checkout.c", sdk/"checkout.c")
-    lines = ["set -e", "source /devkit/sdk/env.sh", "cd /devkit", "dhcp",
-             "git --version", "cc -Isdk/git/zlib -o apply-sdk sdk/checkout.c sdk/git/libz.a"]
-    for module, oid in checkout.pins().items():
-        if not module:
-            location = "/devkit/os"
-            lines.append(f"git clone --revision={oid} https://github.com/PaulMDemers/SrvrOS.git os")
-        else:
-            nested = module.startswith("ports/")
-            lines.append("cd /out/ports" if nested else "cd /devkit/os")
-            option = "--directory=/out/ports " if module == "ports" else ""
-            lines.append("git submodule update --init " + option + module.removeprefix("ports/"))
-            location = ("/out/" if nested or module == "ports" else "/devkit/os/") + module
-        lines.extend(["cd "+location, "git rev-parse HEAD", "echo Checked-out "+(module or "SrvrOS")])
-        if module == "ports":
-            lines.extend("git hash-object " + name for name in ARCHIVES)
-    lines.append("/devkit/apply-sdk /devkit/sdk/checkout.edits")
-    # Update the bootstrap recipe before the seed compiler builds libc.
-    for rel in ("bootstrap/Makefile", "kernel/sources", "system/commands", "system/inputs",
-                "system/files", "system/ca-refresh.svc"):
-        name = "checkout." + Path(rel).name
-        shutil.copyfile(SDK/rel, sdk/name)
-        lines.append(f"cp /devkit/sdk/{name} /build/sdk/{rel}")
-    (sdk/"checkout.sh").write_text("\n".join(lines)+"\n")
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", ROOT/repo, *args])
 
 
-def verify_checkouts(disk, out):
+def pins():
+    commits = {"": git("", "rev-parse", "HEAD").decode().strip()}
+    for path in ("userspace/apps", "userspace/widgets", "ports",
+                 "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib"):
+        parent = "ports" if path.startswith("ports/") else ""
+        name = path.removeprefix(parent+"/")
+        commits[path] = git(parent, "rev-parse", commits[parent]+":"+name).decode().strip()
+    return commits
+
+
+def second_device(disk, readonly=False):
+    drive = f"if=none,id=second,file={disk},format=raw"
+    return ["-drive", drive + (",readonly=on" if readonly else ""),
+            "-device", "virtio-blk-pci,drive=second,disable-legacy=on"]
+
+
+def sync_disks(serial, wait, volumes):
+    for volume in volumes:
+        command(serial, wait, "fsck "+volume, b"leaks=0 fat=0 errors=0 ok", 600)
+    command(serial, wait, "sync", b"sync: complete", 600)
+
+
+def provision(args, disk):
+    """Use SrvrOS to install only a previous guest's Git on a blank volume."""
+    logs = args.evidence.resolve()/"provision"
+    logs.mkdir()
+    generate(ROOT/"tools/mk_exfat_image.py", disk, "--work-disk")
+    initialize_metadata(disk)
+    extra = devices(disk, args.kvm) + second_device(args.git_disk.resolve(), readonly=True)
+
+    def install(qmp, wait, serial, evidence, output):
+        usb_session(output, args.image)
+        command(serial, wait, "mount exfat virtio0 /devkit", b"type=exfat mode=rw", 120)
+        command(serial, wait, "mount exfat virtio1 /seed", b"type=exfat mode=ro", 180)
+        run = shell(wait, serial, output)
+        run("mkdir -p /devkit/sdk/bin")
+        run("cp /seed/sdk/bin/git /devkit/sdk/bin/git")
+        run("chmod 755 /devkit/sdk/bin/git")
+        run("cp /etc/ssl/certs/ca-certificates.crt /devkit/sdk/certs.pem")
+        run("/devkit/sdk/bin/git --version", "git version 2.56.1.srvros")
+        serial.sendall(b"exit\n")
+        wait(b"srv> ", 30)
+        sync_disks(serial, wait, ["/devkit"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run_guest(args.qemu, None, logs, Path(tmp), args.image.resolve(), install,
+                  "3072M", usb_boot=True, extra_devices=extra)
+    with read_disk(args.git_disk) as seed, read_disk(disk) as work:
+        if seed.read("sdk/bin/git") != work.read("sdk/bin/git"):
+            raise RuntimeError("guest Git install failed")
+    print("Installed guest Git and public roots. Detaching seed disk.", flush=True)
+
+
+def verify_checkouts(disk, out, commits):
     """Compare every checked-out file with its committed Git blob after shutdown."""
     count = 0
     with read_disk(disk) as work, read_disk(out) as ports:
-        for module, commit in checkout.pins().items():
+        for module, commit in commits.items():
             if module == "ports" or module.startswith("ports/"):
                 fs, root = ports, module
             else:
                 fs, root = work, "os/" + module if module else "os"
-            for record in checkout.git(module, "ls-tree", "-rz", commit).split(b"\0"):
+            for record in git(module, "ls-tree", "-rz", commit).split(b"\0"):
                 if not record:
                     continue
                 metadata, name = record.split(b"\t", 1)
@@ -84,80 +112,105 @@ def run(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True, exist_ok=False)
     disk, out = base/"work.exfat", base/"ports.exfat"
-    if args.installed:
-        shutil.copyfile(args.installed, disk)
-    else:
-        sources(disk, args.ca, checkout=checkout_sources)
+    commits = pins()
+    for path, commit in commits.items():
+        print(commit, path or "SrvrOS", flush=True)
+    provision(args, disk)
     generate(ROOT/"tools/mk_exfat_image.py", out, "--work-disk-1g")
-    extra = devices(disk, args.kvm)
-    extra += ["-drive", f"if=none,id=ports,file={out},format=raw",
-              "-device", "virtio-blk-pci,drive=ports,disable-legacy=on"]
+    extra = devices(disk, args.kvm) + second_device(out)
     image = base/"srvros.img"
 
     def build(qmp, wait, serial, evidence, output):
         usb_session(output, args.image)
         command(serial, wait, "mount exfat virtio0 /devkit", b"type=exfat mode=rw", 120)
         command(serial, wait, "mount exfat virtio1 /out", b"type=exfat mode=rw", 120)
-        if not args.installed:
-            if not check_run(serial, wait, output, "build.sh", [b"GIT_HTTPS_READY"]):
-                raise RuntimeError("native Git build failed")
-            print("Built Git, TLS and curl", flush=True)
-        commits = checkout.pins()
+        # Keep serial input within the 127-byte monitor line and UART
+        # queue. Expand the revision in the guest shell.
+        run = shell(wait, serial, output)
+        run("dhcp", "dhcp: 10.0.2.15")
+        run("export PATH=/devkit/sdk/bin:/fat/bin:/")
+        run("export revision=" + commits[""])
+        run("git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os",
+            timeout=7200)
+        serial.sendall(b"exit\n")
+        wait(b"srv> ", 30)
+        native = "/fat/bin/sh /devkit/os/tools/selfhost/native/"
         expected = [oid.encode() for oid in commits.values()]
-        expected.extend(checkout.git("ports", "rev-parse", commits["ports"]+":"+name).strip()
+        expected.extend(git("ports", "rev-parse", commits["ports"]+":"+name).strip()
                         for name in ARCHIVES)
-        if not check_run(serial, wait, output, "checkout.sh", expected) or b"CHECKOUT_READY " not in output:
-            raise RuntimeError("guest checkout or source preparation failed")
-        print("Verified GitHub clone and pinned submodules", flush=True)
-        rebuild(wait, serial, output, usb=True)
+        fetch = git("", "show", commits[""]+":tools/selfhost/native/fetch.sh")
+        extra_pins = re.findall(rb"^git clone --revision=([0-9a-f]{40}) ", fetch, re.M)
+        if len(extra_pins) != 3 or not check_program(serial, wait, output, native+"fetch.sh",
+                                                     expected+extra_pins+[b"NATIVE_FETCH_READY"]):
+            raise RuntimeError("guest dependency checkout failed")
+        print("Verified GitHub clone, submodules and upstream pins", flush=True)
+        if not check_program(serial, wait, output, native+"prepare.sh", []) or b"NATIVE_SDK_READY " not in output:
+            raise RuntimeError("native preparation failed")
+        print("Built SDK from native checkouts", flush=True)
+        rebuild(wait, serial, output, usb=True, guest_manifests=True)
         command(serial, wait, "run /build/sdk/system/mkiso export-usb", b"USB exported ", 1800)
-        for volume in ("/devkit", "/out"):
-            command(serial, wait, "fsck "+volume, b"leaks=0 fat=0 errors=0 ok", 600)
-        command(serial, wait, "sync", b"sync: complete", 600)
+        sync_disks(serial, wait, ["/devkit", "/out"])
 
     with tempfile.TemporaryDirectory() as tmp:
         run_guest(args.qemu, None, base, Path(tmp), args.image.resolve(), build,
                   "3072M", usb_boot=True, extra_devices=extra)
     for volume in disk, out:
         print(check_clean_image(volume), flush=True)
-    verify_checkouts(disk, out)
+    verify_checkouts(disk, out, commits)
     with read_disk(out) as fs:
         image.write_bytes(fs.read("srvros.img"))
-    verify_refresh_image(image)
+    verify_refresh_image(image, (base/"serial.log").read_bytes(), args.reference)
     print("Guest USB image", hashlib.sha256(image.read_bytes()).hexdigest(), flush=True)
     boot_image(args, image, base/"boot")
 
 
-def verify_refresh_image(image):
+def verify_refresh_image(image, output, reference=None):
     with tempfile.TemporaryDirectory() as tmp:
         files = Path(tmp)/"usb"
         selfhost_usb.extract(image, files)
         with tarfile.open(files/"initramfs.tar") as archive:
-            trust = SDK/"system/initramfs/etc/ssl"
+            trust = ROOT/"initramfs/etc/ssl"
             expected = {"./etc/ssl/"+p.relative_to(trust).as_posix(): p.read_bytes()
                         for p in trust.rglob("*") if p.is_file()}
             actual = {m.name: archive.extractfile(m).read() for m in archive
                       if m.name.startswith("./etc/ssl/")}
             if not expected or actual != expected:
-                raise RuntimeError("system CA files differ from the reviewed SDK")
+                raise RuntimeError("system CA files differ from the checkout")
             live = ExfatFixture(archive.extractfile("./srvros.exfat").read())
             tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
-    if live.read("etc/services/ca-refresh.svc") != (SDK/"system/ca-refresh.svc").read_bytes():
+    if live.read("etc/services/ca-refresh.svc") != tree.read("sdk/system/ca-refresh.svc"):
         raise RuntimeError("wrong CA refresh service policy")
     for program in ("bin/srvpkg", "bin/ca-refresh"):
         if b"TLS handshake or certificate verification failed" not in live.read(program):
             raise RuntimeError("missing HTTPS client in "+program)
-    inputs = (SDK/"system/inputs").read_text().splitlines()
+    inputs = tree.read("sdk/system/inputs").decode().splitlines()
+    if f"NATIVE_SDK_READY {len(inputs)} files".encode() not in output.splitlines():
+        raise RuntimeError("wrong onboard source count")
+    seen = set()
     for pair in inputs:
         src, dst = pair.split()
-        if tree.read(dst) != (SDK/src.removeprefix("../")).read_bytes():
+        if (not src.startswith("../") or dst != "sdk/"+src[3:] or
+                ".." in dst or dst in seen or dst.endswith((".o", ".a", ".efi", ".bin", ".img"))):
+            raise RuntimeError("invalid SDK input "+pair)
+        seen.add(dst)
+        data = tree.read(dst)
+        if data.startswith(b"\x7fELF"):
+            raise RuntimeError("unexpected ELF in sources "+dst)
+        if reference and data != (reference/src[3:]).read_bytes():
             raise RuntimeError("onboard source mismatch: "+dst)
+    for path in ("bootstrap/tinycc/libtcc.c", "bios/boot.c", "uefi/boot.c", "nasm/nasm.c",
+                 "gmake/main.c", "system/mbedtls/library/ssl_tls.c", "system/inputs"):
+        if "sdk/"+path not in seen:
+            raise RuntimeError("missing source "+path)
+    verify_compilation(output, {p: tree.read("sdk/"+p) for p in ("kernel/sources","system/commands")})
+    if reference and tree.read("sdk/system/inputs") != (reference/"system/inputs").read_bytes():
+        raise RuntimeError("reference source list differs")
     print("Verified system trust, refresh binaries and", len(inputs), "onboard inputs", flush=True)
 
 
 def refresh_smoke(serial, wait):
     # The offline boot uses a disposable RAM profile and no update server.
-    bundle = SDK/"system/initramfs/etc/ssl/certs/ca-certificates.crt"
+    bundle = ROOT/"initramfs/etc/ssl/certs/ca-certificates.crt"
     digest = hashlib.sha256(bundle.read_bytes()).hexdigest().encode()
     serial.sendall(b"run /fat/bin/sh\n")
     wait(b"srvsh ready", 30)
@@ -198,8 +251,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("image", type=Path)
     p.add_argument("evidence", type=Path)
-    p.add_argument("--installed", type=Path, help="freshly built source disk before cloning")
-    p.add_argument("--ca", type=Path, default=Path("/etc/ssl/certs/ca-certificates.crt"))
+    p.add_argument("--git-disk", type=Path, required=True, help="read-only previous Git workspace")
+    p.add_argument("--reference", type=Path, help="optional SDK for comparison after shutdown only")
     p.add_argument("--qemu", default="qemu-system-x86_64")
     p.add_argument("--kvm", action="store_true")
     run(p.parse_args())

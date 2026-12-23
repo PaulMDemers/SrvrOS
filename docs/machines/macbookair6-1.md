@@ -1,6 +1,13 @@
 # MacBookAir6,1 — local bring-up
 
 ## Self-hosted developer tools
+### Native source preparation
+
+Scope on `435e9d741` is the SrvrOS guest source staging tools, GitHub
+build workflow and Q35 validation. Keep the existing companion pins.
+Use the saved `787d2ba1d` guest and a Git-enabled development disk.
+The checkpoint is an offline UEFI boot after a native checkout build.
+
 
 ### CA and catalog refresh validation
 
