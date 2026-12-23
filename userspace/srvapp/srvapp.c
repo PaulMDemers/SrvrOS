@@ -99,6 +99,9 @@ int main(int argc, char **argv) {
     free(resolved);
     if (result != SRV_BUNDLE_OK) {
         fprintf(stderr, "srvapp: %s: %s\n", argv[2], srv_bundle_error(result));
+        if ((run || open) && !by_path && result == SRV_BUNDLE_INVALID &&
+            srv_package_recover_launch(home, argv[2], lock))
+            fprintf(stderr, "srvapp: restored previous release of %s. Launch again to use it.\n", argv[2]);
         return 1;
     }
     if (install) {
@@ -136,6 +139,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     execv(bundle.executable, args);
+    int rejected = errno == ENOEXEC;
     perror("srvapp: exec");
+    if (rejected && !by_path && srv_package_recover_launch(home, argv[2], lock))
+        fprintf(stderr, "srvapp: restored previous release of %s. Launch again to use it.\n", argv[2]);
     return 1;
 }

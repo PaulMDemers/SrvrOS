@@ -91,6 +91,11 @@ const char *srv_package_store_error(enum srv_package_store_result result);
 #define SRV_BUNDLE_NO_LOCK (-1)
 #define SRV_BUNDLE_LOCK_ERROR (-2)
 int srv_bundle_launch_lock(const char *home, const char *selector);
+/* Only after bundle validation or the executable loader rejects a profile
+ * app by ID. Caller still holds and must close the launch lock. */
+int srv_package_recover_launch(const char *home, const char *application, int lock);
+#define SRV_PACKAGE_RECOVERY_FORMAT "%s\n%s\n%s\n%s\n" /* package, signer, current, previous */
+#define SRV_PACKAGE_RECOVERY_BYTES (SRV_BUNDLE_ID + 70 + 2 * SRV_PACKAGE_GENERATION)
 enum srv_bundle_result srv_bundle_find_profile(const char *home, const char *id, struct srv_bundle *out);
 enum srv_bundle_result srv_bundle_catalog_profile(const char *home, struct srv_bundle_catalog *catalog);
 enum srv_bundle_result srv_bundle_catalog_documents(const char *home, const char *path,

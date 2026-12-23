@@ -363,6 +363,45 @@ after a rollback. The worker never starts an upgraded app.
 Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
 launch and rollback on a disposable guest disk.
 
+### Restore a failed automatic update at launch
+
+Launch rollback is off by default. The setting applies to the current profile
+and can be changed offline.
+
+```sh
+srvpkg auto-rollback status
+srvpkg auto-rollback enable
+srvpkg auto-rollback disable
+```
+
+The updater records the application, package, signing key and exact pair of
+generations after a successful independent upgrade. Enabling rollback also
+covers an already installed upgrade with a matching record. No test program
+runs in the background.
+
+When launching by application ID, the desktop and `srvapp` can restore the
+previous generation if bundle validation fails or the executable loader
+rejects the program format. An invalid manifest or a missing entry point can
+trigger recovery. Inspecting a package, launching a path, application exit
+codes and crashes after startup do not trigger it. Manual installs and
+coordinated updates are outside this policy.
+
+Recovery checks the retained executable, both receipts, publisher identity,
+release order and exact dependency pins. A busy store or repository, a pending
+group activation, or invalid recovery data prevents the switch. Retry the
+launch after contention clears. The failed request still returns an error.
+Launch the app again to use the restored release. Arguments and document
+requests are never replayed automatically.
+
+The failed generation becomes eligible for cleanup and cannot be selected
+with `srvpkg rollback`. Automatic updates for the restored app are suspended.
+Check `srvpkg list` and wait for a corrected release before opting in again
+with `srvpkg auto-update enable PACKAGE-ID`. Recovery only switches package
+files. It does not revert application data or preferences.
+
+Run `make vm-auto-rollback` in SrvrAppRepo for a disposable login, failed
+launch, recovery and cleanup test.
+
 ### Automatic dependency updates
 
 An app with an exact dependency may need to move together with that
