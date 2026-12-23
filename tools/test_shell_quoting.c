@@ -26,6 +26,22 @@ long srv_list(uint64_t index, char *path, size_t capacity, uint64_t *size) {
     (void)index; (void)path; (void)capacity; (void)size;
     check(0, "unexpected glob lookup"); return 0;
 }
+long srv_open(const char *path) { (void)path; check(0, "unexpected open"); return -1; }
+long srv_open_mode(const char *path, uint64_t flags) {
+    (void)flags; return srv_open(path);
+}
+long srv_close(int fd) { (void)fd; check(0, "unexpected close"); return -1; }
+int linenoiseHistorySetMaxLen(int len) { (void)len; return 1; }
+static char redirected[ARG_EXPANDED_MAX+1];
+long srv_fs_write(const char *path, const void *buffer, size_t length) {
+    if (strcmp(path,"message.h") || length >= sizeof(redirected)) return -1;
+    memcpy(redirected,buffer,length);
+    redirected[length]=0;
+    return (long)length;
+}
+long srv_fs_append(const char *path, const void *buffer, size_t length) {
+    (void)path; (void)buffer; (void)length; check(0, "unexpected append"); return -1;
+}
 
 static void words(void) {
     const struct { const char *input, *expected; } cases[] = {
@@ -82,8 +98,7 @@ static void scans(void) {
     check(!redirection.stdout_set && !redirection.stdin_set &&
           !strcmp(escaped_redirect," a\\>b a\\<b"),"escaped redirection operators");
     char command[]="'tail\\' argument";
-    check(!strcmp(find_argument_tail(command)," argument"),"command argument boundary");
-    check(!strcmp(skip_command_word(command)," argument"),"assignment word boundary");
+    check(!strcmp(skip_command_word(command,NULL)," argument"),"assignment word boundary");
     const char *sub="$(echo 'tail\\') rest";
     check(find_command_substitution_end(sub,0)==strlen("$(echo 'tail\\')")-1,"substitution boundary");
     const char *completion="echo 'tail\\'; cat";
@@ -133,8 +148,94 @@ static void expansions(void) {
           "refuse incomplete escape without writing beyond capacity");
 }
 
+static unsigned exec_calls;
+long srv_exec(const struct srv_exec_request *request) {
+    exec_calls++;
+    if (request->flags == SRV_EXEC_REPLACE) {
+        check(!strcmp(request->path, "/build/my cc") && !strcmp(request->argv[0], request->path),
+              "exec decodes command name once");
+        check(!strcmp(request->argv[1], "two words") && !request->argv[2], "exec argument boundaries");
+        return -1;
+    }
+    check(!strcmp(request->argv[0], "/fat/bin/cc"), "command name");
+    for (size_t i=1; i<SRV_EXEC_ARGS_MAX; ++i)
+        check(request->argv[i] && !strcmp(request->argv[i], "x"), "command argument");
+    check(!request->argv[SRV_EXEC_ARGS_MAX], "argument vector terminator");
+    return 42;
+}
+
+static void command_words(void) {
+    int quoted;
+    char plain[]="cc 'a b'", escaped[]="my\\ cc   -o hello", builtin[]="e\"ch\"o ok";
+    char *args=take_command_word(plain,&quoted);
+    check(args && !quoted && !strcmp(plain,"cc") && !strcmp(args,"'a b'"),"unquoted command");
+    args=take_command_word(escaped,&quoted);
+    check(args && quoted && !strcmp(escaped,"my cc") && !strcmp(args,"-o hello"),"escaped command");
+    args=take_command_word(builtin,&quoted);
+    check(args && quoted && is_builtin(builtin) && !strcmp(args,"ok"),"partially quoted builtin");
+    char bad[]="'unclosed", empty[]="\"\" x";
+    check(!take_command_word(bad,NULL) && !take_command_word(empty,NULL),"invalid command names");
+
+    char name[32], value[128];
+    check(!parse_assignment_token("'a=b'",name,sizeof(name),value,sizeof(value)),
+          "quoted command is not an assignment");
+    check(parse_assignment_token("CC='/build/my cc'",name,sizeof(name),value,sizeof(value)) &&
+          !strcmp(value,"/build/my cc"),"quoted assignment value");
+    check(!export_command("TEST_NINJA=\"/build/my samu\"") &&
+          !strcmp(getenv("TEST_NINJA"),"/build/my samu"),"export decodes quoted executable path");
+    char expanded[128]="\"";
+    size_t length=1;
+    check(append_expansion_text(expanded,sizeof(expanded),&length,getenv("TEST_NINJA"),'"',0),
+          "expand executable name");
+    strcat(expanded,"\" -C out");
+    args=take_command_word(expanded,&quoted);
+    check(args && quoted && !strcmp(expanded,"/build/my samu") && !strcmp(args,"-C out"),
+          "quoted executable from environment");
+    check(!echo_text("'#define MESSAGE \"MUON_BUILD_OK\"'","message.h",0) &&
+          !strcmp(redirected,"#define MESSAGE \"MUON_BUILD_OK\"\n"),"echo quoted C literal");
+    check(!echo_text("'' 'a\\b' \"two words\" \\\"","message.h",0) &&
+          !strcmp(redirected," a\\b two words \"\n"),"echo uses external command quote rules");
+    char full[ARG_EXPANDED_MAX];
+    for (size_t i=0;i<sizeof(full)-1;i++) full[i]=i%2?' ':'x';
+    full[sizeof(full)-1]=0;
+    check(!echo_text(full,"message.h",0) && !memcmp(redirected,full,sizeof(full)-1) &&
+          redirected[sizeof(full)-1]=='\n',"echo entire expanded line");
+
+    char pipeline[]="'/build/pipe|name' 'a b' | \"/fat/bin/cat\" > 'out file'";
+    char *segments[2], path[CLI_PATH_MAX];
+    struct command_redirection redirection;
+    check(split_pipeline_segments(pipeline,segments,2)==2,"quoted command pipeline boundary");
+    check(prepare_external_command(segments[0],path,sizeof(path),&args,&redirection,1) &&
+          !strcmp(path,"/build/pipe|name") && !strcmp(args,"'a b'"),"quoted pipeline producer");
+    check(prepare_external_command(segments[1],path,sizeof(path),&args,&redirection,1) &&
+          !strcmp(path,"/fat/bin/cat") && !*args && !strcmp(redirection.stdout_path,"out file"),
+          "quoted pipeline consumer with output");
+
+    int lookup=0, verbose=0;
+    char through[]="-p -- '/build/my cc' 'x | y' 'z > q' ''";
+    char *line=command_options(through,&lookup,&verbose);
+    check(line && !lookup && !strcmp(line,"'/build/my cc' 'x | y' 'z > q' ''"),
+          "command preserves shell quoting and empty arguments");
+    char identify[]="-V '/build/my cc'";
+    line=command_options(identify,&lookup,&verbose);
+    check(line && lookup && verbose && !command_lookup(line,verbose),"command lookup preserves path");
+    init_redirection(&redirection);
+    check(exec_replace_command("'/build/my cc' 'two words'",&redirection)==126 && exec_calls==2,
+          "exec attempted with quoted path");
+}
+
+static void argument_limit(void) {
+    char input[2*SRV_EXEC_ARGS_MAX+1]="";
+    for (unsigned i=1; i<SRV_EXEC_ARGS_MAX; ++i) strcat(input,"x ");
+    check(exec_external_command("/fat/bin/cc",input,0,-1,-1,-1,0,0)==42, "full argument vector");
+    strcat(input, "x");
+    check(exec_external_command("/fat/bin/cc",input,0,-1,-1,-1,0,0)<0 && exec_calls==1,
+          "excess arguments rejected before launch");
+}
+
 int main(void) {
-    words(); scans(); expansions();
+    argument_limit();
+    words(); scans(); expansions(); command_words();
     printf("shell-quoting: %s %u checks, %u failures\n",failures?"FAIL":"PASS",checks,failures);
     return failures!=0;
 }
