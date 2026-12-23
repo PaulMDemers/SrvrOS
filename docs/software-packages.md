@@ -386,6 +386,48 @@ package identity. Local file installation and download still handle a single
 archive. To upgrade, refresh the catalog and repeat `srvpkg install --repo PACKAGE-ID`. The existing
 list, rollback, remove and clean commands apply.
 
+### Upgrade selected packages in the foreground
+
+```sh
+srvpkg update
+srvpkg list --upgradable
+srvpkg upgrade example.hello
+```
+
+The list compares installed releases with the current verified cached
+catalog, including packages outside automatic updates. It labels holds and
+releases rejected by automatic rollback. It makes no network requests.
+A candidate still needs archive, publisher and dependency checks.
+
+If Postcard pins Hello and both need to change at once, use a single group
+instead of upgrading Hello by itself.
+
+```sh
+srvpkg upgrade --plan example.hello example.postcard
+srvpkg upgrade --group example.hello example.postcard
+srvpkg check
+srvpkg rollback --group example.hello example.postcard
+```
+
+Use `--plan` with one or more IDs to download and verify the selected
+archives and check their proposed dependency graph under a store read
+lock. This writes no package history, creates no staged generations and
+runs no cleanup. It reserves no disk space. The actual upgrade downloads
+and validates again, so a later change can still prevent activation.
+
+The last command is optional and returns both packages to their earlier
+releases. A foreground upgrade selects only the named installed packages.
+Each must have a newer release in the same catalog, with the same publisher
+and application ID. Upgrades respect holds and rejected-release thresholds.
+The client checks the catalog and holds again after each download, then
+checks the original activations and exact dependencies under the store
+lock. Groups of up to 16 packages and 64 MiB of expanded archives activate
+together. Explicitly install any missing dependencies before retrying.
+
+These manual operations do not require background update consent. As with
+a manual replacement, the new activation is outside the old automatic
+update enrollment. Re-enable automatic updates for it if desired.
+
 ### Automatic catalog refresh
 
 After a successful HTTPS update, opt in from the persistent profile that

@@ -57,6 +57,9 @@ struct srv_package_change {
     const struct srv_package_receipt *receipt;
     void *context;
 };
+/* Validate installed members and the proposed dependency graph under a read lock. */
+enum srv_package_store_result srv_package_upgrade_plan(const char *home, struct srv_package_change *changes,
+    unsigned count);
 enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
     unsigned count, srv_package_populate populate);
 enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,

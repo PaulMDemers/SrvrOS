@@ -472,7 +472,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
                 if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
                     modes[j] != INSTALL_MISSING) error = "Missing dependency installation requires opt-in.";
         }
-        if (!error) error = package_upgrade_set(home, group, count);
+        if (!error) error = package_upgrade_set(home, group, count, 0);
         if (!error) for (unsigned j = 0; j < count; j++) {
             const char *warning = record_upgrade(home, dir, group[j].active, modes[j], count == 1, resumed[j]);
             if (warning) error = warning;
@@ -494,6 +494,7 @@ struct update_source {
     const struct repo_documents *docs;
     struct repo_documents source;
     const char *home, *baseline;
+    int manual;
 };
 
 /* Report a transport or package failure separately from loss of the
@@ -503,13 +504,14 @@ static const char *fetch_update(struct update_source *u, const struct repo_targe
     if (!set_lock(u->fd, F_UNLCK)) return "Could not release repository lock.";
     *error = repo_fetch(&u->source, target, u->home, pkg, NULL);
     struct state *state = u->state;
-    if (!set_lock(u->fd, F_WRLCK) || !policy(u->dir, u->docs, 0) ||
+    if (!set_lock(u->fd, F_WRLCK) || (!u->manual && !policy(u->dir, u->docs, 0)) ||
         !package_read_record(u->dir, "active", state->next, sizeof(state->next)))
         return "App update canceled. Repository busy or settings changed.";
     char current[65];
     package_digest((const unsigned char *)state->next, strlen(state->next), current);
     if (strcmp(current, u->baseline) || repo_verify(u->docs, &state->catalog, 1))
-        return "Catalog changed or expired during automatic update.";
+        return u->manual ? "Catalog changed or expired during upgrade." :
+            "Catalog changed or expired during automatic update.";
     return NULL;
 }
 
@@ -631,13 +633,95 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
 static const char *upgrade_apps(int dir, int fd, struct state *state, const struct repo_documents *docs,
                                 const char *home, struct srv_package_inventory *inventory, const char *baseline) {
     struct deferred pending = {0};
-    struct update_source source = {dir, fd, state, docs, *docs, home, baseline};
+    struct update_source source = {dir, fd, state, docs, *docs, home, baseline, 0};
     const char *error = collect_apps(&pending, &source, inventory);
     for (unsigned i = 0; i < pending.count; i++) package_release(pending.items[i].context);
     return error;
 }
 
+static const char *upgrade_block(int dir, const struct srv_package_listing *item,
+                                 const struct srv_package_identity *candidate) {
+    if (srv_package_held(dir, item->package.id)) return "Package is held.";
+    struct srv_package_listing rejected;
+    if (srv_package_rejected_upgrade(dir, item, &rejected) &&
+        srv_package_compare_release(candidate, &rejected.package) <= 0)
+        return "Release is suspended after rollback.";
+    return NULL;
+}
+
+static void list_upgradable(int dir, const struct repo_catalog *catalog,
+                            const struct srv_package_inventory *inventory) {
+    unsigned shown = 0;
+    for (unsigned i = 0; i < inventory->count; i++) {
+        const struct srv_package_listing *item = inventory->items + i;
+        const struct repo_target *target = find_target(catalog, item->package.id);
+        if (!target || srv_package_compare_release(&target->package, &item->package) <= 0) continue;
+        const char *block = upgrade_block(dir, item, &target->package);
+        if (!shown++) puts("Package\tInstalled\tAvailable\tStatus");
+        printf("%s\t%s-%u\t%s-%u\t%s\n", item->package.id, item->package.version, item->package.revision,
+               target->package.version, target->package.revision, block ? block : "Candidate");
+    }
+    if (!shown) puts("No newer releases in the cached catalog.");
+}
+
+/* One foreground request, one commit. Only the named active installations
+ * may change. Never opt the new generations into background maintenance. */
+static const char *manual_upgrade(struct update_source *u, struct srv_package_inventory *inventory,
+                                  unsigned count, char **ids, int preview) {
+    if (!count || count > SRV_PACKAGE_GROUP_MAX) return "Select 1 to 16 installed packages.";
+    struct srv_package_change changes[SRV_PACKAGE_GROUP_MAX] = {0};
+    const struct repo_target *targets[SRV_PACKAGE_GROUP_MAX];
+    for (unsigned i = 0; i < count; i++) {
+        if (!srv_bundle_id_valid(ids[i])) return "Invalid package ID.";
+        for (unsigned j = 0; j < i; j++)
+            if (!strcmp(ids[i], ids[j])) return "Duplicate package ID.";
+        for (unsigned j = 0; j < inventory->count; j++)
+            if (!strcmp(ids[i], inventory->items[j].package.id)) changes[i].active = inventory->items + j;
+        const struct srv_package_listing *item = changes[i].active;
+        if (!item) return "Package is not active in this profile.";
+        targets[i] = find_target(&u->state->catalog, ids[i]);
+        if (!targets[i]) return "Package is not in this catalog.";
+        if (srv_package_compare_release(&targets[i]->package, &item->package) <= 0)
+            return "Every selected package must have a newer release.";
+        const char *block = upgrade_block(u->dir, item, &targets[i]->package);
+        if (block) return block;
+    }
+    const char *error = resolve_trust(u->state, &u->source, CA_READ);
+    size_t bytes = 0;
+    for (unsigned i = 0; !error && i < count; i++) {
+        struct package *pkg = calloc(1, sizeof(*pkg));
+        if (!pkg) {
+            error = "Cannot allocate package.";
+            break;
+        }
+        changes[i].context = pkg;
+        changes[i].receipt = &pkg->receipt;
+        const char *fatal = fetch_update(u, targets[i], pkg, &error);
+        if (fatal) error = fatal;
+        if (error) break;
+        if (strcmp(pkg->receipt.signer, changes[i].active->signer)) error = "Package publisher changed.";
+        else if (strcmp(pkg->application, changes[i].active->application)) error = "Application ID changed.";
+        else if (pkg->tar_size > (64u << 20) - bytes) error = "Upgrade exceeds 64 MiB of expanded archives.";
+        else bytes += pkg->tar_size;
+        /* The repository lock was released for I/O. Recheck the whole
+         * request, including members downloaded earlier or still pending. */
+        for (unsigned j = 0; !error && j < count; j++)
+            error = upgrade_block(u->dir, changes[j].active, &targets[j]->package);
+    }
+    if (!error) error = package_upgrade_set(u->home, changes, count, preview);
+    for (unsigned i = 0; i < count; i++) {
+        const struct srv_package_identity *release = &targets[i]->package;
+        if (!error) printf("%s %s %s-%u.\n", preview ? "Would upgrade" : "Upgraded",
+                           release->id, release->version, release->revision);
+        if (!preview) srv_package_log(u->home, "upgrade", NULL, release, error, count == 1 ? NULL : "group");
+        if (changes[i].context) package_release(changes[i].context);
+    }
+    return error;
+}
+
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
+    int manual = !strcmp(argv[1], "upgrade");
+    int upgradable = !strcmp(argv[1], "list");
     int apps = !strcmp(argv[1], "auto-update");
     int upgrade = apps && !strcmp(argv[2], "check");
     int plan = apps && !strcmp(argv[2], "plan");
@@ -668,19 +752,24 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
         if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)))
             return "Cannot read the repository cache.";
-        if (automatic || upgrade) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
+        if (automatic || upgrade || manual) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
         const char *error = repo_verify(&old, &state->catalog, !refresh && !settings && !(apps && !strcmp(argv[2], "status")));
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
     }
-    if (apps) {
+    if (apps || manual || upgradable) {
         struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
         if (!inventory) return "Cannot allocate package inventory.";
         const char *error = srv_package_store_error(srv_package_list(home, inventory));
         if (!error) {
-            if (plan) error = update_plan(dir, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
+            if (upgradable) list_upgradable(dir, &state->catalog, inventory);
+            else if (manual) {
+                int start = argc == 3 ? 2 : 3;
+                struct update_source source = {dir, fd, state, &old, old, home, baseline, 1};
+                error = manual_upgrade(&source, inventory, argc - start, argv + start, !strcmp(argv[2], "--plan"));
+            } else if (plan) error = update_plan(dir, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
             else if (upgrade) error = upgrade_apps(dir, fd, state, &old, home, inventory, baseline);
             else error = app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
         }
