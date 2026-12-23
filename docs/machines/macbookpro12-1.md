@@ -12856,3 +12856,14 @@ Local reports in ../hardware-macbookpro12-1/oversize-check-w2Z4KU/.
 
 - Shared SHA-256 `ef9932cbb07eaa5a107f1a7bdd9ce8e3e6095e31c1fa2f93865b520323584614`
 - Previous SHA-256 `11d2300ad76c2aa31725929a60d7c29eeb950dae231b055727756bc4fa5c05c3`
+
+### 2026-12-23 · Fourth tier diagnostic scope
+
+From 85bbfea0b with origin/main f70857f9c and unchanged companion pins.
+Extend the Pro launch diagnostic only through 1,850,000 pixels and
+1,056 rows with a 3,000 µs reserve. Exercise both area and height during
+the automatic sweep and retain the shared 10 ms allowance. Update the
+host tests, evidence replay, stage pairing and Q35 coverage. Prepare
+one guarded manual trial after exact-stage VM validation. No change to
+production presentation, scheduling, 100 Hz tick, USB timing, PSR,
+GPU reset or retirement, VT-d, SSD or Wi-Fi. No native boot requested.
