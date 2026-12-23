@@ -1271,13 +1271,22 @@ int srv_package_generation_in_use(const char *root) {
 #endif
 }
 
+/* Presence is enough. An unreadable hold must never grant permission. */
+int srv_package_held(int repo, const char *id) {
+    char name[SRV_BUNDLE_ID + 5];
+    snprintf(name, sizeof(name), "hold-%s", id);
+    struct stat st;
+    return !fstatat(repo, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT;
+}
+
 /* Any update enrollment (even a stale one) is evidence of user intent.
  * The repository lock also excludes a half-applied foreground install plan. */
 int srv_package_retain_dependency(void *context, const char *id, const char *root) {
     char name[SRV_BUNDLE_ID + 8];
     snprintf(name, sizeof(name), "update-%s", id);
     struct stat st;
-    return !fstatat(*(int *)context, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT ||
+    return srv_package_held(*(int *)context, id) ||
+        !fstatat(*(int *)context, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT ||
         srv_package_generation_in_use(root);
 }
 
@@ -1327,6 +1336,63 @@ static int read_detail(const char *store, const struct srv_package_listing *item
     }
     close(app);
     return ok;
+}
+
+/* Do not convert an independent installation into a removal candidate.
+ * A new mark requires an active exact pin, and no retained release. */
+static enum srv_package_store_result mark_locked(const char *store, const struct srv_package_inventory *inventory,
+                                                const char *id, int automatic, struct srv_package_identity *release) {
+    const struct srv_package_listing *item = NULL;
+    for (unsigned i = 0; i < inventory->count; i++)
+        if (!strcmp(inventory->items[i].package.id, id)) item = inventory->items + i;
+    if (!item) return SRV_PACKAGE_MISSING;
+    struct srv_package_detail detail;
+    char root[SRV_BUNDLE_PATH], path[SRV_BUNDLE_PATH];
+    if (automatic) {
+        int pinned = 0;
+        for (unsigned i = 0; i < inventory->count && !pinned; i++) {
+            if (!read_detail(store, inventory->items + i, &detail, root)) return SRV_PACKAGE_STORAGE;
+            for (unsigned j = 0; j < detail.active.dependencies; j++) {
+                const struct srv_package_identity *pin = detail.active.requires + j;
+                if (!strcmp(pin->id, id) && !srv_package_compare_release(pin, &item->package)) pinned = 1;
+            }
+        }
+        if (!pinned) return SRV_PACKAGE_DEPENDENCY;
+    }
+    if (!joined(path, sizeof(path), store, item->application) ||
+        !read_detail(store, item, &detail, root)) return SRV_PACKAGE_STORAGE;
+    int app = store_directory(path, 0);
+    if (app < 0) return SRV_PACKAGE_STORAGE;
+    struct activation state;
+    enum srv_package_store_result result = SRV_PACKAGE_STORAGE;
+    if (!automatic) {
+        if (forget_dependency(app)) result = SRV_PACKAGE_STORED;
+    } else if (read_activation(app, &state) == SRV_BUNDLE_OK && !strcmp(state.current, item->current)) {
+        if (state.legacy || *state.previous) result = SRV_PACKAGE_CONFLICT;
+        else if (detail.dependency || dependency_mark(app, item->current, &detail.active, 1))
+            result = SRV_PACKAGE_STORED;
+    }
+    close(app);
+    if (result == SRV_PACKAGE_STORED) *release = item->package;
+    return result;
+}
+
+enum srv_package_store_result srv_package_mark(const char *home, const char *id, int automatic,
+                                               struct srv_package_identity *release) {
+    char store[SRV_BUNDLE_PATH];
+    if (!home || !strcmp(home, "/") || !allowed_id(id) || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    int fd = store_directory(store, 0);
+    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_MISSING : SRV_PACKAGE_STORAGE;
+    int lock = package_lock(fd, F_WRLCK);
+    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    enum srv_package_store_result result = dir && inventory ? list_locked(home, dir, inventory) : SRV_PACKAGE_STORAGE;
+    if (result == SRV_PACKAGE_STORED) result = mark_locked(store, inventory, id, automatic, release);
+    free(inventory);
+    if (dir) closedir(dir);
+    else close(fd);
+    if (lock >= 0) close(lock);
+    return result;
 }
 
 static int removal_graph(const char *store, const struct srv_package_inventory *inventory,

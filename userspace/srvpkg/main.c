@@ -52,6 +52,10 @@ static int usage(int error) {
           "       srvpkg show PACKAGE-ID\n"
           "       srvpkg why PACKAGE-ID\n"
           "       srvpkg check\n"
+          "       srvpkg hold PACKAGE-ID\n"
+          "       srvpkg unhold PACKAGE-ID\n"
+          "       srvpkg holds\n"
+          "       srvpkg mark manual|auto PACKAGE-ID\n"
           "       srvpkg history [PACKAGE-ID] [--failed]\n"
           "       srvpkg rollback PACKAGE-ID\n"
           "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
@@ -124,6 +128,22 @@ int main(int argc, char **argv) {
         const char *error = package_diagnose(home, argv[1], argc == 3 ? argv[2] : NULL);
         return error ? fail(error) : 0;
     }
+    if (argc == 4 && !strcmp(argv[1], "mark") &&
+        (!strcmp(argv[2], "manual") || !strcmp(argv[2], "auto"))) {
+        if (!home) return fail("An active persistent profile is required.");
+        if (!srv_bundle_id_valid(argv[3])) return fail("Invalid package ID.");
+        int automatic = !strcmp(argv[2], "auto");
+        struct srv_package_identity release;
+        enum srv_package_store_result result = srv_package_mark(home, argv[3], automatic, &release);
+        const char *error = srv_package_store_error(result);
+        if (result == SRV_PACKAGE_DEPENDENCY) error = "No active package requires this exact release.";
+        if (result == SRV_PACKAGE_CONFLICT) error = "Cannot mark a legacy or rollback-protected installation automatic.";
+        srv_package_log(home, automatic ? "mark-auto" : "mark-manual", argv[3],
+                        error ? NULL : &release, error, NULL);
+        if (error) return fail(error);
+        printf("Marked %s %s.\n", argv[3], automatic ? "automatic" : "manual");
+        return 0;
+    }
     if (argc >= 2 && !strcmp(argv[1], "history")) {
         if (!home) return fail("An active persistent profile is required.");
         const char *id = NULL;
@@ -156,7 +176,8 @@ int main(int argc, char **argv) {
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
         ((argc == 3 || argc == 4) && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "plan")) ||
         (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
-        (argc == 2 && !strcmp(argv[1], "source")) ||
+        (argc == 2 && (!strcmp(argv[1], "source") || !strcmp(argv[1], "holds"))) ||
+        (argc == 3 && (!strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold"))) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {

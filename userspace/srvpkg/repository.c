@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "repository.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -269,12 +270,13 @@ static int suspended_policy(int dir, const struct srv_package_listing *item,
 }
 
 struct enrollment {
-    int mode;
+    int mode, held;
     struct srv_package_identity rejected;
 };
 
 static struct enrollment enrollment_for(int dir, const struct srv_package_listing *item) {
-    struct enrollment entry = {.mode = app_policy(dir, item, 0, 0)};
+    struct enrollment entry = {.mode = app_policy(dir, item, 0, 0),
+                               .held = srv_package_held(dir, item->package.id)};
     if (!entry.mode) {
         struct srv_package_listing rejected;
         entry.mode = suspended_policy(dir, item, &rejected);
@@ -286,6 +288,7 @@ static struct enrollment enrollment_for(int dir, const struct srv_package_listin
 /* Keep the suspension until the new release actually activates. Recheck
  * the same rule after network waits and before committing deferred groups. */
 static int candidate_mode(const struct enrollment *entry, const struct srv_package_identity *candidate) {
+    if (entry->held) return UPDATES_OFF;
     if (*entry->rejected.id && srv_package_compare_release(candidate, &entry->rejected) <= 0)
         return UPDATES_OFF;
     return entry->mode;
@@ -316,6 +319,7 @@ static const char *update_plan(int dir, const struct repo_documents *docs, const
         const struct repo_target *target = find_target(catalog, active->id);
         struct enrollment entry = {0};
         if (allowed) entry = enrollment_for(dir, item);
+        else entry.held = srv_package_held(dir, active->id);
         if (!shown++) {
             printf("Cached catalog generation %u. Archive and dependency checks pending.\n", catalog->version);
             puts("Package\tInstalled\tAvailable\tInstall missing\tDecision");
@@ -324,7 +328,8 @@ static const char *update_plan(int dir, const struct repo_documents *docs, const
         if (target) printf("%s-%u", target->package.version, target->package.revision);
         else printf("-");
         printf("\t%s\t", entry.mode == INSTALL_MISSING ? "yes" : "no");
-        if (!allowed) puts("Paused (automatic refresh disabled for this source)");
+        if (entry.held) puts("Held");
+        else if (!allowed) puts("Paused (automatic refresh disabled for this source)");
         else if (!entry.mode) puts("Skipped (not enrolled)");
         else if (!target) puts("Skipped (absent from catalog)");
         else if (!candidate_mode(&entry, &target->package))
@@ -354,6 +359,7 @@ static const char *app_settings(int dir, const struct repo_documents *docs, cons
     if (enable && !find_target(catalog, id)) return "Package is not in this catalog.";
     int enabled = allowed && item ? app_policy(dir, item, enable, 0) : UPDATES_OFF;
     if (enable && !enabled) return "Cannot enable automatic app updates.";
+    if (srv_package_held(dir, id)) printf("Automatic changes for %s are held.\n", id);
     struct srv_package_listing rejected;
     if (!enabled && allowed && item && suspended_policy(dir, item, &rejected)) {
         printf("Automatic updates for %s suspended until a release newer than %s-%u.\n",
@@ -452,11 +458,16 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         const char *error = NULL;
         int modes[SRV_PACKAGE_GROUP_MAX] = {0}, resumed[SRV_PACKAGE_GROUP_MAX] = {0};
         for (unsigned j = 0; j < count; j++) {
-            if (!*group[j].active->current) continue;
+            if (!*group[j].active->current) {
+                if (srv_package_held(dir, group[j].receipt->package.id))
+                    error = "Missing dependency held during download.";
+                continue;
+            }
             struct enrollment entry = enrollment_for(dir, group[j].active);
             modes[j] = candidate_mode(&entry, &group[j].receipt->package);
             resumed[j] = *entry.rejected.id != 0;
-            if (!modes[j]) error = "Automatic update disabled during download.";
+            if (entry.held) error = "Package held during download.";
+            else if (!modes[j]) error = "Automatic update disabled during download.";
             for (unsigned k = 0; k < count; k++)
                 if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
                     modes[j] != INSTALL_MISSING) error = "Missing dependency installation requires opt-in.";
@@ -522,6 +533,10 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
             for (unsigned k = 0; k < plan->count; k++)
                 if (!strcmp(pin->id, plan->items[k].receipt->package.id)) known = 1;
             if (known) continue;
+            if (srv_package_held(u->dir, pin->id)) {
+                srv_package_log(u->home, "install-dependency", NULL, pin, "Dependency is held.", NULL);
+                continue;
+            }
             const struct repo_target *target = find_target(&u->state->catalog, pin->id);
             if (!target || srv_package_compare_release(pin, &target->package)) continue;
             if (attempts++ >= SRV_PACKAGE_GROUP_MAX) return "Automatic dependency plan exceeds 16 packages.";
@@ -535,6 +550,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
                 return fatal;
             }
             if (update_mode_for(u->dir, root, &release->package) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
+            if (!error && srv_package_held(u->dir, pin->id)) error = "Dependency held during download.";
             if (!error && strcmp(pkg->receipt.signer, parent->signer)) error = "Dependency publisher differs.";
             if (!error && pkg->tar_size > (64u << 20) - plan->bytes) error = "Dependency plan exceeds 64 MiB.";
             if (error) {
@@ -584,7 +600,8 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         struct enrollment entry = enrollment_for(dir, item);
         int mode = candidate_mode(&entry, &target->package);
         int resumed = *entry.rejected.id != 0;
-        if (!mode) error = "Automatic update disabled during download.";
+        if (entry.held) error = "Package held during download.";
+        else if (!mode) error = "Automatic update disabled during download.";
         if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
         if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
         if (!error && srv_package_check(home, pkg->application, &pkg->receipt) == SRV_PACKAGE_DEPENDENCY) {
@@ -779,11 +796,54 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
     return NULL;
 }
 
+static const char *list_holds(int dir) {
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    DIR *stream = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!stream) {
+        if (fd >= 0) close(fd);
+        return "Cannot list package holds.";
+    }
+    unsigned count = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) break;
+        if (strncmp(item->d_name, "hold-", 5) || !srv_bundle_id_valid(item->d_name + 5)) continue;
+        puts(item->d_name + 5);
+        count++;
+    }
+    int error = errno;
+    if (closedir(stream) || error) return "Cannot list package holds.";
+    if (!count) puts("No package holds.");
+    return NULL;
+}
+
+static const char *change_hold(int dir, const char *home, const char *action, const char *id) {
+    int hold = !strcmp(action, "hold");
+    char name[SRV_BUNDLE_ID + 5];
+    snprintf(name, sizeof(name), "hold-%s", id);
+    const char *error = NULL;
+    if (hold) {
+        if (!save_record(dir, name, "held\n", 5, 0600)) error = "Cannot save package hold.";
+    } else if (unlinkat(dir, name, 0) && errno != ENOENT) error = "Cannot clear package hold.";
+    srv_package_log(home, action, id, NULL, error, NULL);
+    if (!error) printf("%s %s.\n", hold ? "Held" : "Unheld", id);
+    return error;
+}
+
 const char *package_repository(const char *home, int argc, char **argv) {
+    int change = !strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold");
+    int holds = !strcmp(argv[1], "holds");
+    if (change && !srv_bundle_id_valid(argv[2])) return "Invalid package ID.";
     int removal = !strcmp(argv[1], "auto-remove");
     int maintenance = removal || !strcmp(argv[1], "auto-clean") || !strcmp(argv[1], "auto-rollback");
     int sweep = maintenance && !strcmp(argv[2], "sweep");
-    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (maintenance && !sweep));
+    int create = change || !strcmp(argv[1], "update") || (maintenance && !sweep);
+    int dir = srv_package_repository_directory(home, create);
+    if (dir < 0 && holds && errno == ENOENT) {
+        puts("No package holds.");
+        return NULL;
+    }
     if (dir < 0 && sweep && errno == ENOENT) return NULL;
     if (dir < 0) return "Repository unavailable. Run srvpkg update first.";
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
@@ -792,7 +852,9 @@ const char *package_repository(const char *home, int argc, char **argv) {
     int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
-        if (maintenance) {
+        if (holds) error = list_holds(dir);
+        else if (change) error = change_hold(dir, home, argv[1], argv[2]);
+        else if (maintenance) {
             int crashes = argc == 5 || (argc == 4 && !strcmp(argv[3], "--on-crash"));
             int groups = argc == 5 || (argc == 4 && !strcmp(argv[3], "--coordinated"));
             error = maintenance_settings(dir, home, argv[1], argv[2], crashes, groups);

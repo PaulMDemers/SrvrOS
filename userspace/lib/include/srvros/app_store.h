@@ -83,6 +83,10 @@ struct srv_package_cleanup {
 /* Shared maintenance checks for srvpkg and managed launch recovery.
  * The retention context points to the locked profile repository fd. */
 int srv_package_generation_in_use(const char *root);
+/* A profile hold covers automated changes to the package ID only. */
+int srv_package_held(int repo, const char *id);
+enum srv_package_store_result srv_package_mark(const char *home, const char *id, int automatic,
+                                                struct srv_package_identity *release);
 int srv_package_retain_dependency(void *context, const char *id, const char *root);
 typedef int (*srv_package_generation_busy)(const char *root);
 enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out);
