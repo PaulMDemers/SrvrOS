@@ -12733,3 +12733,49 @@ Collect with `python3 -I -B collect.py`. Compare scan.turn.shared with
 batch elapsed and release timing, checking all multi-rectangle updates
 against the previous 74f190dec478afa0 run. Keep observed tearing separate
 from strip intersections and late returns separate from excess requests.
+
+### 2026-12-23 · Native shared wait trial
+
+Release 657db170cfac1958 saved session-000663513c584fc3-00 and returned
+automatically to Ubuntu. The operator reported smooth motion with no
+visible tearing or lag. All 96 automatic movements and 16 stops completed.
+The collector verified the trial, current and recovery payloads, Ubuntu
+EFI, menu, new session, normal desktop exit and cleanup. No one-shot
+pending. Only workspace metadata changed among existing files. Timer
+target 100 Hz, scanline checks clean, GPU grant and retirement zero,
+Wi-Fi fenced, translation off and both SSD observations running with
+no active commands. No production or hardware policy changes.
+
+All 739 presentations accounted for 901 rectangles, including 55
+multi-rectangle updates. Maximum requested wait 9,999 µs, maximum
+measured wait 9,992 µs. No group exceeded 10 ms in this run. Of 48
+multi-rectangle manual movements, nine waited on two rectangles and
+three on three. On diagonal reversal 338 the first two waits consumed
+1,149 + 7,998 µs. With 853 µs left, both remaining 96 × 96 rectangles
+took the time-limit fallback. All four completed without overlap in
+16,294 µs from poll. The allowance covers waiting only.
+
+| Manual motion | Previous 74f190dec478afa0 | Shared 657db170cfac1958 |
+| --- | ---: | ---: |
+| Moves / reversals | 413 / 124 | 564 / 175 |
+| Moves with measured waits above 10 ms | 2 | 0 |
+| Peak summed wait on multi-rectangle moves (µs) | 11,966 | 9,992 |
+| Mean / p95 / peak poll to ordered copy (µs) | 10,566 / 15,380 / 18,928 | 10,504 / 15,458 / 16,453 |
+| Release to ordered copy (one sample each, µs) | 10,526 | 13,891 |
+| Moves with strip intersections | 9 | 14 |
+
+The two gestures differed. One release per run cannot establish a
+latency trend. None of the 541 moves within the three size tiers had
+a measured strip intersection. All 14 affected moves (22 strips) came
+from the 23 oversized fallbacks above 1,600,000 pixels. One exceeded
+1,040 rows too. The four other strip intersections occurred at startup.
+Strip intersections indicate risk and do not establish visible tearing.
+Keep the shared allowance in the diagnostic. Replay oversized damage
+offline with conservative copy margins before expanding coverage.
+
+Local compare-shared.py reproduced both native and VM receipts for both
+releases. Evidence in ../hardware-macbookpro12-1/shared-657db170cfac1958/.
+
+- exit.log SHA-256 `512b899d2b6b9e23c2564852cb8ba56ba678e8b9c20d005bb32607f017e1ffa9`
+- return.json SHA-256 `064bdf18895105aeeea1d2f7ad14f89cf9880234d2a01225e7ef58e011c3edbb`
+- manual.csv SHA-256 `588c35d513a67da565472f56c42293a2ad6ea92d7ac81ebb034928e55f18ae58`
