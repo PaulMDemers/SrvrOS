@@ -42,8 +42,8 @@ def checkout_sources(sdk):
         if module == "ports":
             lines.extend("git hash-object " + name for name in ARCHIVES)
     lines.append("/devkit/apply-sdk /devkit/sdk/checkout.edits")
-    # Old seeds also need the new installation list and service settings.
-    for rel in ("kernel/sources", "system/commands", "system/inputs",
+    # Update the bootstrap recipe before the seed compiler builds libc.
+    for rel in ("bootstrap/Makefile", "kernel/sources", "system/commands", "system/inputs",
                 "system/files", "system/ca-refresh.svc"):
         name = "checkout." + Path(rel).name
         shutil.copyfile(SDK/rel, sdk/name)

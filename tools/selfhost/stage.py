@@ -33,6 +33,9 @@ def change(file, old, new):
     p.write_text(src.replace(old, new))
 
 
+# The first compiler still defaults to the boot image's /fat/sdk/include.
+# Build the new runtime and compiler against the checkout's headers.
+change("bootstrap/Makefile", "$(CC_PREFIX)cc ", "$(CC_PREFIX)cc -I../include ")
 for file in ("kernel/kbuild.c", "kernel/Makefile", "system/Makefile", "system/build.c"):
     change(file, "/fat/sdk/bootstrap/cc", "/build/sdk/bootstrap/workcc")
 change("kernel/kbuild.c", '"-mno-sse"', '"-DSRVROS_SELFHOST", "-mno-sse"')

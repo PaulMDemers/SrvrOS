@@ -188,8 +188,10 @@ bytes for the SDK's source adaptations. In the guest,
 applies the edits and checks sizes and CRCs before writing each file
 under volatile `/build/sdk`. This includes the kernel, applications,
 USB installer code, build recipes and image writers. The cloned trees
-stay intact. The harness also copies the kernel sources list, userspace
-commands, installation manifest, SDK inputs list and CA service settings
+stay intact. The harness copies the bootstrap Makefile so the seed
+compiler uses the new SDK headers during its first pass. It also copies
+the kernel sources list, userspace commands, installation manifest,
+SDK inputs list and CA service settings
 to update older seeds. The seed provides a running OS, bootstrap compiler
 and prepared sources for tools including TinyCC and Limine.
 
@@ -226,6 +228,7 @@ SDK files. It verifies the resulting sizes and CRCs.
 ```sh
 source /devkit/sdk/env.sh
 /devkit/apply-sdk /devkit/sdk/checkout.edits
+cp /devkit/sdk/checkout.Makefile /build/sdk/bootstrap/Makefile
 cp /devkit/sdk/checkout.sources /build/sdk/kernel/sources
 cp /devkit/sdk/checkout.commands /build/sdk/system/commands
 cp /devkit/sdk/checkout.inputs /build/sdk/system/inputs
