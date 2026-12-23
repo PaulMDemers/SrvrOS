@@ -33,8 +33,10 @@ reboot and both guest and host filesystem checks.
 The [live GitHub source build](git-https.md#building-srvros-from-github)
 is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
 with the matched `SELFHOST_USB_IMG` and a fresh `GIT_SELFHOST_DIR`.
-It checks the seven pinned revisions, the adapted SDK inputs, full USB
-rebuild, both source filesystems and an independent offline UEFI boot.
+It checks the seven pinned revisions, hashes the large GCC, GDB and
+Python archives in the guest and verifies the adapted SDK inputs. It
+also checks the full USB rebuild, both source filesystems, every
+checked-out blob and an independent offline UEFI boot.
 
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 

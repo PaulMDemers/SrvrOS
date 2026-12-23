@@ -7,7 +7,7 @@ import subprocess
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "ed685b4dd9d28e80218e28a98715251a8b56b89a"
+BASE = "56bd10431763d2869a9aae98ffadddc930e4461c"
 MODULES = ("userspace/apps", "userspace/widgets", "ports",
            "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib")
 
@@ -27,6 +27,16 @@ def pins():
 
 def locate(rel):
     group, _, name = rel.partition("/")
+    if not name and rel in ("answer.s", "check.c", "check.sh", "rebuild.sh", "toolchain.sh"):
+        return ["tools/selfhost/"+rel]
+    if rel == "bootstrap/workcc.c":
+        return ["tools/selfhost/workcc.c"]
+    if group == "kernel" and name in ("Makefile", "abi.S", "elf64link.h", "kbuild.c",
+                                      "kcompat.h", "no_s3.c"):
+        return ["tools/native_kernel/"+name]
+    if group == "system" and name in ("Makefile", "build.c", "esp.h", "expr.h",
+                                      "limine.conf", "mkiso.c", "usb.h", "volume.h"):
+        return ["tools/native_system/"+name]
     if group == "kernel" and name.startswith(("kernel/", "shared/", "ports/")):
         return [name]
     if group == "system" and name.startswith(("userspace/", "ports/", "assets/", "initramfs/")):
@@ -84,8 +94,10 @@ def generate(sdk, target):
         if name:
             repo, ref = paths[name]
             selections.setdefault(repo, []).append((ref, rel, name))
-        elif candidates:
+        elif rel in {"include/"+n+".h" for n in ("stdarg", "stdbool", "stddef", "stdint")}:
             print("SDK-only", rel)
+        elif candidates:
+            raise ValueError("missing pinned build input: " + rel)
     with target.open("xb") as out:
         for repo, selected in selections.items():
             blobs = subprocess.check_output(["git", "-C", ROOT/repo, "cat-file", "--batch"],
