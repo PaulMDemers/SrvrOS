@@ -8,7 +8,9 @@ upgrades and removal. A bundle ID controls launch, Search, and Open With.
 
 The host tool packs, inspects, and verifies both scopes. SrvrOS installs
 profile packages from Files and Terminal. Terminal also supports a local
-[reference repository](#reference-repository) for profile packages.
+[reference repository](#reference-repository) for profile packages. Image
+administrators can [install system packages](#system-installation) in a
+separate system image on the build host.
 
 ## Format 1
 
@@ -1023,13 +1025,53 @@ temporary outage, recovery and disable flow.
 
 ## System installation
 
-System package payload roots correspond to `/usr/bin`, `/usr/lib`,
-`/usr/include`, `/usr/share`, and `/usr/apps`. The existing `/bin` alias and
-PATH behavior remain available for installed commands. Libraries can ship as
-static archives with headers. Runtime shared libraries depend on dynamic
-loader support and a qualified ABI. Use a validated generation catalog to
-activate system add-ons after staging, and preserve a prior verified generation
-for recovery. Admin authorization and a publisher key trusted for system
-packages are required. Boot-critical updates belong to the boot-slot flow.
+An image administrator selects a dedicated offline store and explicitly
+supplies the trusted **system publisher** public key in PEM form. Profile
+trust and background updates cannot install system packages. The image
+builder stages add-ons for every user of the resulting volume. It leaves the
+running host, live guest, base development image and boot slots alone.
+
+Build the verifier, install a signed archive, inspect the selected
+generation, then generate a separate full exFAT volume.
+
+```sh
+make build/tools/srvapp-host
+python3 tools/srvpkg_system.py --store build/addons --system-key keys/system.pub install packages/tools.srvpkg
+python3 tools/srvpkg_system.py --store build/addons --system-key keys/system.pub list
+make -j4 system-package-image SYSTEM_PACKAGE_STORE=build/addons SYSTEM_PACKAGE_KEYS=keys/system.pub
+```
+
+Use multiple input archives to update interdependent packages together.
+Repeat `--system-key` for more trusted publishers. Pass the same set of
+space-separated paths as `SYSTEM_PACKAGE_KEYS`. For remote installation
+use SrvrAppRepo's `system_install.py` to populate the same store.
+
+The output is `build/srvros-addons.exfat`. Test it as a disposable system
+volume with the matched SrvrOS ISO. Commands appear under `/usr/bin` and
+`/bin`. Headers, static archives, data and apps appear under `/usr/include`,
+`/usr/lib`, `/usr/share` and `/usr/apps`. Read
+`/usr/share/srvpkg-system.json` for the embedded generation and signed
+archive identities. Runtime shared libraries need a qualified dynamic ABI.
+
+Each transaction checks the signed inventory, application bundles, file
+ownership, publisher continuity and the complete dependency graph. Up to
+128 packages and 256 MiB of expanded payloads may be selected, subject to
+image capacity. Exact and ranged dependencies must be satisfied in this
+system generation. The builder rechecks every selected archive and refuses
+collisions with built-in commands, apps or reserved data. An unsuccessful
+image build leaves the previous output in place.
+
+```sh
+python3 tools/srvpkg_system.py --store build/addons --system-key keys/system.pub remove org.example.tools
+python3 tools/srvpkg_system.py --store build/addons --system-key keys/system.pub rollback
+```
+
+Removal takes one or more IDs. Rollback verifies and swaps the last two
+selections. Rebuild the image to apply either change. The private build
+directory retains content-addressed archives and the highest accepted
+release per ID, including after removal. Protect this directory like the
+rest of the image build inputs. Boot-critical updates belong to the
+boot-slot flow.
+
 [Filesystem namespace](filesystem-layout.md#namespace-proof-interface-and-migration-boundary)
 · [System-disk recovery direction](disk-installation.md#upgrade-and-recovery-direction)

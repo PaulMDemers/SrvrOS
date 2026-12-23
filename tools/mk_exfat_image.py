@@ -2,6 +2,7 @@
 from audio_fixture import channel_test_wav
 from pathlib import Path
 import struct
+import tempfile
 import sys
 from pack_runtime_elf import runtime_elf
 
@@ -173,9 +174,49 @@ def ca_refresh_service(schedule_ca):
             "max_log=16384\n").encode("ascii")
 
 
+def system_files(store, keys, commands, bundles):
+    """Verify the selected generation and exclude ownership of built-in files."""
+    import srvpkg
+    import srvpkg_system
+
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        catalog, manifests = srvpkg_system.load(store, keys, root)
+        extra = dict(bundle_files(root))
+    reserved = {name.lower() for name in commands} | {"node-http-demo.js"}
+    for name, data in extra.get("bin", []):
+        if name.lower() in reserved or not isinstance(data, bytes) or not data:
+            raise ValueError(f"system command conflicts with image or is empty: {name}")
+    ids = {app["id"] for manifest in manifests.values() for app in manifest["applications"]}
+    for name, files in bundles:
+        contents = dict(dict(files)["Contents"])
+        if srvpkg.read_json(contents["manifest.json"])["id"] in ids:
+            raise ValueError(f"duplicate built-in application in {name}")
+    reserved = {"help", "examples", "wallpapers", "srvpkg-system.json"}
+    for name, _ in extra.get("share", []):
+        if name.lower() in reserved:
+            raise ValueError(f"reserved system data path: share/{name}")
+    receipt = {"generation": catalog["generation"], "packages": catalog["active"]}
+    extra.setdefault("share", []).append(("srvpkg-system.json", srvpkg.json_bytes(receipt)))
+    return extra
+
+
+def extra_entries(children, allocate, payloads, label):
+    entries = []
+    for name, data in sorted(children):
+        if isinstance(data, list):
+            first, size = bundle_directory(data, allocate, payloads, label + "/" + name)
+            entries.append(file_entry(name, first, b"", attributes=0x10, data_length=size))
+        else:
+            first = allocate(len(data))
+            payloads.append((first, data))
+            entries.append(file_entry(name, first, data))
+    return entries
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -219,10 +260,19 @@ def main():
     app_data = {}
     sdk = None
     bundles = []
+    system_store, system_keys = None, []
     wallpapers = []
     air62_checklist = False
     ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg.startswith("--system-store="):
+            if system_store is not None or not arg.split("=", 1)[1]:
+                raise ValueError("provide one system package store")
+            system_store = Path(arg.split("=", 1)[1])
+            continue
+        if arg.startswith("--system-key="):
+            system_keys.append(Path(arg.split("=", 1)[1]))
+            continue
         if arg == "--schedule-ca":
             schedule_ca = True
             continue
@@ -270,6 +320,14 @@ def main():
             except ValueError as error:
                 print(f"{path}: {error}", file=sys.stderr)
                 return 2
+
+    if bool(system_store) != bool(system_keys):
+        raise ValueError("specify --system-store and --system-key together")
+    extra = system_files(system_store, system_keys, app_names, bundles) if system_store else {}
+    bundles.extend(extra.pop("apps", []))
+    for name, data in extra.pop("bin", []):
+        app_names.append(name)
+        app_data[name] = data
 
     allocated_clusters = set([2, 3])
     allocated_clusters.update(range(ROOT_DIRECTORY_CLUSTER, ROOT_DIRECTORY_CLUSTER + ROOT_DIRECTORY_CLUSTERS))
@@ -732,6 +790,8 @@ def main():
         wallpapers_cluster, wallpapers_size = bundle_directory(wallpapers, allocate_clusters, bundle_payloads, "wallpapers")
     if bundles:
         apps_dir_cluster, apps_dir_size = bundle_directory(bundles, allocate_clusters, bundle_payloads, "apps")
+    extra_share = extra_entries(extra.pop("share", []), allocate_clusters, bundle_payloads, "share")
+    extra_root = extra_entries(extra.items(), allocate_clusters, bundle_payloads, "usr")
     used_clusters = next_cluster - 2
     if used_clusters > cluster_count:
         print(
@@ -768,6 +828,8 @@ def main():
     struct.pack_into("<I", root, offset + 4, checksum32(upcase))
     offset += 32
 
+    for entry in extra_root:
+        offset = append_directory_entry(root, offset, entry, "root")
     bin_entries = bytearray(BIN_DIRECTORY_SIZE)
     bin_offset = 0
     etc_entries = bytearray(SMALL_DIRECTORY_SIZE)
@@ -929,6 +991,8 @@ def main():
 
     share_entries = bytearray(SMALL_DIRECTORY_SIZE)
     share_offset = 0
+    for entry in extra_share:
+        share_offset = append_directory_entry(share_entries, share_offset, entry, "share")
     help_entry_set = file_entry("help", help_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     share_offset = append_directory_entry(share_entries, share_offset, help_entry_set, "share")
     examples_entry_set = file_entry("examples", examples_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
@@ -975,8 +1039,21 @@ def main():
     image[cluster_offset(help_dir_cluster):cluster_offset(help_dir_cluster) + SMALL_DIRECTORY_SIZE] = help_entries
     image[cluster_offset(examples_dir_cluster):cluster_offset(examples_dir_cluster) + SMALL_DIRECTORY_SIZE] = example_entries
 
-    with open(sys.argv[1], "wb") as output:
-        output.write(image)
+    if system_store:
+        # Publish only a complete regular image. Never open an existing disk
+        # device or write through a symlink for a system package build.
+        destination = Path(sys.argv[1])
+        if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+            raise ValueError("expected a regular image output")
+        if destination.resolve().is_relative_to(system_store.resolve()):
+            raise ValueError("choose an image outside the system store")
+        with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+            staged = Path(work) / "system.exfat"
+            staged.write_bytes(image)
+            staged.replace(destination)
+    else:
+        with open(sys.argv[1], "wb") as output:
+            output.write(image)
     return 0
 
 
