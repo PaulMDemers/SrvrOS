@@ -403,10 +403,11 @@ const char *package_ready(struct package *pkg, const char *home) {
     return NULL;
 }
 
-const char *package_install(struct package *pkg, const char *home) {
+const char *package_install(struct package *pkg, const char *home, int dependency) {
     const char *error = file_size_limit(pkg);
     return error ? error : srv_package_store_error(
-        srv_package_install(home, pkg->application, &pkg->receipt, populate, pkg));
+        (dependency ? srv_package_install_dependency : srv_package_install)(
+            home, pkg->application, &pkg->receipt, populate, pkg));
 }
 
 const char *package_upgrade(struct package *pkg, const char *home, struct srv_package_listing *expected) {

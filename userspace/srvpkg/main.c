@@ -2,13 +2,23 @@
 #include "package.h"
 
 #include <srvros/profile_session.h>
+#include <stdio.h>
+
+static void remove_unused(const char *home) {
+    char *args[] = {"srvpkg", "auto-remove", "sweep", NULL};
+    const char *error = package_repository(home, 3, args);
+    if (error) fprintf(stderr, "Automatic dependency removal deferred. %s\n", error);
+}
+
 /* A manual catalog check remains metadata-only. App updates require a
  * successful online catalog check and a second per-installation opt-in. */
 static const char *check_updates(const char *home) {
     char *refresh[] = {"srvpkg", "auto-refresh", "check", NULL};
     char *upgrade[] = {"srvpkg", "auto-update", "check", NULL};
     const char *error = package_repository(home, 3, refresh);
-    return error ? error : package_repository(home, 3, upgrade);
+    if (!error) error = package_repository(home, 3, upgrade);
+    if (!error) remove_unused(home);
+    return error;
 }
 
 #ifdef SRVPKG_HOST
@@ -18,7 +28,6 @@ static const char *check_updates(const char *home) {
 #include "refresh_schedule.h"
 #endif
 
-#include <stdio.h>
 #include <stdlib.h>
 
 static int usage(int error) {
@@ -31,6 +40,7 @@ static int usage(int error) {
           "       srvpkg auto-update enable|disable|status PACKAGE-ID\n"
           "       srvpkg auto-update enable PACKAGE-ID --install-missing\n"
           "       srvpkg auto-update check\n"
+          "       srvpkg auto-remove enable|disable|status|plan|check\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -50,7 +60,7 @@ static int fail(const char *error) {
     return 1;
 }
 
-static int generation_busy(const char *root) {
+int package_generation_busy(const char *root) {
 #ifndef SRVPKG_HOST
     long result = srv_proc_control(SRV_PROC_EXEC_TREE_BUSY, (uintptr_t)root, 0);
     return result < 0 ? -1 : result != 0;
@@ -126,6 +136,9 @@ int main(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
         return rollback_group(home, argc - 3, argv + 3);
     if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
+        (argc == 3 && !strcmp(argv[1], "auto-remove") &&
+         (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status") ||
+          !strcmp(argv[2], "plan") || !strcmp(argv[2], "check"))) ||
         (argc == 3 && !strcmp(argv[1], "auto-refresh") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") ||
           !strcmp(argv[2], "status") || !strcmp(argv[2], "check"))) ||
@@ -164,7 +177,7 @@ int main(int argc, char **argv) {
     }
     if (clean) {
         struct srv_package_cleanup cleaned;
-        const char *error = srv_package_store_error(srv_package_clean(home, generation_busy, &cleaned));
+        const char *error = srv_package_store_error(srv_package_clean(home, package_generation_busy, &cleaned));
         printf("Removed %u generation(s) and %u pending marker(s). Kept %u in use.\n",
             cleaned.generations, cleaned.pending_markers, cleaned.in_use);
         return error ? fail(error) : 0;
@@ -180,12 +193,13 @@ int main(int argc, char **argv) {
         const char *error = srv_package_store_error(srv_package_remove(home, argv[2]));
         if (error) return fail(error);
         printf("Removed %s from profile %s.\n", argv[2], profile.id[0] ? profile.id : profile.home);
+        remove_unused(home);
         return 0;
     }
     struct package *pkg = calloc(1, sizeof(*pkg));
     if (!pkg) return fail("Not enough memory to read the package.");
     const char *error = package_read(pkg, argv[2], inspect ? NULL : home);
-    if (!error && install) error = package_install(pkg, home);
+    if (!error && install) error = package_install(pkg, home, 0);
     if (!error) {
         const struct srv_package_identity *item = &pkg->receipt.package;
         printf("%s\nPackage: %s %s-%u\nApplication: %s\nScope: profile\nPayload: %u bytes\n",

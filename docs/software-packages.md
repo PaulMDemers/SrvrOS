@@ -398,6 +398,41 @@ rejects removal while any active app requires it.
 Run `make vm-missing-dependencies` in SrvrAppRepo to upgrade a standalone
 Postcard to a release that needs Hello and exercise rollback.
 
+### Remove unused dependencies automatically
+
+Removal is off by default and applies to one profile. Preview the current
+candidates before opting in. Enabling the policy alone leaves all apps in place.
+
+```sh
+srvpkg auto-remove status
+srvpkg auto-remove plan
+srvpkg auto-remove enable
+srvpkg auto-remove check
+srvpkg auto-remove disable
+```
+
+A successful `srvpkg remove` or `srvpkg auto-update check` (including the
+desktop worker) triggers a local pass while enabled. Use `check` to retry
+immediately, even offline. A busy repository can defer an automatic pass.
+Manual catalog refresh stays metadata-only.
+
+The store marks a new dependency installed by `install --repo` or
+`--install-missing` with its generation, package ID, signer and archive
+digest. An explicit install of that package, even at the identical release,
+makes it permanent until manually removed. Older and unmarked installations
+stay in place. Any update enrollment record, even a stale one, protects the
+package until cleared with `srvpkg auto-update disable PACKAGE-ID`.
+
+A pass checks active and rollback receipts under the store lock. It skips
+running dependencies and packages with a rollback generation. Removing a
+dependent first can free its own dependencies in the same pass. Shared
+dependencies remain until their last pin disappears. Each removal deactivates
+one package, so an interrupted pass can be retried. Profile data and inactive
+generations remain on disk. Run `srvpkg clean` separately to reclaim space.
+
+Run `make vm-auto-remove` in SrvrAppRepo to verify that rolling back Postcard
+keeps Hello available until Postcard itself is removed.
+
 ### Plan a repository install
 
 `srvpkg plan PACKAGE-ID` downloads and verifies the requested archive and

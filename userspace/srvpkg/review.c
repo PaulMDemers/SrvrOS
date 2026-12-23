@@ -41,7 +41,7 @@ static void *work(void *context) {
     struct review *review = context;
     if (review->phase == VERIFYING)
         review->error = package_read(review->pkg, review->path, review->home);
-    else review->error = package_install(review->pkg, review->home);
+    else review->error = package_install(review->pkg, review->home, 0);
     if (review->phase == VERIFYING && !review->error)
         review->error = package_ready(review->pkg, review->home);
     atomic_store_explicit(&review->done, 1, memory_order_release);
