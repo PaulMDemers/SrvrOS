@@ -13396,3 +13396,14 @@ exclusion, in-flight reader retirement and device visibility remain
 unproven. No native image, mapping, flip, wake, reset, retirement,
 PSR change, VT-d activation or reboot. USB timing and scheduling are
 unchanged. The SSD and Wi-Fi paths were untouched.
+
+### 2026-12-23 · CPU exclusion scope
+
+Starting at 31dd3ba06 with origin/main 66ce84bb9 and open PRs
+inspected. Exercise exact private-page isolation, large-leaf splitting,
+GGTT and control exclusion, competing VMM mutations and restoration in
+a sole-root host fixture using the real VMM and synthetic RAM. Review
+firmware and DMA paths against archived Pro observations. Scope is
+host tests, their dependencies, offline analysis and machine notes.
+No native permission or page-table changes, scheduling or USB changes,
+GPU wake, PSR changes, reset, retirement, VT-d, SSD or Wi-Fi operations.
