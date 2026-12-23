@@ -13184,3 +13184,12 @@ retirement assumptions. No native cache or register access, engine
 retirement, GPU reset, VT-d activation, boot change or device trial.
 Real ownership, visibility and retirement evidence is still required
 before native page flipping.
+
+### 2026-12-23 · Hardware evidence review for two private slots
+
+Starting at a1b75fa25 with origin/main b5e9f9b3f inspected. Recheck
+archived native receipts against the new host model and record the
+specific requirements for cache visibility, retirement and continuous
+exclusion. Scope is offline evidence tooling, host-only cache controls,
+tests and this unit's documentation. No staging, boot, hardware writes
+or changes to the native admission policy.
