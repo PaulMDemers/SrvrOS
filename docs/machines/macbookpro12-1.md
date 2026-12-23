@@ -12324,3 +12324,14 @@ Local evidence in the handoff directory above, SHA-256
 - exit.log `2b8ca2e46a6f8a303050fa1bce38bc9051ef5668fba5bbc7764462aa42ca1c7c`
 - return.json `513452275bf71c8bb91e295c2cfa098a51ebd81c2da9a65e6ff97209fe932db5`
 - oversize.csv `81faa2799b9f3338a3100abcbae7b5121a58b1ff8e51d2ea6060268e0bb0de54`
+
+### 2026-12-22 · Large drag diagnostic scope
+
+Starting at 4b136a5f8 on device/macbookpro12-1/scanout-transfer.
+Fetched origin/main f27de946c, no intervening Pro launch changes.
+Use the previous trial's pins for a controlled comparison. Extend only
+the Pro launch diagnostic, paired desktop, evidence checks and fixtures.
+Preserve the original small-copy reserve, retry bounds and fallback.
+Exercise the new range automatically, then compare large title-bar drags
+and reversals. No production scheduling, 100 Hz tick, USB timing, SSD,
+Wi-Fi, PSR, GPU reset, retirement or VT-d changes.
