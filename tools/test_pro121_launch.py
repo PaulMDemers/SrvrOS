@@ -68,7 +68,7 @@ pro121-launch: 1 0 256 320 100 10 1 0 0 210 211 340 0 0'''
         def score(text,order=250):
             frames=[dict(first_chunk=0,chunks=1,begin_us=5,ordered_us=order)]
             return check(text,data,frames,False)
-        marker=LARGE+'\npro121-tiers: 832 960000 1650 912 1150000 1800'
+        marker=LARGE+'\npro121-launch-tiers: 832 960000 1650 912 1150000 1800'
         self.assertEqual(score(log.replace(DESKTOP,marker))['admitted'],1)
         for invalid in (LARGE,marker.replace('1800','1799',1),marker.replace('912 1150000','911 1150000')):
             with self.assertRaises(ValueError):score(log.replace(DESKTOP,invalid))

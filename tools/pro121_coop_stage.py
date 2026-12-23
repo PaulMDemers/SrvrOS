@@ -53,7 +53,7 @@ def stage(pass_kernel=None,wide=False,launch=False):
                 raise ValueError('missing full-session guard')
             if launch and (b'pro121-turn-end:' not in desktop or b'pro121-rect-end:' not in (target/'srvros.elf').read_bytes()):
                 raise ValueError('missing turn attribution')
-            if launch and b'pro121-tiers:' not in (target/'srvros.elf').read_bytes():
+            if launch and b'pro121-launch-tiers:' not in (target/'srvros.elf').read_bytes():
                 raise ValueError('missing kernel launch tiers')
             tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
             if (tag not in desktop or

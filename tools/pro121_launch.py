@@ -39,7 +39,7 @@ def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False):
 def check(text,writes,frames,vm):
     large=LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
-    tiers=records(text,'pro121-tiers:',6)
+    tiers=records(text,'pro121-launch-tiers:',6)
     if tiers!=([[832,960000,1650,912,1150000,1800]] if large else []):
         raise ValueError('kernel and desktop launch tiers disagree')
     if text.count('pro121-launch-desktop:')!=1 or not (diagonal or DESKTOP in text.splitlines()):
