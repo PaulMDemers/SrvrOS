@@ -50,7 +50,22 @@ leading or trailing whitespace.
 Versions are three decimal integers with up to nine digits each and no leading
 zeroes. Compare the three integers, then the positive packaging revision
 (maximum 2,147,483,647). Each `requires` entry contains an `id`, `version`, and
-`revision` identifying an exact dependency. A manifest carries up to 64 distinct
+`revision`. Those three fields alone pin an exact release. To allow an
+interval, add both `before_version` and `before_revision`. The first
+release is included and the upper bound excluded. For example, this
+requirement accepts Hello from 1.0.0 revision 2 up to, but excluding,
+2.0.0 revision 1.
+
+```json
+{"id":"example.hello","version":"1.0.0","revision":2,"before_version":"2.0.0","before_revision":1}
+```
+
+Both bounds use numeric version and revision order. Empty, reversed or
+partial ranges are invalid. Exact-only installations retain the original
+receipt format. Receipts with ranges store both bounds in format 2.
+Older clients cannot install these manifests or read format 2 receipts.
+
+A manifest carries up to 64 distinct
 dependencies and up to 32 distinct application IDs and paths. An application
 path names one `.app` directory directly under `apps/`. The package verifier
 checks the enclosed bundle and compares its ID with the declaration.
@@ -155,7 +170,7 @@ activate the app. Terminal uses the same transaction through
 to deactivate the package. Search and Open With resolve the active generation.
 
 Install dependencies as separate local packages before installing a package
-that requires them. All exact dependencies must be active in the same
+that requires them. All dependencies must be active in the same
 profile. A change that would break an active package's dependency is refused.
 Upgrade by installing a higher version or revision of the same package for
 the same app ID. A byte-identical active archive can be installed again
@@ -163,7 +178,7 @@ without switching generations. The installer refuses downgrades, changes to
 an existing release, and taking ownership of an independently installed app.
 
 Trusted keys are stored under `$XDG_CONFIG_HOME/srvros/package-keys`. Package
-ownership, the verified signer and archive digest, and exact dependencies
+ownership, the verified signer and archive digest, and dependencies
 are recorded in the app generation. The installer verifies the signed snapshot
 in memory, stages the bundle and receipt, and replaces the profile's active
 record only after staging succeeds. Review checks available space when the
@@ -182,7 +197,7 @@ package ID. Each row includes the package release, application ID, and signer
 fingerprint.
 
 `rollback` reactivates the previous retained release of an active package.
-It checks the retained bundle, package receipt, and exact dependencies before
+It checks the retained bundle, package receipt, and dependencies before
 switching. Rollback swaps the current and previous releases, so repeating it
 reactivates the release you left. Older profile installs with a one-line
 activation record use their newest complete earlier release with a matching
@@ -207,7 +222,7 @@ srvpkg check
 
 These queries use a local snapshot taken under the profile store read lock.
 `show` prints the active package, application, signer, original archive digest,
-dependency mark and exact requirements. It also lists the retained release
+dependency mark and requirements. It also lists the retained release
 and its requirements when present.
 
 `why` follows requirements back to the packages that depend on the selected
@@ -284,7 +299,7 @@ srvpkg auto-remove plan
 
 Marking a package manual clears its dependency mark without reinstalling
 it. Marking it automatic allows future removal only when all other safeguards
-permit it. This requires another active package to pin that exact release,
+permit it. This requires another active package to accept that release,
 a current activation record and no retained rollback release. The mark
 belongs to the current generation. Neither command runs maintenance or
 changes update consent. Holds and mark changes appear in `srvpkg history`.
@@ -485,7 +500,7 @@ releases. A foreground upgrade selects only the named installed packages.
 Each must have a newer release in the same catalog, with the same publisher
 and application ID. Upgrades respect holds and rejected-release thresholds.
 The client checks the catalog and holds again after each download, then
-checks the original activations and exact dependencies under the store
+checks the original activations and dependencies under the store
 lock. Groups of up to 16 packages and 64 MiB of expanded archives activate
 together. Explicitly install any missing dependencies before retrying.
 
@@ -549,7 +564,7 @@ application ID, signing key and installed generation. The client downloads
 only newer releases. It verifies the archive against the signed catalog
 and requires the installed publisher's key to remain trusted. It checks
 consent and catalog freshness again after download. The store rechecks
-the activation and exact dependencies under its writer lock. Changes
+the activation and dependencies under its writer lock. Changes
 that would break another app require compatible updates for all affected
 apps. Installing a missing package requires separate consent.
 
@@ -580,7 +595,7 @@ missing dependencies, and the decision. A hold, paused source, missing enrollmen
 absent catalog entry or rejected release explains why a package is skipped.
 `Resume` means the cached version exceeds the rejection threshold. Use
 `srvpkg auto-update check` to refresh and try all eligible packages. That
-step verifies the publisher, application ID and exact dependencies in the
+step verifies the publisher, application ID and dependencies in the
 downloaded archives and rechecks consent before activation. The package
 filter applies only to the preview.
 
@@ -607,7 +622,7 @@ trigger recovery. With this setting, recovery ends once the program starts.
 Manual installs are excluded. Coordinated updates require a separate opt-in.
 
 Recovery checks the retained executable, both receipts, publisher identity,
-release order and exact dependency pins. A busy store or repository, a pending
+release order and dependency constraints. A busy store or repository, a pending
 group activation, or invalid recovery data prevents the switch. Retry the
 launch after contention clears. The failed request still returns an error.
 Launch the app again to use the restored release. Arguments and document
@@ -671,7 +686,7 @@ Status reports the rejected release while updates are suspended. The
 profile records the rejected and restored generations separately from
 the package files. The updater matches this record against the original
 enrollment, HTTPS source, trust settings, application and publisher.
-The usual verification and exact dependency checks still apply. A failed
+The usual verification and dependency checks still apply. A failed
 download leaves the suspension in place. A successful upgrade renews the
 original policy, including any permission to install missing dependencies.
 
@@ -735,7 +750,7 @@ active generation and previous generation if present. An independent
 update in the same catalog check stays outside the group.
 
 If any upgraded app fails, the store rechecks consent, all copies of the group
-record, the installed and retained receipts, and exact dependencies across
+record, the installed and retained receipts, and dependencies across
 the profile. A changed member, a damaged fallback or a new incompatible
 pin blocks recovery for the entire group. No network access is needed.
 
@@ -744,7 +759,7 @@ even if the process exits while writing individual markers. The next writer
 finishes the operation. The failed versions become eligible for cleanup
 and cannot be selected by another rollback. Each restored package waits
 for a release newer than its own rejected version. The proposed set must
-still satisfy every exact pin.
+still satisfy every constraint.
 Run `make vm-coordinated-rollback` in SrvrAppRepo to test this with Hello
 and Postcard.
 
@@ -765,7 +780,7 @@ Use `srvpkg auto-update enable example.postcard` without the flag to keep
 upgrading Postcard while turning off new installations. Use
 `srvpkg auto-update disable example.postcard` to stop both.
 
-The updater follows exact requirements in verified package manifests,
+The updater follows requirements in verified package manifests,
 including transitive requirements. Each missing package must be available
 at the pinned release in the same HTTPS catalog and signed by the same
 trusted key as its requesting package. The 16-package and 64 MiB limits
@@ -861,9 +876,10 @@ after a Postcard crash.
 ### Plan a repository install
 
 `srvpkg plan PACKAGE-ID` downloads and verifies the requested archive and
-reads exact requirements from its signed manifest. It reuses active releases
-only when ID, version and revision match. Remaining requirements must match
-the current catalog exactly. The command shows dependencies first, with
+reads requirements from its signed manifest. It prefers a matching active
+release. If any new parent needs a different release, the selected source's
+catalog must provide one satisfying every new parent. Existing packages
+also constrain upgrades. The command shows dependencies first, with
 `Keep` for satisfied dependencies and `Install` for verified candidates.
 A preview does not activate anything or keep the downloaded files.
 
@@ -877,7 +893,7 @@ srvapp run example.postcard -- --check
 
 The install command performs its own verification and keeps each verified
 payload in memory until activation. It refuses cycles, conflicting requirements,
-unavailable exact releases, and duplicate application ownership before
+unavailable releases, and duplicate application ownership before
 installing any packages. Shared requirements are processed once. Each plan
 allows up to 16 downloads and 64 MiB of expanded tar archives.
 
@@ -907,7 +923,7 @@ the rebuilt TinyCC to compile the TLS libraries inside SrvrOS.
 
 For existing local fixtures, `srvpkg update http://IPv4:PORT ROOT-FILE`
 still works in a profile that has never accepted HTTPS. Plain HTTP exposes
-requests and can be disrupted. Version ranges remain open.
+requests and can be disrupted.
 
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and

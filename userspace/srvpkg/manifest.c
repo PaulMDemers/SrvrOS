@@ -94,19 +94,21 @@ static int revision(const char **p, uint32_t *out) {
     return number(p, out, INT32_MAX) && *out > 0;
 }
 
-static int dependency(const char **p, struct srv_package_identity *item) {
-    static const char *const names[] = {"id","version","revision"};
+static int dependency(const char **p, struct srv_package_identity *item, struct srv_package_bound *before) {
+    static const char *const names[] = {"id","version","revision","before_version","before_revision"};
     unsigned seen = 0;
     if (!token(p, '{')) return 0;
     do {
-        switch (field(p, names, 3, &seen)) {
+        switch (field(p, names, 5, &seen)) {
         case 0: if (!id(p, item->id)) return 0; break;
         case 1: if (!release(p, item->version)) return 0; break;
         case 2: if (!revision(p, &item->revision)) return 0; break;
+        case 3: if (!release(p, before->version)) return 0; break;
+        case 4: if (!revision(p, &before->revision)) return 0; break;
         default: return 0;
         }
     } while (token(p, ','));
-    return seen == 7 && token(p, '}');
+    return (seen == 7 || seen == 31) && token(p, '}') && srv_package_range_valid(item, before);
 }
 
 static int dependencies(const char **p, struct srv_package_receipt *receipt) {
@@ -114,7 +116,7 @@ static int dependencies(const char **p, struct srv_package_receipt *receipt) {
     if (token(p, ']')) return 1;
     do {
         if (receipt->dependencies == SRV_PACKAGE_DEPENDENCIES ||
-            !dependency(p, receipt->requires + receipt->dependencies)) return 0;
+            !dependency(p, receipt->requires + receipt->dependencies, receipt->before + receipt->dependencies)) return 0;
         receipt->dependencies++;
     } while (token(p, ','));
     return token(p, ']');

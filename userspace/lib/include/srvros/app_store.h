@@ -19,11 +19,17 @@ struct srv_package_identity {
     char id[SRV_BUNDLE_ID], version[32];
     uint32_t revision;
 };
+struct srv_package_bound {
+    char version[32];
+    uint32_t revision;
+};
 struct srv_package_receipt {
     struct srv_package_identity package;
     char archive[65], signer[65];
     unsigned dependencies;
     struct srv_package_identity requires[SRV_PACKAGE_DEPENDENCIES];
+    /* Empty for an exact pin. Otherwise requires is inclusive, before exclusive. */
+    struct srv_package_bound before[SRV_PACKAGE_DEPENDENCIES];
 };
 enum srv_package_store_result {
     SRV_PACKAGE_STORED, SRV_PACKAGE_MISSING, SRV_PACKAGE_CONFLICT,
@@ -46,6 +52,9 @@ struct srv_package_listing {
     char application[SRV_BUNDLE_ID], signer[65];
     char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
 };
+int srv_package_range_valid(const struct srv_package_identity *from, const struct srv_package_bound *before);
+int srv_package_satisfies(const struct srv_package_receipt *parent, unsigned index,
+                          const struct srv_package_identity *release);
 int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b);
 /* Upgrade only the observed installation. On success return its new activation. */
 enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,

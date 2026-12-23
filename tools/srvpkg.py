@@ -105,6 +105,18 @@ def validated_path(value):
     return components
 
 
+def release_tuple(item, prefix=""):
+    return (*map(int, item[prefix + "version"].split(".")), item[prefix + "revision"])
+
+
+def satisfies(pin, item):
+    if pin["id"] != item["id"]:
+        return False
+    if "before_version" in pin:
+        return release_tuple(pin) <= release_tuple(item) < release_tuple(pin, "before_")
+    return release_tuple(item) == release_tuple(pin)
+
+
 def validate_metadata(meta):
     exact(meta, "id name version revision platform abi scope requires applications", "package metadata")
     require(package_id(meta["id"]), "invalid package ID")
@@ -118,10 +130,14 @@ def validate_metadata(meta):
     require(type(meta["requires"]) is list and len(meta["requires"]) <= 64, "invalid dependencies")
     dependencies = {meta["id"]}
     for dependency in meta["requires"]:
-        exact(dependency, "id version revision", "dependency")
+        bounded = isinstance(dependency, dict) and "before_version" in dependency
+        exact(dependency, "id version revision" + (" before_version before_revision" if bounded else ""), "dependency")
         key = dependency["id"]
         require(package_id(key) and key not in dependencies and version(dependency["version"])
                 and integer(dependency["revision"], 1, 2**31 - 1), "invalid or duplicate dependency")
+        if bounded:
+            require(version(dependency["before_version"]) and integer(dependency["before_revision"], 1, 2**31 - 1)
+                    and release_tuple(dependency) < release_tuple(dependency, "before_"), "invalid dependency range")
         dependencies.add(key)
     apps = meta["applications"]
     require(type(apps) is list and len(apps) <= 32, "invalid applications list")

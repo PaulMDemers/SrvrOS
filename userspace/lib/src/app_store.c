@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -574,7 +575,8 @@ static int receipt_valid(const struct srv_package_receipt *receipt) {
         !digest_valid(receipt->signer) || receipt->dependencies > SRV_PACKAGE_DEPENDENCIES) return 0;
     for (unsigned i = 0; i < receipt->dependencies; i++) {
         const struct srv_package_identity *dependency = receipt->requires + i;
-        if (!identity_valid(dependency) || !strcmp(dependency->id, receipt->package.id)) return 0;
+        if (!identity_valid(dependency) || !strcmp(dependency->id, receipt->package.id) ||
+            !srv_package_range_valid(dependency, receipt->before + i)) return 0;
         for (unsigned j = 0; j < i; j++)
             if (!strcmp(dependency->id, receipt->requires[j].id)) return 0;
     }
@@ -582,6 +584,8 @@ static int receipt_valid(const struct srv_package_receipt *receipt) {
 }
 
 static const char receipt_format[] = "SRVPKG-RECEIPT-1\n";
+static const char range_format[] = "SRVPKG-RECEIPT-2\n";
+#define EXACT_RECEIPT_BYTES offsetof(struct srv_package_receipt, before)
 
 static int read_receipt(const char *bundle, struct srv_package_receipt *receipt) {
     int root = store_directory(bundle, 0);
@@ -593,12 +597,16 @@ static int read_receipt(const char *bundle, struct srv_package_receipt *receipt)
     char format[sizeof(receipt_format)];
     struct stat st;
     int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
-        st.st_size == (off_t)(sizeof(format) + sizeof(*receipt)) &&
-        read_retry(fd, format, sizeof(format)) == (ssize_t)sizeof(format) &&
-        !memcmp(format, receipt_format, sizeof(format));
+        read_retry(fd, format, sizeof(format)) == (ssize_t)sizeof(format);
+    size_t bytes = sizeof(*receipt);
+    if (ok && !memcmp(format, receipt_format, sizeof(format))) {
+        bytes = EXACT_RECEIPT_BYTES;
+        memset(receipt->before, 0, sizeof(receipt->before));
+    } else if (ok && memcmp(format, range_format, sizeof(format))) ok = 0;
+    if (ok && st.st_size != (off_t)(sizeof(format) + bytes)) ok = 0;
     size_t used = 0;
-    while (ok && used < sizeof(*receipt)) {
-        ssize_t n = read_retry(fd, (char *)receipt + used, sizeof(*receipt) - used);
+    while (ok && used < bytes) {
+        ssize_t n = read_retry(fd, (char *)receipt + used, bytes - used);
         if (n <= 0) ok = 0;
         else used += (size_t)n;
     }
@@ -606,8 +614,7 @@ static int read_receipt(const char *bundle, struct srv_package_receipt *receipt)
     return ok && receipt_valid(receipt) ? 1 : -1;
 }
 
-int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b) {
-    const char *left = a->version, *right = b->version;
+static int compare_versions(const char *left, uint32_t a, const char *right, uint32_t b) {
     for (unsigned i = 0; i < 3; i++) {
         char *end_left, *end_right;
         unsigned long x = strtoul(left, &end_left, 10);
@@ -618,7 +625,29 @@ int srv_package_compare_release(const struct srv_package_identity *a, const stru
             right = end_right + 1;
         }
     }
-    return (a->revision > b->revision) - (a->revision < b->revision);
+    return (a > b) - (a < b);
+}
+
+int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b) {
+    return compare_versions(a->version, a->revision, b->version, b->revision);
+}
+
+int srv_package_range_valid(const struct srv_package_identity *from, const struct srv_package_bound *before) {
+    if (!before->revision) return !*before->version;
+    return before->revision <= INT32_MAX && memchr(before->version, 0, sizeof(before->version)) &&
+        srv_package_version_valid(before->version) &&
+        compare_versions(from->version, from->revision, before->version, before->revision) < 0;
+}
+
+int srv_package_satisfies(const struct srv_package_receipt *parent, unsigned index,
+                          const struct srv_package_identity *release) {
+    if (index >= parent->dependencies) return 0;
+    const struct srv_package_identity *from = parent->requires + index;
+    const struct srv_package_bound *before = parent->before + index;
+    if (strcmp(from->id, release->id)) return 0;
+    int order = srv_package_compare_release(from, release);
+    if (!before->revision) return !order;
+    return order <= 0 && compare_versions(release->version, release->revision, before->version, before->revision) < 0;
 }
 
 static enum srv_package_store_result package_scan(const char *home, const char *store,
@@ -697,13 +726,12 @@ static enum srv_package_store_result package_scan(const char *home, const char *
             }
         }
         for (unsigned i = 0; candidate && i < candidate->dependencies; i++) {
-            const struct srv_package_identity *req = candidate->requires + i;
-            if (!strcmp(req->id, installed.package.id) && !srv_package_compare_release(req, &installed.package))
+            if (srv_package_satisfies(candidate, i, &installed.package))
                 matched |= UINT64_C(1) << i;
         }
         for (unsigned i = 0; i < installed.dependencies; i++) {
             const struct srv_package_identity *req = installed.requires + i;
-            if (!strcmp(req->id, id) && (!candidate || srv_package_compare_release(req, &candidate->package)))
+            if (!strcmp(req->id, id) && (!candidate || !srv_package_satisfies(&installed, i, &candidate->package)))
                 breaks_dependency = 1;
         }
     }
@@ -717,8 +745,7 @@ static enum srv_package_store_result package_scan(const char *home, const char *
         if (*group[i].active->current) continue;
         const struct srv_package_identity *added = &group[i].receipt->package;
         for (unsigned j = 0; j < candidate->dependencies; j++) {
-            const struct srv_package_identity *req = candidate->requires + j;
-            if (!strcmp(req->id, added->id) && !srv_package_compare_release(req, added))
+            if (srv_package_satisfies(candidate, j, added))
                 matched |= UINT64_C(1) << j;
         }
     }
@@ -791,8 +818,11 @@ static enum srv_package_store_result stage_package(int app, const char *app_path
     }
     if (ok) {
         int fd = openat(stage, SRV_PACKAGE_RECEIPT, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        ok = fd >= 0 && write_all(fd, receipt_format, sizeof(receipt_format)) &&
-            write_all(fd, receipt, sizeof(*receipt)) && sync_file(fd);
+        int ranges = 0;
+        for (unsigned i = 0; i < receipt->dependencies; i++)
+            if (receipt->before[i].revision) ranges = 1;
+        ok = fd >= 0 && write_all(fd, ranges ? range_format : receipt_format, sizeof(receipt_format)) &&
+            write_all(fd, receipt, ranges ? sizeof(*receipt) : EXACT_RECEIPT_BYTES) && sync_file(fd);
         if (fd >= 0 && close(fd)) ok = 0;
     }
     if (stage >= 0 && close(stage)) ok = 0;
@@ -1123,7 +1153,7 @@ static enum srv_package_store_result change_group(const char *home, const char *
             for (unsigned k = 0; k < parent->dependencies; k++) {
                 const struct srv_package_identity *pin = parent->requires + k;
                 if (strcmp(pin->id, added->package.id)) continue;
-                if (srv_package_compare_release(pin, &added->package) || strcmp(parent->signer, added->signer))
+                if (!srv_package_satisfies(parent, k, &added->package) || strcmp(parent->signer, added->signer))
                     return SRV_PACKAGE_DEPENDENCY;
                 needed = 1;
             }
@@ -1360,8 +1390,7 @@ static enum srv_package_store_result mark_locked(const char *store, const struct
         for (unsigned i = 0; i < inventory->count && !pinned; i++) {
             if (!read_detail(store, inventory->items + i, &detail, root)) return SRV_PACKAGE_STORAGE;
             for (unsigned j = 0; j < detail.active.dependencies; j++) {
-                const struct srv_package_identity *pin = detail.active.requires + j;
-                if (!strcmp(pin->id, id) && !srv_package_compare_release(pin, &item->package)) pinned = 1;
+                if (srv_package_satisfies(&detail.active, j, &item->package)) pinned = 1;
             }
         }
         if (!pinned) return SRV_PACKAGE_DEPENDENCY;
@@ -1983,7 +2012,7 @@ const char *srv_package_store_error(enum srv_package_store_result result) {
     case SRV_PACKAGE_STORED: return NULL;
     case SRV_PACKAGE_MISSING: return "Package is not active in this profile.";
     case SRV_PACKAGE_CONFLICT: return "Package conflicts with an active application or release.";
-    case SRV_PACKAGE_DEPENDENCY: return "An exact package dependency would be unsatisfied.";
+    case SRV_PACKAGE_DEPENDENCY: return "An exact package dependency or version range would be unsatisfied.";
     case SRV_PACKAGE_INVALID: return "Invalid application or installation path.";
     case SRV_PACKAGE_NO_ROLLBACK: return "No rollback release is recorded for this package.";
     default: return "Package storage is unavailable or full.";

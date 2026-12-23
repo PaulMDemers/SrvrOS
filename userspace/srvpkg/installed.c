@@ -10,10 +10,21 @@ static unsigned index_of(const struct srv_package_inventory *inventory, const ch
     return inventory->count;
 }
 
+void package_requirement(const struct srv_package_receipt *receipt, unsigned index,
+                         char out[PACKAGE_REQUIREMENT_BYTES]) {
+    const struct srv_package_identity *pin = receipt->requires + index;
+    const struct srv_package_bound *before = receipt->before + index;
+    if (before->revision)
+        snprintf(out, PACKAGE_REQUIREMENT_BYTES, "%s >=%s-%u <%s-%u", pin->id, pin->version, pin->revision,
+                 before->version, before->revision);
+    else snprintf(out, PACKAGE_REQUIREMENT_BYTES, "%s %s-%u", pin->id, pin->version, pin->revision);
+}
+
 static void show_pins(const struct srv_package_receipt *receipt, const char *label) {
     for (unsigned i = 0; i < receipt->dependencies; i++) {
-        const struct srv_package_identity *pin = receipt->requires + i;
-        printf("%s: %s %s-%u\n", label, pin->id, pin->version, pin->revision);
+        char description[PACKAGE_REQUIREMENT_BYTES];
+        package_requirement(receipt, i, description);
+        printf("%s: %s\n", label, description);
     }
 }
 
@@ -37,8 +48,10 @@ static int explain_pin(const struct srv_package_receipt *parent, const char *id,
     for (unsigned i = 0; i < parent->dependencies; i++) {
         const struct srv_package_identity *pin = parent->requires + i;
         if (!strcmp(pin->id, id)) {
-            printf("%s %s %s-%u requires %s %s-%u\n", kind, parent->package.id,
-                   parent->package.version, parent->package.revision, id, pin->version, pin->revision);
+            char description[PACKAGE_REQUIREMENT_BYTES];
+            package_requirement(parent, i, description);
+            printf("%s %s %s-%u requires %s\n", kind, parent->package.id,
+                   parent->package.version, parent->package.revision, description);
             return 1;
         }
     }
@@ -78,10 +91,12 @@ static const char *check(const struct srv_package_snapshot *snapshot) {
             const struct srv_package_identity *pin = parent->requires + j;
             unsigned k = index_of(inventory, pin->id);
             pins++;
-            if (k < inventory->count && !srv_package_compare_release(pin, &inventory->items[k].package))
+            if (k < inventory->count && srv_package_satisfies(parent, j, &inventory->items[k].package))
                 continue;
             errors++;
-            fprintf(stderr, "%s requires %s %s-%u", parent->package.id, pin->id, pin->version, pin->revision);
+            char description[PACKAGE_REQUIREMENT_BYTES];
+            package_requirement(parent, j, description);
+            fprintf(stderr, "%s requires %s", parent->package.id, description);
             if (k == inventory->count) fputs(" (missing).\n", stderr);
             else fprintf(stderr, " (installed %s-%u).\n", inventory->items[k].package.version,
                          inventory->items[k].package.revision);
