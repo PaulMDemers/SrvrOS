@@ -94,36 +94,32 @@ void pmm_free_frame_range(uint64_t a,uint64_t n) {
 
 static bool desk_guard(void) {
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
-    if(revoked)return false;
+    if(revoked || !memory_open || !memory_held(&desk))return false;
 #endif
     return root==desk.root && !interrupts && display_access_pinned(&desk.token);
 }
 static bool desk_readers(void) { return error!=READER; }
 static bool desk_vector(bool bound) {
-    assert(desk_guard());
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
-    if(!model_layout() || bound!=published || !visible)return false;
-    for(unsigned i=0;i<MODEL_FENCE;i++)if(ggtt[i]!=initial_pte(i))return false;
-    for(unsigned i=MODEL_RING;i<MODEL_RING+16;i++)if(ggtt[i]!=initial_pte(i))return false;
-    for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++)
-        if(table[b][i]!=expected_pte(b,i,bound))return false;
+    return desk_guard() && memory_vector(bound);
 #else
+    assert(desk_guard());
     for (unsigned b=0;b<2;b++) for (unsigned i=0;i<DESK_PAGES;i++)
         if (table[b][i]!=desk_entry(b,i,bound)) return false;
-#endif
     return true;
+#endif
 }
 static enum intel_gt_write desk_exchange(unsigned b,unsigned i,uint64_t old,uint64_t next) {
-    assert(!live && !programmed && table[b][i]==old);
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
-    assert(model_layout() && old==expected_pte(b,i,published) && next==expected_pte(b,i,!published));
-    if(cut==b*DESK_PAGES+i+1) {
-        if(!after_store)return GT_WRITE_NONE;
-        table[b][i]=next;
-        return GT_WRITE_UNCERTAIN;
-    }
-#endif
+    bool inject=cut==b*DESK_PAGES+i+1;
+    if(inject && !after_store)return GT_WRITE_NONE;
+    enum intel_gt_write result=memory_exchange(b,i,old,next);
+    if(result!=GT_WRITE_DONE)return result;
+    if(inject)return GT_WRITE_UNCERTAIN;
+#else
+    assert(!live && !programmed && table[b][i]==old);
     table[b][i]=next;
+#endif
     if (error==PARTIAL && b && i==35) return GT_WRITE_UNCERTAIN;
     return GT_WRITE_DONE;
 }
@@ -132,7 +128,7 @@ static bool desk_invalidate(void) {
     if(error==INVALIDATE)return false;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     if(published && mode==MODEL_RESTORE_INVALIDATE)return false;
-    published=!published;
+    return memory_invalidate(published && mode==MODEL_STALE_TRANSLATION);
 #endif
     return true;
 }
@@ -266,6 +262,8 @@ int main(int argc,char **argv) {
     interrupts=false;
     assert(claim() && !desk.claim_yields && display_access_pin(&desk.token));
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(mode==MODEL_ACQUIRE) {model_acquisition_tests();return 0;}
+    assert(memory_acquire(0));
     model_refusals();
 #endif
     assert(display_present_prepare_owned(&fb,&desk_backend,&desk.token));
@@ -274,6 +272,7 @@ int main(int argc,char **argv) {
 #endif
     interrupts=true;root=0x2000;
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST) {model_lifetime_tests();return 0;}
     if(mode==MODEL_DRAG) {model_drag();return 0;}
     if(mode>=MODEL_FLUSH) {model_failure();return 0;}
 #else
@@ -362,8 +361,10 @@ int main(int argc,char **argv) {
                 else assert(!mask_stores && !desk.acknowledgements);
             }
             assert(desk.stores==8*DESK_PAGES && desk.invalidations==4);
+#ifndef SRVROS_PRO121_DESKTOP_MODEL
             assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
             assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
+#endif
         }
     }
     if (mode && mode<INHERITED) {

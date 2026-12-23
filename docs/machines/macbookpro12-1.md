@@ -12991,3 +12991,54 @@ Model both 4,160-page slots, partial GGTT pages and checked cleanup.
 Scope is the host test tools and their Makefile rule. Next checkpoint
 is host rotation, fault injection and Air regressions. No native grants,
 driver changes, boot staging or physical testing.
+
+#### Two private graphics memory reservations in the host desktop
+
+The [Pro host adapter](../../tools/pro121_graphics_memory.h) now holds
+two separate driver intervals and full-length child loans in
+[scanout_space](../../kernel/src/scanout_space.c). The inherited 34 MiB
+fence stays registered. Both temporary grants are explicit simulation
+inputs. No scratch or repeated entry grants ownership. The model checks
+the original objects, serials, display epoch, root and pinned display
+token. The loans block overlapping borrowers and early parent release.
+
+The 0x20000000 and 0x22000000 GPU addresses each cover 4,160 pages.
+Each uses nine synthetic 4 KiB GGTT views. Only 64 entries in the ninth
+are writable by the adapter. It checks view identity, root, writable
+access and modeled UC table / WB RAM attributes. Six disjoint backing
+runs total 32.5 MiB. Before filling RAM and before freeing it, the
+shared Broadwell alias checker scans all 1,048,576 entries for each run.
+The shared GPU-only entry planner and checked exchange operate on RAM.
+Simulated translation state changes separately from the table. Clean
+release requires return to the original, completed display retirement,
+both restored vectors and a matching translation for every page.
+
+Run `make test-pro121-private-desktop`. Modes 0–27 now exercise the
+adapter. The new cases cover these boundaries.
+
+| Mode | Expected result |
+|---|---|
+| 28 | Unwind all 28 acquisition failure positions. Refuse grant conflicts, stale loans, aliased backing, overlapping physical spans and all 896 neighboring entries. |
+| 29 | Lose the second slot's ninth view after the first frame. Stop before another tile copy or plane arm and retain both slots. |
+| 30 | Simulate reported invalidation completion with the last translation still private. Refuse disposal despite restored PTEs. |
+| 31 | Add an external alias after restoration. Refuse release until the test removes that alias and the full check passes again. |
+
+The [Pro private RAM diagnostic](../../kernel/src/drivers/pro121_private.inc)
+uses allocations above 4 GiB. The [shared planner](../../kernel/diagnostics/intel_bdw_ggtt.c)
+accepts only low physical addresses. The desktop fixture deliberately
+uses synthetic low spans and refuses a span straddling 4 GiB. No address
+is truncated. A native adapter would need separately qualified backing
+and cache policy, continuous firmware, engine and DMA exclusion, and
+independent proof of translation and reader retirement. The full-table
+sweeps and simulated invalidation provide no such hardware evidence.
+
+Host validation passed on 2026-12-23. All 32 Pro desktop modes passed,
+including 33,280 interruptions before and after individual bind and
+restore stores and 32 moving frames with full pixel and previous-front
+comparisons. Both 22-mode Air desktop suites, desktop boot and drag
+checks, the Pro private RAM, single-flip ownership, original-plus-one,
+reader and reader event tests, Broadwell surface and scanout space tests
+passed. Normal Pro refusal and freestanding exclusion passed. GCC
+AddressSanitizer and UndefinedBehaviorSanitizer with leak detection
+passed modes 0, 6, 7 and 23–31. No guest or native run. Hardware grants
+remain zero and no boot, kernel or device policy changed.

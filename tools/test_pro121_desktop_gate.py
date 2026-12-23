@@ -53,4 +53,6 @@ with tempfile.TemporaryDirectory() as temp:
                                 cwd=root,capture_output=True,text=True)
         if not result.returncode or 'Pro rotation is restricted' not in result.stderr:
             raise SystemExit(f'Expected host-only refusal for {src}: {result.stderr}')
+        if src.startswith('tools/') and 'Pro graphics memory is restricted' not in result.stderr:
+            raise SystemExit(f'Expected host-only memory adapter refusal: {result.stderr}')
 print('PASS normal Pro refusal, simulated extent checks, freestanding exclusion')

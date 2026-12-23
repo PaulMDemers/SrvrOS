@@ -9,7 +9,8 @@ _Static_assert(DESK_SOURCE==0x09ff063f && DESK_CONTROL==0x98000400 &&
 
 enum { MODEL_ENTRIES=1<<20, MODEL_FENCE=8704, MODEL_RING=16111,
        MODEL_ALIAS=16383, MODEL_APERTURE=65536, MODEL_CANARY=0x79a531bd };
-static uint64_t ggtt[MODEL_ENTRIES], *table[2];
+_Alignas(4096) static uint64_t ggtt[MODEL_ENTRIES];
+static uint64_t *table[2]; /* Raw test oracle and fault injection only. */
 static uint32_t recovery[MODEL_FENCE*1024], ring_image[16*1024];
 static uint32_t *allocation[2][3];
 static const unsigned pages[]={1400,1400,1360};
@@ -19,8 +20,9 @@ static const uint64_t pa[2][3]={
     {0x63000000,0x61000000,0x65000000}
 };
 enum { MODEL_CUTS=22, MODEL_FLUSH, MODEL_REVOKE, MODEL_RESTORE_INVALIDATE,
-       MODEL_RESTORE_WRITE, MODEL_DRAG };
-static unsigned published, seen_flushes, claimed, cut, mode;
+       MODEL_RESTORE_WRITE, MODEL_DRAG, MODEL_ACQUIRE, MODEL_VIEW_LOST,
+       MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS };
+static unsigned published, seen_flushes, cut, mode;
 static bool after_store, revoked;
 static bool visible=true;
 static uint64_t initial_pte(unsigned index) {
@@ -32,18 +34,7 @@ static bool ranges(uint64_t a,uint64_t b) {
            b>=MODEL_APERTURE*4096ull && a<=limit-DESK_BYTES && b<=limit-DESK_BYTES &&
            (a+DESK_BYTES<=b || b+DESK_BYTES<=a);
 }
-static bool model_layout(void) {
-    if(claimed!=3 || !ranges(desk_gpu[0],desk_gpu[1]))return false;
-    for(unsigned b=0;b<2;b++) {
-        if(table[b]!=ggtt+desk_gpu[b]/4096)return false;
-        for(unsigned i=0;i<3;i++) {
-            const struct bdw_band *band=&desk.bands[b][i];
-            if(!allocation[b][i] || band->words!=allocation[b][i] ||
-               band->pages!=pages[i] || desk.band_pa[b][i]!=pa[b][i])return false;
-        }
-    }
-    return true;
-}
+#include "pro121_graphics_memory.h"
 /* Compute an independent expected entry without calling desk_entry. */
 static uint64_t expected_pte(unsigned b,unsigned i,bool bound) {
     if(!bound)return initial_pte(desk_gpu[b]/4096+i);
@@ -63,25 +54,15 @@ static void model_init(void) {
     for(unsigned i=0;i<MODEL_ENTRIES;i++)ggtt[i]=initial_pte(i);
     for(unsigned i=0;i<MODEL_FENCE*1024;i++)recovery[i]=0xdeadbeefu^i;
     for(unsigned i=0;i<16*1024;i++)ring_image[i]=MODEL_CANARY^i;
-    for(unsigned b=0;b<2;b++) {
-        table[b]=ggtt+desk_gpu[b]/4096;
-        for(unsigned n=0;n<3;n++) {
-            uint32_t *p=aligned_alloc(4096,pages[n]*4096u);
-            assert(p && pages[n]==bdw_band_pages(DESK_PANEL,n));
-            allocation[b][n]=p;
-            for(unsigned j=0;j<pages[n]*1024;j++)p[j]=MODEL_CANARY;
-            desk.bands[b][n]=(struct bdw_band){p,pages[n]};
-            desk.band_pa[b][n]=pa[b][n];
-        }
-        claimed|=1u<<b;
-    }
-    assert(model_layout());
+    assert(scanout_interval_protect_boot_framebuffer(MODEL_ENDPOINT));
+    for(unsigned b=0;b<2;b++)table[b]=ggtt+span(b).first;
 }
 static void model_check_frame(const uint32_t *pixels) {
     unsigned b=desk.front;
     /* Resolve each live tile via the simulated GGTT, then compare all pixels. */
     for(unsigned i=0;i<4000;i++) {
         assert(ggtt[live/4096+i]==expected_pte(b,i,true));
+        assert(slots[b].translation[i]==expected_pte(b,i,true));
         uint32_t *tile=model_page(b,i);
         for(unsigned y=0;y<8;y++)
             assert(!memcmp(tile+y*128,pixels+(i/20*8+y)*2560+i%20*128,512));
@@ -103,7 +84,7 @@ static void model_flush(unsigned b,uint32_t *p) {
     if(mode==MODEL_REVOKE && flushes==1399)revoked=true;
 }
 static void model_preserved(bool success) {
-    assert(model_layout());
+    assert(memory_open && memory_held(&desk));
     for(unsigned i=0;i<MODEL_FENCE*1024;i++)assert(recovery[i]==(0xdeadbeefu^i));
     for(unsigned i=0;i<16*1024;i++)assert(ring_image[i]==(MODEL_CANARY^i));
     for(unsigned i=0;i<MODEL_ENTRIES;i++) {
@@ -117,20 +98,31 @@ static void model_preserved(bool success) {
     }
 }
 static void model_finish(bool success) {
+    struct service_window window=service_window_begin();
+    uint64_t prior=root;
+    vmm_switch_address_space(desk.root);
     model_preserved(success);
     if(success) {
         assert(!live && !programmed && !published && visible && seen_flushes==flushes);
-        for(unsigned b=0;b<2;b++)for(unsigned n=0;n<3;n++)free(allocation[b][n]);
-        claimed=0;
-    } else assert(desk.fault && poisoned && display_access_pinned(&desk.token));
+        assert(memory_close() && !memory_open && !memory_epoch);
+        assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
+        assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
+    } else {
+        assert(desk.fault && poisoned && display_access_pinned(&desk.token));
+        assert(!memory_close() && memory_held(&desk));
+    }
+    vmm_switch_address_space(prior);
+    service_window_end(window);
 }
-
 
 /* The model supplies all six allocations independently of the descriptors
  * consumed by the backend. Reject descriptor aliases before the first store. */
 static void model_refusals(void) {
     for(unsigned b=0;b<2;b++)for(unsigned n=0;n<3;n++) {
         struct bdw_band *band=&desk.bands[b][n];
+        slots[b].ram[n]=MODEL_UC;
+        assert(!desk_prepare(0xb0000000,2560,1600));
+        slots[b].ram[n]=MODEL_WB;
         band->words=allocation[1-b][n];
         assert(!desk_prepare(0xb0000000,2560,1600));
         band->words=allocation[b][n];
@@ -141,9 +133,30 @@ static void model_refusals(void) {
         assert(!desk_prepare(0xb0000000,2560,1600));
         desk.band_pa[b][n]=pa[b][n];
     }
-    claimed=1;
-    assert(!desk_prepare(0xb0000000,2560,1600));
-    claimed=3;
+    for(unsigned b=0;b<2;b++) {
+        struct pro_slot *s=&slots[b];
+        ++s->grant_id;
+        assert(!desk_prepare(0xb0000000,2560,1600));
+        --s->grant_id;
+        ++s->loan_id;
+        assert(!desk_prepare(0xb0000000,2560,1600));
+        --s->loan_id;
+        for(unsigned j=0;j<VIEWS;j++) {
+            struct pro_view saved=s->view[j];
+            s->view[j]=slots[1-b].view[j];
+            assert(!desk_prepare(0xb0000000,2560,1600));
+            s->view[j]=saved;
+            s->view[j].cache=MODEL_WB;
+            assert(!desk_prepare(0xb0000000,2560,1600));
+            s->view[j]=saved;
+            s->view[j].root=0x2000;
+            assert(!desk_prepare(0xb0000000,2560,1600));
+            s->view[j]=saved;
+            s->view[j].writable=false;
+            assert(!desk_prepare(0xb0000000,2560,1600));
+            s->view[j]=saved;
+        }
+    }
     assert(!desk.stores && !arms && !desk.prepared);
 }
 
@@ -155,8 +168,10 @@ static void model_exchange_cuts(void) {
         published=desk.bound=bound;
         for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++)
             snapshot[b][i]=expected_pte(b,i,bound);
+        for(unsigned b=0;b<2;b++)memcpy(slots[b].translation,snapshot[b],sizeof snapshot[b]);
         for(unsigned pos=0;pos<2*DESK_PAGES;pos++)for(unsigned after=0;after<2;after++) {
             for(unsigned b=0;b<2;b++)memcpy(table[b],snapshot[b],sizeof snapshot[b]);
+            pending_translation=false;
             cut=pos+1;after_store=after;
             desk.stores=0;
             assert(!desk_bind(!bound));
@@ -202,8 +217,6 @@ static void model_drag(void) {
     }
     free(saved);
     assert(display_present_end(7) && desk.retired==33 && !live && !programmed);
-    assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
-    assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
     model_finish(true);
     puts("PASS 32 moving window frames, all pixels and previous fronts verified");
 }
@@ -218,9 +231,120 @@ static void model_failure(void) {
         if(mode==MODEL_RESTORE_WRITE) {cut=2*DESK_PAGES;after_store=true;}
         assert(!display_present_end(7) && arms==2 && !live && !programmed);
         assert(desk.invalidations==(mode==MODEL_RESTORE_WRITE?1u:2u));
+        if(mode==MODEL_STALE_TRANSLATION) {
+            unsigned last=DESK_PAGES-1;
+            assert(!published && !pending_translation && table[1][last]==NATIVE_DUMMY);
+            assert(slots[1].translation[last]==expected_pte(1,last,true));
+            puts("PASS stale last translation blocked disposal after reported completion");
+        }
     }
     unsigned stores=desk.stores;
     assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));
     assert(!display_present_unprepare_owned(&desk.token) && desk.stores==stores);
     model_finish(false);
+}
+
+static void model_released(void) {
+    assert(!memory_open && !memory_epoch && !pending_translation && !desk.stores && !arms);
+    for(unsigned b=0;b<2;b++) {
+        struct scanout_interval probe={0};
+        assert(scanout_interval_claim_gpu_only(&probe,MODEL_ENDPOINT,sizeof ggtt,span(b)));
+        scanout_interval_release(&probe);
+        for(unsigned j=0;j<VIEWS;j++)assert(!slots[b].view[j].words);
+        for(unsigned n=0;n<DESK_BANDS;n++)
+            assert(!allocation[b][n] && !desk.bands[b][n].words && !desk.band_pa[b][n]);
+    }
+}
+
+static void model_acquisition_tests(void) {
+    uint64_t bad[2][DESK_BANDS];
+    memcpy(bad,pa,sizeof bad);
+    bad[1][2]=pa[0][2]+4096ull*(pages[2]-1);
+    assert(!backing_valid(bad));
+    bad[1][2]=0x100000000ull-4096;
+    assert(!backing_valid(bad));
+    bad[1][2]=pa[1][2]+1;
+    assert(!backing_valid(bad));
+    for(unsigned fail=1;fail<=ACQUIRE_STEPS;fail++) {
+        assert(!memory_acquire(fail));
+        model_released();
+    }
+    struct scanout_interval other={0};
+    for(unsigned b=0;b<2;b++) {
+        unsigned end=span(b).first+DESK_PAGES;
+        struct scanout_space_range last={end-1,1};
+        assert(scanout_interval_claim_gpu_only(&other,MODEL_ENDPOINT,sizeof ggtt,last));
+        assert(!memory_acquire(0) && scanout_interval_held(&other,MODEL_ENDPOINT,last));
+        scanout_interval_release(&other);
+        model_released();
+        table[b][DESK_PAGES-1]^=4096;
+        assert(!memory_acquire(0));
+        table[b][DESK_PAGES-1]^=4096;
+        model_released();
+        for(unsigned n=0;n<DESK_BANDS;n++) {
+            /* A present alias elsewhere in the GPU-only table, including
+             * the very last backing page and ignored high attribute bits. */
+            ggtt[end+VIEW_WORDS]=(pa[b][n]+4096ull*(pages[n]-1))|1|(1ull<<61);
+            assert(!memory_acquire(0));
+            ggtt[end+VIEW_WORDS]=initial_pte(end+VIEW_WORDS);
+            model_released();
+        }
+    }
+    assert(memory_acquire(0) && !memory_acquire(0));
+    revoked=true;
+    assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
+    revoked=false;
+    uint64_t previous=slots[1].loan_id;
+    for(unsigned b=0;b<2;b++) {
+        struct pro_slot *s=&slots[b];
+        scanout_interval_release(&s->grant);
+        assert(memory_held(&desk));
+        assert(!scanout_interval_borrow_driver(&other,&s->grant,&desk,span(b)));
+        assert(!scanout_interval_claim_gpu_only(&other,MODEL_ENDPOINT,sizeof ggtt,span(b)));
+        struct scanout_space_range neighbor={span(b).first+DESK_PAGES,1};
+        assert(scanout_interval_claim_gpu_only(&other,MODEL_ENDPOINT,sizeof ggtt,neighbor));
+        for(unsigned i=DESK_PAGES;i<VIEWS*VIEW_WORDS;i++)
+            assert(memory_exchange(b,i,NATIVE_DUMMY,1)==GT_WRITE_NONE);
+        assert(memory_exchange(b,0,NATIVE_DUMMY,expected_pte(1-b,0,true))==GT_WRITE_NONE);
+        assert(memory_exchange(b,0,0,expected_pte(b,0,true))==GT_WRITE_NONE);
+        assert(memory_vector(false) && scanout_interval_held(&other,MODEL_ENDPOINT,neighbor));
+        scanout_interval_release(&other);
+    }
+    assert(memory_exchange(2,0,NATIVE_DUMMY,1)==GT_WRITE_NONE);
+    assert(memory_close());
+    model_released();
+    assert(memory_acquire(0) && slots[1].loan_id!=previous);
+    uint64_t current=slots[1].loan_id;
+    slots[1].loan_id=previous;
+    assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
+    slots[1].loan_id=current;
+    model_preserved(true);
+    assert(memory_close());
+    model_released();
+    assert(display_access_unpin(&desk.token) && display_access_release(&desk.token,true));
+    puts("PASS 28 acquisition cuts, conflicts, aliases, partial GGTT pages and stale loans");
+}
+
+static void model_lifetime_tests(void) {
+    assert(display_present_begin(7) && display_present_frame(7));
+    if(mode==MODEL_VIEW_LOST) {
+        slots[1].view[VIEWS-1].words=NULL;
+        display_present_damage(0,0,1,1);
+        assert(!display_present_frame(7) && arms==1 && flushes==DESK_TILES);
+        model_finish(false);
+        puts("PASS missing ninth view stopped rotation before copying or arming");
+        return;
+    }
+    assert(display_present_end(7));
+    struct service_window window=service_window_begin();
+    uint64_t prior=root;
+    vmm_switch_address_space(desk.root);
+    /* Even with both spans restored, an external alias prevents disposal. */
+    ggtt[MODEL_ENTRIES-2]=expected_pte(1,DESK_PAGES-1,true);
+    assert(memory_vector(false) && !memory_close() && memory_layout());
+    ggtt[MODEL_ENTRIES-2]=initial_pte(MODEL_ENTRIES-2);
+    vmm_switch_address_space(prior);
+    service_window_end(window);
+    model_finish(true);
+    puts("PASS release refused with an external alias, then verified clean retry");
 }
