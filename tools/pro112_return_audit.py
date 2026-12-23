@@ -1,0 +1,116 @@
+"""Cross-check saved Pro fence runs and Ubuntu returns. No hardware access."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import pro112_fence
+import pro112_reset_audit
+from pro112_binding import require
+
+
+def timing(row):
+    # The sampler and fence use the boot CPU's timer_monotonic_us().
+    # Use the final register read endpoint, before page retirement.
+    passes = row["sample"]["passes"]
+    times = row["fence"]["checked_us"]
+    pro112_fence.check_times(times)
+    require(len(passes) == 2, "two remapper passes required")
+    prior = 0
+    for p in passes:
+        bounds = [p.get(key) for key in ("begin", "slot_begin", "slot_end", "end")]
+        require(all(type(t) is int for t in bounds) and
+                0 < bounds[0] <= bounds[1] < bounds[2] <= bounds[3] <= times[0] and prior <= bounds[0] and
+                p["target_reads"] == 12 and p["retirement_verified"] and p["claim_released"],
+                "remapper sample outside pre-fence interval")
+        prior = bounds[3]
+    end = passes[-1]["slot_end"]
+    return times[0] - end, times[3] - end
+
+
+def ubuntu(run, before, after, baseline, service):
+    require(before["boot_id"] == run["prior_boot_id"] and before["boot_id"] != after["boot_id"] and
+            all(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", b["boot_id"])
+                for b in (before, after)), "wrong Ubuntu boot pair")
+    state = before["state"]
+    require(state == after["state"] and after["recovered"] is True and after["differences"] == {} and
+            before["status"] == after["status"] == "0x810" and
+            state["board"] == "Mac-3CBD00234E554E41" and state["bridge"] == "0000:00:1c.2" and
+            state["identity"] == "0x43a014e4" and state["subsystem"] == "0x134106b" and
+            state["revision_class"] == "0x2800003" and
+            state["bars"] == ["0xa0600004", "0x0", "0xa0400004", "0x0"] and
+            state["cores"] == [["0x812", "0x2A"], ["0x81A", "0x11"], ["0x83E", "0x02"]] and
+            state["command"] == "0x6" and state["power"] == "D0" and state["driver"] == "bcma-pci-bridge" and
+            state["width"] == "1" and state["speed"] == "2.5 GT/s PCIe" and
+            state["iommu"] == "fed91000" and state["group_type"] == "DMA-FQ" and
+            state["members"] == ["0000:02:00.0"], "Ubuntu PCI binding or group changed")
+    # Preserve missing or failed service receipts even if the PCI pair matched.
+    if service is None:
+        return "missing"
+    if service.get("passed") is False:
+        return "failed"
+    require(service.get("passed") is True and baseline and
+            baseline["boot"] == before["boot_id"] and service["boot"] == after["boot_id"] and
+            service["release"] == run["release"] and service["grub_unchanged"] is True and
+            service["ubuntu_default_verified"] is True and service["firmware_order"] == "BootOrder: 0000,0080" and
+            service["boot_next"] is None and service["next_entry"] is None and service["exfat"] == "clean" and
+            baseline["first"] == baseline["second"] == service["first"] == service["second"] ==
+            {"0x4": "0x8100006", "0x80": "0x18001000", "0x70": "0x18101000", "0x74": "0x0",
+             "0x78": "0x0", "0x84": "0x0", "0xb4": "0x123c1f"}, "inconsistent return service evidence")
+    return "matched"
+
+
+def verify(root):
+    def read(name):
+        return json.loads((root / name).read_text())
+
+    run, live, replay = map(read, ("run.json", "live.json", "replay.json"))
+    session = live["session"]
+    require(re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) and
+            run["model"] == "MacBookPro11,2" and live["changed_host_boot"] is True and
+            live["workspace_changes"]["missing"] == live["workspace_changes"]["changed"] == [] and
+            live["recovery"]["installed_recovery"] == "verified", "incomplete return")
+    for capture, mode in ((live, "live"), (replay, "archive")):
+        require(capture["mode"] == mode and capture["session"] == session and
+                capture["session_match"]["matches"] == [session] and capture["exit_snapshot"] == "verified" and
+                all(capture[k] == run[k] for k in ("release", "source", "model", "workspace_uuid")),
+                "wrong session or release")
+    folder = root / "return-evidence" / "sessions" / session
+    snapshots = live["snapshots"]
+    require(snapshots == replay["snapshots"] and set(snapshots) ==
+            {"boot.log", "exit.log", "ecam.log", "window.log"}, "inconsistent snapshots")
+    for name, saved in snapshots.items():
+        data = (folder / name).read_bytes()
+        require(len(data) == saved["bytes"] and hashlib.sha256(data).hexdigest() == saved["sha256"],
+                "changed archived " + name)
+    service = [read(n) for n in ("host-return.json", "auto-return.json") if (root / n).exists()]
+    require(len(service) <= 1, "ambiguous return service evidence")
+    before = read("linux-before.json") if (root / "linux-before.json").exists() else None
+    verdict = ubuntu(run, read("ubuntu-before.json"), read("ubuntu-after.json"), before,
+                     service[0] if service else None)
+    row = pro112_fence.verify(folder)
+    require(row["sample"]["session"] == session, "wrong native session")
+    return row, verdict
+
+
+def audit(roots):
+    records, verdicts, gaps, elapsed = [], Counter(), [], []
+    for root in roots:
+        row, verdict = verify(root)
+        gap, total = timing(row)
+        records.append(row)
+        verdicts[verdict] += 1
+        gaps.append(gap)
+        elapsed.append(total)
+    return dict(native=pro112_reset_audit.summarize(records), ubuntu_pci_pairs=len(records),
+                service_receipts=dict(verdicts), last_remapper_read_to_fence_entry_us=[min(gaps), max(gaps)],
+                last_remapper_read_to_exit_check_us=[min(elapsed), max(elapsed)],
+                post_fence_remapper_observed=False, independent_reset_observed=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runs", nargs="+", type=Path)
+    print(json.dumps(audit(parser.parse_args().runs), indent=2))

@@ -50,9 +50,10 @@ def verify(folder, *, sample=False):
     if sample:
         result = sampler.sampled(result)
         result["include_all"], isolation = translation(result["raw_samples"][0])
-    result["passes"] = [{k:v[k] for k in ("begin", "end", "pages", "words", "target_reads",
-                                           "retirement_verified", "claim_released")}
-                        for v in result["passes"]]
+    fields = ("begin", "end", "pages", "words", "target_reads", "retirement_verified", "claim_released")
+    if sample:
+        fields += ("slot_begin", "slot_end")
+    result["passes"] = [{k: v[k] for k in fields} for v in result["passes"]]
     key = "sample" if sample else "rehearsal"
     return dict(boundaries=boundaries, baseline=baseline, unit="0xfed91000",
                 dma_isolation=isolation, attach=False, **{key: result})

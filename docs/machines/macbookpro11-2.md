@@ -22,7 +22,25 @@ Pro diagnostic, its host tests and decoder, the protected STA replay
 and the offline isolation and recovery review. Require two matching
 reads, the existing fence, identity and mapping checks and an Ubuntu
 return. Stop on any discrepancy. No crystal measurement, PMU or
-selector writes, attachment or DMA. The prior one-boot approval is spent.
+selector writes, attachment or DMA.
+
+**Host and VM only.** [Status image](macbookpro11-2-bcm4360-query.md#fixed-pmu-status-diagnostic)
+`47fe284b4349a043` from clean `4d6f4b503` passed Retina qualification
+with the workspace present and missing. Both cases kept the physical
+probe inactive. The staged kernel and both installed archives verified.
+The first host run found an outdated two-load assertion in the test
+harness. The corrected tests check 18 loads, per-load failures, fence
+loss and cleanup. The sanitized mapping test, 202 Pro, 464 hardware
+boot and 78 trial tests passed. Two synthetic sessions rejected 44
+altered log pairs. No physical status result yet.
+
+**Recovery.** The [timing and return review](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+found no VT-d read after the fence write. Keep attachment and DMA
+blocked. The next physical step is one supervised warm status trial
+with the PCI Command fence and verified recovery `b9104e58fb899f42`.
+Use the local launcher from the recorded Ubuntu boot. Preserve a
+refusal and do not retry. On return collect the matching session
+before any other action and run `python3 -B tools/pro112_pmustat.py SESSION`.
 
 ### Warm PMU return and host replay · 23 December 2026
 

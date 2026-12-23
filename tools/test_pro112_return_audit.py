@@ -1,0 +1,94 @@
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pro112_return_audit as audit
+from test_pro112_reset_audit import record
+
+
+def native():
+    row = record("session-0000000000000001-00")
+    row["fence"]["checked_us"] = [301658, 301745, 321852, 2530397]
+    row["sample"]["passes"] = [dict(begin=b, slot_begin=s, slot_end=t, end=e,
+                                    target_reads=12, retirement_verified=True, claim_released=True)
+                               for b, s, t, e in [(154965, 221844, 222878, 228383),
+                                                   (228383, 294798, 295833, 301309)]]
+    return row
+
+
+class ReturnAudit(unittest.TestCase):
+    def test_sample_clock(self):
+        self.assertEqual(audit.timing(native()), (5825, 2234564))
+        for i, key, val in [(0, "slot_begin", None), (1, "begin", 228382), (1, "slot_end", 301310),
+                            (1, "end", 301659), (0, "target_reads", 11), (1, "claim_released", False),
+                            (0, "retirement_verified", False)]:
+            row = native()
+            row["sample"]["passes"][i][key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                audit.timing(row)
+
+    def setUp(self):
+        self.before = dict(boot_id="00000000-0000-0000-0000-000000000001", status="0x810", state=dict(
+            board="Mac-3CBD00234E554E41", bridge="0000:00:1c.2", driver="bcma-pci-bridge",
+            identity="0x43a014e4", subsystem="0x134106b", revision_class="0x2800003",
+            bars=["0xa0600004", "0x0", "0xa0400004", "0x0"], command="0x6", power="D0",
+            cores=[["0x812", "0x2A"], ["0x81A", "0x11"], ["0x83E", "0x02"]], width="1",
+            speed="2.5 GT/s PCIe", iommu="fed91000", group_type="DMA-FQ", members=["0000:02:00.0"]))
+        self.after = dict(deepcopy(self.before), boot_id="00000000-0000-0000-0000-000000000002",
+                          recovered=True, differences={})
+        self.run = dict(prior_boot_id=self.before["boot_id"], model="MacBookPro11,2",
+                        release="a"*16, source="b"*40, workspace_uuid="12345678")
+        fields = {"0x4": "0x8100006", "0x80": "0x18001000", "0x70": "0x18101000", "0x74": "0x0",
+                  "0x78": "0x0", "0x84": "0x0", "0xb4": "0x123c1f"}
+        self.baseline = dict(boot=self.before["boot_id"], first=fields, second=fields)
+        self.service = dict(passed=True, boot=self.after["boot_id"], release=self.run["release"],
+                            grub_unchanged=True, ubuntu_default_verified=True, firmware_order="BootOrder: 0000,0080",
+                            boot_next=None, next_entry=None, exfat="clean", first=fields, second=fields)
+
+    def test_service_is_separate(self):
+        def check(service):
+            return audit.ubuntu(self.run, self.before, self.after, self.baseline, service)
+
+        self.assertEqual(check(self.service), "matched")
+        self.assertEqual(check(None), "missing")
+        self.assertEqual(check(dict(passed=False)), "failed")
+        for key, value in (("release", "c"*16), ("boot", self.before["boot_id"]), ("grub_unchanged", False),
+                           ("boot_next", "0001"), ("next_entry", "srvros-current"), ("exfat", "dirty"),
+                           ("second", {}), ("ubuntu_default_verified", False)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check(dict(self.service, **{key: value}))
+        self.after["state"]["members"].append("0000:02:00.1")
+        with self.assertRaises(ValueError):
+            check(None)
+
+    @patch.object(audit.pro112_fence, "verify")
+    def test_archive(self, verify):
+        row = verify.return_value = native()
+        session = row["sample"]["session"]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            logs = d / "return-evidence" / "sessions" / session
+            logs.mkdir(parents=True)
+            snapshots = {}
+            for name in ("boot.log", "exit.log", "window.log", "ecam.log"):
+                raw = name.encode()
+                (logs / name).write_bytes(raw)
+                snapshots[name] = dict(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+            live = dict(self.run, mode="live", changed_host_boot=True, session=session,
+                        session_match=dict(matches=[session]), exit_snapshot="verified", snapshots=snapshots,
+                        workspace_changes=dict(missing=[], changed=[]), recovery=dict(installed_recovery="verified"))
+            for name, data in (("run", self.run), ("live", live), ("replay", dict(live, mode="archive")),
+                               ("ubuntu-before", self.before), ("ubuntu-after", self.after)):
+                (d / (name + ".json")).write_text(json.dumps(data))
+            result = audit.audit([d])
+            self.assertEqual(result["service_receipts"], {"missing": 1})
+            self.assertFalse(result["post_fence_remapper_observed"] or result["independent_reset_observed"])
+            with self.assertRaisesRegex(ValueError, "repeated native session"):
+                audit.audit([d, d])
+            (logs / "boot.log").write_bytes(b"exit.log")
+            with self.assertRaisesRegex(ValueError, "changed archived"):
+                audit.audit([d])

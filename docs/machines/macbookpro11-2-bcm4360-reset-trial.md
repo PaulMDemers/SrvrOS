@@ -36,6 +36,30 @@ contains no intermediate fence snapshot. Equality at the endpoints
 cannot prove continuous control. The audit rejects short holds,
 truncated timestamps and out-of-order exit samples.
 
+### Timing and Ubuntu returns
+
+Run `python3 -B tools/pro112_return_audit.py RUN [RUN ...]` with local
+archives for **held** trials. The [reader](../../tools/pro112_return_audit.py)
+checks each four-file snapshot against live and replay hashes, then
+uses the verified register slot timestamps from the remapper envelope.
+Both the sampler and the PCI fence use the boot CPU's monotonic timer.
+The last slot ends before page retirement. The firmware table address
+and the Ubuntu IOMMU group cannot tell us what happened after that slot.
+
+Across the 28 held sessions the final VT-d register read ended
+5,804–6,019 µs **before** the initial PCI Command check. The final
+read preceded the exit fence check by 2,035,082–3,096,979 µs.
+There was no post-write remapper sample. The PMU control run alone
+had gaps of 5,825 and 2,234,564 µs respectively.
+
+All 28 Ubuntu boot pairs changed boot ID and matched the original
+driver, endpoint, link, group and core list. Seventeen had complete
+automatic service receipts for the restored selectors, GRUB, boot
+selection and filesystem. Ten lacked a service receipt. One earlier
+D11 check raced GRUB startup and failed. Its separate fallback passed.
+The audit retains that failure. These are observations of responsive
+returns. None provides a reset witness for a stalled transaction.
+
 An independent trigger and a record of its effect on the card are still
 missing. The [trace reader](macbookpro11-2-bcm4360-rails.md#offline-analysis)
 can compare both supplies and reset simultaneously. Only synthetic
