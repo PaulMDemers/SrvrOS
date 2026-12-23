@@ -3,7 +3,7 @@
  * recovery target. The two private slots keep their translations for the
  * whole presentation session. Only a completed retirement changes front. */
 #include <srvros/display_present.h>
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "air62_input.h"
 static struct air62_counts desk_input;
 #endif
@@ -129,7 +129,7 @@ static bool desk_fail(void)
 {
     /* Includes ambiguous stores and timeouts. Never retry an arm, unmap,
      * or reopen the console over an unknown live surface. */
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     desk_input=air62_input_end();
 #endif
     desk.fault=true;
@@ -354,7 +354,7 @@ static bool desk_switch(unsigned target)
     if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
     for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {
         if (!desk_pause()) return false;
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         /* One bounded FIFO inspection per millisecond of ordinary rotation.
          * Never service USB during the initial flip or firmware handback. */
         if (target!=DESK_ORIGINAL && desk.front!=DESK_ORIGINAL && i<32 && !(i&1) &&
@@ -420,7 +420,7 @@ static bool desk_begin(void)
         !desk_live(DESK_ORIGINAL) || !desk_bind(true)) return desk_fail();
     desk.bound=desk.active=true;
     if (!desk_event_start(true)) return desk_fail();
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     air62_input_begin();
 #endif
     ++desk.sessions;
@@ -488,7 +488,7 @@ static bool desk_lid_blank(bool blank)
 
 static bool desk_end(void)
 {
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     desk_input=air62_input_end();
 #endif
 #ifdef SRVROS_AIR72_DIM

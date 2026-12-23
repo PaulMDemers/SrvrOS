@@ -32,7 +32,7 @@ static int desk_brightness(unsigned level) {return (int)level;}
 #define NATIVE_DUMMY UINT64_C(0x8c001001)
 #include "../kernel/src/drivers/intel_bdw_desktop.inc"
 
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 static bool input_running;
 static unsigned input_waits;
 void air62_input_begin(void) {
@@ -390,7 +390,7 @@ int main(int argc,char **argv) {
         assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));
         assert(!display_present_unprepare_owned(&desk.token) && f==flushes && a==arms);
     }
-#ifdef SRVROS_AIR71_INPUT
+#if defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     assert(!input_running);
     if (mode==NORMAL) assert(input_waits && input_waits<=16*desk.frames && desk_input.waits==input_waits);
 #endif

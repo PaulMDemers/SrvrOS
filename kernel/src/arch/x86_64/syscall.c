@@ -1,4 +1,4 @@
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
 #include "../../drivers/air62_input.h"
 #endif
 #ifdef SRVROS_PRO121_JITTER
@@ -2996,7 +2996,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
 #endif
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
         if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
 #endif
         if (kernel != 0 && previous != kernel) {
@@ -3265,7 +3265,7 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
         .struct_size = sizeof(copy),
     };
     if (!abi_user_struct_size(event,sizeof(copy),SRV_ABI_VERSION)) return -1;
-#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT) || defined(SRVROS_AIR72_INPUT)
     /* Ring and MMIO access use the kernel root, as in the blit path.
      * Restore the caller before accessing its ABI buffer or yielding. */
     uint64_t flags=irq_save();

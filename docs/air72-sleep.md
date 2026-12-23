@@ -2217,7 +2217,9 @@ the register helpers in a guest with global pages both on and off. It
 verified the two default types and restoration of CR0, CR3 and CR4.
 The generic Q35 sleep test does not exercise Apple firmware.
 
-Require `air72-mtrr` between the SCI readback and resumed timer records.
+Require `air72-mtrr` after step 5 and before the SCI snapshot. The SCI
+readback precedes the resumed timer records. Revision 34 on the Air
+confirmed this order. The original host fixture misplaced the cache row.
 Compare both `air72-cost` rows including cache equality and the fixed work
 times in `panel.log`. The foreground saves `services.log` after radio and
 audio discovery, before releasing Home. On the first connected callback
@@ -2229,9 +2231,33 @@ After wake, confirm Wi-Fi stays linked while dragging Settings and playing
 a test tone. Keep Home active for at least 30 seconds, then exit normally.
 If the desktop freezes, note whether the pointer and keyboard still respond.
 
+### Revision 35 services the trackpad during frame waits
+
+The [revision 34 return](machines/macbookair7-2-current.md#sleep-and-wake-on-air72)
+confirmed memory type recovery, Wi-Fi connection and a clean exit.
+The operator noticed lag while moving the pointer. The Air7,2 builds
+were missing the bounded USB service used on Air6,2 and Air7,1.
+
+Both Air7,2 Home builds now check for a completed 0291 transfer during
+input scans, display uploads and up to 16 times per ordinary frame flip.
+Service uses the existing pointer and gesture code. It leaves unrelated
+events in FIFO order, skips a busy controller and stays out of the first
+flip and firmware handback. Run `make test-air72-trackpad` to check the
+real ring paths, product and topology checks, rearm, wrap and flip guards.
+
+After wake, move the pointer in circles without pressing for 15 seconds.
+Drag Settings continuously for another 15 seconds, scroll and click.
+Check Wi-Fi, play a test tone and exit normally. Record the feel of
+free motion and dragging separately. Look for `air72-trackpad` in
+`exit.log`. A nonzero `during_wait` shows the flip path actually handled
+input. Require every serviced transfer to rearm. Compare contact dispatch
+gaps, oldest and latest queue ages and cursor blit times with revision 34.
+These intervals overlap. Do not sum them or count a quiet run as evidence
+that latency improved.
+
 ## Remaining sleep work
 
-Validate revision 34 on the Air. It targets one transition during startup.
+Validate revision 35 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

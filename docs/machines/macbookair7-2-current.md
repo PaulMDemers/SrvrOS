@@ -12,12 +12,12 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 33 resumed the running desktop and the operator saw Wi-Fi
-connect before a freeze. The default memory type changed from write-back
-to uncached across sleep. The next
-[attended test](../air72-sleep.md#revision-34-restores-the-saved-memory-types)
-restores the CPU memory types before USB or Home resumes, and saves
-separate device and connection checkpoints. Ordinary lid closure still
+Revision 34 restored the saved CPU memory types on the Air. The same
+Home process resumed, Wi-Fi connected and the operator exited cleanly.
+The operator noticed pointer lag. Revision 35 brings the bounded
+trackpad service from the other Airs to both Air7,2 desktop builds.
+The [attended test](../air72-sleep.md#revision-35-services-the-trackpad-during-frame-waits)
+checks pointer response and audio playback. Ordinary lid closure still
 uses connected idle.
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
@@ -751,8 +751,24 @@ estimated 10–15 fps, saw Wi-Fi link and then a freeze. The last durable
 snapshot ends before radio and audio startup. There is no exit log.
 The same arithmetic loop took 47 µs before sleep and 1,009 µs on wake.
 The memory loop took 3 µs and 142 µs. The fresh CPU cache sample changed
-from `0xc06` to `0xc00` in IA32_MTRR_DEF_TYPE. Revision 34 needs a
-physical check for speed, audio, link stability and clean exit.
+from `0xc06` to `0xc00` in IA32_MTRR_DEF_TYPE.
+
+Revision 34 (`f1bf7de14`, release `c4aaa2af7082ca64`) saved session
+`000663424d5dcce9-00`. All 12 hashes and the recovery image verified.
+The Air restored five variable and six fixed MTRRs and the default
+write-back type. Arithmetic took 48 µs before and 71 µs after sleep.
+Memory took 3 µs and 6 µs. Home PID 2 presented 960 more frames and
+exited cleanly. The radio reached the connected worker loop after DHCP.
+The codec came back ready with zero errors. No test tone was requested.
+
+All 1,765 trackpad reports decoded without error. The oldest queued
+event averaged 8.88 ms and peaked at 81.64 ms. Contact dispatch gaps
+averaged 10.44 ms and peaked at 50.01 ms. Neither measure establishes
+physical pointer latency. Ubuntu and SrvrOS agree on the direct port 5
+Apple 05ac:0291 rev 0171 top case. The USB configuration matches the
+0291 fixture. Air7,2 previously omitted the bounded Type 3 service even
+on a fresh boot. Revision 35 enables it in offline and Wi-Fi Home,
+including the S3 trial. Physical comparison remains open.
 
 ## Unified Home on Air7,2
 

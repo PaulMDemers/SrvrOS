@@ -595,12 +595,15 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False):
             def updated(data):
-                return (data.replace(b"revision=27", b"revision=34").replace(step, notice+watch+begin+step)
-                        .replace(first, cost+first).replace(ticks, row+ticks)
+                version = b"revision=34" if pointer is None else b"revision=35"
+                return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
+                        .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
             final = updated(end27).replace(wlan,ok)
+            if pointer is not None:
+                final = final.replace(b"air-bcm4360: home_started=",pointer+b"air-bcm4360: home_started=")
             files = {k: updated(v) for k, v in stages.items()}
             at = final.index(b"\n", final.index(b"air72-home-resume:")) + 1
             if services:
@@ -611,6 +614,17 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 final = files["link.log"]+final[at:]
             return verify_kernel_return(updated(start27),updated(wake27),final,session,files)["desktop"]
         self.assertTrue(check_cache(mtrr, True))
+        with self.assertRaises(ValueError):
+            check_cache(mtrr, late=True)
+        capture = b"trackpad-capture: reports=80 contact_reports=74 button_reports=6 malformed=0 errors=0\n"
+        pad = (b"air72-trackpad: waits=120 scans=40 uploads=50 blocked=10 served=60 "
+               b"during_wait=42 pairs=0 rearmed=60 longest_us=19\n")
+        self.assertTrue(check_cache(mtrr, True, pointer=capture+pad))
+        for broken in (b"", capture, pad+capture, capture+pad+pad, capture.replace(b"errors=0", b"errors=1")+pad,
+                       capture.replace(b"80", b"59")+pad, capture+pad.replace(b"42", b"61"),
+                       capture+pad.replace(b"rearmed=60", b"rearmed=59"), capture+pad.replace(b"120", b"241")):
+            with self.assertRaises(ValueError):
+                check_cache(mtrr, pointer=broken)
         self.assertTrue(check_cache(b"air72-mtrr: before=0xc06 saved=0xc06 variable=0x0 fixed=0x0 changed=0 verified=1\n"))
         for broken in (b"", mtrr+mtrr, mtrr.replace(b"c00", b"c06"), mtrr.replace(b"verified=1", b"verified=0"),
                        mtrr.replace(b"3ff", b"400"), mtrr.replace(b"7ff", b"800"), mtrr.replace(b"changed=1", b"changed=0")):

@@ -4,7 +4,9 @@
 #define OTHER_TOPCASE 0x0291
 #define CAPTURE "tools/fixtures/apple-05ac-0290-config.bin"
 #else
+#ifndef SRVROS_AIR72_INPUT
 #define SRVROS_AIR62_PRESENT
+#endif
 #define TOPCASE 0x0291
 #define OTHER_TOPCASE 0x0290
 #define CAPTURE "tools/fixtures/apple-05ac-0291-config.bin"
@@ -64,6 +66,10 @@ int main(void) {
     REFUSE(d->trackpad.report_type,2);
     REFUSE(d->trackpad.pending,false);
     REFUSE(d->removed,true);
+    REFUSE(d->retiring,true);
+    REFUSE(d->control_pending,true);
+    REFUSE(xhci.operational,false);
+    REFUSE(trackpad_gestures,false);
     REFUSE(ports[4*4],XHCI_PORTSC_CCS|XHCI_PORTSC_CSC);
     REFUSE(xhci.stopping,true);
     REFUSE(xhci.sync_users,1);
@@ -76,7 +82,7 @@ int main(void) {
     assert(d->trackpad.reports==1 && xhci.event_dequeue==1 && d->trackpad.pending &&
            d->trackpad.trb==0x5000 && !xhci.poll_users);
     struct air62_counts a=air62_input_end();
-    assert(a.served==1 && a.during_wait==1 && !a.pairs && a.rearmed==1 && a.blocked==6 && a.waits==20);
+    assert(a.served==1 && a.during_wait==1 && !a.pairs && a.rearmed==1 && a.blocked==7 && a.waits==24);
     air62_input_begin();
     uint8_t reply[4]={3,1,0,0};
     struct xhci_device *hub=xhci.devices+1;
