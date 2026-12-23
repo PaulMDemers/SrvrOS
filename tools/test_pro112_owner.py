@@ -1,14 +1,27 @@
 import struct
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from pro112_owner import (chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
-                          shadow_identity_image, shadow_product_image, srom_control)
+                          run_case, shadow_identity_image, shadow_product_image, srom_control)
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
 
 class OwnerInputs(unittest.TestCase):
+    @patch("pro112_owner.subprocess.run")
+    def test_shadow_batch_timeout(self, run):
+        owner, cuts = Path("test-owner"), Path("test-owner-cuts")
+        for binary, mode, seconds in ((owner, "--synthetic-word13", 30),
+                                      (cuts, "--synthetic-word13", 60),
+                                      (cuts, "--chipcontrol-stop", 30)):
+            with self.subTest(binary=binary, mode=mode):
+                run_case(binary, mode, b"fixture", cuts=cuts)
+                run.assert_called_once_with([binary.resolve(), mode], input=b"fixture",
+                                            timeout=seconds, check=True)
+                run.reset_mock()
+
     def test_chipcommon(self):
         final = clock()
         boot = "\n".join(final.splitlines()[:16])
