@@ -11770,3 +11770,49 @@ wait for automatic return. Collect with `python3 -I -B collect.py`.
 Check manual frame count, automatic pointer events, timing, overlap
 and operator observations separately. Drag speed and cursor damage
 can differ between phases even with the same presentation code.
+
+### 2026-12-22 — wide comparison reproduced tearing in both phases
+
+Physical release 85141327db48a269 from abefca06b, USB 8ADF-57E0,
+session 00066342607e39a8-00, Ubuntu boot
+`2e29697d-1c51-4a02-8597-4e994eb18e5e`. Automatic return assumed
+per operator preference. Matched exit SHA-256
+`f1e290f689896cfa4064cda5dcaf1ae8e1ed7b338ecdfaedc916b5792474a90c`.
+Collected with `python3 -I -B collect.py` in the local
+`../hardware-macbookpro12-1/wide-85141327db48a269/` directory.
+Normal exit after 15003567 µs, cleanup passed, no pending boot.
+Known GRUB lookup warnings, directly checked empty next_entry. EFI,
+Ubuntu, recovery, menu, prior USB contents and archive verified.
+Only .srvros/meta changed among existing files. Calibrated 100 Hz
+tick, SSD engines running without active commands, Wi-Fi fenced,
+translation off, GPU writes, retirement and grant zero. Complete,
+do not rearm.
+
+Operator saw tearing in both phases. All 96 automatic moves recorded
+zero pointer events. This reproduces the symptom without pointer
+motion. The manual sample covers the first 16 changed positions with
+16 events. Of 6314 physical chunks, 191 were outside the measured
+moves. No uncertain chunk brackets. Scanout was within the affected
+vertical band during 61/96 automatic and 10/16 manual uploads. It
+intersected an individual chunk's rows during that chunk's write
+bracket on 58/96 automatic and 8/16 manual moves (74 and 11 chunks,
+plus 8 other intersections). These are exposure counts, not measured
+tear counts. For example automatic move 7 wrote rows 320–1087 while
+the sampled line advanced 572–689, intersecting the chunk at 614–627.
+Manual move 4 advanced 632–743 across writes to rows 674–703.
+All 16 endpoint holds succeeded (16755–22370 µs), yet 11 endpoint
+uploads had a chunk intersection before the hold. Waiting afterward
+does not protect the pass already underway.
+
+Local compare-wide.py rechecks the archive against return.json and
+writes wide-overlap.csv and launch-replay.csv. At fixed observed
+phases, reserving 1545 µs plus 20 µs, eight guard lines on each side
+and 0.2% line-period uncertainty would delay 62 automatic and 10
+manual launches, including every observed intersection. Predicted
+delays among those 72 were 1219–9136 µs, median 5989.5 µs. 62 exceed
+the earlier 3500 µs short wait. First kernel bracket through ordering
+peaked at 1244 µs. This model omits future dispatch and phase changes.
+Next candidate is a diagnostic check after composition, before the
+first ordinary write, revalidating the scanline and latest damage
+after waiting. Preserve the stop guard and measure input latency and
+visual behavior separately. No production change or tear-free claim.
