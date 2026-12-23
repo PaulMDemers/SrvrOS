@@ -4402,8 +4402,10 @@ int main(int argc,char **argv) {
         struct mouse_event e;
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
 #ifdef SRVROS_PRO121_LAUNCH
-            if(track_help && drag==0 && !(e.buttons&MOUSE_LEFT))
+            if(track_help && drag==0 && !(e.buttons&MOUSE_LEFT)) {
                 batch.flags|=(e.flags&MOUSE_CANCEL)?DRAG_CANCEL:DRAG_RELEASE;
+                if(!(e.flags&MOUSE_CANCEL))batch.release=(uint64_t)srv_monotonic_us();
+            }
             if(tail && !drag && (buttons&MOUSE_LEFT) && !(e.buttons&MOUSE_LEFT) &&
                !(e.flags&MOUSE_CANCEL)) {
                 sustained.releases++;
@@ -4940,6 +4942,11 @@ int main(int argc,char **argv) {
             if(!help || help->application!=DESK_APP_HELP){failed=1;break;}
             batch.now=help->frame;
             batch.poll=poll_time;
+            if(tail_start)batch.ordered=sustained.last;
+            else {
+                __asm__ volatile("mfence" ::: "memory");
+                batch.ordered=(uint64_t)srv_monotonic_us();
+            }
             batch.events=wide_events;
             batch.count=uploaded_rects-batch.first;
             drag_record(batch);

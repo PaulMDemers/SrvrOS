@@ -15,7 +15,7 @@ static struct {
 enum { DRAG_PRESS=1, DRAG_MOVE=2, DRAG_RELEASE=4, DRAG_CANCEL=8, DRAG_MAX=1536 };
 struct drag_batch {
     struct desk_rect old,now;
-    uint64_t poll;
+    uint64_t poll,release,ordered;
     unsigned first,count,events,flags;
 };
 static struct drag_batch drag_batches[DRAG_MAX];
@@ -28,9 +28,10 @@ static void drag_report(void) {
     desk_log("pro121-turn-end: %u %u %u\n",drag_recorded,drag_dropped,uploaded_rects);
     for(unsigned i=0;i<drag_recorded;i++) {
         const struct drag_batch *b=&drag_batches[i];
-        desk_log("pro121-turn: %u %llu %u %u %u %u %d %d %d %d %d %d\n",
+        desk_log("pro121-turn: %u %llu %u %u %u %u %d %d %d %d %d %d %llu %llu\n",
             i,(unsigned long long)b->poll,b->first,b->count,b->events,b->flags,
-            b->old.x,b->old.y,b->now.x,b->now.y,b->now.w,b->now.h);
+            b->old.x,b->old.y,b->now.x,b->now.y,b->now.w,b->now.h,
+            (unsigned long long)b->release,(unsigned long long)b->ordered);
     }
 }
 /* Only the strip sample ends at move 16. Continue measuring every drag
@@ -113,7 +114,7 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
 #ifdef SRVROS_PRO121_LAUNCH
-        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 diagonal=1 rows=832 pixels=960000 order_us=1650 large_rows=912 large_pixels=1150000 large_us=1800\n");
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400\n");
 #endif
     }
     damage_window(s,0);
@@ -124,6 +125,13 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
     unsigned group=wide.moves/24;
     int dx=step[group][0]*((wide.moves/6)%2 ? -1 : 1);
     int dy=step[group][1]*(wide.moves%6<3 ? 1 : -1);
+    /* Repeat the largest recorded jump without driving the window off
+     * screen. Enter at (128,160), return to (128,160) for the grab. */
+    if(wide.moves>=84)dx=(wide.moves%2 ? -100 : 100);
+    if(wide.moves>=90) {
+        dx=(wide.moves%2 ? -303 : 303);
+        dy=(wide.moves%2 ? -106 : 106);
+    }
     wide.next=now+(group ? 10000 : 20000);
 #else
     int dx=(wide.moves/6)%2 ? -64 : 64,dy=0;
@@ -153,7 +161,7 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     wide.x=r.x;wide.y=r.y;
     if(phase==1 && n==96) {
 #ifdef SRVROS_PRO121_LAUNCH
-        wide.prompt="Drag Help fast diagonally by its title bar. Reverse, release and repeat.";
+        wide.prompt="Drag Help far and fast by its title bar. Reverse diagonally, release and repeat.";
 #else
         wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
 #endif

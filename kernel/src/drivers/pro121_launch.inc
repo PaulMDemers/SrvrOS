@@ -5,11 +5,13 @@ enum { LAUNCH_MAX=1536, LAUNCH_US=10000, LAUNCH_TRIES=8 };
 /* Keep the original reservation on already qualified sizes. */
 enum {
     LAUNCH_ROWS=832, LAUNCH_PIXELS=960000, LAUNCH_ORDER=1650,
-    LARGE_ROWS=912, LARGE_PIXELS=1150000, LARGE_ORDER=1800
+    LARGE_ROWS=912, LARGE_PIXELS=1150000, LARGE_ORDER=1800,
+    EXTREME_ROWS=1040, EXTREME_PIXELS=1600000, EXTREME_ORDER=2400
 };
 static unsigned launch_budget(unsigned w,unsigned h) {
     if(h<=LAUNCH_ROWS && w*h<=LAUNCH_PIXELS)return LAUNCH_ORDER;
     if(h<=LARGE_ROWS && w*h<=LARGE_PIXELS)return LARGE_ORDER;
+    if(h<=EXTREME_ROWS && w*h<=EXTREME_PIXELS)return EXTREME_ORDER;
     return 0;
 }
 struct launch_attempt {
@@ -28,7 +30,7 @@ struct launch_totals {
 /* One completed physical rectangle per desktop upload. Keep the log
  * independent of both the detailed sample and the retry transaction. */
 struct launch_result {
-    uint64_t first,write_us;
+    uint64_t first,write_us,wait_us,probe_us;
     unsigned x,y,w,h,action,attempt,line,hits,unknown;
 };
 static struct {
@@ -92,7 +94,8 @@ static bool launch_finish(const struct pass_write *p) {
         if(r->action==LAUNCH_NOW && us>launch_budget(r->w,r->h))t->overrun++;
         if(guard121.count<LAUNCH_MAX) {
             guard121.results[guard121.count++]=(struct launch_result){
-                guard121.first,us,r->x,r->y,r->w,r->h,r->action,r->attempt,r->stamp.line,
+                guard121.first,us,r->stamp.begin-guard121.first,r->stamp.end-r->stamp.begin,
+                r->x,r->y,r->w,r->h,r->action,r->attempt,r->stamp.line,
                 (unsigned)(t->hits-guard121.prior_hits),(unsigned)(t->unknown-guard121.prior_unknown)};
         } else guard121.dropped++;
         t->rects++;

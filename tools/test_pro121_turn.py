@@ -1,6 +1,6 @@
 """Exercise geometry, capture timing and rejection of misattributed copies."""
 import unittest
-from pro121_launch import LARGE
+from pro121_launch import LARGE, EXTREME
 from pro121_turn import bounds, classify, rectangles, size_reason
 
 
@@ -65,3 +65,35 @@ pro121-rect: 0 101 256 320 1216 816 0 1 1144 1800 0 0'''
         with self.assertRaises(ValueError):rectangles(late,scan,[],False)
         phases['sustained']['overrun']=1
         self.assertEqual(rectangles(late,scan,[],False)[0]['write_us'],1801)
+
+    def test_third_timing(self):
+        text=EXTREME+'''
+pro121-guard: 1 20000 0 0 0
+pro121-pass: 0 3 2 100 0 16 0 0 0 0
+pro121-rect-end: 1 0
+pro121-rect: 0 201 256 320 1630 980 0 1 1308 2400 0 0 4000 3'''
+        empty=dict(rectangles=0,overrun=0,max_wait_us=0)
+        phases=dict(startup=empty,sample=empty,
+                    sustained=dict(rectangles=1,bytes=6389600,strips=98,hits=0,unknown=0,
+                                   retries=1,controls=0,limits=0,sizes=0,max_write_us=2400,
+                                   overrun=0,max_wait_us=4003))
+        scan=dict(guard=dict(phases=phases),intersections=[],uncertain=[])
+        r=rectangles(text,scan,[],False)[0]
+        self.assertEqual((r['budget_us'],r['wait_us'],r['end_us']),(2400,4000,6600))
+        for old,new in [('4000 3','4001 3'),('4000 3','3997 6'),('1308','1307'),('0 1 1308','0 0 1308'),
+                        ('0 1 1308','3 1 1308'),('4000 3','4000')]:
+            with self.assertRaises(ValueError):rectangles(text.replace(old,new),scan,[],False)
+
+    def test_release_completion(self):
+        text=EXTREME+'''
+pro121-guard: 1 20000 0 0 0
+pro121-turn-end: 1 0 1
+pro121-turn: 0 100 0 1 3 7 128 160 431 266 506 376 120 6601'''
+        scan=dict(frames=[dict(ordered_us=1)]*96,guard=dict(moves=1,phases={
+            'startup':dict(rectangles=0),'sample':dict(rectangles=0)}))
+        rects=[dict(first_us=201,end_us=6600,rect=[256,320,1630,980])]
+        batches,starts,releases=classify(text,scan,rects)
+        self.assertEqual((starts,releases),(1,1))
+        self.assertEqual((batches[0]['position'],batches[0]['release_us']),([431,266],6481))
+        for bad in ['99 6601','120 6599','0 6601','6602 6601','120 20001']:
+            with self.assertRaises(ValueError):classify(text.replace('120 6601',bad),scan,rects)

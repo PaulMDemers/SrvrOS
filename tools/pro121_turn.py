@@ -2,15 +2,17 @@
 from collections import Counter
 import re
 from pro121_pass import records
-from pro121_launch import LARGE, copy_budget, expected as decision
+from pro121_launch import LARGE, EXTREME, copy_budget, expected as decision
 from pro121_sustain import guard_records
 
 PRESS, MOVE, RELEASE, CANCEL = 1, 2, 4, 8
 TAGS = ('pro121-turn:', 'pro121-turn-end:', 'pro121-rect:', 'pro121-rect-end:')
 
 
-def size_reason(w, h, large=False):
+def size_reason(w, h, large=False, extreme=False):
     pixels, rows = (1150000,912) if large else (960000,832)
+    if extreme:
+        pixels, rows = 1600000,1040
     return ('fits', 'area', 'height', 'both')[(w*h > pixels) + 2*(h > rows)]
 
 
@@ -22,9 +24,10 @@ def bounds(x, y, nx, ny):
 
 
 def rectangles(text, scan, writes, vm):
-    large = LARGE in text.splitlines()
+    extreme = EXTREME in text.splitlines()
+    large = extreme or LARGE in text.splitlines()
     [(count, dropped)] = records(text, 'pro121-rect-end:', 2)
-    rows = records(text, 'pro121-rect:', 12)
+    rows = records(text, 'pro121-rect:', 14 if extreme else 12)
     if dropped or not 0 < len(rows) == count <= 1536:
         raise ValueError('incomplete physical rectangle log')
     [(opened,closed,*_)] = guard_records(text)
@@ -36,16 +39,24 @@ def rectangles(text, scan, writes, vm):
     for phase, lo, hi in [('startup', opened, begin), ('sample', begin, end), ('sustained', end, closed)]:
         expected = scan['guard']['phases'][phase]
         sums = Counter()
+        if extreme:
+            sums['max_wait_us'] = 0
         if large:
             sums['overrun'] = 0
         for j in range(expected['rectangles']):
             if cursor >= count:
                 raise ValueError('short physical history')
-            i, first, x, y, w, h, action, retries, line, elapsed, hit, unknown = rows[cursor]
+            i, first, x, y, w, h, action, retries, line, elapsed, hit, unknown, *timing = rows[cursor]
             if (i != cursor or not max(lo,previous) <= first <= hi or not 1 <= elapsed <= hi-first+1 or
                     not w or not h or x+w > 2560 or y+h > 1600 or line >= 1646 or retries > 8):
                 raise ValueError('invalid physical history')
-            reason = size_reason(w,h,large)
+            if extreme:
+                wait,probe = timing
+                if ((not retries and wait) or probe>=elapsed or first+wait+elapsed-1>hi or
+                        (action==0 and probe>5)):
+                    raise ValueError('inconsistent retry timing')
+                sums['max_wait_us'] = max(sums['max_wait_us'],wait+probe)
+            reason = size_reason(w,h,large,extreme)
             if vm:
                 if action != 4 or line or retries != 1 or hit or unknown:
                     raise ValueError('invalid VM rectangle')
@@ -54,15 +65,17 @@ def rectangles(text, scan, writes, vm):
             if large and action == 0:
                 # Final line alone can disprove admission even outside the
                 # detailed probe log. It cannot certify probe coherence.
-                if decision(y,w,h,[0,0,line,0,0],retries,0,False,True,True) != (0,0):
+                if decision(y,w,h,[0,0,line,0,0],retries,0,False,True,True,extreme) != (0,0):
                     raise ValueError('unsafe final scanline')
-                sums['overrun'] += elapsed > copy_budget(w,h,True,True)
+                sums['overrun'] += elapsed > copy_budget(w,h,True,True,extreme)
             step = 16384//w
             strips = (h+step-1)//step
             if hit+unknown > strips:
                 raise ValueError('impossible overlap count')
             if phase == 'sample':
                 raw = scan['launch']['rows'][j]
+                if extreme and (wait,probe)!=(raw['delay_us'],raw['probe_us']):
+                    raise ValueError('retry timing disagrees with sampled launch')
                 a = raw['first']
                 ids = range(a,a+strips)
                 if (writes[a][3:6] != [x,y,w] or writes[a+strips-1][4]+writes[a+strips-1][6] != y+h or
@@ -79,6 +92,10 @@ def rectangles(text, scan, writes, vm):
                             action=action,line=line,retries=retries,write_us=elapsed,hits=hit,unknown=unknown))
             cursor += 1
             previous = first
+            if extreme:
+                previous = first+wait+elapsed-1
+                out[-1].update(wait_us=wait,probe_us=probe,end_us=previous,
+                               budget_us=copy_budget(w,h,True,True,True))
         if any(expected[k]!=v for k,v in sums.items()):
             raise ValueError('rectangle totals disagree')
     if cursor != count:
@@ -87,10 +104,13 @@ def rectangles(text, scan, writes, vm):
 
 
 def classify(text, scan, rects):
+    extreme = EXTREME in text.splitlines()
     [(count, dropped, uploaded)] = records(text, 'pro121-turn-end:', 3)
     lines = [s for s in text.splitlines() if s.startswith('pro121-turn:')]
     if dropped or uploaded != len(rects) or not count == len(lines) == text.count('pro121-turn:') <= 1536:
         raise ValueError('incomplete drag history')
+    if extreme:
+        [(_,closed,*_)] = guard_records(text)
     frames = scan['frames'][96:]
     previous = scan['frames'][95]['ordered_us']
     phases = scan['guard']['phases']
@@ -100,9 +120,10 @@ def classify(text, scan, rects):
     axes = {}
     batches = []
     for index, line in enumerate(lines):
-        if not re.fullmatch(r'pro121-turn:(?: -?[0-9]{1,20}){12}',line):
+        columns = 14 if extreme else 12
+        if not re.fullmatch(r'pro121-turn:(?: -?[0-9]{1,20}){%d}' % columns,line):
             raise ValueError('malformed drag batch')
-        i,t,a,n,events,flags,x,y,nx,ny,w,h = map(int,line.split()[1:])
+        i,t,a,n,events,flags,x,y,nx,ny,w,h,*timing = map(int,line.split()[1:])
         if (i != index or t < previous or not prev_end <= a <= a+n <= len(rects) or n>16 or
                 not 1 <= events <= 32 or not 1 <= flags <= 15 or (w,h)!=(506,376) or
                 not -346 <= min(x,nx) <= max(x,nx) <= 1120 or not 44 <= min(y,ny) <= max(y,ny) <= 688 or
@@ -150,6 +171,17 @@ def classify(text, scan, rects):
                     raise ValueError('missing window extent')
         batches.append(dict(gesture=starts,age_us=t-pressed,kind=kind,axes=turns,dx=dx,dy=dy,
                             flags=flags,events=events,window=list(box),rectangles=group))
+        if extreme:
+            release,ordered = timing
+            if (not t<=ordered<=closed or bool(release)!=bool(flags & RELEASE) or
+                    (release and not t<=release<=ordered) or
+                    (n and rects[a+n-1]['end_us']>ordered) or
+                    (a and rects[a-1]['end_us']>t) or
+                    (a+n<len(rects) and rects[a+n]['first_us']<ordered)):
+                raise ValueError('invalid drag completion timing')
+            previous = ordered
+            batches[-1].update(poll_us=t,ordered_us=ordered,elapsed_us=ordered-t,
+                               release_us=ordered-release if release else None,position=[nx,ny])
         if flags & (RELEASE|CANCEL):
             releases += bool(flags & RELEASE)
             pressed = None
@@ -159,7 +191,8 @@ def classify(text, scan, rects):
 
 
 def review(text, scan, writes, vm):
-    large = LARGE in text.splitlines()
+    extreme = EXTREME in text.splitlines()
+    large = extreme or LARGE in text.splitlines()
     rects = rectangles(text,scan,writes,vm)
     batches,starts,releases = classify(text,scan,rects)
     used = {r['index'] for b in batches for r in b['rectangles']}
@@ -169,7 +202,7 @@ def review(text, scan, writes, vm):
         group = [r for b in part for r in b['rectangles']]
         groups[kind] = dict(batches=len(part),reasons=dict(Counter(r['reason'] for r in group)),
                             hits=sum(r['hits'] for r in group),
-                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:],large)=='fits'
+                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:],large,extreme)=='fits'
                                          for b in part if b['flags'] & MOVE for r in b['rectangles']
                                          if len(b['rectangles'])==1))
     result = dict(starts=starts,releases=releases,groups=groups,batches=batches,
@@ -182,4 +215,22 @@ def review(text, scan, writes, vm):
                                     hits=sum(r['hits'] for r in expanded),
                                     unknown=sum(r['unknown'] for r in expanded),
                                     max_write_us=max((r['write_us'] for r in expanded),default=0))
+    if extreme:
+        moves = [b for b in batches if b['flags'] & MOVE]
+        late = moves[scan['manual']:]
+        guard = scan['guard']
+        if (sum(b['elapsed_us'] for b in late)!=guard['total_us'] or
+                max((b['elapsed_us'] for b in late),default=0)!=guard['peak_us']):
+            raise ValueError('sustained motion timing mismatch')
+        result['release_us'] = [b['release_us'] for b in batches if b['flags'] & RELEASE]
+        result['tiers'] = {}
+        for budget in (1650,1800,2400,0):
+            rows = [r for b in moves for r in b['rectangles'] if r['budget_us']==budget]
+            result['tiers'][str(budget)] = dict(
+                rectangles=len(rows),retries=sum(r['retries'] for r in rows),
+                limits=sum(r['action']==2 for r in rows),hits=sum(r['hits'] for r in rows),
+                unknown=sum(r['unknown'] for r in rows),
+                overrun=sum(r['action']==0 and r['write_us']>budget for r in rows),
+                max_write_us=max((r['write_us'] for r in rows),default=0),
+                max_wait_us=max((r['wait_us']+r['probe_us'] for r in rows),default=0))
     return result

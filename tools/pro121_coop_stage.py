@@ -46,14 +46,14 @@ def stage(pass_kernel=None,wide=False,launch=False):
             if launch:
                 required.add('pro121_launch_try')
             desktop = (target/'initramfs.tar').read_bytes()
-            from pro121_launch import LARGE
-            if launch != (b'pro121-launch-desktop:' in desktop) or (launch and LARGE.encode() not in desktop):
+            from pro121_launch import EXTREME
+            if launch != (b'pro121-launch-desktop:' in desktop) or (launch and EXTREME.encode() not in desktop):
                 raise ValueError('launch scheduling profile mismatch')
             if launch and (b'pro121-drag-total:' not in desktop or b'pro121-coverage:' not in (target/'srvros.elf').read_bytes()):
                 raise ValueError('missing full-session guard')
             if launch and (b'pro121-turn-end:' not in desktop or b'pro121-rect-end:' not in (target/'srvros.elf').read_bytes()):
                 raise ValueError('missing turn attribution')
-            if launch and b'pro121-launch-tiers:' not in (target/'srvros.elf').read_bytes():
+            if launch and b'pro121-launch-three:' not in (target/'srvros.elf').read_bytes():
                 raise ValueError('missing kernel launch tiers')
             tag = b'pro121-wide-manual:' if wide else DESKTOP.encode()
             if (tag not in desktop or

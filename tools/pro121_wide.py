@@ -3,7 +3,7 @@ import re
 from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
-from pro121_launch import DIAGONAL,LARGE
+from pro121_launch import DIAGONAL,LARGE,EXTREME
 from pro121_sustain import coverage,has_coverage
 
 
@@ -18,7 +18,8 @@ def overlap(first,last,top,bottom):
 
 def measure(text,vm=False):
     verify_exit(text)
-    large=LARGE in text.splitlines()
+    extreme=EXTREME in text.splitlines()
+    large=extreme or LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
     [meta]=records(text,'pro121-pass:',10)
     control,owner,begin,end,count,n,*errors=meta
@@ -61,7 +62,13 @@ def measure(text,vm=False):
             raise ValueError('frame order or continuity')
         if auto:
             dx,dy=((64,0),(94,7),(80,18),(100,70) if large else (64,32))[i//24] if diagonal else (64,0)
-            if (nx!=x+(dx if i//6%2==0 else -dx) or ny!=y+(dy if i%6<3 else -dy)
+            dx = dx if i//6%2==0 else -dx
+            dy = dy if i%6<3 else -dy
+            if extreme and i>=84:
+                dx = 100 if i%2==0 else -100
+            if extreme and i>=90:
+                dx,dy = (303,106) if i%2==0 else (-303,-106)
+            if (nx!=x+dx or ny!=y+dy
                     or (index%6==0 and ny!=160)):
                 raise ValueError('wrong automatic trajectory')
         elif not events or not -346<=nx<=1120 or not 44<=ny<=688 or (nx,ny)==(x,y):

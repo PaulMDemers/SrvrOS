@@ -5,20 +5,23 @@ from pro121_pass import records,stamp
 DESKTOP='pro121-launch-desktop: wait_us=10000 retries=8'
 DIAGONAL=DESKTOP+' diagonal=1 rows=832 pixels=960000 order_us=1650'
 LARGE=DIAGONAL+' large_rows=912 large_pixels=1150000 large_us=1800'
+EXTREME=DESKTOP+' tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400'
 
 
-def copy_budget(w,h,diagonal,large=False):
+def copy_budget(w,h,diagonal,large=False,extreme=False):
     if not diagonal:
         return 1545 if h<=800 and w*h<=921600 else 0
     if h<=832 and w*h<=960000:
         return 1650
-    return 1800 if large and h<=912 and w*h<=1150000 else 0
+    if large and h<=912 and w*h<=1150000:
+        return 1800
+    return 2400 if extreme and large and h<=1040 and w*h<=1600000 else 0
 
 
-def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False):
+def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False,extreme=False):
     if control:
         return (5,100) if not attempt else (4,0)
-    budget=copy_budget(w,h,diagonal,large)
+    budget=copy_budget(w,h,diagonal,large,extreme)
     if not budget:
         return 3,0
     a,b,line,f,g=probe
@@ -37,10 +40,14 @@ def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False):
 
 
 def check(text,writes,frames,vm):
-    large=LARGE in text.splitlines()
+    extreme=EXTREME in text.splitlines()
+    large=extreme or LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
     tiers=records(text,'pro121-launch-tiers:',6)
-    if tiers!=([[832,960000,1650,912,1150000,1800]] if large else []):
+    third=records(text,'pro121-launch-three:',9)
+    base=[832,960000,1650,912,1150000,1800]
+    if (tiers!=([base] if large and not extreme else []) or
+            third!=([base+[1040,1600000,2400]] if extreme else [])):
         raise ValueError('kernel and desktop launch tiers disagree')
     if text.count('pro121-launch-desktop:')!=1 or not (diagonal or DESKTOP in text.splitlines()):
         raise ValueError('missing desktop launch marker')
@@ -63,7 +70,7 @@ def check(text,writes,frames,vm):
         elif rect!=row[2:6]:
             raise ValueError('changed damage during retry')
         last=sample[1]
-        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm,diagonal,large):
+        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm,diagonal,large,extreme):
             raise ValueError('incorrect launch decision')
         if delay:
             retry+=1
@@ -83,11 +90,13 @@ def check(text,writes,frames,vm):
             if (pre[1]-sample[0]>20 or pre[3]!=pre[4] or
                     not consistent(sample[2],pre[2],pre[0]-sample[1]-1,pre[1]-sample[0]+1)):
                 status='stale'
-            elif post[1]-sample[0]+1>copy_budget(w,h,diagonal,large):
+            elif post[1]-sample[0]+1>copy_budget(w,h,diagonal,large,extreme):
                 status='overrun'
         out.append(dict(first=first,chunks=cursor-first,attempts=attempt+1,
                         initial_line=initial[2],line=sample[2],initial_us=initial[0],sample_us=sample[0],
                         delay_us=sample[0]-initial[0],to_write_us=pre[0]-sample[0],status=status))
+        if extreme:
+            out[-1]['probe_us']=sample[1]-sample[0]
     if retry or cursor!=len(writes):
         raise ValueError('partial or unapproved writes')
     by_start={r['first']:r for r in out}
@@ -108,7 +117,7 @@ def check(text,writes,frames,vm):
         tail=selected[-1]
         ordered=frame['ordered_us']-tail['sample_us']+1
         w,h=writes[tail['first']][5],sum(row[6] for row in writes[tail['first']:end])
-        if tail['status']=='admitted' and ordered>copy_budget(w,h,diagonal,large):
+        if tail['status']=='admitted' and ordered>copy_budget(w,h,diagonal,large,extreme):
             tail['status']='overrun'
         if diagonal:
             frame.update(after_write_us=frame['ordered_us']-writes[end-1][13],

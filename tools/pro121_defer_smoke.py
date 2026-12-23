@@ -111,15 +111,15 @@ with tempfile.TemporaryDirectory() as tmp:
         distance-=delta
       if wide:
        if launch:
-        # Return to the same grab point. Exercise area only, height only,
-        # both, and a newly eligible large copy on separate presses and reversals.
-        for dx,dy in ((126,68),(40,74),(120,88),(96,24)):
+        # Return to the same grab point. Cover each copy tier on
+        # independent presses and reversals, with two third-tier geometries.
+        for dx,dy in ((64,16),(96,24),(126,68),(120,88)):
          pointer('btn',button='left',down=True)
          for direction in ([1]*3+[-1]*3+[1,-1])*2:
           events=[dict(type='rel',data=dict(axis=axis,value=direction*delta))
                   for axis,delta in (('x',dx),('y',dy))]
           qmp_command(sock,{"execute":"input-send-event","arguments":{"events":events}})
-          time.sleep(.05)
+          time.sleep(.06)
          pointer('btn',button='left',down=False)
        else:
         pointer('btn',button='left',down=True)
@@ -219,10 +219,13 @@ with tempfile.TemporaryDirectory() as tmp:
      assert proof['wide']['manual']==16
      if launch:
       turn=proof['wide']['turn']
-      assert turn['large_drag']['rectangles']>=16
+      assert turn['tiers']['2400']['rectangles']>=24
+      assert len(turn['release_us'])==4
       assert turn['starts']==turn['releases']==4
       for kind in ('first','reverse'):
-       assert set(turn['groups'][kind]['reasons'])=={'fits','area','height','both'}
+       budgets={r['budget_us'] for batch in turn['batches'] if batch['kind']==kind
+                for r in batch['rectangles']}
+       assert {1650,1800,2400}<=budgets
       guard=proof['wide']['guard']
       assert guard['moves']>=32 and guard['span_us']>=1500000 and guard['released_after_motion']
       assert guard['phases']['sustained']['controls']>=guard['moves']

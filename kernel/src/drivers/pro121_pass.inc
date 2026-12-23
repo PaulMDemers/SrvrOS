@@ -162,8 +162,9 @@ static void pass_emit(const char *tag,const uint64_t *v,unsigned n) {
 #define PASS_STAMP(s) (s).begin,(s).end,(s).line,(s).frame,(s).after
 void pro121_pass_report(void) {
 #ifdef SRVROS_PRO121_LAUNCH
-    const uint64_t tiers[]={LAUNCH_ROWS,LAUNCH_PIXELS,LAUNCH_ORDER,LARGE_ROWS,LARGE_PIXELS,LARGE_ORDER};
-    pass_emit("pro121-launch-tiers:",tiers,6);
+    const uint64_t tiers[]={LAUNCH_ROWS,LAUNCH_PIXELS,LAUNCH_ORDER,LARGE_ROWS,LARGE_PIXELS,LARGE_ORDER,
+                            EXTREME_ROWS,EXTREME_PIXELS,EXTREME_ORDER};
+    pass_emit("pro121-launch-three:",tiers,9);
     const uint64_t session[]={guard121.begin,guard121.end,guard121.active,
         guard121.remaining,guard121.truncated};
     pass_emit("pro121-guard:",session,5);
@@ -172,8 +173,8 @@ void pro121_pass_report(void) {
     for(unsigned i=0;i<guard121.count;i++) {
         const struct launch_result *r=&guard121.results[i];
         const uint64_t row[]={i,r->first,r->x,r->y,r->w,r->h,r->action,r->attempt,
-                              r->line,r->write_us,r->hits,r->unknown};
-        pass_emit("pro121-rect:",row,12);
+                              r->line,r->write_us,r->hits,r->unknown,r->wait_us,r->probe_us};
+        pass_emit("pro121-rect:",row,14);
     }
     for(unsigned i=0;i<3;i++) {
         const struct launch_totals *t=&guard121.totals[i];
