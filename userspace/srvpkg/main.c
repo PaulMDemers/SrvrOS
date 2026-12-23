@@ -59,6 +59,7 @@ static const char *scheduled_updates(const char *home) {
 
 static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
+          "       srvpkg browse\n"
           "       srvpkg system verify|plan|install FILE [FILE ...]\n"
           "       srvpkg system update|search [TEXT]\n"
           "       srvpkg system rotate-root VERSION\n"
@@ -165,6 +166,8 @@ int main(int argc, char **argv) {
         if (!home) return fail("An active persistent profile is required.");
         return refresh_loop("srvpkg", "catalog verified.", scheduled_updates, home);
     }
+    if ((argc == 1 && !strcmp(srv_bundle_entry_name(argv[0]), "packages")) ||
+        (argc == 2 && !strcmp(argv[1], "browse"))) return package_browser(home);
     if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
