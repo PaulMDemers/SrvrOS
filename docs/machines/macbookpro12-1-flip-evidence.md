@@ -1,8 +1,9 @@
 # MacBookPro12,1 private scanout evidence · 2026-12-23
 
 **Native page flipping remains blocked.** The Pro passed the CPU-side
-two-buffer rehearsal. The six RAM runs had already been released when
-the graphics engine survey began. No capture establishes device visibility,
+two-buffer rehearsal and the [native cache inventory](#native-cache-inventory-result).
+The earlier engine survey began after releasing its six RAM runs.
+The cache inventory omitted engine access entirely. No capture establishes device visibility,
 prior reader retirement or continuous ownership for a live pair.
 
 ## Reproduce the review
@@ -29,7 +30,42 @@ host test needs no archives and cannot supply hardware evidence.
 | `psr-dry-b2b455c25ea517ed` | Paired seven-register reader profile matched, including disabled VGA, FBC and PSR. 112 PSR observations, zero writes or grants. | Transient reader changes outside the samples remain possible. |
 | Desktop DMA observation | 23 other bus-master enables on the Wi-Fi isolation path, translation off. | Enable bits describe capability. They neither measure traffic nor prove that a destination is protected. |
 
-## What the next read-only check can establish
+## Native cache inventory result
+
+Release `a5fd425aab55b9ec` passed both checkpoints while the same six
+allocations were held. Run the following separately from the five-boot
+historical review.
+
+```sh
+python3 tools/pro121_cache_trial.py --replay ../hardware-macbookpro12-1/cache-a5fd425aab55b9ec/session-00066353abdd0a3f-00 a5fd425aab55b9ec
+```
+
+| Check | Before CPU fill | After CPU readback |
+| --- | --- | --- |
+| CPU inventory duration | 8,424 µs | 8,331 µs |
+| Private pages with one supervisor WB mapping, PAT index 0 | 8,320 | 8,320 |
+| GGTT table pages without a CPU mapping | 35 | 35 |
+| Control pages without a CPU mapping | 2 | 2 |
+| Strict UC candidates across all 37 pages | 3, 6, 7 | 3, 6, 7 |
+
+The recorded PAT was `0x0000010500070406`. The strict mask was
+`0xc8` and the effective UC mask was `0xdf`. Index 2 selects UC−.
+It gave effective UC on the sampled ranges but failed the strict
+rule. No writer leaf was created or tested. No index has been
+selected for live use. Both checkpoints saw identical cache state
+and run attributes. Each run used a large page with NX clear. The
+observation does not imply separate page-level write or execute
+protection for the buffers.
+
+Four complete GGTT walks found no drift or references to the private
+frames. All 8,320 **RAM shadow** entries were restored and all six
+allocations were released. The 64 KiB blitter ring stayed protected.
+The observer issued no GPU wake, write, binding, flip or grant.
+The next prerequisite is enforceable exclusion of other writers and
+readers before taking a protected baseline. These observations cannot
+prove continuous exclusion or device-visible pixel contents.
+
+## Cache checks for a future binding
 
 The desktop boot evaluated PAT indices 0–3 over the inherited spare
 and aperture. Both had UC memory-type ranges. Index 2 selected UC−
@@ -40,7 +76,7 @@ synthetic UC range rejects index 2 on all 20 candidate pages. Index 3
 passes only that hypothetical check. **Do not substitute a PAT index
 or change the native mapping policy from this result.**
 
-For a future read-only diagnostic, hold the two unbound allocations
+For any future qualification, hold the two unbound allocations
 through the entire inventory. Record the real CPU, physical address
 width, address-space root, PAT and MTRR state, then repeat before
 release. Walk existing CPU aliases and compute the proposed types
@@ -60,11 +96,13 @@ explicitly. Require all of the following for eventual live use.
   high-memory encoding check for every frame without truncation.
   The ordinary [planner](../../kernel/diagnostics/intel_bdw_ggtt.c)
   retains its 4 GiB ceiling.
-* Derive nine GGTT table pages per slot at MMIO base + 0x800000 +
-  first GPU page × 8. Preserve the 448 neighboring entries in each
-  last page. Include the control pages at MMIO offsets 0x4000 and
-  0x101000. Verify strict UC range, PAT and effective type on these
-  20 pages and check every alias. A prospective policy still requires
+* Derive the first GGTT entry at MMIO base + 0x800000 + first GPU
+  page × 8. Cover all nine table pages per slot and preserve all
+  neighboring entries. Desktop slots leave 448 entries in each last
+  page. For the shadow pair preserve the 64-entry gap on page 136
+  and the last 320 entries of page 144. Include both control pages
+  at MMIO offsets 0x4000 and 0x101000. Verify strict UC range, PAT
+  and effective type on every target and check every alias. A prospective policy still requires
   validation of the actual leaves under protection before use.
 
 This check can reject an unsuitable layout early. It cannot cause a

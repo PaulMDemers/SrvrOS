@@ -13329,3 +13329,30 @@ Ubuntu NoNewPrivs requires the operator to run
 `sudo python3 -I -B launch.py --run` there. Leave USB and AC attached.
 Check launch.json and run `python3 -I -B collect.py` on return before
 another trial. No physical pass, ownership or page flip authorization.
+
+#### Corrected cache inventory passed on the MacBookPro12,1
+
+Release a5fd425aab55b9ec from 49591e536, workspace 8ADF-57E0,
+session-00066353abdd0a3f-00. Return boot 3bd30f19-f055-42a5-bfdb-5a0e07f5d501.
+The unit collector verified all three cumulative logs and the release,
+standard and recovery images, Ubuntu loader, custom menu and consumed
+one-shot. GRUB emitted its hostdisk fallback warnings. An independent
+read of grubenv confirmed no pending selection. Only .srvros/meta
+changed among 505 existing workspace files. The three new logs are
+archived in ../hardware-macbookpro12-1/cache-a5fd425aab55b9ec/.
+The earlier refused image remains archived separately.
+Exit SHA-256 f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381.
+
+Both checkpoints passed in 8,424 and 8,331 µs. Six held runs covered
+8,320 pages, each with a unique CPU WB mapping at PAT index 0.
+All 35 distinct table pages and both controls were unmapped in the
+sole root. Strict UC candidates were 3, 6 and 7. Index 2 produced
+effective UC but selected UC−. See the [inventory report](macbookpro12-1-flip-evidence.md#native-cache-inventory-result).
+Offline replay matched return.json. Eight corrupted checkpoint variants
+were rejected in memory. The allocator released all six runs after
+restoring the RAM shadow. The GPU stayed unbound, the queue sealed,
+SSD buffers pinned and Wi-Fi fenced. Both DMA samples showed translation
+off. Help exited normally after 15,003,907 µs with cleanup_ok=1.
+No native writer mappings, engine retirement, cache invalidation or
+flip was authorized. Continuous exclusion and device visibility remain
+open. No further trial staged.
