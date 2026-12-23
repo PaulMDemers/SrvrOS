@@ -1543,6 +1543,8 @@ static int recover_locked(const char *home, const char *store, int directory, in
     return 1;
 }
 
+static void maintain_recovery(const char *home, const char *store, int directory, int repo);
+
 static int recover_launch(const char *home, const char *application, int lock,
                           const struct srv_package_watch *watch) {
     char store[SRV_BUNDLE_PATH], path[SRV_BUNDLE_PATH];
@@ -1570,13 +1572,10 @@ static int recover_launch(const char *home, const char *application, int lock,
             if (app >= 0) {
                 restored = recover_locked(home, store, directory, repo, app, groups, path, application, watch);
                 close(app);
-                /* Reuse both writer locks. A pending group or a maintenance
-                 * failure defers removal without undoing recovery. */
-                if (restored && record_matches(repo, "auto-remove", "enabled\n") &&
-                    read_group(directory, &group, NULL) && !group.count) {
-                    (void)autoremove_locked(home, store, directory, 0, srv_package_retain_dependency, &repo, NULL);
-                    directory = -1;
-                }
+                /* A committed group can still have pending activation markers.
+                 * Never reclaim or deactivate anything until they agree. */
+                if (restored && read_group(directory, &group, NULL) && !group.count)
+                    maintain_recovery(home, store, directory, repo);
             }
         }
         if (directory >= 0) close(directory);
@@ -1684,28 +1683,12 @@ static int clean_app(DIR *dir, const char *app_path, const char *id, int preview
     }
 }
 
-static enum srv_package_store_result clean_store(const char *home, int preview, srv_package_generation_busy busy,
-    struct srv_package_cleanup *out) {
-    char store[SRV_BUNDLE_PATH];
-    *out = (struct srv_package_cleanup){0};
-    if (!busy || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
-    int fd = store_directory(store, 0);
-    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
-    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
-    /* The writer recovers interrupted activation before scanning. A preview
-     * must never mistake a journaled generation for abandoned staging. */
-    if (preview && lock >= 0) {
-        struct group_record record;
-        if (!read_group(fd, &record, NULL) || record.count) {
-            close(lock);
-            close(fd);
-            return SRV_PACKAGE_STORAGE;
-        }
-    }
-    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
+/* Consume the directory fd while the caller holds the store lock. */
+static enum srv_package_store_result clean_locked(const char *store, int fd, int preview,
+    srv_package_generation_busy busy, struct srv_package_cleanup *out) {
+    DIR *dir = fdopendir(fd);
     if (!dir) {
         close(fd);
-        if (lock >= 0) close(lock);
         return SRV_PACKAGE_STORAGE;
     }
     enum srv_package_store_result result = SRV_PACKAGE_STORED;
@@ -1748,6 +1731,47 @@ static enum srv_package_store_result clean_store(const char *home, int preview, 
         }
     }
     if (closedir(dir)) result = SRV_PACKAGE_STORAGE;
+    return result;
+}
+
+/* Recovery already owns both writer locks. Each pass gets a fresh directory
+ * stream. Maintenance errors cannot reverse a successful activation. */
+static void maintain_recovery(const char *home, const char *store, int directory, int repo) {
+    if (record_matches(repo, "auto-remove", "enabled\n")) {
+        int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (fd < 0 || autoremove_locked(home, store, fd, 0, srv_package_retain_dependency,
+                                        &repo, NULL) != SRV_PACKAGE_STORED) return;
+    }
+    if (record_matches(repo, "auto-clean", "enabled\n")) {
+        struct srv_package_cleanup cleaned = {0};
+        int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (fd >= 0) (void)clean_locked(store, fd, 0, srv_package_generation_in_use, &cleaned);
+    }
+}
+
+static enum srv_package_store_result clean_store(const char *home, int preview, srv_package_generation_busy busy,
+    struct srv_package_cleanup *out) {
+    char store[SRV_BUNDLE_PATH];
+    *out = (struct srv_package_cleanup){0};
+    if (!busy || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    int fd = store_directory(store, 0);
+    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
+    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
+    /* The writer recovers interrupted activation before scanning. A preview
+     * must never mistake a journaled generation for abandoned staging. */
+    if (preview && lock >= 0) {
+        struct group_record record;
+        if (!read_group(fd, &record, NULL) || record.count) {
+            close(lock);
+            close(fd);
+            return SRV_PACKAGE_STORAGE;
+        }
+    }
+    if (lock < 0) {
+        close(fd);
+        return SRV_PACKAGE_STORAGE;
+    }
+    enum srv_package_store_result result = clean_locked(store, fd, preview, busy, out);
     close(lock);
     return result;
 }

@@ -212,8 +212,8 @@ srvpkg auto-clean disable
 ```
 
 Enabling the setting saves consent without deleting files. A successful
-local or repository install, package removal, manual rollback or automatic
-update check (including a desktop check) runs the same cleanup as `srvpkg clean`.
+local or repository install, package removal, manual or automatic rollback,
+or automatic update check runs the same cleanup as `srvpkg clean`.
 An enabled `auto-remove check` also triggers cleanup. When both policies
 are enabled, unused dependencies are deactivated before cleanup so their
 files can be reclaimed in the same pass. Neither policy enables the other.
@@ -224,8 +224,8 @@ and manual `clean` work with the setting disabled. The store lock protects
 active, rollback and running generations throughout the scan. If a group
 activation needs recovery, preview stops without modifying its records.
 A real pass first completes activation. A busy repository can defer an
-automatic pass. A cleanup error does not reverse a completed install or
-removal. Retry after the conflicting operation or application exits.
+automatic pass. A cleanup error leaves a completed install, removal or
+rollback in place. Retry after the conflicting operation or application exits.
 
 Run `make vm-auto-clean` in SrvrAppRepo to exercise desktop cleanup and
 uninstall in a disposable profile.
@@ -574,11 +574,17 @@ release as a fallback, so its dependencies remain protected. Automatic
 recovery after a launch failure or crash discards the failed release's
 fallback slot, which can free its dependencies immediately.
 
-Launch recovery checks removal consent under the repository lock and
-reuses the store writer lock. A pending group activation or a failed
-removal pass leaves the recovery in place. Use `srvpkg auto-remove check`
-to retry offline. The launcher leaves inactive files for the next cleanup
-pass. Manual catalog refresh stays metadata-only.
+Launch recovery checks each maintenance setting under the repository lock
+and reuses the store writer lock. With `auto-clean` enabled, recovery
+reclaims inactive generations across the profile, even when `auto-remove`
+is off. If both are enabled, removal runs first so the same cleanup pass
+can reclaim the newly deactivated dependencies. Active, retained rollback
+and running generations remain protected.
+
+An incomplete group activation defers both passes. A removal failure
+defers cleanup. Neither failure undoes the restore. Retry offline with
+`srvpkg auto-remove check` if removal is enabled, or `srvpkg auto-clean check`
+for cleanup alone. Manual catalog refresh stays metadata-only.
 
 The store marks a new dependency installed by `install --repo` or
 `--install-missing` with its generation, package ID, signer and archive
@@ -596,7 +602,9 @@ place. Inactive generations remain until `srvpkg clean` or an opted-in
 automatic cleanup pass reclaims them.
 
 Run `make vm-auto-remove` in SrvrAppRepo to verify that rolling back Postcard
-keeps Hello available until Postcard itself is removed.
+keeps Hello available until Postcard itself is removed. Run
+`make vm-rollback-auto-clean` to check immediate removal and cleanup
+after a Postcard crash.
 
 ### Plan a repository install
 
