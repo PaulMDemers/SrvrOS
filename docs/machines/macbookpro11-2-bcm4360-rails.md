@@ -103,6 +103,13 @@ data, time reversal, excessive gaps and insufficient window coverage.
   sampled span and the start of any final run. It never adds disjoint
   spans. A single sample has zero span. Without limits the joint result
   stays unset.
+- For a synchronized `reset_v` channel with a documented low limit,
+  also supply `--reset-limit-v "$reset_v"`. A separate result tracks
+  samples where both supplies and reset are simultaneously below their
+  respective limits including measurement error. A reset rebound splits
+  this interval even when both supplies stay low. Compare the longest
+  span with the final uninterrupted span through the last sample in the
+  window. Neither span establishes a device reset or a minimum dwell.
 
 Do not infer uninterrupted loss between samples, verified reset, absence
 of backfeed or permission to attach. A decision requires the actual

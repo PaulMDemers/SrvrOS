@@ -1165,6 +1165,51 @@ All 816 children agreed across normal and sanitized builds. Separate
 checks on copies reject each changed bit in the address, width, value,
 primary and wrapper and every wrong operation type.
 
+## PMU control views and fixed-page diagnostic
+
+The [BCMA register definitions](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L321-L336)
+place control at +0x600 and capabilities at +0x604. The
+[PCI host driver](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/host_pci.c#L22-L36)
+uses the fourth 4 KiB window for ChipCommon. Thus +0x3600 is the
+fixed control address. The archived +0x3604 value 0x10a22b11 only
+identifies the capability profile.
+
+Use `make test-pro112-pmu-views-local` with the same private inputs as
+`test-pro112-query-local`. Each fresh process uses a synthetic word from
+zero, all ones, two alternating patterns and all single-bit changes to
+zero or all ones. Both station fixtures and both ChipControl store
+policies run against four models. The split model returns zero on the
+fixed page, the frozen model always returns the input, the shared
+model reflects writes across both views and the fourth model clears
+the update bit after each fixed-page write. These are hypotheses.
+
+| BAR requests | Observed driver behavior in RAM |
+| --- | --- |
+| 334–335 | Read +0x600 and request the input OR 0x200 (NOILPONW) |
+| 350–352 | Read +0x3600, request the reply OR 0x400 (PLL update), read back |
+| 359–361 | Repeat the fixed-page sequence using the new reply |
+
+All 1,088 traces matched the independently predicted eight values and
+the rest of their zero-input traces, including the exit results. This
+held with ASan/UBSan on the second archived profile. Even when a bit
+was already set, the driver requested a write. The experiment does
+not establish live readback, PLL completion or the effect of omission.
+
+Build with `make test-pro112-pmuctl pro112-pmuctl` and select only
+`SRVROS_PRO112_PMUCTL=1` for Retina qualification. This opt-in image
+uses the existing PCI Command fence. Each of two passes checks the
+chip ID, EROM pointer, capability, extended capability and local PMU
+capabilities before the 32-bit control load. It rechecks the pointer
+and ID in reverse order. The two replies must agree and must differ
+from 0xffffffff and 0xdeadbeef. Zero is allowed. All 16 loads stay on
+the fixed page. No selector or MMIO write is issued.
+
+After collection, run `python3 -B tools/pro112_pmuctl.py SESSION`.
+The decoder checks the two snapshots, exact offset and width, profile,
+fence and teardown. A pre-attachment sample cannot establish the later
+readbacks after STA has requested changes. The bounded owner continues
+to refuse the first store at 331.
+
 ## Shadow replay stops
 
 Each replay retains all preceding replies and stops at the next request.

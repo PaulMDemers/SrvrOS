@@ -12,13 +12,28 @@ Dated sections retain the bring-up history.
 
 ### PMU control and recovery evidence · 23 December 2026
 
-At `8fde48409` (main `66ce84bb9` and open work reviewed), determine
-which PMU control requests depend on the first reply at +0x600. Compare
-the banked and fixed offsets in host memory and audit the archived PCI
-and recovery evidence for both RP03 profiles. Keep the first-write
-refusal, stop on any unmodeled request and retain Ubuntu recovery.
-Scope is the Pro tests, offline tools and unit record. No live attachment,
-reset, DMA grant or boot change.
+**The starting PMU control value remains unknown.** The [host comparison
+and guarded diagnostic](macbookpro11-2-bcm4360-query.md#pmu-control-views-and-fixed-page-diagnostic)
+at `da7499ff9` preserve the first-write refusal. Each of the normal and
+sanitized host builds matched 1,088 complete traces across four readback
+models. The 816 protected continuation cases still stop at or before
+the unanswered read. The two archived ChipControl sessions replayed
+unchanged. Neither contains a PMU control sample.
+
+Source `f8916e34c` on `8fde48409` uses Apps `6815962d0`, UI `290014624`
+and Ports `88f7a4c45`. Reviewed main `66ce84bb9` and open work.
+All 192 Pro, 463 boot and 78 trial tests passed. Release
+`f7de595a4c9ee2d2` passed the two Retina VM cases. The staged kernel
+matched the PMU image. No physical probe ran in QEMU. The recovery
+copy `b9104e58fb899f42` matched its independent archive.
+
+**Next check on this unit.** One supervised warm boot can compare
+two fixed +0x3600 reads under the existing PCI Command fence. Require
+matching boot and exit evidence, removal of both mappings, an unchanged
+workspace and verified Ubuntu return. Preserve any refusal. No PMU
+write, selector change, driver attachment or DMA grant. The
+[isolation and recovery requirements](macbookpro11-2-bcm4360-reset-trial.md#interrupt-and-remapper-audit)
+remain open regardless of the value.
 
 ### ChipControl echo comparison · 23 December 2026
 

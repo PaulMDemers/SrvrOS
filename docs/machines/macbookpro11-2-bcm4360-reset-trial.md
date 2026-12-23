@@ -7,6 +7,32 @@ Linux ran that query with its own PCI and DMA support. The Pro still lacks
 a proven way to retire inherited work and recover independently if a
 device access stalls. No trial image or boot authorization is provided.
 
+## Interrupt and remapper audit
+
+23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
+now checks the PCI interrupt state and both ends of both VT-d samples.
+The archive contains 29 distinct attempts with matching snapshot hashes.
+Two refused before the Command write. Of the 27 held sessions, RP03
+Device Status was 0x11 in 20 and 0x10 in seven. All 27 entered with
+bus mastering enabled. The endpoint advertised pin 1 and line 0, with
+MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
+masked INTx at the checks. Neither pin numbering nor a masked interrupt
+establishes exclusive ownership.
+
+All 54 sample pairs on the include-all unit bracketed the reads with
+GSTS 0x41000000. Translation, queued invalidation and interrupt
+remapping were disabled at those samples. Table pointer status alone
+cannot establish effective isolation. No evidence covers earlier posted
+work, all peer paths or the entire interval through a reset. The hold
+range remains 20,090–20,107 µs. The first audit replay rejected Python
+tuple pairs because the fixture used JSON lists. Both representations
+are now tested against the same offset and value.
+
+An independent trigger and a record of its effect on the card are still
+missing. The [trace reader](macbookpro11-2-bcm4360-rails.md#offline-analysis)
+can compare both supplies and reset simultaneously. Only synthetic
+traces were available. A return to Ubuntu cannot fill that gap.
+
 ## Native attachment review
 
 ### What happens before the query
