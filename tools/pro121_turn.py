@@ -2,17 +2,19 @@
 from collections import Counter
 import re
 from pro121_pass import records
-from pro121_launch import LARGE, EXTREME, SHARED, copy_budget, expected as decision
+from pro121_launch import LARGE, EXTREME, SHARED, FOURTH, copy_budget, expected as decision
 from pro121_sustain import guard_records
 
 PRESS, MOVE, RELEASE, CANCEL = 1, 2, 4, 8
 TAGS = ('pro121-turn:', 'pro121-turn-end:', 'pro121-rect:', 'pro121-rect-end:')
 
 
-def size_reason(w, h, large=False, extreme=False):
+def size_reason(w, h, large=False, extreme=False, fourth=False):
     pixels, rows = (1150000,912) if large else (960000,832)
     if extreme:
         pixels, rows = 1600000,1040
+    if fourth:
+        pixels, rows = 1850000,1056
     return ('fits', 'area', 'height', 'both')[(w*h > pixels) + 2*(h > rows)]
 
 
@@ -24,7 +26,8 @@ def bounds(x, y, nx, ny):
 
 
 def rectangles(text, scan, writes, vm):
-    shared = SHARED in text.splitlines()
+    fourth = FOURTH in text.splitlines()
+    shared = fourth or SHARED in text.splitlines()
     extreme = shared or EXTREME in text.splitlines()
     large = extreme or LARGE in text.splitlines()
     [(count, dropped)] = records(text, 'pro121-rect-end:', 2)
@@ -74,7 +77,7 @@ def rectangles(text, scan, writes, vm):
                         (action==0 and probe>5)):
                     raise ValueError('inconsistent retry timing')
                 sums['max_wait_us'] = max(sums['max_wait_us'],wait+probe)
-            reason = size_reason(w,h,large,extreme)
+            reason = size_reason(w,h,large,extreme,fourth)
             if vm:
                 if action != 4 or line or (not shared and retries != 1) or hit or unknown:
                     raise ValueError('invalid VM rectangle')
@@ -83,9 +86,9 @@ def rectangles(text, scan, writes, vm):
             if large and action == 0:
                 # Final line alone can disprove admission even outside the
                 # detailed probe log. It cannot certify probe coherence.
-                if decision(y,w,h,[0,0,line,0,0],retries,0,False,True,True,extreme) != (0,0):
+                if decision(y,w,h,[0,0,line,0,0],retries,0,False,True,True,extreme,fourth=fourth) != (0,0):
                     raise ValueError('unsafe final scanline')
-                sums['overrun'] += elapsed > copy_budget(w,h,True,True,extreme)
+                sums['overrun'] += elapsed > copy_budget(w,h,True,True,extreme,fourth)
             step = 16384//w
             strips = (h+step-1)//step
             if hit+unknown > strips:
@@ -115,7 +118,7 @@ def rectangles(text, scan, writes, vm):
             if extreme:
                 previous = first+wait+elapsed-1
                 out[-1].update(wait_us=wait,probe_us=probe,end_us=previous,
-                               budget_us=copy_budget(w,h,True,True,True))
+                               budget_us=copy_budget(w,h,True,True,True,fourth))
             if shared:
                 out[-1].update(update=updates,left=left,requested_us=requested,spent_before_us=spent)
                 spent += max(requested,wait)
@@ -132,7 +135,8 @@ def rectangles(text, scan, writes, vm):
 
 
 def classify(text, scan, rects):
-    shared = SHARED in text.splitlines()
+    fourth = FOURTH in text.splitlines()
+    shared = fourth or SHARED in text.splitlines()
     extreme = shared or EXTREME in text.splitlines()
     [(count, dropped, uploaded)] = records(text, 'pro121-turn-end:', 3)
     lines = [s for s in text.splitlines() if s.startswith('pro121-turn:')]
@@ -222,7 +226,8 @@ def classify(text, scan, rects):
 
 
 def review(text, scan, writes, vm):
-    shared = SHARED in text.splitlines()
+    fourth = FOURTH in text.splitlines()
+    shared = fourth or SHARED in text.splitlines()
     extreme = shared or EXTREME in text.splitlines()
     large = extreme or LARGE in text.splitlines()
     rects = rectangles(text,scan,writes,vm)
@@ -234,7 +239,7 @@ def review(text, scan, writes, vm):
         group = [r for b in part for r in b['rectangles']]
         groups[kind] = dict(batches=len(part),reasons=dict(Counter(r['reason'] for r in group)),
                             hits=sum(r['hits'] for r in group),
-                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:],large,extreme)=='fits'
+                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:],large,extreme,fourth)=='fits'
                                          for b in part if b['flags'] & MOVE for r in b['rectangles']
                                          if len(b['rectangles'])==1))
     result = dict(starts=starts,releases=releases,groups=groups,batches=batches,
@@ -256,7 +261,7 @@ def review(text, scan, writes, vm):
             raise ValueError('sustained motion timing mismatch')
         result['release_us'] = [b['release_us'] for b in batches if b['flags'] & RELEASE]
         result['tiers'] = {}
-        for budget in (1650,1800,2400,0):
+        for budget in ((1650,1800,2400,3000,0) if fourth else (1650,1800,2400,0)):
             rows = [r for b in moves for r in b['rectangles'] if r['budget_us']==budget]
             result['tiers'][str(budget)] = dict(
                 rectangles=len(rows),retries=sum(r['retries'] for r in rows),

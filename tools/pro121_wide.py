@@ -3,7 +3,7 @@ import re
 from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
-from pro121_launch import DIAGONAL,LARGE,EXTREME,SHARED
+from pro121_launch import DIAGONAL,LARGE,EXTREME,SHARED,FOURTH
 from pro121_sustain import coverage,has_coverage
 
 
@@ -18,7 +18,8 @@ def overlap(first,last,top,bottom):
 
 def measure(text,vm=False):
     verify_exit(text)
-    extreme=EXTREME in text.splitlines() or SHARED in text.splitlines()
+    fourth=FOURTH in text.splitlines()
+    extreme=fourth or EXTREME in text.splitlines() or SHARED in text.splitlines()
     large=extreme or LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
     [meta]=records(text,'pro121-pass:',10)
@@ -67,7 +68,11 @@ def measure(text,vm=False):
             if extreme and i>=84:
                 dx = 100 if i%2==0 else -100
             if extreme and i>=90:
-                dx,dy = (303,106) if i%2==0 else (-303,-106)
+                dx,dy = (303,106)
+                if fourth and i>=92:
+                    dx,dy = (371,131) if i<94 else (326,137)
+                if i%2:
+                    dx,dy = -dx,-dy
             if (nx!=x+dx or ny!=y+dy
                     or (index%6==0 and ny!=160)):
                 raise ValueError('wrong automatic trajectory')

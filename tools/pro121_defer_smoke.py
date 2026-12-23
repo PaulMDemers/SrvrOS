@@ -219,6 +219,12 @@ with tempfile.TemporaryDirectory() as tmp:
      assert proof['wide']['manual']==16
      if launch:
       turn=proof['wide']['turn']
+      # Q35 exercises synthetic retries only. Confirm that both fourth-tier
+      # unions pass through desktop_present in both directions.
+      assert '3000' in turn['tiers']
+      jumps=proof['wide']['frames'][92:96]
+      assert [(f['dx'],f['dy']) for f in jumps]==[(742,262),(-742,-262),(652,274),(-652,-274)]
+      assert all(f['status']==['control'] and f['budgets_us']==[3000] for f in jumps)
       shared=turn['shared']
       assert shared['multi'] and shared['max_requested_us']==6000
       assert all(u['requested_us']==(6000 if u['count']>1 else 100) for u in shared['updates'])

@@ -172,8 +172,9 @@ static void pass_emit(const char *tag,const uint64_t *v,unsigned n) {
 void pro121_pass_report(void) {
 #ifdef SRVROS_PRO121_LAUNCH
     const uint64_t tiers[]={LAUNCH_ROWS,LAUNCH_PIXELS,LAUNCH_ORDER,LARGE_ROWS,LARGE_PIXELS,LARGE_ORDER,
-                            EXTREME_ROWS,EXTREME_PIXELS,EXTREME_ORDER};
-    pass_emit("pro121-launch-three:",tiers,9);
+                            EXTREME_ROWS,EXTREME_PIXELS,EXTREME_ORDER,
+                            FOURTH_ROWS,FOURTH_PIXELS,FOURTH_ORDER};
+    pass_emit("pro121-launch-four:",tiers,12);
     const uint64_t session[]={guard121.begin,guard121.end,guard121.active,
         guard121.remaining,guard121.truncated};
     pass_emit("pro121-guard:",session,5);

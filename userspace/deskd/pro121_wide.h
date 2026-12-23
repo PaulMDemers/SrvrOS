@@ -114,7 +114,7 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
 #ifdef SRVROS_PRO121_LAUNCH
-        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400 shared=1\n");
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 tiers=4 fourth_rows=1056 fourth_pixels=1850000 fourth_us=3000 shared=1\n");
 #endif
     }
     damage_window(s,0);
@@ -125,12 +125,15 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
     unsigned group=wide.moves/24;
     int dx=step[group][0]*((wide.moves/6)%2 ? -1 : 1);
     int dy=step[group][1]*(wide.moves%6<3 ? 1 : -1);
-    /* Repeat the largest recorded jump without driving the window off
-     * screen. Enter at (128,160), return to (128,160) for the grab. */
+    /* Return to (128,160) after each pair. Cover tier three, then
+     * 1766 x 1030 and the observed 1676 x 1042 fourth-tier union. */
     if(wide.moves>=84)dx=(wide.moves%2 ? -100 : 100);
     if(wide.moves>=90) {
-        dx=(wide.moves%2 ? -303 : 303);
-        dy=(wide.moves%2 ? -106 : 106);
+        static const int jumps[][2]={{303,106},{371,131},{326,137}};
+        unsigned pair=(wide.moves-90)/2;
+        int sign=wide.moves%2 ? -1 : 1;
+        dx=sign*jumps[pair][0];
+        dy=sign*jumps[pair][1];
     }
     wide.next=now+(group ? 10000 : 20000);
 #else

@@ -58,11 +58,12 @@ static void one(unsigned line) {
     assert(!launch_begin(&update,1));
 }
 static void faults(void) {
-    for(unsigned i=0;i<3;i++) {
+    for(unsigned i=0;i<4;i++) {
         for(unsigned extra=0;extra<=1;extra++) {
             reset(1400);
-            duration=(i==2 ? 2400 : i ? 1800 : 1650)+extra;
-            assert(!run(320,i==2 ? 1538 : i ? 1260 : 1200,i==2 ? 1040 : i ? 912 : 800));
+            duration=(i==3 ? 3000 : i==2 ? 2400 : i ? 1800 : 1650)+extra;
+            assert(!run(320,i==3 ? 1750 : i==2 ? 1538 : i ? 1260 : 1200,
+                        i==3 ? 1056 : i==2 ? 1040 : i ? 912 : 800));
             assert(guard121.results[0].write_us==duration && !guard121.results[0].hits &&
                    !guard121.results[0].unknown && guard121.totals[1].overrun==extra);
         }
@@ -82,10 +83,14 @@ static void faults(void) {
     trace121.stops=16;assert(pro121_pass_command(3,4)<0);
     one(320);trace121.stops=16;assert(pro121_launch_try(3,256,320,1152,768)>0);
     assert(pro121_pass_command(3,4)<0);
-    reset(320);assert(run(320,2100,768)==0 && calls==1 && attempts121[0].action==LAUNCH_SIZE);
-    reset(320);assert(run(0,1000,1050)==0 && attempts121[0].action==LAUNCH_SIZE);
-    reset(320);assert(run(320,2001,800)==0 && attempts121[0].action==LAUNCH_SIZE);
-    reset(320);assert(run(320,1000,1041)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(320,1888,1028)==0 && calls==1 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(0,1000,1057)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(320,1851,1000)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(320);assert(run(320,1000,1057)==0 && attempts121[0].action==LAUNCH_SIZE);
+    reset(713);step=16700;assert(!run(86,1636,994) && calls==2 && writes==1);
+    assert(attempts121[1].action==LAUNCH_LIMIT && guard121.results[0].requested<=10000);
+    reset(713);mode=3;assert(!run(86,1636,994) && calls==9 && writes==1);
+    assert(attempts121[8].action==LAUNCH_LIMIT);
     reset(320);step=16700;assert(!run(320,1260,912) && calls==2 && writes==1);
     assert(attempts121[1].action==LAUNCH_LIMIT);
     reset(320);mode=3;assert(!run(320,1260,912) && calls==9 && writes==1);
@@ -170,6 +175,15 @@ static void shared(void) {
     assert(!run(320,1152,768) && guard121.results[1].action==LAUNCH_LIMIT &&
            guard121.results[1].requested==0 && update.yields==1 && writes==2);
 
+    /* Two clips. The fourth-tier wait fits alone but cannot renew
+     * a nearly exhausted shared allowance. */
+    reset(480);step=8035;
+    assert(!launch_begin(&update,2) && !run(492,488,768));
+    assert(guard121.spent==8037);
+    initial=(713+1646-(clock_us-100000)*537/5440)%1646;
+    assert(launch_delay(86,994,713,3000)>1963);
+    assert(!run(86,1636,994) && guard121.results[1].action==LAUNCH_LIMIT &&
+           !guard121.results[1].requested && !guard121.left && writes==2);
     reset(320);trace121.control=true;
     assert(!launch_begin(&update,16));
     for(unsigned i=0;i<16;i++) {
@@ -200,7 +214,7 @@ static void sustained(void) {
     assert(!pro121_pass_command(3,6) && !guard121.active);
     assert(run(320,1152,768)<0);
     reset(320);trace121.stops=16;assert(!pro121_pass_command(3,4));
-    assert(run(320,2001,800)==0 && guard121.totals[2].sizes==1 && guard121.totals[2].hits);
+    assert(run(320,1851,1000)==0 && guard121.totals[2].sizes==1 && guard121.totals[2].hits);
     assert(guard121.results[0].action==LAUNCH_SIZE && guard121.results[0].hits==1);
     assert(!run(320,1152,768) && guard121.results[1].action==LAUNCH_NOW &&
            guard121.results[1].attempt==1 && !guard121.results[1].hits);
@@ -236,7 +250,9 @@ int main(void) {
         {320,1224,908,121},{320,1316,866,79},{320,1232,910,123},{320,1840,625,0},
         {0,1260,912,125},{688,1260,912,125},
         {320,1630,980,252},{320,1138,1034,306},{0,1538,1040,312},{560,1538,1040,312},
-        {320,1600,1000,272},{320,1276,904,176}};
+        {320,1600,1000,272},{320,1276,904,176},
+        {0,1750,1056,387},{544,1750,1056,387},{320,1850,1000,331},
+        {320,1766,1030,361},{320,1676,1042,373},{320,1601,1000,331}};
     unsigned phases=0;
     for(unsigned i=0;i<sizeof geometry/sizeof *geometry;i++) {
       unsigned limited=0;
@@ -244,7 +260,8 @@ int main(void) {
         unsigned y=geometry[i][0],width=geometry[i][1],h=geometry[i][2];
         phases++;
         reset(line);
-        duration=(width*h>1150000 || h>912) ? 2400 :
+        duration=(width*h>1600000 || h>1040) ? 3000 :
+                 (width*h>1150000 || h>912) ? 2400 :
                  (width*h>960000 || h>832) ? 1800 : 1650;
         assert(!run(y,width,h) && writes==1 && !launch_pending && calls<=3);
         if(attempts121[0].action==LAUNCH_LIMIT) {
@@ -258,7 +275,7 @@ int main(void) {
         assert(!guard121.results[0].hits && !guard121.results[0].unknown &&
                !guard121.totals[1].overrun && guard121.results[0].write_us==duration);
         assert(guard121.results[0].wait_us==attempts121[launch_count-1].stamp.begin-100000);
-        unsigned reserve=duration==2400 ? 241 : duration==1800 ? 182 : 167;
+        unsigned reserve=duration==3000 ? 300 : duration==2400 ? 241 : duration==1800 ? 182 : 167;
         for(unsigned n=0;n<reserve;n++) {
             unsigned pos=(final+n)%1646;
             assert((pos+1646+8-y)%1646>=h+16);

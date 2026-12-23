@@ -1,6 +1,6 @@
 /* Host-only oracle. Use the paired desktop retry loop, kernel delay
  * calculation, diagnostic tier selector and strip classifier with a synthetic clock.
- * The optional fourth tier exists only in this host fixture. */
+ * Mask tier four only for the archived three-tier model. */
 #define SRVROS_PRO121_WIDE
 #define SRVROS_PRO121_LAUNCH
 #include "pro121_pass_fixture.h"
@@ -20,7 +20,7 @@ static int blitrect(int x,int y,int w,int h,const uint32_t *pixels,unsigned stri
     assert(x==0 && pixels && stride==2560 && w>0 && h>0 && y>=0 && y+h<=1600);
     line=probe(now).line;
     unsigned budget=launch_budget(w,h);
-    if(oversize && !budget && w*h<=1850000 && h<=1056)budget=3000;
+    if(!oversize && budget==FOURTH_ORDER)budget=0;
     unsigned delay=budget ? launch_delay(y,h,line,budget) : 0;
     unsigned limit=budget==2400 ? allowance : LAUNCH_US;
     calls++;

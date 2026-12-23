@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from pro121_launch import DESKTOP,DIAGONAL,LARGE,EXTREME,check,expected,copy_budget
+from pro121_launch import DESKTOP,DIAGONAL,LARGE,EXTREME,FOURTH,check,expected,copy_budget
 
 
 class Launch(unittest.TestCase):
@@ -13,7 +13,7 @@ class Launch(unittest.TestCase):
             binary=Path(tmp)/'launch'
             subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-I',root/'kernel/include',
                             Path(__file__).with_suffix('.c'),'-o',binary],check=True)
-            self.assertIn('PASS 42796 phases, faults, replay=6 delayed=6',
+            self.assertIn('PASS 52672 phases, faults, replay=6 delayed=6',
                           subprocess.check_output([binary],input=REPLAY,text=True))
 
     def test_screen_edges(self):
@@ -85,6 +85,24 @@ class Launch(unittest.TestCase):
         self.assertEqual(score(10677),(2,0))
         self.assertEqual(score(10677,line=1000),(0,0))
 
+    def test_fourth(self):
+        for w,h,budget in [(1600,1000,2400),(1601,1000,3000),(1850,1000,3000),
+                           (1851,1000,0),(1750,1056,3000),(1750,1057,0)]:
+            self.assertEqual(copy_budget(w,h,True,True,True,True),budget)
+        for y,w,h,misses in [(320,1766,1030,361),(320,1676,1042,373),(544,1750,1056,387)]:
+            limits=0
+            for line in range(1646):
+                def try_at(spent):
+                    return expected(y,w,h,[0,1,line,0,0],0,1,False,True,True,True,
+                                    fourth=True,left=1,spent=spent)
+                mode,delay=try_at(0)
+                self.assertEqual(mode!=0,(line-y)%1646<h+8 or (y-line)%1646<308)
+                limits+=mode==2
+                if delay:
+                    self.assertEqual(try_at(9999-delay),(1,delay))
+                    self.assertEqual(try_at(10000-delay),(2,0))
+            self.assertEqual(limits,misses)
+
     def test_trace(self):
         delay=expected(320,100,10,[10,11,320,0,0],0,1,False)[1]
         log=f'''{DESKTOP}
@@ -103,6 +121,13 @@ pro121-launch: 1 0 256 320 100 10 1 0 0 210 211 340 0 0'''
         self.assertEqual(score(log.replace(DESKTOP,third))['admitted'],1)
         for bad in (EXTREME,third.replace(' 2400',' 2399'),third+'\n'+marker.splitlines()[1]):
             with self.assertRaises(ValueError):score(log.replace(DESKTOP,bad))
+        fourth=FOURTH+'\npro121-launch-four: 832 960000 1650 912 1150000 1800 1040 1600000 2400 1056 1850000 3000'
+        shared=log.replace(DESKTOP,fourth+'\npro121-shared-wait: 10000 1 0').replace(' 0 0\npro121-launch: 1',' 0 0 1\npro121-launch: 1')+' 1'
+        self.assertEqual(score(shared)['admitted'],1)
+        for bad in (shared.replace(' 3000',' 2999'),shared.replace(' 1056',' 1057'),
+                    shared.replace('fourth_pixels=1850000','fourth_pixels=1850001'),
+                    shared.replace('launch-four:', 'launch-three:')):
+            with self.assertRaises(ValueError):score(bad)
         result=score(log)
         self.assertEqual(result['automatic']['delayed'],1)
         self.assertEqual(result['admitted'],1)
