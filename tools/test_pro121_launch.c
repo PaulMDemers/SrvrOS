@@ -8,6 +8,8 @@ static unsigned initial,calls,writes,mode,duration;
 static long srv_monotonic_us(void) {return clock_us;}
 static void srv_yield(void) {clock_us+=step;}
 static int blitrect(int x,int y,int w,int h,const uint32_t *pixels,unsigned stride) {
+    if(!pixels && !y && !w && !h && !stride && x>=0x44534c41 && x<=0x44534c50)
+        return pro121_pass_command(3,x-0x44534c30);
     assert(pixels && stride==2560);
     calls++;
     if(mode==1)return -1;
@@ -37,7 +39,9 @@ static int blitrect(int x,int y,int w,int h,const uint32_t *pixels,unsigned stri
     return reply;
 }
 #include "../userspace/deskd/pro121_launch.h"
+static struct launch_wait update;
 static void reset(unsigned line) {
+    update=(struct launch_wait){0};
     start();
     duration=mode=calls=writes=0;
     clock_us=100000;
@@ -46,7 +50,12 @@ static void reset(unsigned line) {
 }
 static int run(unsigned y,unsigned w,unsigned h) {
     static uint32_t unused;
-    return launch_rect((struct desk_rect){256,(int)y,(int)w,(int)h},&unused,2560);
+    if(!update.left && launch_begin(&update,1))return -1;
+    return launch_rect(&update,(struct desk_rect){256,(int)y,(int)w,(int)h},&unused,2560);
+}
+static void one(unsigned line) {
+    reset(line);
+    assert(!launch_begin(&update,1));
 }
 static void faults(void) {
     for(unsigned i=0;i<3;i++) {
@@ -58,20 +67,20 @@ static void faults(void) {
                    !guard121.results[0].unknown && guard121.totals[1].overrun==extra);
         }
     }
-    reset(320);assert(pro121_launch_try(4,0,320,1152,768)<0);
+    one(320);assert(pro121_launch_try(4,0,320,1152,768)<0);
     reset(320);trace121.waiting=true;assert(pro121_launch_try(3,0,320,1152,768)<0);
-    reset(320);assert(pro121_launch_try(3,0,320,1152,768)>0);
+    one(320);assert(pro121_launch_try(3,0,320,1152,768)>0);
     assert(pro121_launch_try(3,1,320,1152,768)<0);
-    reset(320);assert(pro121_launch_try(3,0,320,1152,768)>0);
+    one(320);assert(pro121_launch_try(3,0,320,1152,768)>0);
     trace121.count++;assert(pro121_launch_try(3,0,320,1152,768)<0);
     reset(320);assert(pro121_pass_command(3,6)<0);
     reset(320);assert(pro121_pass_command(3,5)<0);
     reset(320);assert(pro121_pass_write(3,3,256,320,1152,14)<0);
-    reset(1200);assert(!pro121_launch_try(3,256,320,1152,768));
+    one(1200);assert(!pro121_launch_try(3,256,320,1152,768));
     assert(pro121_pass_write(3,3,256,321,1152,14)<0);
-    reset(1200);assert(!pro121_launch_try(3,256,320,1152,768));
+    one(1200);assert(!pro121_launch_try(3,256,320,1152,768));
     trace121.stops=16;assert(pro121_pass_command(3,4)<0);
-    reset(320);trace121.stops=16;assert(pro121_launch_try(3,256,320,1152,768)>0);
+    one(320);trace121.stops=16;assert(pro121_launch_try(3,256,320,1152,768)>0);
     assert(pro121_pass_command(3,4)<0);
     reset(320);assert(run(320,2100,768)==0 && calls==1 && attempts121[0].action==LAUNCH_SIZE);
     reset(320);assert(run(0,1000,1050)==0 && attempts121[0].action==LAUNCH_SIZE);
@@ -81,24 +90,78 @@ static void faults(void) {
     assert(attempts121[1].action==LAUNCH_LIMIT);
     reset(320);mode=3;assert(!run(320,1260,912) && calls==9 && writes==1);
     assert(attempts121[8].action==LAUNCH_LIMIT);
-    reset(320);assert(pro121_launch_try(3,0,320,1260,912)>0);
+    one(320);assert(pro121_launch_try(3,0,320,1260,912)>0);
     assert(pro121_launch_try(3,0,320,1259,912)<0);
     reset(550);step=16700;assert(!run(320,1630,980) && calls==2 && writes==1);
     assert(attempts121[1].action==LAUNCH_LIMIT && guard121.results[0].wait_us==16702);
     reset(550);mode=3;assert(!run(320,1630,980) && calls==9 && writes==1);
     assert(attempts121[8].action==LAUNCH_LIMIT);
-    reset(550);assert(pro121_launch_try(3,0,320,1630,980)>0);
+    one(550);assert(pro121_launch_try(3,0,320,1630,980)>0);
     assert(pro121_launch_try(3,0,320,1629,980)<0);
     reset(320);mode=1;assert(run(320,1152,768)<0 && calls==1 && !writes);
     reset(320);mode=2;assert(run(320,1152,768)<0 && calls==9 && !writes);
     reset(320);mode=3;assert(run(320,1152,768)==0 && calls==9 && writes==1);
     assert(attempts121[8].action==LAUNCH_LIMIT);
-    reset(320);step=0;assert(run(320,1152,768)==0 && calls==9 && writes==1);
+    reset(320);step=0;assert(run(320,1152,768)==0 && calls==2 && writes==1);
+    assert(attempts121[1].action==LAUNCH_LIMIT && update.yields==3072 &&
+           guard121.spent==attempts121[0].delay);
     reset(320);step=16700;assert(run(320,1152,768)==0 && calls==2 && writes==1);
     assert(attempts121[1].action==LAUNCH_LIMIT);
     reset(320);step=-1;assert(run(320,1152,768)<0 && writes==0);
     reset(320);trace121.control=true;assert(run(320,1152,768)==0 && calls==2 && writes==1);
     assert(attempts121[0].action==LAUNCH_EXERCISE && attempts121[1].action==LAUNCH_CONTROL);
+}
+static void shared(void) {
+    reset(320);
+    assert(pro121_launch_try(3,0,320,1152,768)<0); /* no update */
+    reset(320);
+    assert(!launch_begin(&update,0) && !guard121.updates);
+    assert(launch_begin(&update,17)<0 && !guard121.updates);
+    assert(!launch_begin(&update,2));
+    assert(launch_begin(&update,1)<0 && pro121_pass_command(3,17)<0);
+    one(320);
+    assert(pro121_launch_try(3,0,320,1152,768)>0 && pro121_pass_command(3,17)<0);
+    one(1200);
+    assert(!pro121_launch_try(3,0,320,1152,768) && pro121_pass_command(3,17)<0);
+    reset(320);assert(!launch_begin(&update,2));
+    assert(!run(320,1152,768) && guard121.left==1);
+    assert(pro121_pass_command(3,17)<0); /* cannot renew between rectangles */
+
+    /* Previous update 304. Use its measured 8,037 us first wait via
+     * injected yields; the initial scanlines are synthetic. */
+    reset(480);
+    assert(!launch_begin(&update,6));
+    step=8035;
+    assert(!run(492,488,768));
+    assert(guard121.spent==8037 && guard121.results[0].action==LAUNCH_NOW);
+    initial=(1508+1646-(clock_us-100000)*537/5440)%1646;
+    assert(!run(326,1024,768));
+    initial=(1600+1646-(clock_us-100000)*537/5440)%1646;
+    assert(launch_delay(104,96,1600,1650)>1963);
+    assert(!run(104,96,96));
+    assert(guard121.results[2].action==LAUNCH_LIMIT && !guard121.results[2].attempt);
+    for(unsigned i=0;i<3;i++)assert(!run(1344,96,96));
+    assert(writes==6 && !guard121.left && guard121.updates==1 && guard121.spent==8037);
+    assert(!launch_begin(&update,1) && !guard121.spent && !update.spent && !update.yields);
+    assert(!run(104,96,96) && writes==7 && guard121.updates==2);
+
+    /* Prior 10,677 us late return. Recheck even after exhaustion.
+     * The next conflicting clip must complete without another yield. */
+    reset(260);step=10675;
+    assert(!launch_begin(&update,2) && !run(320,1078,770));
+    assert(guard121.spent==10677 && guard121.results[0].action==LAUNCH_NOW);
+    initial=(320+1646-(clock_us-100000)*537/5440)%1646;
+    assert(!run(320,1152,768) && guard121.results[1].action==LAUNCH_LIMIT &&
+           guard121.results[1].requested==0 && update.yields==1 && writes==2);
+
+    reset(320);trace121.control=true;
+    assert(!launch_begin(&update,16));
+    for(unsigned i=0;i<16;i++) {
+        assert(!run(320,1152,768));
+        assert(guard121.results[i].left==16-i && guard121.results[i].requested==(i ? 0 : 6000));
+    }
+    assert(writes==16 && calls==17 && update.left==0 && guard121.left==0);
+    assert(!run(320,1152,768) && guard121.results[16].requested==100);
 }
 static void sustained(void) {
     reset(320);
@@ -147,6 +210,7 @@ static void turns(void) {
 }
 int main(void) {
     faults();
+    shared();
     sustained();
     turns();
     const unsigned geometry[][4]={{0,1200,800,0},{44,1152,36,0},{320,1152,768,0},

@@ -114,7 +114,7 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
 #ifdef SRVROS_PRO121_LAUNCH
-        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400\n");
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400 shared=1\n");
 #endif
     }
     damage_window(s,0);

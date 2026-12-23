@@ -219,6 +219,9 @@ with tempfile.TemporaryDirectory() as tmp:
      assert proof['wide']['manual']==16
      if launch:
       turn=proof['wide']['turn']
+      shared=turn['shared']
+      assert shared['multi'] and shared['max_requested_us']==6000
+      assert all(u['requested_us']==(6000 if u['count']>1 else 100) for u in shared['updates'])
       assert turn['tiers']['2400']['rectangles']>=24
       assert len(turn['release_us'])==4
       assert turn['starts']==turn['releases']==4

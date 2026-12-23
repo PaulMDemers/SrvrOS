@@ -71,6 +71,20 @@ class Launch(unittest.TestCase):
                     self.assertEqual(expected(320,1630,980,[0,1,line,0,0],2,
                         10000-delay+extra,False,True,True,True)[0],1+extra)
 
+    def test_shared_boundaries(self):
+        # Confirm both the observed time and the hint matter, without
+        # charging composition or copy time to later clips.
+        def score(spent,elapsed=5,requested=0,line=320):
+            return expected(320,96,96,[0,5,line,0,0],1,elapsed,False,True,True,True,
+                            left=1,spent=spent,requested=requested)
+        delay=score(0)[1]
+        self.assertGreater(delay,0)
+        self.assertEqual(score(9995-delay),(1,delay))
+        self.assertEqual(score(9996-delay),(2,0))
+        self.assertEqual(score(0,requested=10001-delay),(2,0))
+        self.assertEqual(score(10677),(2,0))
+        self.assertEqual(score(10677,line=1000),(0,0))
+
     def test_trace(self):
         delay=expected(320,100,10,[10,11,320,0,0],0,1,False)[1]
         log=f'''{DESKTOP}

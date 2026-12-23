@@ -44,6 +44,10 @@
 
 #include <srvros/account_lock.h>
 
+#ifdef SRVROS_PRO121_LAUNCH
+#include "pro121_launch.h"
+_Static_assert(DESK_DAMAGE_MAX==16,"Pro update declaration must cover every clip");
+#endif
 struct present_frame {
     struct desk_canvas *canvas;
     const struct desktop_scene *scene;
@@ -53,6 +57,9 @@ struct present_frame {
     struct loop_render_record *timing;
     uint32_t *fractional_band;
     uint64_t *first_upload;
+#ifdef SRVROS_PRO121_LAUNCH
+    struct launch_wait wait;
+#endif
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -61,7 +68,6 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
     if(f->timing)render_record_rect(f->timing,0,begin,(uint64_t)srv_monotonic_us(),(uint64_t)rect.w*rect.h);
 }
 #ifdef SRVROS_PRO121_LAUNCH
-#include "pro121_launch.h"
 static unsigned uploaded_rects;
 #endif
 static int upload_frame_rect(void *context,struct desk_rect r) {
@@ -81,7 +87,7 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
         }
     } else {
 #ifdef SRVROS_PRO121_LAUNCH
-        result=launch_rect(p,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+        result=launch_rect(&f->wait,p,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
         if(!result)uploaded_rects++;
 #else
         result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
@@ -4883,7 +4889,9 @@ int main(int argc,char **argv) {
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,
+                                    render,s.display.fractional_band,
+                                    .first_upload=paced && window_moved ? &upload : NULL};
 #ifdef SRVROS_PRO121_LAUNCH
         uint64_t tail_start=0,tail_upload=0;
         if(tail && wide_dragged && s.damage.count) {
@@ -4933,8 +4941,18 @@ int main(int argc,char **argv) {
 #endif
         } else
 #endif
+#ifdef SRVROS_PRO121_LAUNCH
+        unsigned copies=0;
+        for(unsigned i=0;i<s.damage.count;i++) {
+            struct desk_rect p=desktop_output_rect(s.damage.rects[i],output_scale,info.width,info.height);
+            if(p.w && p.h)copies++;
+        }
+        if(desk_scale_fractional(output_scale) || launch_begin(&frame.wait,copies))failed=1;
+        else
+#endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
 #ifdef SRVROS_PRO121_LAUNCH
+        if(frame.wait.left)failed=1;
         if(!failed && tail_start && !sustained_move(poll_time,tail_start,tail_upload,wide_events))failed=1;
         if(track_help && (wide_dragged || batch.flags)) {
             if(wide_dragged)batch.flags|=DRAG_MOVE;

@@ -97,6 +97,15 @@ int pro121_pass_command(uint64_t pid,unsigned cmd) {
     }
     if(!guard121.active || pid!=trace121.owner || launch_pending || guard121.remaining)
         return pass_fail();
+    /* One empty control request declares 1..16 nonempty uploads.
+     * No reset between retries, strips, or rectangles of a presentation. */
+    if(guard121.left)return pass_fail();
+    if(cmd>=17 && cmd<=32 && launch_boundary()) {
+        guard121.left=cmd-16;
+        guard121.spent=0;
+        guard121.updates++;
+        return 0;
+    }
     if(cmd==6 && trace121.end && launch_boundary()) {
         guard121.end=timer_monotonic_us();
         guard121.active=false;
@@ -168,13 +177,16 @@ void pro121_pass_report(void) {
     const uint64_t session[]={guard121.begin,guard121.end,guard121.active,
         guard121.remaining,guard121.truncated};
     pass_emit("pro121-guard:",session,5);
+    const uint64_t shared[]={LAUNCH_US,guard121.updates,guard121.left};
+    pass_emit("pro121-shared-wait:",shared,3);
     const uint64_t detail[]={guard121.count,guard121.dropped};
     pass_emit("pro121-rect-end:",detail,2);
     for(unsigned i=0;i<guard121.count;i++) {
         const struct launch_result *r=&guard121.results[i];
         const uint64_t row[]={i,r->first,r->x,r->y,r->w,r->h,r->action,r->attempt,
-                              r->line,r->write_us,r->hits,r->unknown,r->wait_us,r->probe_us};
-        pass_emit("pro121-rect:",row,14);
+                              r->line,r->write_us,r->hits,r->unknown,r->wait_us,r->probe_us,
+                              r->left,r->requested};
+        pass_emit("pro121-rect:",row,16);
     }
     for(unsigned i=0;i<3;i++) {
         const struct launch_totals *t=&guard121.totals[i];
@@ -187,8 +199,8 @@ void pro121_pass_report(void) {
     pass_emit("pro121-launch-end:",launch,2);
     for(unsigned i=0;i<launch_count;i++) {
         const struct launch_attempt *r=&attempts121[i];
-        const uint64_t fields[]={i,r->index,r->x,r->y,r->w,r->h,r->attempt,r->action,r->delay,PASS_STAMP(r->stamp)};
-        pass_emit("pro121-launch:",fields,14);
+        const uint64_t fields[]={i,r->index,r->x,r->y,r->w,r->h,r->attempt,r->action,r->delay,PASS_STAMP(r->stamp),r->left};
+        pass_emit("pro121-launch:",fields,15);
     }
 #endif
     const uint64_t meta[]={trace121.control,trace121.owner,trace121.begin,trace121.end,

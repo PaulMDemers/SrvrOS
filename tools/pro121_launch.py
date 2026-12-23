@@ -6,6 +6,7 @@ DESKTOP='pro121-launch-desktop: wait_us=10000 retries=8'
 DIAGONAL=DESKTOP+' diagonal=1 rows=832 pixels=960000 order_us=1650'
 LARGE=DIAGONAL+' large_rows=912 large_pixels=1150000 large_us=1800'
 EXTREME=DESKTOP+' tiers=3 extreme_rows=1040 extreme_pixels=1600000 extreme_us=2400'
+SHARED=EXTREME+' shared=1'
 
 
 def copy_budget(w,h,diagonal,large=False,extreme=False):
@@ -18,9 +19,11 @@ def copy_budget(w,h,diagonal,large=False,extreme=False):
     return 2400 if extreme and large and h<=1040 and w*h<=1600000 else 0
 
 
-def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False,extreme=False):
+def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False,extreme=False,
+             *,left=0,spent=0,requested=0):
     if control:
-        return (5,100) if not attempt else (4,0)
+        hint=6000 if left>1 or spent else 100
+        return (4,0) if attempt or (left and spent+elapsed+hint>10000) else (5,hint)
     budget=copy_budget(w,h,diagonal,large,extreme)
     if not budget:
         return 3,0
@@ -36,11 +39,14 @@ def expected(y,w,h,probe,attempt,elapsed,control,diagonal=False,large=False,extr
         if line+reserve<=y-8:
             return 0,0
         delay=((y+h+8-line+1)*5440*1002+536999)//537000
-    return (2,0) if attempt>=8 or elapsed+delay>10000 else (1,delay)
+    return (2,0) if attempt>=8 or spent+max(requested,elapsed)+delay>10000 else (1,delay)
 
 
 def check(text,writes,frames,vm):
-    extreme=EXTREME in text.splitlines()
+    shared=SHARED in text.splitlines()
+    extreme=shared or EXTREME in text.splitlines()
+    if shared!=('pro121-shared-wait:' in text):
+        raise ValueError('desktop and kernel wait scope mismatch')
     large=extreme or LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
     tiers=records(text,'pro121-launch-tiers:',6)
@@ -52,27 +58,36 @@ def check(text,writes,frames,vm):
     if text.count('pro121-launch-desktop:')!=1 or not (diagonal or DESKTOP in text.splitlines()):
         raise ValueError('missing desktop launch marker')
     [meta]=records(text,'pro121-launch-end:',2)
-    raw=records(text,'pro121-launch:',14)
+    raw=records(text,'pro121-launch:',15 if shared else 14)
     if meta!=[len(raw),0] or not 1<=len(raw)<=1536:
         raise ValueError('incomplete launch history')
-    cursor=retry=0
+    cursor=retry=left=spent=requested=0
     out=[]
     last=0
     for n,row in enumerate(raw):
         seq,first,x,y,w,h,attempt,action,delay=row[:9]
-        sample=stamp(row[9:],vm)
+        sample=stamp(row[9:14],vm)
+        if shared:
+            if not left:
+                left=row[14]
+                spent=0
+            if not 1<=left<=16 or row[14]!=left:
+                raise ValueError('update restarted during launch')
         if (seq!=n or first!=cursor or first>=len(writes) or retry!=attempt or attempt>8 or
                 not w or not h or x+w>2560 or y+h>1600 or not last<=sample[0]<=sample[1]<=writes[first][7]):
             raise ValueError('invalid launch order, clock or bounds')
         if not attempt:
             initial=sample
+            requested=0
             rect=row[2:6]
         elif rect!=row[2:6]:
             raise ValueError('changed damage during retry')
         last=sample[1]
-        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm,diagonal,large,extreme):
+        if (action,delay)!=expected(y,w,h,sample,attempt,sample[1]-initial[0],vm,diagonal,large,extreme,
+                                    left=left,spent=spent,requested=requested):
             raise ValueError('incorrect launch decision')
         if delay:
+            if shared:requested+=delay
             retry+=1
             continue
         retry=0
@@ -97,7 +112,11 @@ def check(text,writes,frames,vm):
                         delay_us=sample[0]-initial[0],to_write_us=pre[0]-sample[0],status=status))
         if extreme:
             out[-1]['probe_us']=sample[1]-sample[0]
-    if retry or cursor!=len(writes):
+        if shared:
+            out[-1].update(left=left,requested_us=requested)
+            spent+=max(requested,sample[0]-initial[0])
+            left-=1
+    if left or retry or cursor!=len(writes):
         raise ValueError('partial or unapproved writes')
     by_start={r['first']:r for r in out}
     matched=set()
@@ -114,6 +133,8 @@ def check(text,writes,frames,vm):
             i+=r['chunks']
         if i!=end:
             raise ValueError('partial launch')
+        if shared and [r['left'] for r in selected]!=list(range(len(selected),0,-1)):
+            raise ValueError('split desktop update')
         tail=selected[-1]
         ordered=frame['ordered_us']-tail['sample_us']+1
         w,h=writes[tail['first']][5],sum(row[6] for row in writes[tail['first']:end])

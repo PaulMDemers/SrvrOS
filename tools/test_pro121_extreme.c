@@ -52,7 +52,8 @@ int main(void) {
         calls=first=hits=0;
         now=100000;
         uint32_t stub=0;
-        assert(!launch_rect((struct desk_rect){0,y,w,h},&stub,2560));
+        struct launch_wait update={.left=1};
+        assert(!launch_rect(&update,(struct desk_rect){0,y,w,h},&stub,2560));
         printf("%u %u %u %ld %u %u\n",action,calls-1,first,now-100000,line,hits>0);
     }
     assert(feof(stdin));

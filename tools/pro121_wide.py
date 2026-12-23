@@ -3,7 +3,7 @@ import re
 from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
-from pro121_launch import DIAGONAL,LARGE,EXTREME
+from pro121_launch import DIAGONAL,LARGE,EXTREME,SHARED
 from pro121_sustain import coverage,has_coverage
 
 
@@ -18,7 +18,7 @@ def overlap(first,last,top,bottom):
 
 def measure(text,vm=False):
     verify_exit(text)
-    extreme=EXTREME in text.splitlines()
+    extreme=EXTREME in text.splitlines() or SHARED in text.splitlines()
     large=extreme or LARGE in text.splitlines()
     diagonal=large or DIAGONAL in text.splitlines()
     [meta]=records(text,'pro121-pass:',10)

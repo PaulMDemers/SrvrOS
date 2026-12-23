@@ -1,6 +1,6 @@
 """Exercise geometry, capture timing and rejection of misattributed copies."""
 import unittest
-from pro121_launch import LARGE, EXTREME
+from pro121_launch import LARGE, EXTREME, SHARED
 from pro121_turn import bounds, classify, rectangles, size_reason
 
 
@@ -97,3 +97,26 @@ pro121-turn: 0 100 0 1 3 7 128 160 431 266 506 376 120 6601'''
         self.assertEqual((batches[0]['position'],batches[0]['release_us']),([431,266],6481))
         for bad in ['99 6601','120 6599','0 6601','6602 6601','120 20001']:
             with self.assertRaises(ValueError):classify(text.replace('120 6601',bad),scan,rects)
+
+    def test_shared_wait(self):
+        text=SHARED+'''
+pro121-guard: 1 30000 0 0 0
+pro121-pass: 0 3 2 100 0 16 0 0 0 0
+pro121-shared-wait: 10000 2 0
+pro121-rect-end: 3 0
+pro121-rect: 0 201 0 104 96 96 0 1 350 12 0 0 8037 1 2 8000
+pro121-rect: 1 8400 0 104 96 96 0 1 350 12 0 0 1960 1 1 1963
+pro121-rect: 2 11000 0 104 96 96 0 1 350 12 0 0 8001 1 1 8000'''
+        empty=dict(rectangles=0,overrun=0,max_wait_us=0)
+        phases=dict(startup=empty,sample=empty,
+                    sustained=dict(rectangles=3,bytes=110592,strips=3,hits=0,unknown=0,
+                                   retries=3,controls=0,limits=0,sizes=0,max_write_us=12,
+                                   overrun=0,max_wait_us=8038))
+        scan=dict(guard=dict(phases=phases),intersections=[],uncertain=[])
+        rows=rectangles(text,scan,[],False)
+        self.assertEqual([r['spent_before_us'] for r in rows],[0,8037,0])
+        self.assertEqual([r['update'] for r in rows],[1,1,2])
+        for old,new in [('10000 2 0','10000 2 1'),('10000 2 0','10000 1 0'),
+                        ('1 1963','1 1964'),('1 1963','2 1963'),('2 8000','2 8038'),
+                        ('2 8000','2 0'),('2 8000','1 8000')]:
+            with self.assertRaises(ValueError):rectangles(text.replace(old,new,1),scan,[],False)

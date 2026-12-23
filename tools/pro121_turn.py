@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 from pro121_pass import records
-from pro121_launch import LARGE, EXTREME, copy_budget, expected as decision
+from pro121_launch import LARGE, EXTREME, SHARED, copy_budget, expected as decision
 from pro121_sustain import guard_records
 
 PRESS, MOVE, RELEASE, CANCEL = 1, 2, 4, 8
@@ -24,10 +24,16 @@ def bounds(x, y, nx, ny):
 
 
 def rectangles(text, scan, writes, vm):
-    extreme = EXTREME in text.splitlines()
+    shared = SHARED in text.splitlines()
+    extreme = shared or EXTREME in text.splitlines()
     large = extreme or LARGE in text.splitlines()
     [(count, dropped)] = records(text, 'pro121-rect-end:', 2)
-    rows = records(text, 'pro121-rect:', 14 if extreme else 12)
+    rows = records(text, 'pro121-rect:', 16 if shared else 14 if extreme else 12)
+    updates = left = spent = 0
+    if shared:
+        [(cap,declared,unfinished)] = records(text,'pro121-shared-wait:',3)
+        if cap!=10000 or unfinished:
+            raise ValueError('invalid update boundary')
     if dropped or not 0 < len(rows) == count <= 1536:
         raise ValueError('incomplete physical rectangle log')
     [(opened,closed,*_)] = guard_records(text)
@@ -51,14 +57,26 @@ def rectangles(text, scan, writes, vm):
                     not w or not h or x+w > 2560 or y+h > 1600 or line >= 1646 or retries > 8):
                 raise ValueError('invalid physical history')
             if extreme:
-                wait,probe = timing
+                wait,probe = timing[:2]
+                if shared:
+                    remaining,requested = timing[2:]
+                    if not left:
+                        updates += 1
+                        left,spent = remaining,0
+                    if (not 1<=left<=16 or left!=remaining or bool(retries)!=bool(requested)
+                            or (requested and spent+requested>cap)):
+                        raise ValueError('inconsistent shared allowance')
+                    if vm:
+                        hint = 6000 if left>1 or spent else 100
+                        if requested!=(hint if spent+hint<=cap else 0) or retries!=int(bool(requested)):
+                            raise ValueError('wrong VM shared retry')
                 if ((not retries and wait) or probe>=elapsed or first+wait+elapsed-1>hi or
                         (action==0 and probe>5)):
                     raise ValueError('inconsistent retry timing')
                 sums['max_wait_us'] = max(sums['max_wait_us'],wait+probe)
             reason = size_reason(w,h,large,extreme)
             if vm:
-                if action != 4 or line or retries != 1 or hit or unknown:
+                if action != 4 or line or (not shared and retries != 1) or hit or unknown:
                     raise ValueError('invalid VM rectangle')
             elif action not in (0,2,3) or (action == 3) != (reason != 'fits') or (action == 3 and retries):
                 raise ValueError('wrong size disposition')
@@ -74,6 +92,8 @@ def rectangles(text, scan, writes, vm):
                 raise ValueError('impossible overlap count')
             if phase == 'sample':
                 raw = scan['launch']['rows'][j]
+                if shared and (left,requested)!=(raw['left'],raw['requested_us']):
+                    raise ValueError('shared allowance disagrees with sample')
                 if extreme and (wait,probe)!=(raw['delay_us'],raw['probe_us']):
                     raise ValueError('retry timing disagrees with sampled launch')
                 a = raw['first']
@@ -96,15 +116,24 @@ def rectangles(text, scan, writes, vm):
                 previous = first+wait+elapsed-1
                 out[-1].update(wait_us=wait,probe_us=probe,end_us=previous,
                                budget_us=copy_budget(w,h,True,True,True))
+            if shared:
+                out[-1].update(update=updates,left=left,requested_us=requested,spent_before_us=spent)
+                spent += max(requested,wait)
+                left -= 1
+        if left:
+            raise ValueError('update straddles phase boundary')
         if any(expected[k]!=v for k,v in sums.items()):
             raise ValueError('rectangle totals disagree')
+    if shared and updates!=declared:
+        raise ValueError('missing presentation')
     if cursor != count:
         raise ValueError('unaccounted rectangles')
     return out
 
 
 def classify(text, scan, rects):
-    extreme = EXTREME in text.splitlines()
+    shared = SHARED in text.splitlines()
+    extreme = shared or EXTREME in text.splitlines()
     [(count, dropped, uploaded)] = records(text, 'pro121-turn-end:', 3)
     lines = [s for s in text.splitlines() if s.startswith('pro121-turn:')]
     if dropped or uploaded != len(rects) or not count == len(lines) == text.count('pro121-turn:') <= 1536:
@@ -163,6 +192,8 @@ def classify(text, scan, rects):
             kind = 'first' if moved==1 else 'reverse' if turns else 'early' if t-pressed<=100000 else 'steady'
         box = bounds(x,y,nx,ny)
         group = rects[a:a+n]
+        if shared and n and (group[0]['left']!=n or group[0]['update']!=group[-1]['update']):
+            raise ValueError('drag batch split across presentations')
         if flags & MOVE:
             for wx,wy in ((x,y),(nx,ny)):
                 left,top,width,height = bounds(wx,wy,wx,wy)
@@ -191,7 +222,8 @@ def classify(text, scan, rects):
 
 
 def review(text, scan, writes, vm):
-    extreme = EXTREME in text.splitlines()
+    shared = SHARED in text.splitlines()
+    extreme = shared or EXTREME in text.splitlines()
     large = extreme or LARGE in text.splitlines()
     rects = rectangles(text,scan,writes,vm)
     batches,starts,releases = classify(text,scan,rects)
@@ -233,4 +265,19 @@ def review(text, scan, writes, vm):
                 overrun=sum(r['action']==0 and r['write_us']>budget for r in rows),
                 max_write_us=max((r['write_us'] for r in rows),default=0),
                 max_wait_us=max((r['wait_us']+r['probe_us'] for r in rows),default=0))
+    if shared:
+        updates = []
+        for r in rects:
+            if r['update']>len(updates):
+                updates.append(dict(first=r['index'],count=r['left'],requested_us=0,wait_us=0,
+                                    limits=0,hits=0))
+            item = updates[-1]
+            item['requested_us'] += r['requested_us']
+            item['wait_us'] += r['wait_us']
+            item['hits'] += r['hits']
+            item['limits'] += r['action']==2
+        result['shared'] = dict(updates=updates,multi=sum(u['count']>1 for u in updates),
+                                late=sum(u['wait_us']>10000 for u in updates),
+                                max_requested_us=max(u['requested_us'] for u in updates),
+                                max_wait_us=max(u['wait_us'] for u in updates))
     return result

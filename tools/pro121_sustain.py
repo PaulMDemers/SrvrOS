@@ -31,6 +31,7 @@ def coverage(text, scan, writes, begin, end, vm):
     groups = records(text, 'pro121-coverage:', 15)
     if [g[0] for g in groups] != [0, 1, 2]:
         raise ValueError('missing coverage interval')
+    shared = 'pro121-shared-wait:' in text
     phases = {}
     for label, row in zip(('startup', 'sample', 'sustained'), groups):
         t = phases[label] = dict(zip(FIELDS, row[1:]))
@@ -41,7 +42,7 @@ def coverage(text, scan, writes, begin, end, vm):
                 not n <= t['strips'] or not t['strips']*4 <= t['bytes'] <= t['strips']*65536 or
                 t['bytes']%4 or (n and not t['max_write_us'])):
             raise ValueError('inconsistent launch counters')
-        if vm and (t['retries'] != n or any(t[k] for k in ('hits','unknown','stale','overrun','limits','sizes'))):
+        if vm and ((t['retries']>n if shared else t['retries']!=n) or any(t[k] for k in ('hits','unknown','stale','overrun','limits','sizes'))):
             raise ValueError('VM must retry every rectangle without timing credit')
     raw = phases['sample']
     launch = scan['launch']

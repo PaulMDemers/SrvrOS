@@ -16,7 +16,7 @@ static unsigned launch_budget(unsigned w,unsigned h) {
 }
 struct launch_attempt {
     struct upload_stamp stamp;
-    unsigned index,x,y,w,h,attempt,action,delay;
+    unsigned index,x,y,w,h,attempt,action,delay,left;
 };
 static struct launch_attempt attempts121[LAUNCH_MAX];
 static unsigned launch_count,launch_pending;
@@ -31,13 +31,15 @@ struct launch_totals {
  * independent of both the detailed sample and the retry transaction. */
 struct launch_result {
     uint64_t first,write_us,wait_us,probe_us;
-    unsigned x,y,w,h,action,attempt,line,hits,unknown;
+    unsigned x,y,w,h,action,attempt,line,hits,unknown,left,requested;
 };
 static struct {
     bool active,truncated;
     uint64_t begin,end,first,previous;
     struct launch_attempt live;
-    unsigned remaining;
+    unsigned remaining; /* rows in the current copy */
+    unsigned updates,left,requested; /* copies left and current copy hints */
+    uint64_t spent; /* completed copies, excluding their write times */
     struct pass_write scratch;
     struct launch_totals totals[3];
     struct launch_result results[LAUNCH_MAX];
@@ -48,7 +50,7 @@ static struct launch_totals *launch_totals(void) {
     return &guard121.totals[trace121.active ? 1 : trace121.end ? 2 : 0];
 }
 static bool launch_boundary(void) {
-    return guard121.active && !launch_pending && !guard121.remaining && !trace121.busy &&
+    return guard121.active && !guard121.left && !launch_pending && !guard121.remaining && !trace121.busy &&
            !trace121.waiting && console_framebuffer_muted_by(trace121.owner);
 }
 
@@ -89,6 +91,7 @@ static bool launch_finish(const struct pass_write *p) {
     }
     guard121.remaining-=p->h;
     if(!guard121.remaining) {
+        if(!guard121.left)return false;
         uint64_t us=p->b.end-r->stamp.begin+1;
         if(us>t->max_write)t->max_write=us;
         if(r->action==LAUNCH_NOW && us>launch_budget(r->w,r->h))t->overrun++;
@@ -96,8 +99,14 @@ static bool launch_finish(const struct pass_write *p) {
             guard121.results[guard121.count++]=(struct launch_result){
                 guard121.first,us,r->stamp.begin-guard121.first,r->stamp.end-r->stamp.begin,
                 r->x,r->y,r->w,r->h,r->action,r->attempt,r->stamp.line,
-                (unsigned)(t->hits-guard121.prior_hits),(unsigned)(t->unknown-guard121.prior_unknown)};
+                (unsigned)(t->hits-guard121.prior_hits),(unsigned)(t->unknown-guard121.prior_unknown),
+                guard121.left,guard121.requested};
         } else guard121.dropped++;
+        /* Charge a late wake in full. An early retry cannot refund a
+         * requested wait. Time spent actually writing is not waiting. */
+        uint64_t waited=r->stamp.begin-guard121.first;
+        guard121.spent+=waited>guard121.requested ? waited : guard121.requested;
+        guard121.left--;
         t->rects++;
     }
     return true;
@@ -115,8 +124,15 @@ static unsigned launch_delay(unsigned y,unsigned height,unsigned line,unsigned b
     return ((lines+1)*5440ull*1002+536999)/537000;
 }
 
+static bool launch_fits(uint64_t elapsed,unsigned delay) {
+    if(guard121.spent>=LAUNCH_US)return false;
+    uint64_t available=LAUNCH_US-guard121.spent;
+    uint64_t charged=elapsed>guard121.requested ? elapsed : guard121.requested;
+    return charged<=available && delay<=available-charged;
+}
+
 int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
-    if(!guard121.active)return pass_fail();
+    if(!guard121.active || !guard121.left)return pass_fail();
     if(pid!=trace121.owner || !console_framebuffer_muted_by(pid) || trace121.failed ||
        trace121.busy || trace121.waiting || guard121.remaining ||
        x>=2560 || y>=1600 || !w || !h || w>2560-x || h>1600-y)return pass_fail();
@@ -125,24 +141,31 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
     struct launch_attempt *r=&guard121.live;
     if(launch_pending && (r->index!=trace121.count || r->x!=x || r->y!=y ||
                          r->w!=w || r->h!=h))return pass_fail();
-    *r=(struct launch_attempt){.index=trace121.count,.x=x,.y=y,.w=w,.h=h,.attempt=launch_pending};
+    *r=(struct launch_attempt){.index=trace121.count,.x=x,.y=y,.w=w,.h=h,.attempt=launch_pending,.left=guard121.left};
     if(!pass_sample(&r->stamp) || r->stamp.begin<guard121.previous)return pass_fail();
     guard121.previous=r->stamp.end;
-    if(!launch_pending)guard121.first=r->stamp.begin;
+    if(!launch_pending) {
+        guard121.first=r->stamp.begin;
+        guard121.requested=0;
+    }
     uint64_t elapsed=r->stamp.end-guard121.first;
     unsigned budget=launch_budget(w,h);
     if(trace121.control) {
         /* Exercise unwind, yielding and resubmission on Q35, with no
          * scanline reads or timing credit. */
-        r->action=launch_pending ? LAUNCH_CONTROL : LAUNCH_EXERCISE;
-        if(!launch_pending)r->delay=100;
+        /* Two 6 ms hints never fit together, even with a frozen clock. */
+        unsigned hint=guard121.left>1 || guard121.spent ? 6000 : 100;
+        if(!launch_pending && launch_fits(elapsed,hint)) {
+            r->delay=hint;
+            r->action=LAUNCH_EXERCISE;
+        } else r->action=LAUNCH_CONTROL;
     } else if(!budget) {
         r->action=LAUNCH_SIZE;
     } else {
         bool coherent=r->stamp.frame==r->stamp.after && r->stamp.end-r->stamp.begin<=5;
         unsigned delay=coherent ? launch_delay(y,h,r->stamp.line,budget) : 20;
         if(!delay)r->action=LAUNCH_NOW;
-        else if(launch_pending==LAUNCH_TRIES || elapsed>=LAUNCH_US || delay>LAUNCH_US-elapsed)
+        else if(launch_pending==LAUNCH_TRIES || !launch_fits(elapsed,delay))
             r->action=LAUNCH_LIMIT;
         else { r->action=LAUNCH_WAIT;r->delay=delay; }
     }
@@ -152,7 +175,10 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
     }
     struct launch_totals *t=launch_totals();
     t->attempts++;
-    if(r->delay)t->delays++;
+    if(r->delay) {
+        t->delays++;
+        guard121.requested+=r->delay;
+    }
     else {
         t->limits+=r->action==LAUNCH_LIMIT;
         t->sizes+=r->action==LAUNCH_SIZE;
