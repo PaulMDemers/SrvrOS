@@ -131,7 +131,8 @@ static const char *apply(struct plan *plan, int preview) {
 }
 
 const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,
-                         const struct repo_target *target, const char *home, int preview, int cache, int offline) {
+                         const struct repo_target *target, const char *home, int preview, int cache, int offline,
+                         struct repo_review *review) {
     struct plan *plan = calloc(1, sizeof(*plan));
     if (!plan) return "Cannot allocate installation plan.";
     plan->source = source;
@@ -152,9 +153,42 @@ const char *repo_install(const struct repo_documents *source, const struct repo_
         candidate.dependencies = 0;
         error = srv_package_store_error(srv_package_check(home, pkg->application, &candidate));
     }
+    if (!error && review) {
+        struct package *downloads[PLAN_DOWNLOADS];
+        unsigned count = 0;
+        for (unsigned i = 0; i < plan->ordered; ++i)
+            if (plan->order[i]->pkg) downloads[count++] = plan->order[i]->pkg;
+        error = repo_review_packages(review, downloads, count, preview);
+    }
     if (!error) error = apply(plan, preview);
     for (unsigned i = 0; i < plan->count; i++)
         if (plan->nodes[i].pkg) package_release(plan->nodes[i].pkg);
     free(plan);
     return error;
+}
+
+/* Confirmation must cover exactly the reviewed downloads, including order,
+ * archives and publisher keys. A dependency becoming available locally can
+ * change the plan even while the catalog itself stays identical. */
+const char *repo_review_packages(struct repo_review *review, struct package **packages,
+                                 unsigned count, int preview) {
+    if (!review) return NULL;
+    const char *changed = "The package plan changed. Review it again.";
+    if (!count || count > SRV_PACKAGE_GROUP_MAX || (!preview && count != review->count)) return changed;
+    for (unsigned i = 0; i < count; ++i) {
+        struct repo_review_item *item = review->items + i;
+        const struct package *pkg = packages[i];
+        if (!preview) {
+            if (strcmp(item->signer, pkg->receipt.signer) || strcmp(item->hash, pkg->receipt.archive) ||
+                strcmp(item->publisher, pkg->publisher)) return changed;
+        } else {
+            item->release = pkg->receipt.package;
+            strcpy(item->signer, pkg->receipt.signer);
+            strcpy(item->publisher, pkg->publisher);
+            strcpy(item->hash, pkg->receipt.archive);
+            item->size = pkg->unpacked_size;
+        }
+    }
+    review->count = count;
+    return NULL;
 }

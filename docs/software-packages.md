@@ -7,7 +7,7 @@ upgrades and removal. A bundle ID controls launch, Search, and Open With.
 [Application bundle format](application-bundles.md)
 
 The host tool packs, inspects, and verifies both scopes. SrvrOS installs
-profile packages from Files and Terminal. Terminal also supports a local
+profile packages from Packages, Files and Terminal. Terminal also supports a local
 [reference repository](#reference-repository) for profile packages. Image
 administrators can [install system packages](#system-installation) in a
 separate system image on the build host. Administrators can also
@@ -388,6 +388,31 @@ calls reuse those settings. To change mirrors or trust, supply the same
 pinned root and new HTTPS settings. Use `--system-ca` in the CA file
 position to switch from explicit trust to system trust. Omitting a private
 CA by mistake cannot switch trust. Changes require a successful refresh.
+
+### Browse and update apps in Packages
+
+After configuring a source and trusting its publishers in Terminal, open
+**Packages** from desktop Search or run `srvpkg browse`. Opening a local
+`.srvpkg` file in Files still shows the separate file review screen.
+
+Packages reads the signed catalog for the current persistent profile.
+The default source opens first when configured. **Next source** cycles
+through the other configured catalogs. **Refresh** or F5 downloads fresh
+metadata for the displayed source. The window lists the installed and
+available releases side by side. Type a name or package ID in **Search**,
+or use **Updates** to show eligible newer releases. A held or suspended
+release stays visible in the full list.
+
+Choose a row and **Review**. Pressing Enter in the search field reviews
+the first match. The review verifies the requested package and any
+downloads needed for installation. Select a row to see its publisher
+fingerprint. Use **Back** or Escape to cancel. Choose **Install** or
+**Update** to confirm. Confirmation rechecks the catalog, publishers
+and download plan. A changed plan requires another review. Installed
+apps appear in desktop Search.
+
+Use Terminal for publisher and source configuration, coordinated group
+upgrades, management of holds, and administrative system packages.
 
 ### Choose a source
 

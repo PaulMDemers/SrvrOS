@@ -48,13 +48,40 @@ const char *repo_download(const struct repo_documents *source, const struct repo
                           struct package *pkg, unsigned char **out);
 const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, const char *out);
+struct repo_review_item {
+    struct srv_package_identity release;
+    char publisher[64], signer[65], hash[65];
+    uint32_t size;
+};
+
+struct repo_review {
+    unsigned count;
+    struct repo_review_item items[SRV_PACKAGE_GROUP_MAX];
+};
+
+enum repo_availability { CAN_INSTALL, CURRENT, CAN_UPDATE, NEWER_LOCAL, HELD, SUSPENDED };
+struct repo_browser {
+    char digest[65], origin[REPO_ORIGIN];
+    struct repo_catalog catalog;
+    struct repo_review review;
+    enum repo_availability availability[REPO_ITEMS];
+    char installed[REPO_ITEMS][48];
+    unsigned updates;
+};
+const char *repo_browse(const char *home, const char *source, struct repo_browser *view);
+const char *repo_browser_apply(const char *home, const char *source, struct repo_browser *view,
+                               unsigned index, int preview);
+const char *repo_review_packages(struct repo_review *review, struct package **packages,
+                                 unsigned count, int preview);
+
 int repo_cache_open(int dir, const char *name, int create);
 const char *repo_cache_manage(int dir, const char *name, int clean);
 const char *repo_cache_fetch(int fd, int offline, const struct repo_documents *source,
                             const struct repo_target *target, const char *home, struct package *pkg);
 const char *repo_target_matches(const struct repo_target *target, const struct package *pkg);
 const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,
-                         const struct repo_target *target, const char *home, int preview, int cache, int offline);
+                         const struct repo_target *target, const char *home, int preview, int cache, int offline,
+                         struct repo_review *review);
 int repo_origin_valid(const char *origin);
 size_t repo_get(const struct repo_documents *source, const char *path, unsigned char *out, size_t limit);
 const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh);
