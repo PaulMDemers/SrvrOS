@@ -36,7 +36,9 @@ with the matched `SELFHOST_USB_IMG` and a fresh `GIT_SELFHOST_DIR`.
 It checks the seven pinned revisions, hashes the large GCC, GDB and
 Python archives in the guest and verifies the adapted SDK inputs. It
 also checks the full USB rebuild, both source filesystems, every
-checked-out blob and an independent offline UEFI boot.
+checked-out blob, the system CA snapshot and every onboard SDK input.
+An independent offline UEFI boot checks the CA service configuration,
+catalog controls, compiler and desktop.
 
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 

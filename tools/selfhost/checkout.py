@@ -7,7 +7,7 @@ import subprocess
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "56bd10431763d2869a9aae98ffadddc930e4461c"
+BASE = "63acb62eb0826ed156744b6cc8fe0abe8270f736"
 MODULES = ("userspace/apps", "userspace/widgets", "ports",
            "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib")
 
@@ -75,6 +75,15 @@ def edits(before, after):
             yield f"I {len(data)}\n".encode() + data
 
 
+def record(out, source, rel, before, after):
+    if any(c.isspace() for c in source+rel):
+        raise ValueError(source)
+    out.write(f"F {source} {rel} {len(before)} {len(after)} {zlib.crc32(after)}\n".encode())
+    for edit in edits(before, after):
+        out.write(edit)
+    out.write(b"E\n")
+
+
 def generate(sdk, target):
     commits = pins()
     counts = Counter()
@@ -85,6 +94,7 @@ def generate(sdk, target):
                 path = name.decode()
                 paths[(repo+"/" if repo else "")+path] = (repo, commit+":"+path)
     selections = {}
+    tls = []
     for p in sorted(sdk.rglob("*")):
         if not p.is_file():
             continue
@@ -94,6 +104,8 @@ def generate(sdk, target):
         if name:
             repo, ref = paths[name]
             selections.setdefault(repo, []).append((ref, rel, name))
+        elif rel.startswith("system/mbedtls/"):
+            tls.append(rel)
         elif rel in {"include/"+n+".h" for n in ("stdarg", "stdbool", "stddef", "stdint")}:
             print("SDK-only", rel)
         elif candidates:
@@ -111,17 +123,18 @@ def generate(sdk, target):
                 pos = end+2+int(length)
                 after = (sdk/rel).read_bytes()
                 origin = "/out/" if name.startswith("ports/") else "/devkit/os/"
-                if any(c.isspace() for c in name+rel):
-                    raise ValueError(name)
-                out.write(f"F {origin}{name} {rel} {len(before)} {len(after)} {zlib.crc32(after)}\n".encode())
-                for edit in edits(before, after):
-                    out.write(edit)
-                out.write(b"E\n")
+                record(out, origin+name, rel, before, after)
                 counts[repo or "SrvrOS"] += 1
-        out.write(f"Z {sum(counts.values())}\n".encode())
+        # The HTTPS client kit already has the unpacked SrvrPorts release.
+        # Reuse only its verified sources, never its archives or objects.
+        for rel in tls:
+            data = (sdk/rel).read_bytes()
+            record(out, "/devkit/sdk/"+rel.removeprefix("system/"), rel, data, data)
+        out.write(f"Z {sum(counts.values())+len(tls)}\n".encode())
     if len(counts) != len(commits):
         raise RuntimeError(counts)
     print("Native checkout inputs", sum(counts.values()), dict(counts), target.stat().st_size)
+    print("Mbed TLS source kit inputs", len(tls))
 
 
 if __name__ == "__main__":

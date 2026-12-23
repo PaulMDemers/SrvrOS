@@ -2,6 +2,28 @@
 
 ## Self-hosted developer tools
 
+### CA and catalog refresh validation
+
+On December 22 the Q35 KVM guest built and booted SrvrOS `5419d5b93`
+from GitHub. Inspection found the merged self-host recipe omitted
+package TLS, the system CA files and the CA worker. A second fresh
+checkout with the packaging fixes built and booted offline, with all
+2,486 onboard inputs verified. The desktop refreshed a signed catalog
+on a separate boot against a local SrvrAppRepo `0b455c6` mirror.
+The saved system built a disposable policy-enabled child that passed
+the supervised CA outage, recovery and disable test. The 21 paired
+host tests passed with system Python 3.14.
+See the [verified workspace](../git-https.md#verified-workspace) for
+the image digest and launch command. No physical USB trial was run.
+
+Integration with `63acb62eb` exposed two additional issues. TinyCC
+needed the package cleanup helper in the shared repository code, and
+the seed compiler needed the checkout headers for the first libc pass.
+After both fixes, a host replay matched all 2,486 SDK files. An offline
+boot of the saved image applied the changed SDK inputs, rebuilt the
+toolchain, ran all 132 userspace commands and verified the profile guard
+in the rebuilt `srvpkg`. This targeted run used the earlier kernel.
+
 ### Merged Git streaming validation
 
 On December 22 the Q35 KVM guest cloned SrvrOS `0b5f15296`, SrvrApps
@@ -10,7 +32,7 @@ required upstream submodules from GitHub. All 11,304 files matched
 their Git blobs. The same session rebuilt and exported a 208 MiB UEFI
 USB image. A second VM booted it with no network or source disks,
 compiled and ran C and opened Sketch with its welcome resource. See
-[the verified workspace](../git-https.md#verified-workspace) for
+[the streaming Git validation](../git-https.md#streaming-git-validation) for
 the digest and launch command. Evidence is in
 `.local/devkit/validated-0b5f15296`. Physical USB boot remains unverified.
 

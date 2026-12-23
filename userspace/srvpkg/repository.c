@@ -1,6 +1,11 @@
 #define _DEFAULT_SOURCE
 #include "repository.h"
 
+#ifdef SRVPKG_HOST
+#include <dirent.h>
+#else
+#include <srvros/sys.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -558,6 +563,30 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         }
     }
     return search ? NULL : "Package ID not in repository.";
+}
+
+static int package_generation_busy(const char *root) {
+#ifndef SRVPKG_HOST
+    long result = srv_proc_control(SRV_PROC_EXEC_TREE_BUSY, (uintptr_t)root, 0);
+    return result < 0 ? -1 : result != 0;
+#else
+    /* Host contract tests operate on disposable profiles under Linux. */
+    DIR *processes = opendir("/proc");
+    if (!processes) return -1;
+    size_t length = strlen(root);
+    struct dirent *entry;
+    int busy = 0;
+    while (!busy && (entry = readdir(processes))) {
+        if (!entry->d_name[0] || entry->d_name[strspn(entry->d_name, "0123456789")]) continue;
+        char link[64], path[1024];
+        int n = snprintf(link, sizeof(link), "/proc/%s/exe", entry->d_name);
+        if (n < 0 || (size_t)n >= sizeof(link)) continue;
+        ssize_t size = readlink(link, path, sizeof(path));
+        busy = size > (ssize_t)length && path[length] == '/' && !memcmp(path, root, length);
+    }
+    closedir(processes);
+    return busy;
+#endif
 }
 
 /* Any update enrollment (even a stale one) is evidence of user intent.
