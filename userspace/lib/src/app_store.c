@@ -1,5 +1,8 @@
 #include <srvros/app_store.h>
 #include <srvros/profile_paths.h>
+#if !__STDC_HOSTED__
+#include <srvros/sys.h>
+#endif
 
 #include <dirent.h>
 #include <errno.h>
@@ -1217,6 +1220,40 @@ static int legacy_previous(int app, const char *app_path, const char *applicatio
     return ok;
 }
 
+int srv_package_generation_in_use(const char *root) {
+#if !__STDC_HOSTED__
+    long result = srv_proc_control(SRV_PROC_EXEC_TREE_BUSY, (uintptr_t)root, 0);
+    return result < 0 ? -1 : result != 0;
+#else
+    /* Host contract tests operate on disposable profiles under Linux. */
+    DIR *processes = opendir("/proc");
+    if (!processes) return -1;
+    size_t length = strlen(root);
+    struct dirent *entry;
+    int busy = 0;
+    while (!busy && (entry = readdir(processes))) {
+        if (!entry->d_name[0] || entry->d_name[strspn(entry->d_name, "0123456789")]) continue;
+        char link[64], path[1024];
+        int n = snprintf(link, sizeof(link), "/proc/%s/exe", entry->d_name);
+        if (n < 0 || (size_t)n >= sizeof(link)) continue;
+        ssize_t size = readlink(link, path, sizeof(path));
+        busy = size > (ssize_t)length && path[length] == '/' && !memcmp(path, root, length);
+    }
+    closedir(processes);
+    return busy;
+#endif
+}
+
+/* Any update enrollment (even a stale one) is evidence of user intent.
+ * The repository lock also excludes a half-applied foreground install plan. */
+int srv_package_retain_dependency(void *context, const char *id, const char *root) {
+    char name[SRV_BUNDLE_ID + 8];
+    snprintf(name, sizeof(name), "update-%s", id);
+    struct stat st;
+    return !fstatat(*(int *)context, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT ||
+        srv_package_generation_in_use(root);
+}
+
 struct removal_node {
     unsigned pins;
     int eligible;
@@ -1269,17 +1306,11 @@ static int removal_graph(const char *store, const struct srv_package_inventory *
     return 1;
 }
 
-/* Validate the whole graph before mutation. Removing dependents first keeps
- * each committed prefix safe after an interruption. Cycles stay installed. */
-enum srv_package_store_result srv_package_autoremove(const char *home, int preview,
-    srv_package_retain retain, void *context, struct srv_package_inventory *out) {
-    char store[SRV_BUNDLE_PATH];
-    out->count = 0;
-    if (!retain || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
-    int fd = store_directory(store, 0);
-    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
-    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
-    DIR *dir = lock < 0 ? NULL : fdopendir(fd);
+/* Consume fd under the caller's store lock. Validate the whole graph
+ * before mutation. Each committed prefix is safe after interruption. */
+static enum srv_package_store_result autoremove_locked(const char *home, const char *store, int fd,
+    int preview, srv_package_retain retain, void *context, struct srv_package_inventory *out) {
+    DIR *dir = fdopendir(fd);
     struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
     struct removal_node *nodes = calloc(SRV_BUNDLE_LOOKUP_MAX, sizeof(*nodes));
     enum srv_package_store_result result = dir && inventory && nodes ?
@@ -1298,7 +1329,7 @@ enum srv_package_store_result srv_package_autoremove(const char *home, int previ
             if (app >= 0) close(app);
             if (result != SRV_PACKAGE_STORED) break;
         }
-        out->items[out->count++] = *item;
+        if (out) out->items[out->count++] = *item;
         nodes[i].eligible = 0;
         for (unsigned j = 0; j < inventory->count; j++)
             if (nodes[i].requires[j]) nodes[j].pins--;
@@ -1307,7 +1338,23 @@ enum srv_package_store_result srv_package_autoremove(const char *home, int previ
     free(inventory);
     if (dir) closedir(dir);
     else close(fd);
-    if (lock >= 0) close(lock);
+    return result;
+}
+
+enum srv_package_store_result srv_package_autoremove(const char *home, int preview,
+    srv_package_retain retain, void *context, struct srv_package_inventory *out) {
+    char store[SRV_BUNDLE_PATH];
+    out->count = 0;
+    if (!retain || !home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
+    int fd = store_directory(store, 0);
+    if (fd < 0) return errno == ENOENT ? SRV_PACKAGE_STORED : SRV_PACKAGE_STORAGE;
+    int lock = package_lock(fd, preview ? F_RDLCK : F_WRLCK);
+    if (lock < 0) {
+        close(fd);
+        return SRV_PACKAGE_STORAGE;
+    }
+    enum srv_package_store_result result = autoremove_locked(home, store, fd, preview, retain, context, out);
+    close(lock);
     return result;
 }
 
@@ -1523,6 +1570,13 @@ static int recover_launch(const char *home, const char *application, int lock,
             if (app >= 0) {
                 restored = recover_locked(home, store, directory, repo, app, groups, path, application, watch);
                 close(app);
+                /* Reuse both writer locks. A pending group or a maintenance
+                 * failure defers removal without undoing recovery. */
+                if (restored && record_matches(repo, "auto-remove", "enabled\n") &&
+                    read_group(directory, &group, NULL) && !group.count) {
+                    (void)autoremove_locked(home, store, directory, 0, srv_package_retain_dependency, &repo, NULL);
+                    directory = -1;
+                }
             }
         }
         if (directory >= 0) close(directory);

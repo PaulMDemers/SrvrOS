@@ -69,6 +69,10 @@ struct srv_package_inventory {
 struct srv_package_cleanup {
     unsigned generations, pending_markers, in_use;
 };
+/* Shared maintenance checks for srvpkg and managed launch recovery.
+ * The retention context points to the locked profile repository fd. */
+int srv_package_generation_in_use(const char *root);
+int srv_package_retain_dependency(void *context, const char *id, const char *root);
 typedef int (*srv_package_generation_busy)(const char *root);
 enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out);
 enum srv_package_store_result srv_package_rollback(const char *home, const char *id,

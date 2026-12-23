@@ -212,8 +212,8 @@ srvpkg auto-clean disable
 ```
 
 Enabling the setting saves consent without deleting files. A successful
-local or repository install, package removal, or automatic update check
-(including a desktop check) then runs the same cleanup as `srvpkg clean`.
+local or repository install, package removal, manual rollback or automatic
+update check (including a desktop check) runs the same cleanup as `srvpkg clean`.
 An enabled `auto-remove check` also triggers cleanup. When both policies
 are enabled, unused dependencies are deactivated before cleanup so their
 files can be reclaimed in the same pass. Neither policy enables the other.
@@ -543,15 +543,16 @@ srvpkg auto-rollback enable --coordinated --on-crash
 If the update brings in Hello and Postcard later fails to launch or
 crashes, recovery restores standalone Postcard and suspends its updates.
 All upgraded apps in the transaction switch together. A first installation
-has no earlier release, so it stays active and cannot trigger recovery.
+has no earlier release and cannot trigger recovery.
 The store still verifies its recorded activation and receipt. A changed
 dependency or a pin that requires a rejected release blocks the switch.
 
 After a successful restore, the rejected release no longer pins Hello.
-Use `srvpkg auto-remove plan` to see whether Hello is now unused. Removal
-requires separate consent and runs on the next maintenance pass or with
-`srvpkg auto-remove check`. Run `make vm-new-dependency-rollback` in
-SrvrAppRepo to test the crash, recovery, removal and cleanup sequence.
+With `srvpkg auto-remove enable` already set, recovery immediately checks
+whether it can deactivate Hello. Otherwise Hello stays installed. Use
+`srvpkg auto-remove plan` to preview unused dependencies before opting in.
+Run `make vm-new-dependency-rollback` in SrvrAppRepo to try a separate
+removal pass or `make vm-rollback-auto-remove` to test immediate removal.
 
 ### Remove unused dependencies automatically
 
@@ -566,10 +567,18 @@ srvpkg auto-remove check
 srvpkg auto-remove disable
 ```
 
-A successful `srvpkg remove` or `srvpkg auto-update check` (including the
-desktop worker) triggers a local pass while enabled. Use `check` to retry
-immediately, even offline. A busy repository can defer an automatic pass.
-Manual catalog refresh stays metadata-only.
+While enabled, a successful removal, automatic update check, manual
+rollback (including `--group`) or automatic recovery triggers a local
+check of the entire profile. Manual rollback retains the displaced
+release as a fallback, so its dependencies remain protected. Automatic
+recovery after a launch failure or crash discards the failed release's
+fallback slot, which can free its dependencies immediately.
+
+Launch recovery checks removal consent under the repository lock and
+reuses the store writer lock. A pending group activation or a failed
+removal pass leaves the recovery in place. Use `srvpkg auto-remove check`
+to retry offline. The launcher leaves inactive files for the next cleanup
+pass. Manual catalog refresh stays metadata-only.
 
 The store marks a new dependency installed by `install --repo` or
 `--install-missing` with its generation, package ID, signer and archive
