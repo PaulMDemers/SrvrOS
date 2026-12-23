@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### R11 signature and revision replay · 23 December 2026
+
+**The [RAM replay](macbookpro11-2-bcm4360-query.md#r11-signature-and-board-revision)
+stopped before the station address at +0x3890.** STA received the verified
+R11 signature 0x0634 and board revision 0x2420 at words 64 and 65
+(reads 161–162). Words 66–71 returned synthetic zeros through +0x388e
+(read 168). The six hardware values remain unknown. Read 169 received
+no reply.
+
+Host-only change `bcef66825` extends `8bd59b8cf` on the same pins. Main
+`039829b8f` and open PRs were reviewed. Both RP03 profiles matched
+the archived order and all 27 prior stops, including +0x3880. Each
+rejected 3,049 faults and eleven exit-state changes. Every new word
+passed both bit sweeps and seven request checks. Normal and sanitized
+receipts agreed. All 181 Pro Python tests and the hosted query regression
+passed. Only the new host fault batch uses a 210-second timeout.
+No live hardware access, DMA grant or boot changes.
+
+**Next RAM-only question.** How does STA handle the synthetic and empty
+station address variants at words 72–74? Retain the +0x3890 refusal.
+
 ### R11 words 25–63 in one replay · 23 December 2026
 
 **STA requested the R11 signature at +0x3880. The owner stopped before
@@ -27,7 +48,7 @@ Normal and sanitized results agreed. All 181 Pro Python tests and the
 hosted query regression passed. Only the new host fault batch has a
 180-second timeout. No hardware access, DMA grant or boot changes.
 
-**Next RAM-only question.** Can STA accept the captured R11 signature
+**Question after words 25–63.** Can STA accept the captured R11 signature
 0x0634 and revision 0x2420 at words 64 and 65? Preserve the refusal
 at +0x3880 as a control.
 
