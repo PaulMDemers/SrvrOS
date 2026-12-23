@@ -1,6 +1,19 @@
 # MacBookAir6,1 — local bring-up
 
 ## Self-hosted developer tools
+
+### Onboard Git over HTTPS
+
+Work on `039829b8f` covers the source SDK, native build, live image and
+GitHub smoke test. Keep the current companion pins and test with fresh
+work disks, followed by an independent UEFI boot.
+
+The Q35 KVM bootstrap from the previous guest and local sources exported
+a 208 MiB USB image. All 3,502 onboard inputs matched the independent
+staging path. With neither data disk attached, the image cloned the
+pinned cJSON checkout into RAM over HTTPS and passed the guest filesystem
+check. This is VM evidence only.
+
 ### Native source preparation
 
 Scope on `435e9d741` is the SrvrOS guest source staging tools, GitHub

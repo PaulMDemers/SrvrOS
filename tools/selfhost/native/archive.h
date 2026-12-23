@@ -22,10 +22,10 @@ static void unpack(const char *file, const char *digest)
     static char *packed;
     if (!tar) {
         tar=space(56*MB);
-        packed=space(6*MB);
+        packed=space(10*MB);
     }
     printf("Unpacking %s\n",file);
-    unsigned n=readall(source(fmt(UP "%s",file)),packed,6*MB);
+    unsigned n=readall(source(fmt(UP "%s",file)),packed,10*MB);
     check_digest(file,packed,n,digest);
     unsigned size=56*MB;
     if (ends(file,".bz2")) {
@@ -67,7 +67,8 @@ static void unpack(const char *file, const char *digest)
             memcpy(name+base,h,100);
             name[base+100]=0;
             char *p=strchr(name,'/');
-            if (!p || strstr(name,"..") || entries==COUNT(members)) fail("tar member",name);
+            if (!p || *name=='/' || starts(name,"../") || strstr(name,"/../") ||
+                ends(name,"/..") || entries==COUNT(members)) fail("tar member",name);
             struct member *m=&members[entries++];
             m->name=fmt("%s",p+1);
             m->data=tar+off;

@@ -273,6 +273,13 @@ sources on a separate, persistent exFAT volume.
   `SELFHOST_REBOOTSTRAP` before `SELFHOST_ARCHIVES`. The freshly built
   `workcc` uses `/build/sdk` for headers and runtime. The running system
   continues to use its original compiler and runtime in `/fat`.
+* The guest builds Git 2.56.1 with static libcurl, Mbed TLS and zlib.
+  The private compiler and libc under `/build/sdk/net` handle larger
+  links and Git pack operations. Only the resulting Git executable
+  enters `/fat/bin`. The source SDK carries the build recipes, port
+  sources and headers for the next rebuild. See
+  [building SrvrOS from GitHub](git-https.md#building-srvros-from-github)
+  for a fresh checkout using the live system's CA bundle.
 * The [BIOS loader port](../ports/srvros/limine/PORT.md) rebuilds the
   i386 TinyCC backend, ELF32 linker, limlzpack compressor and NASM under
   `/build/sdk/i386` and `/build/sdk/nasm`. They compile, link, compress
@@ -301,7 +308,8 @@ sources on a separate, persistent exFAT volume.
   source paths to the applicable lists, including `inputs`. Keep the
   compiler outputs and generated media out of that list.
 * Only the allocated prefix of the 512 MiB work volume travels in the initramfs.
-  The self-hosting kernel restores the unused tail with zeroes and mounts
+  The workspace uses 8 KiB clusters to fit the source tree within the
+  image budget. The self-hosting kernel restores the unused tail with zeroes and mounts
   the result as a RAM block device. Object and binary directories start
   empty. This avoids embedding an earlier image in its successor.
 

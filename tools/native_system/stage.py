@@ -116,7 +116,7 @@ def package_tls():
     if "library/srvr_platform.c" not in units:
         raise ValueError("missing Mbed TLS platform source")
     for p in tls.rglob("*"):
-        if (p.is_file() and p.suffix != ".h" and p.name != "LICENSE"
+        if (p.is_file() and p.suffix != ".h" and p.name not in ("LICENSE", "build.sh")
                 and p.relative_to(tls).as_posix() not in units):
             p.unlink()
     return groups("tls", ["mbedtls/"+unit for unit in units], "-Imbedtls/include -Imbedtls/library")

@@ -81,6 +81,8 @@ static char *tls_objects(void)
     put(cfg,fmt("%s\n%s",buf,profile));
     const char *paths[150];
     int n=0;
+    struct list script={0};
+    add(&script,"set -e\n");
     WORDS(section,"CRYPTO X509 TLS") {
         char *s=strstr(make,fmt("OBJS_%s=",section));
         if (!s) fail("Mbed TLS section",section);
@@ -110,7 +112,14 @@ static char *tls_objects(void)
             copy(PORT "mbedtls/srvr_platform.c",TLS "library/srvr_platform.c");
             paths[n++]="mbedtls/library/srvr_platform.c";
         }
+        const char *lib=!strcmp(section,"CRYPTO")?"mbedcrypto":!strcmp(section,"X509")?"mbedx509":"mbedtls";
+        add(&script,"echo MBEDTLS_BUILD_%s\n",section);
+        for (int i=start;i<n;i++)
+            add(&script,NETCC " -Iinclude -Ilibrary -c -o m%d.o %s\n",i,paths[i]+8);
+        archive_units(&script,lib,"m",start,n,1);
     }
+    add(&script,"echo MBEDTLS_LIBS_OK\n");
+    put(TLS "build.sh",script.data);
     return groups("tls","-Imbedtls/include -Imbedtls/library",paths,n);
 }
 
@@ -310,6 +319,10 @@ static void prepare_system(void)
     install("LICENSE-SrvrOS","licenses/SrvrOS");
     install("mbedtls/LICENSE","licenses/mbedtls");
     WORDS(p,"cjson linenoise zlib") install(fmt(UP "%s/LICENSE",p),fmt("licenses/%s",p));
+    install("git/git","bin/git");
+    install("git/COPYING","licenses/Git");
+    install("git/sha1dc/LICENSE.txt","licenses/sha1dc");
+    install("curl/COPYING","licenses/curl");
     put("system/commands",commands.data);
     put("system/files",files.data);
 }

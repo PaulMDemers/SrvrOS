@@ -1,6 +1,7 @@
 set -e
 case "x$1" in xusb) target=usb ;; x|xiso) target=all ;; *) echo "usage: rebuild.sh [iso|usb]"; exit 2 ;; esac
 /fat/bin/sh /build/sdk/toolchain.sh
+/fat/bin/sh /build/sdk/net/build.sh
 cd /build/sdk/i386
 /build/sdk/gmake/gmake -r
 cd /build/sdk/nasm

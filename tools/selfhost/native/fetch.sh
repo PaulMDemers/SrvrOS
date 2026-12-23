@@ -1,8 +1,7 @@
 # The parent gitlinks select all in-tree build dependencies. Additional
 # upstream checkouts supply the protocol header and two archive codecs.
 set -e
-export PATH=/devkit/sdk/bin:/fat/bin:/
-export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
+export PATH=/fat/bin:/
 cd /devkit/os
 git rev-parse HEAD
 git submodule update --init userspace/apps
