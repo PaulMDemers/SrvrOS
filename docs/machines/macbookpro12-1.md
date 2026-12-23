@@ -12924,3 +12924,61 @@ Release at the cue and wait for Ubuntu. Collect with
 admissions, strip intersections, time limits, overruns, shared waits,
 queue delay and release timing with 657db170cfac1958. Separate any
 sampled redraws from net movements. Record visible tearing and lag.
+
+### 2026-12-23 · Native fourth tier return
+
+Release 5867ae203e463aa4, session-000663519677c4da-00. The operator
+reported smooth movement with no visible tearing or lag. Normal exit,
+cleanup, save and automatic Ubuntu return. Verified the installed
+payload, recovery, Ubuntu EFI, GRUB menu and USB archive. Only metadata
+changed among prior workspace files. The one-shot entry is clear.
+100 Hz timer target, clean scanline check, GPU grant and retirement
+zero, Wi-Fi fenced, translation off and both SSD observations running
+with no active commands. No new boot armed.
+
+All 96 automatic movements and 16 stops completed. The four new
+automatic jumps had three admissions and one wait refusal. Move 94
+would have required 11,988 µs. Its whole window band intersected
+scanout, but no individual copy strip intersected. The largest interval
+from final probe to ordering in those four was 2,481 µs. Help returned
+to (128,160). All 625 presentations reconciled with 933 rectangles,
+including 145 multi-rectangle presentations. Peak requested wait
+9,928 µs, measured 9,991 µs. No late groups, stale or uncertain
+samples, or admitted copy overruns.
+
+| Manual motion | Previous shared trial | Fourth tier |
+| --- | ---: | ---: |
+| Movements / reversals | 564 / 175 | 408 / 116 |
+| Movements above size limits | 23 | 32 |
+| Movements with strip intersections | 14 | 18 |
+| Mean / p95 / peak poll to order (µs) | 10,504 / 15,458 / 16,453 | 10,212 / 15,248 / 17,507 |
+| Latest trackpad event queue mean / peak (µs) | 162 / 10,094 | 238 / 10,279 |
+| Release to order (one sample each, µs) | 13,891 | 11,079 |
+
+All 376 in-range manual movements were free of measured intersections.
+Of eight fourth-tier copies, seven were admitted and one reached the
+wait limit. Peak write 2,423 µs. Update 355 waited 9,827 µs and took
+17,507 µs from poll to order, the only manual update over one scan.
+One grab and release with no separate same-position sampled redraw.
+Gestures differed between trials. Queue and release statistics cannot
+establish total input latency.
+
+All 26 intersecting manual strips belonged to 18 oversized movements.
+Of 32 size fallbacks, 10 exceeded height alone (six affected moves),
+three exceeded area alone (one affected), 19 exceeded both (11 affected).
+Four additional intersections at startup. These are exposure indicators.
+Peak oversized copy 2,669,328 pixels and 3,646 µs. Nine size fallbacks
+took over 3 ms. Keep ordinary fallback beyond qualified bounds.
+
+Local compare-fourth.py reproduced both native and VM results for both
+runs. A fixed-line screen with area unchanged, 3 ms reserve and 10 ms
+shared allowance modeled openings for four of the six height-only
+intersections at 1,104 rows and all six at 1,120 rows. One wait refusal
+at each height. Modeled peaks 15,190 and 17,102 µs respectively. These
+single-clip samples assume coherent probes and uniform strip costs.
+Compare both heights across scanline phases and queued input before
+changing the diagnostic. No production or hardware policy changes.
+
+- exit.log SHA-256 `d8c49b010b551880f31f9c9b41b82c9d3fa9899e0dcf91847cdc01f22cc48c94`
+- return.json SHA-256 `80c3a6801a8238ca92aebe05d776f81b8e9536784a213a7c2f71c0bbf3e4160d`
+- manual.csv SHA-256 `6ea9f600a54f75514f955e172af62f1aa8ee02792cf2b0c55755b6df49c95a84`
