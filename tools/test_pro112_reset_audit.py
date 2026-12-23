@@ -30,9 +30,14 @@ def snapshot():
 def record(session):
     baseline = snapshot()["pci"]
     baseline[CARD].update(pmcsr="0x4108", aer_uncorrectable="0x8000", aer_correctable="0x2000")
-    return dict(sample=dict(session=session), baseline=baseline,
+    baseline[PORT]["msi_enabled"] = False
+    baseline[CARD].update(command="0x6", bus_master=True, msi_enabled=False, irq_pin=1, irq_line=0)
+    status = dict(translation_enabled=False, interrupt_remapping_enabled=False, queued_invalidation_enabled=False)
+    passes = [[[0x1c, 0x41000000]] + [[0, 0]] * 10 + [[0x1c, 0x41000000]] for _ in range(2)]
+    sample = dict(session=session, raw_samples=passes, include_all=dict(sampled_status=status))
+    return dict(sample=sample, baseline=baseline, unit="0xfed91000",
                 dma_isolation="translation_disabled_at_samples",
-                fence=dict(held_until_exit_check=True, command_after="0x0402", attach=False,
+                fence=dict(command_before="0x0006", writes=1, held_until_exit_check=True, command_after="0x0402", attach=False,
                            engine_idle_proven=False, checked_us=[1, 2, 20003, 30000], polls=1))
 
 
@@ -75,3 +80,37 @@ class ResetAudit(unittest.TestCase):
             data["baseline"][key]["device_status"] = "0x32"
             with self.assertRaises(ValueError):
                 summarize([data])
+
+    def test_isolation_samples(self):
+        warm, cold = record("warm"), record("cold")
+        cold["baseline"][PORT]["device_status"] = "0x10"
+        for rows in warm["sample"]["raw_samples"]:
+            rows[:] = list(map(tuple, rows))
+        result = summarize([warm, cold])
+        self.assertEqual(result["rp03_device_status"], {"0x10": 1, "0x11": 1})
+        self.assertEqual(result["gsts_brackets"], 4)
+        for k in ("exclusive_ownership", "interrupt_isolation", "dma_isolation", "independent_stall_exit"):
+            self.assertFalse(result[k + "_proven"])
+        for target in (CARD, PORT):
+            for enabled in (True, None):
+                r = record("one")
+                r["baseline"][target]["msi_enabled"] = enabled
+                with self.assertRaises(ValueError):
+                    summarize([r])
+        for key, value in (("irq_pin", 0), ("irq_line", 1), ("command", "0x2"), ("bus_master", False)):
+            r = record("one")
+            r["baseline"][CARD][key] = value
+            with self.assertRaises(ValueError):
+                summarize([r])
+        for i in (0, 1):
+            for j in (0, -1):
+                for bit in range(32):
+                    r = record("one")
+                    r["sample"]["raw_samples"][i][j][1] ^= 1 << bit
+                    with self.assertRaises(ValueError):
+                        summarize([r])
+        for key in ("translation_enabled", "interrupt_remapping_enabled", "queued_invalidation_enabled"):
+            r = record("one")
+            r["sample"]["include_all"]["sampled_status"][key] = True
+            with self.assertRaises(ValueError):
+                summarize([r])

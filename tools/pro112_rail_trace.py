@@ -52,7 +52,31 @@ class Channel:
                     residual_abs_upper_v=max(abs(self.low), abs(self.high)) + error)
 
 
-def analyze(stream, *, residual_start_s, end_s, max_gap_s, error_v, limits_v=None):
+class LowIntervals:
+    """Track simultaneous samples. A rebound on any channel splits a run."""
+    def __init__(self, limits):
+        self.limits = limits
+        self.runs = 0
+        self.start = self.longest = None
+
+    def observe(self, t, values, error):
+        if any(abs(v) + error > limit for v, limit in zip(values, self.limits, strict=True)):
+            self.start = None
+            return
+        if self.start is None:
+            self.start = t
+            self.runs += 1
+        if self.longest is None or t - self.start > self.longest[1] - self.longest[0]:
+            self.longest = [self.start, t]
+
+    def report(self, last):
+        span = self.longest[1] - self.longest[0] if self.longest else None
+        return dict(limits_v=self.limits, runs=self.runs, longest_interval_s=self.longest,
+                    longest_span_s=span, final_run_start_s=self.start,
+                    final_span_s=None if self.start is None else last - self.start)
+
+
+def analyze(stream, *, residual_start_s, end_s, max_gap_s, error_v, limits_v=None, reset_limit_v=None):
     require(all(map(math.isfinite, (residual_start_s, end_s, max_gap_s, error_v))) and
             0 <= residual_start_s < end_s and max_gap_s > 0 and error_v >= 0, "settings")
     if limits_v is not None:
@@ -61,9 +85,15 @@ def analyze(stream, *, residual_start_s, end_s, max_gap_s, error_v, limits_v=Non
     rows = csv.reader(stream, strict=True)
     names = next(rows, [])
     require(names in (HEADER, HEADER + ["reset_v"]), "unexpected CSV header")
+    rails = LowIntervals(limits_v) if limits_v is not None else None
+    overlap = None
+    if reset_limit_v is not None:
+        require(rails and "reset_v" in names and math.isfinite(reset_limit_v) and reset_limit_v > 0,
+                "reset comparison requires both supply limits, a reset channel and a positive limit")
+        overlap = LowIntervals([*limits_v, reset_limit_v])
     channels = {name: Channel() for name in names[1:]}
-    previous = start = longest = first_residual = last = None
-    pre = count = runs = residual = 0
+    previous = first_residual = last = None
+    pre = count = residual = 0
     max_gap = 0.0
     for row in rows:
         require(len(row) == len(names), f"row {rows.line_num} width")
@@ -89,27 +119,18 @@ def analyze(stream, *, residual_start_s, end_s, max_gap_s, error_v, limits_v=Non
                     first_residual = t
             for ch, v in zip(channels.values(), values):
                 ch.observe(previous, t, v, t >= residual_start_s)
-            if limits_v is not None:
-                low = all(abs(v) + error_v <= limit for v, limit in zip(values[1:3], limits_v))
-                if not low:
-                    start = None
-                else:
-                    if start is None:
-                        start = t
-                        runs += 1
-                    if longest is None or t - start > longest[1] - longest[0]:
-                        longest = [start, t]
+            if rails:
+                rails.observe(t, values[1:3], error_v)
+            if overlap:
+                overlap.observe(t, values[1:], error_v)
         previous = t
     require(residual >= 2 and previous >= end_s, "missing residual samples or truncated trace")
-    joint = None
-    if limits_v is not None:
-        joint = dict(limits_v=limits_v, runs=runs, longest_interval_s=longest,
-                     longest_span_s=longest[1] - longest[0] if longest else None,
-                     final_run_start_s=start)
     return dict(pre_samples=pre, event_samples=count, max_gap_s=max_gap, error_v=error_v,
                 residual_sample_window_s=[first_residual, last],
                 channels={name: ch.report(error_v) for name, ch in channels.items()},
-                both_rails_below_limits=joint, scope="sampled values only, no reset determination")
+                both_rails_below_limits=rails.report(last) if rails else None,
+                both_rails_and_reset_below_limits=overlap.report(last) if overlap else None,
+                scope="sampled values only, no reset determination")
 
 
 if __name__ == "__main__":
@@ -118,6 +139,7 @@ if __name__ == "__main__":
     for arg in ("residual-start-s", "end-s", "max-gap-s", "error-v"):
         parser.add_argument("--" + arg, type=float, required=True)
     parser.add_argument("--limits-v", type=float, nargs=2, metavar=("WLAN", "BT"))
+    parser.add_argument("--reset-limit-v", type=float, help="also compare the simultaneous reset line voltage")
     options = vars(parser.parse_args())
     with options.pop("trace").open(newline="") as stream:
         try:

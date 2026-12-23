@@ -43,8 +43,34 @@ def inventory(text, snapshot):
                 slot_power_controller=False, observed_bus_02=[CARD])
 
 
+def check_isolation_samples(record):
+    """Only accept the sampled Pro profile. No inference across sample gaps."""
+    port, card = (record["baseline"][key] for key in (PORT, CARD))
+    require(port["device_status"] in ("0x10", "0x11") and
+            port.get("msi_enabled") is False and card.get("msi_enabled") is False and
+            card.get("irq_pin") == 1 and card.get("irq_line") == 0,
+            "missing or changed PCI interrupt profile")
+    require(card.get("command") == "0x6" and card.get("bus_master") is True and
+            record["fence"].get("command_before") == "0x0006" and record["fence"].get("writes") == 1,
+            "unexpected inherited bus master or command fence")
+    sample = record["sample"]
+    passes = sample.get("raw_samples", [])
+    # In-memory samples contain tuples. Saved JSON contains lists.
+    def bracket(pair):
+        return isinstance(pair, (list, tuple)) and tuple(pair) == (0x1c, 0x41000000)
+
+    require(record.get("unit") == "0xfed91000" and len(passes) == 2 and
+            all(len(rows) == 12 and bracket(rows[0]) and bracket(rows[-1]) for rows in passes),
+            "missing or changed include-all GSTS bracket")
+    status = sample.get("include_all", {}).get("sampled_status", {})
+    require(status.get("translation_enabled") is False and
+            status.get("interrupt_remapping_enabled") is False and
+            status.get("queued_invalidation_enabled") is False, "unexpected VT-d enable state")
+
+
 def summarize(records):
     seen, intervals, polls = set(), [], []
+    profiles = {"0x10": 0, "0x11": 0}
     for r in records:
         session = r["sample"]["session"]
         require(session and session not in seen, "repeated native session")
@@ -56,6 +82,8 @@ def summarize(records):
         for key in (PORT, CARD):
             require(not int(r["baseline"][key]["device_status"], 16) & 0x20,
                     "native pending")
+        check_isolation_samples(r)
+        profiles[r["baseline"][PORT]["device_status"]] += 1
         card = r["baseline"][CARD]
         # The Air pool_owned() status gate rejects bit 1 in this profile.
         require(card["device_status"] == "0x12", "endpoint status drift")
@@ -67,7 +95,11 @@ def summarize(records):
     require(seen, "missing native sessions")
     # No number of passive receipts can certify prior posted writes, internal
     # work, or a reset epoch. Never synthesize an admission token from them.
-    return dict(sessions=len(seen), max_polls=max(polls),
+    return dict(sessions=len(seen), max_polls=max(polls), rp03_device_status=profiles,
+                gsts_brackets=2 * len(seen), interrupt_remapping_enabled_at_samples=False,
+                endpoint_msi_enabled_at_inventory=False, intx_masked_at_fence_checks=True,
+                exclusive_ownership_proven=False, interrupt_isolation_proven=False,
+                dma_isolation_proven=False, independent_stall_exit_proven=False,
                 hold_us=[min(intervals), max(intervals)], drain_proven=False,
                 air_status_gate_passes=False, full_reset_proven=False, same_boot_recovery_qualified=False)
 

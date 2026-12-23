@@ -43,6 +43,29 @@ class RailTraceTests(unittest.TestCase):
         self.assertIsNone(report["both_rails_below_limits"])
         self.assertIsNone(report["channels"]["reset_v"]["first_90_s"])
 
+    def test_joint_reset_observation(self):
+        lines = DATA.splitlines()
+        def with_reset(samples):
+            return lines[0] + ",reset_v\n" + "\n".join(
+                f"{row},{v}" for row, v in zip(lines[1:], samples, strict=True))
+        for levels, expected in (([3, 3, 3, 0, 0, 0, .19, 0, 3], (2, 0, 0)),
+                                 ([3, 3, 3, 3, 3, 3, 0, 0, 3], (1, 1, 1)),
+                                 ([3, 3, 3, 0, 0, 0, 0, 3, 3], (1, 1, None)),
+                                 ([3, 3, 3, 0, 0, 3, 3, 3, 3], (0, None, None))):
+            data = with_reset(levels)
+            report = trace(data, reset_limit_v=.2)
+            self.assertEqual(report["both_rails_below_limits"]["final_span_s"], 2)
+            joint = report["both_rails_and_reset_below_limits"]
+            self.assertEqual((joint["runs"], joint["longest_span_s"], joint["final_span_s"]), expected)
+            self.assertIsNone(trace(data)["both_rails_and_reset_below_limits"])
+        with self.assertRaises(ValueError):
+            trace(DATA, reset_limit_v=.2)
+        with self.assertRaises(ValueError):
+            trace(data, reset_limit_v=.2, limits_v=None)
+        for limit in (0, -1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                trace(data, reset_limit_v=limit)
+
     def test_rebound_splits_span(self):
         result = trace(DATA.replace("4,0,.03", "4,0,2.9"))
         self.assertEqual(result["channels"]["wlan_v"]["peak_after_first_10_v"], 2.9)
