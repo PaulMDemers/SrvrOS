@@ -11982,3 +11982,46 @@ and 832 rows, reserve 1650 µs through ordering, keep the existing
 three diagonal trajectories returning to y=160 at each stop. Keep
 the inherited display, production scheduling, USB timing and all
 device exclusions unchanged.
+
+### Diagonal launch verification and native handoff
+
+Source 51151633b. Built with `make -j2 pro121-launch`. Rechecked
+the syscall reference to pro121_launch_try. The 167-line reservation
+includes setup and quantization. The eight-line edge guards remain.
+35 host tests passed. ASan/UBSan C fixture passed 16460 phase cases,
+faults and 112 previous physical first samples. 27 would wait,
+including all five size fallbacks. Both prior receipts replayed.
+At 804 and 832 rows, 2 and 30 of 1646 simulated starting phases
+respectively used immediate limit fallback with a 1 µs probe. Keep
+counting those as unprotected. Actual scheduling may exceed the
+requested wait. Measure the separate interval after the last strip.
+
+Staged 9291a1ff3738853d via `tools/pro121_coop_stage.py --launch`
+using the kernel hash below. Ran
+`python3 -B tools/pro121_defer_smoke.py 9291a1ff3738853d --launch`.
+Q35 refused physical probes. 24 horizontal reference moves targeting
+20 ms intervals, then 72 diagonal moves targeting 10 ms intervals
+in groups of 24 (physical damage 1212×782, 1184×804, 1152×832).
+All 16 stop coordinates verified at y=160. 16 pointer-driven diagonal
+updates, both directions, via paired QMP axes every 40 ms. 6828
+physical strips, 133 rectangles and 266 attempts, synthetic retry
+on each, none pending. Saved, clean unmount and automatic reset.
+Reproduced the VM receipt and rejected five altered traces. No
+physical timing or visual acceptance from the VM.
+
+- Kernel SHA-256 `160b63d603d8b2856df7d56b25996d077d2927f25f37f56ec2d67665fac66889`
+- Initramfs SHA-256 `0439093acd99181407b6bd06b26f0c15806b9520aecc72ed15cc0b398ea8bf0b`
+- VM receipt SHA-256 `e0a67addaab1ccb173bdf1ad28a7b83a14166d3afff8d55c9efa4800b6be3cdd`
+- Local manifest SHA-256 `7ee3107c1d7da0615baf6831516121fd62b0c64701d976030c46dd810c2c5fd6`
+
+Local `../hardware-macbookpro12-1/diagonal-9291a1ff3738853d/`.
+Dry run passed on Ubuntu boot 9898ea63-f434-4b1f-afaf-db605839ac7c.
+USB 8ADF-57E0 (476 files), EFI 8021-69D8, current 67797f99737744c2,
+previous f9cbab44a38847a8, Ubuntu loaders and exFAT inspector verified.
+Known GRUB lookup warnings. Direct next_entry empty. No installation
+or boot selection during preparation. Run `sudo python3 -I launch.py --run`
+to replace the single prior diagnostic menu slot and request one boot.
+Watch the sweeps, then quickly drag Help down-right and up-left on
+prompt and wait for automatic return. Use `python3 -I -B collect.py`
+on return. Check actual cadence, strip intersections, fallbacks,
+order times, pointer events, responsiveness and operator feedback.
