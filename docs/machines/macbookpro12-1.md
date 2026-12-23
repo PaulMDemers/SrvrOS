@@ -12262,3 +12262,65 @@ the sweeps, drag Help by its title bar with fast diagonal changes,
 release and repeat away from screen edges. Wait for Ubuntu. Collect
 with `python3 -I -B collect.py` and compare scan.turn groups, batches,
 hits, sizes, outside records, release and visible behavior.
+
+### 2026-12-22 · Native drag size attribution d79cb49ffae5e192
+
+Returned automatically to Ubuntu c71f8dab-11d2-42c7-add7-6765f447086c.
+Collected USB 8ADF-57E0 session-000663458564f8d1-00 for the staged
+dbc56c699 build. Normal desktop return after 15,002,686 µs, status 0,
+safe exit, power quiesced and cleanup complete. Recovery and workspace
+checks passed. Only .srvros/meta changed among existing files. GRUB
+lookup warnings persisted, direct next_entry empty. Tick stayed at
+100 Hz. No GPU writes in the ownership probe, retirement or grant.
+Both SSD observations showed running engines without active commands.
+Translation remained off and Wi-Fi fenced. No change to PSR or USB timing.
+
+Operator saw mostly tear-free movement with some tears on large drags.
+815 frames, 847 rectangles and 2,372,959,456 bytes reconciled. No dropped
+records. All 96 automated moves and 16 stops were clean. Of 564 manual
+batches, 562 moved the window. Two first displacements and one intervening
+release were captured. Final release was not observed before automatic exit.
+
+| Movement | Moves | Over limit | Moves with overlap | Intersecting strips |
+| --- | ---: | ---: | ---: | ---: |
+| First displacement | 2 | 0 | 0 | 0 |
+| Rapid reversal | 97 | 15 | 12 | 17 |
+| Other ongoing movement | 463 | 45 | 34 | 40 |
+| Total | 562 | 60 | 46 | 57 |
+
+All 502 within-limit moves had zero measured overlap. All 57 drag
+intersections were on ordinary copies after size fallback. Four startup
+intersections were outside the drag. Strip intersections measure exposure
+to tearing and cannot count visible tears. Both starts fit, but two
+starts and no additional early movements give limited evidence on initiation.
+
+All 60 oversized moves wrote exactly one rectangle matching the bounding
+box of the old and new window with shadow. No excess cursor damage.
+At 2× scale a vertical step of 33 logical pixels alone takes the 768-row
+box past 832 rows. Of the 60, 24 exceeded only 960,000 pixels (16 with
+overlap), 20 exceeded only height (17 with overlap) and 16 exceeded
+both (13 with overlap). Largest was 1316 × 866 after (+146, −49),
+1,139,656 pixels in 1,584 µs. Tallest was 1232 × 910. Sustained phase
+had 414 retries, peak wait 9,832 µs, no wait-limit fallback, stale,
+unknown or overrun. The existing wait budget is already close to binding.
+
+Replayed the VM and native receipts locally with replay-turn.py. For
+the 60 zero-retry fallbacks, used recorded launch lines, coherent probes,
+5 µs probe charge, existing guards and an illustrative 1,800 µs copy
+reserve. Three immediate opportunities, 56 initial waits of 163–9,958 µs
+(median 4,385.5 µs), including all 46 moves with overlap. Rectangle 298
+had no observed overlap and would request 10,182 µs, exceeding the cap.
+At 910 rows, 124 of 1,646 possible lines exceed the available wait.
+Replay holds later inputs and phases fixed and cannot verify dispatch,
+second checks, copy duration under load or visible improvement.
+
+Next candidate is a diagnostic-only larger tier up to 1,150,000 pixels
+and 912 rows with a 1,800 µs reserve. Test phase boundaries and late
+retries first. Retain scanline revalidation, 10 ms total wait cap and
+fallback. No policy change or additional boot staged on return.
+
+Local evidence in the handoff directory above, SHA-256
+
+- exit.log `2b8ca2e46a6f8a303050fa1bce38bc9051ef5668fba5bbc7764462aa42ca1c7c`
+- return.json `513452275bf71c8bb91e295c2cfa098a51ebd81c2da9a65e6ff97209fe932db5`
+- oversize.csv `81faa2799b9f3338a3100abcbae7b5121a58b1ff8e51d2ea6060268e0bb0de54`
