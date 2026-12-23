@@ -12450,3 +12450,13 @@ coverage. No further trial armed.
 - exit.log SHA-256 `900a27b138d41a0508874f2950584f59075b4ef1a119805657040111f841dc88`
 - return.json SHA-256 `788add44ba24c6ad5190663ce29ad8b802d4d6b0b1576766134c6231d20a7066`
 - oversize.csv SHA-256 `7ef4a523cf88c2285373d6267a9c386585df44e4215557e457d3dd380ea702d5`
+
+### 2026-12-23 · Extreme drag simulation scope
+
+From 3e0cc3087, fetched origin/main 703cf65de. No intervening Pro
+launch changes. Host tools and tests only. Compare the current two
+allowances with a third covering up to 1,600,000 pixels and 1,040 rows
+at 2,400 µs. Use the 51dbc941efb05478 receipt, phase sweeps and repeated
+reversals to check copy exposure, fallback, accumulated delay, coalescing
+and final positioning. Keep the existing wait cap. No guest, production,
+timer, USB, PSR, GPU, VT-d, SSD, Wi-Fi or boot changes.
