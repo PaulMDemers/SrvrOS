@@ -89,7 +89,7 @@ static const char *apply(struct plan *plan, int preview) {
         if (node->pkg && !preview) {
             /* The store checks the full original receipt under its install lock,
              * including dependencies and any concurrent changes since planning. */
-            const char *error = package_install(node->pkg, plan->home);
+            const char *error = package_install(node->pkg, plan->home, node != plan->nodes);
             if (error) {
                 fprintf(stderr, "Failed to activate %s. Check srvpkg list for completed installs.\n", id->id);
                 return error;

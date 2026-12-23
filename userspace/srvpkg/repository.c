@@ -560,19 +560,65 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     return search ? NULL : "Package ID not in repository.";
 }
 
+/* Any update enrollment (even a stale one) is evidence of user intent.
+ * The repository lock also excludes a half-applied foreground install plan. */
+static int retain_dependency(void *context, const char *id, const char *root) {
+    char name[APP_POLICY_NAME];
+    snprintf(name, sizeof(name), "update-%s", id);
+    struct stat st;
+    return !fstatat(*(int *)context, name, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT ||
+        package_generation_busy(root);
+}
+
+static const char *removal_settings(int dir, const char *home, const char *action) {
+    static const char consent[] = "enabled\n";
+    char record[sizeof(consent)];
+    int enabled = package_read_record(dir, "auto-remove", record, sizeof(record)) && !strcmp(record, consent);
+    int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
+    if (!strcmp(action, "enable")) {
+        if (!save_record(dir, "auto-remove", consent, sizeof(consent) - 1, 0600))
+            return "Cannot enable automatic dependency removal.";
+        enabled = 1;
+    } else if (!strcmp(action, "disable")) {
+        if (unlinkat(dir, "auto-remove", 0) && errno != ENOENT)
+            return "Cannot disable automatic dependency removal.";
+        enabled = 0;
+    } else if (preview || sweep || !strcmp(action, "check")) {
+        if (!preview && !enabled) return sweep ? NULL : "Automatic dependency removal disabled.";
+        struct srv_package_inventory *removed = malloc(sizeof(*removed));
+        if (!removed) return "Cannot allocate dependency inventory.";
+        const char *error = srv_package_store_error(
+            srv_package_autoremove(home, preview, retain_dependency, &dir, removed));
+        for (unsigned i = 0; i < removed->count; i++)
+            printf("%s unused dependency %s.\n", preview ? "Would remove" : "Removed",
+                   removed->items[i].package.id);
+        if (!error && !removed->count && !sweep) puts("No unused dependencies.");
+        free(removed);
+        return error;
+    }
+    printf("Automatic dependency removal %s.\n", enabled ? "enabled" : "disabled");
+    return NULL;
+}
+
 const char *package_repository(const char *home, int argc, char **argv) {
-    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update"));
+    int removal = !strcmp(argv[1], "auto-remove");
+    int sweep = removal && !strcmp(argv[2], "sweep");
+    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (removal && !sweep));
+    if (dir < 0 && sweep && errno == ENOENT) return NULL;
     if (dir < 0) return "Repository unavailable. Run srvpkg update first.";
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const char *error = "Could not lock repository.";
     int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
         !strcmp(argv[2], "check");
-    if (fd >= 0 && !fcntl(fd, automatic ? F_SETLK : F_SETLKW, &lock)) {
-        struct state *state = calloc(1, sizeof(*state));
-        error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
-        if (state) free(state->system_ca);
-        free(state);
+    if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
+        if (removal) error = removal_settings(dir, home, argv[2]);
+        else {
+            struct state *state = calloc(1, sizeof(*state));
+            error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
+            if (state) free(state->system_ca);
+            free(state);
+        }
     }
     if (fd >= 0) close(fd);
     close(dir);
