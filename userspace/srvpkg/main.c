@@ -82,6 +82,9 @@ static int usage(int error) {
           "       srvpkg auto-clean enable|disable|status|plan|check\n"
           "       srvpkg auto-rollback enable|disable|status\n"
           "       srvpkg auto-rollback enable [--on-crash] [--coordinated]\n"
+          "       srvpkg [--source NAME] priority [0-999]\n"
+          "       srvpkg candidates PACKAGE-ID\n"
+          "       srvpkg --preferred plan|download|install --repo|upgrade ...\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -171,12 +174,21 @@ int main(int argc, char **argv) {
     }
     const char *name = "default";
     int selected = argc >= 2 && !strcmp(argv[1], "--source");
-    if (selected) {
+    if (argc >= 2 && !strcmp(argv[1], "--preferred")) {
+        name = NULL;
+        selected = 1;
+        argc--;
+        argv++;
+        if (!((argc == 3 && (!strcmp(argv[1], "plan") || !strcmp(argv[1], "upgrade"))) ||
+              (argc == 4 && (!strcmp(argv[1], "download") ||
+               (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo")) ||
+               (!strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--plan")))))) return usage(2);
+    } else if (selected) {
         if (argc < 4) return usage(2);
         name = argv[2];
         argc -= 2;
         argv += 2;
-        if (strcmp(argv[1], "rotate-root") && strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
+        if (strcmp(argv[1], "priority") && strcmp(argv[1], "rotate-root") && strcmp(argv[1], "update") && strcmp(argv[1], "source") && strcmp(argv[1], "search") &&
             strcmp(argv[1], "plan") && strcmp(argv[1], "download") && strcmp(argv[1], "upgrade") &&
             strcmp(argv[1], "auto-update") && strcmp(argv[1], "auto-refresh") &&
             !(argc == 4 && !strcmp(argv[1], "install") && !strcmp(argv[2], "--repo")) &&
@@ -248,6 +260,8 @@ int main(int argc, char **argv) {
         ((argc == 3 || argc == 4) && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "plan")) ||
         (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
         (argc == 3 && !strcmp(argv[1], "list") && !strcmp(argv[2], "--upgradable")) ||
+        ((argc == 2 || argc == 3) && !strcmp(argv[1], "priority")) ||
+        (argc == 3 && !strcmp(argv[1], "candidates")) ||
         (argc == 3 && !strcmp(argv[1], "upgrade")) ||
         (argc >= 4 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--plan")) ||
         (argc >= 5 && !strcmp(argv[1], "upgrade") && !strcmp(argv[2], "--group")) ||
