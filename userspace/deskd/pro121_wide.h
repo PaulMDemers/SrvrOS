@@ -9,6 +9,30 @@ static struct {
 } wide;
 
 #ifdef SRVROS_PRO121_LAUNCH
+/* Save input-batch boundaries in RAM. No console I/O during movement.
+ * A retry does not increment uploaded_rects. A press or release can
+ * legitimately produce no damage. */
+enum { DRAG_PRESS=1, DRAG_MOVE=2, DRAG_RELEASE=4, DRAG_CANCEL=8, DRAG_MAX=1536 };
+struct drag_batch {
+    struct desk_rect old,now;
+    uint64_t poll;
+    unsigned first,count,events,flags;
+};
+static struct drag_batch drag_batches[DRAG_MAX];
+static unsigned drag_recorded,drag_dropped;
+static void drag_record(struct drag_batch batch) {
+    if(drag_recorded<DRAG_MAX)drag_batches[drag_recorded++]=batch;
+    else drag_dropped++;
+}
+static void drag_report(void) {
+    desk_log("pro121-turn-end: %u %u %u\n",drag_recorded,drag_dropped,uploaded_rects);
+    for(unsigned i=0;i<drag_recorded;i++) {
+        const struct drag_batch *b=&drag_batches[i];
+        desk_log("pro121-turn: %u %llu %u %u %u %u %d %d %d %d %d %d\n",
+            i,(unsigned long long)b->poll,b->first,b->count,b->events,b->flags,
+            b->old.x,b->old.y,b->now.x,b->now.y,b->now.w,b->now.h);
+    }
+}
 /* Only the strip sample ends at move 16. Continue measuring every drag
  * from pointer poll through composition and the final write fence. */
 static struct {
@@ -129,7 +153,7 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     wide.x=r.x;wide.y=r.y;
     if(phase==1 && n==96) {
 #ifdef SRVROS_PRO121_LAUNCH
-        wide.prompt="Drag Help by the title bar. Keep moving diagonally until prompted to release.";
+        wide.prompt="Drag Help fast by its title bar. Reverse direction often. Release and repeat.";
 #else
         wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
 #endif

@@ -15,6 +15,12 @@ struct launch_totals {
     uint64_t attempts,rects,delays,limits,sizes,controls,strips,bytes;
     uint64_t hits,unknown,stale,overrun,max_wait,max_write;
 };
+/* One completed physical rectangle per desktop upload. Keep the log
+ * independent of both the detailed sample and the retry transaction. */
+struct launch_result {
+    uint64_t first,write_us;
+    unsigned x,y,w,h,action,attempt,line,hits,unknown;
+};
 static struct {
     bool active,truncated;
     uint64_t begin,end,first,previous;
@@ -22,6 +28,9 @@ static struct {
     unsigned remaining;
     struct pass_write scratch;
     struct launch_totals totals[3];
+    struct launch_result results[LAUNCH_MAX];
+    unsigned count,dropped;
+    uint64_t prior_hits,prior_unknown;
 } guard121;
 static struct launch_totals *launch_totals(void) {
     return &guard121.totals[trace121.active ? 1 : trace121.end ? 2 : 0];
@@ -71,6 +80,11 @@ static bool launch_finish(const struct pass_write *p) {
         uint64_t us=p->b.end-r->stamp.begin+1;
         if(us>t->max_write)t->max_write=us;
         if(r->action==LAUNCH_NOW && us>1650)t->overrun++;
+        if(guard121.count<LAUNCH_MAX) {
+            guard121.results[guard121.count++]=(struct launch_result){
+                guard121.first,us,r->x,r->y,r->w,r->h,r->action,r->attempt,r->stamp.line,
+                (unsigned)(t->hits-guard121.prior_hits),(unsigned)(t->unknown-guard121.prior_unknown)};
+        } else guard121.dropped++;
         t->rects++;
     }
     return true;
@@ -133,6 +147,8 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
         t->sizes+=r->action==LAUNCH_SIZE;
         t->controls+=r->action==LAUNCH_CONTROL;
         if(elapsed>t->max_wait)t->max_wait=elapsed;
+        guard121.prior_hits=t->hits;
+        guard121.prior_unknown=t->unknown;
         guard121.remaining=h;
     }
     launch_pending=r->delay ? launch_pending+1 : 0;

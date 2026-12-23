@@ -62,6 +62,7 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
 }
 #ifdef SRVROS_PRO121_LAUNCH
 #include "pro121_launch.h"
+static unsigned uploaded_rects;
 #endif
 static int upload_frame_rect(void *context,struct desk_rect r) {
     struct present_frame *f=context;struct desk_canvas *c=f->canvas;
@@ -81,6 +82,7 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
     } else {
 #ifdef SRVROS_PRO121_LAUNCH
         result=launch_rect(p,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+        if(!result)uploaded_rects++;
 #else
         result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
 #endif
@@ -4381,7 +4383,14 @@ int main(int argc,char **argv) {
         int measure_poll=timed;
 #ifdef SRVROS_PRO121_LAUNCH
         bool tail=gpu_cycle && wide.closed && !s.exiting;
-        measure_poll|=tail;
+        bool track_help=gpu_cycle && wide.moves==96 && !s.exiting && !s.parked;
+        measure_poll|=track_help;
+        struct drag_batch batch={.first=uploaded_rects};
+        if(track_help) {
+            struct desktop_window *help=desktop_window_at(&s.scene,0);
+            if(!help || help->application!=DESK_APP_HELP)track_help=false;
+            else batch.old=help->frame;
+        }
 #endif
         long poll_clock=measure_poll?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
@@ -4393,6 +4402,8 @@ int main(int argc,char **argv) {
         struct mouse_event e;
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
 #ifdef SRVROS_PRO121_LAUNCH
+            if(track_help && drag==0 && !(e.buttons&MOUSE_LEFT))
+                batch.flags|=(e.flags&MOUSE_CANCEL)?DRAG_CANCEL:DRAG_RELEASE;
             if(tail && !drag && (buttons&MOUSE_LEFT) && !(e.buttons&MOUSE_LEFT) &&
                !(e.flags&MOUSE_CANCEL)) {
                 sustained.releases++;
@@ -4546,6 +4557,9 @@ int main(int argc,char **argv) {
                     else if (y<w.y+43 && !session_client(&s,i)->awaiting) { snap_preview(&s,0,(struct desk_rect){0});drag=i;drag_identity=session_client(&s,i)->identity; grabx=x-w.x; graby=y-w.y;
                         drag_x=x;drag_y=y;drag_last=w;drag_placed=desktop_window_at(&s.scene,i)->maximized;drag_moved=0;
                         capture_starts++;
+#ifdef SRVROS_PRO121_LAUNCH
+                        if(track_help && i==0)batch.flags|=DRAG_PRESS;
+#endif
                         ehci_drag_displaced=false;
                         drag_restore=drag_placed?desktop_window_at(&s.scene,i)->restore:w; }
                 }
@@ -4920,6 +4934,16 @@ int main(int argc,char **argv) {
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
 #ifdef SRVROS_PRO121_LAUNCH
         if(!failed && tail_start && !sustained_move(poll_time,tail_start,tail_upload,wide_events))failed=1;
+        if(track_help && (wide_dragged || batch.flags)) {
+            if(wide_dragged)batch.flags|=DRAG_MOVE;
+            struct desktop_window *help=desktop_window_at(&s.scene,0);
+            if(!help || help->application!=DESK_APP_HELP){failed=1;break;}
+            batch.now=help->frame;
+            batch.poll=poll_time;
+            batch.events=wide_events;
+            batch.count=uploaded_rects-batch.first;
+            drag_record(batch);
+        }
 #endif
 #ifdef SRVROS_PRO121_WIDE
         if(!failed && wide_phase && !wide_order(&s,wide_phase,wide_begin,wide_events))failed=1;
@@ -5539,6 +5563,9 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
+#ifdef SRVROS_PRO121_LAUNCH
+    if(gpu_cycle)drag_report();
+#endif
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)retry_report();
 #ifdef SRVROS_PRO121_SWEEP

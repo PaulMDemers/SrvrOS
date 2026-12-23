@@ -126,4 +126,9 @@ def measure(text,vm=False):
         if not diagonal:
             raise ValueError('unexpected sustained profile')
         result['guard']=coverage(text,result,writes,begin,end,vm)
+    from pro121_turn import TAGS,review
+    if any(tag in text for tag in TAGS):
+        if 'guard' not in result:
+            raise ValueError('missing session for drag history')
+        result['turn']=review(text,result,writes,vm)
     return result

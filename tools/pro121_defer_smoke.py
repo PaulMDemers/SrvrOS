@@ -110,18 +110,22 @@ with tempfile.TemporaryDirectory() as tmp:
         pointer('rel',axis=axis,value=delta)
         distance-=delta
       if wide:
-       pointer('btn',button='left',down=True)
        if launch:
-        # Two axes in the same input report. Continue past detailed capture, then release.
-        for direction in ([1]*5+[-1]*5)*7:
-         events=[dict(type='rel',data=dict(axis=axis,value=direction*delta))
-                 for axis,delta in (('x',80),('y',18))]
-         qmp_command(sock,{"execute":"input-send-event","arguments":{"events":events}})
-         time.sleep(.05)
+        # Return to the same grab point. Exercise area only, height only,
+        # both, and a fitting control on separate presses and reversals.
+        for dx,dy in ((96,24),(40,34),(64,36),(64,16)):
+         pointer('btn',button='left',down=True)
+         for direction in ([1]*3+[-1]*3+[1,-1])*2:
+          events=[dict(type='rel',data=dict(axis=axis,value=direction*delta))
+                  for axis,delta in (('x',dx),('y',dy))]
+          qmp_command(sock,{"execute":"input-send-event","arguments":{"events":events}})
+          time.sleep(.05)
+         pointer('btn',button='left',down=False)
        else:
+        pointer('btn',button='left',down=True)
         for delta in [36]*10+[-36]*10:
          pointer('rel',axis='x',value=delta)
-       pointer('btn',button='left',down=False)
+        pointer('btn',button='left',down=False)
       for slot in range(1,1 if wide else 5):
        wait(f'pro121-sweep-start: {slot}',60)
        if slot%2: pointer('btn',button='left',down=True)
@@ -214,6 +218,10 @@ with tempfile.TemporaryDirectory() as tmp:
      proof['wide']=measure(end.read_text(errors='replace'),vm=True)
      assert proof['wide']['manual']==16
      if launch:
+      turn=proof['wide']['turn']
+      assert turn['starts']==turn['releases']==4
+      for kind in ('first','reverse'):
+       assert set(turn['groups'][kind]['reasons'])=={'fits','area','height','both'}
       guard=proof['wide']['guard']
       assert guard['moves']>=32 and guard['span_us']>=1500000 and guard['released_after_motion']
       assert guard['phases']['sustained']['controls']>=guard['moves']

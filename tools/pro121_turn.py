@@ -1,0 +1,162 @@
+"""Attribute physical upload decisions to Help capture batches, offline only."""
+from collections import Counter
+import re
+from pro121_pass import records
+from pro121_sustain import guard_records
+
+PRESS, MOVE, RELEASE, CANCEL = 1, 2, 4, 8
+TAGS = ('pro121-turn:', 'pro121-turn-end:', 'pro121-rect:', 'pro121-rect-end:')
+
+
+def size_reason(w, h):
+    return ('fits', 'area', 'height', 'both')[(w*h > 960000) + 2*(h > 832)]
+
+
+def bounds(x, y, nx, ny):
+    # Include the 6x8 logical shadow. Clip at the panel before scaling.
+    left, top = max(0, min(x, nx)), min(y, ny)
+    right, bottom = min(1280, max(x, nx)+512), min(800, max(y, ny)+384)
+    return (2*left, 2*top, 2*(right-left), 2*(bottom-top))
+
+
+def rectangles(text, scan, writes, vm):
+    [(count, dropped)] = records(text, 'pro121-rect-end:', 2)
+    rows = records(text, 'pro121-rect:', 12)
+    if dropped or not 0 < len(rows) == count <= 1536:
+        raise ValueError('incomplete physical rectangle log')
+    [(opened,closed,*_)] = guard_records(text)
+    [meta] = records(text, 'pro121-pass:', 10)
+    begin, end = meta[2:4]
+    cursor, previous = 0, opened
+    hits, uncertain = set(scan['intersections']), set(scan['uncertain'])
+    out = []
+    for phase, lo, hi in [('startup', opened, begin), ('sample', begin, end), ('sustained', end, closed)]:
+        expected = scan['guard']['phases'][phase]
+        sums = Counter()
+        for j in range(expected['rectangles']):
+            if cursor >= count:
+                raise ValueError('short physical history')
+            i, first, x, y, w, h, action, retries, line, elapsed, hit, unknown = rows[cursor]
+            if (i != cursor or not max(lo,previous) <= first <= hi or not 1 <= elapsed <= hi-first+1 or
+                    not w or not h or x+w > 2560 or y+h > 1600 or line >= 1646 or retries > 8):
+                raise ValueError('invalid physical history')
+            reason = size_reason(w,h)
+            if vm:
+                if action != 4 or line or retries != 1 or hit or unknown:
+                    raise ValueError('invalid VM rectangle')
+            elif action not in (0,2,3) or (action == 3) != (reason != 'fits') or (action == 3 and retries):
+                raise ValueError('wrong size disposition')
+            step = 16384//w
+            strips = (h+step-1)//step
+            if hit+unknown > strips:
+                raise ValueError('impossible overlap count')
+            if phase == 'sample':
+                raw = scan['launch']['rows'][j]
+                a = raw['first']
+                ids = range(a,a+strips)
+                if (writes[a][3:6] != [x,y,w] or writes[a+strips-1][4]+writes[a+strips-1][6] != y+h or
+                        (first,line,retries,strips) != (raw['initial_us'],raw['line'],raw['attempts']-1,raw['chunks']) or
+                        writes[a+strips-1][13]-raw['sample_us']+1 != elapsed or
+                        hit != len(hits.intersection(ids)) or unknown != len(uncertain.intersection(ids))):
+                    raise ValueError('rectangle disagrees with detailed strips')
+            sums.update(strips=strips,bytes=4*w*h,retries=retries,limits=action==2,
+                        sizes=action==3,hits=hit,unknown=unknown,controls=action==4)
+            sums['max_write_us'] = max(sums['max_write_us'],elapsed)
+            out.append(dict(index=i,first_us=first,rect=(x,y,w,h),reason=reason,
+                            action=action,line=line,retries=retries,write_us=elapsed,hits=hit,unknown=unknown))
+            cursor += 1
+            previous = first
+        if any(expected[k]!=v for k,v in sums.items()):
+            raise ValueError('rectangle totals disagree')
+    if cursor != count:
+        raise ValueError('unaccounted rectangles')
+    return out
+
+
+def classify(text, scan, rects):
+    [(count, dropped, uploaded)] = records(text, 'pro121-turn-end:', 3)
+    lines = [s for s in text.splitlines() if s.startswith('pro121-turn:')]
+    if dropped or uploaded != len(rects) or not count == len(lines) == text.count('pro121-turn:') <= 1536:
+        raise ValueError('incomplete drag history')
+    frames = scan['frames'][96:]
+    previous = scan['frames'][95]['ordered_us']
+    phases = scan['guard']['phases']
+    cutoff = phases['startup']['rectangles']+phases['sample']['rectangles']
+    starts, releases, moved, later, prev_end = 0, 0, 0, 0, 0
+    pressed = None
+    axes = {}
+    batches = []
+    for index, line in enumerate(lines):
+        if not re.fullmatch(r'pro121-turn:(?: -?[0-9]{1,20}){12}',line):
+            raise ValueError('malformed drag batch')
+        i,t,a,n,events,flags,x,y,nx,ny,w,h = map(int,line.split()[1:])
+        if (i != index or t < previous or not prev_end <= a <= a+n <= len(rects) or n>16 or
+                not 1 <= events <= 32 or not 1 <= flags <= 15 or (w,h)!=(506,376) or
+                not -346 <= min(x,nx) <= max(x,nx) <= 1120 or not 44 <= min(y,ny) <= max(y,ny) <= 688 or
+                (a and rects[a-1]['first_us']>t) or (n and rects[a]['first_us']<t)):
+            raise ValueError('invalid drag ordering or geometry')
+        previous, prev_end = t, a+n
+        if flags & PRESS:
+            pressed, starts, moved = t, starts+1, 0
+            axes.clear()
+        if pressed is None:
+            raise ValueError('missing initial press')
+        dx, dy = nx-x, ny-y
+        kind, turns = 'edge', []
+        if flags & MOVE:
+            if not n:
+                raise ValueError('drag without upload')
+            moved += 1
+            if a < cutoff:
+                if not frames:
+                    raise ValueError('additional sampled move')
+                f = frames.pop(0)
+                if ((nx,ny,2*dx,2*dy,events)!=(f['x'],f['y'],f['dx'],f['dy'],f['events']) or
+                        not f['begin_us'] <= rects[a]['first_us'] <= rects[a+n-1]['first_us'] <= f['ordered_us']):
+                    raise ValueError('sampled movement mismatch')
+            else:
+                later += 1
+            # Ignore one-pixel wobble. Compare observed displacements, not
+            # raw device reports hidden by input queue coalescing.
+            for axis,delta in [('x',dx),('y',dy)]:
+                if abs(delta)<4:
+                    continue
+                if axis in axes:
+                    last,when = axes[axis]
+                    if last*delta<0 and t-when<=75000:
+                        turns.append(axis)
+                axes[axis] = delta,t
+            kind = 'first' if moved==1 else 'reverse' if turns else 'early' if t-pressed<=100000 else 'steady'
+        box = bounds(x,y,nx,ny)
+        group = rects[a:a+n]
+        if flags & MOVE:
+            for wx,wy in ((x,y),(nx,ny)):
+                left,top,width,height = bounds(wx,wy,wx,wy)
+                if not any(rx<=left and ry<=top and rx+rw>=left+width and ry+rh>=top+height
+                           for rx,ry,rw,rh in (r['rect'] for r in group)):
+                    raise ValueError('missing window extent')
+        batches.append(dict(gesture=starts,age_us=t-pressed,kind=kind,axes=turns,dx=dx,dy=dy,
+                            flags=flags,events=events,window=box,rectangles=group))
+        if flags & (RELEASE|CANCEL):
+            releases += bool(flags & RELEASE)
+            pressed = None
+    if frames or later != scan['guard']['moves']:
+        raise ValueError('unmatched manual updates')
+    return batches,starts,releases
+
+
+def review(text, scan, writes, vm):
+    rects = rectangles(text,scan,writes,vm)
+    batches,starts,releases = classify(text,scan,rects)
+    used = {r['index'] for b in batches for r in b['rectangles']}
+    groups = {}
+    for kind in ('edge','first','early','reverse','steady'):
+        part = [b for b in batches if b['kind']==kind]
+        group = [r for b in part for r in b['rectangles']]
+        groups[kind] = dict(batches=len(part),reasons=dict(Counter(r['reason'] for r in group)),
+                            hits=sum(r['hits'] for r in group),
+                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:])=='fits'
+                                         for b in part if b['flags'] & MOVE for r in b['rectangles']
+                                         if len(b['rectangles'])==1))
+    return dict(starts=starts,releases=releases,groups=groups,batches=batches,
+                outside=[r for r in rects if r['index'] not in used and (r['hits'] or r['reason']!='fits')])

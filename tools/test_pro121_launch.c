@@ -89,15 +89,38 @@ static void sustained(void) {
     assert(t->delays==2000 && t->rects==2000 && t->strips==110000 &&
            t->bytes==2000ull*1152*768*4 && !t->limits && !t->sizes && !t->hits);
     assert(launch_count==LAUNCH_MAX && trace121.count==PASS_MAX);
+    assert(guard121.count==LAUNCH_MAX && guard121.dropped==2001-LAUNCH_MAX);
     assert(!pro121_pass_command(3,6) && !guard121.active);
     assert(run(320,1152,768)<0);
     reset(320);trace121.stops=16;assert(!pro121_pass_command(3,4));
     assert(run(320,1201,800)==0 && guard121.totals[2].sizes==1 && guard121.totals[2].hits);
+    assert(guard121.results[0].action==LAUNCH_SIZE && guard121.results[0].hits==1);
+    assert(!run(320,1152,768) && guard121.results[1].action==LAUNCH_NOW &&
+           guard121.results[1].attempt==1 && !guard121.results[1].hits);
     pro121_pass_unmute();assert(trace121.failed);
+}
+static void turns(void) {
+    /* Independently replay the four pointer displacements used by Q35
+     * at every line, including the time-cap fallback. */
+    const unsigned steps[][2]={{96,24},{40,34},{64,36},{64,16}};
+    for(unsigned i=0;i<4;i++) {
+        unsigned w=1024+2*steps[i][0],h=768+2*steps[i][1],hits=0;
+        for(unsigned line=0;line<1646;line++) {
+            reset(line);
+            assert(!run(320,w,h) && writes==1 && guard121.count==1);
+            const struct launch_result *r=guard121.results;
+            assert(r->w==w && r->h==h && r->first==100000 && !r->unknown);
+            assert(r->action==(i==3?LAUNCH_NOW:LAUNCH_SIZE));
+            assert(r->hits==(i!=3 && line>=320 && line<320+h));
+            hits+=r->hits;
+        }
+        assert(hits==(i==3?0:h));
+    }
 }
 int main(void) {
     faults();
     sustained();
+    turns();
     const unsigned geometry[][4]={{0,1200,800,0},{44,1152,36,0},{320,1152,768,0},
         {800,1152,800,0},{1599,1152,1,0},{320,1212,782,0},{320,1184,804,2},
         {320,1152,832,30},{768,1152,832,30},{0,1152,832,30}};

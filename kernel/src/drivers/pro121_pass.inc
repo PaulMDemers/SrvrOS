@@ -160,6 +160,14 @@ void pro121_pass_report(void) {
     const uint64_t session[]={guard121.begin,guard121.end,guard121.active,
         guard121.remaining,guard121.truncated};
     pass_emit("pro121-guard:",session,5);
+    const uint64_t detail[]={guard121.count,guard121.dropped};
+    pass_emit("pro121-rect-end:",detail,2);
+    for(unsigned i=0;i<guard121.count;i++) {
+        const struct launch_result *r=&guard121.results[i];
+        const uint64_t row[]={i,r->first,r->x,r->y,r->w,r->h,r->action,r->attempt,
+                              r->line,r->write_us,r->hits,r->unknown};
+        pass_emit("pro121-rect:",row,12);
+    }
     for(unsigned i=0;i<3;i++) {
         const struct launch_totals *t=&guard121.totals[i];
         const uint64_t row[]={i,t->attempts,t->rects,t->delays,t->limits,t->sizes,
