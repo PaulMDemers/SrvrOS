@@ -5789,6 +5789,15 @@ $(P121_IPI)/srvros.elf: $(P121_IPI)/ipi.o $(P121_IPI)/window.o $(P121_WINDOW)/fa
 	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
 vm-pro121-ipi: $(P121_IPI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh --ipi
+.PHONY: vm-pro121-pair-ipi
+P121_PAIR_IPI := build/pro121-pair-ipi
+$(P121_PAIR_IPI)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/diagnostics/pro121_pair_vm.inc kernel/diagnostics/pro121_pair_peer.inc kernel/diagnostics/pro121_smp_trial.inc kernel/diagnostics/pro121_ipi_trial.inc kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_PAIR_VM -DSRVROS_PRO121_SMP_VM -DSRVROS_PRO121_IPI_VM -DSRVROS_PRO121_PAIR_IPI_VM -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PAIR_IPI)/srvros.elf: $(P121_IPI)/ipi.o $(P121_PAIR_IPI)/window.o $(P121_PAIR_VM)/fault.o $(P121_EFI)/snapshot.o $(addprefix build/kernel/src/,limine_requests.c.o memory/pmm.c.o memory/mem.c.o sha256.c.o arch/x86_64/gdt.c.o arch/x86_64/gdt.S.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
+vm-pro121-pair-ipi: $(P121_PAIR_IPI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --pair-ipi
 .PHONY: vm-pro121-active
 P121_ACTIVE := build/pro121-active
 $(P121_ACTIVE)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/diagnostics/pro121_smp_trial.inc kernel/diagnostics/pro121_ipi_trial.inc kernel/diagnostics/pro121_active_trial.inc kernel/diagnostics/pro121_writer_trial.inc kernel/diagnostics/pro121_recovery_trial.inc kernel/diagnostics/pro121_allocation_trial.inc kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready

@@ -6,7 +6,20 @@ extern void gdt_load(const struct descriptor_pointer *);
 __attribute__((used,section(".limine_requests")))
 static volatile struct limine_mp_request mp={.id=LIMINE_MP_REQUEST_ID};
 static struct descriptor_pointer guest_gdt,guest_idt;
-enum operation { SAMPLE, REVOKE, ENTER_ROOT, DROP_LEAF, LEAVE_ROOT, PARK };
+enum operation { SAMPLE, REVOKE, ENTER_ROOT, DROP_LEAF, LEAVE_ROOT, PARK
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    ,PAIR_SYNC
+#endif
+};
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+enum pair_phase { PAIR_PRIME=1, PAIR_SPLIT, PAIR_HIDE, PAIR_RECHECK, PAIR_REFILL, PAIR_MERGE, PAIR_REUSE, PAIR_FINAL };
+static void pair_service(uint64_t);
+static void pair_returned(uint64_t);
+static void pair_hot_probe(void);
+#define PAIR_EXTRA_IPIS PAIR_FINAL
+#else
+#define PAIR_EXTRA_IPIS 0
+#endif
 #define PRIVATE_VA 0x40000000ull
 static struct {
     uint64_t sent,ack,held,resume;
@@ -44,6 +57,11 @@ static void service(uint64_t seq){
     }
     CHECK(read_cr3()==((op==DROP_LEAF || op==LEAVE_ROOT)?channel.root:kernel_cr3));
     switch(op){
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    case PAIR_SYNC:
+        pair_service(seq);
+        break;
+#endif
     case SAMPLE:
         invlpg(SLOT);
         CHECK(*(volatile uint32_t *)SLOT==channel.expected);
@@ -105,7 +123,13 @@ static void secondary(struct limine_mp_info *info){
         enum operation op=channel.op;
         if(op==LEAVE_ROOT)CHECK(vmm_tlb_depart(channel.root,channel.generation));
         if(op==PARK)CHECK(vmm_tlb_offline());
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+        if(op==PAIR_SYNC)pair_returned(seq);
+#endif
         publish(&channel.ack,seq);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+        if(op==PAIR_SYNC)pair_hot_probe();
+#endif
         if(op==PARK){
 #ifdef SRVROS_PRO121_IPI_VM
             /* The APIC leaf shares the branch. CPU0 may now detach it.
@@ -229,7 +253,7 @@ static void peer_teardown(void){
     if(inject){
         for(unsigned j=0;j<sizeof(lost);j++)CHECK(args[j]==lost[j]);
     }
-    CHECK(acquire(&channel.ack)==1+2*4099);
+    CHECK(acquire(&channel.ack)==1+2*4099+PAIR_EXTRA_IPIS);
     trace("PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused\n");
     uint64_t free=pmm_free_frames();
     for(unsigned i=0;i<2;i++){
@@ -325,12 +349,14 @@ static void peer_teardown(void){
     }
 #ifdef SRVROS_PRO121_IPI_VM
     submit(PARK,false);
-    CHECK(deliveries==8205 && channel.observed==kernel_cr3);
+    CHECK(deliveries==8205+PAIR_EXTRA_IPIS && channel.observed==kernel_cr3);
 #ifdef SRVROS_PRO121_ACTIVE_VM
     CHECK(recovery.interrupts==18 && !recovery.phase && !acquire(&recovery.cancel));
     CHECK(runs[0]==4103 && runs[1]==4102 && returned_seq==8205 && allow_ack==8205);
     trace("PASS 8205 channel IPIs plus 18 writer IPIs, EOI and interrupt returns verified\n");
     trace("PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals\n");
+#elif defined(SRVROS_PRO121_PAIR_IPI_VM)
+    trace("PASS 8213 IPIs, EOI and interrupt returns before acknowledgement\n");
 #else
     trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");
 #endif

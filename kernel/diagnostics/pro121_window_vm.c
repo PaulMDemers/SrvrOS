@@ -377,6 +377,13 @@ _Noreturn void pro121_window_vm_start(void) {
 #ifdef SRVROS_PRO121_SCHEDULE_VM
     schedule_start();
 #endif
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    /* Retain a real, expired generation for the stale reply trial. */
+    struct vmm_reserved_guard previous={0};
+    CHECK(admit(&previous));
+    peer.expired=previous.epoch;
+    CHECK(peer.expired && vmm_reserved_guard_close(&previous,&inventory,&detail));
+#endif
     CHECK(admit(&guard));
 #ifdef SRVROS_PRO121_SMP_VM
     start_peer();
@@ -408,11 +415,14 @@ _Noreturn void pro121_window_vm_start(void) {
 #endif
     timer_unmap();
 #endif
-#ifdef SRVROS_PRO121_SMP_VM
-    peer_teardown();
-#endif
 #ifdef SRVROS_PRO121_PAIR_VM
     pair_free();
+#endif
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_reuse();
+#endif
+#ifdef SRVROS_PRO121_SMP_VM
+    peer_teardown();
 #endif
     release();
     CHECK(free==pmm_free_frames() && !(reserved_guard_flags()&512) && read_cr3()==kernel_cr3);

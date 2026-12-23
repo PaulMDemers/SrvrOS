@@ -1,8 +1,11 @@
-/* Disposable Q35, one CPU, interrupts off, synthetic BAR only. The six
- * independently allocated runs share one Limine 1 GiB direct-map leaf.
+/* Disposable Q35, one or two CPUs, CPU0 interrupts off, synthetic BAR only. The six
+ * independently allocated runs share one guest 1 GiB direct-map leaf.
  * No hardware rights, PMM reuse or unguarded alias during the split. */
-#if !defined(SRVROS_PRO121_PAIR_VM) || defined(SRVROS_PRO121_SMP_VM) || defined(SRVROS_PRO121_SCHEDULE_VM)
-#error Private pair requires the standalone single-CPU window guest
+#if !defined(SRVROS_PRO121_PAIR_VM) || defined(SRVROS_PRO121_SCHEDULE_VM) || defined(SRVROS_PRO121_ACTIVE_VM)
+#error Private pair requires its standalone diagnostic guest
+#endif
+#if defined(SRVROS_PRO121_PAIR_IPI_VM) != defined(SRVROS_PRO121_SMP_VM) || defined(SRVROS_PRO121_PAIR_IPI_VM) != defined(SRVROS_PRO121_IPI_VM)
+#error Only the dedicated pair IPI profile may run this guest with two CPUs
 #endif
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 #define PAIR_HIGH (1ull<<32)
@@ -143,6 +146,9 @@ static void pair_fault(uint64_t va) {
     CHECK(pro121_window_read(va)==1);
     CHECK(pro121_absent_write(va)==1);
 }
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+#include "pro121_pair_peer.inc"
+#endif
 static void pair_change(bool remove,bool short_run) {
     pair_hold();
     for(unsigned i=0;i<PAIR_RUNS;i++) {
@@ -151,8 +157,15 @@ static void pair_change(bool remove,bool short_run) {
             uint64_t value=p|3|PAIR_AD,old=remove?value:0;
             if(short_run && i==PAIR_RUNS-1 && j==run_length(i)-1)continue;
             if(remove)CHECK(*(volatile uint64_t *)va==(0x121bda0000000000ull^p));
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+            bool probe=remove && !j && (i==0 || i==3);
+            if(probe)pair_prime_probe(i/3);
+#endif
             CHECK(__atomic_compare_exchange_n(pair_leaf(p),&old,remove?0:value,
                                               false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+            if(probe)pair_sample_probe(i/3);
+#endif
             invlpg(va);
             if(remove) {
                 pair_fault(va);
@@ -188,11 +201,18 @@ static void pair_hide(void) {
     CHECK(executable_cmdline_request.response && executable_cmdline_request.response->cmdline);
     const char *arg=executable_cmdline_request.response->cmdline;
     bool cut=arg[0]=='1' && !arg[1],late=arg[0]=='2' && !arg[1];
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_profile(arg,cut || late);
+#else
     CHECK(!*arg || cut || late);
+#endif
     pair_vm.late=late;
     CHECK(!reserved_guard.io_borrower && reserved_guard_identity(&guard));
     reserved_guard.io_borrower=&serial;
     pair_vm.epoch=guard.epoch;
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_prepare_high();
+#endif
     pair_vm.free=pmm_free_frames();
     pair_vm.pool=pmm_alloc_frames_above_tagged(PAIR_TABLES,0x2000000,PMM_FRAME_PAGE_TABLE);
     CHECK(pair_vm.pool && pair_vm.pool+PAIR_TABLES*4096ull<=PAIR_HIGH);
@@ -205,7 +225,13 @@ static void pair_hide(void) {
     pair_contents(true,false);
     pair_plan();
     pair_shape(false);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_PRIME);
+#endif
     pair_size(true);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_SPLIT);
+#endif
     CHECK(pair_aliases(1));
     pair_contents(false,false);
     trace("PASS shared 1 GiB leaf split, 6 high runs, 19 table frames\n");
@@ -215,6 +241,9 @@ static void pair_hide(void) {
         pair_short(true);
     }
     CHECK(!cut && pair_vm.clears==PAIR_PAGES);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_HIDE);
+#endif
     pair_shape(true);
     pair_contents(false,true);
     CHECK(!vmm_reserved_guard_close(&guard,&inventory,&detail));
@@ -231,6 +260,9 @@ static void pair_hide(void) {
 static void pair_restore(void) {
     CHECK(pair_scanning && !pair_reading && serial==4099 && completed==4096);
     pair_scanning=false;
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_RECHECK);
+#endif
     pair_shape(true);
     CHECK(pair_aliases(0));
     pair_contents(false,true);
@@ -241,9 +273,16 @@ static void pair_restore(void) {
         pair_short(false);
     }
     CHECK(!pair_vm.late && pair_vm.refills==PAIR_PAGES);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_REFILL);
+#endif
     pair_shape(false);
     pair_contents(false,false);
     pair_size(false);
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    pair_sync(PAIR_MERGE);
+    CHECK(pair_release_ready());
+#endif
     CHECK(pair_aliases(4));
     pair_pool();
     pair_contents(false,false);
@@ -253,6 +292,9 @@ static void pair_restore(void) {
     trace("PASS 8320 refills, 1 GiB leaf restored, all private and neighbor bytes verified\n");
 }
 static void pair_free(void) {
+#ifdef SRVROS_PRO121_PAIR_IPI_VM
+    CHECK(pair_release_ready());
+#endif
     CHECK(!reserved_guard.owner && pair_vm.restored && *pair_parent()==pair_vm.original);
     for(unsigned i=0;i<PAIR_RUNS;i++)pmm_free_frame_range(run_start(i)-4096,run_length(i)+2);
     pmm_free_frame_range(pair_vm.pool,PAIR_TABLES);

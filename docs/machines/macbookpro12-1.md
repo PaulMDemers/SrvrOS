@@ -13487,3 +13487,59 @@ invalidation, delayed or absent completion, stale deliveries and actual
 frame reuse in the guest. Preserve the single-CPU and earlier SMP
 profiles. No native staging, device access, production scheduling or
 USB changes, GPU reset or retirement, PSR, VT-d, SSD or Wi-Fi changes.
+
+### 2026-12-23 · Two-CPU guest pair results
+
+[Cross-CPU invalidation and reuse](macbookpro12-1-flip-evidence.md#two-cpu-guest-invalidation-and-reuse)
+passed all nine Q35/OVMF boots under KVM. In each of the eight
+two-CPU boots CPU1 could still read the first page of **both** buffers
+after CPU0 cleared the entries and before notification. The single-CPU
+negative control refused entry. This establishes a stale translation
+window on the tested guest. Other runs may evict early.
+
+* The successful guest handled 8,213 IPIs. After remote invalidation,
+  CPU1 faulted on reads and writes to all 8,320 pages. It repeated the
+  probes after two complete GGTT sweeps. All 4,099 inspection visits,
+  including three sentinels, had a matching remote revocation.
+* Delay before service and after interrupt return held the allocations.
+  A missing removal IPI or missing removal acknowledgement blocked the
+  sweeps. A missing merge acknowledgement and a reply with an expired
+  guard generation each prevented frame reuse. Both partial updates
+  kept the allocations. Altering the final table entry caused digest
+  refusal after cleanup.
+* The successful path restored the large mapping before releasing the
+  private frames. CPU0 reacquired the exact 8,351 frames including
+  neighbors and table storage. Both CPUs verified the new contents
+  at each page's endpoints. All allocator counts recovered.
+* Unlike the one-CPU boot, the two-CPU boot left the 4–5 GiB direct-map
+  slot empty. Initial runs stopped on missing coverage. The final VM
+  created a temporary 1 GiB leaf only after validating the entire free
+  and unmapped span. Both CPUs verified its removal after the reuse
+  test. This setup is confined to the disposable guest.
+
+Tested `make -j2 vm-pro121-pair-ipi` ELF SHA-256
+`39f2c7d20afebed8c5833624ba937e356288c46f859ed5cd496582bee6699368`.
+Companion pins match the single-CPU results above. The host pair VMM
+test passed all 20 injected faults and the cache suite passed.
+
+The separate regression suites also passed. The single-CPU pair and
+original two-CPU IPI profiles ran five boots each. The active CPU1
+profile ran nine boots including competing writers and corrupt register
+controls. The active workload used its own guest, separate from the
+private pair. These four VM suites covered 28 boots in total.
+
+```sh
+make -j2 test-pro121-pair-vmm
+make -j2 test-pro121-cache
+make -j2 vm-pro121-pair
+make -j2 vm-pro121-ipi
+make -j2 vm-pro121-active
+```
+
+Replaying the six hardware archives with
+`python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1`
+still returned zero grants. No native staging or reboot. The single
+guest writer and fixed CPU membership do not establish production SMP
+support, GPU visibility, reader retirement or exclusion of firmware and
+DMA. Native page flipping, reset, retirement and VT-d remain blocked.
+No PSR, scheduler, USB timing, SSD or Wi-Fi changes.

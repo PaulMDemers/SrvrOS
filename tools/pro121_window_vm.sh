@@ -3,8 +3,11 @@ set -euo pipefail
 dir=build/pro121-window
 machine=q35
 memory=512M
-if [[ ${1:-} == --pair ]]; then
+pair=0
+if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
+    pair=1
     dir=build/pro121-pair-vm
+    if [[ $1 == --pair-ipi ]]; then dir=build/pro121-pair-ipi; fi
     machine=q35,max-ram-below-4g=1G
     memory=2560M
 fi
@@ -14,7 +17,7 @@ if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
 if [[ ${1:-} == --ipi ]]; then dir=build/pro121-ipi; fi
 if [[ ${1:-} == --active ]]; then dir=build/pro121-active; fi
 ipi=0
-if [[ $dir == build/pro121-ipi || $dir == build/pro121-active ]]; then ipi=1; fi
+if [[ $dir == build/pro121-ipi || $dir == build/pro121-active || $dir == build/pro121-pair-ipi ]]; then ipi=1; fi
 multi=0
 if [[ $dir == build/pro121-smp || $ipi == 1 ]]; then multi=1; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
@@ -62,7 +65,28 @@ trial() {
         tail -c 800 "$tmp/serial" >&2
         exit 1
     fi
-    if [[ $dir == build/pro121-pair-vm && $cpus == 1 ]]; then
+    if [[ $pair == 1 && $marker != 'REFUSED cpu count' ]]; then
+        if [[ $multi == 1 ]]; then
+            grep -Fxq 'PASS CPU1 joined kernel root' "$tmp/result"
+            for slot in A B; do
+                grep -Eq "^OBSERVED CPU1 $slot (stale read|early eviction) before shootdown$" "$tmp/result"
+            done
+            if [[ $marker == *'pair and tables retained' || $marker == 'REFUSED incomplete '* ]]; then
+                ! grep -Eq 'CPU1 verified reuse|PMM baseline restored|PASS 8320 refills' "$tmp/result" || exit 1
+            fi
+            if [[ $marker == 'REFUSED missing pair IPI,'* || $marker == 'REFUSED missing removal acknowledgement,'* ]]; then
+                ! grep -Eq 'PASS CPU1 8320 invalidations|PASS 4096 read-only' "$tmp/result" || exit 1
+                return
+            fi
+            if [[ $marker != 'REFUSED incomplete removal,'* ]]; then
+                grep -Fxq 'PASS CPU1 8320 invalidations, absent reads and writes' "$tmp/result"
+                grep -Fxq 'PASS CPU1 8320 fault pairs repeated after both GGTT sweeps' "$tmp/result"
+            fi
+            if [[ $marker == *'pair and tables retained' ]]; then
+                ! grep -q 'PASS 6 pair barriers' "$tmp/result" || exit 1
+                return
+            fi
+        fi
         grep -Fxq 'PASS shared 1 GiB leaf split, 6 high runs, 19 table frames' "$tmp/result"
         if [[ $marker == 'REFUSED incomplete '* ]]; then
             ! grep -q 'PASS 8320 refills\|PMM baseline restored' "$tmp/result" || exit 1
@@ -106,6 +130,11 @@ trial() {
                 if [[ $dir == build/pro121-active ]]; then
                     grep -Fxq 'PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals' "$tmp/result"
                     grep -Fxq 'PASS 8205 channel IPIs plus 18 writer IPIs, EOI and interrupt returns verified' "$tmp/result"
+                elif [[ $pair == 1 ]]; then
+                    grep -Fxq 'PASS 6 pair barriers, pre-flush and post-IRET delays, stale and duplicate replies refused' "$tmp/result"
+                    grep -Fxq 'PASS CPU1 verified reuse of 8320 private, 12 neighbor and 19 table frames' "$tmp/result"
+                    grep -Fxq 'PASS both CPUs restored initial high mapping state' "$tmp/result"
+                    grep -Fxq 'PASS 8213 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
                 else
                     grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
                 fi
@@ -147,21 +176,30 @@ refuse=2
 if [[ $multi == 1 || $dir == build/pro121-combined ]]; then cpus=2; refuse=1; fi
 trial "$cpus" 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
 trial "$refuse" 37 'REFUSED cpu count'
-if [[ $dir == build/pro121-pair-vm ]]; then
+if [[ $pair == 1 ]]; then
     for action in removal restoration; do
         cut=1
         if [[ $action == restoration ]]; then cut=2; fi
         sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
         mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
-        trial 1 37 "REFUSED incomplete $action, pair retained"
+        trial "$cpus" 37 "REFUSED incomplete $action, pair retained"
     done
+    if [[ $multi == 1 ]]; then
+        cut=3
+        for action in 'missing pair IPI' 'missing merge acknowledgement' 'stale merge generation' 'missing removal acknowledgement'; do
+            sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
+            mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
+            trial 2 37 "REFUSED $action, pair and tables retained"
+            cut=$((cut+1))
+        done
+    fi
     mcopy -o -i "$disk" "$tmp/limine.conf" ::/limine.conf
 fi
 # Valid address and alias count, different flags in the very last PTE.
 printf '\003' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
 trial "$cpus" 37 'REFUSED digest after cleanup'
 
-if [[ $multi == 1 ]]; then
+if [[ $multi == 1 && $pair == 0 ]]; then
     printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
     if [[ $dir == build/pro121-active ]]; then
         sed '/path:/a\    cmdline: writer-drift' "$tmp/limine.conf" >"$tmp/drift.conf"

@@ -199,11 +199,64 @@ same whole-root checks as the successful path and stop with the
 pair and table storage held through guest exit. The altered input
 case is a read-only comparison and rejects the digest after cleanup.
 
-These checks validate the single guest CPU's observed behavior. They
-do not measure TLB eviction counts, establish remote invalidation,
-prove device visibility or supply hardware grants. The next CPU-side
-test is to prime a second guest CPU's translations and require its
-invalidation and fault acknowledgements before release or frame reuse.
+The single-CPU test covers local faults and restoration. It cannot
+establish remote invalidation or device visibility.
+
+## Two-CPU guest invalidation and reuse
+
+Run `make -j2 vm-pro121-pair-ipi` separately from other builds or VM
+tests. The [peer diagnostic](../../kernel/diagnostics/pro121_pair_peer.inc)
+uses the same synthetic BAR and six runs, with CPU0 as the only page
+table and allocator writer. CPU1 runs the xAPIC interrupt receiver on
+the same root. This target has no production or native entry point.
+
+The two-CPU boot reported the high GiB as usable but left its direct-map
+slot empty. The guest accepts an existing matching large mapping or
+builds a temporary leaf in a zero slot. The latter requires 1 GiB page
+support, an aligned address, a whole usable GiB, free allocator tags
+and exact whole-root absence checks for all 262,144 frames. No partial
+mapping is replaced. Both CPUs reload CR3 and verify the initial state
+at teardown. For a temporary leaf, each CPU must fault on reads and
+writes in all six runs after removal. CPU0 repeats the whole vacancy
+check before continuing.
+
+1. CPU1 reads all private pages under the large and split mappings.
+   Immediately before CPU0 clears the first entry in each buffer, CPU1
+   reads that page again. It then probes after the clear and before
+   notification. A stale read demonstrates why the interrupt matters.
+   Early eviction is also legal. Neither observation authorizes reuse.
+2. CPU1 executes INVLPG on all 8,320 addresses and verifies both fault
+   codes on every page. It repeats the fault probes after 4,096 GGTT
+   visits without a second invalidation of the private pages. CPU0 and
+   CPU1 check the neighboring pages throughout.
+3. CPU1 invalidates each restored entry before reading it and reloads
+   CR3 after the merge. CPU0 requires a matching root, reservation
+   generation, sequence and phase, with interrupt return and a separate
+   acknowledgement. The guest holds each request before service and
+   again after EOI and IRET. While waiting, CPU0 checks ownership, guard
+   closure refusal and the allocator state. Wrong or duplicate replies
+   cannot advance completion.
+4. After a successful merge and guard close, CPU0 frees and reacquires
+   the exact 8,320 private frames, 12 neighbors and 19 former table
+   frames as ordinary RAM. Both CPUs verify new address-dependent
+   markers at both ends of each page before the second release. The
+   guest restores the original high mapping state, exercises two private
+   address spaces and checks the original allocator baseline.
+
+The [runner](../../tools/pro121_window_vm.sh) checks nine disposable
+boots. Besides success, wrong CPU count, incomplete removal, incomplete
+restoration and a changed digest, it suppresses the removal interrupt,
+withholds the removal or merge acknowledgement, and sends a merge reply
+with a real expired reservation generation. Missing removal completion
+blocks the first GGTT sweep. All four interrupt or reply failures retain
+the allocations and guard through guest exit. The digest mismatch is
+detected after cleanup. The runner compares the entire synthetic BAR
+with the supplied bytes on every boot.
+
+This is a serialized guest protocol. It does not cover arbitrary kernel
+writers or CPU hotplug, and CPU invalidation does not flush GPU caches.
+Device visibility, reader retirement, firmware and DMA exclusion remain
+open. The test grants no hardware rights.
 
 ## Firmware and DMA coverage of the cache boot
 
