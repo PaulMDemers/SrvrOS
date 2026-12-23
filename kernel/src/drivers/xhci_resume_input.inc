@@ -19,6 +19,7 @@ bool xhci_air72_start_input(void) {
     }
     if(lan && !sleep_deferred_lan(lan,disk))goto done;
     air_input.deferred_lan=lan;
+    air_had_lan=lan!=NULL;
     if(!disk || !d || !workspace_references_disk(disk->storage.block) ||
        !sleep_idle_check(disk->storage.block,NULL,disk->storage.block) ||
        !sleep_topology(disk,XHCI_SLEEP_AIR72,0) || !sleep_capture_input())goto done;
@@ -166,6 +167,7 @@ static bool air_adopt_input(struct xhci_device *d) {
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(xhci.devices[i].present && &xhci.devices[i]!=disk && &xhci.devices[i]!=d)return false;
     air_input.device=d;
+    air_recovered=true;
     return true;
 }
 

@@ -18,7 +18,7 @@ struct air_peer_hold {
     uint8_t express[AIR_PEER_COUNT];
     uint16_t status[AIR_PEER_COUNT];
     unsigned attempted, verified, checked, failed_bus;
-    bool wlan_parked;
+    bool wlan_parked, retained;
 };
 
 /* Type 0 headers only. Bound the conventional list and reject cycles,
@@ -50,8 +50,10 @@ static const struct pci_device *air_peer_match(struct air_peer_hold *hold, unsig
         (((uint32_t)p->device_id << 16) | p->vendor_id) != s->id ||
         pci_read_config32(p, 0) != s->id || pci_read_config32(p, 8) != s->class_revision ||
         pci_read_config32(p, 0x2c) != s->subsystem || (pci_read_config8(p, 0xe) & 127)) return NULL;
-    for (unsigned j = 0; j < 6; j++)
-        if (pci_read_config32(p, 0x10 + j * 4) != p->bar[j]) return NULL;
+    if (!hold->retained || s->bus==3) {
+        for (unsigned j = 0; j < 6; j++)
+            if (pci_read_config32(p, 0x10 + j * 4) != p->bar[j]) return NULL;
+    }
     uint8_t cap = air_peer_cap(p);
     if (!cap || (!capture && cap != hold->express[i])) return NULL;
     if (capture) hold->express[i] = cap;
@@ -103,15 +105,37 @@ static bool air_peer_idle(struct air_peer_hold *hold, unsigned i, const struct p
     return false;
 }
 
+/* After S3 the camera, SSD and upstream switch have lost their
+ * assignments. Require disabled paths and an inaccessible lower switch
+ * on every check. Never replay boot commands into these functions. */
+static bool air_dormant_paths(void) {
+    static const unsigned disabled[] = {9,11,12,16,18,19};
+    for (unsigned i=0; i<sizeof disabled/sizeof disabled[0]; i++) {
+        const struct pci_device *p=pci_device_at(disabled[i]);
+        if (!p || pci_read_config16(p,4) ||
+            pci_read_config32(p,0)!=((uint32_t)p->device_id<<16|p->vendor_id)) return false;
+    }
+    const struct pci_device *bridge=pci_device_at(19);
+    if (bridge->bus!=5 || bridge->device || bridge->function ||
+        pci_read_config32(bridge,0)!=0x156b8086 || (pci_read_config32(bridge,0x18)&0xffff00)) return false;
+    for (unsigned i=20;i<26;i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if (!p || pci_read_config32(p,0)!=UINT32_MAX) return false;
+    }
+    return true;
+}
+
 static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
     const struct pci_device *usb = pci_device_at(3);
     if (pci_device_count() != 26 || !usb || usb->bus || usb->device != 20 || usb->function ||
         pci_read_config32(usb, 0) != 0x9cb18086 || pci_read_config16(usb, 4) != 2) return false;
+    if (hold->retained && (!hold->wlan_parked || !air_dormant_paths())) return false;
     for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
         const struct air_peer_spec *s = &air_peers[i];
+        if (hold->retained && s->bus==7) continue;
         const struct pci_device *p = air_peer_match(hold, i, capture);
         uint16_t expected=hold->wlan_parked && s->bus==3 ? 0x402 :
-            capture ? s->original : s->held;
+            hold->retained ? 0 : capture ? s->original : s->held;
         if (!air_peer_idle(hold, i, p, expected, false)) {
             hold->failed_bus = s->bus;
             return false;
@@ -123,6 +147,7 @@ static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
 
 static bool air_peers_begin(struct air_peer_hold *hold) {
     if (hold->checked || hold->attempted || !air_peers_check(hold, true)) return false;
+    if (hold->retained) return air_peers_check(hold, false);
     for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
         const struct air_peer_spec *s = &air_peers[i];
         /* Before STA starts, its controller holds MMIO with INTx masked
@@ -169,7 +194,8 @@ enum { AIR_FUNCTIONS = 26, AIR_BRIDGES = 11 };
 struct air_routes {
     uint16_t command[AIR_FUNCTIONS];
     uint32_t window[AIR_BRIDGES][7];
-    bool captured, command_only, downstream;
+    uint32_t dormant_bar[2][6];
+    bool captured, command_only, downstream, retained;
 };
 
 static bool air_routes_check(struct air_routes *saved, bool capture) {
@@ -178,8 +204,9 @@ static bool air_routes_check(struct air_routes *saved, bool capture) {
     saved->command_only = saved->downstream = false;
     bool changed = false;
     if (saved->captured == capture || pci_device_count() != AIR_FUNCTIONS) return false;
+    if (saved->retained && !air_dormant_paths()) return false;
     unsigned bridges = 0;
-    for (unsigned i = 0; i < AIR_FUNCTIONS; ++i) {
+    for (unsigned i = 0; i < (saved->retained ? 20u : AIR_FUNCTIONS); ++i) {
         const struct pci_device *p = pci_device_at(i);
         saved->downstream = p && p->bus;
         if (!p || pci_read_config32(p, 0) != ((uint32_t)p->device_id << 16 | p->vendor_id) ||
@@ -190,8 +217,15 @@ static bool air_routes_check(struct air_routes *saved, bool capture) {
         if (command == UINT16_MAX) return false;
         if (capture) saved->command[i] = command;
         else if (saved->command[i] != command) changed = true;
-        for (unsigned k = 0; k < (bridge ? 2u : 6u); ++k)
-            if (pci_read_config32(p, 0x10 + 4*k) != p->bar[k]) return false;
+        for (unsigned k = 0; k < (bridge ? 2u : 6u); ++k) {
+            uint32_t bar=pci_read_config32(p, 0x10 + 4*k);
+            if (saved->retained && (i==16 || i==18)) {
+                uint32_t *word=&saved->dormant_bar[i==18][k];
+                if (command || bar==UINT32_MAX) return false;
+                if (capture) *word=bar;
+                else if (*word!=bar) return false;
+            } else if (bar!=p->bar[k]) return false;
+        }
         if (!bridge) continue;
         if (bridges >= AIR_BRIDGES) return false;
         for (unsigned k = 0; k < 7; ++k) {
@@ -204,7 +238,7 @@ static bool air_routes_check(struct air_routes *saved, bool capture) {
         }
         ++bridges;
     }
-    if (bridges != AIR_BRIDGES) return false;
+    if (bridges != (saved->retained ? 6u : AIR_BRIDGES)) return false;
     saved->downstream = false;
     saved->captured = true;
     saved->command_only = changed;

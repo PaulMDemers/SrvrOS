@@ -1782,8 +1782,9 @@ static void global_menu_action(struct session *s,uint32_t id) {
 /* Attended Air image only. Exercise the normal menu action, then
  * require a fresh connected generation before requesting normal exit. */
 struct sleep_check {
-    uint64_t start, next, since, owner;
-    bool requested, done;
+    uint64_t start, next, since, owner, previous;
+    unsigned requested;
+    bool done;
 };
 
 static void sleep_check_tick(struct session *s,struct sleep_check *check,uint64_t now) {
@@ -1797,31 +1798,36 @@ static void sleep_check_tick(struct session *s,struct sleep_check *check,uint64_
     }
     struct srv_wifi_snapshot view;
     if(srv_wifi_snapshot(0,&view)!=SRV_WIFI_OK || !(view.flags&SRV_WIFI_CONNECTED) ||
-       !view.owner || view.generation!=(check->requested?2u:1u) ||
-       (check->requested ? view.owner!=check->owner : !s->sleep_available)) {
+       !view.owner || view.generation!=check->requested+1 ||
+       strcmp(view.adapter,"Broadcom BCM4360") || view.owner<=check->previous ||
+       (check->requested<2 && !s->sleep_available)) {
         check->since=0;
         return;
     }
-    if(!check->since) {
+    /* Rescanning replaces the provider. Require a fresh owner after
+     * each sleep and a stable owner throughout the connected interval. */
+    if(!check->since || check->owner!=view.owner) {
         check->since=now;
         check->owner=view.owner;
-        strcpy(s->scene.notice,check->requested?"Wi-Fi reconnected. Returning to Ubuntu shortly.":
-            "Sleep check. After 15 seconds of darkness, tap power once.");
+        strcpy(s->scene.notice,check->requested==2?"Both wakes complete. Returning to Ubuntu.":
+            check->requested?"Sleep 2 of 2. After 15 seconds of darkness, tap power once.":
+            "Sleep 1 of 2. After 15 seconds of darkness, tap power once.");
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
         return;
     }
     if(now-check->since<5000000)return;
-    if(!check->requested) {
+    if(check->requested<2) {
         global_menu_action(s,GLOBAL_SLEEP);
         check->since=0;
         if(!s->sleep_available) {
-            check->requested=true;
-            desk_log("air72-check: sleep requested\n");
+            check->previous=check->owner;
+            check->requested++;
+            desk_log("air72-check: sleep requested cycle=%u\n",check->requested);
         }
         return;
     }
     check->done=true;
-    desk_log("air72-check: reconnected generation=2\n");
+    desk_log("air72-check: reconnected generation=3\n");
     global_menu_action(s,GLOBAL_EXIT);
 }
 

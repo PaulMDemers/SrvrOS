@@ -817,6 +817,8 @@ static struct {
     const struct xhci_device *deferred_lan;
     bool retire,stopping,parked;
 } air_input;
+/* No slot pointers survive HCRST for deferred devices. */
+static bool air_recovered, air_had_lan;
 static bool device_removed(struct xhci_device *device);
 static bool poll_event(struct xhci_trb *event_out);
 static void service_hub_changes(void);
@@ -5439,6 +5441,12 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
     if(mode==XHCI_SLEEP_LINK)return sleep_port_at(disk,target);
     bool air=mode==XHCI_SLEEP_AIR72;
     const struct xhci_device *lan=air_input.deferred_lan;
+    bool repeat=air && air_recovered;
+    if(repeat && (retired || offline || lan || !disk || !air_input.device ||
+       !air_input_stopped(air_input.device) || disk==air_input.device ||
+       xhci.addressed_devices!=2 || !disk->slot_id || disk->slot_id>xhci.max_slots ||
+       !air_input.device->slot_id || air_input.device->slot_id>xhci.max_slots ||
+       disk->slot_id==air_input.device->slot_id))return false;
     if(lan && (!air || retired || offline || !sleep_deferred_lan(lan,disk)))return false;
     if(air) {
         if(xhci.pci->vendor_id!=0x8086 || xhci.hci_version!=0x100 || xhci.port_count!=15 ||
@@ -5469,9 +5477,25 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
     for(unsigned i=0;i<xhci.port_count;i++) {
         if(ports&(1u<<i))continue;
         uint32_t state=op_read32(port_offset(i));
-        if(offline && i+1==offline->port_id) {
+        if(repeat && (i==13 || (i==11 && air_had_lan))) {
+            if(!sleep_unassigned_port(state))return false;
+        } else if(repeat && i==2) {
+            /* Integrated Bluetooth hub, still unaddressed. */
+            if((state&((1u<<3)|XHCI_PORTSC_PR)) ||
+               ((state&XHCI_PORTSC_CCS) && (!(state&XHCI_PORTSC_PP) || port_speed(state)!=1)))return false;
+        } else if(offline && i+1==offline->port_id) {
             if(!sleep_unassigned_port(state))return false;
         } else if(state&XHCI_PORTSC_CCS)return false;
+    }
+    if(repeat) {
+        if(!disk->port_id || disk->port_id>15 ||
+           ports!=((1u<<(disk->port_id-1))|(1u<<4)))return false;
+        for(unsigned slot=1;slot<=xhci.max_slots;slot++) {
+            uint64_t expected=slot==disk->slot_id ? disk->output_context_phys :
+                slot==air_input.device->slot_id ? air_input.device->output_context_phys : 0;
+            if(xhci.dcbaa[slot]!=expected)return false;
+        }
+        return true;
     }
     if(offline && (!disk->port_id || disk->port_id>xhci.port_count ||
        ports!=((1u<<(disk->port_id-1))|(1u<<2)|(1u<<4))))return false;

@@ -331,6 +331,34 @@ static void setup_air_root(void) {
     }
 }
 
+static void test_retained_paths(void) {
+    setup_air_root();
+    dev[19].bus=5;
+    cfg[19][0]=0x156b8086;
+    dev[19].device_id=0x156b;
+    cfg[9][1]=cfg[11][1]=cfg[12][1]=cfg[19][1]=0;
+    cfg[16][1]=cfg[18][1]=0x100000;
+    cfg[16][4]=cfg[18][4]=0;
+    cfg[17][1]=0x100402;
+    for (unsigned i=20;i<26;i++) cfg[i][0]=UINT32_MAX;
+    struct air_peer_hold h={.wlan_parked=true,.retained=true};
+    struct air_routes routes={.retained=true};
+    assert(air_peers_begin(&h) && h.checked==2 && !h.attempted && !writes);
+    assert(air_routes_check(&routes,true) && air_routes_check(&routes,false));
+    assert(!air_routes_check(&(struct air_routes){0},true));
+    const unsigned faults[][2]={{16,1},{18,1},{19,6},{11,1},{17,4},{20,0},{25,0}};
+    for (unsigned j=0;j<sizeof faults/sizeof faults[0];j++) {
+        uint32_t *word=&cfg[faults[j][0]][faults[j][1]];
+        *word^=0x400;
+        assert(!air_peers_check(&h,false) && !air_routes_check(&routes,false));
+        *word^=0x400;
+    }
+    cfg[18][4]=4096;
+    assert(!air_routes_check(&routes,false));
+    cfg[18][4]=0;
+    assert(air_routes_check(&routes,false) && air_peers_restore(&h) && !writes);
+}
+
 static void test_home_devices(void) {
     struct air_peer_hold h=setup();
     h.wlan_parked=true;
@@ -668,6 +696,7 @@ static void test_nhi_ready(void) {
 
 int main(void) {
     test_air_dma();
+    test_retained_paths();
     test_home_devices();
     test_nhi_ready();
     test_air_wake();

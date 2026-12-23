@@ -643,9 +643,15 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 extra = b"air72-link: worker=1 connected=1\nconcurrent output\n"
                 files["link.log"] = final[:at]+extra
                 final = files["link.log"]+final[at:]
+            if auto is not None and b"cycle=1" in auto[0]:
+                def first_cycle(data):
+                    return (data.replace(b"revision=44", b"revision=45").replace(auto[0], b"")
+                            .replace(request, auto[0]+request))
+                return (first_cycle(updated(start27)), first_cycle(updated(wake27)), first_cycle(final),
+                        {name: first_cycle(data) for name, data in files.items()})
             result = verify_kernel_return(updated(start27),updated(wake27),final,session,files)
             if auto is not None:
-                return result["pci_delta"]
+                return result["pci_delta"], result["automatic"]
             if light is not None:
                 return result["keyboard_level"]
             if wifi is not None:
@@ -741,9 +747,46 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 b"air72-resume-pci: missing=0x2000000 bars=0x10000 windows=0x0 commands=0x2\n",
                 b"air72-resume-usb: slots=2 disk=13 input=5 connected=0x3814 enabled=0x1010\n",
                 b"air72-check: reconnected generation=2\n"]
-        self.assertEqual(automatic(auto)["missing"], 1 << 25)
+        delta, acknowledged = automatic(auto)
+        self.assertEqual(delta["missing"], 1 << 25)
+        self.assertTrue(acknowledged)
+        self.assertEqual(automatic(auto[:3]+[b""]), (delta, False))
+        def two_cycles():
+            begin45 = b"air72-check: sleep requested cycle=1\n"
+            start45, first45, end45, files = automatic([begin45]+auto[1:])
+            link45 = files["link.log"]
+            park = first45[first45.index(begin45):].replace(begin45, begin45.replace(b"=1", b"=2"))
+            park = (park.replace(b"epoch=1", b"epoch=2").replace(b"generation=4", b"generation=6")
+                    .replace(b"air72-home-park:", b"air72-home-continue: pid=9 before=7 after=15\nair72-home-park:")
+                    .replace(stop, stop+b"air72-retained: dma=1 acpi=1 paths=1 usb=1\nair72-rearm: pid=9 ready=1\n")
+                    .replace(five, b"xhci-state: ports=2 stopped=4 saved=1\n")
+                    .replace(f"startup_bytes={len(start45)}".encode(), f"startup_bytes={len(link45)}".encode()))
+            second = link45+park
+            def later(data):
+                return second+(data[len(first45):].replace(b"epoch=2", b"epoch=3")
+                               .replace(b"generation=5", b"generation=7").replace(b"generation=2 mounted", b"generation=4 mounted")
+                               .replace(auto[3], b"air72-check: reconnected generation=3\n")
+                               .replace(b"auto=2", b"auto=3").replace(b"before=7 after=15", b"before=16 after=24"))
+            repeated = {"00000002-"+name: later(data) for name, data in files.items()}
+            repeated["00000002-wake.log"] = second
+            files.update(repeated)
+            final45 = later(end45)
+            result = verify_kernel_return(start45, first45, final45, session, files)
+            self.assertEqual(result["cycles"], 2)
+            self.assertTrue(result["automatic"] and result["first_wake"]["panel_crc"])
+            for old, new in ((b"paths=1", b"paths=0"), (b"epoch=3", b"epoch=2"), (b"ports=2 stopped=4", b"ports=5 stopped=7"),
+                             (b"generation=4 mounted", b"generation=2 mounted"), (b"cycle=2", b"cycle=1"),
+                             (b"pid=9 before=7 after=15", b"pid=9 before=7 after=7")):
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start45, first45, final45.replace(old,new), session,
+                                         {k: v.replace(old,new) for k,v in files.items()})
+            for name in repeated:
+                with self.assertRaises(ValueError):
+                    verify_kernel_return(start45, first45, final45, session,
+                                         {k: v for k,v in files.items() if k != name})
+        two_cycles()
         for index in range(len(auto)):
-            for bad in (b"",auto[index]*2):
+            for bad in (auto[index]*2, b"air72-check: timeout requested=1\n" if index==3 else b""):
                 with self.assertRaises(ValueError):
                     automatic(auto[:index]+[bad]+auto[index+1:])
         for original,wrong in ((b"disk=13",b"disk=12"), (b"0x1010",b"0x1000"), (b"0x3814",b"0x1814a")):

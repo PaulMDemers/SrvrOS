@@ -1,6 +1,7 @@
-/* One attended sleep from connected Home. The radio controller is
+/* Two attended sleeps from connected Home. The radio controller is
  * blocked between fully retired and fresh connection generations. */
 #include "drivers/smc_air72_sleep.h"
+extern bool s3_air72_rearm(uint64_t pid);
 extern bool intel_air72_s3_cycle(bool (*sleep)(void));
 extern void intel_air72_s3_report(void);
 extern uint64_t intel_air72_s3_frames(void);
@@ -13,7 +14,9 @@ static _Noreturn void air72_end_trial(void) {
         (void)workspace_log_stop();
         if (!workspace_unmount()) halt_forever();
     }
-    if (s3_air72_resume_ticket()) s3_air72_finish_session();
+    /* The first wake already requires the platform reset sequence,
+     * including a refusal after consuming its mount ticket. */
+    if (home_wake_frames || s3_air72_resume_ticket()) s3_air72_finish_session();
     arch_reboot_unattended();
     halt_forever();
 }
@@ -113,6 +116,11 @@ static void air72_home_suspend(void) {
         }
         break;
     }
+    if (held && s3_air72_resume_ticket()) {
+        uint64_t frames=intel_air72_s3_frames();
+        console_printf("air72-home-continue: pid=%u before=%u after=%u\n",pid,home_wake_frames,frames);
+        if (frames<=home_wake_frames) air72_end_trial();
+    }
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
     console_printf("air72-smc-park: epoch=%u generation=%u fan=%u lid=%u\n",
         before.epoch,before.generation,before.fan,before.lid);
@@ -121,6 +129,14 @@ static void air72_home_suspend(void) {
     console_printf("air72-audio-park: quiet=%u\n",(uint64_t)quiet);
     if (!quiet || !xhci_air72_park_input() || !workspace_log_s3_prepare(false))
         air72_end_trial();
+    if (s3_air72_resume_ticket()) {
+        /* The kernel-root and DMA mapping checks require IRQ exclusion. */
+        __asm__ volatile("cli" ::: "memory");
+        bool ready=s3_air72_rearm(pid);
+        __asm__ volatile("sti" ::: "memory");
+        console_printf("air72-rearm: pid=%u ready=%u\n",pid,(uint64_t)ready);
+        if (!ready) air72_end_trial();
+    }
     bool owner=s3_air72_hold_display(pid);
     if (owner) home_park_ticket=workspace_sleep_park();
     bool parked=owner && workspace_sleep_parked(home_park_ticket);
@@ -192,7 +208,7 @@ static _Noreturn void air72_home_trial(void) {
     __asm__ volatile("cli" ::: "memory");
     bool clean=air_bcm4360_probe(AIR_BCM_TRANSFER);
     __asm__ volatile("sti" ::: "memory");
-    if (clean && air_bcm4360_arm_sleep(air72_radio_park,1)) {
+    if (clean && air_bcm4360_arm_sleep(air72_radio_park,2)) {
         bcm_controller_run(NULL,NULL,NULL,true);
         if (!bcm_battery_finish()) bcm_home_safe=false;
         if (s3_air72_resume_ticket()) {

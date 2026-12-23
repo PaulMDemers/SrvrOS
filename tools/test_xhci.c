@@ -10616,6 +10616,19 @@ static void test_sleep_active_input(void) {
         } else {
             assert(air_input_stop(d) && sleep_hid_stops==2 && !air_input_stop(d));
             assert(!d->interrupt_errors && !d->trackpad.errors && sleep_idle(disk));
+            struct xhci_device *drive=&xhci.devices[0];
+            assert(air_recovered && !sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            xhci.dcbaa[2]=xhci.dcbaa[4]=0;
+            op_write32(port_offset(2),0x206e1);
+            op_write32(port_offset(13),0x201343);
+            assert(sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            op_write32(port_offset(11),0x201203);
+            assert(!sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            air_had_lan=true;
+            assert(sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            op_write32(port_offset(14),0x1203);
+            assert(!sleep_topology(drive,XHCI_SLEEP_AIR72,0));
+            air_recovered=air_had_lan=false;
             d->trackpad.pending=true;
             assert(!sleep_idle(disk));
             d->trackpad.pending=false;

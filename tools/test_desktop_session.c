@@ -857,7 +857,7 @@ static void sleep_menu_policy(void) {
     global_menu_action(&s,GLOBAL_SLEEP);
     assert(sleep_requests==2 && !sleep_visible(&s) && !s.exiting && !s.end_action);
     struct sleep_check check={.start=1};
-    wifi_mock=(struct srv_wifi_snapshot){.owner=2,.generation=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    wifi_mock=(struct srv_wifi_snapshot){.adapter="Broadcom BCM4360",.owner=2,.generation=1,.count=1,.flags=SRV_WIFI_CONNECTED};
     wifi_update(&s);
     sleep_check_tick(&s,&check,1);
     sleep_result=SRV_ERR_BUSY;
@@ -870,19 +870,28 @@ static void sleep_menu_policy(void) {
     sleep_check_tick(&s,&check,18000001);
     assert(!check.since && !s.exiting);
     wifi_mock.generation=2;
-    wifi_mock.owner++;
+    wifi_update(&s);
     sleep_check_tick(&s,&check,20000001);
     assert(!check.since);
-    wifi_mock.owner--;
+    wifi_mock.owner++;
     sleep_check_tick(&s,&check,21000001);
     sleep_check_tick(&s,&check,26000001);
-    assert(check.done && s.exiting && sleep_requests==4);
+    assert(check.requested==2 && !check.done && !s.exiting && sleep_requests==5);
+    sleep_check_tick(&s,&check,32000001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.generation=3;
+    sleep_check_tick(&s,&check,32500001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.owner++;
+    sleep_check_tick(&s,&check,33000001);
+    sleep_check_tick(&s,&check,38000001);
+    assert(check.done && s.exiting && sleep_requests==5);
     s.exiting=false;
     check=(struct sleep_check){.start=1};
     sleep_check_tick(&s,&check,90000001);
-    assert(s.exiting && !check.requested && check.done && sleep_requests==4);
+    assert(s.exiting && !check.requested && check.done && sleep_requests==5);
     wifi_mock=(struct srv_wifi_snapshot){0};
-    puts("desktop-sleep: PASS bounded automatic menu request, busy retry, same owner and next lease before exit");
+    puts("desktop-sleep: PASS bounded automatic menu request, busy retry, two fresh owners and three leases before exit");
     puts("desktop-sleep: PASS hidden, busy, exiting, refused and queued once without closing Home");
 }
 static void supervised_shutdown_policy(void) {

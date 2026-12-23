@@ -612,7 +612,7 @@ static void air72_run_interval(struct air72_interval *interval, bool controller)
         return;
     }
     struct air72_controller owner = {.decoded=air72_gpio_decoded,
-        .desktop=interval->entry && scheduler_home_held()};
+        .desktop=interval->entry && scheduler_home_held(), .retained=interval->peers->retained};
     const struct air72_checkpoint checkpoint = {air72_armed_vector, interval, controller ? &owner : NULL};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
     if (interval->resumed) {
@@ -622,7 +622,7 @@ static void air72_run_interval(struct air72_interval *interval, bool controller)
     /* A failed observation can still leave a clean handback. Do not
      * enable interrupts with ACPI mode or a wake source left armed. */
     s3_air72_progress(7);
-    bool safe = !owner.unsafe && !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+    bool safe = !owner.unsafe && inw(0x1804)==(owner.retained?1:0) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
     if (interval->execute) {
         bool stable = air72_routes_intact(interval);
         console_printf("air72-resources: functions=%u bridges=%u stable=%u sleep=0\n",
@@ -715,18 +715,39 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         const struct acpi_table_info *fadt = air72_single_table(0x50434146);
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
-                      "Home will request sleep automatically after Wi-Fi connects. Leave the lid open.\n"
+                      "Home will sleep TWICE after Wi-Fi connects. Keep AC and USB attached.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
                       "If still dark, tap power ONCE and release. The panel stays off during recovery.\n"
-                      "After wake, wait for Wi-Fi. Home will exit automatically. Do not open applications.\n"
+                      "After BOTH wakes leave Home alone. Wait for automatic return to Ubuntu.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=44 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=45 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
     return air_prepared;
+}
+
+/* The first wake retained ACPI ownership, the DMA unit mapping and
+ * the same Home lease. Do not rerun AML, issue an SMI or re-enable
+ * downstream PCI functions. Consume only a completed first return. */
+extern bool xhci_air72_rearm(void);
+bool s3_air72_rearm(uint64_t pid) {
+    if (!air_online || air_saved_ticket!=2 || air_entry_ready || air_prepared ||
+        air_home_routes.captured || !air_trace.planned || air_trace.failed ||
+        air_trace.stage!=5 || !workspace_active() || !s3_air72_hold_display(pid)) return false;
+    bool dma=air_dma_ready();
+    bool acpi=inw(0x1804)==1 && !inw(0x1802);
+    bool paths=air_dormant_paths();
+    bool usb=dma && acpi && paths && xhci_air72_rearm();
+    console_printf("air72-retained: dma=%u acpi=%u paths=%u usb=%u\n",
+        (uint64_t)dma,(uint64_t)acpi,(uint64_t)paths,(uint64_t)usb);
+    if (!usb) return false;
+    air_saved_ticket=0;
+    air_trace.stage=0;
+    air_entry_ready=air_prepared=true;
+    return true;
 }
 
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
@@ -760,6 +781,8 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
     }
     bool cpu = s3_cpu_has_pat() && !(cr4 & ((1u << 12) | (1u << 17)));
     bool desktop = entry && s3_air72_hold_display(air_display_pid);
+    bool retained=desktop && air_online;
+    if (air_online && (!retained || air_saved_ticket)) return;
     bool sole = desktop ? vmm_kernel_root_current(root) : s3_root_admitted(root, false);
     /* LID0._PRW returns GPE 0x70 under both OS branches. GPE0 has
      * 16 status and 16 enable bytes. EC query delivery uses 0x4e. */
@@ -780,7 +803,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
     if (peers) check = AIR72_WAKE;
     bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE || check == AIR72_WAKE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
-        if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
+        if (facs != 0x8ad06000 || pm1!=(retained?1:0) || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !(desktop ? scheduler_home_held() && vmm_kernel_root_current(root) :
               s3_root_admitted(root, false)) || !timer_reference_ready()) {
             console_write("air72-events: refused=initial sleep=0\n");
@@ -788,13 +811,14 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         }
         struct air_pci_sample samples[PCI_MAX_DEVICES]={0};
         if(check==AIR72_WAKE)air72_pci_sample(samples,false);
-        struct air_peer_hold hold = {.wlan_parked=desktop};
+        struct air_peer_hold hold = {.wlan_parked=desktop,.retained=retained};
         bool acquired = !peers || air_peers_begin(&hold);
         if (peers)
             console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
                 (uint64_t)acquired, (uint64_t)hold.checked, (uint64_t)hold.attempted,
                 (uint64_t)hold.verified, (uint64_t)hold.failed_bus);
-        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold, .entry=entry, .execute=execute};
+        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold, .entry=entry, .execute=execute,
+                                          .routes={.retained=retained}};
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
             air72_run_interval(&interval, controller);

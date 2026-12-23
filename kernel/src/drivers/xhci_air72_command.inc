@@ -15,6 +15,27 @@ bool xhci_air72_reserve(struct xhci_sleep_ops ops) {
     return true;
 }
 
+/* Only a fully adopted and parked pair can authorize another HCRST.
+ * The live DCBAA and transfer buffers stay pinned across both cycles. */
+bool xhci_air72_rearm(void) {
+    uint64_t flags=event_irq_save();
+    struct xhci_device *d=sleep_input.disk;
+    bool ok=air_recovered && sleep_input.attempted && d && !sleep_source.old &&
+        !sleep_private && !sleep_pool && air_arena && xhci.dcbaa_phys==air_arena &&
+        air72_reset_attempted && !air72_reset_clean && air72_reset_armed &&
+        xhci.operational && air72_usb_owner(xhci.pci,true) && air72_legacy_quiet() &&
+        d->storage.block && sleep_idle_check(d->storage.block,NULL,d->storage.block) &&
+        sleep_topology(d,XHCI_SLEEP_AIR72,0);
+    uint64_t next=ok?pmm_alloc_frames_tagged(AIR_PAGES,PMM_FRAME_DMA):0;
+    if(next) {
+        air_arena=next;
+        air72_reset_attempted=false;
+        sleep_input.attempted=false;
+    }
+    event_irq_restore(flags);
+    return next!=0;
+}
+
 static void air72_fresh_rings(void) {
     /* HCRST consumed the old slots. Keep operational false so there
      * is no path from their software records to the new controller. */

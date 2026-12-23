@@ -2544,11 +2544,51 @@ as well as successful wake. Run `make test-air72-bcm4360 test-air72-events
 test-air72-peers test-air72-power-report` and
 `build/tests/xhci-host --integration-lifecycle` after building the host.
 
+### Revision 45 exercises two sleeps in one Home session
+
+Revision 44, release `199fccf851dbcab4`, saved session
+`0006635356e144d9-00`. The 12 hashes, six recovery checkpoints and
+power-button wake verified. Home PID 2 presented 80 more frames and
+the top case delivered 255 trackpad reports without errors. The second
+DHCP exchange completed in 184,746 microseconds. The operator exited
+Home manually. The clean exit verifies recovery, but automatic exit
+requires a separate acknowledgment. The old test waited for a Wi-Fi
+provider ID that the driver's rescan had already retired.
+
+The first wake left PCI functions 20 through 25 inaccessible. The
+camera and SSD lost BAR assignments and the upstream Thunderbolt
+switch lost its bridge window. The new park checks their identities,
+disabled commands, disabled parent paths, switch bus numbers and absent
+descendants. It compares the dormant BARs against fresh readings through
+entry. It never enables those devices. The Wi-Fi endpoint and active
+root resources still have to pass their own checks. A failed comparison
+prevents entry.
+
+Only the disk and top case had slots after recovery. Before a second
+sleep both must be parked with matching context pointers and no other
+slot. Bluetooth and the SD reader may have unaddressed links. Port 12
+can also have one if the first inventory qualified the AX88179. The
+controller uses a new pinned DMA arena and the panel takes a fresh
+baseline. Home keeps the first ACPI handoff, rechecks the kernel DMA
+mapping with interrupts masked and consumes the first mount ticket
+once. The second receipt must continue the exact first `link.log`.
+The collector saves `00000002-wake.log` and six numbered checkpoints.
+The verifier checks both timer returns, workspace generations 2 and 4,
+the same compositor with advancing frames, fresh sensor samples and
+three complete Wi-Fi leases.
+
+**Attended test.** Save work. Keep AC, the workspace drive and any
+detected AX88179 attached. Leave the lid open and the SD slot empty.
+Let Home run without opening apps or clicking Sleep. For each of two
+dark screens wait 15 seconds, then tap power once and release if still
+dark. Skip the tap if the machine is already waking or restarting.
+After the first wake, let Home reconnect and request the next sleep.
+After the second, wait for automatic exit to Ubuntu. If Home stays
+awake for two minutes, exit normally. If still dark 60 seconds after a
+tap, power off and restart. Photograph a persistent stop message.
+
 ## Remaining sleep work
 
-One physical S3 transition is enabled. Check the recovered PCI and USB
-state before admitting another controller reset. A new transition also
-needs separate pinned DMA storage, a fresh panel baseline, a new wake
-ticket and collection of the second set of receipts. Ordinary lid
-closure still uses connected idle. Busy audio streams, other removable
-devices, battery operation and S3 lid wake remain open.
+The two-cycle path needs physical validation. Ordinary lid closure
+still uses connected idle. Busy audio streams, other removable devices,
+battery operation and S3 lid wake remain open.

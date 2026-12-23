@@ -10,6 +10,7 @@ static struct {
     struct bdw_edp_source_image image;
     bool (*sleep)(void);
     unsigned step,command;
+    bool complete;
     uint32_t offset,value;
     struct {
         uint32_t vga,clock,buffer,transport,mask;
@@ -228,8 +229,10 @@ static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_sou
 }
 
 bool intel_air72_s3_cycle(bool (*sleep)(void)) {
-    if (!desk_s3 || panel_s3.step || !sleep || !desk_active() || !desk.parked ||
+    if (!desk_s3 || (panel_s3.step && !panel_s3.complete) || !sleep || !desk_active() || !desk.parked ||
         desk.saved_front>1 || !desk_vector(false)) return false;
+    /* Only a verified handback can be superseded by another baseline. */
+    __builtin_memset(&panel_s3,0,sizeof panel_s3);
     panel_s3.command=7;
     panel_s3.sleep=sleep;
     panel_s3.step=1;
@@ -250,7 +253,8 @@ bool intel_air72_s3_cycle(bool (*sleep)(void)) {
         .pch_pwm_data=desk_pwm.lit&0xffff0000u};
     __builtin_memcpy(image->phy,base->sample.phy,sizeof image->phy);
     bool ok=intel_bdw_edp_source_cycle(&source,image,base,panel_suspend,&panel_s3,&panel_s3.cycle);
-    return ok && panel_s3.step==8 && desk_live(DESK_ORIGINAL) && desk_vector(false);
+    panel_s3.complete=ok && panel_s3.step==8 && desk_live(DESK_ORIGINAL) && desk_vector(false);
+    return panel_s3.complete;
 }
 
 uint64_t intel_air72_s3_frames(void) { return desk.frames; }

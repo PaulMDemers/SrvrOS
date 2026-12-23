@@ -40,13 +40,20 @@ light errors. LKSB is write-only. Visual brightness is unconfirmed.
 Home PID 2 drew 95 new frames, rejoined Wi-Fi and exited cleanly. Ubuntu
 recognized Ethernet and Wi-Fi.
 
-The [next Air trial](../air72-sleep.md#revision-44-automates-home-sleep-and-return)
-automates Sleep and Exit Home. Keep the workspace on port 13 and the
-optional AX88179 on port 12. Tap power once after 15 seconds of darkness.
-This branch owns changes to the Air S3 event controller, post-reset
-xHCI input, PCI comparison and Home automation. The shared BCM4360
-controller supports a second sleep only after an explicit allowance
-and a durable link checkpoint. Physical entry is limited to one cycle.
+Revision 44, release `199fccf851dbcab4` from `d46ac7b22`, passed one
+automatic Sleep request, power-button wake and reconnection. In session
+`0006635356e144d9-00` all 12 hashes verified. Home drew 80 frames after
+wake. The operator exited manually. Automatic exit was waiting on the
+original Wi-Fi provider, which the post-wake rescan replaces.
+
+The [revision 45 trial](../air72-sleep.md#revision-45-exercises-two-sleeps-in-one-home-session)
+requests two sleeps in the same Home session. Keep AC, workspace USB
+and the optional AX88179 attached, lid open and SD slot empty. Tap power
+once after 15 seconds of darkness for each sleep. Leave Home alone
+between wakes and wait for automatic return to Ubuntu. The second
+request depends on a durable link checkpoint and a new Wi-Fi provider.
+PCI devices that lost assignments must stay disabled. xHCI must own
+only the workspace and top case. Two physical wakes remain unverified.
 Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
