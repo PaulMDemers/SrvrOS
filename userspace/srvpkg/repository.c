@@ -285,13 +285,24 @@ static int requires(const struct srv_package_receipt *a, const struct srv_packag
     return 0;
 }
 
-static const char *record_upgrade(int dir, const struct srv_package_listing *item, int mode) {
+static const char *record_upgrade(int dir, const struct srv_package_listing *item, int mode, int independent) {
     if (!mode) {
         printf("Installed dependency %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
         return NULL;
     }
     printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
-    return app_policy(dir, item, mode) ? NULL : "Updated, but could not renew automatic updates.";
+    if (!app_policy(dir, item, mode)) return "Updated, but could not renew automatic updates.";
+    /* Only an independent upgrade may be reversed by a single launch.
+     * Manual installs and update enrollment alone never create this record. */
+    if (independent) {
+        char name[SRV_BUNDLE_ID + 10], record[SRV_PACKAGE_RECOVERY_BYTES];
+        snprintf(name, sizeof(name), "rollback-%s", item->application);
+        int n = snprintf(record, sizeof(record), SRV_PACKAGE_RECOVERY_FORMAT,
+                         item->package.id, item->signer, item->current, item->previous);
+        if (n < 0 || (size_t)n >= sizeof(record) || !save_record(dir, name, record, (size_t)n, 0600))
+            return "Updated, but could not record the rollback target.";
+    }
+    return NULL;
 }
 
 /* Group connected pins, including multiple apps sharing one dependency.
@@ -326,7 +337,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         }
         if (!error) error = package_upgrade_set(home, group, count);
         if (!error) for (unsigned j = 0; j < count; j++) {
-            const char *warning = record_upgrade(dir, group[j].active, modes[j]);
+            const char *warning = record_upgrade(dir, group[j].active, modes[j], count == 1);
             if (warning) error = warning;
         }
         if (error) {
@@ -452,7 +463,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         }
         if (!error) error = package_upgrade(pkg, home, item);
         package_release(pkg);
-        if (!error) error = record_upgrade(dir, item, mode);
+        if (!error) error = record_upgrade(dir, item, mode, 1);
         if (error) {
             fprintf(stderr, "%s: %s\n", item->package.id, error);
             failure = "One or more automatic updates failed.";
@@ -588,7 +599,8 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
     static const char consent[] = "enabled\n";
     char record[sizeof(consent)];
     int cleanup = !strcmp(name, "auto-clean");
-    const char *label = cleanup ? "package cleanup" : "dependency removal";
+    const char *label = cleanup ? "package cleanup" :
+        !strcmp(name, "auto-rollback") ? "launch rollback" : "dependency removal";
     int enabled = package_read_record(dir, name, record, sizeof(record)) && !strcmp(record, consent);
     int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
     if (!strcmp(action, "enable")) {
@@ -622,7 +634,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
 
 const char *package_repository(const char *home, int argc, char **argv) {
     int removal = !strcmp(argv[1], "auto-remove");
-    int maintenance = removal || !strcmp(argv[1], "auto-clean");
+    int maintenance = removal || !strcmp(argv[1], "auto-clean") || !strcmp(argv[1], "auto-rollback");
     int sweep = maintenance && !strcmp(argv[2], "sweep");
     int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update") || (maintenance && !sweep));
     if (dir < 0 && sweep && errno == ENOENT) return NULL;
