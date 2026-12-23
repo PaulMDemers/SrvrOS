@@ -158,7 +158,7 @@ if __name__ == "__main__":
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
-                        help="replay the captured R11 IDs and synthetic words 4 through 21")
+                        help="replay the captured R11 IDs and synthetic words 4 through 22")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
@@ -199,7 +199,7 @@ if __name__ == "__main__":
                             # Only the two IDs come from the R11 archive.
                             with_ids = measured + identity
                             cases.append((binary, "--shadow-vendor", with_ids))
-                            for word in range(4, 22):
+                            for word in range(4, 23):
                                 cases.append((binary, f"--synthetic-word{word}", with_ids))
     for binary, mode, data in cases:
         run_case(binary, mode, data, cuts=args.cuts)
