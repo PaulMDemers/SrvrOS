@@ -93,6 +93,7 @@ static int rollback_group(const char *home, unsigned count, char **ids) {
     if (!error) for (unsigned i = 0; i < count; i++)
         printf("Activated %s %s-%u.\n", ids[i], items[i]->package.version, items[i]->package.revision);
     free(inventory);
+    if (!error) maintain_profile(home);
     return error ? fail(error) : 0;
 }
 
@@ -155,6 +156,7 @@ int main(int argc, char **argv) {
         if (error) return fail(error);
         printf("Activated %s %s-%u in profile %s.\n",
             release.id, release.version, release.revision, profile.id[0] ? profile.id : profile.home);
+        maintain_profile(home);
         return 0;
     }
     if (clean) {
