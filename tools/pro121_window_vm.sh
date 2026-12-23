@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 dir=build/pro121-window
+machine=q35
+memory=512M
+if [[ ${1:-} == --pair ]]; then
+    dir=build/pro121-pair-vm
+    machine=q35,max-ram-below-4g=1G
+    memory=2560M
+fi
 if [[ ${1:-} == --combined ]]; then dir=build/pro121-combined; fi
 if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
 if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
@@ -39,7 +46,7 @@ trial() {
     local cpus=$1 expected=$2 marker=$3 status=0
     cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
     cp "$tmp/table" "$tmp/ggtt"
-    timeout 120 qemu-system-x86_64 -machine q35 "${accel[@]}" -smp "$cpus" -m 512M \
+    timeout 120 qemu-system-x86_64 -machine "$machine" "${accel[@]}" -smp "$cpus" -m "$memory" \
         -nodefaults -device VGA -display none -nic none -no-reboot \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
         -drive if=pflash,format=raw,file="$tmp/vars" \
@@ -54,6 +61,21 @@ trial() {
         echo "unexpected VM exit $status" >&2
         tail -c 800 "$tmp/serial" >&2
         exit 1
+    fi
+    if [[ $dir == build/pro121-pair-vm && $cpus == 1 ]]; then
+        grep -Fxq 'PASS shared 1 GiB leaf split, 6 high runs, 19 table frames' "$tmp/result"
+        if [[ $marker == 'REFUSED incomplete '* ]]; then
+            ! grep -q 'PASS 8320 refills\|PMM baseline restored' "$tmp/result" || exit 1
+            if [[ $marker == 'REFUSED incomplete removal,'* ]]; then
+                ! grep -q 'PASS 4096 read-only' "$tmp/result" || exit 1
+                return
+            fi
+        fi
+        grep -Fxq 'PASS 8320 absent reads and 8320 absent writes, 12 neighbors intact' "$tmp/result"
+        grep -Fxq 'PASS 4096 read-only GGTT visits with both buffers absent, write and revocation faults verified' "$tmp/result"
+        if [[ $marker == 'REFUSED incomplete restoration,'* ]]; then return; fi
+        grep -Fxq 'PASS 8320 refills, 1 GiB leaf restored, all private and neighbor bytes verified' "$tmp/result"
+        grep -Fxq 'PASS pair and split-table PMM baseline restored' "$tmp/result"
     fi
     if [[ $dir == build/pro121-active && $marker == 'REFUSED corrupt '* ]]; then
         grep -Fxq 'PASS CPU1 joined kernel root' "$tmp/result"
@@ -125,6 +147,16 @@ refuse=2
 if [[ $multi == 1 || $dir == build/pro121-combined ]]; then cpus=2; refuse=1; fi
 trial "$cpus" 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
 trial "$refuse" 37 'REFUSED cpu count'
+if [[ $dir == build/pro121-pair-vm ]]; then
+    for action in removal restoration; do
+        cut=1
+        if [[ $action == restoration ]]; then cut=2; fi
+        sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
+        mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
+        trial 1 37 "REFUSED incomplete $action, pair retained"
+    done
+    mcopy -o -i "$disk" "$tmp/limine.conf" ::/limine.conf
+fi
 # Valid address and alias count, different flags in the very last PTE.
 printf '\003' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
 trial "$cpus" 37 'REFUSED digest after cleanup'

@@ -1,4 +1,4 @@
-/* Private IDT. Only the two exact fault sites, address and error codes
+/* Private IDT. Only the exact fault sites, address and error codes
  * below may resume. The probes return zero if the access succeeded. */
 .text
 .global pro121_window_write, pro121_window_read, pro121_window_fault
@@ -10,10 +10,26 @@ pro121_window_read:
     movl (%rdi),%eax
     xor %eax,%eax
     ret
+#ifdef SRVROS_PRO121_PAIR_VM
+.global pro121_absent_write
+pro121_absent_write:
+    movl $0,(%rdi)
+    xor %eax,%eax
+    ret
+#endif
 pro121_window_fault:
     movq %cr2,%rax
     cmpq %rdi,%rax
     jne abort_fault
+#ifdef SRVROS_PRO121_PAIR_VM
+    leaq pro121_absent_write(%rip),%rax
+    cmpq %rax,8(%rsp)
+    jne check_protected
+    cmpq $2,(%rsp)
+    jne abort_fault
+    jmp recovered
+check_protected:
+#endif
     leaq pro121_window_write(%rip),%rax
     cmpq %rax,8(%rsp)
     jne check_read

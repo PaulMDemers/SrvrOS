@@ -19,6 +19,9 @@ extern volatile uint64_t limine_base_revision[];
 extern volatile struct limine_memmap_request memmap_request;
 extern volatile struct limine_hhdm_request hhdm_request;
 extern void gdt_init(void),pro121_window_fault(void);
+#ifdef SRVROS_PRO121_PAIR_VM
+extern int pro121_absent_write(uint64_t);
+#endif
 extern int pro121_window_read(uint64_t),pro121_window_write(uint64_t);
 extern int memcmp(const void *,const void *,size_t);
 extern void *memset(void *,int,size_t);
@@ -201,8 +204,22 @@ static void blocked_switch(void),handoff(void);
 static bool inspect(struct request);
 #include "pro121_smp_trial.inc"
 #endif
+#ifdef SRVROS_PRO121_PAIR_VM
+static bool pair_scanning,pair_reading;
+static void pair_context(void);
+#endif
 static bool inspect(struct request r) {
-    if(!valid(r) || reserved_guard.io_borrower)return false;
+    if(!valid(r))return false;
+#ifdef SRVROS_PRO121_PAIR_VM
+    /* Keep the pair's exclusion pin between reads. Only the next page
+     * of the two ordered sweeps may borrow the slot, without nesting. */
+    if(pair_scanning) {
+        if(pair_reading || serial!=completed+3 || r.page!=bar+4096ull*(completed%2048))return false;
+        pair_context();
+        pair_reading=true;
+    } else
+#endif
+    if(reserved_guard.io_borrower)return false;
     branch(0);
     CHECK(vmm_reserved_guard_check(&guard,&inventory,&detail));
     reserved_guard.io_borrower=&serial;
@@ -226,6 +243,10 @@ static bool inspect(struct request r) {
         CHECK(pro121_window_write(SLOT)==1);
         unique(r);
     }
+#ifdef SRVROS_PRO121_PAIR_VM
+    if(serial)CHECK(pro121_window_write(SLOT)==1);
+    if(pair_scanning && !completed)CHECK(!inspect(r) && !vmm_reserved_guard_close(&guard,&inventory,&detail));
+#endif
     for(unsigned i=0;i<1024;i++)scratch[i]=((const volatile uint32_t *)SLOT)[i];
     unique(r);
 #ifdef SRVROS_PRO121_SMP_VM
@@ -234,10 +255,19 @@ static bool inspect(struct request r) {
     CHECK(vmm_unmap_page_in_space_impl(r.root,SLOT,&old) && old==r.page);
     branch(0);
     CHECK(pro121_window_read(SLOT)==1);
+#ifdef SRVROS_PRO121_PAIR_VM
+    CHECK(pro121_absent_write(SLOT)==1);
+#endif
 #ifdef SRVROS_PRO121_SMP_VM
     remote_revoke();
 #endif
     CHECK(vmm_reserved_guard_check(&guard,&inventory,&detail));
+#ifdef SRVROS_PRO121_PAIR_VM
+    if(pair_scanning) {
+        pair_context();
+        pair_reading=false;
+    } else
+#endif
     reserved_guard.io_borrower=NULL;
     ++serial;
     return true;
@@ -290,6 +320,9 @@ static void exercise(void) {
 }
 #ifdef SRVROS_PRO121_SCHEDULE_VM
 #include "pro121_schedule_trial.inc"
+#endif
+#ifdef SRVROS_PRO121_PAIR_VM
+#include "pro121_pair_vm.inc"
 #endif
 _Noreturn void pro121_window_vm_start(void) {
     __asm__ volatile("cli");
@@ -349,12 +382,18 @@ _Noreturn void pro121_window_vm_start(void) {
     start_peer();
 #endif
     exercise();
+#ifdef SRVROS_PRO121_PAIR_VM
+    pair_hide();
+#endif
     struct pro121_efi_expected x={.synthetic=true,.nonce=1,.exited=2,.page=0x203000,.smi=5};
     CHECK(pro121_collect(&model,&x));
     x.initial=x.live;
     struct pro121_reader live=model;
     live.words=words;
     CHECK(pro121_collect(&live,&x) && completed==4096 && serial==4099);
+#ifdef SRVROS_PRO121_PAIR_VM
+    pair_restore();
+#endif
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail) && !reserved_guard.owner);
 #ifdef SRVROS_PRO121_SCHEDULE_VM
     schedule_finish();
@@ -371,6 +410,9 @@ _Noreturn void pro121_window_vm_start(void) {
 #endif
 #ifdef SRVROS_PRO121_SMP_VM
     peer_teardown();
+#endif
+#ifdef SRVROS_PRO121_PAIR_VM
+    pair_free();
 #endif
     release();
     CHECK(free==pmm_free_frames() && !(reserved_guard_flags()&512) && read_cr3()==kernel_cr3);

@@ -150,9 +150,60 @@ The test covers both desktop and shadow table layouts by excluding the
 whole GGTT. A new reference could otherwise appear in an unrelated
 entry. This guard cannot control indexed port I/O, direct table writes
 outside the VMM, hidden firmware, external DMA or cached device
-translations. Before considering native use, validate real guest CPU
-faults, translation invalidation and table lifetime in a VM. A live
-desktop would also need a separate writer lifetime for the back buffer.
+translations. The following guest test exercises CPU faults and local
+invalidation. A live desktop still needs a bounded writer lifetime for
+the back buffer.
+
+## Single-CPU guest faults and restoration
+
+Run `make vm-pro121-pair` on the Linux development host. This builds
+only a [standalone diagnostic](../../kernel/diagnostics/pro121_pair_vm.inc)
+and runs a disposable Q35 guest with OVMF, a synthetic 8 MiB ivshmem
+table, no passthrough and no network. The tested configuration used
+KVM, 2,560 MiB guest RAM and 1 GiB below the PCI gap. It requires
+1 GiB page support and the expected Limine high-memory mapping. A
+different layout must refuse the trial.
+
+The guest places the six runs above 4 GiB in a **shared** 1 GiB
+direct-map leaf. Each slot has 1,400 + 1,400 + 1,360 pages, with
+one extra allocated neighbor on each end of each run. Only the
+guest CPU accesses these pages. The fixture fills each 64-bit word
+with an address-dependent value and reserves 19 additional page-table
+frames, one directory and 18 leaf tables.
+
+* First split the warmed supervisor mapping without changing its
+  translations. Check the leaf attributes and all contents. Reload
+  CR3 after each size change with PCID and global target leaves
+  excluded. Use INVLPG after clearing or replacing each 4 KiB entry.
+* After removal require 8,320 read and 8,320 write faults. The
+  [private handler](../../kernel/diagnostics/pro121_window_fault.S)
+  checks the faulting instruction, CR2 and the exact error code.
+  Absent reads require 0, absent writes 2 and protected writes 3.
+  An unexpected success or fault fails the run.
+* Keep the same exclusion pin across two ordered passes over all
+  2,048 synthetic GGTT pages. Each visit has one supervisor read-only
+  view. Check the protected write fault and both absent faults after
+  revocation. The harness also compares the entire table file after
+  every guest. The three preliminary sentinel visits account for
+  the other three of 4,099 revocations.
+* Verify both private spans are still absent and all 12 guard pages
+  are intact. Refill the small leaves, verify the data, restore the
+  original large entry and compare all 32.5 MiB and neighbors again.
+  Check the table allocation is detached before dropping the guard.
+  Require the free-frame count to recover exactly.
+
+The five boots cover normal completion, wrong CPU count, omission
+of the second slot's last padding page during removal and restoration,
+and an altered synthetic table digest. Both omission cases run the
+same whole-root checks as the successful path and stop with the
+pair and table storage held through guest exit. The altered input
+case is a read-only comparison and rejects the digest after cleanup.
+
+These checks validate the single guest CPU's observed behavior. They
+do not measure TLB eviction counts, establish remote invalidation,
+prove device visibility or supply hardware grants. The next CPU-side
+test is to prime a second guest CPU's translations and require its
+invalidation and fault acknowledgements before release or frame reuse.
 
 ## Firmware and DMA coverage of the cache boot
 

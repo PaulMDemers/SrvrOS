@@ -13444,3 +13444,35 @@ Verify invalidation, absent private RAM and table access, neighboring
 translations, restoration and retention on uncertainty with synthetic
 graphics only. No production scheduling, USB, physical display, GPU
 reset, retirement, PSR, VT-d, SSD, Wi-Fi or native boot changes.
+
+### 2026-12-23 · Guest private-pair fault results
+
+[Single-CPU VM verification](macbookpro12-1-flip-evidence.md#single-cpu-guest-faults-and-restoration)
+passed with QEMU/KVM, Q35, OVMF and synthetic graphics. The original
+1 GiB mapping covered all six high-memory runs in this guest. After
+splitting and revoking the private leaves, 8,320 reads and 8,320 writes
+faulted as expected. Both synthetic GGTT sweeps ran under the same pin.
+All bytes, 12 neighbors, the original leaf and the allocator baseline
+were verified after restoration.
+
+The VM rejected two CPUs, incomplete removal, incomplete restoration
+and an incorrect digest. The two partial cases retained all allocations
+and the guard. The original window guest also passed its three boots.
+The host pair test passed all 20 fault cases and the cache suite passed.
+
+```sh
+make -j2 vm-pro121-pair
+make -j2 vm-pro121-window
+make -j2 test-pro121-pair-vmm test-pro121-cache
+```
+
+Tested guest ELF SHA-256
+`cb53d1f84e5b8e8145efc1dcd4860f4c7fa171d62e6db88f5cdd54afca46bb47`.
+Matched checkout pins were apps `0f24b0aacbbc57a24a9471d34584bfb965d23e71`,
+widgets `4c05fc09ce101ee503b26c2b84580a0916a1bded` and ports
+`d1868d11259b5c72c0c93de617ab3ff37a00906a`. No companion changes.
+
+The trial granted no hardware rights. No native boot or installation,
+display or PSR changes, GPU reset, retirement or VT-d activation.
+Production scheduling and USB timing are unchanged. The guest had no
+access to the physical SSD, GPU or Wi-Fi device.
