@@ -1206,9 +1206,18 @@ It then publishes a separate checksummed `active` catalog and retires the
 journal. Changes across paths are visible in stages. Older catalogs and
 pending transactions remain readable. Use the updated installer for recovery.
 
-After an interruption run `srvpkg system recover` before launching software,
-then `srvpkg system check`. A valid journal with the old, missing or torn
-active catalog restores the old selection, including an empty first install.
+On a normal system boot, init checks for a pending journal before running
+`/fat/etc/init.sh`. If present, init runs `/usr/bin/srvpkg system recover`
+and waits for success and journal removal. No network or mirror policy is
+needed. A missing publisher key or failed recovery holds services and
+leaves the monitor available. Preserve the disk, resolve the reported
+problem and boot with the original trusted image. Never delete the journal
+to force startup.
+
+If an installer stops while the system is running, run `srvpkg system recover`
+before launching software, then `srvpkg system check`. A valid journal with
+the old, missing or torn active catalog restores the old selection,
+including an empty first install.
 An exact match with the new catalog retains the new release after checking
 its signed archives and installed files. Recovery can itself be interrupted
 and retried. Conflicting catalogs, damaged journals, unreadable records or
