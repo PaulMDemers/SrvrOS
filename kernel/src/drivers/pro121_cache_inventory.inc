@@ -3,7 +3,9 @@
 #if defined(SRVROS_PRO121_WAKE) || defined(PRO121_STREAMLINED)
 #error The cache inventory requires the passive private-pair image
 #endif
-enum { CACHE_GROUPS=3, CACHE_VIEWS=9 };
+#include "pro121_cache_targets.h"
+_Static_assert(PAIR_FIRST==65536 && PAIR_FIRST+PAIR_STEP==69760 && P121_SPAN==4160,
+               "recheck passive GGTT inventory geometry");
 struct cache_run {
     uint64_t base,epoch,serial;
     struct vmm_alias_observation leaf;
@@ -16,17 +18,6 @@ struct cache_sample {
     bool complete;
 };
 static struct cache_sample census[2];
-
-/* Shadow rehearsal starts at GPU pages 65536 and 69760. The shared
- * desktop uses 512 and 544 MiB. Include the partially shared last PTE
- * page in each case, and both translation control pages. */
-static struct vmm_physical_span cache_target(unsigned group,unsigned slot) {
-    if(group==2)return (struct vmm_physical_span){slot?0xc0101000:0xc0004000,1};
-    unsigned first=group?pair_range(slot).first:(slot?139264:131072);
-    unsigned page=first/512;
-    return (struct vmm_physical_span){0xc0800000ull+4096ull*page,
-        (first+P121_SPAN+511)/512-page};
-}
 
 static bool cache_holds(const struct private_trial *t,unsigned n) {
     if(n>1 || t->phase!=2+n || t->created!=6 || t->returned || t->watch.hits ||
@@ -81,10 +72,8 @@ static bool cache_finish(const struct private_trial *t,const struct pro121_cpu *
     r->strict=r->effective=255;
     for(;r->group<CACHE_GROUPS;r->group++) {
         struct vmm_physical_span q[2];
-        for(unsigned i=0;i<2;i++) {
-            q[i]=cache_target(r->group,i);
-            if(q[i].pages!=(r->group==2?1:CACHE_VIEWS) || !cache_masks(r,s,q[i]))return false;
-        }
+        if(!cache_targets(r->group,q))return false;
+        for(unsigned i=0;i<2;i++)if(!cache_masks(r,s,q[i]))return false;
         struct vmm_alias_inventory inventory={0};
         struct vmm_unmapped_detail d={0};
         if(!vmm_diagnostic_kernel_physical_unmapped(r->root,q,2,39,cpu->ram,cpu->count,&inventory,&d)) {
@@ -99,7 +88,7 @@ static bool cache_finish(const struct private_trial *t,const struct pro121_cpu *
         }
     }
     static struct x86_cache_snapshot after;
-    if(r->done!=6 || r->pages!=38 || !r->strict || !cache_holds(t,n) ||
+    if(r->done!=6 || r->pages!=CACHE_TARGET_PAGES || !r->strict || !cache_holds(t,n) ||
        !x86_cache_snapshot(&after,io) || !x86_cache_equal(s,&after) ||
        after.begin_us<s->end_us || after.end_us-r->begin>250000 ||
        !vmm_diagnostic_sole_kernel_root(r->root) || !p121_ring_held() ||

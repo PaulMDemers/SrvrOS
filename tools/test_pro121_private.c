@@ -17,9 +17,6 @@ static void check_census(struct private_trial *trial,unsigned n) {
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     struct cache_sample *r=&census[n];
     assert(x86_cache_snapshot(&cpu.before,&io));
-    assert(cache_target(0,0).physical==0xc0900000 && cache_target(0,1).physical==0xc0910000);
-    assert(cache_target(1,0).physical==0xc0880000 && cache_target(1,1).physical==0xc0888000);
-    assert(cache_target(2,0).physical==0xc0004000 && cache_target(2,1).physical==0xc0101000);
     for(unsigned i=0;i<6;i++) {
         struct scanout_memory_hold *h=&trial->band[i].hold[n];
         h->fault=true;
@@ -34,7 +31,7 @@ static void check_census(struct private_trial *trial,unsigned n) {
     *r=(struct cache_sample){0};
     walks=reads=roots=fault=0;
     assert(private_cpu_views(trial,&cpu,4096) && r->complete && r->done==6);
-    assert(r->pages==38 && r->strict==0x88 && r->effective==255 && walks==3);
+    assert(r->pages==37 && r->strict==0x88 && r->effective==255 && walks==3);
     assert(!private_cpu_views(trial,&cpu,4096));
     if(n) {
         struct cache_sample bad=*r;
@@ -51,7 +48,7 @@ static void check_census(struct private_trial *trial,unsigned n) {
             bad.run[i].leaf.no_execute^=1;
             assert(!cache_same(census,&bad));
         }
-        puts("PASS cache checkpoints, 8320 high RAM pages, 38 prospective pages and refusal paths");
+        puts("PASS cache checkpoints, 8320 high RAM pages, 37 distinct prospective pages and refusal paths");
     }
 }
 #endif

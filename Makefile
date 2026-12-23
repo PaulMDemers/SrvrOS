@@ -11122,11 +11122,15 @@ test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
 .PHONY: test-pro121-cache
 test-core: test-pro121-cache
-test-pro121-cache: build/tests/pro121-cache$(HOST_EXE)
+test-pro121-cache: build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)
 	$<
+	$(word 2,$^)
 	$(PYTHON) tools/test_pro121_cache_trial.py
 build/tests/pro121-cache$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY
-build/tests/pro121-cache$(HOST_EXE): tools/pro121_cache_fixture.inc kernel/src/drivers/pro121_cache_inventory.inc kernel/src/x86_cache.c kernel/include/srvros/vmm.h kernel/include/srvros/x86_cache.h
+build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+build/tests/pro121-cache$(HOST_EXE): kernel/src/drivers/pro121_cache_targets.h tools/pro121_cache_fixture.inc kernel/src/drivers/pro121_cache_inventory.inc kernel/src/x86_cache.c kernel/include/srvros/vmm.h kernel/include/srvros/x86_cache.h
 build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(CACHE_TEST_FLAGS) -DSRVROS_PRO121_DESKTOP_MODEL -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@

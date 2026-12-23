@@ -134,16 +134,18 @@ No step here authorizes a native write, reset, retirement or VT-d change.
 ## Passive native inventory profile
 
 The dedicated `pro121-cache` image checks both prospective layouts.
-Each of the four intervals touches nine table pages. The second shadow
-interval starts 128 entries into a table page, so compute the first and
-last covered page independently. The two shared control pages bring
-the total to 38 distinct physical pages.
+The desktop intervals cover 18 table pages. The shadow intervals
+touch nine pages each and share GGTT page 136. The first uses entries
+0–63 of that page and the second starts at entry 128. Include the
+whole shared page once in both the cache evaluation and the VMM
+query. The shadow spans therefore cover 9 + 8 distinct pages. The
+35 table pages and two control pages total 37 physical pages.
 
 At both existing unbound checkpoints, the private allocator holds all
 six bands while the observer checks their allocation epochs, tags,
 physical ranges, sole CPU root, supervisor-only writable direct aliases
 and WB type across every MTRR boundary. It records leaf sizes, NX and
-PAT index. It intersects strict and effective UC masks across all 38
+PAT index. It intersects strict and effective UC masks across all 37
 pages for all eight PAT entries, requiring no existing CPU aliases of
 these pages. A missing writer leaf is intentional. The observer uses
 whole-root absence checks and never creates a view of its own. A

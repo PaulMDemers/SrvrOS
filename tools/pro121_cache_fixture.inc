@@ -39,7 +39,8 @@ bool vmm_diagnostic_kernel_physical_unmapped(uint64_t root,const struct vmm_phys
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
     (void)ram;(void)nr;(void)out;
     assert(root==4096 && count==2 && bits==39);
-    assert(q[0].pages==q[1].pages && q[0].pages==(walks==2?1u:9u));
+    assert(q[0].pages==(walks==2?1u:9u) && q[1].pages==q[0].pages-(walks==1));
+    assert(q[0].physical+4096ull*q[0].pages<=q[1].physical);
     if(++walks==fault){d->walk.reason=VMM_ALIAS_PRESENT;d->bytes=4096;return false;}
     return true;
 }

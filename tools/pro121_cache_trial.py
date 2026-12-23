@@ -74,7 +74,7 @@ def checkpoints(text):
         require(all(t in (0, 1, 4, 5, 6, 7) for t in types), 'invalid PAT')
         strict = sum(1 << b for b, t in enumerate(types) if t == 0)
         effective = sum(1 << b for b, t in enumerate(types) if t != 1)
-        require(strict and rows[i+8] == 'pro121-cache: complete=1 runs=6 absent_groups=3 pages=38 '
+        require(strict and rows[i+8] == 'pro121-cache: complete=1 runs=6 absent_groups=3 pages=37 '
                 f'strict={strict} effective={effective} writes=0 grant=0', 'incomplete UC or alias evidence')
         current = []
         for j in range(6):
@@ -90,7 +90,7 @@ def checkpoints(text):
     require(rows[20].startswith('pro121-private: phase=6 reason=0 ') and
             rows[21] == 'pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0',
             'missing release or ring protection')
-    return dict(wb_pages=8320, absent_table_pages=36, absent_controls=2,
+    return dict(wb_pages=8320, absent_table_pages=35, absent_controls=2,
                 strict_uc_indices=[i for i in range(8) if strict & (1 << i)],
                 effective_uc_indices=[i for i in range(8) if effective & (1 << i)],
                 elapsed_us=elapsed, grants=0, gpu_visibility_verified=False, flip_allowed=False)
