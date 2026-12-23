@@ -12982,3 +12982,12 @@ changing the diagnostic. No production or hardware policy changes.
 - exit.log SHA-256 `d8c49b010b551880f31f9c9b41b82c9d3fa9899e0dcf91847cdc01f22cc48c94`
 - return.json SHA-256 `80c3a6801a8238ca92aebe05d776f81b8e9536784a213a7c2f71c0bbf3e4160d`
 - manual.csv SHA-256 `6ea9f600a54f75514f955e172af62f1aa8ee02792cf2b0c55755b6df49c95a84`
+
+### 2026-12-23 · Private graphics memory simulation scope
+
+Starting at b5118ee20, checked against origin/main 1938b55b6. Connect
+the Pro host desktop fixture to the existing scanout interval registry.
+Model both 4,160-page slots, partial GGTT pages and checked cleanup.
+Scope is the host test tools and their Makefile rule. Next checkpoint
+is host rotation, fault injection and Air regressions. No native grants,
+driver changes, boot staging or physical testing.
