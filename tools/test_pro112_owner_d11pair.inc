@@ -1,5 +1,5 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Shadow words 0, 1 and 4 through 9 are synthetic. */
+ * injecting a fault. Shadow words 0, 1 and 4 through 10 are synthetic. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
