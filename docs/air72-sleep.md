@@ -2283,10 +2283,34 @@ After wake, check Wi-Fi and play one test tone in Settings. Confirm
 normal sound, drag Settings briefly and exit Home. A clean return alone
 does not establish that the operator heard the tone.
 
+### Revision 37 retains the SMC worker
+
+Revision 36 restored the running audio worker and completed two test
+tones on the Air. Revision 37 transfers the startup keyboard light
+signal to the ordinary SMC worker before Home opens. The worker reads
+AC and battery state, fan speed, lid position and keyboard light metadata.
+The foreground freezes Home and tries to hold the worker at a complete
+AC bracket with no pending command, undecoded reply or light change.
+Retry within the existing startup deadline. The signal code can use the
+transport for failure reporting only while the worker is held.
+
+On wake, verify the LKSB key metadata while the worker is still parked.
+Discard the prior battery cache, fan and lid observations, and keyboard
+light baseline. Resume the same worker with a new battery epoch. Allow
+up to five seconds for fresh AC and battery data, the fan, LKSB metadata
+and two consistent open lid readings. The keyboard light remains
+write-only. F5 establishes off before the first F6 request.
+
+Run `make test-smc test-air72-power-report`. Check `air72-smc-park`
+before the audio fence and `air72-smc-fresh` after audio restore and
+before the services checkpoint. The epoch advances once and the battery
+generation increases. After wake, check the AC percentage and Wi-Fi.
+Press F5, F6 and F5 with a brief pause between keys. Play a test tone
+and exit Home. Check the light and battery summaries at exit.
+
 ## Remaining sleep work
 
-Validate revision 36 on the Air. It targets one transition during startup.
+Validate revision 37 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
-requires quiescing active input, removable devices, audio streams, SMC
-sampling and the associated radio, then supporting repeated cycles and
-lid wake.
+requires quiescing active input, removable devices, audio streams and
+the associated radio, then supporting repeated cycles and lid wake.

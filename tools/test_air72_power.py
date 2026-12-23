@@ -595,11 +595,11 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
-                    version = b"revision=36"
+                    version = b"revision=37" if smc else b"revision=36"
                     data = data.replace(b"frozen=1\n", b"frozen=1\n"+audio[0])
                     data = data.replace(b"air72-home-resume:", audio[1]+b"air72-home-resume:")
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
@@ -627,6 +627,23 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         quiet = b"air72-audio-park: quiet=1\n"
         retained = b"air72-audio-restore: retained=1\n"
         self.assertTrue(check_cache(mtrr, True, pointer=capture+pad, audio=(quiet, retained)))
+        parked = b"air72-smc-park: epoch=1 generation=4 fan=3 lid=10\n"
+        fresh = b"air72-smc-fresh: epoch=2 generation=5 fan=1 lid=2\n"
+        def power_check(pre, post):
+            return check_cache(mtrr, True, pointer=capture+pad, audio=(pre, post), smc=True)
+        self.assertTrue(power_check(parked+quiet, retained+fresh))
+        for bad in (b"", parked*2, parked.replace(b"lid=10", b"lid=1"), fresh):
+            with self.assertRaises(ValueError):
+                power_check(bad+quiet, retained+fresh)
+        for bad in (b"", fresh*2, fresh.replace(b"epoch=2", b"epoch=3"),
+                    fresh.replace(b"generation=5", b"generation=4"), fresh.replace(b"fan=1", b"fan=0"),
+                    fresh.replace(b"lid=2", b"lid=1")):
+            with self.assertRaises(ValueError):
+                power_check(parked+quiet, retained+bad)
+        with self.assertRaises(ValueError):
+            power_check(quiet+parked, retained+fresh)
+        with self.assertRaises(ValueError):
+            power_check(parked+quiet, fresh+retained)
         for bad in ((b"", retained), (quiet, b""), (quiet*2, retained), (quiet, retained*2),
                     (quiet.replace(b"1", b"0"), retained), (quiet, retained.replace(b"1", b"0"))):
             with self.assertRaises(ValueError):

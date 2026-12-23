@@ -12,13 +12,12 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 35 resumed Home, connected Wi-Fi, completed a test tone and
-exited cleanly. The operator reported success. Both Air7,2 Home builds
-service trackpad transfers during frame waits. The next
-[attended test](../air72-sleep.md#revision-36-retains-the-audio-worker)
-starts the audio worker before sleep and restores it in the same session.
-The change covers the Air7,2 CS4208, its PCI command and the existing
-Air7,2 sleep verifier. Ordinary lid closure still uses connected idle.
+Revision 36 resumed the same audio service, completed both test tones
+and returned to Ubuntu cleanly. The operator reported success. The next
+[attended test](../air72-sleep.md#revision-37-retains-the-smc-worker)
+carries the battery, fan, lid and keyboard light worker through S3.
+The Air7,2 path uses the shared SMC transport and checks fresh readings
+before releasing Home. Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
@@ -791,7 +790,19 @@ after wake without establishing a whole-session frame or latency bound.
 Revision 36 retains the idle audio service across S3. The Air7,2
 controller must be in polling mode with DMA disabled at PCI capture.
 The worker stays paused through controller reset and muted route discovery.
-The physical test of this path is pending.
+Release `577e63fd7a461765` at `9a9673a51` saved session
+`00066343f584cc90-00`. All 12 hashes and recovery verified. The Air
+parked the audio worker, restored it and completed two tests with
+zero errors. Home PID 2 presented 895 more frames and exited cleanly.
+Wi-Fi reached the connected worker loop. All 2,227 trackpad reports
+decoded cleanly. The 31 adjacent drag intervals peaked at 19.09 ms.
+The operator reported that everything worked nicely.
+
+Revision 37 starts the Air7,2 SMC worker before S3. Hold it between
+complete samples and rediscover the sensor keys on wake. Require a
+new battery cache epoch, a later generation, AC, a fan sample, matching
+keyboard light metadata and two consistent open lid readings before
+Home runs again. The physical check is pending.
 
 ## Unified Home on Air7,2
 

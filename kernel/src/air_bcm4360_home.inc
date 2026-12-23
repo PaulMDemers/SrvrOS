@@ -36,7 +36,10 @@ static void home_services_start(void) {
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
     home_services=true;
     thermal_init();
-    bcm_battery_started=smc_air72_home_init(true);
+#ifdef SRVROS_AIR72_S3_HOME
+    if(!home_sleep_requested)
+#endif
+        bcm_battery_started=smc_air72_home_init(true);
     gui_light_air72();
 #ifdef SRVROS_AIR72_S3_HOME
     if(!home_sleep_requested)
@@ -127,7 +130,10 @@ static bool bcm_desktop_start(void) {
         if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
 #ifdef SRVROS_AIR72_S3_HOME
-            else if(home_sleep_requested)audio_init_air72();
+            else if(home_sleep_requested) {
+                bcm_battery_started=smc_air72_signal_release() && smc_air72_home_init(true);
+                audio_init_air72();
+            }
 #endif
             else home_services_start();
 #ifdef SRVROS_AIR71_CONNECTED

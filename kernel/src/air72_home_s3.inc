@@ -1,6 +1,7 @@
 /* One attended sleep at the first desktop, before handing STA its
  * rings. The radio worker waits in BCM_OPEN_HOME throughout. Home has
  * its real PID and native presentation lease but no input worker yet. */
+#include "drivers/smc_air72_sleep.h"
 extern bool intel_air72_s3_cycle(bool (*sleep)(void));
 extern void intel_air72_s3_report(void);
 extern uint64_t intel_air72_s3_frames(void);
@@ -94,16 +95,23 @@ static void air72_home_cost(const char *phase) {
 static void air72_home_suspend(void) {
     uint64_t start=timer_monotonic_us();
     uint64_t pid=bcm_home_pid;
+    struct air72_power_sample before={0};
     bool held=false;
     while (home_attached && bcm_home_ready && bcm_state()==BCM_OPEN_HOME &&
            bcm_job.caller==scheduler_current_thread_id() && bcm_job.owner &&
            timer_monotonic_us()-start<10000000 && bcm_desktop_turn()) {
         if (timer_monotonic_us()-start<2500000 || !gui_server_is_owner(pid) ||
             !workspace_suspend_ready() || !scheduler_home_hold()) continue;
+        if (!bcm_battery_started || !smc_air72_sleep_hold(&before)) {
+            scheduler_desktop_thaw();
+            continue;
+        }
         held=true;
         break;
     }
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
+    console_printf("air72-smc-park: epoch=%u generation=%u fan=%u lid=%u\n",
+        before.epoch,before.generation,before.fan,before.lid);
     bool quiet=held && audio_air72_park();
     console_printf("air72-audio-park: quiet=%u\n",(uint64_t)quiet);
     if (!quiet || !workspace_log_s3_prepare(false))
@@ -146,7 +154,15 @@ static void air72_home_suspend(void) {
     bool audio=audio_air72_restore();
     console_printf("air72-audio-restore: retained=%u\n",(uint64_t)audio);
     if (!audio) air72_end_trial();
-    bool smc=smc_air72_signal_release();
+    struct air72_power_sample after={0};
+    bool smc=smc_air72_sleep_resume();
+    uint64_t wait=timer_monotonic_us();
+    while (smc && !smc_air72_sleep_sample(&after))
+        smc=timer_monotonic_us()-wait<5000000 && bcm_desktop_turn();
+    console_printf("air72-smc-fresh: epoch=%u generation=%u fan=%u lid=%u\n",
+        after.epoch,after.generation,after.fan,after.lid);
+    if (!smc || after.epoch!=before.epoch+1 || after.generation<=before.generation)
+        air72_end_trial();
     home_services_start();
     struct srv_audio_status sound;
     audio_status(&sound);
