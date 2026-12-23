@@ -289,6 +289,12 @@ class PackageTest(unittest.TestCase):
         self.native("install", dependent, failure="dependency")
         self.native("install", self.output)
         self.native("install", dependent)
+        self.assertIn("Checked 2 package(s) and 1 active dependency pin", self.native("check"))
+        shown = self.native("show", self.metadata["id"])
+        self.assertIn("Requires: org.example.sketch-tools 1.2.0-1", shown)
+        self.assertIn(hashlib.sha256(dependent.read_bytes()).hexdigest(), shown)
+        self.assertIn("Active org.example.tools-package 1.2.0-1 requires org.example.sketch-tools 1.2.0-1",
+                      self.native("why", required["id"]))
         self.native("remove", required["id"], failure="dependency")
         self.bundle_manifest.write_bytes(srvpkg.json_bytes(app))
         self.metadata = {**base, "revision": 2}

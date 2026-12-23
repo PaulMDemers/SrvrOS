@@ -66,6 +66,17 @@ struct srv_package_inventory {
     unsigned count;
     struct srv_package_listing items[SRV_BUNDLE_LOOKUP_MAX];
 };
+/* Aligned with inventory.items. An empty rollback ID means no retained release.
+ * Keep this out of srv_package_listing, which is also an on-disk policy record. */
+struct srv_package_detail {
+    struct srv_package_receipt active, rollback;
+    int dependency;
+};
+struct srv_package_snapshot {
+    struct srv_package_inventory inventory;
+    struct srv_package_detail details[SRV_BUNDLE_LOOKUP_MAX];
+};
+enum srv_package_store_result srv_package_snapshot(const char *home, struct srv_package_snapshot *out);
 struct srv_package_cleanup {
     unsigned generations, pending_markers, in_use;
 };

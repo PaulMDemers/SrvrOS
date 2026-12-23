@@ -37,6 +37,7 @@ static int usage(int error) {
           "       srvpkg auto-refresh enable|disable|status|check\n"
           "       srvpkg auto-update enable|disable|status PACKAGE-ID\n"
           "       srvpkg auto-update enable PACKAGE-ID --install-missing\n"
+          "       srvpkg auto-update plan [PACKAGE-ID]\n"
           "       srvpkg auto-update check\n"
           "       srvpkg auto-remove enable|disable|status|plan|check\n"
           "       srvpkg auto-clean enable|disable|status|plan|check\n"
@@ -48,6 +49,9 @@ static int usage(int error) {
           "       srvpkg download PACKAGE-ID OUTPUT\n"
           "       srvpkg install --repo PACKAGE-ID\n"
           "       srvpkg list\n"
+          "       srvpkg show PACKAGE-ID\n"
+          "       srvpkg why PACKAGE-ID\n"
+          "       srvpkg check\n"
           "       srvpkg history [PACKAGE-ID] [--failed]\n"
           "       srvpkg rollback PACKAGE-ID\n"
           "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
@@ -114,6 +118,12 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if ((argc == 3 && (!strcmp(argv[1], "show") || !strcmp(argv[1], "why"))) ||
+        (argc == 2 && !strcmp(argv[1], "check"))) {
+        if (!home) return fail("An active persistent profile is required.");
+        const char *error = package_diagnose(home, argv[1], argc == 3 ? argv[2] : NULL);
+        return error ? fail(error) : 0;
+    }
     if (argc >= 2 && !strcmp(argv[1], "history")) {
         if (!home) return fail("An active persistent profile is required.");
         const char *id = NULL;
@@ -144,13 +154,14 @@ int main(int argc, char **argv) {
          !strcmp(argv[4], "--install-missing")) ||
         (argc == 4 && !strcmp(argv[1], "auto-update") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
+        ((argc == 3 || argc == 4) && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "plan")) ||
         (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
         (argc == 2 && !strcmp(argv[1], "source")) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
         if (!home) return fail("An active persistent profile is required.");
-        const char *error = argc == 3 && !strcmp(argv[1], "auto-update") ?
+        const char *error = argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check") ?
             check_updates(home) : package_repository(home, argc, argv);
         if (!strcmp(argv[1], "install")) {
             if (error) srv_package_log(home, "install", argv[3], NULL, error, NULL);

@@ -972,7 +972,11 @@ static enum srv_package_store_result list_locked(const char *home, DIR *dir, str
     return result;
 }
 
-enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out) {
+static int read_detail(const char *store, const struct srv_package_listing *item,
+                       struct srv_package_detail *detail, char *root);
+
+static enum srv_package_store_result read_inventory(const char *home, struct srv_package_inventory *out,
+                                                     struct srv_package_detail *details) {
     char store[SRV_BUNDLE_PATH];
     out->count = 0;
     if (!home || !strcmp(home, "/") || !profile_root(store, home)) return SRV_PACKAGE_INVALID;
@@ -987,8 +991,25 @@ enum srv_package_store_result srv_package_list(const char *home, struct srv_pack
     }
     enum srv_package_store_result result = list_locked(home, dir, out);
     if (closedir(dir)) result = SRV_PACKAGE_STORAGE;
+    if (details && result == SRV_PACKAGE_STORED) {
+        char root[SRV_BUNDLE_PATH];
+        for (unsigned i = 0; i < out->count; i++) {
+            if (!read_detail(store, out->items + i, details + i, root)) {
+                result = SRV_PACKAGE_INVALID;
+                break;
+            }
+        }
+    }
     close(lock);
     return result;
+}
+
+enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out) {
+    return read_inventory(home, out, NULL);
+}
+
+enum srv_package_store_result srv_package_snapshot(const char *home, struct srv_package_snapshot *out) {
+    return read_inventory(home, &out->inventory, out->details);
 }
 
 static int generation_receipt(const char *app, const char *id, const char *generation,
@@ -1281,33 +1302,43 @@ static void add_pins(const struct srv_package_inventory *inventory, struct remov
     }
 }
 
+/* Diagnostics and automatic removal must agree on the current dependency
+ * mark and on pins in a retained release, including legacy activations. */
+static int read_detail(const char *store, const struct srv_package_listing *item,
+                       struct srv_package_detail *detail, char *root) {
+    char path[SRV_BUNDLE_PATH];
+    if (!joined(path, sizeof(path), store, item->application) ||
+        !joined(root, SRV_BUNDLE_PATH, path, item->current)) return 0;
+    int app = store_directory(path, 0);
+    if (app < 0) return 0;
+    struct activation state;
+    struct srv_package_receipt *active = &detail->active;
+    int ok = read_activation(app, &state) == SRV_BUNDLE_OK && !strcmp(state.current, item->current) &&
+        generation_receipt(path, item->application, state.current, active) &&
+        !strcmp(active->package.id, item->package.id) &&
+        (!state.legacy || legacy_previous(app, path, item->application, &active->package, &state));
+    detail->dependency = 0;
+    detail->rollback.package.id[0] = 0;
+    if (ok && *state.previous) {
+        ok = generation_receipt(path, item->application, state.previous, &detail->rollback) &&
+            !strcmp(detail->rollback.package.id, item->package.id);
+    } else if (ok && !state.legacy) {
+        detail->dependency = dependency_mark(app, item->current, active, 0);
+    }
+    close(app);
+    return ok;
+}
+
 static int removal_graph(const char *store, const struct srv_package_inventory *inventory,
                          struct removal_node *nodes, srv_package_retain retain, void *context) {
     for (unsigned i = 0; i < inventory->count; i++) {
         const struct srv_package_listing *item = inventory->items + i;
-        char path[SRV_BUNDLE_PATH], root[SRV_BUNDLE_PATH];
-        if (!joined(path, sizeof(path), store, item->application) ||
-            !joined(root, sizeof(root), path, item->current)) return 0;
-        int app = store_directory(path, 0);
-        if (app < 0) return 0;
-        struct activation state;
-        struct srv_package_receipt receipt;
-        int ok = read_activation(app, &state) == SRV_BUNDLE_OK && !strcmp(state.current, item->current) &&
-            generation_receipt(path, item->application, state.current, &receipt) &&
-            !strcmp(receipt.package.id, item->package.id) &&
-            (!state.legacy || legacy_previous(app, path, item->application, &receipt.package, &state));
-        if (ok) {
-            add_pins(inventory, nodes, i, &receipt);
-            if (*state.previous) {
-                ok = generation_receipt(path, item->application, state.previous, &receipt) &&
-                    !strcmp(receipt.package.id, item->package.id);
-                if (ok) add_pins(inventory, nodes, i, &receipt);
-            } else if (!state.legacy && dependency_mark(app, item->current, &receipt, 0)) {
-                nodes[i].eligible = !retain(context, item->package.id, root);
-            }
-        }
-        close(app);
-        if (!ok) return 0;
+        char root[SRV_BUNDLE_PATH];
+        struct srv_package_detail detail;
+        if (!read_detail(store, item, &detail, root)) return 0;
+        add_pins(inventory, nodes, i, &detail.active);
+        if (*detail.rollback.package.id) add_pins(inventory, nodes, i, &detail.rollback);
+        if (detail.dependency) nodes[i].eligible = !retain(context, item->package.id, root);
     }
     return 1;
 }
