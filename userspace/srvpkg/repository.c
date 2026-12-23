@@ -1096,12 +1096,90 @@ static const char *change_hold(int dir, const char *home, const char *action, co
     return error;
 }
 
+/* Source preference is opt-in. A zero priority excludes only preferred
+ * selection. The explicit source and enrolled workers keep their own pins. */
+static int priority_value(const char *text) {
+    if (!strcmp(text, "0")) return 0;
+    uint32_t value = repo_version_number(text);
+    return value && value <= 999 ? (int)value : -1;
+}
+
+static int source_priority(int dir, const char *name) {
+    char path[PACKAGE_SOURCE_LENGTH + 10], value[4];
+    snprintf(path, sizeof(path), "priority-%s", name);
+    struct stat st;
+    if (fstatat(dir, path, &st, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT ? 500 : -1;
+    if (!package_read_record(dir, path, value, sizeof(value))) return -1;
+    return priority_value(value);
+}
+
+static const char *priority_command(int dir, const char *name, const char *value) {
+    struct channel ch;
+    struct stat st;
+    select_channel(&ch, dir, name);
+    if (fstatat(dir, ch.active, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
+        return "Configure this source before assigning a priority.";
+    if (value) {
+        if (priority_value(value) < 0) return "Expected a source priority from 0 to 999.";
+        char path[PACKAGE_SOURCE_LENGTH + 10];
+        snprintf(path, sizeof(path), "priority-%s", name);
+        if (!repo_save_record(dir, path, value, strlen(value), 0600)) return "Cannot save source priority.";
+    }
+    int priority = source_priority(dir, name);
+    if (priority < 0) return "Invalid stored source priority.";
+    printf("[%s] Priority: %d\n", name, priority);
+    return NULL;
+}
+
+/* Run under the same profile lock as the selected command. Never fetch a
+ * fallback release when a candidate's catalog, trust or download fails. */
+static const char *preferred_source(int dir, struct state *state, const char *id, int list) {
+    if (!srv_bundle_id_valid(id)) return "Invalid package ID.";
+    struct package_sources names = {0};
+    const char *error = scan_sources(dir, &names, 0);
+    if (error) return error;
+    struct repo_target best = {0};
+    const char *winner = NULL;
+    int highest = 0, conflict = 0;
+    for (unsigned i = 0; i < names.count; ++i) {
+        const char *name = names.names[i];
+        int priority = source_priority(dir, name);
+        if (priority < 0) return "Invalid stored source priority.";
+        if (!priority) continue;
+        struct repo_documents docs = {0};
+        select_channel(&state->channel, dir, name);
+        if (!package_read_record(dir, state->channel.active, state->saved, sizeof(state->saved)) ||
+            !split(state->saved, &docs) || (error = repo_verify(&docs, &state->catalog, 1))) {
+            fprintf(stderr, "[%s] %s\n", name, error ? error : "Invalid catalog.");
+            return "Cannot determine preferred source. Refresh catalogs or select a source explicitly.";
+        }
+        const struct repo_target *target = find_target(&state->catalog, id);
+        if (!target) continue;
+        if (list) printf("[%s] priority %d %s %s-%u\n", name, priority, id,
+                         target->package.version, target->package.revision);
+        int order = highest == priority ? srv_package_compare_release(&target->package, &best.package) :
+                    priority - highest;
+        if (order > 0) {
+            best = *target;
+            highest = priority;
+            winner = name;
+            conflict = 0;
+        } else if (!order && strcmp(best.hash, target->hash)) conflict = 1;
+    }
+    if (!winner) return "Package ID not in any eligible repository.";
+    if (conflict) return "Conflicting archives at the same priority and release. Select a source explicitly.";
+    printf("Preferred source: %s (priority %d, %s-%u)\n", winner, highest,
+           best.package.version, best.package.revision);
+    select_channel(&state->channel, dir, winner);
+    return NULL;
+}
+
 const char *package_repository(const char *home, int argc, char **argv) {
     return package_repository_for(home, argc, argv, "default");
 }
 
 const char *package_repository_for(const char *home, int argc, char **argv, const char *name) {
-    if (!source_valid(name)) return "Invalid repository source name.";
+    if (name && !source_valid(name)) return "Invalid repository source name.";
     int change = !strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold");
     int holds = !strcmp(argv[1], "holds");
     if (change && !srv_bundle_id_valid(argv[2])) return "Invalid package ID.";
@@ -1122,7 +1200,8 @@ const char *package_repository_for(const char *home, int argc, char **argv, cons
     int automatic = (!strcmp(argv[1], "auto-refresh") || !strcmp(argv[1], "auto-update")) &&
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
-        if (holds) error = list_holds(dir);
+        if (name && !strcmp(argv[1], "priority")) error = priority_command(dir, name, argc == 3 ? argv[2] : NULL);
+        else if (holds) error = list_holds(dir);
         else if (change) error = change_hold(dir, home, argv[1], argv[2]);
         else if (maintenance) {
             int crashes = argc == 5 || (argc == 4 && !strcmp(argv[3], "--on-crash"));
@@ -1136,8 +1215,16 @@ const char *package_repository_for(const char *home, int argc, char **argv, cons
             }
         } else {
             struct state *state = calloc(1, sizeof(*state));
-            if (state) select_channel(&state->channel, dir, name);
-            error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
+            int candidates = !strcmp(argv[1], "candidates");
+            error = state ? NULL : "Cannot allocate repository cache.";
+            if (state) {
+                if (name && !candidates) select_channel(&state->channel, dir, name);
+                else {
+                    int index = !strcmp(argv[1], "install") || (!strcmp(argv[1], "upgrade") && argc == 4) ? 3 : 2;
+                    error = preferred_source(dir, state, argv[index], candidates);
+                }
+            }
+            if (!error && !candidates) error = command(dir, fd, state, home, argc, argv);
             if (state) free(state->system_ca);
             free(state);
         }
