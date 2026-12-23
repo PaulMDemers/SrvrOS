@@ -58,7 +58,8 @@ static bool air61_rx,sticky_status,late_status,startup_status;
 static unsigned status_writes;
 static bool rx_mode;
 static unsigned grants;
-static bool user_roots,home_resume,connected_sleep;
+static bool user_roots,home_resume,connected_sleep,missing_checkpoint;
+static unsigned sleep_cycles;
 static unsigned resume_pages;
 static bool resume_bad_page,resume_stuck;
 static unsigned long tx_pa[5];
@@ -89,7 +90,7 @@ static unsigned control_writes;
 static bool control_stuck;
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
     if(off==0xb4) {
-        assert(p==&dev && home_resume && grants==(connected_sleep?2u:0u) && (cfg[1]&0xffff)==0x402);
+        assert(p==&dev && home_resume && grants==(connected_sleep?2*epoch:0u) && (cfg[1]&0xffff)==0x402);
         assert(v==0x3c10 && resume_pages==PAGES && dma_owner.passes==(connected_sleep?2u:0u));
         control_writes++;
         if(!control_stuck)cfg[off/4]=(cfg[off/4]&0xffff0000u)|v;
@@ -225,8 +226,9 @@ static unsigned link_snapshots;
 static void air72_home_suspend(void);
 bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
     assert(home_resume && stage==S3_WORKSPACE_LINK && scheduler_current_thread_id()==4);
-    assert(++link_snapshots==1);
-    return false; /* Lost snapshot must not block teardown. */
+    ++link_snapshots;
+    assert(!air_bcm4360_sleep_request(false));
+    return connected_sleep && !missing_checkpoint;
 }
 #endif
 #include "../kernel/src/air_bcm4360_owner.inc"
@@ -1158,6 +1160,10 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
 bool wpa2_nonce_generate(uint8_t out[32]) {
     if(manual_case) {
         assert(!(cfg[1]&MASTER) && !bus && pool_blank() && home.rejections<=1);
+        if(connected_sleep && epoch==2 && rejoin.scrubs==5) {
+            memcpy(out,lease_again_sn,32);
+            return true;
+        }
         memcpy(out,((manual_reconnect || connected_sleep) && rejoin.first) || (profile_case && profiles.losses)?lease_idle_sn:hs_sn,32);
         if(!profile_case && !home.rejections)out[0]^=1;
         return true;
@@ -1290,10 +1296,13 @@ static void resume_radio_model(void) {
 }
 #ifdef SRVROS_AIR72_S3_HOME
 static void air72_home_suspend(void) {
-    assert(connected_sleep && !on_controller && bcm_state()==BCM_SUSPENDING && !link_snapshots);
+    assert(connected_sleep && !on_controller && bcm_state()==BCM_SUSPENDING && link_snapshots+1==epoch);
     assert(!watching && !servicing && lease.stopped && lease.cleared && sleep_link.parked);
     assert(proof_erased && !profiles.list.count && !eligible(NULL) && !(cfg[1]&MASTER));
-    assert(grants==2 && rejoin.scrubs==2 && pool_blank() && !dma_owner.root);
+    assert(grants==2*epoch && rejoin.scrubs==2*epoch && pool_blank() && !dma_owner.root);
+    assert(sleep_link.requested==epoch && sleep_link.restored+1==epoch);
+    assert(!air_bcm4360_confirm_sleep_link(epoch) && !air_bcm4360_confirm_sleep_link(epoch+1));
+    resume_pages=0;
     unsigned before=writes;
     cfg[WINDOW/4]=0x18003000;
     cfg[0xb4/4]=0x102c10;
@@ -1303,8 +1312,8 @@ static void air72_home_suspend(void) {
     lease.stopped=false;
     assert(!air_bcm4360_resume_card() && writes==before);
     lease.stopped=true;
-    assert(air_bcm4360_resume_card() && resume_pages==PAGES && grants==2);
-    assert(!air_bcm4360_resume_card() && control_writes==1 && !(cfg[1]&MASTER));
+    assert(air_bcm4360_resume_card() && resume_pages==PAGES && grants==2*epoch);
+    assert(!air_bcm4360_resume_card() && control_writes==epoch && !(cfg[1]&MASTER));
 }
 #endif
 static bool bcm_desktop_start(void) {
@@ -1425,17 +1434,21 @@ bool air_bcm4360_home_turn(void) {
                 assert(lease.configured && lease.offer==1 && lease.ack==1);
                 assert(profile_written && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
                 if(cold_join) {
-                    if(connected_sleep && epoch==1) {
+                    if(connected_sleep && epoch<=sleep_cycles) {
                         static unsigned turns;
-                        assert(air_bcm4360_sleep_request(false));
+                        if(!air_bcm4360_sleep_request(false)) {
+                            assert(epoch==2 && ++turns<10000);
+                            sched_yield();
+                            return true;
+                        }
                         if(++turns<3)return true;
                         assert(air_bcm4360_sleep_request(true));
                         assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
                         return true;
                     }
                     assert(!air_bcm4360_sleep_request(true));
-                    assert(epoch==(connected_sleep?2u:1u) && profiles.autojoin==epoch &&
-                           !profiles.commits && profiles.rescans==(unsigned)connected_sleep);
+                    assert(epoch==sleep_cycles+1 && profiles.autojoin==epoch &&
+                           !profiles.commits && profiles.rescans==sleep_cycles);
                     assert(!profiles.losses && !profiles.error && !home.rejections);
                     model_exit=true;
                     return false;
@@ -3315,7 +3328,9 @@ int main(int argc,char **argv) {
     endurance=IS("homeendurance");
     empty_confirm=IS("homeempty");
     absent_confirm=IS("homeabsent");
-    connected_sleep=IS("homesleep");
+    missing_checkpoint=IS("homesleepnolink");
+    sleep_cycles=IS("homesleeptwice")?2u:(IS("homesleep") || missing_checkpoint);
+    connected_sleep=sleep_cycles!=0;
     home_resume=IS("homeresume") || connected_sleep;
     cold_join=IS("homeautojoin") || home_resume;
     if(cold_join) {
@@ -3666,17 +3681,18 @@ int main(int argc,char **argv) {
             if(personal_case)air_bcm4360_personal(true);
 #ifdef SRVROS_AIR72_S3_HOME
             if(connected_sleep) {
-                assert(!air_bcm4360_arm_sleep(NULL));
-                assert(air_bcm4360_arm_sleep(air72_radio_park));
+                assert(!air_bcm4360_arm_sleep(NULL,1));
+                assert(!air_bcm4360_arm_sleep(air72_radio_park,0));
+                assert(air_bcm4360_arm_sleep(air72_radio_park,missing_checkpoint?2:sleep_cycles));
                 assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
-                assert(!air_bcm4360_arm_sleep(air72_radio_park));
+                assert(!air_bcm4360_arm_sleep(air72_radio_park,missing_checkpoint?2:sleep_cycles));
             }
 #endif
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
 #ifdef SRVROS_AIR72_S3_HOME
-            assert(link_snapshots==(unsigned)home_resume);
+            assert(link_snapshots==(connected_sleep?sleep_cycles:(unsigned)home_resume));
 #endif
             if(retry_focus)assert(startup_filters==2);
 #ifdef SRVROS_AIR62_SAVED
@@ -3691,10 +3707,13 @@ int main(int argc,char **argv) {
             }
             if(endurance || cold_join) {
                 assert(home.closed && home.exited && home.removed && home.exit_connected);
-                assert(rejoin.complete && passed && retired && epoch==(connected_sleep?2u:1u) && !provider_live);
+                assert(rejoin.complete && passed && retired && epoch==sleep_cycles+1 && !provider_live);
                 if(connected_sleep) {
-                    assert(sleep_link.restored && !sleep_link.parked && grants==4 && rejoin.scrubs==4);
-                    puts("PASS Air7,2 saved link, full retirement, S3 handoff, rescan and fresh lease");
+                    assert(sleep_link.restored==sleep_cycles && !sleep_link.parked &&
+                           grants==2*epoch && rejoin.scrubs==grants);
+                    assert(sleep_link.confirmed==sleep_cycles && !air_bcm4360_sleep_request(true));
+                    printf("PASS Air7,2 saved link, full retirement, S3 handoffs=%u fresh leases=%u missing checkpoint=%u\n",
+                           sleep_cycles,sleep_cycles+1,missing_checkpoint);
                 }
                 assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
                 puts(cold_join?"PASS BCM4360 saved profile startup without input":"PASS BCM4360 homeendurance 2h simulated, seven HTTP flows, four renewals, one GTK rotation");

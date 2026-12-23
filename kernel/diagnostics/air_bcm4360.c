@@ -477,12 +477,14 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
  * starts. A Settings disconnect or link loss never becomes a sleep request. */
 static struct {
     bool (*park)(void);
-    bool requested,parked,restored;
+    bool parked;
+    unsigned limit;
+    uint64_t requested,restored,confirmed,awaiting;
     enum { SLEEP_OFF, SLEEP_READY, SLEEP_QUEUED } menu;
 } sleep_link;
 
 /* Only this word crosses from the station to the desktop. Publish it
- * for the initial saved lease and withdraw it before worker teardown. */
+ * for each eligible saved lease and withdraw it before worker teardown. */
 bool air_bcm4360_sleep_request(bool request) {
     if(!request)return __atomic_load_n(&sleep_link.menu,__ATOMIC_ACQUIRE)==SLEEP_READY;
     unsigned expected=SLEEP_READY;
@@ -490,9 +492,21 @@ bool air_bcm4360_sleep_request(bool request) {
                                        __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 
-bool air_bcm4360_arm_sleep(bool (*park)(void)) {
-    if(!park || sleep_link.park || layout!=&air72 || !probe_passed || preparing ||
+/* Each successful checkpoint unlocks only the following lease. A late
+ * or repeated acknowledgement cannot skip an unrecorded transition. */
+bool air_bcm4360_confirm_sleep_link(uint64_t token) {
+    if(token<2 || token>sleep_link.limit ||
+       __atomic_load_n(&sleep_link.awaiting,__ATOMIC_ACQUIRE)!=token)return false;
+    uint64_t previous=token-1;
+    return __atomic_compare_exchange_n(&sleep_link.confirmed,&previous,token,false,
+                                       __ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
+
+bool air_bcm4360_arm_sleep(bool (*park)(void),unsigned limit) {
+    if(!park || !limit || limit>=UINT32_MAX || sleep_link.park || layout!=&air72 || !probe_passed || preparing ||
        !retired || exposed || epoch!=1 || !air_bcm4360_interactive())return false;
+    sleep_link.limit=limit;
+    sleep_link.confirmed=1;
     sleep_link.park=park;
     return true;
 }
@@ -1228,8 +1242,9 @@ static void park_survey(uint64_t root) {
  * session keys, verified mapping balance and scrubbed the pinned pool. */
 static bool sleep_lease_idle(void) {
     const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
-    return sleep_link.requested && sleep_link.park && !sleep_link.restored &&
-        epoch==1 && home.started && home.connected && home.disconnect && !home.exit_connected &&
+    return sleep_link.requested==epoch && sleep_link.park && sleep_link.restored+1==epoch &&
+        epoch<=sleep_link.limit && profiles.autojoin==epoch && !profiles.losses &&
+        __atomic_load_n(&sleep_link.confirmed,__ATOMIC_ACQUIRE)==epoch && home.started && home.connected && home.disconnect && !home.exit_connected &&
         home.owner && !home.scanning && !home.rejections && !profiles.lost &&
         rejoin.first && rejoin.surveyed && !rejoin.surveying && rejoin.worker==lease.service &&
         lease.worker && lease.stopped && lease.cleared && !lease.dispatch && !deferred.size &&
@@ -1255,14 +1270,14 @@ static void restart_radio(uint64_t root) {
             passed=rejoin.ended;
             return;
         }
-        bool sleeping=sleep_link.requested && !sleep_link.restored;
+        bool sleeping=sleep_link.requested==epoch && sleep_link.restored!=epoch;
         if(sleeping) {
             if(!sleep_lease_idle() || root!=rejoin.root || sleep_link.parked)return;
             /* Reload the saved catalog from the verified mount after wake. */
             erase_private(&profiles.list,sizeof profiles.list);
             sleep_link.parked=true;
-            console_write("air72-wifi-park: epoch=1 worker_idle=1 dma_idle=1 pool_blank=1\n");
-            if(!sleep_link.park() || !sleep_link.restored || !pool_owned(root) || !pool_blank())return;
+            console_printf("air72-wifi-park: epoch=%u worker_idle=1 dma_idle=1 pool_blank=1\n",epoch);
+            if(!sleep_link.park() || sleep_link.restored!=epoch || !pool_owned(root) || !pool_blank())return;
             sleep_link.parked=false;
         }
         phase="rearm";
@@ -1817,7 +1832,7 @@ bool air_bcm4360_resume_card(void) {
     if (after!=air72_control || !drained() || (device_status()&0x2e) ||
         pci_read_config16(card,4)!=(INTX_OFF|MEM))
         return resume_stop("control-readback",control,after,air72_control);
-    if (parked) sleep_link.restored=true;
+    if (parked) sleep_link.restored=epoch;
     console_printf("air72-radio: pages=%u reset=%x chip=%x erom=%x layout=1\n",
         (uint64_t)PAGES,(uint64_t)reset,(uint64_t)id,(uint64_t)table);
     return true;

@@ -33,17 +33,19 @@ static void bcm_notify(struct scheduler_wait_queue *queue,enum bcm_phase next) {
 }
 
 #ifdef SRVROS_AIR72_S3_HOME
-static bool air72_link_seen,air72_after_sleep;
+static bool air72_link_seen;
+static uint64_t air72_after_sleep;
 
 /* The controller reaches this rendezvous only after its network worker
  * has stopped and the PCI function has relinquished DMA. Only the
  * foreground may freeze user tasks or park the workspace. */
 static bool air72_radio_park(void) {
-    if(!home_sleep_requested || air72_after_sleep || !bcm_job.started ||
+    if(!home_sleep_requested || !bcm_job.started ||
        bcm_state()!=BCM_RUNNING || scheduler_current_thread_id()!=bcm_job.owner)return false;
+    uint64_t next=air72_after_sleep+1;
     bcm_notify(&bcm_job.foreground,BCM_SUSPENDING);
     bcm_wait_change(&bcm_job.radio,BCM_SUSPENDING);
-    return bcm_state()==BCM_RUNNING && air72_after_sleep;
+    return bcm_state()==BCM_RUNNING && air72_after_sleep==next;
 }
 static void air72_notify_link(void) {
     /* This callback runs in the connected loop after the lease worker
@@ -68,6 +70,8 @@ static void air72_wait_link(void) {
     console_write("air72-link: worker=1 connected=1\n");
     if(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK))
         console_write("air72-link: checkpoint unavailable\n");
+    else
+        (void)air_bcm4360_confirm_sleep_link(air72_after_sleep+1);
 }
 #endif
 
@@ -152,13 +156,16 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
 #endif
 #ifdef SRVROS_AIR72_S3_HOME
             if(home_sleep_requested && bcm_job.started) {
-                if(!air72_after_sleep)bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
-                if(bcm_state()==BCM_SUSPENDING) {
-                    air72_home_suspend();
-                    air72_after_sleep=true;
-                    bcm_notify(&bcm_job.radio,BCM_RUNNING);
-                }
                 if(air72_after_sleep)air72_wait_link();
+                for(;;) {
+                    bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
+                    if(bcm_state()!=BCM_SUSPENDING)break;
+                    air72_home_suspend();
+                    ++air72_after_sleep;
+                    __atomic_store_n(&air72_link_seen,false,__ATOMIC_RELEASE);
+                    bcm_notify(&bcm_job.radio,BCM_RUNNING);
+                    air72_wait_link();
+                }
             }
 #endif
             bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);

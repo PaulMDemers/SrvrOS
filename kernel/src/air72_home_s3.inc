@@ -192,7 +192,7 @@ static _Noreturn void air72_home_trial(void) {
     __asm__ volatile("cli" ::: "memory");
     bool clean=air_bcm4360_probe(AIR_BCM_TRANSFER);
     __asm__ volatile("sti" ::: "memory");
-    if (clean && air_bcm4360_arm_sleep(air72_radio_park)) {
+    if (clean && air_bcm4360_arm_sleep(air72_radio_park,1)) {
         bcm_controller_run(NULL,NULL,NULL,true);
         if (!bcm_battery_finish()) bcm_home_safe=false;
         if (s3_air72_resume_ticket()) {
