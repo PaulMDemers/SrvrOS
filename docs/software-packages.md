@@ -357,8 +357,8 @@ apps. Installing a missing package requires separate consent.
 Independent upgrades commit separately and keep the previous release available
 for `srvpkg rollback`. A failed upgrade leaves that app's active release
 in place. A manual replacement, removal or rollback during download takes
-precedence. Check `auto-update status` and explicitly enable updates again
-after a rollback. The worker never starts an upgraded app.
+precedence. A manual rollback requires explicit re-enrollment. The worker
+never starts an upgraded app.
 
 Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
 launch and rollback on a disposable guest disk.
@@ -393,10 +393,9 @@ Launch the app again to use the restored release. Arguments and document
 requests are never replayed automatically.
 
 The failed generation becomes eligible for cleanup and cannot be selected
-with `srvpkg rollback`. Automatic updates for the restored app are suspended.
-Check `srvpkg list` and wait for a corrected release before opting in again
-with `srvpkg auto-update enable PACKAGE-ID`. Recovery only switches package
-files. It does not revert application data or preferences.
+with `srvpkg rollback`. Automatic updates for the restored app are suspended
+until a newer release is available. Recovery only switches package files.
+It does not revert application data or preferences.
 
 Run `make vm-auto-rollback` in SrvrAppRepo for a disposable login, failed
 launch, recovery and cleanup test.
@@ -431,6 +430,37 @@ release and start it again when ready.
 
 Run `make vm-crash-rollback` in SrvrAppRepo to compare a normal exit with
 a fatal abort in a disposable guest profile.
+
+### Resume updates after automatic recovery
+
+An enrolled app that automatically returns from revision 2 to revision 1
+skips revision 2 on later checks, even after cleanup deletes its files.
+The desktop worker or `srvpkg auto-update check` can install revision 3
+without another enable command. The updater compares the three version
+components first, then the packaging revision. A newer catalog alone
+does not qualify.
+
+```sh
+srvpkg auto-update status example.hello
+srvpkg auto-update check
+srvpkg list
+```
+
+Status reports the rejected release while updates are suspended. The
+profile records the rejected and restored generations separately from
+the package files. The updater matches this record against the original
+enrollment, HTTPS source, trust settings, application and publisher.
+The usual verification and exact dependency checks still apply. A failed
+download leaves the suspension in place. A successful upgrade renews the
+original policy, including any permission to install missing dependencies.
+
+Use `srvpkg auto-update disable example.hello` to cancel resumption.
+Explicitly enabling the package again replaces the suspension and can
+retry the rejected release. A manual rollback, manual replacement or
+missing recovery record requires re-enrollment. Older enrollments without
+a recorded version support normal updates and gain resumption on their
+next successful automatic upgrade. Run `make vm-auto-resume` in SrvrAppRepo
+to exercise the crash, cleanup, skipped release and subsequent upgrade.
 
 ### Automatic dependency updates
 
@@ -491,8 +521,9 @@ pin blocks recovery for the entire group. No network access is needed.
 One activation record restores the set. Readers see the restored versions
 even if the process exits while writing individual markers. The next writer
 finishes the operation. The failed versions become eligible for cleanup
-and cannot be selected by another rollback. Check `srvpkg list` and
-re-enable automatic updates for each package once fixes are available.
+and cannot be selected by another rollback. Each restored package waits
+for a release newer than its own rejected version. The proposed set must
+still satisfy every exact pin.
 Run `make vm-coordinated-rollback` in SrvrAppRepo to test this with Hello
 and Postcard.
 

@@ -108,6 +108,10 @@ struct srv_package_recovery_group {
     uint32_t count;
     struct srv_package_listing members[SRV_PACKAGE_GROUP_MAX];
 };
+/* Under the repository lock, find the rejected upgrade corresponding to
+ * this automatic restore. This record alone never authorizes updates. */
+int srv_package_rejected_upgrade(int repo, const struct srv_package_listing *restored,
+                                 struct srv_package_listing *rejected);
 struct srv_package_watch {
     char home[SRV_BUNDLE_PATH], application[SRV_BUNDLE_ID];
     char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
