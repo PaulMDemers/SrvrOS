@@ -1267,6 +1267,33 @@ the protected total to 1,524. No +0x66c store is consumed and no
 +0x1e0 reply is supplied. The observed split applies to the tested
 patterns. It gives no basis for assuming zero on the card.
 
+### Fixed PMU status diagnostic
+
+The [BCMA header](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L337-L344)
+defines bit 0x100 of PMU status as external low-power oscillator
+availability. The [Linux crystal measurement path](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/driver_chipcommon_pmu.c#L53-L70)
+reads that bit before requesting measurement at
+[+0x66c](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L366-L369).
+This agrees with the synthetic STA split. Neither source establishes
+the installed oscillator state or guarantees that a load will return.
+
+Use `make test-pro112-pmustat pro112-pmustat` and
+`SRVROS_PRO112_PMUSTAT=1 tools/trial qualify retina` for host and VM
+checks. The separate image uses the same PCI Command fence as the
+control diagnostic. Each pass requires the ID, EROM pointer, both
+ChipCommon capability fields, PMU capabilities and the previously
+measured control word 0x01770381. It reads a single aligned dword
+at fixed BAR0 +0x3608 and checks the pointer and ID again. Require
+18 loads, unchanged selectors, equal valid samples, verified teardown
+and matching boot and exit records. No access to +0x66c, no MMIO
+writes and no attachment. A refusal is an incomplete observation.
+
+For a separately authorized physical run use
+`python3 -B tools/pro112_pmustat.py SESSION` on the saved session.
+Keep the full word, including watchdog reset and interrupt pending
+bits. Neither bit proves recovery or interrupt isolation. Even a stable
+pre-attachment value may change before STA reaches request 336.
+
 ## Shadow replay stops
 
 Each replay retains all preceding replies and stops at the next request.

@@ -12,7 +12,7 @@ ROW = re.compile(r"pro112-chipword: pass=([01]) bar0=3028 width=4 value=0x000000
 
 
 def fixed_pair(text, final, pattern, loads):
-    rows = [s for s in text.splitlines() if s.startswith(("pro112-chipword", "pro112-pmuctl", "pro112-ccinfo"))]
+    rows = [s for s in text.splitlines() if s.startswith(("pro112-chipword", "pro112-pmuctl", "pro112-pmustat", "pro112-ccinfo"))]
     require(len(rows) == 2, "expected two fixed-page reads")
     words = []
     for i, line in enumerate(rows):

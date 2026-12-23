@@ -10,6 +10,20 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### PMU status investigation · 23 December 2026
+
+Draft PR #681 includes the PMU control work through merge `7558c7d5a`
+with main `153305221`. The companion pins are unchanged. The merged
+Pro, shared Wi-Fi, Air, boot, trial and documentation checks passed.
+
+**Question.** Is bit 0x100 stable at fixed ChipCommon +0x608 before
+attachment on the measured warm control profile? Scope is a separate
+Pro diagnostic, its host tests and decoder, the protected STA replay
+and the offline isolation and recovery review. Require two matching
+reads, the existing fence, identity and mapping checks and an Ubuntu
+return. Stop on any discrepancy. No crystal measurement, PMU or
+selector writes, attachment or DMA. The prior one-boot approval is spent.
+
 ### Warm PMU return and host replay · 23 December 2026
 
 **Both fixed BAR0 +0x3600 reads returned 0x01770381.** Release
