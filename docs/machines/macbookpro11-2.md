@@ -10,11 +10,52 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Warm PMU return and host replay · 23 December 2026
+
+**Both fixed BAR0 +0x3600 reads returned 0x01770381.** Release
+`f7de595a4c9ee2d2` from `f8916e34c` completed one supervised warm run.
+RP03 was 0x11000e. One PCI Command write changed 0x0006 to 0x0402.
+The fence held at the 20,107 µs check and at exit. All 16 loads
+completed with the selectors unchanged and zero MMIO writes.
+Teardown removed all 520 leaves and freed three frames.
+
+All four collected logs matched archive replay, the exit snapshot
+verified and all 416 prior workspace files were unchanged. Two USB
+hub ports again failed enumeration. The workspace mounted and saved
+the logs. Ubuntu resumed with the PCI driver restored, unchanged GRUB,
+no pending boot and verified recovery `b9104e58fb899f42`.
+
+**Host results.** The [measured replay](macbookpro11-2-bcm4360-query.md#measured-warm-pmu-control)
+at `89138595a` assumes the banked control view agrees with the fixed
+sample. STA requested an equal-value write at 335. The next BAR read
+at 336 is PMU status (+0x608). For 68 synthetic replies, bit 0x100
+predicted whether STA next requested a write at +0x66c or a read at
++0x1e0. The test refused both. The actual status is unknown. The
+unmodified owner continues to stop at 331.
+
+Normal and sanitized builds agreed on 1,104 complete query traces
+and 1,524 protected tests. All 472 DMA probe interruptions, 196 Pro
+Python tests, 463 boot tests, 78 trial tests and the selected Air
+regressions passed. Cold profile and ChipControl substitutions were
+rejected. Same STA and companion pins as below. Reviewed main
+`153305221`. Local work on the branch for draft PR #681 changes no
+kernel or boot policy. No outstanding run or background test.
+
+**Next check.** The [audit](macbookpro11-2-bcm4360-reset-trial.md#interrupt-and-remapper-audit)
+at `3820439f2` covers 30 attempts, two refusals and 28 held sessions.
+Translation and interrupt remapping were off in all 56 samples.
+Continue offline with `make test-pro112-after-echo-local` and the
+matching archives plus `PRO112_PMUCTL_SESSION`. Review the two
+status-dependent paths before considering further sampling. Require
+an independent stall exit and full reset witness, exclusive ownership,
+drain and interrupt and DMA isolation before native attachment.
+No repeat boot, reset or DMA grant.
+
 ### PMU control and recovery evidence · 23 December 2026
 
-**The starting PMU control value remains unknown.** The [host comparison
+Before the warm run, the [host comparison
 and guarded diagnostic](macbookpro11-2-bcm4360-query.md#pmu-control-views-and-fixed-page-diagnostic)
-at `da7499ff9` preserve the first-write refusal. Each of the normal and
+at `da7499ff9` preserved the first-write refusal. Each of the normal and
 sanitized host builds matched 1,088 complete traces across four readback
 models. The 816 protected continuation cases still stop at or before
 the unanswered read. The two archived ChipControl sessions replayed
@@ -27,7 +68,7 @@ All 192 Pro, 463 boot and 78 trial tests passed. Release
 matched the PMU image. No physical probe ran in QEMU. The recovery
 copy `b9104e58fb899f42` matched its independent archive.
 
-**Next check on this unit.** One supervised warm boot can compare
+**Original trial plan (completed above).** One supervised warm boot can compare
 two fixed +0x3600 reads under the existing PCI Command fence. Require
 matching boot and exit evidence, removal of both mappings, an unchanged
 workspace and verified Ubuntu return. Preserve any refusal. No PMU
