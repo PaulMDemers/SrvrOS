@@ -1860,8 +1860,8 @@ $(USER_SRVAPP): $(ZIG) $(USER_CRT0_OBJ) build/userspace/srvapp/srvapp.c.o $(USER
 
 APP_BUNDLE_SRC := userspace/lib/src/app_bundle.c
 APP_BUNDLE_HEADER := userspace/lib/include/srvros/app_bundle.h
-APP_STORE_SRC := userspace/lib/src/app_store.c
-APP_STORE_HEADER := userspace/lib/include/srvros/app_store.h
+APP_STORE_SRC := userspace/lib/src/app_store.c userspace/lib/src/package_history.c
+APP_STORE_HEADER := userspace/lib/include/srvros/app_store.h userspace/lib/include/srvros/package_history.h
 build/tools/srvapp-host$(HOST_EXE): userspace/srvapp/srvapp.c $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -DSRVAPP_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@

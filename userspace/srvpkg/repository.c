@@ -326,7 +326,10 @@ static int requires(const struct srv_package_receipt *a, const struct srv_packag
     return 0;
 }
 
-static const char *record_upgrade(int dir, const struct srv_package_listing *item, int mode, int independent) {
+static const char *record_upgrade(const char *home, int dir, const struct srv_package_listing *item,
+                                  int mode, int independent, int resumed) {
+    const char *action = !mode ? "install-dependency" : resumed ? "resume" : "auto-update";
+    srv_package_log(home, action, NULL, &item->package, NULL, independent ? NULL : "group");
     if (!mode) {
         printf("Installed dependency %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
         return NULL;
@@ -391,10 +394,11 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
             }
         }
         const char *error = NULL;
-        int modes[SRV_PACKAGE_GROUP_MAX] = {0};
+        int modes[SRV_PACKAGE_GROUP_MAX] = {0}, resumed[SRV_PACKAGE_GROUP_MAX] = {0};
         for (unsigned j = 0; j < count; j++) {
             if (!*group[j].active->current) continue;
             modes[j] = update_mode_for(dir, group[j].active, &group[j].receipt->package);
+            resumed[j] = modes[j] && !app_policy(dir, group[j].active, 0, 0);
             if (!modes[j]) error = "Automatic update disabled during download.";
             for (unsigned k = 0; k < count; k++)
                 if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
@@ -402,11 +406,13 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         }
         if (!error) error = package_upgrade_set(home, group, count);
         if (!error) for (unsigned j = 0; j < count; j++) {
-            const char *warning = record_upgrade(dir, group[j].active, modes[j], count == 1);
+            const char *warning = record_upgrade(home, dir, group[j].active, modes[j], count == 1, resumed[j]);
             if (warning) error = warning;
         }
         if (!error && count > 1) error = record_recovery_group(dir, group, count);
         if (error) {
+            for (unsigned j = 0; j < count; j++)
+                srv_package_log(home, "auto-update", NULL, &group[j].receipt->package, error, NULL);
             fprintf(stderr, "%s: %s\n", group[0].active->package.id, error);
             failure = "One or more automatic updates failed.";
         }
@@ -467,6 +473,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
             const char *error = NULL;
             const char *fatal = fetch_update(u, target, pkg, &error);
             if (fatal) {
+                srv_package_log(u->home, "install-dependency", NULL, pin, fatal, NULL);
                 package_release(pkg);
                 return fatal;
             }
@@ -474,6 +481,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
             if (!error && strcmp(pkg->receipt.signer, parent->signer)) error = "Dependency publisher differs.";
             if (!error && pkg->tar_size > (64u << 20) - plan->bytes) error = "Dependency plan exceeds 64 MiB.";
             if (error) {
+                srv_package_log(u->home, "install-dependency", NULL, pin, error, NULL);
                 /* Leave the pin unsatisfied. The store rejects its group. */
                 fprintf(stderr, "%s: %s\n", pin->id, error);
                 package_release(pkg);
@@ -512,10 +520,12 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         const char *error = NULL;
         const char *fatal = fetch_update(u, target, pkg, &error);
         if (fatal) {
+            srv_package_log(home, "auto-update", NULL, &target->package, fatal, NULL);
             package_release(pkg);
             return fatal;
         }
         int mode = update_mode_for(dir, item, &target->package);
+        int resumed = mode && !app_policy(dir, item, 0, 0);
         if (!mode) error = "Automatic update disabled during download.";
         if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
         if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
@@ -531,8 +541,9 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         }
         if (!error) error = package_upgrade(pkg, home, item);
         package_release(pkg);
-        if (!error) error = record_upgrade(dir, item, mode, 1);
+        if (!error) error = record_upgrade(home, dir, item, mode, 1, resumed);
         if (error) {
+            srv_package_log(home, "auto-update", NULL, &target->package, error, NULL);
             fprintf(stderr, "%s: %s\n", item->package.id, error);
             failure = "One or more automatic updates failed.";
         }
@@ -645,6 +656,7 @@ const char *package_clean(const char *home, int preview, int automatic) {
     enum srv_package_store_result result = preview ?
         srv_package_clean_plan(home, srv_package_generation_in_use, &cleaned) :
         srv_package_clean(home, srv_package_generation_in_use, &cleaned);
+    if (!preview) srv_package_log_cleanup(home, &cleaned, srv_package_store_error(result));
     if (!automatic || cleaned.generations || cleaned.pending_markers || cleaned.in_use)
         printf("%s %u generation(s) and %u pending marker(s). Kept %u in use.\n",
                preview ? "Would remove" : "Removed",
@@ -690,6 +702,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
         if (!removed) return "Cannot allocate dependency inventory.";
         const char *error = srv_package_store_error(
             srv_package_autoremove(home, preview, srv_package_retain_dependency, &dir, removed));
+        if (error && !preview) srv_package_log(home, "auto-remove", NULL, NULL, error, NULL);
         for (unsigned i = 0; i < removed->count; i++)
             printf("%s unused dependency %s.\n", preview ? "Would remove" : "Removed",
                    removed->items[i].package.id);

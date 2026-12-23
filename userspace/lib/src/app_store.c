@@ -1,4 +1,5 @@
 #include <srvros/app_store.h>
+#include <srvros/package_history.h>
 #include <srvros/profile_paths.h>
 #if !__STDC_HOSTED__
 #include <srvros/sys.h>
@@ -878,6 +879,9 @@ static enum srv_package_store_result install_package(const char *home, const cha
                 expected->package = receipt->package;
                 strcpy(expected->previous, active.current);
                 strcpy(expected->current, generation);
+            } else {
+                const char *action = *owner ? "upgrade" : dependency ? "install-dependency" : "install";
+                srv_package_log(home, action, NULL, &receipt->package, NULL, NULL);
             }
         }
     }
@@ -1330,6 +1334,7 @@ static enum srv_package_store_result autoremove_locked(const char *home, const c
             else forget_dependency(app);
             if (app >= 0) close(app);
             if (result != SRV_PACKAGE_STORED) break;
+            srv_package_log(home, "auto-remove", NULL, &item->package, NULL, NULL);
         }
         if (out) out->items[out->count++] = *item;
         nodes[i].eligible = 0;
@@ -1449,16 +1454,28 @@ static int valid_recovery_member(const struct srv_package_listing *item) {
 
 /* Preserve the release boundary before cleanup can reclaim the rejected
  * generation. A missing or incomplete record leaves updates disabled. */
-static void remember_rejection(int repo, const struct srv_package_listing *item) {
-    if (!*item->previous) return;
+static int remember_rejection(int repo, const struct srv_package_listing *item) {
+    if (!*item->previous) return 0;
     char name[SRV_BUNDLE_ID + 8];
     snprintf(name, sizeof(name), "resume-%s", item->package.id);
     const char *pending = ".resume-pending";
-    if (unlinkat(repo, pending, 0) && errno != ENOENT) return;
+    if (unlinkat(repo, pending, 0) && errno != ENOENT) return 0;
     int fd = openat(repo, pending, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (fd < 0) return;
+    if (fd < 0) return 0;
     int ok = write_all(fd, item, sizeof(*item)) && sync_file(fd);
-    if (close(fd) || !ok || renameat(repo, pending, repo, name)) unlinkat(repo, pending, 0);
+    if (close(fd) || !ok || renameat(repo, pending, repo, name)) {
+        unlinkat(repo, pending, 0);
+        return 0;
+    }
+    return 1;
+}
+
+static void record_restore(const char *home, int repo, const struct srv_package_listing *item,
+                           const struct srv_package_identity *restored, int crash) {
+    int saved = remember_rejection(repo, item);
+    srv_package_log(home, "auto-rollback", NULL, restored, NULL, crash ? "Crash." : "Launch failure.");
+    srv_package_log(home, "suspend", NULL, &item->package,
+        saved ? NULL : "Could not record the rejected release.", "Rejected release.");
 }
 
 int srv_package_rejected_upgrade(int repo, const struct srv_package_listing *restored,
@@ -1498,21 +1515,28 @@ static int group_matches(int repo, const char *application, const struct activat
 }
 
 static int recover_group(const char *home, const char *store, int directory, int repo,
-                         const struct srv_bundle *failed, struct srv_package_recovery_group *record) {
+                         const struct srv_bundle *failed, struct srv_package_recovery_group *record, int crash) {
     struct srv_package_change changes[SRV_PACKAGE_GROUP_MAX] = {0};
     for (unsigned i = 0; i < record->count; i++) changes[i].active = record->members + i;
     struct srv_package_receipt *previous = calloc(record->count, sizeof(*previous));
     if (!previous) return 0;
     enum srv_package_store_result result = change_group(home, store, directory, changes,
         record->count, NULL, previous, failed);
-    free(previous);
-    if (result != SRV_PACKAGE_STORED) return 0;
+    if (result != SRV_PACKAGE_STORED) {
+        free(previous);
+        return 0;
+    }
     for (unsigned i = 0; i < record->count; i++) {
+        if (!strcmp(record->members[i].application, failed->id))
+            srv_package_log(home, "launch", NULL, &record->members[i].package,
+                            crash ? "Crash." : "Launch failure.", NULL);
         char name[SRV_BUNDLE_ID + 10];
         snprintf(name, sizeof(name), "rollback-%s", record->members[i].application);
-        remember_rejection(repo, record->members + i);
+        if (*record->members[i].previous)
+            record_restore(home, repo, record->members + i, &previous[i].package, crash);
         unlinkat(repo, name, 0);
     }
+    free(previous);
     return 1;
 }
 
@@ -1564,7 +1588,7 @@ static int recover_locked(const char *home, const char *store, int directory, in
     if (!recovery_record(repo, application, &state, &failed, name)) {
         struct srv_package_recovery_group record;
         return groups && group_matches(repo, application, &state, &failed, &record) &&
-            recover_group(home, store, directory, repo, &rejected, &record);
+            recover_group(home, store, directory, repo, &rejected, &record, watch != NULL);
     }
     if (!generation_receipt(path, application, state.previous, &retained) ||
         strcmp(failed.package.id, retained.package.id) || strcmp(failed.signer, retained.signer) ||
@@ -1580,7 +1604,8 @@ static int recover_locked(const char *home, const char *store, int directory, in
     strcpy(item.signer, failed.signer);
     strcpy(item.current, state.current);
     strcpy(item.previous, state.previous);
-    remember_rejection(repo, &item);
+    srv_package_log(home, "launch", NULL, &item.package, watch ? "Crash." : "Launch failure.", NULL);
+    record_restore(home, repo, &item, &retained.package, watch != NULL);
     unlinkat(repo, name, 0);
     return 1;
 }
@@ -1781,13 +1806,19 @@ static enum srv_package_store_result clean_locked(const char *store, int fd, int
 static void maintain_recovery(const char *home, const char *store, int directory, int repo) {
     if (record_matches(repo, "auto-remove", "enabled\n")) {
         int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        if (fd < 0 || autoremove_locked(home, store, fd, 0, srv_package_retain_dependency,
-                                        &repo, NULL) != SRV_PACKAGE_STORED) return;
+        enum srv_package_store_result result = fd < 0 ? SRV_PACKAGE_STORAGE :
+            autoremove_locked(home, store, fd, 0, srv_package_retain_dependency, &repo, NULL);
+        if (result != SRV_PACKAGE_STORED) {
+            srv_package_log(home, "auto-remove", NULL, NULL, srv_package_store_error(result), NULL);
+            return;
+        }
     }
     if (record_matches(repo, "auto-clean", "enabled\n")) {
         struct srv_package_cleanup cleaned = {0};
         int fd = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        if (fd >= 0) (void)clean_locked(store, fd, 0, srv_package_generation_in_use, &cleaned);
+        enum srv_package_store_result result = fd < 0 ? SRV_PACKAGE_STORAGE :
+            clean_locked(store, fd, 0, srv_package_generation_in_use, &cleaned);
+        srv_package_log_cleanup(home, &cleaned, srv_package_store_error(result));
     }
 }
 

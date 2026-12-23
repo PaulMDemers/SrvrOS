@@ -182,6 +182,7 @@ class PackageTest(unittest.TestCase):
 
     def test_native_inventory_rollback_and_cleanup(self):
         self.assertIn("No installed profile packages", self.native("list"))
+        self.assertIn("No matching package history", self.native("history"))
         self.trust_native()
         package = self.metadata["id"]
         app = self.metadata["applications"][0]["id"]
@@ -232,6 +233,19 @@ class PackageTest(unittest.TestCase):
         self.assertIn("Removed 2 generation(s)", self.native("clean"))
         self.assertIn("Removed 0 generation(s)", self.native("clean"))
         self.assertFalse(store.exists())
+        history = self.native("history", package)
+        rows = [line.split("\t")[1:5] for line in history.splitlines()[1:]]
+        self.assertEqual(rows, [
+            ["ok", "remove", package, "-"],
+            ["ok", "rollback", package, "1.2.0-3"],
+            ["ok", "rollback", package, "1.2.0-2"],
+            ["ok", "upgrade", package, "1.2.0-3"],
+            ["ok", "upgrade", package, "1.2.0-2"],
+            ["failed", "rollback", package, "-"],
+            ["ok", "install", package, "1.2.0-1"],
+        ])
+        self.assertIn("No rollback release", self.native("history", "--failed"))
+        self.assertEqual(self.native("history").count("\tok\tclean\t"), 2)
 
     def test_native_legacy_receipts_support_rollback(self):
         self.trust_native()
