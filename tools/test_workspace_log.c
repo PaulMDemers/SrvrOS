@@ -209,6 +209,7 @@ static void test_s3_receipt(bool extra) {
         unsigned before=writes;
         bool prepared=workspace_log_s3_prepare(false);
         assert(prepared==(fault!=1 && fault!=2));
+        if(prepared)assert(!workspace_log_s3_prepare(false));
         if(fault==3)add(receipt.target);
         if(fault==4)boot->bytes[31]^=1;
         bool checked=workspace_log_s3_check(parent);
@@ -245,6 +246,39 @@ static void test_s3_receipt(bool extra) {
             snapshot_bytes=192;
             assert(workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
             assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_LINK));
+            struct item *first=find(path);
+            unsigned keep=writes;
+            receipt_test=true;
+            assert(!workspace_log_s3_prepare(true));
+            first->bytes[191]^=1;
+            assert(!workspace_log_s3_prepare(false));
+            first->bytes[191]^=1;
+            first->node.size--;
+            assert(!workspace_log_s3_prepare(false));
+            first->node.size++;
+            add("/work/srvros-work/Logs/session-0000000000000001-00/00000002-wake.log");
+            assert(!workspace_log_s3_prepare(false) && writes==keep);
+            --count;
+            for(unsigned cycle=2;cycle<=3;cycle++) {
+                char previous[160];
+                strcpy(previous,path);
+                snapshot_bytes+=16;
+                assert(workspace_log_s3_prepare(false) && receipt.cycle==cycle);
+                assert(!strcmp(previous,receipt.source) && !find(receipt.target));
+                assert(workspace_log_s3_check(parent) && workspace_log_s3_save(parent));
+                assert(!workspace_log_s3_prepare(false));
+                receipt_test=false;
+                for(unsigned stage=0;stage<=S3_WORKSPACE_LINK;stage++) {
+                    snapshot_bytes+=16;
+                    assert(workspace_log_s3_checkpoint(stage));
+                }
+                assert(strstr(path,cycle==2?"/00000002-link.log":"/00000003-link.log"));
+                assert(first->node.size==192 && first->bytes[191]==191);
+                receipt_test=true;
+            }
+            assert(writes==keep+14);
+            receipt_test=false;
+            puts("workspace-log: PASS three chained S3 cycles, separate names and stale prefix refusal");
         }
     }
     puts("workspace-log: PASS S3 receipt, original boot binding, no overwrite, flush and fresh readback");
