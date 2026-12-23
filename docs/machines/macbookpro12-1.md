@@ -12520,3 +12520,15 @@ Keep the third tier experimental. For a subsequent paired diagnostic,
 measure actual wait, copy and overrun per tier, intermediate positions
 and release latency under rapid reversals. Preserve current caps and
 fallback. No guest changes, installation or boot selection.
+
+### 2026-12-23 · Third tier diagnostic scope
+
+Starting from a9308b9ad after reviewing origin/main 100879de8 and open
+device work. Same matched dependencies as 51dbc941efb05478. Implement
+the simulated 2,400 µs allowance up to 1,600,000 pixels and 1,040 rows
+in the paired Pro launch diagnostic only. Preserve the first two tiers,
+10 ms requested-wait limit, fresh scanline checks, eight retries and
+ordinary fallback. Extend the automatic sweep, RAM timing evidence,
+host verification, disposable Q35 checks and one-shot preparation.
+No production, 100 Hz timer, USB timing, PSR, GPU ownership, reset,
+retirement, VT-d, SSD or Wi-Fi changes. Do not arm a boot in preparation.
