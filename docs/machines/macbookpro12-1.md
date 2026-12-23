@@ -13042,3 +13042,14 @@ passed. Normal Pro refusal and freestanding exclusion passed. GCC
 AddressSanitizer and UndefinedBehaviorSanitizer with leak detection
 passed modes 0, 6, 7 and 23–31. No guest or native run. Hardware grants
 remain zero and no boot, kernel or device policy changed.
+
+### 2026-12-23 · High physical addressing simulation scope
+
+Starting at a77967573 with origin/main d5f17b616 inspected. Exercise
+the Pro allocator's [4 GiB, 512 GiB) physical range in both simulated
+desktop slots. Scope is the shared Broadwell GGTT planner and alias
+walker internals, host-only entry points, Pro host fixtures and their
+Makefile rules. Preserve the low-address production APIs and native
+refusal. Compare the allocator rehearsal against the desktop encoding,
+then check boundary errors, aliasing, full rotation and recovery. No
+changes to either Air desktop, physical driver policy or boot state.
