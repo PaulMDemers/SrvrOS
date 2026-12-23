@@ -13234,3 +13234,41 @@ Next checkpoint is host tests and exact-stage Q35 refusal, durable
 logs and reset before the one-shot native trial. Existing return
 5867ae203e463aa4 collected. Current 67797f99737744c2 and recovery
 f9cbab44a38847a8 on EFI 8021-69D8, workspace 8ADF-57E0.
+
+#### Staged passive inventory, physical return pending
+
+Source fbd4da294, matched widgets 4c05fc09c, apps 0f24b0aac and
+ports d1868d112. See [private scanout evidence](macbookpro12-1-flip-evidence.md)
+for the read-only coverage and commands. The final kernel has the
+dedicated cache recipe, hardware observer and ring seal. It omits
+the GT wake path and links the normal scheduler, IRQ and xHCI objects.
+The automatic Help desktop is from the matched controls build.
+
+Host tests passed for the cache fixture at both checkpoints, private
+allocator, x86 cache, VMM diagnostic range, kernel aliases, inventory,
+physical absence and reserved guard. These include 1,350 leaf faults,
+3,160 physical absence cases, 21,676 guard cases, negative builds and
+sanitizers. The cache report, cycle, controls and evidence Python tests
+passed (19 tests). A synthetic cumulative replay using the structure
+of a prior Help run passed. No physical cache conclusions from it.
+
+Staged 803ebe43c2bde604 with the cache trial tool. Kernel SHA-256
+298d3ede652846f3f6ae2b2e6c2aa73d6d50941e54909e12468dd9a702a8b828.
+The exact staged --cache Q35 VM passed refusal, Help, persisted logs,
+clean unmount and automatic reset on a disposable GPT workspace.
+VM result SHA-256
+0250a46e7020cc25e05616108ab734b152829b51ceec8dfe16b905af9298d41f.
+
+Unit-local directory ../hardware-macbookpro12-1/cache-803ebe43c2bde604
+has the verified independent payload, VM proofs, release-specific
+launcher, prior single menu slot and collector. Dry run passed on
+Ubuntu boot 039413bf-6b1d-406f-a7cf-b9c7b30cb18c. Both recovery
+payloads match backups, no selection pending and 502 workspace files
+unchanged. GRUB environment reading emitted hostdisk fallback warnings.
+The launcher rechecks the default, selection and readback as root.
+No install or boot request yet. Ubuntu NoNewPrivs requires the operator
+to run `sudo python3 -I -B launch.py --run` from the unit-local directory.
+Keep AC and the workspace connected. Help should exit after 15 seconds.
+On return check launch.json and run `python3 -I -B collect.py` there
+before another trial. A refusal, missing evidence or incomplete cleanup
+requires review. GPU visibility, retirement and ownership remain open.
