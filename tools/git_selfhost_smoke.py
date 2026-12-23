@@ -3,12 +3,13 @@ import argparse
 import hashlib
 from pathlib import Path
 import shutil
+import tarfile
 import tempfile
 
 from devkit.https import sources
 from devkit.stage import ROOT, SDK, command as generate
 from devkit_smoke import check_run
-from exfat_test_image import check_clean_image
+from exfat_test_image import ExfatFixture, check_clean_image
 from git_https_smoke import devices
 from install_devkit_https import read_disk
 from native_system_smoke import boot
@@ -41,9 +42,9 @@ def checkout_sources(sdk):
         if module == "ports":
             lines.extend("git hash-object " + name for name in ARCHIVES)
     lines.append("/devkit/apply-sdk /devkit/sdk/checkout.edits")
-    # Update the generated source lists even when starting from an older
-    # self-hosting seed. All files named by them are compiled in the guest.
-    for rel in ("kernel/sources", "system/commands", "system/inputs"):
+    # Old seeds also need the new installation list and service settings.
+    for rel in ("kernel/sources", "system/commands", "system/inputs",
+                "system/files", "system/ca-refresh.svc"):
         name = "checkout." + Path(rel).name
         shutil.copyfile(SDK/rel, sdk/name)
         lines.append(f"cp /devkit/sdk/{name} /build/sdk/{rel}")
@@ -122,15 +123,69 @@ def run(args):
     verify_checkouts(disk, out)
     with read_disk(out) as fs:
         image.write_bytes(fs.read("srvros.img"))
-    selfhost_usb.esp_extent(image)
+    verify_refresh_image(image)
     print("Guest USB image", hashlib.sha256(image.read_bytes()).hexdigest(), flush=True)
     boot_image(args, image, base/"boot")
+
+
+def verify_refresh_image(image):
+    with tempfile.TemporaryDirectory() as tmp:
+        files = Path(tmp)/"usb"
+        selfhost_usb.extract(image, files)
+        with tarfile.open(files/"initramfs.tar") as archive:
+            trust = SDK/"system/initramfs/etc/ssl"
+            expected = {"./etc/ssl/"+p.relative_to(trust).as_posix(): p.read_bytes()
+                        for p in trust.rglob("*") if p.is_file()}
+            actual = {m.name: archive.extractfile(m).read() for m in archive
+                      if m.name.startswith("./etc/ssl/")}
+            if not expected or actual != expected:
+                raise RuntimeError("system CA files differ from the reviewed SDK")
+            live = ExfatFixture(archive.extractfile("./srvros.exfat").read())
+            tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
+    if live.read("etc/services/ca-refresh.svc") != (SDK/"system/ca-refresh.svc").read_bytes():
+        raise RuntimeError("wrong CA refresh service policy")
+    for program in ("bin/srvpkg", "bin/ca-refresh"):
+        if b"TLS handshake or certificate verification failed" not in live.read(program):
+            raise RuntimeError("missing HTTPS client in "+program)
+    inputs = (SDK/"system/inputs").read_text().splitlines()
+    for pair in inputs:
+        src, dst = pair.split()
+        if tree.read(dst) != (SDK/src.removeprefix("../")).read_bytes():
+            raise RuntimeError("onboard source mismatch: "+dst)
+    print("Verified system trust, refresh binaries and", len(inputs), "onboard inputs", flush=True)
+
+
+def refresh_smoke(serial, wait):
+    # The offline boot uses a disposable RAM profile and no update server.
+    bundle = SDK/"system/initramfs/etc/ssl/certs/ca-certificates.crt"
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest().encode()
+    serial.sendall(b"run /fat/bin/sh\n")
+    wait(b"srvsh ready", 30)
+    wait(b" $ ", 30)
+    for line, marker in (
+        ("service ca-refresh check-config", b"ca-refresh config ok"),
+        ("cat /etc/ssl/NOTICE", digest),
+        ("srvpkg auto-refresh status", b"An active persistent profile is required."),
+        ("export HOME=/fat/home/refresh-test", None),
+        ("export SRVROS_DESKTOP_HOME=$HOME", None),
+        ("export SRVROS_PROFILE_ID=12345678-1234-4234-8234-123456789abc", None),
+        ("mkdir -p $HOME/.config/srvros/repository", None),
+        ("srvpkg auto-refresh disable", b"Automatic catalog refresh disabled."),
+        ("srvpkg auto-refresh enable", b"Initialize with srvpkg update"),
+    ):
+        serial.sendall(line.encode()+b"\n")
+        if marker:
+            wait(marker, 30)
+        wait(b" $ ", 30)
+    serial.sendall(b"exit\n")
+    wait(b"srv> ", 30)
 
 
 def boot_image(args, image, logs):
     logs.mkdir()
     def test(qmp, wait, serial, evidence, output):
         usb_session(output, image)
+        refresh_smoke(serial, wait)
         boot(qmp, wait, serial, evidence, output)
     flags = [*(["-accel", "kvm"] if args.kvm else []), *ovmf_args(), "-nic", "none"]
     with tempfile.TemporaryDirectory() as tmp:

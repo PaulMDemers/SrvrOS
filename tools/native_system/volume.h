@@ -85,6 +85,7 @@ static struct directory *directory(char *path) {
     /* Space for new kernel objects and a few larger source directories. */
     d->capacity = (!strcmp(path,"sdk/kernel/obj") || !strcmp(path,"sdk/kernel/kernel/src") ||
                    !strcmp(path,"sdk/kernel/kernel/src/drivers") || !strcmp(path,"sdk/kernel/kernel/include/srvros") ||
+                   !strcmp(path,"sdk/system/mbedtls/library") ||
                    !strcmp(path,"bin") || !strcmp(path,"sdk/include") ||
                    !strcmp(path,"sdk/include/srvros")) ? 5*cluster_bytes : cluster_bytes;
     unsigned first = allocate(d->capacity);

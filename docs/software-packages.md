@@ -212,8 +212,9 @@ mirror, also transfer its public CA certificate to authenticate the server.
 Compare the file hashes with the publisher's initialization output. Keep
 all private keys off the guest.
 
-The standard cross-build links the pinned SrvrPorts Mbed TLS client into
-`srvpkg`. The host tests build the same profile. HTTPS needs kernel entropy.
+The standard cross-build and the self-hosting image both link the pinned
+SrvrPorts Mbed TLS client into `srvpkg` and `ca-refresh`. The host tests
+build the same profile. HTTPS needs kernel entropy.
 Use a virtio RNG device with QEMU. For a local SrvrAppRepo server launched
 with `repo.py serve --https`, bring up QEMU user networking and run these
 commands in Terminal.
@@ -333,8 +334,10 @@ Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
 default port is 443. The TLS 1.2/1.3 client checks the chain, validity dates
 and hostname or IP before sending the request. The client does not follow
 redirects, fall back to another trust store or accept path prefixes.
-Responses need a bounded Content-Length. The standalone self-hosted TinyCC
-system recipe does not link the TLS libraries and refuses HTTPS requests.
+Responses need a bounded Content-Length. The older transition image
+without the self-hosting SDK still refuses HTTPS requests. The
+[GitHub source build](git-https.md#building-srvros-from-github) uses
+the rebuilt TinyCC to compile the TLS libraries inside SrvrOS.
 
 For existing local fixtures, `srvpkg update http://IPv4:PORT ROOT-FILE`
 still works in a profile that has never accepted HTTPS. Plain HTTP exposes
@@ -405,7 +408,7 @@ generations with disposable policy and signing keys.
 
 ### Background trust refresh
 
-On a fresh standard system disk, the build enables `ca-refresh` when
+On a fresh standard or self-hosted system disk, the build enables `ca-refresh` when
 `initramfs/etc/ssl/ca-update.conf` is present. Otherwise the service starts
 disabled. Existing disks retain their service configuration. After provisioning
 the image policy, use the following Terminal commands to inspect or change it.

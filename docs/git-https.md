@@ -156,7 +156,7 @@ downloads full Git histories reachable from the following commits.
 
 | Checkout | Revision | Guest directory |
 | --- | --- | --- |
-| SrvrOS | `56bd10431763d2869a9aae98ffadddc930e4461c` | `/devkit/os` |
+| SrvrOS | `5419d5b930cf0284bd6760ea25bcc18cb3eb22ad` | `/devkit/os` |
 | SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
 | SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
 | SrvrPorts | `88f7a4c4` | `/out/ports` |
@@ -187,17 +187,25 @@ bytes for the SDK's source adaptations. In the guest,
 applies the edits and checks sizes and CRCs before writing each file
 under volatile `/build/sdk`. This includes the kernel, applications,
 USB installer code, build recipes and image writers. The cloned trees
-stay intact. Three generated manifests list kernel sources, userspace
-commands and SDK inputs. The harness copies those lists into the guest
-workspace to include files added since the seed was built. The seed
-still provides a running OS, bootstrap compiler and prepared sources
-for tools including TinyCC and Limine.
+stay intact. The harness also copies the kernel sources list, userspace
+commands, installation manifest, SDK inputs list and CA service settings
+to update older seeds. The seed provides a running OS, bootstrap compiler
+and prepared sources for tools including TinyCC and Limine.
+
+The package manager and CA worker share the Mbed TLS source kit used
+to build Git. The guest checks the source files during preparation and
+recompiles them with the rebuilt toolchain. The package manager reads
+the [system CA bundle](software-packages.md#background-trust-refresh)
+from the SrvrOS checkout. Git continues to use its separate SDK bundle.
 
 The guest rebuilds the compiler and libraries, bootloaders, kernel,
 userspace and initramfs, then writes the GPT USB image to
 `/out/srvros.img`. After shutdown, the host verifies each checked-out file
 against its committed blob, extracts the image unmodified and boots it
-offline in a second UEFI VM with neither source disk attached. See
+offline in a second UEFI VM with neither source disk attached. The test
+compares the installed trust files and onboard SDK with the staged inputs,
+checks the CA service configuration and exercises the catalog controls
+in a temporary profile. It does not contact an update server. See
 `serial.log` and `boot/serial.log` in the evidence directory.
 
 To return to the source workspace, run
@@ -220,6 +228,8 @@ source /devkit/sdk/env.sh
 cp /devkit/sdk/checkout.sources /build/sdk/kernel/sources
 cp /devkit/sdk/checkout.commands /build/sdk/system/commands
 cp /devkit/sdk/checkout.inputs /build/sdk/system/inputs
+cp /devkit/sdk/checkout.files /build/sdk/system/files
+cp /devkit/sdk/checkout.ca-refresh.svc /build/sdk/system/ca-refresh.svc
 /fat/bin/sh /build/sdk/rebuild.sh usb
 ```
 
@@ -229,6 +239,43 @@ Preserve or rename the previous `/out/srvros.img` before exporting again.
 Exit the shell and run `sync` at the monitor before closing the VM.
 
 ### Verified workspace
+
+On 2026-12-22 two fresh Q35 KVM builds cloned SrvrOS `5419d5b93`
+and the six pinned submodules above. Each verified 11,312 Git blobs.
+The first used the merged build recipes. Its image booted but omitted
+the system trust snapshot and CA worker, and `srvpkg` lacked HTTPS.
+That baseline remains in `.local/devkit/baseline-5419d5b93`.
+
+The second run booted that baseline, cloned the same revisions again
+and applied the updated self-host build recipes. It prepared 1,710
+checkout inputs and 250 Mbed TLS inputs, ran 253 kernel and 132
+userspace commands and exported a 208 MiB UEFI USB image with SHA-256
+`895c38e97ddcf312bb6ff965fdec6b8be300377a4769f6c4366238bf0dc701f1`.
+Both source disks passed guest and host filesystem checks. All 2,486
+onboard SDK files matched the staged inputs.
+
+The image booted offline, validated the CA service configuration,
+compiled and ran C and opened Terminal and Sketch. A separate boot of
+the same image rejected a local HTTPS mirror's untrusted certificate.
+After the test profile selected the mirror's public CA, desktop login
+refreshed the signed catalog from generation 1 to 2 without installing
+packages. The service stayed disabled on the saved image because no
+CA update policy was provisioned.
+
+The saved image also built a disposable child with a local test CA and
+an explicit update policy. Its worker retried after an unavailable
+timestamp, activated the signed CA generation once, scheduled the next
+check for six hours later and stopped on disable. The test CA and policy
+were confined to that fixture. Both saved source volumes reopened
+read-write in a separate VM using temporary disk snapshots.
+
+To reopen the workspace on the development machine, run
+
+```sh
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/validated-5419d5b93
+```
+
+### Streaming Git validation
 
 On 2026-12-22 the guest booted the previous `merged-sources` image and
 cloned SrvrOS `0b5f15296` and the six submodule revisions listed above

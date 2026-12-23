@@ -36,7 +36,9 @@ def change(file, old, new):
 for file in ("kernel/kbuild.c", "kernel/Makefile", "system/Makefile", "system/build.c"):
     change(file, "/fat/sdk/bootstrap/cc", "/build/sdk/bootstrap/workcc")
 change("kernel/kbuild.c", '"-mno-sse"', '"-DSRVROS_SELFHOST", "-mno-sse"')
-change("system/Makefile", "-I. -o mkiso", "-DSRVROS_SELFHOST -I. -o mkiso")
+policy = (sdk/"system/initramfs/etc/ssl/ca-update.conf").is_file()
+flags = "-DSRVROS_SELFHOST" + (" -DSRVROS_CA_POLICY" if policy else "")
+change("system/Makefile", "-I. -o mkiso", flags+" -I. -o mkiso")
 with (sdk/"system/Makefile").open("a") as makefile:
     makefile.write("\nusb: userbuild writer\n\t./mkiso usb\n")
 change("system/mkiso.c", "/fat/sdk/system/", "/build/sdk/system/")
