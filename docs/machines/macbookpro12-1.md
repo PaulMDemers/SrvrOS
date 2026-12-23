@@ -12867,3 +12867,60 @@ host tests, evidence replay, stage pairing and Q35 coverage. Prepare
 one guarded manual trial after exact-stage VM validation. No change to
 production presentation, scheduling, 100 Hz tick, USB timing, PSR,
 GPU reset or retirement, VT-d, SSD or Wi-Fi. No native boot requested.
+
+### 2026-12-23 · Fourth tier VM and native handoff
+
+Guest bb679fb54, SrvrApps 0f24b0aac, SrvrUI 4c05fc09c, SrvrPorts
+d1868d112. Diagnostic only. Retain the original three budgets and
+add 3,000 µs through 1,850,000 pixels and 1,056 rows with all existing
+guards, rechecks, fallback and the shared 10 ms wait allowance.
+Moves 91–92 retain a third-tier pair. Moves 93–96 exercise 1766 × 1030
+and 1676 × 1042 in both directions before returning to (128,160).
+Paired desktop and kernel markers required for staging and replay.
+
+61 host tests passed. ASan/UBSan fixture passed 52,672 scanline cases,
+including area, height, screen boundaries, late and incoherent samples,
+overrun detection and an exhausted shared allowance. Replayed all 35
+eligible prior size refusals, 34 delayed and one immediate. A separate
+case checked the remaining 1888 × 1028 fallback. The previous two native
+and VM results reproduce exactly.
+
+Built make -j2 pro121-launch. Staged via tools/pro121_coop_stage.py
+--launch and ran tools/pro121_defer_smoke.py 5867ae203e463aa4 --launch
+on disposable disks. First run build/review/auto-121-1798051509779854517
+saved and reset but failed sampled movement matching. Two events in
+batch 9 returned to the starting position. The desktop logged the
+redraw without advancing the 16 sampled displacements. The host reader
+now verifies the preceding position, multiple events, timing, upload
+and extent separately. This failure remains recorded. Its 30 sustained
+movements also missed the required 32.
+
+Unchanged repeat build/review/auto-121-1798051585865079076 passed before
+the host reader fix and reproduces identically after it. 96 automatic
+moves, 16 stops, all four fourth-tier control copies, four grabs and
+releases, 64 manual displacements and 26 reversals. 186 presentations,
+206 rectangles, 15 multi-rectangle groups, 186 synthetic retries,
+7,242 detailed strips, 753,238,624 bytes overall. Peak request 6,000 µs.
+Three elapsed waits exceeded 10 ms, peak 18,256 µs. Q35 refused physical
+probes, saved, unmounted and reset. 13 altered receipts rejected.
+VM timing and control copies cannot validate native scanout or lag.
+
+- Kernel SHA-256 `7aa9e109c8cc435dd4bb2a5e8c807a6ffc225ab8282fc5c86ffc24a401422c6b`
+- Initramfs SHA-256 `88d930b058a5f957d4778bc0241b718af9d049382380c3c52d6d2a3f5d015a88`
+- VM receipt SHA-256 `83832563145834f5f659b42c8a9c37372df17e41dcf8cf19ae575fbe8ba5e755`
+- Launch manifest SHA-256 `5d77a733fffb4712ff2d8448976c1e01ca25f5ddd863d900ef83e3886cf47dc2`
+
+Local ../hardware-macbookpro12-1/fourth-5867ae203e463aa4/. Dry run
+on Ubuntu 0383c7a7-1577-4663-88c0-2f2c1baf38e4 verified stage, VM
+evidence, USB 8ADF-57E0 (499 files), EFI 8021-69D8, Ubuntu, current
+67797f99737744c2, recovery f9cbab44a38847a8 and exFAT inspector.
+Known GRUB lookup warning, direct next_entry empty. No install or reboot.
+
+For one trial run `sudo python3 -I launch.py --run` there. Leave AC
+and USB connected. Watch the last automatic reversals. At the prompt
+drag Help rapidly over large diagonals, reverse, release and repeat.
+Release at the cue and wait for Ubuntu. Collect with
+`python3 -I -B collect.py`. Compare automatic and manual fourth-tier
+admissions, strip intersections, time limits, overruns, shared waits,
+queue delay and release timing with 657db170cfac1958. Separate any
+sampled redraws from net movements. Record visible tearing and lag.
