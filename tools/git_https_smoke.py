@@ -28,10 +28,10 @@ def shell(wait, serial, output):
     wait(b"srvsh ready", 30)
     wait(b" $ ", 30)
 
-    def run(line, expected=None, status=0):
+    def run(line, expected=None, status=0, timeout=240):
         start = len(output)
         serial.sendall((line + "; echo HTTPS_STATUS=$?\n").encode())
-        wait(b"\nHTTPS_STATUS=", 240)
+        wait(b"\nHTTPS_STATUS=", timeout)
         wait(b" $ ", 30)
         report = bytes(output[start:]).replace(b"\r", b"").splitlines()
         if (f"HTTPS_STATUS={status}".encode() not in report or

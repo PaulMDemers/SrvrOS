@@ -124,11 +124,16 @@ def run(args):
         usb_session(output, args.image)
         command(serial, wait, "mount exfat virtio0 /devkit", b"type=exfat mode=rw", 120)
         command(serial, wait, "mount exfat virtio1 /out", b"type=exfat mode=rw", 120)
-        command(serial, wait, "run /fat/bin/sh -c dhcp", b"10.0.2.15", 90)
-        clone = ("/devkit/sdk/bin/git clone --revision=" + commits[""] +
-                 " https://github.com/PaulMDemers/SrvrOS.git /devkit/os")
-        if not check_program(serial, wait, output, clone, []):
-            raise RuntimeError("SrvrOS clone failed")
+        # Keep serial input within the 127-byte monitor line and UART
+        # queue. Expand the revision in the guest shell.
+        run = shell(wait, serial, output)
+        run("dhcp", "dhcp: 10.0.2.15")
+        run("export PATH=/devkit/sdk/bin:/fat/bin:/")
+        run("export revision=" + commits[""])
+        run("git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os",
+            timeout=7200)
+        serial.sendall(b"exit\n")
+        wait(b"srv> ", 30)
         native = "/fat/bin/sh /devkit/os/tools/selfhost/native/"
         expected = [oid.encode() for oid in commits.values()]
         expected.extend(git("ports", "rev-parse", commits["ports"]+":"+name).strip()
