@@ -595,7 +595,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None, menu=False):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
@@ -611,7 +611,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     data = data.replace(b"air72-home: services=", active[0]+b"air72-home: services=")
                     data = data.replace(b"workspace: unmounted;", active[1]+b"workspace: unmounted;", 1)
                 if wifi is not None:
-                    version = b"revision=40"
+                    version = b"revision=41" if menu else b"revision=40"
                     data = data.replace(b"air72-home-park:", wifi[0]+b"air72-home-park:")
                     data = data.replace(b"air72-home-shutdown:", wifi[1]+b"air72-home-shutdown:")
                     data = data.replace(b"air72-home-exit:", wifi[2]+b"air72-home-exit:")
@@ -689,12 +689,23 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         profiles = (b"air-bcm4360: profiles=1 saves=0 forgets=0 scans=1 auto=2 losses=0 error=0\n"
                     b"air-bcm4360: reconnect_first=1 epoch=2 complete=1 same_worker=1\n")
         complete = b"air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1\n"
-        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True):
+        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True, menu=False):
             return check_cache(mtrr, linked, pointer=capture+pad, audio=(parked+quiet, retained+fresh),
                                smc=True, keys=(profile+enabled, b""), active=(attach, stop),
-                               wifi=(before, after, saved, end))
+                               wifi=(before, after, saved, end), menu=menu)
         self.assertTrue(wifi_check())
+        request = b"air72-sleep-request: source=menu epoch=1\n"
+        self.assertTrue(wifi_check(before=request+before_wifi, menu=True))
+        for bad in (before_wifi, request*2+before_wifi, before_wifi+request,
+                    request.replace(b"menu", b"timer")+before_wifi):
+            with self.assertRaises(ValueError):
+                wifi_check(before=bad, menu=True)
+        self.assertTrue(wifi_check(before=before_wifi.replace(b"tx=3 rx=4", b"tx=2 rx=0"),
+                                   after=after_wifi.replace(b"rx=4", b"rx=0")))
         for bad in (dict(before=before_wifi.replace(b"dma_idle=1", b"dma_idle=0")),
+                    dict(before=before_wifi.replace(b"delivered=2", b"delivered=1")),
+                    dict(before=before_wifi.replace(b"tx=3 rx=4", b"tx=1 rx=0")),
+                    dict(after=after_wifi.replace(b"rx=4", b"rx=-1")),
                     dict(before=before_wifi+lease1), dict(before=before_wifi.replace(b"ack=1", b"ack=0")),
                     dict(after=after_wifi.replace(b"epoch=2", b"epoch=1")),
                     dict(after=after_wifi.replace(b"scrubbed=1", b"scrubbed=0")),

@@ -12,13 +12,21 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 39 resumed the running desktop with the built-in keyboard
-and trackpad active on both sides of S3. The next
-[attended test](../air72-sleep.md#revision-40-sleeps-from-connected-home)
-starts from a saved Wi-Fi connection. It must retire the first lease
-and stop radio DMA before freezing Home, then rescan and reconnect
-automatically after wake. The direct workspace remains the only
-storage device. Ordinary lid closure still uses connected idle.
+Revision 40, release `1f82509c2c4c211b` from `054d358cb`, passed connected
+S3 in session `000663515f848ad3-00`. The prior session `000663514af7dec1-00`
+refused before sleep with the Thunderbolt switch disabled. The retry
+retired the saved connection, resumed Home PID 2, reconnected automatically
+and got a second DHCP lease. All 12 hashes verified. The operator confirmed
+the keyboard, trackpad, Wi-Fi and tone. Home drew 763 more frames and
+exited cleanly. The corrected checker accepts an idle packet worker after
+both DHCP responses, as observed on the first lease.
+
+The next [attended test](../air72-sleep.md#revision-41-requests-sleep-from-home)
+uses the SrvrOS menu with a Text document open. Its scope includes desktop
+power operations, deskd, the radio controller and sleep receipts. The
+profile permits one request on the first automatic Wi-Fi connection.
+Keep only the direct workspace attached. Ordinary lid closure still uses
+connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve

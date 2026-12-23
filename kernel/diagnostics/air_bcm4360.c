@@ -478,7 +478,17 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
 static struct {
     bool (*park)(void);
     bool requested,parked,restored;
+    enum { SLEEP_OFF, SLEEP_READY, SLEEP_QUEUED } menu;
 } sleep_link;
+
+/* Only this word crosses from the station to the desktop. Publish it
+ * for the initial saved lease and withdraw it before worker teardown. */
+bool air_bcm4360_sleep_request(bool request) {
+    if(!request)return __atomic_load_n(&sleep_link.menu,__ATOMIC_ACQUIRE)==SLEEP_READY;
+    unsigned expected=SLEEP_READY;
+    return __atomic_compare_exchange_n(&sleep_link.menu,&expected,SLEEP_QUEUED,false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
 
 bool air_bcm4360_arm_sleep(bool (*park)(void)) {
     if(!park || sleep_link.park || layout!=&air72 || !probe_passed || preparing ||

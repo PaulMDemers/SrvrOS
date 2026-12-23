@@ -663,6 +663,10 @@ static void lease_client(struct net_bounded_probe *p) {
     if(!lease.worker)return;
     home_connected();
     uint64_t health_at=0;
+    bool sleep_menu=sleep_link.park && !sleep_link.requested && epoch==1 && profiles.autojoin==1 &&
+        !profiles.paused && !profiles.losses && !home.rejections && !session_only &&
+        personal.enabled && !personal.automatic && connection_clock.connected;
+    if(sleep_menu)__atomic_store_n(&sleep_link.menu,SLEEP_READY,__ATOMIC_RELEASE);
     uint64_t deadline=timer_monotonic_us()+125000000;
     while(home.connected && lease_serviceable() &&
           (air_bcm4360_interactive() || timer_monotonic_us()<deadline)) {
@@ -691,17 +695,16 @@ static void lease_client(struct net_bounded_probe *p) {
         }
         /* Give Settings and a real link loss priority. Request normal
          * teardown only for the first automatic saved connection. */
-        if(sleep_link.park && !sleep_link.requested && epoch==1 && profiles.autojoin==1 &&
-           !profiles.paused && !profiles.losses && !home.rejections && !session_only &&
-           personal.enabled && !personal.automatic && connection_clock.connected &&
-           now>=connection_clock.connected && now-connection_clock.connected>=5000000 &&
-           lease_idle(&secret.wire.data,epoch) && !air_bcm4360_home_exited()) {
+        if(sleep_menu && __atomic_load_n(&sleep_link.menu,__ATOMIC_ACQUIRE)==SLEEP_QUEUED &&
+           !lease.expired && !profile_link_missing(now) && lease_idle(&secret.wire.data,epoch) &&
+           !air_bcm4360_home_exited()) {
             const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=home.owner,.generation=epoch,.index=SRV_WIFI_NONE};
             if(wifi_service_request(SRV_WIFI_DISCONNECT,&r)==SRV_WIFI_OK) {
                 if(!wifi_service_take(home.owner,&home,&home.command) ||
                    home.command.operation!=SRV_WIFI_DISCONNECT || home.command.serial!=2)break;
                 home.disconnect=sleep_link.requested=true;
+                console_write("air72-sleep-request: source=menu epoch=1\n");
                 console_write("air72-wifi-sleep: epoch=1 connected=1 auto=1\n");
                 break;
             }
@@ -711,6 +714,7 @@ static void lease_client(struct net_bounded_probe *p) {
             break;
         }
     }
+    if(sleep_menu)__atomic_store_n(&sleep_link.menu,SLEEP_OFF,__ATOMIC_RELEASE);
     lease.client=home.disconnect;
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped) {

@@ -4994,7 +4994,13 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_sync();
         return;
     case SYS_POWEROFF:
-        frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
+        if (frame->rdi==SRV_SLEEP_QUERY || frame->rdi==SRV_SLEEP_REQUEST) {
+            uint64_t pid=process_pid(process_current());
+            bool request=frame->rdi==SRV_SLEEP_REQUEST;
+            if (!pid || !gui_server_is_owner(pid) || scheduler_current_user_thread_context())
+                frame->rax=(uint64_t)SRV_ERR_PERM;
+            else frame->rax=s3_desktop_sleep(pid,request)?0:(uint64_t)(request?SRV_ERR_BUSY:SRV_ERR_NOTSUP);
+        } else frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
         return;
     case SYS_SIGNAL_CONFIG:
         frame->rax = (uint64_t)syscall_signal_config(frame->rdi, frame->rsi);

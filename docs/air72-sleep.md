@@ -2391,9 +2391,46 @@ wait for automatic Wi-Fi, try typing in Text and play a Settings tone.
 Exit while connected. The launcher prints the recovery steps before
 reboot.
 
+Release `1f82509c2c4c211b` from `054d358cb` returned twice. The first
+session, `000663514af7dec1-00`, refused before Home and USB shutdown.
+The Thunderbolt switch command stayed zero through all 251 reads. The
+controller command field retained its unread sentinel. The second session,
+`000663515f848ad3-00`, passed that check on its first read. Its independent
+EFI trace and all 12 archived hashes verified.
+
+The first lease completed DHCP in 175,020 microseconds. The controller
+retired 438 mappings, paused the worker and scrubbed the pool. Home PID 2
+resumed with the same front buffer and presented 763 more frames.
+The second automatic join completed DHCP in 142,757 microseconds. The
+operator confirmed the test and the log recorded one completed tone,
+1,902 trackpad reports without errors and clean exit. The initial checker
+mistook zero worker packets on the idle first lease for missing DHCP.
+Replay checks both bootstrap responses separately, permits idle worker
+counters and requires enough transmissions for every discovery and request.
+
+### Revision 41 requests sleep from Home
+
+The attended image removes the five-second timer. The SrvrOS menu offers
+Sleep during the first saved automatic connection. Only the registered
+desktop's primary thread may submit a request. The kernel checks that Home
+owns the session, audio and storage are idle, and the lid is open with
+a fresh sensor reading. The radio worker accepts one request, gives
+disconnect and link loss priority, then uses the revision 40 shutdown
+and resume sequence. The menu disappears on acceptance. The receipt must
+contain exactly one menu request before the first lease retires.
+
+Keep AC and the direct workspace USB attached, leave the lid open and the
+SD slot empty, and leave keyboard illumination off. Wait for Wi-Fi. Type
+a disposable line in Text and leave the document open. Choose Sleep in
+the SrvrOS menu. If the desktop stays awake for a minute, exit normally.
+After 15 seconds of darkness tap power once and release. Skip the tap if
+wake or reboot has begun. Check the original text, type another line, let
+Wi-Fi reconnect automatically and play a Settings test tone. Exit Home
+while connected. Discard the test text when prompted.
+
 ## Remaining sleep work
 
-Validate revision 40 on the Air. It targets one transition during startup.
-Ordinary lid closure still uses connected idle. Further work includes
-busy audio streams, removable devices, on-demand sleep, repeated cycles
-and lid wake.
+Validate the menu request and open document on the Air. The attended
+profile supports one transition. Ordinary lid closure still uses
+connected idle. Further work includes busy audio streams, removable
+devices, repeated cycles and lid wake.

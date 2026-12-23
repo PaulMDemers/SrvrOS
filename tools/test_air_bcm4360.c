@@ -1425,7 +1425,15 @@ bool air_bcm4360_home_turn(void) {
                 assert(lease.configured && lease.offer==1 && lease.ack==1);
                 assert(profile_written && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
                 if(cold_join) {
-                    if(connected_sleep && epoch==1)return true;
+                    if(connected_sleep && epoch==1) {
+                        static unsigned turns;
+                        assert(air_bcm4360_sleep_request(false));
+                        if(++turns<3)return true;
+                        assert(air_bcm4360_sleep_request(true));
+                        assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
+                        return true;
+                    }
+                    assert(!air_bcm4360_sleep_request(true));
                     assert(epoch==(connected_sleep?2u:1u) && profiles.autojoin==epoch &&
                            !profiles.commits && profiles.rescans==(unsigned)connected_sleep);
                     assert(!profiles.losses && !profiles.error && !home.rejections);
@@ -3660,6 +3668,7 @@ int main(int argc,char **argv) {
             if(connected_sleep) {
                 assert(!air_bcm4360_arm_sleep(NULL));
                 assert(air_bcm4360_arm_sleep(air72_radio_park));
+                assert(!air_bcm4360_sleep_request(false) && !air_bcm4360_sleep_request(true));
                 assert(!air_bcm4360_arm_sleep(air72_radio_park));
             }
 #endif

@@ -305,6 +305,7 @@ struct session {
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     unsigned wifi_flags;
+    bool sleep_profile,sleep_available;
     long gateway_pid;
     bool gateway_started,gateway_passed;
     uint64_t gateway_notice_until;
@@ -1116,7 +1117,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_SLEEP,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1165,6 +1166,11 @@ static void wifi_update(struct session *s) {
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
+    bool sleep=s->sleep_profile && (s->wifi_flags&SRV_WIFI_CONNECTED) && srv_poweroff(SRV_SLEEP_QUERY)==0;
+    if(sleep!=s->sleep_available) {
+        s->sleep_available=sleep;
+        if(s->scene.menu.font)global_menu_rebuild(s);
+    }
     if(s->usb_home && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
        !strcmp(v.adapter,"Broadcom BCM4360"))gateway_start(s,true);
     const char *label=available?wifi_label(&v):"";
@@ -1544,6 +1550,7 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SOUND,launching,"Sound controls…",""},
         {GLOBAL_CAPTURE,launching | (s->capture.busy || s->capture_pending?DESK_MENU_DISABLED:0),"Save screenshot","Cmd-Shift-3"},
         {0,DESK_MENU_SEPARATOR,"",""},
+        {GLOBAL_SLEEP,launching,"Sleep",""},
         {GLOBAL_RESTART,launching,"Restart…",""},
         {GLOBAL_LOCK_SCREEN,launching,"Lock Screen","Ctrl-Cmd-Q"},
         {GLOBAL_SWITCH_USER,launching,"Switch User…","Cmd-Shift-L"},
@@ -1561,6 +1568,7 @@ static void global_menu_rebuild(struct session *s) {
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
         if(id==GLOBAL_DIAGNOSTICS && !s->usb_home)continue;
+        if(id==GLOBAL_SLEEP && !s->sleep_available)continue;
         if(s->usb_home && (id==GLOBAL_SWITCH_PROFILE || id==GLOBAL_SHUTDOWN || id==GLOBAL_PROFILES))continue;
         if((id==GLOBAL_RETRY_SETTINGS || id==GLOBAL_DISCARD_SETTINGS) &&
            (!s->usb_home || !s->save_failed || s->exiting))continue;
@@ -1667,6 +1675,18 @@ static void sound_action(struct session *s,uint32_t id) {
 }
 static void global_menu_action(struct session *s,uint32_t id) {
     if(!id) return;
+    if(id==GLOBAL_SLEEP) {
+        if(!s->sleep_available || s->exiting)return;
+        if(!s->save_failed && !s->preferences.job.busy && !s->capture.busy && !s->capture_pending &&
+           srv_poweroff(SRV_SLEEP_REQUEST)==0) {
+            s->sleep_available=false;
+            global_menu_rebuild(s);
+        } else {
+            strcpy(s->scene.notice,"Sleep unavailable. Wait for audio and file activity to finish, then try again.");
+            desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        }
+        return;
+    }
     if(id<65536) {
         int i=s->scene.focus;if(i<0 || session_client(s,i)->closing) return;
         struct desk_packet p=desk_packet_new(DESK_MENU_ACTION);p.value=id;p.serial=session_client(s,i)->menus.revision;
@@ -3511,6 +3531,7 @@ int main(int argc,char **argv) {
     bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
     bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
+    s.sleep_profile=ready_home && air72_keys;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;

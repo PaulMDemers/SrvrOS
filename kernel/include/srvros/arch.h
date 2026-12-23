@@ -34,6 +34,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
 void s3_pro81_lid_rtc_usb_ready(void);
 void s3_pro81_lid_rtc_finish(void);
 int s3_desktop_lid_poll(void);
+bool s3_desktop_sleep(uint64_t owner, bool request);
 int pro81_desktop_lid_state(void);
 
 #endif

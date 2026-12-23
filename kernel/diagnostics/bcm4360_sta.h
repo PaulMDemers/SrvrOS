@@ -229,6 +229,7 @@ enum air_bcm_scope { AIR_BCM_ATTACH, AIR_BCM_PREPARE, AIR_BCM_PASSIVE, AIR_BCM_H
 bool air_bcm4360_probe(enum air_bcm_scope scope);
 /* Optional one-shot handoff after a saved Home lease has fully retired. */
 bool air_bcm4360_arm_sleep(bool (*park)(void));
+bool air_bcm4360_sleep_request(bool request);
 bool air_bcm4360_resume_card(void);
 void air_bcm4360_prepare(enum sta_mode mode);
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client);

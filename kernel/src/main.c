@@ -2849,6 +2849,27 @@ static bool s3_attach_input(struct block_device *parent) {
 #ifdef SRVROS_AIR72_S3_HOME
 #include "air72_home_s3.inc"
 #endif
+
+bool s3_desktop_sleep(uint64_t owner, bool request) {
+#ifdef SRVROS_AIR72_S3_HOME
+    if (!home_sleep_requested || !bcm_home_ready || !owner || owner!=(uint64_t)bcm_home_pid ||
+        bcm_state()!=BCM_RUNNING || !bcm_battery_started) return false;
+    if (request) {
+        struct srv_audio_status audio;
+        struct air72_lid_status lid;
+        audio_status(&audio);
+        if (audio.pending || audio.state==SRV_AUDIO_PLAYING || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY) ||
+            !smc_air72_lid_status(&lid) || !air_lid_fresh(&lid) || !lid.stable || lid.closed ||
+            lid.light_busy || !workspace_suspend_ready()) return false;
+    }
+    return air_bcm4360_sleep_request(request);
+#else
+    (void)owner;
+    (void)request;
+    return false;
+#endif
+}
+
 static uint64_t q35_receipt_ticket;
 static bool q35_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_park()) return false;
