@@ -382,9 +382,8 @@ runs in the background.
 When launching by application ID, the desktop and `srvapp` can restore the
 previous generation if bundle validation fails or the executable loader
 rejects the program format. An invalid manifest or a missing entry point can
-trigger recovery. Inspecting a package, launching a path, application exit
-codes and crashes after startup do not trigger it. Manual installs and
-coordinated updates are outside this policy.
+trigger recovery. With this setting, recovery ends once the program starts.
+Manual installs and coordinated updates are outside this policy.
 
 Recovery checks the retained executable, both receipts, publisher identity,
 release order and exact dependency pins. A busy store or repository, a pending
@@ -401,6 +400,37 @@ files. It does not revert application data or preferences.
 
 Run `make vm-auto-rollback` in SrvrAppRepo for a disposable login, failed
 launch, recovery and cleanup test.
+
+### Roll back an app that crashes after launch
+
+To include fatal signals in the profile's rollback policy, run the following
+before launching the updated app.
+
+```sh
+srvpkg auto-rollback enable --on-crash
+srvpkg auto-rollback status
+```
+
+This includes launch-time rollback. Use `srvpkg auto-rollback enable` without
+the flag to keep only launch-time handling, or `disable` to turn both off.
+
+For an independent automatic upgrade, the desktop records which generation
+it launches. When running that app by ID, `srvapp run` stays as a parent to
+collect the child's wait status. Other command-line launches continue to
+use direct execution. A fatal SIGABRT, SIGSEGV, SIGILL or SIGFPE can restore
+the previous release when the child is reaped. A normal exit with code 134
+or 139, a user interrupt or a forced termination does not trigger recovery.
+The command still reports failure. It never replays the app or its arguments.
+
+Recovery is local. It checks consent again and requires the same active and
+previous generations seen at launch. A newer update, opt-out, incompatible
+dependency or busy lock leaves the current activation alone. Successful
+recovery suspends automatic updates for the app and makes the rejected
+generation eligible for cleanup. Use `srvpkg list` to confirm the restored
+release and start it again when ready.
+
+Run `make vm-crash-rollback` in SrvrAppRepo to compare a normal exit with
+a fatal abort in a disposable guest profile.
 
 ### Automatic dependency updates
 

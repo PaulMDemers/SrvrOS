@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1324,18 +1326,54 @@ static int record_matches(int dir, const char *name, const char *expected) {
     return !close(fd) && ok;
 }
 
+static int recovery_record(int repo, const char *application, const struct activation *state,
+                           const struct srv_package_receipt *receipt, char *name) {
+    char record[SRV_PACKAGE_RECOVERY_BYTES];
+    snprintf(name, SRV_BUNDLE_ID + 10, "rollback-%s", application);
+    int n = snprintf(record, sizeof(record), SRV_PACKAGE_RECOVERY_FORMAT,
+                     receipt->package.id, receipt->signer, state->current, state->previous);
+    return n > 0 && (size_t)n < sizeof(record) && record_matches(repo, name, record);
+}
+
+int srv_package_watch_start(const char *home, const char *root, struct srv_package_watch *watch) {
+    char store[SRV_BUNDLE_PATH], path[SRV_BUNDLE_PATH], id[SRV_BUNDLE_ID];
+    *watch = (struct srv_package_watch){0};
+    if (!home || !*root || strlen(home) >= sizeof(watch->home) || !profile_root(store, home)) return 0;
+    size_t length = strlen(store);
+    if (strncmp(root, store, length) || root[length] != '/') return 0;
+    const char *start = root + length + 1, *slash = strchr(start, '/');
+    if (!slash || (size_t)(slash - start) >= sizeof(id)) return 0;
+    memcpy(id, start, slash - start);
+    id[slash - start] = 0;
+    if (!allowed_id(id) || !joined(path, sizeof(path), store, id)) return 0;
+    int repo = srv_package_repository_directory(home, 0);
+    if (repo < 0) return 0;
+    int app = record_matches(repo, "auto-rollback", SRV_PACKAGE_CRASH_POLICY) ? store_directory(path, 0) : -1;
+    struct activation state;
+    struct srv_package_receipt receipt;
+    char name[SRV_BUNDLE_ID + 10];
+    int armed = app >= 0 && read_activation(app, &state) == SRV_BUNDLE_OK && *state.previous &&
+        !strcmp(slash + 1, state.current) && read_receipt(root, &receipt) == 1 &&
+        recovery_record(repo, id, &state, &receipt, name);
+    if (app >= 0) close(app);
+    close(repo);
+    if (!armed) return 0;
+    strcpy(watch->home, home);
+    strcpy(watch->application, id);
+    strcpy(watch->current, state.current);
+    strcpy(watch->previous, state.previous);
+    return 1;
+}
+
 static int recover_locked(const char *home, const char *store, int repo, int app,
-                          const char *path, const char *application) {
+                          const char *path, const char *application, const struct srv_package_watch *watch) {
     struct activation state;
     struct srv_package_receipt failed, retained;
-    char root[SRV_BUNDLE_PATH], name[SRV_BUNDLE_ID + 10], record[SRV_PACKAGE_RECOVERY_BYTES];
+    char root[SRV_BUNDLE_PATH], name[SRV_BUNDLE_ID + 10];
     if (read_activation(app, &state) != SRV_BUNDLE_OK || !*state.previous ||
-        !joined(root, sizeof(root), path, state.current) || read_receipt(root, &failed) != 1)
-        return 0;
-    snprintf(name, sizeof(name), "rollback-%s", application);
-    int n = snprintf(record, sizeof(record), SRV_PACKAGE_RECOVERY_FORMAT,
-                     failed.package.id, failed.signer, state.current, state.previous);
-    if (n < 0 || (size_t)n >= sizeof(record) || !record_matches(repo, name, record) ||
+        (watch && (strcmp(watch->current, state.current) || strcmp(watch->previous, state.previous))) ||
+        !joined(root, sizeof(root), path, state.current) || read_receipt(root, &failed) != 1 ||
+        !recovery_record(repo, application, &state, &failed, name) ||
         !generation_receipt(path, application, state.previous, &retained) ||
         strcmp(failed.package.id, retained.package.id) || strcmp(failed.signer, retained.signer) ||
         srv_package_compare_release(&failed.package, &retained.package) <= 0) return 0;
@@ -1350,26 +1388,30 @@ static int recover_locked(const char *home, const char *store, int repo, int app
     return 1;
 }
 
-int srv_package_recover_launch(const char *home, const char *application, int lock) {
+static int recover_launch(const char *home, const char *application, int lock,
+                          const struct srv_package_watch *watch) {
     char store[SRV_BUNDLE_PATH], path[SRV_BUNDLE_PATH];
     if (lock < 0 || !home || !allowed_id(application) || !profile_root(store, home) ||
         !joined(path, sizeof(path), store, application) ||
         srv_bundle_find(application, &(struct srv_bundle){0}) != SRV_BUNDLE_MISSING) return 0;
     int repo = srv_package_repository_directory(home, 0);
     if (repo < 0) return 0;
-    /* Launch already holds a store reader. Never wait for a repository
-     * writer or drop the reader between observing failure and recovery. */
+    /* Never block reaping on another transaction. Launch rejection upgrades
+     * its reader in place. Crash recovery reacquires the lock and compares
+     * both observed generations before switching. */
     int policy = openat(repo, "lock", O_RDWR | O_NOFOLLOW);
     struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     int restored = 0;
     if (policy >= 0 && !fcntl(policy, F_SETLK, &writer) &&
-        record_matches(repo, "auto-rollback", "enabled\n") && !fcntl(lock, F_SETLK, &writer)) {
+        (record_matches(repo, "auto-rollback", SRV_PACKAGE_CRASH_POLICY) ||
+         (!watch && record_matches(repo, "auto-rollback", "enabled\n"))) &&
+        !fcntl(lock, F_SETLK, &writer)) {
         int directory = store_directory(store, 0);
         struct group_record group;
         if (directory >= 0 && read_group(directory, &group) && !group.count) {
             int app = openat(directory, application, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
             if (app >= 0) {
-                restored = recover_locked(home, store, repo, app, path, application);
+                restored = recover_locked(home, store, repo, app, path, application, watch);
                 close(app);
             }
         }
@@ -1377,6 +1419,26 @@ int srv_package_recover_launch(const char *home, const char *application, int lo
     }
     if (policy >= 0) close(policy);
     close(repo);
+    return restored;
+}
+
+int srv_package_recover_launch(const char *home, const char *application, int lock) {
+    return recover_launch(home, application, lock, NULL);
+}
+
+int srv_package_watch_finish(const struct srv_package_watch *watch, int status) {
+    if (!*watch->current || !WIFSIGNALED(status)) return 0;
+    int sig = WTERMSIG(status);
+    if (sig != SIGSEGV && sig != SIGABRT && sig != SIGILL && sig != SIGFPE) return 0;
+    char store[SRV_BUNDLE_PATH];
+    if (!profile_root(store, watch->home)) return 0;
+    int directory = store_directory(store, 0);
+    if (directory < 0) return 0;
+    int lock = openat(directory, ".install-lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    close(directory);
+    if (lock < 0) return 0;
+    int restored = recover_launch(watch->home, watch->application, lock, watch);
+    close(lock);
     return restored;
 }
 
