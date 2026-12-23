@@ -12074,3 +12074,13 @@ full interactive phase, record bounded aggregate coverage including
 fallbacks through release, and sample individual strips without
 turning off scheduling. Retain the stop and exit checks. No change
 to device behavior in this review.
+
+### 2026-12-22 · Full-session guard scope
+
+Pro branch from bfe814aad, main inspected at 435e9d741. Keep UI
+4c05fc09c, Apps 0f24b0aac and ports d1868d112. Separate launch lifetime
+from the bounded strip trace in the Pro-only kernel gate, syscall and
+desktop. Verify physical write accounting across the entire desktop
+loop, including sustained motion and release after detailed recording
+ends. Exercise in host tests and a disposable Q35 guest. No production
+scheduler, USB, PSR, SSD, GPU ownership, VT-d or Wi-Fi policy changes.
