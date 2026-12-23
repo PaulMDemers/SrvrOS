@@ -12392,3 +12392,61 @@ release and repeat, then release at the prompt and wait for Ubuntu.
 Collect with `python3 -I -B collect.py`. Compare scan.turn.large_drag,
 phase overruns, size and wait fallbacks, overlaps and observed lag
 against d79cb49ffae5e192. Keep standard and recovery images intact.
+
+### 2026-12-23 · Large drag native return 51dbc941efb05478
+
+Operator saw no tearing. Automatic Ubuntu return from the launch recorded
+on 190642ac-5a95-4a89-9694-5f9bd758f994 to aea7eac3-d4e4-4212-97da-ffacbc056ceb.
+Verified release, USB 8ADF-57E0 session-00066350386862b8-00, Ubuntu, EFI,
+standard and recovery payloads. Only .srvros/meta changed among existing
+files. Known GRUB lookup warnings, direct next_entry empty. Normal exit
+after 15,002,788 µs, status 0, safe, power quiesced and cleanup complete.
+Calibrated 100 Hz, graphics scan valid and clean, GPU ownership probe
+writes=0 retire=0 grant=0. Two SSD observations with engines running and
+no active commands. Translation off, Wi-Fi fenced. No changes to PSR,
+production scheduling, USB timing or hardware policy.
+
+711 frames, 764 rectangles, 2,357,559,424 bytes and all 530 manual
+batches accounted for. Both presses and releases captured. Final batch
+combined movement with release before ordering completed, explaining
+released_after_motion=false. All 96 automatic movements including the
+24 larger steps, 16 stops and first 16 manual moves had zero observed
+overlap. Automatic move 80 hit the wait limit. The two other wait-limit
+fallbacks occurred during manual dragging. None intersected scanout.
+No unknown strips, stale launches or admitted overruns in any phase.
+
+| Manual movement by largest required tier | Moves | With overlap | Intersecting strips |
+| --- | ---: | ---: | ---: |
+| Original | 382 | 0 | 0 |
+| Newly covered | 120 | 0 | 0 |
+| Above both tiers | 26 | 20 | 24 |
+| Total | 528 | 20 | 24 |
+
+Overlap-free manual movements rose from 516/562 (91.8%) to 508/528
+(96.2%) on different input traces. In the new size range the previous
+run had 46/60 movements with overlap. This time 119 of 120 were admitted,
+one reached the wait limit, 108 retries total and peak write 1,582 µs.
+The operator's visual result and strip intersections measure different
+things. All 24 drag intersections came from ordinary size fallback.
+Five additional intersections were during startup.
+
+Of 128 rapid reversals nine were oversized and seven showed overlap.
+Both starts were clean. 25/26 oversize rectangles matched the window
+bounds. Rectangle 422 was larger, crossing the area limit. Tallest was
+1,034 rows. Largest was 1630 × 980 after a (−303, +106) logical step,
+taking 2,153 µs. Five exceeded 1,800 µs. Sustained poll-to-order mean
+10.29 ms, peak 16.12 ms over 512 moves, versus 9.51 and 15.79 ms before.
+Peak wait 9,992 µs. No end-to-end latency claim.
+
+Local compare.py reproduced both native and VM receipts. A hypothetical
+1,600,000 pixel, 1,040 row tier with 2,400 µs reserve, coherent 5 µs
+probe and unchanged guards gave 24 possible initial waits, including all
+20 overlapping moves, one immediate and one over cap (436). At 1,040
+rows 313/1,646 phases exceed the 10 ms allowance. Fixed-input replay
+cannot predict later scanlines or input coalescing. Test responsiveness
+and fallback under repeated large movements in simulation before widening
+coverage. No further trial armed.
+
+- exit.log SHA-256 `900a27b138d41a0508874f2950584f59075b4ef1a119805657040111f841dc88`
+- return.json SHA-256 `788add44ba24c6ad5190663ce29ad8b802d4d6b0b1576766134c6231d20a7066`
+- oversize.csv SHA-256 `7ef4a523cf88c2285373d6267a9c386585df44e4215557e457d3dd380ea702d5`
