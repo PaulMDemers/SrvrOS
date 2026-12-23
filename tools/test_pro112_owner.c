@@ -48,7 +48,8 @@ static uint32_t chip_sample,erom_sample;
 /* Only words 2 and 3 are captured. Check the count independently because
  * an untouched receipt slot and a synthetic zero have the same value. */
 static const uint16_t expected_shadow[]={
-    0x0001,0x0000,0x0112,0x106b,0x0000,0x0000,0x0000,0x0000,0x0000
+    0x0001,0x0000,0x0112,0x106b,
+    0x0000,0x0000,0x0000,0x0000,0x0000,0x0000
 };
 enum { SHADOW_COUNT=sizeof expected_shadow/sizeof expected_shadow[0] };
 
@@ -74,6 +75,7 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 7:return pro112_synthetic_word6_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 8:return pro112_synthetic_word7_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 9:return pro112_synthetic_word8_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 10:return pro112_synthetic_word9_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     default:abort();
     }
 }
@@ -453,7 +455,8 @@ int main(int argc,char **argv) {
     chipstop=argc==2 && !strcmp(argv[1],"--chipcontrol-stop");
     static const char *const shadow_modes[]={
         "--synthetic-shadow","--synthetic-shadow-pair","--shadow-product","--shadow-vendor",
-        "--synthetic-word4","--synthetic-word5","--synthetic-word6","--synthetic-word7","--synthetic-word8"
+        "--synthetic-word4","--synthetic-word5","--synthetic-word6",
+        "--synthetic-word7","--synthetic-word8","--synthetic-word9"
     };
     _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==SHADOW_COUNT,"shadow mode count");
     if(argc==2)for(unsigned i=0;i<SHADOW_COUNT;i++)
