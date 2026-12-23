@@ -2,14 +2,16 @@
 from collections import Counter
 import re
 from pro121_pass import records
+from pro121_launch import LARGE, copy_budget, expected as decision
 from pro121_sustain import guard_records
 
 PRESS, MOVE, RELEASE, CANCEL = 1, 2, 4, 8
 TAGS = ('pro121-turn:', 'pro121-turn-end:', 'pro121-rect:', 'pro121-rect-end:')
 
 
-def size_reason(w, h):
-    return ('fits', 'area', 'height', 'both')[(w*h > 960000) + 2*(h > 832)]
+def size_reason(w, h, large=False):
+    pixels, rows = (1150000,912) if large else (960000,832)
+    return ('fits', 'area', 'height', 'both')[(w*h > pixels) + 2*(h > rows)]
 
 
 def bounds(x, y, nx, ny):
@@ -20,6 +22,7 @@ def bounds(x, y, nx, ny):
 
 
 def rectangles(text, scan, writes, vm):
+    large = LARGE in text.splitlines()
     [(count, dropped)] = records(text, 'pro121-rect-end:', 2)
     rows = records(text, 'pro121-rect:', 12)
     if dropped or not 0 < len(rows) == count <= 1536:
@@ -33,6 +36,8 @@ def rectangles(text, scan, writes, vm):
     for phase, lo, hi in [('startup', opened, begin), ('sample', begin, end), ('sustained', end, closed)]:
         expected = scan['guard']['phases'][phase]
         sums = Counter()
+        if large:
+            sums['overrun'] = 0
         for j in range(expected['rectangles']):
             if cursor >= count:
                 raise ValueError('short physical history')
@@ -40,12 +45,18 @@ def rectangles(text, scan, writes, vm):
             if (i != cursor or not max(lo,previous) <= first <= hi or not 1 <= elapsed <= hi-first+1 or
                     not w or not h or x+w > 2560 or y+h > 1600 or line >= 1646 or retries > 8):
                 raise ValueError('invalid physical history')
-            reason = size_reason(w,h)
+            reason = size_reason(w,h,large)
             if vm:
                 if action != 4 or line or retries != 1 or hit or unknown:
                     raise ValueError('invalid VM rectangle')
             elif action not in (0,2,3) or (action == 3) != (reason != 'fits') or (action == 3 and retries):
                 raise ValueError('wrong size disposition')
+            if large and action == 0:
+                # Final line alone can disprove admission even outside the
+                # detailed probe log. It cannot certify probe coherence.
+                if decision(y,w,h,[0,0,line,0,0],retries,0,False,True,True) != (0,0):
+                    raise ValueError('unsafe final scanline')
+                sums['overrun'] += elapsed > copy_budget(w,h,True,True)
             step = 16384//w
             strips = (h+step-1)//step
             if hit+unknown > strips:
@@ -59,6 +70,8 @@ def rectangles(text, scan, writes, vm):
                         writes[a+strips-1][13]-raw['sample_us']+1 != elapsed or
                         hit != len(hits.intersection(ids)) or unknown != len(uncertain.intersection(ids))):
                     raise ValueError('rectangle disagrees with detailed strips')
+                if large and action != {'control':4,'size':3,'limit':2}.get(raw['status'],0):
+                    raise ValueError('launch action mismatch')
             sums.update(strips=strips,bytes=4*w*h,retries=retries,limits=action==2,
                         sizes=action==3,hits=hit,unknown=unknown,controls=action==4)
             sums['max_write_us'] = max(sums['max_write_us'],elapsed)
@@ -146,6 +159,7 @@ def classify(text, scan, rects):
 
 
 def review(text, scan, writes, vm):
+    large = LARGE in text.splitlines()
     rects = rectangles(text,scan,writes,vm)
     batches,starts,releases = classify(text,scan,rects)
     used = {r['index'] for b in batches for r in b['rectangles']}
@@ -155,8 +169,17 @@ def review(text, scan, writes, vm):
         group = [r for b in part for r in b['rectangles']]
         groups[kind] = dict(batches=len(part),reasons=dict(Counter(r['reason'] for r in group)),
                             hits=sum(r['hits'] for r in group),
-                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:])=='fits'
+                            enlarged=sum(r['reason']!='fits' and size_reason(*b['window'][2:],large)=='fits'
                                          for b in part if b['flags'] & MOVE for r in b['rectangles']
                                          if len(b['rectangles'])==1))
-    return dict(starts=starts,releases=releases,groups=groups,batches=batches,
+    result = dict(starts=starts,releases=releases,groups=groups,batches=batches,
                 outside=[r for r in rects if r['index'] not in used and (r['hits'] or r['reason']!='fits')])
+    if large:
+        expanded = [r for b in batches if b['flags'] & MOVE for r in b['rectangles']
+                    if copy_budget(*r['rect'][2:],True,True)==1800]
+        result['large_drag'] = dict(rectangles=len(expanded), retries=sum(r['retries'] for r in expanded),
+                                    limits=sum(r['action']==2 for r in expanded),
+                                    hits=sum(r['hits'] for r in expanded),
+                                    unknown=sum(r['unknown'] for r in expanded),
+                                    max_write_us=max((r['write_us'] for r in expanded),default=0))
+    return result

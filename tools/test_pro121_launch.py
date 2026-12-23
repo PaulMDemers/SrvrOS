@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from pro121_launch import DESKTOP,DIAGONAL,check,expected
+from pro121_launch import DESKTOP,DIAGONAL,LARGE,check,expected,copy_budget
 
 
 class Launch(unittest.TestCase):
@@ -13,7 +13,7 @@ class Launch(unittest.TestCase):
             binary=Path(tmp)/'launch'
             subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-I',root/'kernel/include',
                             Path(__file__).with_suffix('.c'),'-o',binary],check=True)
-            self.assertIn('PASS 16460 phases, faults, replay=5 delayed=5',
+            self.assertIn('PASS 32920 phases, faults, replay=6 delayed=6',
                           subprocess.check_output([binary],input=REPLAY,text=True))
 
     def test_screen_edges(self):
@@ -43,6 +43,21 @@ class Launch(unittest.TestCase):
                 limits+=action==2
             self.assertEqual(limits,misses)
 
+    def test_large(self):
+        for w,h,budget in [(1200,800,1650),(1152,832,1650),(1201,800,1800),
+                           (1000,833,1800),(1840,625,1800),(1841,625,0),
+                           (1260,912,1800),(1261,912,0),(1000,913,0)]:
+            self.assertEqual(copy_budget(w,h,True,True),budget)
+        for y in (0,320,688):
+            for line in range(1646):
+                mode,delay=expected(y,1260,912,[0,1,line,0,0],0,1,False,True,True)
+                self.assertEqual(mode!=0,(line-y)%1646<920 or (y-line)%1646<190)
+                self.assertLessEqual(delay,9999)
+                if delay:
+                    for extra in (0,1):
+                        self.assertEqual(expected(y,1260,912,[0,1,line,0,0],1,
+                            10000-delay+extra,False,True,True)[0],1+extra)
+
     def test_trace(self):
         delay=expected(320,100,10,[10,11,320,0,0],0,1,False)[1]
         log=f'''{DESKTOP}
@@ -53,6 +68,10 @@ pro121-launch: 1 0 256 320 100 10 1 0 0 210 211 340 0 0'''
         def score(text,order=250):
             frames=[dict(first_chunk=0,chunks=1,begin_us=5,ordered_us=order)]
             return check(text,data,frames,False)
+        marker=LARGE+'\npro121-tiers: 832 960000 1650 912 1150000 1800'
+        self.assertEqual(score(log.replace(DESKTOP,marker))['admitted'],1)
+        for invalid in (LARGE,marker.replace('1800','1799',1),marker.replace('912 1150000','911 1150000')):
+            with self.assertRaises(ValueError):score(log.replace(DESKTOP,invalid))
         result=score(log)
         self.assertEqual(result['automatic']['delayed'],1)
         self.assertEqual(result['admitted'],1)
@@ -75,4 +94,5 @@ REPLAY="""274 1212 782 772 2975
 350 1090 804 455 7187
 418 1024 832 1087 1746
 502 1102 814 755 5786
+344 1316 866 651 5766
 """

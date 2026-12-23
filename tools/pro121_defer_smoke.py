@@ -112,8 +112,8 @@ with tempfile.TemporaryDirectory() as tmp:
       if wide:
        if launch:
         # Return to the same grab point. Exercise area only, height only,
-        # both, and a fitting control on separate presses and reversals.
-        for dx,dy in ((96,24),(40,34),(64,36),(64,16)):
+        # both, and a newly eligible large copy on separate presses and reversals.
+        for dx,dy in ((126,68),(40,74),(120,88),(96,24)):
          pointer('btn',button='left',down=True)
          for direction in ([1]*3+[-1]*3+[1,-1])*2:
           events=[dict(type='rel',data=dict(axis=axis,value=direction*delta))
@@ -219,6 +219,7 @@ with tempfile.TemporaryDirectory() as tmp:
      assert proof['wide']['manual']==16
      if launch:
       turn=proof['wide']['turn']
+      assert turn['large_drag']['rectangles']>=16
       assert turn['starts']==turn['releases']==4
       for kind in ('first','reverse'):
        assert set(turn['groups'][kind]['reasons'])=={'fits','area','height','both'}

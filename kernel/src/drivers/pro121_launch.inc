@@ -2,6 +2,16 @@
  * new blit syscall. It is only possible before the first physical write. */
 enum { LAUNCH_NOW, LAUNCH_WAIT, LAUNCH_LIMIT, LAUNCH_SIZE, LAUNCH_CONTROL, LAUNCH_EXERCISE };
 enum { LAUNCH_MAX=1536, LAUNCH_US=10000, LAUNCH_TRIES=8 };
+/* Keep the original reservation on already qualified sizes. */
+enum {
+    LAUNCH_ROWS=832, LAUNCH_PIXELS=960000, LAUNCH_ORDER=1650,
+    LARGE_ROWS=912, LARGE_PIXELS=1150000, LARGE_ORDER=1800
+};
+static unsigned launch_budget(unsigned w,unsigned h) {
+    if(h<=LAUNCH_ROWS && w*h<=LAUNCH_PIXELS)return LAUNCH_ORDER;
+    if(h<=LARGE_ROWS && w*h<=LARGE_PIXELS)return LARGE_ORDER;
+    return 0;
+}
 struct launch_attempt {
     struct upload_stamp stamp;
     unsigned index,x,y,w,h,attempt,action,delay;
@@ -79,7 +89,7 @@ static bool launch_finish(const struct pass_write *p) {
     if(!guard121.remaining) {
         uint64_t us=p->b.end-r->stamp.begin+1;
         if(us>t->max_write)t->max_write=us;
-        if(r->action==LAUNCH_NOW && us>1650)t->overrun++;
+        if(r->action==LAUNCH_NOW && us>launch_budget(r->w,r->h))t->overrun++;
         if(guard121.count<LAUNCH_MAX) {
             guard121.results[guard121.count++]=(struct launch_result){
                 guard121.first,us,r->x,r->y,r->w,r->h,r->action,r->attempt,r->stamp.line,
@@ -93,14 +103,11 @@ static bool launch_finish(const struct pass_write *p) {
 /* Reserve through ordering, setup, and one line of quantization at the
  * shortest modeled line period. Keep eight more lines at each edge.
  * Some phases of taller updates exceed LAUNCH_US. Fall back promptly. */
-enum {
-    LAUNCH_ROWS=832, LAUNCH_PIXELS=960000,
-    LAUNCH_LINES=1+((1650+20)*537000+5440*998-1)/(5440*998)
-};
-static unsigned launch_delay(unsigned y,unsigned height,unsigned line) {
+static unsigned launch_delay(unsigned y,unsigned height,unsigned line,unsigned budget) {
+    unsigned reserve=1+((budget+20)*537000+5440*998-1)/(5440*998);
     unsigned open=y+height+8;
     unsigned available=(y+1646-line)%1646;
-    if((line<y || line>=open) && available>=LAUNCH_LINES+8)return 0;
+    if((line<y || line>=open) && available>=reserve+8)return 0;
     unsigned lines=(open+1646-line)%1646;
     return ((lines+1)*5440ull*1002+536999)/537000;
 }
@@ -120,16 +127,17 @@ int pro121_launch_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) 
     guard121.previous=r->stamp.end;
     if(!launch_pending)guard121.first=r->stamp.begin;
     uint64_t elapsed=r->stamp.end-guard121.first;
+    unsigned budget=launch_budget(w,h);
     if(trace121.control) {
         /* Exercise unwind, yielding and resubmission on Q35, with no
          * scanline reads or timing credit. */
         r->action=launch_pending ? LAUNCH_CONTROL : LAUNCH_EXERCISE;
         if(!launch_pending)r->delay=100;
-    } else if(w*h>LAUNCH_PIXELS || h>LAUNCH_ROWS) {
+    } else if(!budget) {
         r->action=LAUNCH_SIZE;
     } else {
         bool coherent=r->stamp.frame==r->stamp.after && r->stamp.end-r->stamp.begin<=5;
-        unsigned delay=coherent ? launch_delay(y,h,r->stamp.line) : 20;
+        unsigned delay=coherent ? launch_delay(y,h,r->stamp.line,budget) : 20;
         if(!delay)r->action=LAUNCH_NOW;
         else if(launch_pending==LAUNCH_TRIES || elapsed>=LAUNCH_US || delay>LAUNCH_US-elapsed)
             r->action=LAUNCH_LIMIT;

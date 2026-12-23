@@ -1,5 +1,6 @@
 """Exercise geometry, capture timing and rejection of misattributed copies."""
 import unittest
+from pro121_launch import LARGE
 from pro121_turn import bounds, classify, rectangles, size_reason
 
 
@@ -46,3 +47,21 @@ pro121-rect: 0 101 256 320 1216 816 3 0 500 1500 2 0"""
         self.assertEqual(rectangles(text,scan,[],False)[0]['reason'],'area')
         for a,b in [('816 3','816 0'),('1500 2','1500 1'),('1 0\n','1 1\n'),('101','99'),('3 0 500','3 1 500')]:
             with self.assertRaises(ValueError):rectangles(text.replace(a,b,1),scan,[],False)
+
+    def test_large_decision(self):
+        text=LARGE+'''
+pro121-guard: 1 9000 0 0 0
+pro121-pass: 0 3 2 100 0 16 0 0 0 0
+pro121-rect-end: 1 0
+pro121-rect: 0 101 256 320 1216 816 0 1 1144 1800 0 0'''
+        phases=dict(startup=dict(rectangles=0,overrun=0),sample=dict(rectangles=0,overrun=0),
+                    sustained=dict(rectangles=1,bytes=3969024,strips=63,hits=0,unknown=0,
+                                   retries=1,controls=0,limits=0,sizes=0,max_write_us=1800,overrun=0))
+        scan=dict(guard=dict(phases=phases),intersections=[],uncertain=[])
+        self.assertEqual(rectangles(text,scan,[],False)[0]['reason'],'fits')
+        with self.assertRaises(ValueError):rectangles(text.replace('1144','1143'),scan,[],False)
+        phases['sustained']['max_write_us']=1801
+        late=text.replace('1144 1800','1144 1801')
+        with self.assertRaises(ValueError):rectangles(late,scan,[],False)
+        phases['sustained']['overrun']=1
+        self.assertEqual(rectangles(late,scan,[],False)[0]['write_us'],1801)

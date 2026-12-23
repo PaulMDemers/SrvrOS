@@ -3,7 +3,7 @@ import re
 from pro121_cycle import verify_exit
 from pro121_pass import records,stamp,check_distance
 from pro121_burst_trace import stats,consistent
-from pro121_launch import DIAGONAL
+from pro121_launch import DIAGONAL,LARGE
 from pro121_sustain import coverage,has_coverage
 
 
@@ -18,7 +18,8 @@ def overlap(first,last,top,bottom):
 
 def measure(text,vm=False):
     verify_exit(text)
-    diagonal=DIAGONAL in text.splitlines()
+    large=LARGE in text.splitlines()
+    diagonal=large or DIAGONAL in text.splitlines()
     [meta]=records(text,'pro121-pass:',10)
     control,owner,begin,end,count,n,*errors=meta
     stops=records(text,'pro121-stop:',14)
@@ -59,7 +60,7 @@ def measure(text,vm=False):
                 or not last<=a<b<=end or not 0<=events<=32):
             raise ValueError('frame order or continuity')
         if auto:
-            dx,dy=((64,0),(94,7),(80,18),(64,32))[i//24] if diagonal else (64,0)
+            dx,dy=((64,0),(94,7),(80,18),(100,70) if large else (64,32))[i//24] if diagonal else (64,0)
             if (nx!=x+(dx if i//6%2==0 else -dx) or ny!=y+(dy if i%6<3 else -dy)
                     or (index%6==0 and ny!=160)):
                 raise ValueError('wrong automatic trajectory')
@@ -131,4 +132,6 @@ def measure(text,vm=False):
         if 'guard' not in result:
             raise ValueError('missing session for drag history')
         result['turn']=review(text,result,writes,vm)
+    if large and 'turn' not in result:
+        raise ValueError('missing large drag evidence')
     return result

@@ -113,14 +113,14 @@ static int wide_step(struct session *s,uint64_t ready,bool idle,bool dragged) {
         if(blitrect(0x44534c32,0,0,0,NULL,0))return -1;
         wide.opened=true;
 #ifdef SRVROS_PRO121_LAUNCH
-        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 diagonal=1 rows=832 pixels=960000 order_us=1650\n");
+        desk_log("pro121-launch-desktop: wait_us=10000 retries=8 diagonal=1 rows=832 pixels=960000 order_us=1650 large_rows=912 large_pixels=1150000 large_us=1800\n");
 #endif
     }
     damage_window(s,0);
 #ifdef SRVROS_PRO121_LAUNCH
     /* At 2x scale these produce 1152x768, 1212x782, 1184x804
-     * and 1152x832 damage. Every six moves return to the stop band. */
-    static const int step[][2]={{64,0},{94,7},{80,18},{64,32}};
+     * and 1224x908 damage. Every six moves return to the stop band. */
+    static const int step[][2]={{64,0},{94,7},{80,18},{100,70}};
     unsigned group=wide.moves/24;
     int dx=step[group][0]*((wide.moves/6)%2 ? -1 : 1);
     int dy=step[group][1]*(wide.moves%6<3 ? 1 : -1);
@@ -153,7 +153,7 @@ static bool wide_order(struct session *s,int phase,long begin,unsigned events) {
     wide.x=r.x;wide.y=r.y;
     if(phase==1 && n==96) {
 #ifdef SRVROS_PRO121_LAUNCH
-        wide.prompt="Drag Help fast by its title bar. Reverse direction often. Release and repeat.";
+        wide.prompt="Drag Help fast diagonally by its title bar. Reverse, release and repeat.";
 #else
         wide.prompt="Drag Help left and right by its title bar now. Wait for automatic return.";
 #endif
