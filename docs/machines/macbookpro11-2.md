@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### R11 words 25–63 in one replay · 23 December 2026
+
+**STA requested the R11 signature at +0x3880. The owner stopped before
+loading it.** The [RAM replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-words-25-to-63)
+returned one synthetic 0x0000 at each halfword from +0x3832 through
++0x387e (reads 122–160). The real values of words 25–63 remain unknown.
+Only words 2 and 3 use captured identity data.
+
+Host-only change `8bd59b8cf` follows `729ab851b` on the same pins. Main
+`039829b8f` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and preserved all 26 earlier stops.
+Each rejected 2,688 faults and eleven exit-state changes. For all 39 new
+words, tests flipped every bit before and after the load and checked seven invalid requests.
+Normal and sanitized results agreed. All 181 Pro Python tests and the
+hosted query regression passed. Only the new host fault batch has a
+180-second timeout. No hardware access, DMA grant or boot changes.
+
+**Next RAM-only question.** Can STA accept the captured R11 signature
+0x0634 and revision 0x2420 at words 64 and 65? Preserve the refusal
+at +0x3880 as a control.
+
 ### Synthetic R11 word 24 replay · 23 December 2026
 
 **Read 121 returned synthetic 0x0000 once at BAR0 +0x3830.** STA
@@ -25,7 +46,7 @@ the archived request order and all twenty-five earlier stops. Each rejected
 agreed. All 181 Pro Python tests and the hosted query regression passed.
 No hardware access, DMA grant or boot changes.
 
-**Next RAM-only question.** Can STA accept synthetic 0x0000 at word 25
+**Question after word 24.** Can STA accept synthetic 0x0000 at word 25
 and stop before +0x3834? Preserve the refusal at +0x3832 as a control.
 
 ### Synthetic R11 word 23 replay · 23 December 2026
