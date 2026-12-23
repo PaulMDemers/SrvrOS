@@ -268,20 +268,76 @@ static int suspended_policy(int dir, const struct srv_package_listing *item,
         app_policy(dir, rejected, 0, 1) : UPDATES_OFF;
 }
 
+struct enrollment {
+    int mode;
+    struct srv_package_identity rejected;
+};
+
+static struct enrollment enrollment_for(int dir, const struct srv_package_listing *item) {
+    struct enrollment entry = {.mode = app_policy(dir, item, 0, 0)};
+    if (!entry.mode) {
+        struct srv_package_listing rejected;
+        entry.mode = suspended_policy(dir, item, &rejected);
+        if (entry.mode) entry.rejected = rejected.package;
+    }
+    return entry;
+}
+
 /* Keep the suspension until the new release actually activates. Recheck
  * the same rule after network waits and before committing deferred groups. */
+static int candidate_mode(const struct enrollment *entry, const struct srv_package_identity *candidate) {
+    if (*entry->rejected.id && srv_package_compare_release(candidate, &entry->rejected) <= 0)
+        return UPDATES_OFF;
+    return entry->mode;
+}
+
 static int update_mode_for(int dir, const struct srv_package_listing *item,
                            const struct srv_package_identity *candidate) {
-    int mode = app_policy(dir, item, 0, 0);
-    if (mode) return mode;
-    struct srv_package_listing rejected;
-    mode = suspended_policy(dir, item, &rejected);
-    return mode && srv_package_compare_release(candidate, &rejected.package) > 0 ? mode : UPDATES_OFF;
+    struct enrollment entry = enrollment_for(dir, item);
+    return candidate_mode(&entry, candidate);
 }
 
 static const struct repo_target *find_target(const struct repo_catalog *catalog, const char *id) {
     for (unsigned i = 0; i < catalog->count; ++i)
         if (!strcmp(catalog->items[i].package.id, id)) return catalog->items + i;
+    return NULL;
+}
+
+/* Metadata only. The catalog has no publisher or dependency receipts.
+ * Only an online check can decide whether a candidate can activate. */
+static const char *update_plan(int dir, const struct repo_documents *docs, const struct repo_catalog *catalog,
+                               const struct srv_package_inventory *inventory, const char *id) {
+    int allowed = policy(dir, docs, 0);
+    unsigned shown = 0, candidates = 0;
+    for (unsigned i = 0; i < inventory->count; i++) {
+        const struct srv_package_listing *item = inventory->items + i;
+        const struct srv_package_identity *active = &item->package;
+        if (id && strcmp(active->id, id)) continue;
+        const struct repo_target *target = find_target(catalog, active->id);
+        struct enrollment entry = {0};
+        if (allowed) entry = enrollment_for(dir, item);
+        if (!shown++) {
+            printf("Cached catalog generation %u. Archive and dependency checks pending.\n", catalog->version);
+            puts("Package\tInstalled\tAvailable\tInstall missing\tDecision");
+        }
+        printf("%s\t%s-%u\t", active->id, active->version, active->revision);
+        if (target) printf("%s-%u", target->package.version, target->package.revision);
+        else printf("-");
+        printf("\t%s\t", entry.mode == INSTALL_MISSING ? "yes" : "no");
+        if (!allowed) puts("Paused (automatic refresh disabled for this source)");
+        else if (!entry.mode) puts("Skipped (not enrolled)");
+        else if (!target) puts("Skipped (absent from catalog)");
+        else if (!candidate_mode(&entry, &target->package))
+            printf("Suspended until newer than %s-%u\n", entry.rejected.version, entry.rejected.revision);
+        else if (srv_package_compare_release(&target->package, active) <= 0) puts("Keep (no newer release)");
+        else {
+            puts(*entry.rejected.id ? "Resume" : "Update");
+            candidates++;
+        }
+    }
+    if (!shown && id) return "Package is not active in this profile.";
+    if (!shown) puts("No installed profile packages.");
+    else printf("%u candidate(s) in %u package(s).\n", candidates, shown);
     return NULL;
 }
 
@@ -397,8 +453,9 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         int modes[SRV_PACKAGE_GROUP_MAX] = {0}, resumed[SRV_PACKAGE_GROUP_MAX] = {0};
         for (unsigned j = 0; j < count; j++) {
             if (!*group[j].active->current) continue;
-            modes[j] = update_mode_for(dir, group[j].active, &group[j].receipt->package);
-            resumed[j] = modes[j] && !app_policy(dir, group[j].active, 0, 0);
+            struct enrollment entry = enrollment_for(dir, group[j].active);
+            modes[j] = candidate_mode(&entry, &group[j].receipt->package);
+            resumed[j] = *entry.rejected.id != 0;
             if (!modes[j]) error = "Automatic update disabled during download.";
             for (unsigned k = 0; k < count; k++)
                 if (!*group[k].active->current && requires(group[j].receipt, group[k].receipt) &&
@@ -524,8 +581,9 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
             package_release(pkg);
             return fatal;
         }
-        int mode = update_mode_for(dir, item, &target->package);
-        int resumed = mode && !app_policy(dir, item, 0, 0);
+        struct enrollment entry = enrollment_for(dir, item);
+        int mode = candidate_mode(&entry, &target->package);
+        int resumed = *entry.rejected.id != 0;
         if (!mode) error = "Automatic update disabled during download.";
         if (!error && strcmp(pkg->receipt.signer, item->signer)) error = "Package publisher changed.";
         if (!error && strcmp(pkg->application, item->application)) error = "Application ID changed.";
@@ -565,7 +623,9 @@ static const char *upgrade_apps(int dir, int fd, struct state *state, const stru
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
     int apps = !strcmp(argv[1], "auto-update");
     int upgrade = apps && !strcmp(argv[2], "check");
-    if (apps && !upgrade) {
+    int plan = apps && !strcmp(argv[2], "plan");
+    if (plan && argc == 4 && !srv_bundle_id_valid(argv[3])) return "Invalid package ID.";
+    if (apps && !upgrade && !plan) {
         if (!srv_bundle_id_valid(argv[3])) return "Invalid package ID.";
         if (!strcmp(argv[2], "disable")) {
             char name[APP_POLICY_NAME];
@@ -602,8 +662,11 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
         if (!inventory) return "Cannot allocate package inventory.";
         const char *error = srv_package_store_error(srv_package_list(home, inventory));
-        if (!error) error = upgrade ? upgrade_apps(dir, fd, state, &old, home, inventory, baseline) :
-            app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
+        if (!error) {
+            if (plan) error = update_plan(dir, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
+            else if (upgrade) error = upgrade_apps(dir, fd, state, &old, home, inventory, baseline);
+            else error = app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
+        }
         free(inventory);
         return error;
     }

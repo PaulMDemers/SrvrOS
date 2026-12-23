@@ -197,6 +197,33 @@ rollback target, and any generation with a running executable. After
 files once its applications exit. Complete bundles installed independently
 with `srvapp` and profile settings and documents are kept.
 
+### Inspect installed packages and dependencies
+
+```sh
+srvpkg show example.postcard
+srvpkg why example.hello
+srvpkg check
+```
+
+These queries use a local snapshot taken under the profile store read lock.
+`show` prints the active package, application, signer, original archive digest,
+dependency mark and exact requirements. It also lists the retained release
+and its requirements when present.
+
+`why` follows requirements back to the packages that depend on the selected
+ID. It labels pins from active and rollback releases separately. Even an
+older rollback pin can protect a package from automatic removal. A package
+without incoming pins can still be protected by its installation mark,
+update enrollment or a running app. Use `srvpkg auto-remove plan` to see
+which packages would actually be removed.
+
+`check` validates the readable bundle and receipt records and compares
+active requirements with installed releases. It reports missing or mismatched
+pins and exits with an error if the snapshot is invalid or a pin is unsatisfied.
+A retained rollback release may require different versions. Its pins are
+excluded from this comparison. This local check does not rehash payloads,
+reverify signatures, fetch packages or perform repairs.
+
 ### Inspect recent package history
 
 ```sh
@@ -391,6 +418,28 @@ never starts an upgraded app.
 
 Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
 launch and rollback on a disposable guest disk.
+
+### Preview automatic update candidates
+
+```sh
+srvpkg auto-update plan
+srvpkg auto-update plan example.hello
+```
+
+The plan compares installed packages with the last verified catalog in
+the current profile. It checks signatures and expiry locally, without
+refreshing metadata, contacting the mirror, changing consent, installing
+packages or writing history. Use `srvpkg auto-refresh check` first to
+fetch fresh metadata for an enrolled source.
+
+Each row shows the installed and available releases, permission to install
+missing dependencies, and the decision. A paused source, missing enrollment,
+absent catalog entry or rejected release explains why a package is skipped.
+`Resume` means the cached version exceeds the rejection threshold. Use
+`srvpkg auto-update check` to refresh and try all eligible packages. That
+step verifies the publisher, application ID and exact dependencies in the
+downloaded archives and rechecks consent before activation. The package
+filter applies only to the preview.
 
 ### Restore a failed automatic update at launch
 
