@@ -12645,3 +12645,15 @@ this and the previous run. No further trial armed.
 - exit.log SHA-256 `bb842c273df544f5496dd6ce80195c96eddc9a8511e336a6da6dacb19b9685bc`
 - return.json SHA-256 `7d201280954e4f21dffe88e81744e57a4d77682299b06a5f3691dddf47d1eb0f`
 - manual.csv SHA-256 `698c34b85b5ca40dc94c9bac406cbecbfe9aaad29a9a288ac0d4b7c63bb70613`
+
+### 2026-12-23 · Shared wait diagnostic scope
+
+From e2492de6a after fetching origin/main f70857f9c and reviewing
+open device work. Keep the exact previous pin set. Bound requested
+waiting to 10,000 µs across one frozen desktop presentation including
+all rectangles. Keep per-copy scanline checks, size tiers, retry and
+fallback rules. Validate the prior multi-rectangle outlier, a delayed
+return and accounting at each new presentation. Changes confined to
+the Pro launch diagnostic's desktop, blit control, receipt and host
+and VM tests. No production scheduler, USB, tick, GPU ownership,
+reset, retirement, PSR, VT-d, SSD or Wi-Fi changes. No reboot.
