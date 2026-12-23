@@ -139,6 +139,11 @@ int pro121_pass_command(uint64_t pid,unsigned cmd) {
 
 /* One atomic log row at a time. Never scroll the physical console for
  * thousands of chunk records or interleave them with other log writers. */
+#ifdef SRVROS_PRO121_LAUNCH
+/* Keep complete tag strings in the staged kernel for profile verification.
+ * Reporting runs after measurement. */
+__attribute__((noinline))
+#endif
 static void pass_emit(const char *tag,const uint64_t *v,unsigned n) {
     char row[384];unsigned len=0;
     while(*tag)row[len++]=*tag++;
