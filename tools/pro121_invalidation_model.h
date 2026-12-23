@@ -50,6 +50,8 @@ static enum intel_gt_write sa_write(void *ctx,uint32_t reg,uint32_t value) {
     struct model_sync *r=ctx;
     if(!sync_guard(r) || reg!=INTEL_GGTT_INVALIDATE_REGISTER || value!=1 ||
        r->sa_reads!=1 || r->sa_writes)return GT_WRITE_NONE;
+    pair_interrupt(MODEL_PAIR_SA);
+    if(!sync_guard(r))return GT_WRITE_NONE;
     ++r->sa_writes;
     return mode==MODEL_SA_WRITE?GT_WRITE_UNCERTAIN:GT_WRITE_DONE;
 }
@@ -96,6 +98,8 @@ static enum intel_gt_write engine_write(void *ctx,unsigned e,uint32_t reg,uint32
     struct model_sync *r=ctx;
     if(e>=INTEL_BDW_TLB_ENGINES || reg!=intel_bdw_tlb_registers[e] || value!=1 ||
        !engine_guard(r,&r->source[r->run]))return GT_WRITE_NONE;
+    if(r->run==3 && e==2)pair_interrupt(MODEL_PAIR_ENGINE);
+    if(!sync_guard(r))return GT_WRITE_NONE;
     if(mode==MODEL_PROOF_LOST && r->run==4 && e==1)model_retired&=~1u;
     if(mode==MODEL_CACHE_DRIFT && r->restoring && r->run==3 && e==2)cache_sample.pat^=6;
     return GT_WRITE_DONE;

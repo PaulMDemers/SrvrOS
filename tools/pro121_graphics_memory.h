@@ -12,7 +12,7 @@ _Static_assert(VIEWS==9 && DESK_PAGES%VIEW_WORDS==64,"partial ninth GGTT page");
 #define MODEL_ENDPOINT 0xc0000000ull,0xb0000000ull,MODEL_APERTURE*4096ull,MODEL_FENCE*4096ull
 
 /* Simulated mapping attributes. No host cache or page-table changes. */
-enum model_cache { MODEL_WB=0, MODEL_UC=2, CACHE_NONE=255 }; /* PAT indices */
+enum model_cache { MODEL_WB=0, MODEL_UC=3, CACHE_NONE=255 }; /* PAT indices */
 struct pro_view {
     uint64_t *words;
     uint64_t root;
@@ -34,10 +34,12 @@ static struct scanout_space_range span(unsigned b) {
     return (struct scanout_space_range){desk_gpu[b]/4096,DESK_PAGES};
 }
 
+#include "pro121_pair_ownership.h"
+
 /* The full-length child prevents a second borrower or premature parent
  * release. These temporary reservations never seal a boot-driver grant. */
 static bool memory_held(void *ctx) {
-    if(ctx!=&desk || memory_epoch!=desk.token.epoch || root!=desk.root ||
+    if(ctx!=&desk || !pair_held(memory_epoch) || root!=desk.root ||
        interrupts || !display_access_pinned(&desk.token))return false;
     for(unsigned b=0;b<2;b++) {
         const struct pro_slot *s=&slots[b];
@@ -127,12 +129,18 @@ static bool memory_vector(bool bound) {
             if(ggtt[index]!=initial_pte(index))return false;
         }
     }
-    return true;
+    return memory_held(&desk);
 }
 
 /* Serialized release is permitted only before exposure or after both
  * original vectors, reader retirement and the translation cache agree. */
-static void memory_unwind(void) {
+static bool memory_unwind(void) {
+    /* No callbacks during serialized cleanup. Retain everything on loss,
+     * including an interrupted acquisition with no published mappings. */
+    if(published || pending_translation || live || programmed || desk.active ||
+       desk.bound || desk.events || desk.fault || revoked || arms!=desk.retired ||
+       !scanout_boot_gate_held(&desk,memory_epoch) ||
+       (pair.generation && !memory_held(&desk)))return false;
     for(unsigned b=2;b--;) {
         struct pro_slot *s=&slots[b];
         for(unsigned j=0;j<VIEWS;j++)s->view[j]=(struct pro_view){0};
@@ -149,16 +157,19 @@ static void memory_unwind(void) {
                !scanout_interval_held(&s->grant,MODEL_ENDPOINT,span(b)));
         s->loan_id=s->grant_id=0;
     }
+    memset(&pair,0,sizeof pair);
+    assert(scanout_boot_gate_leave(&desk,memory_epoch));
     memory_epoch=0;
     memory_open=false;
+    return true;
 }
 
 static bool memory_close(void) {
     if(revoked || desk.fault || desk.active || desk.bound || desk.events || live || programmed ||
        (desk.prepared && desk.front!=DESK_ORIGINAL) ||
        arms!=desk.retired || !memory_vector(false) || !backing_clear())return false;
-    memory_unwind();
-    return true;
+    pair_interrupt(MODEL_PAIR_RELEASE);
+    return memory_unwind();
 }
 
 static bool memory_acquire(unsigned fail) {
@@ -166,7 +177,8 @@ static bool memory_acquire(unsigned fail) {
        !desk.token.epoch || root!=desk.root || interrupts ||
        !display_access_pinned(&desk.token) || !ranges(desk_gpu[0],desk_gpu[1]) ||
        !scanout_interval_boot_framebuffer_matches(MODEL_ENDPOINT))return false;
-    memory_epoch=desk.token.epoch;
+    memory_epoch=scanout_boot_gate_enter(&desk,MODEL_ENDPOINT);
+    if(!memory_epoch)return false;
     unsigned step=0;
     for(unsigned b=0;b<2;b++) {
         struct pro_slot *s=&slots[b];
@@ -186,22 +198,32 @@ static bool memory_acquire(unsigned fail) {
             desk.bands[b][n]=(struct bdw_band){p,pages[n]};
             desk.band_pa[b][n]=pa[b][n];
         }
+    }
+    if(!pair_reserve() || !memory_held(&desk))goto failed;
+    for(unsigned b=0;b<2;b++) {
+        struct pro_slot *s=&slots[b];
         for(unsigned j=0;j<VIEWS;j++) {
             if(++step==fail)goto failed;
             s->view[j]=(struct pro_view){ggtt+span(b).first+j*VIEW_WORDS,root,MODEL_UC,true};
         }
+    }
+    assert(step==ACQUIRE_STEPS);
+    if(!cache_policy(&cache_sample))goto failed;
+    admitted_cache=cache_sample;
+    if(!memory_held(&desk) || !backing_clear())goto failed;
+    for(unsigned b=0;b<2;b++) {
+        struct pro_slot *s=&slots[b];
+        if(b)pair_interrupt(MODEL_PAIR_BASELINE);
         for(unsigned i=0;i<DESK_PAGES;i++) {
+            if(!(i%VIEW_WORDS) && !memory_held(&desk))goto failed;
             uint64_t *word=memory_word(b,i);
             if(!word || *word!=NATIVE_DUMMY)goto failed;
             s->translation[i]=s->original[i]=*word;
             for(unsigned e=0;e<INTEL_BDW_TLB_ENGINES;e++)engine_cache[e][b][i]=*word;
         }
     }
-    assert(step==ACQUIRE_STEPS);
-    if(!cache_policy(&cache_sample))goto failed;
-    admitted_cache=cache_sample;
     memory_open=true;
-    if(!memory_vector(false) || !backing_clear())goto failed;
+    if(!memory_vector(false))goto failed;
     for(unsigned b=0;b<2;b++)for(unsigned n=0;n<DESK_BANDS;n++)
         for(unsigned j=0;j<pages[n]*1024;j++)allocation[b][n][j]=MODEL_CANARY;
     return true;
@@ -229,6 +251,8 @@ static enum intel_gt_write memory_exchange(unsigned b,unsigned i,uint64_t old,ui
        plan.mmio_offset!=0x800000+(word-ggtt)*sizeof(*word) ||
        old!=(published?plan.replacement:plan.original) ||
        next!=(published?plan.original:plan.replacement))return GT_WRITE_NONE;
+    if(b==1 && !i)pair_interrupt(published?MODEL_PAIR_RESTORE:MODEL_PAIR_BIND);
+    if(!pair_held(memory_epoch))return GT_WRITE_NONE;
     enum intel_gt_write result=intel_bdw_ggtt_exchange(word,old,next);
     if(result!=GT_WRITE_NONE)pending_translation=true;
     return result;

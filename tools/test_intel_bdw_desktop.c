@@ -67,6 +67,15 @@ void scheduler_io_end(void) { assert(held);held=false; }
 void scheduler_io_checkpoint(void) {
     assert(held && !interrupts && root==0x2000 && !display_present_can_write(7));
     assert(!display_present_frame(7) && !display_present_end(7));
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    /* The scheduler is temporarily back in the caller's root. Neither
+     * the boot gate nor the paired provider may admit a competitor. */
+    if(pair.generation) {
+        assert(scanout_boot_gate_held(&desk,pair.generation));
+        assert(!scanout_boot_gate_enter(&checkpoints,MODEL_ENDPOINT));
+        assert(!outside_request(0,HANDOFF_DMA) && !outside_request(1,HANDOFF_ENGINES));
+    }
+#endif
     ++checkpoints;
 }
 void console_set_graphics_framebuffer(struct limine_framebuffer *fb) { (void)fb;abort(); }
@@ -152,6 +161,8 @@ static uint64_t desk_clock(void) { return ++ticks; }
 static enum intel_gt_write desk_arm(uint32_t target) {
     assert(live==programmed && target!=live && desk_vector(true));
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
+    pair_interrupt(target?MODEL_PAIR_ARM:MODEL_PAIR_RETURN);
+    if(!desk_guard())return GT_WRITE_NONE;
     assert(visible && published && seen_flushes==flushes);
     assert(desk.source.binding.mapped_bytes==4096ull*((live && target)?4160:4128));
 #endif
@@ -160,6 +171,10 @@ static enum intel_gt_write desk_arm(uint32_t target) {
     return error==UNCERTAIN || (error==RETURN && !target) ? GT_WRITE_UNCERTAIN:GT_WRITE_DONE;
 }
 static bool desk_wait(void) {
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    pair_interrupt(MODEL_PAIR_WAIT);
+    if(!desk_guard())return false;
+#endif
     ticks+=500;
     if ((++waits%4)==0 && error!=TIMEOUT && !(error==STALL_RETIRE && live==programmed)) {
         ++frame;
@@ -274,6 +289,7 @@ int main(int argc,char **argv) {
     interrupts=false;
     assert(claim() && !desk.claim_yields && display_access_pin(&desk.token));
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(mode==MODEL_PAIR_BASELINE) {model_pair_failure();return 0;}
     if(mode==MODEL_ACQUIRE) {model_acquisition_tests();return 0;}
     assert(memory_acquire(0));
     model_refusals();
@@ -287,6 +303,7 @@ int main(int argc,char **argv) {
     if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST || mode==MODEL_TRUNCATED) {
         model_lifetime_tests();return 0;
     }
+    if(mode>=MODEL_PAIR_BIND) {model_pair_failure();return 0;}
     if(mode>=MODEL_SA_WRITE) {model_sync_failure();return 0;}
     if(mode==MODEL_DRAG) {model_drag();return 0;}
     if(mode>=MODEL_FLUSH) {model_failure();return 0;}

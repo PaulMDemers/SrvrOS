@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The six-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -33,8 +33,8 @@ host test needs no archives and cannot supply hardware evidence.
 ## Native cache inventory result
 
 Release `a5fd425aab55b9ec` passed both checkpoints while the same six
-allocations were held. Run the following separately from the five-boot
-historical review.
+allocations were held. The review checks the cache receipt against
+those same archived bytes. To replay just this observation, run
 
 ```sh
 python3 tools/pro121_cache_trial.py --replay ../hardware-macbookpro12-1/cache-a5fd425aab55b9ec/session-00066353abdd0a3f-00 a5fd425aab55b9ec
@@ -65,15 +65,58 @@ The next prerequisite is enforceable exclusion of other writers and
 readers before taking a protected baseline. These observations cannot
 prove continuous exclusion or device-visible pixel contents.
 
+## Paired software ownership
+
+The [host provider](../../tools/pro121_pair_ownership.h) models one
+serialized lifetime for both 16.25 MiB private surfaces. The real
+SrvrOS boot gate supplies a fresh generation on each acquisition.
+The registry protects the original framebuffer and seals the 16-page
+blitter ring. It reserves both GPU spans with full-length loans.
+The provider binds their four serials, the display epoch, CPU root,
+six physical runs and CPU pointers before setting up either simulated
+writer view. Neither the display epoch alone nor a previous generation
+can authorize the next pair.
+
+The provider starts empty. The test explicitly supplies firmware, engine,
+DMA, display reader and cache assurances for each slot. Every simulated
+outside client must participate. The guard checks both slots together.
+Only under that guard does the adapter search the full table for aliases
+and record both original vectors. The pair stays reserved across scheduler
+checkpoints, binding, invalidation, drawing and return to the original
+display. Release requires both vectors restored, simulated reader retirement,
+matching translations and a final alias check.
+
+Mode 28 tests all 1,024 pairs of assurance masks, individual missing
+rights, gate contention, partial rollback and stale generations. Modes
+46–55 inject a loss followed by immediate restoration of the sampled
+rights. Each test starts a new process. The source permanently records
+the loss against that generation. At the next guard, work stops and
+both reservations and all six runs remain held.
+
+| Modes | Simulated interruption |
+| --- | --- |
+| 46–47 | Between the two baselines and between the two binding passes |
+| 48–49 | System Agent and engine invalidation |
+| 50–51 | Last tile of a row and first flip arm |
+| 52–53 | Waiting for the flip and returning to the original |
+| 54–55 | Between restoration passes and just before release |
+
+The fixture assumes trusted serialization and immediate loss notification.
+The copy guard runs at tile-row boundaries. A real asynchronous writer
+could act inside a row or between any guard and its operation. Polling
+cannot provide exclusion. The native adapter has no broker for such
+writers. The review therefore reports zero grants, even when the PAT
+and both sets of CPU aliases match. No native provider can be inferred
+by combining multiple sessions.
+
 ## Cache checks for a future binding
 
 The desktop boot evaluated PAT indices 0–3 over the inherited spare
 and aperture. Both had UC memory-type ranges. Index 2 selected UC−
 (PAT type 7), index 3 selected UC (type 0), and both produced effective
-UC there. The [host fixture](../../tools/pro121_cache_model.h) assumes
-strict UC at index 2. Replaying the four observed PAT bytes over a
-synthetic UC range rejects index 2 on all 20 candidate pages. Index 3
-passes only that hypothetical check. **Do not substitute a PAT index
+UC there. The [host fixture](../../tools/pro121_cache_model.h) now uses
+the full PAT from the cache inventory and index 3 over synthetic UC
+ranges. It rejects index 2 on all 20 desktop candidate pages. **Do not substitute a PAT index
 or change the native mapping policy from this result.**
 
 For any future qualification, hold the two unbound allocations

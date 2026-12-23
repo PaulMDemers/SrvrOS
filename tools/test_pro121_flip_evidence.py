@@ -50,9 +50,24 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inconsistent snapshot'):
             self.validate()
 
+    def test_cache_checkpoints_cannot_grant_ownership(self):
+        observed = dict(grants=0, gpu_visibility_verified=False, flip_allowed=False,
+                        wb_pages=8320, strict_uc_indices=[3, 6, 7])
+        with patch.object(report, 'cache_replay', return_value=observed):
+            evidence = report.cache_evidence(self.session, self.logs, 'test', {'cache': observed})
+            self.assertFalse(evidence['continuous_exclusion_proven'])
+            with self.assertRaisesRegex(ValueError, 'receipt disagrees'):
+                report.cache_evidence(self.session, self.logs, 'test', {'cache': {}})
+        for key, value in [('grants', 1), ('gpu_visibility_verified', True), ('flip_allowed', True),
+                           ('wb_pages', 4160), ('strict_uc_indices', [2, 3, 6, 7])]:
+            changed = {**observed, key: value}
+            with self.subTest(key=key), patch.object(report, 'cache_replay', return_value=changed), \
+                    self.assertRaisesRegex(ValueError, 'unbound cache'):
+                report.cache_evidence(self.session, self.logs, 'test', {'cache': changed})
+
     def test_duplicate_boot_or_session(self):
-        first = (self.session, 'a', self.logs)
-        for other in [(self.session, 'b', self.logs), ('other', 'a', self.logs)]:
+        first = (self.session, 'a', self.logs, {})
+        for other in [(self.session, 'b', self.logs, {}), ('other', 'a', self.logs, {})]:
             with patch.object(report, 'archive', side_effect=[first, other]), \
                     patch.object(report, 'desktop_evidence', return_value={}), \
                     self.assertRaisesRegex(ValueError, 'repeated boot or session'):

@@ -13367,3 +13367,32 @@ competing claims, stale generations and transient loss through restoration.
 This depends on the existing interval registry and simulated providers.
 No native grants, hardware trial, production scheduling, USB, SSD, Wi-Fi,
 PSR, GPU reset, retirement or VT-d changes.
+
+### 2026-12-23 · Both private surfaces share one host ownership interval
+
+The [pair ownership test](macbookpro12-1-flip-evidence.md#paired-software-ownership)
+now reserves both GPU spans and six runs before the first simulated
+writer view or saved baseline. It keeps the boot gate, display pin and
+both interval loans through restoration. A transient provider loss
+invalidates the entire generation. The test retains both surfaces,
+including when loss arrives after restoration but before disposal.
+The host uses the observed PAT and strict UC index 3 in synthetic
+views. The native mapping policy is unchanged.
+
+The following host suites passed.
+
+```sh
+make -j2 test-pro121-private-desktop test-pro121-cache test-pro121-private test-pro121-readers test-pro121-reader-events test-x86-cache test-intel-gt-air71-desktop test-intel-gt-desktop
+PYTHONPATH=tools python3 -B -m unittest test_pro121_cache_trial test_pro121_flip_evidence
+python3 -B tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
+```
+
+Results include 1,024 mask combinations, 10 transient loss cases,
+33,280 interrupted bind/restore cases, 30 engine timeouts and 10
+Python tests. The six-session review verified the cache archive and
+both blitter states. It returned blocked with zero hardware grants.
+The host assumes cooperating clients and a loss signal. Hardware
+exclusion, in-flight reader retirement and device visibility remain
+unproven. No native image, mapping, flip, wake, reset, retirement,
+PSR change, VT-d activation or reboot. USB timing and scheduling are
+unchanged. The SSD and Wi-Fi paths were untouched.

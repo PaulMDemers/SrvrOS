@@ -7,6 +7,7 @@ import re
 
 from bcm43602_inventory import isolation_observation
 from intel_display_capture import pro121_session
+from pro121_cache_trial import replay_logs as cache_replay
 from pro121_efi_report import FILES, verify_snapshots
 from pro121_queue_review import compare, review_logs
 from pro121_reader_report import replay as reader_replay
@@ -18,6 +19,7 @@ CAPTURES = {
     'stream': ('7808a276ec364cc6', 'f488afeceea3f65074ef5fbeb8ec7121da4a01ffbefc78608f936c7322af6f01'),
     'compare': ('7431edf0a2f5341f', '4b466bd5a057699f7e42dc5d73cbe9dfa846cc204c575da7c8aeea23a0a21e3c'),
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
+    'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'psr-dry': ('b2b455c25ea517ed', 'a4eafa8cfc810f05414ac9de9034ee23300da6df127daf5366764ddc6133e561'),
 }
 
@@ -40,7 +42,7 @@ def archive(root, profile):
     launch = json.loads((run / 'launch.json').read_text())
     receipt = json.loads((run / 'return.json').read_text())
     session = Path(receipt['session']).name
-    desktop = profile == 'fourth'
+    desktop = profile in ('fourth', 'cache')
     if (not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session)
             or launch['model'] != 'MacBookPro12,1' or launch['workspace'] != '8adf57e0'
             or release != launch['release'] or release != receipt['release']
@@ -52,7 +54,7 @@ def archive(root, profile):
     folder = (run if desktop else run / 'evidence') / session
     logs = {name: (folder / name).read_bytes() for name in FILES}
     validate_logs(session, logs, json.loads((run / 'workspace-after.json').read_text()), release, digest)
-    return session, receipt['boot_id'], logs
+    return session, receipt['boot_id'], logs, receipt
 
 
 def desktop_evidence(text, release):
@@ -84,17 +86,29 @@ def desktop_evidence(text, release):
                 queue_policy=policy)
 
 
+def cache_evidence(session, logs, release, receipt):
+    observed = cache_replay(session, logs, release)
+    if receipt['cache'] != observed:
+        raise ValueError('cache receipt disagrees with archived observations')
+    if (observed['grants'] or observed['gpu_visibility_verified'] or observed['flip_allowed']
+            or observed['wb_pages'] != 8320 or observed['strict_uc_indices'] != [3, 6, 7]):
+        raise ValueError('outside the unbound cache observation contract')
+    return dict(observed, continuous_exclusion_proven=False)
+
+
 def audit(root):
     rows, queues = {}, []
     sessions, boots = set(), set()
     for profile, (release, _) in CAPTURES.items():
-        session, boot, logs = archive(root, profile)
+        session, boot, logs, receipt = archive(root, profile)
         if session in sessions or boot in boots:
             raise ValueError('repeated boot or session')
         sessions.add(session)
         boots.add(boot)
         if profile == 'fourth':
             evidence = desktop_evidence(logs['exit.log'].decode(), release)
+        elif profile == 'cache':
+            evidence = cache_evidence(session, logs, release, receipt)
         elif profile == 'psr-dry':
             result = reader_replay(session, logs, release, irq=True, psr=True)
             evidence = dict(reader_profile_match=result['profile_match'], psr=result['psr'],
@@ -106,7 +120,11 @@ def audit(root):
                                          'open_obligations', 'readers_retired', 'grants')}
         rows[profile] = dict(release=release, session=session, observation=evidence)
     compare(queues)  # Both inherited states, with each boot independently blocked.
+    # No OR across sessions or observation points. The broker in the host
+    # fixture supplies simulated rights only and cannot feed this review.
     return dict(observations=rows, decision='blocked', grants=0,
+                pair_exclusion=dict(same_generation=False, firmware=False, engines=False,
+                                    dma=False, readers=False, cache=False),
                 missing=['device visibility', 'prior reader retirement', 'exclusive ownership'])
 
 

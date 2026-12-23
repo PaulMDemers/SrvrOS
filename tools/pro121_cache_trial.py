@@ -98,7 +98,11 @@ def checkpoints(text):
 
 def replay(folder, release):
     logs = {name: (folder/name).read_bytes() for name in FILES}
-    text = verify_snapshots(folder.name, logs, release).decode()
+    return replay_logs(folder.name, logs, release)
+
+
+def replay_logs(session, logs, release):
+    text = verify_snapshots(session, logs, release).decode()
     require(all(logs[name].count(b'pro121-cache:') == 17 for name in FILES), 'late cache records')
     cmd = boot.limine_config(release, VERSION).split('cmdline: ')[1].splitlines()[0]
     require([s for s in text.splitlines() if s.startswith('cmdline:')] == ['cmdline: '+cmd],

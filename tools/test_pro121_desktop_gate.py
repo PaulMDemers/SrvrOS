@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory() as temp:
             raise SystemExit(f'Expected host-only refusal for {src}: {result.stderr}')
         if src.startswith('tools/') and 'Pro graphics memory is restricted' not in result.stderr:
             raise SystemExit(f'Expected host-only memory adapter refusal: {result.stderr}')
+        if src.startswith('tools/') and 'Pro pair ownership is restricted' not in result.stderr:
+            raise SystemExit(f'Expected host-only pair provider refusal: {result.stderr}')
     for src in ['kernel/diagnostics/intel_bdw_tlb.c','kernel/diagnostics/intel_ggtt_invalidate.c']:
         for excluded in ['-ffreestanding','-DSRVROS_AIR71_SCANOUT']:
             result = subprocess.run(flags+[model,excluded,'-fsyntax-only',src],

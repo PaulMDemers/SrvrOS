@@ -26,7 +26,10 @@ enum { MODEL_CUTS=22, MODEL_FLUSH, MODEL_REVOKE, MODEL_RESTORE_INVALIDATE,
        MODEL_STALE_TRANSLATION, MODEL_CLOSE_ALIAS, MODEL_TRUNCATED, MODEL_LOW,
        MODEL_SA_WRITE, MODEL_SA_POST, MODEL_NO_FLUSH, MODEL_NO_RETIRE, MODEL_STUCK,
        MODEL_CACHE_DRIFT, MODEL_SA_STALE, MODEL_ENGINE_STALE, MODEL_EXPIRED, MODEL_DIRTY,
-       MODEL_PROOF_LOST, MODEL_LATE_STALE };
+       MODEL_PROOF_LOST, MODEL_LATE_STALE,
+       MODEL_PAIR_BASELINE, MODEL_PAIR_BIND, MODEL_PAIR_SA, MODEL_PAIR_ENGINE,
+       MODEL_PAIR_COPY, MODEL_PAIR_ARM, MODEL_PAIR_WAIT, MODEL_PAIR_RETURN,
+       MODEL_PAIR_RESTORE, MODEL_PAIR_RELEASE };
 static unsigned published, seen_flushes, cut, mode;
 static bool after_store, revoked;
 static bool visible=true;
@@ -60,6 +63,12 @@ static void model_init(void) {
     for(unsigned i=0;i<MODEL_FENCE*1024;i++)recovery[i]=0xdeadbeefu^i;
     for(unsigned i=0;i<16*1024;i++)ring_image[i]=MODEL_CANARY^i;
     assert(scanout_interval_protect_boot_framebuffer(MODEL_ENDPOINT));
+    assert(scanout_interval_claim_driver(&protected_ring,&desk,MODEL_ENDPOINT,ring_span));
+    assert(scanout_interval_borrow_driver(&ring_seed,&protected_ring,&desk,ring_span));
+    assert(scanout_interval_seal_driver(&ring_seed,&protected_ring,&desk));
+    scanout_interval_release(&ring_seed);
+    assert(!pair_available());
+    supplied[0]=supplied[1]=HANDOFF_ALL; /* Explicit synthetic provider only. */
     for(unsigned b=0;b<2;b++)table[b]=ggtt+span(b).first;
 }
 /* Decode the simulated translation independently of the GPU slot and
@@ -104,6 +113,7 @@ static void model_flush(unsigned b,uint32_t *p) {
     }
     assert(hits==1);
     visible=false;
+    if(flushes==1399)pair_interrupt(MODEL_PAIR_COPY);
     if(mode==MODEL_REVOKE && flushes==1399)revoked=true;
 }
 static void model_preserved(bool success) {
@@ -319,6 +329,22 @@ static void model_high_aliases(void) {
 }
 
 static void model_acquisition_tests(void) {
+    struct scanout_interval rival={0};
+    assert(!scanout_interval_claim(&rival,MODEL_ENDPOINT,ring_span));
+    assert(!scanout_interval_borrow_driver(&rival,&protected_ring,&desk,ring_span));
+    uint64_t busy=scanout_boot_gate_enter(&rival,MODEL_ENDPOINT);
+    assert(busy && !memory_acquire(0) && scanout_boot_gate_leave(&rival,busy));
+    for(unsigned a=0;a<=HANDOFF_ALL;a++)for(unsigned b=0;b<=HANDOFF_ALL;b++) {
+        supplied[0]=a;
+        supplied[1]=b;
+        assert(pair_available()==(a==HANDOFF_ALL && b==HANDOFF_ALL));
+    }
+    for(unsigned b=0;b<2;b++)for(unsigned domain=1;domain<=HANDOFF_CACHE;domain<<=1) {
+        assert(outside_request(b,domain));
+        assert(!memory_acquire(0) && !slots[0].original[0] && !slots[1].original[0]);
+        model_released();
+        supplied[b]|=domain;
+    }
     uint64_t bad[2][DESK_BANDS];
     memcpy(bad,pa,sizeof bad);
     bad[1][2]=pa[0][2]+4096ull*(pages[2]-1);
@@ -360,7 +386,10 @@ static void model_acquisition_tests(void) {
     revoked=true;
     assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
     revoked=false;
-    uint64_t previous=slots[1].loan_id;
+    uint64_t previous=slots[1].loan_id, prior_generation=memory_epoch;
+    assert(!pair_reserve() && !scanout_boot_gate_enter(&rival,MODEL_ENDPOINT));
+    for(unsigned b=0;b<2;b++)for(unsigned domain=1;domain<=HANDOFF_CACHE;domain<<=1)
+        assert(!outside_request(b,domain));
     for(unsigned b=0;b<2;b++) {
         struct pro_slot *s=&slots[b];
         scanout_interval_release(&s->grant);
@@ -380,6 +409,8 @@ static void model_acquisition_tests(void) {
     assert(memory_close());
     model_released();
     assert(memory_acquire(0) && slots[1].loan_id!=previous);
+    assert(memory_epoch>prior_generation && !pair_held(prior_generation) &&
+           !pair_lost(prior_generation,1,HANDOFF_DMA) && memory_held(&desk));
     uint64_t current=slots[1].loan_id;
     slots[1].loan_id=previous;
     assert(!memory_close() && memory_exchange(0,0,NATIVE_DUMMY,expected_pte(0,0,true))==GT_WRITE_NONE);
@@ -388,6 +419,7 @@ static void model_acquisition_tests(void) {
     assert(memory_close());
     model_released();
     assert(display_access_unpin(&desk.token) && display_access_release(&desk.token,true));
+    puts("PASS 1024 assurance combinations, competing owners, sealed queue and fresh pair generations");
     puts("PASS 28 acquisition cuts, conflicts, aliases, partial GGTT pages and stale loans");
 }
 
@@ -473,4 +505,49 @@ static void model_sync_failure(void) {
     model_finish(false);
     if(mode==MODEL_STUCK)printf("PASS timeout on run %u engine %u retained both slots\n",stall_run,stall_engine);
     else printf("PASS retained both private slots on cache/invalidation fault %u\n",mode);
+}
+
+/* One process per loss. Never reset an uncertain owner to run another case. */
+static void model_pair_failure(void) {
+    if(mode==MODEL_PAIR_BASELINE) {
+        assert(!memory_acquire(0) && !memory_open && !desk.stores);
+        assert(slots[0].original[DESK_PAGES-1]==NATIVE_DUMMY && !slots[1].original[0]);
+    } else {
+        bool begin=display_present_begin(7);
+        assert(begin==(mode>=MODEL_PAIR_COPY));
+        if(begin) {
+            bool drawn=display_present_frame(7);
+            assert(drawn==(mode>=MODEL_PAIR_RETURN));
+            if(drawn)assert(display_present_end(7)==(mode==MODEL_PAIR_RELEASE));
+        }
+        interrupts=false;
+        vmm_switch_address_space(desk.root);
+        if(mode==MODEL_PAIR_RELEASE) {
+            assert(!live && !programmed && memory_vector(false) && !memory_close());
+        } else assert(desk.fault);
+        if(mode==MODEL_PAIR_BIND)assert(desk.stores==DESK_PAGES && !desk.invalidations);
+        if(mode==MODEL_PAIR_SA)assert(!transactions[0].sa_writes);
+        if(mode==MODEL_PAIR_ENGINE)assert(transactions[0].run==3 && !transactions[0].verified);
+        if(mode==MODEL_PAIR_COPY)assert(flushes==1400 && !arms);
+        if(mode==MODEL_PAIR_ARM)assert(flushes==DESK_TILES && !arms);
+        if(mode==MODEL_PAIR_WAIT)assert(arms==1 && programmed && !live);
+        if(mode==MODEL_PAIR_RETURN)assert(arms==1 && live && live==programmed);
+        if(mode==MODEL_PAIR_RESTORE)assert(desk.stores==3*DESK_PAGES && desk.invalidations==1);
+    }
+    assert(pair.lost && supplied[0]==HANDOFF_ALL && supplied[1]==HANDOFF_ALL);
+    assert(display_access_pinned(&desk.token) && !memory_held(&desk));
+    assert(!memory_close() && !memory_acquire(0) && !memory_unwind());
+    assert(scanout_boot_gate_held(&desk,memory_epoch) && memory_epoch==pair.generation);
+    struct scanout_interval rival={0};
+    for(unsigned b=0;b<2;b++) {
+        assert(!outside_request(b,HANDOFF_ALL));
+        assert(scanout_interval_held(&slots[b].loan,MODEL_ENDPOINT,span(b)));
+        assert(!scanout_interval_claim_gpu_only(&rival,MODEL_ENDPOINT,sizeof ggtt,span(b)));
+        for(unsigned n=0;n<DESK_BANDS;n++)
+            assert(allocation[b][n] && allocation[b][n]==pair.words[b][n]);
+        assert(memory_exchange(b,0,NATIVE_DUMMY,expected_pte(b,0,true))==GT_WRITE_NONE);
+    }
+    for(unsigned i=0;i<MODEL_FENCE;i++)assert(ggtt[i]==initial_pte(i));
+    for(unsigned i=MODEL_RING;i<MODEL_RING+16;i++)assert(ggtt[i]==initial_pte(i));
+    printf("PASS transient loss %u retained both slots after rights returned\n",mode);
 }

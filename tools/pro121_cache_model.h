@@ -10,10 +10,10 @@
 #define MODEL_MMIO_BYTES 0x1000000ull
 #define MODEL_MASK(bytes) (((1ull<<39)-(bytes))|0x800ull)
 /* Default WB, a UC hole covering the register and GGTT pages, and a spare
- * MTRR for interior faults. PAT 0 is WB and PAT 2 is UC. */
+ * MTRR for interior faults. Use the PAT from a5fd425aab55b9ec, WB at 0 and strict UC at 3. */
 static struct x86_cache_snapshot cache_sample={
     .cpu={.vendor={0x756e6547,0x49656e69,0x6c65746e},.features=0x11000,.physical_bits=39},
-    .status=CACHE_OBSERVED,.pat=0x0007040600000406ull,.def_type=0x806,
+    .status=CACHE_OBSERVED,.pat=0x0000010500070406ull,.def_type=0x806,
     .cap=2,.count=2,.base={MODEL_MMIO},.mask={MODEL_MASK(MODEL_MMIO_BYTES)}
 };
 static struct x86_cache_snapshot admitted_cache;
@@ -52,13 +52,10 @@ static bool cache_held(void) {
     return x86_cache_equal(&admitted_cache,&cache_sample) && cache_policy(&cache_sample);
 }
 
-/* Release 5867ae203e463aa4 reports PAT slots 0..3 for the inherited
- * spare and aperture. Replay only those PAT bytes over the synthetic UC
- * MTRR. This is not a measurement of the proposed MMIO pages. */
+/* The captured PAT is an input, never an ownership grant. */
 static void check_observed_pat(void) {
     struct x86_cache_snapshot s=cache_sample;
-    s.pat=(s.pat&~0xffffffffull)|0x00070406ull;
-    assert(!cache_policy(&s));
+    assert(cache_policy(&s));
     unsigned checked=0;
     for(unsigned i=0;i<2*VIEWS+2;i++) {
         uint64_t p=MODEL_MMIO;
@@ -96,7 +93,7 @@ static void model_cache_tests(void) {
     s.pat^=6; /* UC RAM */
     assert(!cache_policy(&s));
     s=cache_sample;
-    s.pat|=6ull<<16; /* WB leaf on UC MMIO, even though effective UC */
+    s.pat|=6ull<<(8*MODEL_UC); /* WB leaf on UC MMIO, even though effective UC */
     assert(!cache_policy(&s));
     s=cache_sample;
     s.mask[0]=0; /* UC leaf over default WB is insufficient */
