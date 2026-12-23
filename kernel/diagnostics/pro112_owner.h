@@ -2,6 +2,8 @@
 #include "bcm4360_sta.h"
 
 struct limine_memmap_response;
+/* The plain R11 signature is the first excluded shadow word. */
+enum { PRO112_R11_SIGNATURE_INDEX=64 };
 enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4,
        PRO112_CC_WITH_SROM=PRO112_CC_READS+1, PRO112_CC_WITH_CHIPCONTROL=PRO112_CC_WITH_SROM+1 };
 struct pro112_stop_receipt {
@@ -12,8 +14,8 @@ struct pro112_stop_receipt {
     unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
     unsigned shadow_request_width, shadow_reads;
-    /* Words 0, 1 and 4 through 24 are synthetic. Words 2 and 3 are the captured R11 product and vendor. */
-    uint16_t shadow_words[25];
+    /* Words 0, 1 and 4 through 63 are synthetic. Only the two R11 IDs are captured. */
+    uint16_t shadow_words[PRO112_R11_SIGNATURE_INDEX];
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -211,6 +213,12 @@ const struct pro112_stop_receipt *pro112_synthetic_word23_once(const struct limi
 /* Return synthetic 0x0000 once per halfword from +0x3808 through +0x3830.
  * Refuse the next halfword at +0x3832. */
 const struct pro112_stop_receipt *pro112_synthetic_word24_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi,uint16_t product,uint16_t vendor);
+
+/* Extend the word 24 control with synthetic zero halfwords 25..63.
+ * Refuse the signature at +0x3880 without loading it. */
+const struct pro112_stop_receipt *pro112_before_r11_signature_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi,uint16_t product,uint16_t vendor);
 

@@ -28,36 +28,26 @@ enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI
                 STOP_AFTER_SYNTHETIC_WORD13, STOP_AFTER_SYNTHETIC_WORD14, STOP_AFTER_SYNTHETIC_WORD15,
                 STOP_AFTER_SYNTHETIC_WORD16, STOP_AFTER_SYNTHETIC_WORD17, STOP_AFTER_SYNTHETIC_WORD18,
                 STOP_AFTER_SYNTHETIC_WORD19, STOP_AFTER_SYNTHETIC_WORD20, STOP_AFTER_SYNTHETIC_WORD21,
-                STOP_AFTER_SYNTHETIC_WORD22, STOP_AFTER_SYNTHETIC_WORD23, STOP_AFTER_SYNTHETIC_WORD24 };
+                STOP_AFTER_SYNTHETIC_WORD22, STOP_AFTER_SYNTHETIC_WORD23, STOP_AFTER_SYNTHETIC_WORD24,
+                STOP_BEFORE_R11_SIGNATURE };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
-/* Words 0, 1 and 4 through 24 come from the synthetic fixture. The two IDs
- * must come from the R11 identity capture, independently of PCI config. */
+/* Plain synthetic R11 has zeros at words 4..63, including word 63.
+ * Only the fallback fixtures put a short-format footer there. The two
+ * IDs must come from the R11 identity capture, independently of PCI. */
 enum { PRODUCT_INDEX=2, VENDOR_INDEX=3, R11_PRODUCT=0x0112, R11_VENDOR=0x106b };
-enum { SYNTHETIC_WORD4=0x0000, SYNTHETIC_WORD5=0x0000, SYNTHETIC_WORD6=0x0000,
-       SYNTHETIC_WORD7=0x0000, SYNTHETIC_WORD8=0x0000, SYNTHETIC_WORD9=0x0000,
-       SYNTHETIC_WORD10=0x0000, SYNTHETIC_WORD11=0x0000, SYNTHETIC_WORD12=0x0000,
-       SYNTHETIC_WORD13=0x0000, SYNTHETIC_WORD14=0x0000, SYNTHETIC_WORD15=0x0000,
-       SYNTHETIC_WORD16=0x0000, SYNTHETIC_WORD17=0x0000, SYNTHETIC_WORD18=0x0000,
-       SYNTHETIC_WORD19=0x0000, SYNTHETIC_WORD20=0x0000, SYNTHETIC_WORD21=0x0000,
-       SYNTHETIC_WORD22=0x0000, SYNTHETIC_WORD23=0x0000, SYNTHETIC_WORD24=0x0000 };
-static const uint16_t shadow_expected[]={
-    0x0001,0x0000,R11_PRODUCT,R11_VENDOR,
-    SYNTHETIC_WORD4,SYNTHETIC_WORD5,SYNTHETIC_WORD6,
-    SYNTHETIC_WORD7,SYNTHETIC_WORD8,SYNTHETIC_WORD9,
-    SYNTHETIC_WORD10,SYNTHETIC_WORD11,SYNTHETIC_WORD12,
-    SYNTHETIC_WORD13,SYNTHETIC_WORD14,SYNTHETIC_WORD15,
-    SYNTHETIC_WORD16,SYNTHETIC_WORD17,SYNTHETIC_WORD18,
-    SYNTHETIC_WORD19,SYNTHETIC_WORD20,SYNTHETIC_WORD21,
-    SYNTHETIC_WORD22,SYNTHETIC_WORD23,SYNTHETIC_WORD24
+static const uint16_t shadow_expected[PRO112_R11_SIGNATURE_INDEX]={
+    0x0001,0x0000,R11_PRODUCT,R11_VENDOR
 };
+_Static_assert(R11_BASE+2*PRO112_R11_SIGNATURE_INDEX==0x3880,"R11 signature offset");
 _Static_assert(sizeof shadow_expected==sizeof receipt.shadow_words,"shadow receipt size");
 
 static unsigned shadow_limit(void) {
+    if(stop_at==STOP_BEFORE_R11_SIGNATURE)return PRO112_R11_SIGNATURE_INDEX;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD24)return 25;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD23)return 24;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD22)return 23;
@@ -132,7 +122,7 @@ static _Alignas(4096) struct pro112_scratch {
 static uint16_t shadow_reply(unsigned index) {
     if(index==PRODUCT_INDEX)return scratch.product;
     if(index==VENDOR_INDEX)return scratch.vendor;
-    return shadow_expected[index];
+    return index==0?0x0001:0x0000;
 }
 
 static bool blank(size_t length) {
@@ -835,4 +825,10 @@ const struct pro112_stop_receipt *pro112_synthetic_word24_once(const struct limi
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi,uint16_t product,uint16_t vendor) {
     return observe(map,STOP_AFTER_SYNTHETIC_WORD24,chip,erom,words,count,cc,ncc,pi,product,vendor);
+}
+
+const struct pro112_stop_receipt *pro112_before_r11_signature_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product,uint16_t vendor) {
+    return observe(map,STOP_BEFORE_R11_SIGNATURE,chip,erom,words,count,cc,ncc,pi,product,vendor);
 }

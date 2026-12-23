@@ -143,11 +143,16 @@ def shadow_product_image(identity_folder, fullrom_folder):
     return shadow_identity_image(identity_folder, fullrom_folder)[:2]
 
 
+SHADOW_BATCH = "--synthetic-words25-63"
+
+
 def run_case(binary, mode, data, *, cuts):
-    # The shadow fault harness forks hundreds of isolated trials per mode.
-    # Bound the whole batch separately from a single replay.
-    batch = binary == cuts and mode.startswith("--synthetic-word")
-    subprocess.run([binary.resolve(), mode], input=data, timeout=60 if batch else 30, check=True)
+    # The signature stop exercises 2,688 faults in separate processes.
+    # Only the fault harness needs more time than a single replay.
+    seconds = 30
+    if binary == cuts and mode.startswith("--synthetic-word"):
+        seconds = 180 if mode == SHADOW_BATCH else 60
+    subprocess.run([binary.resolve(), mode], input=data, timeout=seconds, check=True)
 
 
 if __name__ == "__main__":
@@ -158,7 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
-                        help="replay the captured R11 IDs and synthetic words 4 through 24")
+                        help="replay the two R11 IDs and synthetic words 4-24, then 25-63 as one batch")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
@@ -201,5 +206,6 @@ if __name__ == "__main__":
                             cases.append((binary, "--shadow-vendor", with_ids))
                             for word in range(4, 25):
                                 cases.append((binary, f"--synthetic-word{word}", with_ids))
+                            cases.append((binary, SHADOW_BATCH, with_ids))
     for binary, mode, data in cases:
         run_case(binary, mode, data, cuts=args.cuts)

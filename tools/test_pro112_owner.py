@@ -15,6 +15,8 @@ class OwnerInputs(unittest.TestCase):
         owner, cuts = Path("test-owner"), Path("test-owner-cuts")
         for binary, mode, seconds in ((owner, "--synthetic-word13", 30),
                                       (cuts, "--synthetic-word13", 60),
+                                      (owner, "--synthetic-words25-63", 30),
+                                      (cuts, "--synthetic-words25-63", 180),
                                       (cuts, "--chipcontrol-stop", 30)):
             with self.subTest(binary=binary, mode=mode):
                 run_case(binary, mode, b"fixture", cuts=cuts)

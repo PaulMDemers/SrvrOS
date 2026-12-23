@@ -1087,6 +1087,11 @@ int main(int argc,char **argv) {
     query_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
+    /* The plain R11 owner batch ends before the signature. In particular,
+     * word 63 has no nested short-image revision or check byte here. */
+    for(unsigned i=25;i<64;i++)
+        assert(!regs[SHADOW+2*i] && !regs[SHADOW+2*i+1]);
+    assert(regs[SHADOW+128]==0x34 && regs[SHADOW+129]==0x06);
     assert(regs[SHADOW+467]==0xd5);
     for(unsigned i=0;i<8;i++)synthetic_shadow(i,false,0x0634,false);
     reset_fixture();

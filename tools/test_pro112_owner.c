@@ -47,16 +47,8 @@ static uint32_t chip_sample,erom_sample;
 
 /* Only words 2 and 3 are captured. Check the count independently because
  * an untouched receipt slot and a synthetic zero have the same value. */
-static const uint16_t expected_shadow[]={
-    0x0001,0x0000,0x0112,0x106b,
-    0x0000,0x0000,0x0000,0x0000,
-    0x0000,0x0000,0x0000,0x0000,
-    0x0000,0x0000,0x0000,0x0000,
-    0x0000,0x0000,0x0000,0x0000,
-    0x0000,0x0000,0x0000,0x0000,
-    0x0000
-};
-enum { SHADOW_COUNT=sizeof expected_shadow/sizeof expected_shadow[0] };
+enum { FIRST_BATCH_WORD=25, SHADOW_COUNT=64 };
+static const uint16_t expected_shadow[SHADOW_COUNT]={0x0001,0x0000,0x0112,0x106b};
 
 static void check_shadow_receipt(const struct pro112_stop_receipt *r,unsigned returned) {
     _Static_assert(sizeof expected_shadow==sizeof r->shadow_words,"shadow fixture size");
@@ -96,13 +88,15 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 23:return pro112_synthetic_word22_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 24:return pro112_synthetic_word23_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 25:return pro112_synthetic_word24_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case SHADOW_COUNT:return pro112_before_r11_signature_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     default:abort();
     }
 }
 
 static void check_shadow_retries(const struct limine_memmap_response *map,uint32_t chip,uint32_t erom) {
-    for(unsigned n=0;n<=SHADOW_COUNT;n++)
+    for(unsigned n=0;n<=FIRST_BATCH_WORD;n++)
         assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
+    assert(!shadow_case(map,chip,erom,SHADOW_COUNT,product_sample,vendor_sample));
 }
 
 static unsigned walks,reads,ecam;
@@ -483,8 +477,9 @@ int main(int argc,char **argv) {
         "--synthetic-word19","--synthetic-word20","--synthetic-word21",
         "--synthetic-word22","--synthetic-word23","--synthetic-word24"
     };
-    _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==SHADOW_COUNT,"shadow mode count");
-    if(argc==2)for(unsigned i=0;i<SHADOW_COUNT;i++)
+    _Static_assert(sizeof shadow_modes/sizeof shadow_modes[0]==FIRST_BATCH_WORD,"single-word mode count");
+    if(argc==2 && !strcmp(argv[1],"--synthetic-words25-63"))shadow_words=SHADOW_COUNT;
+    else if(argc==2)for(unsigned i=0;i<FIRST_BATCH_WORD;i++)
         if(!strcmp(argv[1],shadow_modes[i]))shadow_words=i+1;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
     chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
@@ -510,7 +505,9 @@ int main(int argc,char **argv) {
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
-            if(shadow_words>=5)
+            if(shadow_words==SHADOW_COUNT)
+                puts("PASS eleven synthetic words 25-63 exit changes rejected after the intentional stop");
+            else if(shadow_words>=5)
                 printf("PASS eleven synthetic word %u exit changes rejected after the intentional stop\n",shadow_words-1);
             else printf("PASS %s exit changes rejected after the intentional stop\n",
                    shadow_words==4?"eleven shadow vendor":
@@ -521,7 +518,8 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        if(shadow_words>=5)printf("PASS Pro owner stop with synthetic R11 word %u\n",shadow_words-1);
+        if(shadow_words==SHADOW_COUNT)puts("PASS Pro owner stop before R11 signature at +3880");
+        else if(shadow_words>=5)printf("PASS Pro owner stop with synthetic R11 word %u\n",shadow_words-1);
         else puts(shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
              shadow_words==3?"PASS Pro owner stop with captured R11 product and separate PCI product":
              shadow_words==2?"PASS Pro owner stop with synthetic R11 words 0 and 1":

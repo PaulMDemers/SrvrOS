@@ -1,5 +1,5 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Shadow words 0, 1 and 4 through 24 are synthetic. */
+ * injecting a fault. Shadow words 0, 1 and 4 through 63 are synthetic. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
@@ -132,6 +132,10 @@ static void d11_case(const struct limine_memmap_response *map) {
 
 static void d11_faults(const struct limine_memmap_response *map) {
     unsigned cases=0;
+    /* Count only successful isolated checks. Each new word must see both
+     * 16-bit mutation sweeps, all six request faults and a repeated read. */
+    unsigned changed[SHADOW_COUNT]={0},retired[SHADOW_COUNT]={0};
+    unsigned denied[SHADOW_COUNT+1]={0};
     for(dp_cut=DP_ROM;dp_cut<=DP_OK;dp_cut++) {
         unsigned count=1;
         if(dp_cut==DP_TARGET)count=64; /* Every bit of each selector value. */
@@ -154,13 +158,25 @@ static void d11_faults(const struct limine_memmap_response *map) {
             int status;
             assert(waitpid(pid,&status,0)==pid);
             if(!WIFEXITED(status) || WEXITSTATUS(status)) {
-                fprintf(stderr,"D11 pair case %u variation %u failed\n",dp_cut,i);
+                fprintf(stderr,"D11 pair case %u variation %u position %u failed\n",dp_cut,i,position);
                 abort();
             }
+            if(dp_cut==DP_CHANGED)changed[position]|=1u<<target_bit;
+            if(dp_cut==DP_RETIRED)retired[position]|=1u<<target_bit;
+            if(dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA)denied[position]|=1u<<(dp_cut-DP_NEIGHBOR);
+            if(dp_cut==DP_REPEAT)denied[position]|=1u<<6;
             cases++;
         }
     }
-    if(shadow_words>=5)
+    if(shadow_words==SHADOW_COUNT) {
+        for(unsigned i=FIRST_BATCH_WORD;i<SHADOW_COUNT;i++) {
+            assert(changed[i]==0xffff && retired[i]==0xffff && denied[i]==0x7f);
+            printf("PASS word %u +%04x mutations=%04x/%04x denials=%02x\n",
+                   i,0x3800+2*i,changed[i],retired[i],denied[i]);
+        }
+        assert(denied[SHADOW_COUNT]==0x7f);
+        printf("PASS %u D11 pair faults and synthetic words 25-63 before signature refusal\n",cases-1);
+    } else if(shadow_words>=5)
         printf("PASS %u D11 pair faults and synthetic word %u before word %u refusal\n",
                cases-1,shadow_words-1,shadow_words);
     else printf("PASS %u D11 pair faults and %s\n",cases-1,

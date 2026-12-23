@@ -6,11 +6,12 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The word 24 replay
+zero at read 96 and models D11 selectors 27 and 28. The R11 replay
 returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
 captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
-Reads 101 through 121 return synthetic zeros at each halfword from
-+0x3808 through +0x3830. The owner stops before loading word 25 at +0x3832.
+Reads 101 through 160 return synthetic zeros at each halfword from
++0x3808 through +0x387e. The owner stops before loading the R11
+signature at word 64, +0x3880.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -915,9 +916,35 @@ checks each 16-bit address and counts twenty-five returns, including
 twenty-one consecutive synthetic zeros at words 4 through 24. STA then
 requested word 25 at +0x3832. The owner refused read 122 before loading it.
 
+Both RP03 profiles matched the archived STA request order. Each recorded
+28 selectors, 24 PCI reads, 172 callbacks and zero timers. The owner
+scrubbed scratch storage and verified stable PCI state and unmapped BARs.
+
+## Synthetic R11 words 25 to 63
+
+**One replay returned 39 additional synthetic zeros and stopped before
+the signature.** The word 24 control still refuses +0x3832. With the
+same archived inputs, `pro112_before_r11_signature_once` permits one
+16-bit read per word in ascending order, beginning at +0x3832 (read 122)
+and ending at +0x387e (read 160). The D11 core and wrapper stay selected.
+The [owner](../../kernel/diagnostics/pro112_owner.c) compares the address
+of read 161 with +0x3880 and refuses it before loading the halfword.
+
+The [plain 234-word fixture](../../tools/test_pro112_attach.c) leaves
+bytes 50–127 at zero. Word 63 carries a short-image footer only in the
+separate nested-checksum tests. The card's values for words 25–63
+remain unknown. The full-image validation wiped its scratch copy.
+
+At word 64 the request is still a sequential 16-bit read. This is
+the first field after word 24 with an independently checked value.
+The [two-pass identity check](../../kernel/diagnostics/pro112_boardid.inc)
+requires signature 0x0634 at word 64 and records the board revision
+at word 65. Neither word is supplied by this replay. Only the product
+and vendor at words 2 and 3 enter the replay from the identity capture.
+
 Each replay retains all preceding replies and stops at the next request.
 
-| Last shadow word | BAR0 offset | Reply | Source | Completed reads | Refused at |
+| Added shadow words | BAR0 offset | Reply | Source | Completed reads | Refused at |
 | --- | --- | --- | --- | --- | --- |
 | None | — | — | D11 pair control | 96 | +0x3800 |
 | 0 | +0x3800 | 0x0001 | Synthetic | 97 | +0x3802 |
@@ -945,9 +972,10 @@ Each replay retains all preceding replies and stops at the next request.
 | 22 | +0x382c | 0x0000 | Synthetic | 119 | +0x382e |
 | 23 | +0x382e | 0x0000 | Synthetic | 120 | +0x3830 |
 | 24 | +0x3830 | 0x0000 | Synthetic | 121 | +0x3832 |
+| 25–63 | +0x3832 to +0x387e | 0x0000 each | Synthetic | 160 | +0x3880 |
 
 Both RP03 profiles matched the archived STA request order. Each recorded
-28 selectors, 24 PCI reads, 172 callbacks and zero timers. The owner
+28 selectors, 24 PCI reads, 211 callbacks and zero timers. The owner
 scrubbed scratch storage and verified stable PCI state and unmapped BARs.
 
 ## Verification
@@ -1097,7 +1125,7 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   the word 13 fault batch. The same binary completed the batch in
   31.83 seconds on rerun. The [host launcher](../../tools/pro112_owner.py)
   now allows 60 seconds for each `--synthetic-wordN` fault batch.
-  Single replays and other modes retain 30 seconds. The driver's
+  Single replays retain 30 seconds. The driver's
   callback limits are unchanged.
 - `--synthetic-word14` preserved all fifteen earlier stops. Each profile
   rejected 728 faults and eleven exit-state changes. Tests include
@@ -1154,9 +1182,22 @@ scrubbed scratch storage and verified stable PCI state and unmapped BARs.
   repeating +0x382e when +0x3830 is due, flipping each bit of word 24
   before and after its load, and requesting a write or DMA at +0x3832.
   Any reply to the word 25 request fails the test.
+- The same `--shadow-product` inputs also run `--synthetic-words25-63`
+  once per host binary. Both profiles preserved all 26 earlier stops
+  and each rejected 2,688 faults and eleven exit-state changes. The
+  [fault harness](../../tools/test_pro112_owner_d11pair.inc) records two
+  16-bit masks and a seven-bit mask for each new word. It requires
+  every bit flip before and after the load, plus a skipped address,
+  a high-address alias, a wrong width, a write, a DMA request, an extra
+  selector and a repeat of the previous address. Any missing test or
+  reply to the signature request fails the run.
+- The new fault batch has a 180-second host process limit for 2,688
+  isolated faults and one successful stop. The word 4–24 fault batches
+  keep their 60-second limit. Individual replays retain 30 seconds.
+  The driver deadlines and DMA policy are unchanged.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
-  Preprocessed Air and complete hosted model code matched 15fdcb589.
+  The earlier Air and complete hosted model comparison used 15fdcb589.
 
 ## Decision before native testing
 
@@ -1184,8 +1225,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The identity capture did not log word 25. A future RAM experiment could
-use the explicitly synthetic fixture value 0x0000 at +0x3832 and stop
-before +0x3834, keeping the current refusal as a control. The
+The next RAM experiment could validate and supply the captured signature
+0x0634 and revision 0x2420 at +0x3880 and +0x3882, keeping the signature
+refusal as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.
