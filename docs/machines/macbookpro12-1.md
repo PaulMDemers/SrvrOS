@@ -12084,3 +12084,56 @@ desktop. Verify physical write accounting across the entire desktop
 loop, including sustained motion and release after detailed recording
 ends. Exercise in host tests and a disposable Q35 guest. No production
 scheduler, USB, PSR, SSD, GPU ownership, VT-d or Wi-Fi policy changes.
+
+### Sustained guard verification and one-shot handoff
+
+Source 935ead771, profile pro121-launch. Commands 5 and 6 bracket the
+desktop loop. Commands 2 and 4 still delimit the original 96 moves,
+16 complete scanout stops and up to 16 manual changes. Recording uses
+fixed arrays. The live retry, owner, strip progress and aggregates
+stay independent. A full array marks the detailed receipt incomplete
+and continues scheduling with scratch storage. Refuse gaps, wrong
+geometry, pending retries and mid-write shutdown. Keep size and
+10 ms limit fallbacks, counted separately. Per-phase bytes reconcile
+with the desktop total. No atomic flip or tear-free guarantee.
+Measure later drag frames from mouse poll to composition start,
+first upload and userspace fence. Trackpad queue ages are independent
+session aggregates. Kernel max_write_us ends at the last physical
+strip sample, before the userspace fence. Do not treat these metrics
+as direct input-to-photon latency.
+
+37 host tests passed. ASan/UBSan fixture passed 16460 phases and
+five original fallbacks. Exhausted both arrays and tested another
+2000 updates, 110000 strips, after closing detail. Compared the C
+intersection classifier with 26126 archived native strips including
+99 hits. All matched. This is retrospective validation only.
+
+Built `make -j2 pro121-launch` and staged e4ab021673b81a78 via
+`tools/pro121_coop_stage.py --launch`. Exact-stage Q35 run via
+`python3 -B tools/pro121_defer_smoke.py e4ab021673b81a78 --launch`
+refused physical probes and retried all 201 rectangles synthetically.
+Desktop and kernel agreed on 691048512 bytes in 11123 strips, with
+11/133/57 rectangles before/during/after detail. All 16 stop checks
+ran in control mode. QMP supplied diagonal motion through the first
+16 updates plus 54 later changes spanning 2831671 µs and release.
+Saved USB snapshot, clean unmount, automatic reset, no native timing
+credit. Replayed the receipt and rejected five altered snapshots.
+
+- Kernel SHA-256 `f3b9feb25210365ab66e16751cdfd96465b3c5baa28e4c86fdeff621103c6521`
+- Initramfs SHA-256 `06e14b9331beff9cfa35bf7a1e0b89d376cfaa2462ff50a85e69dcd3931d532c`
+- VM receipt SHA-256 `32edeafc1f187aa3af187eca515e0bb6cf256124dfa681c2dec573ac74ff22bd`
+- Launch manifest SHA-256 `71ff7832bc17e61232785da6b16065e0bdb8caca296dc53f74a9c62ce40c921b`
+
+Local `../hardware-macbookpro12-1/sustain-e4ab021673b81a78/`.
+Dry run verified Ubuntu boot e24c3ee1-55cb-48d7-9684-cc46504677c9,
+USB 8ADF-57E0 (484 files), EFI 8021-69D8, Ubuntu loaders, inspector,
+current 67797f99737744c2 and previous f9cbab44a38847a8. GRUB lookup
+warnings as before, direct next_entry empty. No installation or
+selection yet. Run `sudo python3 -I launch.py --run` once to replace
+the prior diagnostic slot. Watch the sweeps, drag Help diagonally
+back and forth by its title bar continuously until prompted to
+release, then wait for automatic Ubuntu return. Collect with
+`python3 -I -B collect.py`. Inspect scan.guard phases, later movement
+count and duration, release, queue ages, size and limit fallbacks,
+physical overlap and user observations. Treat absent sustained input
+or release as incomplete interactive coverage.
