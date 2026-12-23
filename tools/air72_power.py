@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-7]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-8]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -358,7 +358,7 @@ def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if revision not in (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37) or not report.startswith(startup):
+    if revision not in (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38) or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -402,6 +402,13 @@ def verify_wake_receipt(startup, report, session):
         if (not rows.index(owners[0]) < held_at < rows.index(parked[0]) or
                 any(r.startswith("air72-smc-fresh:") for r in rows)):
             raise ValueError("Misordered Air SMC hold")
+    if revision >= 38:
+        # deskd caches SRV_LIGHT_ACTIVE before it starts processing input.
+        profile = "air72-home: services=1 hotplug=0 smc=1"
+        keys = "air72-hotkeys: panel=1 keyboard=1 volume=1"
+        if ([r for r in rows if r.startswith(("air72-home:", "air72-hotkeys:"))] != [profile, keys]
+                or rows.index(keys) >= rows.index(owners[0])):
+            raise ValueError("Missing or late Air Home hotkey setup")
     result = dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
                   workspace_reopened=True, receipt_bytes=len(report))
     if revision >= 30:
@@ -481,7 +488,7 @@ def verify_home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=3[4567] ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=3[45678] ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -511,7 +518,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if revision not in (22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37) or not final.startswith(receipt):
+    if revision not in (22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38) or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -636,6 +643,20 @@ def verify_home_return(before, rows, revision):
                 any(r.startswith("air72-smc-park:") for r in rows)):
             raise ValueError("Stale or misordered Air SMC recovery")
         costs["smc_samples"] = dict(epoch=fresh[0], generation=fresh[1], fan=fresh[2], lid=fresh[3])
+    if revision >= 38:
+        if any(r.startswith(("air72-home:", "air72-hotkeys:")) for r in rows):
+            raise ValueError("Air Home profile restarted after wake")
+        # A successful resume can be unattended at the keyboard. Report only
+        # accepted function keys during the resumed desktop's lifetime.
+        presses = {"panel": [], "keyboard": [], "volume": []}
+        for row in rows[ready+1:audio]:
+            if match := re.fullmatch(r"air72-light: key=(F[12]) percent=\d+", row):
+                presses["panel"].append(match[1])
+            elif match := re.fullmatch(r"air72-keys: received (F[56]) result=\d+", row):
+                presses["keyboard"].append(match[1])
+            elif match := re.fullmatch(r"air72-audio: (F1[012]) volume=\d+ result=0", row):
+                presses["volume"].append(match[1])
+        costs["hotkeys"] = presses
     if revision >= 34:
         for phase, lines, lower, upper in (("before", pre, start, pre.index("air72-step: 1 Stopping USB")),
                                            ("wake", rows, devices, display)):
@@ -666,9 +687,9 @@ def verify_home_return(before, rows, revision):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 37 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 38 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 37:
+    if 4 <= revision <= 38:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

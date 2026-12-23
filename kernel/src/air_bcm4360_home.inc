@@ -34,17 +34,17 @@ static void home_services_start(void) {
     audio_init_air71();
 #else
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
+    /* deskd reads the light profile once at startup. Install it before
+     * spawning Home and retain the profile and its counters across S3. */
     home_services=true;
     thermal_init();
+    bool smc_ready=true;
 #ifdef SRVROS_AIR72_S3_HOME
-    if(!home_sleep_requested)
+    if(home_sleep_requested)smc_ready=smc_air72_signal_release();
 #endif
-        bcm_battery_started=smc_air72_home_init(true);
+    bcm_battery_started=smc_ready && smc_air72_home_init(true);
     gui_light_air72();
-#ifdef SRVROS_AIR72_S3_HOME
-    if(!home_sleep_requested)
-#endif
-        audio_init_air72();
+    audio_init_air72();
     /* The S3 image reconstructed just the direct drive and top case.
      * Keep the deferred reader and hub out of normal enumeration. */
 #ifdef SRVROS_AIR72_S3_HOME
@@ -129,12 +129,6 @@ static bool bcm_desktop_start(void) {
         if(framebuffer)console_printf("air-bcm4360: boot_framebuffer=%u\n",(uint64_t)bcm_home_opened);
         if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
-#ifdef SRVROS_AIR72_S3_HOME
-            else if(home_sleep_requested) {
-                bcm_battery_started=smc_air72_signal_release() && smc_air72_home_init(true);
-                audio_init_air72();
-            }
-#endif
             else home_services_start();
 #ifdef SRVROS_AIR71_CONNECTED
             return home_attached && home_services && workspace_log_active();

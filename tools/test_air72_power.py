@@ -595,13 +595,17 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
                     version = b"revision=37" if smc else b"revision=36"
                     data = data.replace(b"frozen=1\n", b"frozen=1\n"+audio[0])
                     data = data.replace(b"air72-home-resume:", audio[1]+b"air72-home-resume:")
+                if keys is not None:
+                    version = b"revision=38"
+                    data = data.replace(b"air72-home-park:", keys[0]+b"air72-home-park:")
+                    data = data.replace(b"air72-home-shutdown:", keys[1]+b"air72-home-shutdown:")
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
                         .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
@@ -616,7 +620,8 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 extra = b"air72-link: worker=1 connected=1\nconcurrent output\n"
                 files["link.log"] = final[:at]+extra
                 final = files["link.log"]+final[at:]
-            return verify_kernel_return(updated(start27),updated(wake27),final,session,files)["desktop"]
+            result = verify_kernel_return(updated(start27),updated(wake27),final,session,files)
+            return result["hotkeys"] if keys is not None else result["desktop"]
         self.assertTrue(check_cache(mtrr, True))
         with self.assertRaises(ValueError):
             check_cache(mtrr, late=True)
@@ -632,6 +637,23 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         def power_check(pre, post):
             return check_cache(mtrr, True, pointer=capture+pad, audio=(pre, post), smc=True)
         self.assertTrue(power_check(parked+quiet, retained+fresh))
+        profile = b"air72-home: services=1 hotplug=0 smc=1\n"
+        enabled = b"air72-hotkeys: panel=1 keyboard=1 volume=1\n"
+        def key_check(before, after=b""):
+            return check_cache(mtrr, True, pointer=capture+pad, audio=(parked+quiet, retained+fresh),
+                               smc=True, keys=(before, after))
+        self.assertEqual(key_check(profile+enabled), dict(panel=[], keyboard=[], volume=[]))
+        events = (b"air72-light: key=F2 percent=19\nair72-keys: received F5 result=-4\n"
+                  b"air72-keys: received F6 result=16\nair72-keys: received F5 result=0\n"
+                  b"air72-audio: F12 volume=15 result=0\nair72-audio: F11 volume=10 result=-1\n")
+        self.assertEqual(key_check(profile+enabled, events),
+                         dict(panel=["F2"], keyboard=["F6", "F5"], volume=["F12"]))
+        for bad in (profile, enabled, enabled+profile, profile+enabled*2,
+                    profile+enabled.replace(b"keyboard=1", b"keyboard=0")):
+            with self.assertRaises(ValueError):
+                key_check(bad)
+        with self.assertRaises(ValueError):
+            key_check(profile+enabled, profile)
         for bad in (b"", parked*2, parked.replace(b"lid=10", b"lid=1"), fresh):
             with self.assertRaises(ValueError):
                 power_check(bad+quiet, retained+fresh)

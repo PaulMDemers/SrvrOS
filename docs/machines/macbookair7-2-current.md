@@ -12,12 +12,12 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 36 resumed the same audio service, completed both test tones
-and returned to Ubuntu cleanly. The operator reported success. The next
-[attended test](../air72-sleep.md#revision-37-retains-the-smc-worker)
-carries the battery, fan, lid and keyboard light worker through S3.
-The Air7,2 path uses the shared SMC transport and checks fresh readings
-before releasing Home. Ordinary lid closure still uses connected idle.
+Revision 37 resumed the same Home, audio and SMC workers. The Air
+reconnected to Wi-Fi and completed a test tone. The operator reported
+that everything except the hotkeys worked. The next
+[attended test](../air72-sleep.md#revision-38-enables-hotkeys-before-home-starts)
+checks panel brightness, keyboard light and volume after wake.
+Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
@@ -802,7 +802,19 @@ Revision 37 starts the Air7,2 SMC worker before S3. Hold it between
 complete samples and rediscover the sensor keys on wake. Require a
 new battery cache epoch, a later generation, AC, a fan sample, matching
 keyboard light metadata and two consistent open lid readings before
-Home runs again. The physical check is pending.
+Home runs again. Release `ba52c34134b35868` at `968358a2c` saved session
+`00066344aed33cb9-00`. All 12 hashes and recovery verified. The battery
+epoch advanced from 1 to 2 and generation from 2 to 3. The Air recorded
+36 AC samples without error. Home PID 2 presented 966 more frames with
+no display fault, completed one test tone and exited cleanly. Wi-Fi
+connected and all 2,499 trackpad reports decoded cleanly.
+
+The operator reported that the hotkeys failed. The keyboard delivered
+56 reports without errors, but Home recorded zero panel or keyboard
+brightness presses. The USB counts alone cannot identify the keys.
+Revision 38 starts desktop services before launching Home so it sees
+the light profile when it selects its hotkeys. Physical verification
+of the three key groups is pending.
 
 ## Unified Home on Air7,2
 

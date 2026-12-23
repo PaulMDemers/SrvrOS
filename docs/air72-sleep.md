@@ -2308,9 +2308,31 @@ generation increases. After wake, check the AC percentage and Wi-Fi.
 Press F5, F6 and F5 with a brief pause between keys. Play a test tone
 and exit Home. Check the light and battery summaries at exit.
 
+### Revision 38 enables hotkeys before Home starts
+
+Revision 37 recovered the SMC and completed a test tone, but the
+operator reported that the hotkeys did nothing. Home reads
+`SRV_LIGHT_ACTIVE` once. The S3 path installed the light profile after
+wake, long after Home chose its keyboard handlers. Start the same
+services as ordinary Home before launching the desktop. Keep USB
+hotplug disabled in this trial and retain the existing services on wake.
+
+The return check requires `air72-home: services=1 hotplug=0 smc=1`
+followed by `air72-hotkeys: panel=1 keyboard=1 volume=1` before Home
+parks. A second initialization after wake fails the check. The report
+lists accepted key requests separately from the wake result. Empty
+lists mean no successful presses were observed.
+
+After wake, pause a second between taps. Check F2 then F1 for panel
+brightness, F5 then F6 then F5 for the keyboard light and F12 then F11
+for volume. Check Wi-Fi, play one Settings test tone and exit normally.
+Compare the requests with the panel and keyboard light summaries at
+exit. Confirm the keyboard light visibly turns on and off because a
+successful request alone cannot establish that the light changed.
+
 ## Remaining sleep work
 
-Validate revision 37 on the Air. It targets one transition during startup.
+Validate revision 38 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio streams and
 the associated radio, then supporting repeated cycles and lid wake.

@@ -163,7 +163,6 @@ static void air72_home_suspend(void) {
         after.epoch,after.generation,after.fan,after.lid);
     if (!smc || after.epoch!=before.epoch+1 || after.generation<=before.generation)
         air72_end_trial();
-    home_services_start();
     struct srv_audio_status sound;
     audio_status(&sound);
     console_printf("air72-home-resume: pid=%u smc=%u audio=%u codec=%x subsystem=%x radio_waiting=%u\n",

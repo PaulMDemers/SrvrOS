@@ -240,9 +240,13 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
     assert(gui_brightness(0)==14 && gui_brightness(SRV_LIGHT_RAISE)==19);
     assert(gui_brightness(6)==6 && gui_brightness(SRV_LIGHT_DIM)==5);
-    current_pid=2;assert(gui_brightness(55)<0 && panel==5);current_pid=1;
+    current_pid=2;assert(gui_brightness(55)<0 && panel==5);
+    assert(gui_brightness(SRV_LIGHT_KBD_DIM)<0 && gui_brightness(SRV_LIGHT_KBD_RAISE)<0);
+    current_pid=1;
+    assert(gui_brightness(SRV_LIGHT_KBD_DIM)==0 && gui_brightness(SRV_LIGHT_KBD_RAISE)==32);
     struct gui_light_stats air72=gui_light_stop();
     assert(air72.lowered==1 && air72.raised==1 && brightness_calls==2);
+    assert(air72.kbd_dim==1 && air72.kbd_raise==1);
     air72_board=false;
     gui_light_pro112();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     pro112_board=true;gui_light_pro112();
