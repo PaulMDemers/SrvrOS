@@ -99,6 +99,7 @@ struct state {
     struct channel channel;
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
     char *system_ca;
+    char candidate[REPO_ROOT + 1];
     struct repo_catalog catalog;
 };
 
@@ -183,6 +184,48 @@ static int set_lock(int fd, int type) {
     return !fcntl(fd, F_SETLK, &lock);
 }
 
+static uint32_t version_number(const char *value) {
+    if (*value < '1' || *value > '9') return 0;
+    uint64_t n = 0;
+    while (*value >= '0' && *value <= '9') {
+        n = n * 10 + (*value++ - '0');
+        if (n > INT32_MAX) return 0;
+    }
+    return *value ? 0 : (uint32_t)n;
+}
+
+/* A verified change revokes the old catalog immediately. Retain the origin,
+ * trust setting and generation floor in the same atomic cache record, even
+ * when the next hop or the final metadata cannot yet be fetched. */
+static const char *rotate(struct state *state, const struct repo_documents *docs, char *root,
+                          const char *requested, const char *ca, int pending) {
+    uint32_t current = repo_root_version(root), target = version_number(requested);
+    if (!current || !target || target < current || (target == current && !pending) || target - current > 64)
+        return "Expected a newer root version within 64 steps, or the pending version.";
+    while (current < target) {
+        char path[48];
+        snprintf(path, sizeof(path), "metadata/%u.root.json", current + 1);
+        char *candidate = state->candidate;
+        size_t n = repo_get(docs, path, (unsigned char *)candidate, REPO_ROOT);
+        if (!n || memchr(candidate, 0, n) || memchr(candidate, '\n', n)) return "Root download failed.";
+        candidate[n] = 0;
+        if (!repo_root_step(root, candidate)) return "Invalid repository root transition.";
+        strcpy(root, candidate);
+        char *end = root + n;
+        size_t left = sizeof(state->next) - (size_t)(end - state->next);
+        int length = snprintf(end, left, "\nrotation\n%u\npending\n%s", state->catalog.version, ca ? ca : "");
+        if (length < 0 || (size_t)length >= left) return "Cannot stage repository root.";
+        root[-1] = '\n';
+        int ok = save_record(state->channel.dir, state->channel.active, state->next,
+                             (size_t)(end - state->next) + length, 0600);
+        root[-1] = *end = 0;
+        if (!ok) return "Cannot save repository root.";
+        unlinkat(state->channel.dir, state->channel.refresh, 0);
+        printf("Pinned repository root %u. Automatic refresh requires new consent.\n", ++current);
+    }
+    return NULL;
+}
+
 static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv,
                           int background_fd, const char *baseline) {
     const struct channel *ch = &state->channel;
@@ -226,6 +269,13 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
     const char *trust = resolve_trust(state, &docs, automatic ? CA_READ : CA_UPDATE);
     if (trust) return trust;
+    int rotation = !strcmp(argv[1], "rotate-root");
+    if (rotation) {
+        const char *error = rotate(state, &docs, root, argv[2], ca, !strcmp(old->timestamp, "rotation"));
+        if (error) return error;
+        cursor = root + strlen(root) + 1;
+        docs.timestamp = cursor;
+    }
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
         size_t n = repo_get(&docs, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
@@ -238,7 +288,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     const char *error = repo_verify(&docs, &state->catalog, 1);
     if (error) return error;
     uint32_t version = state->catalog.version;
-    if (version < floor || (version == floor && strcmp(docs.timestamp, old->timestamp)))
+    if (version < floor || (version == floor && (rotation || strcmp(docs.timestamp, old->timestamp))))
         return "Refusing a repository rollback or changed generation.";
     for (char *p = next; p < cursor; p++) if (!*p) *p = '\n';
     if (ca) {
@@ -832,7 +882,8 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     }
     int settings = !strcmp(argv[1], "auto-refresh");
     int automatic = settings && !strcmp(argv[2], "check");
-    int refresh = !strcmp(argv[1], "update");
+    int rotation = !strcmp(argv[1], "rotate-root");
+    int refresh = rotation || !strcmp(argv[1], "update");
     char baseline[65] = {0};
     if (settings && !strcmp(argv[2], "disable")) {
         if (unlinkat(dir, ch->refresh, 0) && errno != ENOENT)
@@ -847,8 +898,19 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
             return "Cannot read the repository cache.";
         if (automatic || upgrade || manual) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
-        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings && !(apps && !strcmp(argv[2], "status")));
-        if (error) return error;
+        if (!strcmp(old.timestamp, "rotation") && !strcmp(old.targets, "pending")) {
+            uint32_t pinned = repo_root_version(old.root);
+            state->catalog.version = version_number(old.snapshot);
+            if (!pinned || !state->catalog.version) return "Invalid pending root.";
+            if (!rotation) {
+                printf("Pending root version %u.\n", pinned);
+                return "Catalog unavailable. Retry rotate-root VERSION.";
+            }
+        } else {
+            int fresh = !refresh && !settings && !(apps && !strcmp(argv[2], "status"));
+            const char *error = repo_verify(&old, &state->catalog, fresh);
+            if (error) return error;
+        }
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
     } else {
@@ -888,6 +950,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         package_digest((const unsigned char *)old.root, strlen(old.root), hash);
         printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
                old.origin, hash, state->catalog.version, state->catalog.count);
+        printf("Root version: %u\n", repo_root_version(old.root));
         if (system_trust(old.ca)) {
             printf("System CA bundle: %s\n", system_ca_path());
         } else if (old.ca) {

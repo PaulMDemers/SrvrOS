@@ -406,6 +406,34 @@ recheck consent for each and run maintenance once after a successful check.
 Use `--source extras auto-refresh disable` to stop scheduled checks without
 discarding the pin or the rollback floor.
 
+### Rotate application repository signing keys
+
+Bootstrap with the current root from an independent trusted channel. For
+an existing source, obtain the intended version from the operator. For
+example, to move from version 1 to 3, run the following commands.
+
+```sh
+srvpkg --source extras source
+srvpkg --source extras rotate-root 3
+srvpkg --source extras source
+```
+
+The command fetches each consecutive `metadata/N.root.json` from the
+configured origin, with a limit of 64 steps. In this restricted
+[TUF root update](https://theupdateframework.github.io/specification/latest/#update-root)
+profile both the previous and replacement root keys must authorize each
+transition. Each accepted root replaces the active cache with a pending
+record retaining the origin, CA setting and catalog generation floor.
+An interrupted rotation cannot revert to a retired key. Retry the command
+to finish. The final root and signed catalog must be current, with a
+strictly newer catalog generation. A bad first step leaves the existing
+cache intact.
+
+Rotation is explicit. A normal update never switches roots. Review the
+new fingerprint and re-enable automatic refresh and per-package updates
+if desired. The application publisher key and the independent system CA
+update authority are unchanged.
+
 ### Catalog validation
 
 The client refuses a downgrade to HTTP after accepting HTTPS. It verifies
@@ -862,7 +890,7 @@ before upgrading a pinned dependency to a different release.
 ### Reference protocol limits
 
 The reference profile accepts compact canonical TUF 1.0.31 JSON, four
-distinct Ed25519 role keys with threshold one, a provisioned version-one
+distinct Ed25519 role keys with threshold one, a provisioned initial
 root, no delegations or consistent snapshots, and a shared positive version
 for timestamp, snapshot and targets. Each target is `pool/<sha256>.srvpkg`
 with custom fields `id`, `name`, `revision` and `version`. The targets file
@@ -879,7 +907,7 @@ the rebuilt TinyCC to compile the TLS libraries inside SrvrOS.
 
 For existing local fixtures, `srvpkg update http://IPv4:PORT ROOT-FILE`
 still works in a profile that has never accepted HTTPS. Plain HTTP exposes
-requests and can be disrupted. Native TUF root rotation and version ranges remain open.
+requests and can be disrupted. Version ranges remain open.
 
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and
