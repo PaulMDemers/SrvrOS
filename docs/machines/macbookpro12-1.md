@@ -13356,3 +13356,14 @@ off. Help exited normally after 15,003,907 µs with cleanup_ok=1.
 No native writer mappings, engine retirement, cache invalidation or
 flip was authorized. Continuous exclusion and device visibility remain
 open. No further trial staged.
+
+### 2026-12-23 · Pair ownership scope
+
+Starting from 32d399001 after checking origin/main at 66ce84bb9 and
+open work. Scope is the host Broadwell Pro desktop fixture, its build
+dependencies, tests and evidence notes. Require a single ownership interval
+for both private surfaces before sampling either baseline. Exercise
+competing claims, stale generations and transient loss through restoration.
+This depends on the existing interval registry and simulated providers.
+No native grants, hardware trial, production scheduling, USB, SSD, Wi-Fi,
+PSR, GPU reset, retirement or VT-d changes.
