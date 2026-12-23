@@ -13298,3 +13298,34 @@ the Pro-specific query, receipt and tests. Exercise exact addresses with
 the existing VMM walker and retain disjoint-input enforcement. No VMM,
 boot policy, GPU authority or other device changes. Next checkpoint is
 exact-stage Q35 validation before repeating the passive trial.
+
+#### Corrected passive inventory staged for repeat
+
+Source 49591e536 on the same pins. The Pro probe uses the whole
+shared page in the first shadow span and the remaining eight pages
+in the second. Both the PAT intersection and absence queries cover
+35 distinct GGTT pages plus two controls. The new host test runs
+the actual VMM walker with synthetic host-width page tables and
+the native target addresses. It reproduced the old input refusal,
+accepted all three corrected queries and refused an alias on each
+of 37 pages in turn. The paired checkpoint, allocator, cache and
+receipt tests passed. Production VMM admission is unchanged.
+
+Exact release a5fd425aab55b9ec, kernel SHA-256
+056788e211714af773445381aa2c3d3897d1ab7a4ba61400d59ac0b3177bf9aa.
+Q35 --cache passed physical refusal, Help, log save, clean unmount
+and automatic reset. VM result SHA-256
+00f5262445aac13142b3d16cc33db3b93591c9d5a155529359ca7435306587db.
+Local ../hardware-macbookpro12-1/cache-a5fd425aab55b9ec/ dry run
+verified the workspace, loader, trial archive, current, recovery and
+menu. GRUB hostdisk fallback warnings persisted, no pending selection.
+
+About 40 MiB free on EFI. On explicit --run the checked launcher
+reuses only refused slot 803ebe43c2bde604 after verifying the
+independent archived payload. The identical RAM image and EFI loader
+stay in place. Temporary directory tests passed replacement, rollback
+and an injected config write failure. No changes yet to EFI or GRUB.
+Ubuntu NoNewPrivs requires the operator to run
+`sudo python3 -I -B launch.py --run` there. Leave USB and AC attached.
+Check launch.json and run `python3 -I -B collect.py` on return before
+another trial. No physical pass, ownership or page flip authorization.
