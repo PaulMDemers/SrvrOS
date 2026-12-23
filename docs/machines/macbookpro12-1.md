@@ -12532,3 +12532,59 @@ ordinary fallback. Extend the automatic sweep, RAM timing evidence,
 host verification, disposable Q35 checks and one-shot preparation.
 No production, 100 Hz timer, USB timing, PSR, GPU ownership, reset,
 retirement, VT-d, SSD or Wi-Fi changes. Do not arm a boot in preparation.
+
+### 2026-12-23 · Third tier implementation and host checks
+
+Launch profile only. Existing two allowances retain priority. The third
+covers widths within the panel up to 1,600,000 pixels and 1,040 rows,
+reserving 2,400 µs plus setup, quantization and both scanline guards.
+Use the simulated 10 ms policy, without the adaptive variant. The last
+six automated moves alternate the measured 303 × 106 logical displacement
+and return to the grab point, with 1630 × 980 physical updates. The
+previous six alternate horizontally to start that sequence at x=128.
+All 16 stop checks remain. Report initial-to-final probe wait and final
+probe duration per rectangle, and final position, poll, release detection
+and ordered completion per manual batch. Release timing excludes time in
+the device or input queue. Reconcile sampled launches, phase maxima,
+sustained totals and release ordering. Preserve legacy receipt parsing.
+
+Source 49e550148 with SrvrApps 0f24b0aac, SrvrUI 4c05fc09c, SrvrPorts
+d1868d112. Host ASan/UBSan launch fixture passed 42,796 phase cases,
+6,584 additional drag phases, late and incoherent retries, changed
+geometry, wait, size and overrun boundaries. All 26 previous size
+fallbacks matched independent first hints. One immediate, 24 delayed,
+one wait limit (10,862 µs requested). Reproduced both previous VM and
+native receipts. Local check files in ../hardware-macbookpro12-1/extreme-check-ILvMRV/.
+
+### 2026-12-23 · Third tier native handoff 74f190dec478afa0
+
+55 host tests passed. Built make pro121-launch and staged via
+tools/pro121_coop_stage.py --launch. Exact release passed
+tools/pro121_defer_smoke.py 74f190dec478afa0 --launch on disposable
+Q35 disks (build/review/auto-121-1798047155094777863). Verified 96
+automatic movements, all 16 stops and six final 98-strip rectangles.
+Four presses and releases, 62 observed manual movements including 25
+rapid reversals. The VM recorded 16 small, 16 large and 30 third-tier
+manual copies. Every tier appeared on a first move and on a reversal.
+206 total rectangles, 7,172 detailed strips, 744,598,656 bytes and
+no dropped records. VM forced a retry per rectangle and refused physical
+probes. Saved, unmounted and reset cleanly. Reproduced receipt and
+rejected eight corrupted traces. No native timing or visibility claims.
+
+- Kernel SHA-256 `08e0d3c6a470decfa7195429530beb1c0e537df0af3f47e42626cce6b230810c`
+- Initramfs SHA-256 `6927daccfbac35a999cec326ee202d1914e211678c998b3c31707fb92afb8d1d`
+- VM receipt SHA-256 `c952da17d8d6d701338d0ae869a6ad245f8077b76080d683d103bfb757e59b8b`
+- Launch manifest SHA-256 `c7baf5ce91a964984720cfe5a6c13b0e5bc3a4d24b9d8573b89706f0e2888f48`
+
+Local `../hardware-macbookpro12-1/extreme-74f190dec478afa0/`.
+Dry run verified Ubuntu aea7eac3-d4e4-4212-97da-ffacbc056ceb, host,
+EFI 8021-69D8, current 67797f99737744c2, previous f9cbab44a38847a8,
+Ubuntu loaders, exFAT inspector and USB 8ADF-57E0 (493 files).
+Known GRUB device lookup warnings. Direct next_entry empty. No install
+or boot change yet. Use `sudo python3 -I launch.py --run` in that
+directory for a single boot. Watch Help, drag far diagonally at the
+prompt, reverse, release and repeat. Let go at the release cue and
+wait for Ubuntu. Run `python3 -I -B collect.py` in the same directory.
+Compare scan.turn.tiers, release_us, positions, phase maxima, limits
+and intersections with the 51dbc941efb05478 baseline. Record operator
+observations of tearing, stutter and motion after release.
