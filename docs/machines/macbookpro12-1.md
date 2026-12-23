@@ -12190,3 +12190,13 @@ from desktop shutdown before considering any larger limits.
 Host validation passed after rebuilding missing test adapters via
 `make -j2 test-pro121-wake`. All 56 Python tests passed across wake,
 i915, presentation, timing and one-shot handling.
+
+### 2026-12-22 · Oversize attribution scope
+
+From 4b813dae1, main inspected at 3a3620a91. Matched UI 4c05fc09c,
+Apps 0f24b0aac and ports d1868d112. Trace the Pro diagnostic only.
+Join desktop capture starts, drag displacements and releases to each
+physical rectangle and its scanline decision, separating height, area
+and combined limits from wait exhaustion and admitted copies. Keep
+the launch policy, live owner checks, production scheduling and all
+device safeguards unchanged. Test on the host and disposable Q35 VM.
