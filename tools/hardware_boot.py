@@ -3500,10 +3500,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         image = "trackpad-capture" if version.startswith("ram-usb-v10-") else "trackpad-pointer"
         if version.startswith(("ram-usb-v150-","ram-usb-v151-","ram-usb-v152-","ram-usb-v153-","ram-usb-v154-","ram-usb-v155-","ram-usb-v156-")): image="air62-desktop-image"
         sources["initramfs.tar"] = ROOT / "build" / image / "initramfs.tar"
-    if pro121_home or pro121_events or pro121_keys:
+    if pro121_events or pro121_keys:
         sources["initramfs.tar"] = ROOT / "build/pro121-keys/initramfs.tar"
     if pro121_home:
         sources["srvros.elf"] = ROOT / "build/pro121-home/srvros.elf"
+        sources["initramfs.tar"] = ROOT / "build/pro121-home/initramfs.tar"
         check_pro121_home_pair(sources["srvros.elf"].read_bytes(), sources["initramfs.tar"].read_bytes())
         if digest(sources["loader/BOOTX64.EFI"]) != PRO121_WAKE_LOADER:
             raise ValueError("Unexpected Pro EFI loader")

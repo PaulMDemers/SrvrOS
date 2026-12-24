@@ -5876,6 +5876,9 @@ copies. A missed copy reserve disables subsequent timing hints.
 The Home kernel and desktop use bit 8 (v2). Fresh staging rejects
 the older experimental pairing with bit 7, which main already uses
 for the Pro11,2 desktop. Archived releases retain their own recipes.
+The current bundles needed 10,277 clusters on a volume with 10,205
+available. Home uses a dedicated 44 MiB RAM volume to keep the full
+app set. The original 40 MiB recipe remains unchanged for other units.
 
 The original physical run of source `a9cd1f915`, release
 `7b9305b9337b741b`, session `0006635c3c8aca46-00` recorded 1,583

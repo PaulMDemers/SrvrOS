@@ -12314,8 +12314,17 @@ $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/cap
 -include $(P121_HOME)/capture.d $(P121_HOME)/probe.d $(P121_HOME)/main.d $(P121_HOME)/syscall.d
 $(P121_HOME)/srvros.elf: $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o build/kernel/src/arch/x86_64/syscall.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+# Current Home bundles exceed the 40 MiB Pro8,1 image. Preserve the other
+# profiles' volume contracts and use the same complete app list on the Pro.
+$(P121_HOME)/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --pro121-home $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
 .PHONY: pro121-home
-pro121-home: $(P121_HOME)/srvros.elf build/pro121-keys/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
+pro121-home: $(P121_HOME)/srvros.elf $(P121_HOME)/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
 
 .PHONY: test-pro121-events
 test-core: test-pro121-events test-pro121-home-scan
