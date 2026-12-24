@@ -30,10 +30,31 @@ after a simulated 25 hours. QEMU passed the 45-second delayed exFAT test,
 nested hub replacement, checked writes, two hub cycles and checked Files
 reinsertion. See `evidence/usb-hotplug/merged-native-20261224`.
 
-Next, recheck the same physical ports with the pins below. Return the
-two FAT drives first and leave exFAT out for a minute or longer. Verify
-the existing directory in Files, then check probe times, safe ejects
-and the original hashes on Ubuntu. Leave the workspace and hubs attached.
+**Delayed insertion passed on the physical Air.** Release
+`a3c3f378f96eba3b` at `b5a811a5d` ran session `0006636454215c35-00`
+with the pins below. All three spares mounted writable at startup and
+again after safe removal. The operator reported success. Probe times
+come from the hotplug worker's monotonic clock.
+
+| Spare | Startup | Reconnected | Hub slot / port | Probe time |
+| --- | --- | --- | --- | --- |
+| FAT32 | `/usb2` | `/usb4` | 15 / 2 | 56.755 s |
+| FAT12 | `/usb1` | `/usb5` | 1 / 3 | 58.735 s |
+| exFAT | `/usb3` | `/usb6` | 2 / 3 | 132.825 s |
+
+The nested exFAT probe followed FAT12 by 74.090 seconds. Files listed
+`/usb6` twice. All six ejects completed, including three at shutdown.
+The nested hub was still polling at 153.525 seconds with no queued
+insertions or control failures. This run verifies delayed discovery.
+It does not establish whether the earlier miss involved a lost change
+flag. The host fixture covers that case separately.
+
+Ubuntu verified the installed and recovery images, the default boot
+selection and the session snapshots. All four filesystems passed
+offline checks. Each spare retained its empty test folder and both
+marker hashes. This was a readback trial. The next checkpoint is a
+new port trace if the intermittent miss recurs. See
+`evidence/usb-hotplug/late-insert-20261224/return.md` in the parent workspace.
 
 ## December 24 USB integration
 
