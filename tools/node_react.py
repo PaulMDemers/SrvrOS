@@ -49,8 +49,14 @@ def seed(args, tmp, volume):
             (config / 'reject.ts').write_text('export const n: number = "bad"\ndebugger\n')
         check = 'rolldown.mjs' if args.vite8 else 'check.cjs'
         scripts = ['prepare.mjs', check]
+        if args.incremental or args.editor:
+            scripts.extend(['rpc.mjs', 'editor.mjs'])
         if args.incremental:
-            scripts.extend(['watch.mjs', 'editor.mjs', 'live.mjs', 'type-aware.mjs'])
+            scripts.extend(['watch.mjs', 'live.mjs', 'type-aware.mjs'])
+        if args.editor:
+            scripts.extend(['ata.mjs', 'mapper.mjs', 'plugin.mjs', 'styled.mjs', 'oxserver.mjs'])
+            (root / 'editor-host').mkdir()
+            shutil.copyfile(args.app / 'editor-host.json', root / 'editor-host/package.json')
         for script in scripts:
             shutil.copyfile(args.app / script, config / script)
     else:
@@ -182,9 +188,9 @@ def install(serial, args):
 
 
 @contextmanager
-def mounted(args, tmp, image, volume):
+def mounted(args, tmp, image, volume, *, memory='2048M'):
     disk = Path(shutil.copyfile(image, tmp / 'apps.exfat'))
-    with guest(args, disk, memory='2048M', virtio_disk=True, workspace=volume) as (serial, qmp):
+    with guest(args, disk, memory=memory, virtio_disk=True, workspace=volume) as (serial, qmp):
         monitor(serial, 'mount -w ext2 virtio1 /vol', b'type=ext2 mode=rw')
         yield serial, qmp
         unmount(serial)
@@ -253,7 +259,9 @@ def test(args):
         if args.vite8 and not vite.startswith('8.'):
             raise RuntimeError(f'expected Vite 8, got {vite}')
         with mounted(args, tmp, image, volume) as (serial, qmp):
-            if args.incremental:
+            if args.editor:
+                editors(serial, args)
+            elif args.incremental:
                 from node_incremental import workflows
                 workflows(serial, qmp, args.chromium, vite, development)
             else:
@@ -267,6 +275,23 @@ def test(args):
 
 
 TITLES = {'typed': 'Vite + TypeScript', 'react-app': 'Vite + React'}
+
+
+def editors(serial, args):
+    if not args.from_workspace:
+        app = App(serial, '-C /vol/editor-host install --no-progress --no-audit --no-fund '
+                  '--ignore-scripts --loglevel=http', program='npm')
+        app.finish(0, timeout=900)
+        if b'TAR_ENTRY_ERROR' in app.data:
+            raise RuntimeError('editor host archive extraction failed')
+    for script, marker in [
+        ('editor', 'TypeScript LSP hover, definition, completion and incremental diagnostics passed'),
+        ('plugin', 'Mapped hover and diagnostics passed'),
+        ('ata', 'Automatic type acquisition passed'),
+        ('oxserver', 'Oxlint React diagnostics and quick fix passed'),
+        ('styled', 'Styled plugin CSS completion passed'),
+    ]:
+        App(serial, f'/vol/config/{script}.mjs').finish(0, marker, timeout=600)
 
 
 def development(port, name, *, vite8=False):
@@ -421,6 +446,7 @@ def verify(volume, args):
         clients += ('typescript', 'oxlint')
         if args.incremental:
             clients += ('oxlint-tsgolint',)
+    if args.typescript7 and not args.editor:
         roots = {'app': {'../../src/App.tsx', '../../src/main.tsx'}, 'node': {'../../vite.config.ts'}}
         for name, inputs in roots.items():
             info = json.loads(read(volume, f'/react-app/node_modules/.tmp/tsconfig.{name}.tsbuildinfo'))
@@ -436,6 +462,23 @@ def verify(volume, args):
         version = packages['node_modules/' + client]['version']
         check_binary(volume, args, 'node_modules/' + folder, client, version)
         print('Verified SDK binary for', client, version)
+    if args.editor:
+        version = packages['node_modules/typescript']['version']
+        cache = '/editor-cache/typescript/' + '.'.join(version.split('.')[:2])
+        typings = json.loads(read(volume, cache + '/package-lock.json'))['packages']
+        for name in ('types-registry', '@types/lodash'):
+            entry = typings['node_modules/' + name]
+            archive = cache_path(entry, 'editor-cache/npm')
+            if (not entry['resolved'].startswith('https://registry.npmjs.org/' + name + '/-/')
+                    or integrity(read(volume, '/' + str(archive))) != entry['integrity']):
+                raise RuntimeError(f'invalid type acquisition archive for {name}')
+            print('Verified acquired', name, entry['version'])
+        dependencies = json.loads((args.app / 'editor-host.json').read_text())['dependencies']
+        for name, version in dependencies.items():
+            manifest = json.loads(read(volume, f'/editor-host/node_modules/{name}/package.json'))
+            if manifest['version'] != version:
+                raise RuntimeError(f'unexpected editor dependency {name}')
+        return
     for name in TITLES:
         if b'/assets/' not in read(volume, '/' + name + '/dist/index.html'):
             raise RuntimeError('missing persisted production output')

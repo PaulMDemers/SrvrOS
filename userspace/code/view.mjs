@@ -1,0 +1,284 @@
+import { geometry } from './tools.mjs'
+// SrvrUI mono atlas has a 10px advance. Offsets from both servers are UTF-16.
+const ink = 0xe2e9f3
+const dim = 0x94a6bf
+const teal = 0x59e0c2
+const line = 0x293549
+const panel = 0x141e30
+const blue = 0x8bc3ff
+const gold = 0xffc883
+const red = 0xff808e
+const violet = 0xc3a2ff
+const danger = issue => issue.severity === 1 ? red : gold
+const tokens = /\/\/.*|['"][^'"]*['"]|<\/?[\w.-]+|\b(?:import|export|from|const|let|var|return|function|default|if|else|async|await|interface|type|class|new|true|false|null)\b|\b(?:number|boolean|string|void|[A-Z]\w*)\b|\b\d+\b|[\w$]+(?=\()|[{}()[\]]/g
+
+const webTokens = /<!--.*?-->|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'[^']*'|<\/?[\w.-]+|[\w:@.-]+(?==)|[\w-]+(?=\s*:)|#[\da-fA-F]{3,8}\b|\b(?:true|false|null|const|import|from|export|return|let|function)\b|-?\d+(?:\.\d+)?(?:px|rem|em|%)?|[{}()[\]]/g
+
+function layout ({ width, height, docs, active, project }) {
+  const side = width >= 850 || project.focus ? 228 : 0
+  const count = Math.max(1, Math.floor((width - side) / 164))
+  const start = Math.max(0, docs.indexOf(active) - count + 1)
+  const tabs = docs.slice(start, start + count)
+  const tabWidth = Math.min(204, Math.floor((width - side) / tabs.length))
+  return { side, tabs, tabWidth, visible: Math.floor((height - 186) / 26) }
+}
+
+export function view (ui) {
+  const { width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev, project } = ui
+  const { side, tabs, tabWidth, visible } = layout(ui)
+  const debug = ui.debug
+  const paused = debug?.pause
+  const x = side + 74
+  const bottom = ui.panel ? geometry(w, h).top : h - 158
+  const rows = Math.floor((bottom - 100) / 23)
+  const cols = Math.floor((w - x - 26) / 10)
+  const commands = []
+  const rect = (x, y, width, height, color) =>
+    commands.push(['R', color, x, y, width, height].join(' '))
+  const text = (x, y, value, color = ink, font = 0) => {
+    const clean = String(value).replace(/[\x00-\x1f]/g, ' ').slice(0, 360)
+    if (clean) commands.push(['T', color, x, y, font, clean].join(' '))
+  }
+  const label = (x, y, value, color = ink) => text(x, y, value, color, 1)
+  if (w < 650 || h < 400) {
+    rect(0, 0, w, h, panel)
+    label(14, 14, 'Enlarge to 650 x 400 to edit', teal)
+    label(14, 48, status)
+    return commands.join('\n') + '\nP\n'
+  }
+  const lines = doc.text.split('\n')
+  const { line: row, character: col } = doc.position()
+  const top = doc.top = Math.max(0, Math.min(row, Math.max(doc.top, row - rows + 1)))
+  const left = doc.left = Math.max(0, Math.min(col, Math.max(doc.left, col - cols + 1)))
+  rect(0, 0, w, h, 0x0e1625)
+  rect(0, 0, w, 48, 0x1c2940)
+  rect(18, 10, 30, 28, teal)
+  text(23, 13, '<>', 0x0d2330)
+  text(60, 10, 'Srvr Code', ink, 2)
+  label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - (w >= 950 ? 658 : 470)) / 10)), search === null ? dim : teal)
+  if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.ws ? 'DEBUGGING' : 'F12   Debug', paused ? gold : debug?.ws ? teal : dim)
+  const modes = doc.web ? [doc.web === 'vue' ? 'Vue SFC' : doc.web.toUpperCase()] : ui.compact ? ['TypeScript'] : ['TypeScript', 'Oxlint']
+  for (const [i, name] of modes.entries()) {
+    const sx = w - 230 + 131 * i
+    rect(sx, 21, 7, 7, online ? teal : gold)
+    label(sx + 16, 13, name)
+  }
+  if (side) {
+    rect(0, 48, side, h - 48, panel)
+    rect(side - 1, 48, 1, h - 48, line)
+    label(15, 59, 'PROJECTS', project.focus ? teal : dim)
+    label(157, 59, 'Ctrl B', dim)
+    project.top = Math.max(0, Math.min(project.index, Math.max(project.top, project.index - visible + 1)))
+    project.entries.slice(project.top, project.top + visible).forEach((entry, i) => {
+      const y = 92 + i * 26
+      const selected = project.focus && entry === project.current
+      const active = doc.path === entry.path
+      const indent = 12 + Math.min(5, entry.depth) * 13
+      if (selected || active) {
+        rect(0, y - 2, side - 1, 26, selected ? 0x27506a : 0x21334b)
+        rect(0, y - 2, 3, 26, teal)
+      }
+      const dirty = docs.some(d => d.path === entry.path && d.dirty)
+      text(indent, y, entry.directory ? (entry.open ? '-' : '>') : dirty ? '*' : '', dirty ? gold : blue)
+      label(indent + 17, y, entry.name.slice(0, Math.floor((side - indent - 20) / 10)),
+        active ? teal : entry.directory ? blue : ink)
+    })
+    rect(12, h - 95, side - 24, 1, line)
+    label(15, h - 86, dev || 'F5   Start Vite', dev ? teal : dim)
+    label(15, h - 61, 'F6   Next tab', dim)
+  }
+  rect(side, 48, w - side, 42, panel)
+  rect(side, 88, w - side, 2, line)
+  tabs.forEach((d, i) => {
+    const tx = side + i * tabWidth
+    const selected = doc === d
+    if (selected) {
+      rect(tx, 48, tabWidth, 42, 0x0e1625)
+      rect(tx, 48, tabWidth, 3, teal)
+    }
+    rect(tx + tabWidth - 1, 51, 1, 37, line)
+    text(tx + 12, 59, d.base.slice(0, Math.floor((tabWidth - 50) / 10)), selected ? ink : dim)
+    text(tx + tabWidth - 26, 59, d.dirty ? '*' : 'x', d.dirty ? gold : dim)
+  })
+  for (let i = top; i < top + rows && i < lines.length; ++i) {
+    const y = 99 + (i - top) * 23
+    if (row === i) rect(side, y, w - side, 23, 0x1a2a41)
+    if (paused?.frame && paused.frame.file === doc.path && paused.frame.pos.line === i) {
+      rect(side, y, w - side, 23, 0x473b25)
+      text(side + 55, y, '>', gold)
+    }
+    if (debug?.has(doc.path, i)) {
+      rect(side + 3, y + 6, 11, 11, red)
+      if (!debug.bound(doc.path, i)) rect(side + 5, y + 8, 7, 7, panel)
+    }
+    text(side + 12, y, String(i + 1).padStart(4), i === row ? teal : 0x7488a6)
+    const source = lines[i].slice(left, left + cols).replace(/\t/g, ' ')
+    let start = 0
+    for (const { index, 0: word } of source.matchAll(doc.web ? webTokens : tokens)) {
+      text(x + start * 10, y, source.slice(start, index))
+      const color = /^(\/\/|\/\*|<!--)/.test(word) ? dim : /^['"]/.test(word) ? teal
+        : /^\d|[{}()[\]]/.test(word) ? gold : /^<|^[A-Z]|^(number|string|boolean|void)$/.test(word) ? blue
+          : source[index + word.length] === '(' ? 0x8ed6fa : violet
+      text(x + index * 10, y, word, color)
+      start = index + word.length
+    }
+    text(x + start * 10, y, source.slice(start))
+    for (const issue of doc.issues) {
+      const { start, end } = issue.range
+      if (start.line !== i) continue
+      rect(side + 4, y + 7, 5, 8, danger(issue))
+      const a = Math.max(start.character - left, 0)
+      const b = Math.min(cols, end.line === i ? end.character - left : cols)
+      if (b > a) rect(x + a * 10, y + 20, (b - a) * 10, 2, danger(issue))
+    }
+  }
+  const cx = x + (col - left) * 10
+  const cy = 99 + (row - top) * 23
+  if (!ui.panel) rect(cx, cy + 1, 2, 20, teal)
+  rect(w - 8, 98 + Math.floor((bottom - 142) * top / lines.length), 4, 32, dim)
+  if (!ui.panel) {
+    rect(side, bottom, w - side, 126, panel)
+    rect(side, bottom, w - side, 1, line)
+    label(side + 20, bottom + 8, 'PROBLEMS   ' + doc.issues.length, doc.issues.length ? gold : teal)
+    label(side + 172, bottom + 8, status, ink)
+    for (const [i, issue] of doc.issues.slice(0, 3).entries()) {
+      const y = bottom + 38 + i * 26
+      const start = issue.range.start
+      text(side + 20, y, (start.line + 1) + ':' + (start.character + 1), dim)
+      const tag = issue.tag.replace(/^Oxlint eslint\((.*)\)$/, 'Oxlint $1')
+      label(side + 96, y, tag.length > 24 ? tag.slice(0, 21) + '...' : tag, danger(issue))
+      label(side + 346, y, issue.message.split('\n')[0])
+    }
+    if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
+    rect(0, h - 34, w, 34, 0x184a50)
+    label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
+      'Ctrl S   Save      Ctrl P   Search      F4   Terminal      F7   npm scripts      Ctrl Space   Complete', 0xd6fff7)
+    text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
+  } else if (paused) {
+    const { top, rows } = geometry(w, h)
+    const split = Math.floor(w * .41)
+    rect(0, top, w, h - top, 0x101a2a)
+    rect(0, top, w, 36, 0x233149)
+    rect(split, top, 1, h - top, line)
+    label(18, top + 7, 'CALL STACK   ' + paused.frames.length, gold)
+    label(split + 16, top + 7, 'VARIABLES   ' + paused.vars.length, teal)
+    label(w - 207, top + 7, 'Enter   Inspect object', dim)
+    if (!paused.frames.length) label(18, top + 45, 'Outside project code', dim)
+    const start = Math.max(0, paused.index - rows + 1)
+    paused.frames.slice(start, start + rows).forEach((frame, i) => {
+      const y = top + 42 + 22 * i
+      const active = paused.index === start + i
+      if (active) rect(0, y, split, 22, 0x493e26)
+      const loc = frame.file.split('/').at(-1) + ':' + (frame.pos.line + 1)
+      text(16, y, frame.name.slice(0, Math.max(6, Math.floor(split / 10) - 21)), active ? gold : ink)
+      text(split - 182, y, loc.slice(-17), dim)
+    })
+    const first = Math.max(0, (paused.selected || 0) - rows + 1)
+    paused.vars.slice(first, first + rows).forEach((item, i) => {
+      const y = top + 42 + 22 * i
+      if (paused.selected === first + i) rect(split + 1, y, w - split - 1, 22, 0x223652)
+      text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), blue)
+      text(split + 230, y, item.value, item.id ? dim : teal)
+    })
+    rect(0, h - 34, w, 34, 0x654e24)
+    label(16, h - 28, 'Ctrl R   Continue      Ctrl J   Step over      F11   Step into      Ctrl U   Step out      F12   Detach')
+  } else {
+    const pane = ui.panel
+    const { columns, rows, top } = geometry(w, h)
+    const title = pane.kind === 'search' ? 'SEARCH' : pane.kind === 'scripts' ? 'NPM SCRIPTS' : pane.title
+    rect(0, top, w, h - top - 34, 0x0a111d)
+    rect(0, top, w, 36, 0x1c2940)
+    rect(0, top, 4, 36, teal)
+    label(18, top + 7, title.slice(0, 25), teal)
+    if (pane.kind === 'search') {
+      text(115, top + 7, pane.query.slice(-Math.floor((w - 435) / 10)) + '|')
+      label(w - 280, top + 7, pane.info, dim)
+    } else {
+      label(270, top + 7, pane.project, dim)
+      const state = pane.items ? 'Enter   Run' : pane.scroll ? 'History  +' + pane.scroll : pane.result || 'Running'
+      label(w - 194, top + 7, state, pane.result && pane.result !== 'exit 0' ? red : teal)
+    }
+    text(w - 34, top + 7, 'x', dim)
+    if (pane.items) {
+      const first = Math.max(0, pane.index - rows + 1)
+      if (!pane.items.length && pane.kind === 'scripts') label(18, top + 45, 'No scripts in package.json', dim)
+      pane.items.slice(first, first + rows).forEach((item, i) => {
+        const y = top + 42 + 22 * i
+        const selected = first + i === pane.index
+        const split = Math.min(45, Math.floor(columns * .48))
+        const name = pane.kind === 'scripts' ? item.name : item.name + ':' + item.line + ':' + item.column
+        if (selected) rect(0, y, w, 22, 0x254363)
+        text(18, y, name.slice(-split), selected ? teal : blue)
+        text(30 + split * 10, y, (item.snippet ?? item.command).slice(0, columns - split - 2), selected ? ink : dim)
+      })
+    } else {
+      pane.lines.slice(0, rows).forEach((line, i) => text(18, top + 42 + i * 22, line.slice(0, columns)))
+      if (pane.running && pane.y < rows && pane.x < columns) rect(18 + pane.x * 10, top + 43 + pane.y * 22, 2, 19, teal)
+    }
+    rect(0, h - 34, w, 34, 0x184a50)
+    label(16, h - 28, pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
+      (pane.kind === 'shell' ? 'F4' : 'F7') + '   Hide      Ctrl C   Interrupt      Shift Page Up / Down   History', 0xd6fff7)
+  }
+  if (popup) {
+    const items = popup.items.slice(0, 6)
+    const width = Math.min(w - x - 20, 540)
+    const height = 16 + items.length * 25
+    const px = Math.min(cx, w - width - 16)
+    const py = cy + height + 25 > bottom ? cy - height - 4 : cy + 24
+    rect(px, py, width, height, 0x415877)
+    rect(px + 1, py + 1, width - 2, height - 2, 0x1b2940)
+    items.forEach((item, i) => {
+      if (popup.index === i) rect(px + 5, py + 7 + i * 25, width - 10, 25, 0x27506a)
+      text(px + 12, py + 8 + i * 25, item.label.slice(0, Math.floor((width - 24) / 10)))
+    })
+  }
+  if (pointer) {
+    const { x, y } = pointer
+    rect(x, y, 4, 16, 0x07111c)
+    rect(x, y, 13, 4, 0x07111c)
+    rect(x + 1, y + 1, 2, 14, ink)
+    rect(x + 1, y + 1, 11, 2, ink)
+  }
+  return commands.join('\n') + '\nP\n'
+}
+
+export function hit (ui, x, y) {
+  if (ui.width < 650 || ui.height < 400) return
+  const { side, tabs, tabWidth, visible } = layout(ui)
+  const doc = ui.active
+  const { top, rows } = geometry(ui.width, ui.height)
+  const bottom = ui.panel ? top : ui.height - 158
+  if (ui.debug?.pause && y >= top) {
+    const pause = ui.debug.pause
+    const row = Math.floor((y - top - 42) / 22)
+    if (row < 0 || row >= rows) return
+    const frame = row + Math.max(0, pause.index - rows + 1)
+    const variable = row + Math.max(0, pause.selected - rows + 1)
+    if (x < ui.width * .41) return pause.frames[frame] && { frame }
+    return pause.vars[variable] && { variable }
+  }
+  if (ui.panel && y >= top) {
+    if (y < top + 36 && x >= ui.width - 50) return { panel: true, close: true }
+    const row = Math.floor((y - top - 42) / 22)
+    const index = Math.max(0, ui.panel.index - rows + 1) + row
+    if (row >= 0 && row < rows && ui.panel.items?.[index]) return { panel: true, index }
+    return { panel: true }
+  }
+  if (x < side) {
+    const row = Math.floor((y - 90) / 26)
+    const entry = ui.project.top + row
+    if (row >= 0 && row < visible && ui.project.entries[entry]) return { entry }
+  } else if (y >= 48 && y < 90) {
+    const tab = tabs[Math.floor((x - side) / tabWidth)]
+    if (tab) return { tab, close: (x - side) % tabWidth >= tabWidth - 36 }
+  } else if (y >= 99 && y < bottom) {
+    const line = doc.top + Math.floor((y - 99) / 23)
+    if (x - side < 54 && line < doc.text.split('\n').length) return { breakpoint: line }
+    if (ui.debug?.pause) return
+    const character = doc.left + Math.max(0, Math.round((x - side - 74) / 10))
+    doc.cursor = doc.offset({ line, character })
+  } else {
+    const issue = doc.issues[Math.floor((y - bottom - 38) / 26)]
+    if (issue && y < bottom + 116) doc.cursor = doc.offset(issue.range.start)
+  }
+}

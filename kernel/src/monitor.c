@@ -1840,6 +1840,7 @@ static void run_command(char *line) {
             pmm_free_frames(),
             pmm_used_frames());
     } else if (streq(command, "memstat")) {
+        process_executable_status();
         pmm_print_status();
         console_printf("heap: total=%u free=%u used=%u bytes\n",
             heap_total_bytes(),

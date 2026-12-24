@@ -476,6 +476,9 @@ make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
 make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-silver # Integrated PTY, search, npm scripts and Vite editing
+make -j1 test-node-code # GUI editing, LSP, live Vite updates and production builds
+make -j1 test-node-editor # Type acquisition, TS plugins and Oxlint LSP
 make -j1 test-node-incremental # TypeScript watch, stdio LSP, type-aware Oxlint and Vite edits
 make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
 make -j2 test-node-rolldown # Vite 8, Rolldown, Lightning CSS, React and TypeScript
@@ -722,6 +725,42 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs [Srvr Code in Silver](node-port.md#silver-desktop-and-project-tabs-m38).
+  It exercises the [M39 tools](node-port.md#integrated-terminal-npm-and-workspace-search-m39),
+  opens a third document from search and the tree, switches tabs with
+  unsaved edits, runs both builds and React lint from the npm picker,
+  and checks the production previews after reboot.
+  New editor disks need Linux Node and npm for the locked web service bundle.
+  Add `--web` to `NODE_APP_FLAGS` for the
+  [M41 web workspace](node-port.md#web-language-support-in-srvr-code-m41).
+  This checks HTML, CSS, JSON and Vue diagnostics, undo and hover, HTML
+  completion and three Vite servers. Include `--chromium` for Vue hot
+  updates and the React and TypeScript browser checks. Add `--compact`
+  on a new disk for the 1,152 MiB run without Oxlint.
+  Run `python3 tools/node_code_web.py` followed by
+  `node --test tools/test_node_code_web.mjs` to test the bundle on Linux.
+  For [M42 executable sharing](node-port.md#sharing-executable-pages-in-srvros-m42),
+  use `--web --shared-exec --chromium /path/to/chrome` in `NODE_APP_FLAGS`
+  to test the full editor in 1,152 MiB. Run `make test-process-loader`
+  for page ownership and rollback. With the Node images built, run
+  `python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso`
+  for a two-process physical memory and reclamation check.
+  Add `--debug` to `NODE_APP_FLAGS` to run the separate
+  [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
+  It checks source breakpoints, stepping, variable values and resumed
+  browser updates in the two Vite projects.
+  `node --test tools/test_node_code.mjs` checks tree navigation, search,
+  tab and result hit testing, script discovery, PTY frames and debugging on Linux.
+- `make -j1 test-node-code NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs the [M37 graphical editor](node-port.md#graphical-code-editor-m37).
+  QEMU drives the native GUI, checks TypeScript completion and an Oxlint
+  fix, saves two source files and tests Vite. Use `--interactive` with
+  a new `--workspace` path for a GTK session instead of scripted input.
+- `make -j1 test-node-editor NODE_APP_FLAGS=--kvm` runs the
+  [M36 editor suite](node-port.md#editor-extensions-m36). It requires
+  public npm access and exercises both TypeScript plugin protocols,
+  automatic type acquisition and Oxlint quick fixes over stdio.
 - `make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
   runs the [M35 suite](node-port.md#incremental-development-m35). It
   checks compiler watch and project references, stdio language service

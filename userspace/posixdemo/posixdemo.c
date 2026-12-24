@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <netinet/ip.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
@@ -2084,6 +2085,8 @@ int main(int argc, char **argv) {
         socklen_t so_type_len = sizeof(so_type);
         int so_acceptconn = -1;
         socklen_t so_acceptconn_len = sizeof(so_acceptconn);
+        int tos = 0, got_tos = -1, marked = 4;
+        socklen_t tos_len = sizeof(got_tos);
         int got_keepalive = 0;
         int tcp_nodelay = 1;
         int got_nodelay = 0;
@@ -2094,7 +2097,12 @@ int main(int argc, char **argv) {
         addr.sin_family = AF_INET;
         addr.sin_port = htons(18080);
         addr.sin_addr.s_addr = INADDR_ANY;
-        if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) == 0 &&
+        if (setsockopt(s, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) == 0 &&
+            getsockopt(s, IPPROTO_IP, IP_TOS, &got_tos, &tos_len) == 0 &&
+            got_tos == 0 && tos_len == sizeof(got_tos) &&
+            setsockopt(s, IPPROTO_IP, IP_TOS, &tos, 1) < 0 && errno == EINVAL &&
+            setsockopt(s, IPPROTO_IP, IP_TOS, &marked, sizeof(marked)) < 0 && errno == ENOPROTOOPT &&
+            setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) == 0 &&
             setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive)) == 0 &&
             setsockopt(s, SOL_SOCKET, SO_LINGER, &linger, sizeof(linger)) == 0 &&
             setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &tcp_nodelay, sizeof(tcp_nodelay)) == 0 &&

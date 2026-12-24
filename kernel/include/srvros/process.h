@@ -246,6 +246,7 @@ bool process_background_active(void);
 bool process_background_killed(void);
 const char *process_background_name(void);
 uint64_t process_background_status(void);
+void process_executable_status(void);
 bool process_kill_background(void);
 bool process_should_exit_current(void);
 uint64_t process_current_kill_status(void);
