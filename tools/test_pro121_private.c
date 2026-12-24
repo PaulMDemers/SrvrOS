@@ -54,7 +54,7 @@ static void check_census(struct private_trial *trial,unsigned n) {
 #endif
 static struct private_trial t;
 static unsigned allocations,frees,fail_at;
-static uint32_t storage[6][1400*1024];
+static _Alignas(4096) uint32_t storage[6][1400*1024];
 static bool active[6];
 static uint64_t base(unsigned n){return pro121_high_pa[n/3][n%3];}
 static unsigned slot(uint64_t pa) {
@@ -239,12 +239,34 @@ int main(int argc,char **argv) {
     }
 #ifdef SRVROS_PRO121_CACHE_INVENTORY
     check_census(&t,0);
+#ifdef SRVROS_PRO121_PUBLISH
+    assert(publish_supported() && !publish_features(0,~0u) && !publish_features(8<<8,0));
+    t.watch.entries=P121_MAX_TABLE;
+    t.watch.baseline=table;
+    t.watch.passes=2;
+    for(unsigned i=0;i<4000;i++)table[i]=(lo+4096ull*i)|1;
+    table[3999]^=4096;
+    assert(!publish_primary(&t,0,lo,hi));
+    table[3999]^=4096;
+    fault=10;
+    assert(!publish_primary(&t,0,lo,hi));
+    fault=0;
+#endif
 #endif
     memset(storage,0xcc,sizeof(storage));
     t.watch.passes=2;
     assert(!private_finish_scan(&t,1,true,lo,hi));
     assert(private_finish_scan(&t,0,true,lo,hi));
     assert(t.scanned==1 && t.phase==3 && t.verified==6);
+#ifdef SRVROS_PRO121_PUBLISH
+    assert(publication.done==12 && !publication.complete && !publish_primary(&t,0,lo,hi));
+    assert(publication.flags_and==1 && publication.flags_or==1);
+    for(unsigned i=0;i<12;i++) {
+        const struct publish_run *r=&publication.runs[i];
+        assert(r->pixels==((i/2)%3==2?1200u:1400u)*1024);
+        assert(r->lines==t.band[i/2].pages*64 && r->padding+r->pixels==r->lines*16);
+    }
+#endif
     assert(!private_finish_scan(&t,0,true,lo,hi) && !private_fill(&t,0));
     assert(storage[2][1200*1024-1]==private_pattern(4095999));
     assert(!storage[2][1360*1024-1] && storage[2][1360*1024]==0xcccccccc);
@@ -254,6 +276,14 @@ int main(int argc,char **argv) {
     prepare();
 #ifdef SRVROS_PRO121_CACHE_INVENTORY
     check_census(&t,1);
+#ifdef SRVROS_PRO121_PUBLISH
+    table[3999]^=8;
+    assert(!publish_primary(&t,1,lo,hi) && !publication.complete);
+    table[3999]^=8;
+    --publication.done;
+    assert(!publish_primary(&t,1,lo,hi) && !publication.complete);
+    ++publication.done;
+#endif
 #endif
     /* A complete table and all six holds cannot substitute for scan two. */
     assert(!pair_begin(&t,lo,hi) && !pair.owner);
@@ -270,6 +300,10 @@ int main(int argc,char **argv) {
     t.watch.hits=0;
     assert(private_finish_scan(&t,1,true,lo,hi) && pair_retired(&t));
     assert(t.scanned==2 && t.phase==6 && t.returned==6 && frees==6);
+#ifdef SRVROS_PRO121_PUBLISH
+    assert(publication.complete && publication.done==12);
+    puts("PASS two patterns, 1064960 line flushes and CPU readback of both unbound surfaces");
+#endif
     for(unsigned i=0;i<P121_MAX_TABLE;i++)assert(table[i]==((lo+(i<16383?4096ull*i:0))|1));
     assert(!pair_restore(&t) && !pair_registered(&pair.parent[0],0) && !pair_registered(&pair.parent[1],1));
     assert(!scanout_boot_gate_held(&t,pair.gate));

@@ -694,3 +694,74 @@ line, both bursts in order relative to the reader and control records,
 all five held checkpoints, the original cache and DMA checks, clean
 wake release and zero grants. The replay retains raw target and age
 bits and reports the limits on what the sample proves.
+
+### Display fetch policy and private CPU publication
+
+On this Pro the inherited primary still occupies GPU page zero onward.
+The private images are separate system RAM. Neither is a source of pixels
+for the display engine. The two questions are which cache assumptions
+the producer should use and how to observe what the consumer received.
+
+* [Broadwell PRM volume 5, p. 54](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol05-memory_views_0.pdf#page=62)
+  narrows the relevance of GGTT attribute fields for display and aperture
+  accesses. Its wording on bits 0 and 1 is ambiguous. Preserve both
+  exactly. The [Gen8 Linux encoder](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L281-L291)
+  uses the address and present bit for system RAM without encoding the
+  supplied PAT index. The [historical GT selector discussion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.c#L638-L653)
+  is about GT accesses. It gives no license to assign PAT entry zero
+  to the display engine. Nor does [CPU aperture snooping, p. 6](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol05-memory_views_0.pdf#page=14)
+  establish display coherency.
+* On Ubuntu 7.0.0-48-generic, `python3 -I tools/pro121_i915_policy.py`
+  queried [i915 GETPARAM](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_getparam.c#L62-L67)
+  on the matched render node. Device 0x162b reported HAS_LLC=1 and
+  HAS_WT=0. Linux v7.0 [ties WT support to eDRAM](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_drv.h#L553-L557)
+  and [requests I915_CACHE_NONE when pinning for display without WT](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gem/i915_gem_domain.c#L435-L449).
+  The archived Ubuntu framebuffer inventory independently labels fbcon
+  and both full-size user surfaces UC. This is Linux object policy.
+  It does not measure the effective type of a fetch under EFI or SrvrOS.
+* [Linux display publication](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gem/i915_gem_domain.c#L91-L104)
+  can force a CPU cache flush. Keep the Pro's unique CPU WB alias,
+  complete all producer stores and flush all image and padding lines
+  before any future handoff. Do not create a second UC alias or
+  reprogram the graphics PAT. A CPU fence cannot retire GPU readers.
+* An independent display check requires an owned way to fetch these
+  pages. [Linux pipe CRC collection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_pipe_crc.c#L607-L613)
+  changes display state and would only sample the current source.
+  No CRC programming, inactive plane, GPU copy, new mapping or panel
+  change is used here. CPU readback may hit refilled cache lines.
+  It cannot distinguish those from DRAM or prove a device read.
+
+The isolated `srvros.pro121-publish=cpu` diagnostic uses the passive
+cache inventory with no GT wake adapter. It records the intersection
+and union of low 12 flag bits across all 4,000 active image PTEs in
+the existing snapshot. Require all entries present in contiguous stolen
+memory and the ordinary four matching table walks. No physical addresses
+are printed. These aggregate flags are descriptive only.
+
+Between the two cache checkpoints, each CPU lease covers one verified
+band. Write an inverted and then a normal position-dependent pattern in
+X-tiled order, zero the padding each time, fence, CLFLUSH each 64-byte
+line and fence again. Check every word by decoding the tiles in physical
+order. Require matching lease generations, frame tags, root, ring seal
+and strictly ordered timestamps for all twelve passes. Per generation
+across both slots this covers 8,192,000 pixels and 327,680 padding words
+in 532,480 lines. A failed check blocks the RAM rehearsal and reuse.
+The VM adds a simulated consumer with separate pending and visible RAM.
+Its results are never counted as hardware reads.
+
+Run each step separately after a clean matched build.
+
+```sh
+make test-pro121-publish test-pro121-cache
+make pro121-publish
+make vm-pro121-publish
+release=$(python3 tools/pro121_publish_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --publish
+```
+
+Replay the physical logs with
+`python3 tools/pro121_publish_trial.py --replay SESSION_DIRECTORY RELEASE`.
+The ordinary timed Help desktop follows the early probe. Only the
+private buffers receive the test patterns. No cache policy change,
+flip permission, pixel visibility claim or reader retirement follows
+from any of these checks.

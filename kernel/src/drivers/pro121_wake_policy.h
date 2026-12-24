@@ -24,6 +24,9 @@ static bool p121_recipe(const char *s) {
         "srvros.pro121-fences=read-only srvros.pro121-private=ram "
 #ifdef SRVROS_PRO121_CACHE_INVENTORY
         "srvros.pro121-cache=inventory"
+#ifdef SRVROS_PRO121_PUBLISH
+        " srvros.pro121-publish=cpu"
+#endif
 #else
         "srvros.pro121-wake=cooperative-efi"
 #ifdef SRVROS_PRO121_HELD

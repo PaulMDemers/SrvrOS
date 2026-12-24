@@ -11,14 +11,20 @@ static _Noreturn void stop(unsigned code,const char *s) {
 }
 #define assert(x) do { if(!(x))stop(17,"FAIL " #x "\n"); } while(0)
 #define PRO121_PRIVATE_TEST
+#ifdef SRVROS_PRO121_PUBLISH
+#define SRVROS_PRO121_CACHE_INVENTORY
+#define PRO121_PUBLISH_MODEL
+#include "pro121_publish_model.inc"
+#else
 #define SRVROS_PRO121_HELD
+#endif
 #include "../../tools/pro121_cache_fixture.inc"
 #include "../src/drivers/pro121_private.inc"
 static uint64_t root=4096;
 uint64_t vmm_current_address_space(void){return root;}
 static struct private_trial t;
 static unsigned allocations,frees;
-static uint32_t storage[6][1400*1024];
+static _Alignas(4096) uint32_t storage[6][1400*1024];
 static bool active[6];
 static uint64_t base(unsigned n){return (1ull<<32)+n*0x1000000ull;}
 static unsigned slot(uint64_t pa) {
@@ -81,8 +87,26 @@ _Noreturn void pro121_held_vm_start(void) {
         t.samples=t.watch.passes=2+2*n;
         walks=0;
         assert(private_cpu_views(&t,&cpu,root));
+#ifdef SRVROS_PRO121_PUBLISH
+        inject=cut;
+        if(!n && cut==7)++census[0].run[3].epoch;
+        if(n && cut==8)table[3999]^=8;
+        if(n && cut==9)fault=10;
+        if(!private_finish_scan(&t,n,true,lo,hi)) {
+            static const unsigned expected[]={12,1,11,1,11,8,6,6,12,12};
+            assert(cut && observations==expected[cut] && !frees && !t.returned &&
+                   !publication.complete && !pair.mapped && !private_return(&t));
+            stop(18,"REFUSED publication, both buffers retained\n");
+        }
+#else
         assert(private_finish_scan(&t,n,true,lo,hi));
+#endif
     }
+#ifdef SRVROS_PRO121_PUBLISH
+    assert(!cut && observations==12 && publication.done==12 && publication.complete &&
+           t.phase==6 && frees==6 && t.returned==6 && pair_retired(&t) && pair.restored==8320);
+    stop(16,"PASS two CPU patterns, simulated consumer, 8320 shadow restores, six returns\n");
+#else
     assert(survey_begin(&t,lo,hi) && !survey_begin(&t,lo,hi));
     for(unsigned n=1;n<=4;n++) {
         assert(!frees && !private_return(&t));
@@ -123,4 +147,5 @@ _Noreturn void pro121_held_vm_start(void) {
            pair_retired(&t) && pair.restored==8320 && t.phase==6 && frees==6 && t.returned==6);
     assert(!survey_close(&t,true) && frees==6);
     stop(16,"PASS five held points, three cache samples, 8320 shadow restores, six returns\n");
+#endif
 }

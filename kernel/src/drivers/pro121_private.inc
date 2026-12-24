@@ -77,12 +77,19 @@ static bool private_create(struct private_trial *t) {
 static uint32_t private_pattern(unsigned pixel) {
     return 0x9e3779b1u*pixel+0x51a8b7c3u;
 }
+#ifdef SRVROS_PRO121_PUBLISH
+static bool publish_band(struct private_trial *,unsigned,const struct scanout_memory_cpu *);
+static bool publish_primary(const struct private_trial *,unsigned,uint64_t,uint64_t);
+#endif
 /* Inverse readback is deliberately independent of the forward tile helper. */
 static bool private_fill(struct private_trial *t,unsigned n) {
     if(t->phase!=3 || t->verified!=n || n>=P121_PRIVATE_BANDS)return false;
     struct private_band *b=&t->band[n];
     struct scanout_memory_cpu lease;
     if(!scanout_memory_cpu_begin(&b->memory,&b->token,&lease))return false;
+#ifdef SRVROS_PRO121_PUBLISH
+    bool ok=publish_band(t,n,&lease);
+#else
     volatile uint32_t *p=pmm_phys_to_virt(lease.physical);
     unsigned local=n%P121_BANDS;
     unsigned rows=local==2?480:P121_ROWS,words=rows*2560;
@@ -99,6 +106,7 @@ static bool private_fill(struct private_trial *t,unsigned n) {
         }
         for(unsigned i=words;i<lease.bytes/4;i++)if(p[i])ok=false;
     }
+#endif
     if(!scanout_memory_cpu_end(&b->memory,&lease) || !ok)return false;
     ++t->verified;
     return true;
@@ -128,6 +136,9 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
     if(!p121_ring_held() || !p121_ring_backing(t->watch.baseline,t->watch.entries,base,end))return false;
     if(n)p121_ring_verified=true;
 #endif
+#ifdef SRVROS_PRO121_PUBLISH
+    if(!views || !publish_primary(t,n,base,end))return false;
+#endif
     ++t->scanned;
 #ifdef SRVROS_PRO121_HELD
     if(n)return views && pair_begin(t,base,end);
@@ -149,6 +160,9 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
 
 #ifdef P121_WITH_CENSUS
 #include "pro121_cache_inventory.inc"
+#ifdef SRVROS_PRO121_PUBLISH
+#include "pro121_publish.inc"
+#endif
 #endif
 #if !defined(PRO121_PRIVATE_TEST) || defined(P121_WITH_CENSUS)
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {
@@ -324,6 +338,10 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
         (uint64_t)(ok && survey.closed),(uint64_t)survey.points,(uint64_t)t.returned,
         (uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
 #else
+#ifdef SRVROS_PRO121_PUBLISH
+    publish_report(ok);
+    ok=ok && publication.complete;
+#endif
     console_printf("pro121-cache: result=%u ring=%u sealed=%u wake=0 writes=0 grants=0\n",
         (uint64_t)ok,(uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
 #endif
