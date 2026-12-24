@@ -57,7 +57,7 @@ def counters(evidence):
     return dict(begin=begin, end=time.monotonic_ns(), irqs=counts, disks=disks)
 
 
-def read_archive(path, root):
+def read_archive(path, root, spans=None):
     # Aligned direct reads avoid mistaking a page-cache hit for disk I/O.
     # A short last read is expected for files ending partway into a page.
     require(stat.S_ISREG(path.lstat().st_mode), "regular archive required")
@@ -70,7 +70,11 @@ def read_archive(path, root):
         total = 0
         with mmap.mmap(-1, 1 << 20) as buf:
             while total < before.st_size:
+                if spans is not None:
+                    begin = time.monotonic_ns()
                 size = src.readinto(buf)
+                if spans is not None:
+                    spans.append([begin, time.monotonic_ns(), size])
                 require(size == min(len(buf), before.st_size-total), "short archive read")
                 digest.update(buf[:size])
                 total += size
@@ -124,7 +128,7 @@ def audit(data):
                 continuous_isolation_proven=False, independent_recovery_proven=False)
 
 
-def collect(directory, trial, payloads):
+def collect(directory, trial, payloads, *, reader=None):
     archive = PayloadAudit(payloads)
     verify(trial, archive)
     require(archive.report()["complete_marker_sets"] == 1, "incomplete return")
@@ -137,7 +141,8 @@ def collect(directory, trial, payloads):
     interrupt_sources(dmar)
     ownership = paths.binding(directory, volume, returned)["evidence"]
     first = counters(ownership)
-    read = read_archive(payloads/release/"initramfs.tar", ownership["first"]["disks"]["root"])
+    path, disks = payloads/release/"initramfs.tar", ownership["first"]["disks"]
+    read = read_archive(path, disks["root"]) if reader is None else reader(path, disks)
     last = counters(ownership)
     data = dict(recovery=release, ownership=ownership, after=paths.binding(directory, volume, returned)["evidence"],
                 dmar=dmar.hex(), expected_sha256=expected,
