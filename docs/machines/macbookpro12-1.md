@@ -13976,3 +13976,39 @@ in both orders. Test host coverage and disposable Q35 failure paths,
 then stage one trial with automatic Ubuntu return. Keep the real
 desktop, display, GPU mappings, wake, reset, retirement, VT-d, SSD,
 Wi-Fi fence, scheduling and USB timing unchanged.
+
+### 2026-12-23 · Complete update comparison ready for native timing
+
+Staged `ac4aeecf98cb8298` from clean `a15268cbf` with widgets
+`4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [complete comparison](macbookpro12-1-flip-evidence.md#complete-cpu-update-comparison)
+times damage tracking through the final fence using the existing
+Broadwell tile routine and the diagnostic selective implementation.
+Compare the 20 measured pairs per case after warm-up, including
+row counts, pending updates, both test orders and regressions.
+
+The host correctness run passed all 378 updates and 512 rectangle
+unions. All 37 Python tests, prior selective host checks and eleven
+archived replays passed. The synthetic cumulative log used 69,613 bytes.
+The independent Q35 consumer passed all updates and six returns.
+Eleven injected failures retained both allocations, including a guard
+refusal on the second affected row in each implementation. Exact-stage
+Q35 refused the physical probe, rendered timed Help, saved logs,
+unmounted and reset. The existing svscan warning recurred.
+
+The optional Linux wall-clock comparison did not produce accepted
+timings. The first attempt stopped at the initial scan assertion.
+After adding host-only diagnostics, attempt two exceeded the 250 ms
+guard at step 61. The pinned retry exceeded it during the first update.
+Verification alone took 272.4 ms on that retry. Cause undetermined.
+Retain all failures. No timing limit or hardware guard was relaxed.
+
+The launcher and collector are in
+`hardware-macbookpro12-1/paths-ac4aeecf98cb8298`. A dry run verified
+USB 8ADF-57E0, the archive, VM proof, Ubuntu EFI, normal payload
+67797f99737744c2 and recovery f9cbab44a38847a8. Direct inspection
+confirmed empty next_entry despite the unprivileged GRUB disk lookup
+warning. No installation or selection yet. The launcher checks the
+archived 4b2de416729cf788 diagnostic before reusing its slot.
+Collect the matching session with collect.py on return. Both surfaces
+remain unbound and all previous safeguards remain in force.
