@@ -62,6 +62,9 @@ class Witness(Qtest):
 
 class Machine:
     pages = 4
+    aw = 39
+    dma_mask = 0xffffffff
+    handoff_action = 3
 
     def __init__(self, q, monitor, owner, image):
         self.q, self.c, self.monitor, self.owner = q, q.command, monitor, owner
@@ -193,6 +196,9 @@ class Machine:
     def publish_retirement(self):
         self.c("writel", VTD+0x88, 128)
 
+    def read_register(self, reg):
+        return self.c("readl", VTD+reg)
+
     def step(self, install=False, expected=True, retire=False, *, epoch=0, cold_probe=False):
         def send(v):
             self.owner.stdin.write(f"{v:x}\n")
@@ -202,7 +208,7 @@ class Machine:
             send(4)
         elif epoch:
             assert retire and not install
-            send(3)
+            send(self.handoff_action)
             self.owner.stdin.write(f"{epoch}\n")
             self.owner.stdin.flush()
         else:
@@ -228,7 +234,13 @@ class Machine:
                     return self.abort_blocked_owner()
                 send(self.observation(reg))
             elif op == "read":
-                send(self.c("readl", VTD+reg))
+                send(self.read_register(reg))
+            elif op == "publish":
+                assert self.aw == 48 and retire and self.stopped
+                send(int(self.publish_tables()))
+            elif op == "completion":
+                assert self.aw == 48 and retire and self.stopped
+                send(self.completion())
             elif op == "write":
                 assert ((install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)) or
                         (retire and (reg, value) == (0x88, 128) and len(self.writes) == (0 if epoch else 9)))
@@ -245,6 +257,10 @@ class Machine:
                 send(int(self.stopped_peer()))
             elif op == "clear":
                 assert retire and self.stopped and not value
+                if self.aw == 48:
+                    self.stage_clear(reg)
+                    send(1)
+                    continue
                 assert self.q.plan[0] == ("writeq", reg, 0)
                 self.clear_entry(reg)
                 if self.retirement_case == "block-clear" and reg == ROOT+(0xb000 if epoch else 0x4a00):
@@ -683,12 +699,13 @@ class PeerDMA:
         self.c("write", LDATA, PAGE, "0x"+self.source.hex())
         self.c("write", LDATA+PAGE, PAGE, "0x"+self.target.hex())
 
-    @staticmethod
-    def transfer(n):
+    iova = 0
+
+    def transfer(self, n):
         # Read into the EDU buffer, copy to a fresh offset and request
         # one completion interrupt on the write leg only.
         return [("writeq", LBAR+off, value) for src, dst, flags in
-                ((CMD+8*n, EDU_BUF, 1), (EDU_BUF, EVT+8*n, 7))
+                ((self.iova+CMD+8*n, EDU_BUF, 1), (EDU_BUF, self.iova+EVT+8*n, 7))
                 for off, value in ((0x80, src), (0x88, dst), (0x90, 8), (0x98, flags))] + [
                     ("writel", LBAR+0x64, 0x100)]
 
@@ -924,20 +941,21 @@ def run(qemu, controller, image, case, machine=Machine):
             bios.write_bytes(rom)
         else:
             bios.write_bytes(bytes(65520) + b"\xfa\xf4\xeb\xfd" + bytes(12))
+        mask = hex(machine.dma_mask)
         args = [qemu, "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none",
                 "-bios", str(bios), "-m", "128", "-qtest-log", os.devnull,
                 "-qtest", f"unix:{path}/test,server=on,wait=off",
                 "-qmp", f"unix:{path}/mon,server=on,wait=off",
-                "-device", "intel-iommu,intremap=on,aw-bits=39",
+                "-device", f"intel-iommu,intremap=on,aw-bits={machine.aw}",
                 "-device", "edu,addr=1c.0,multifunction=on",
                 "-device", "pcie-root-port,id=rp,addr=1c.2,slot=3",
-                "-device", "edu,bus=rp,addr=0,dma_mask=0xffffffff",
+                "-device", f"edu,bus=rp,addr=0,dma_mask={mask}",
                 "-object", "memory-backend-memfd,id=peer,size=1M,share=on",
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
         if issubclass(machine, UsbMachine):
             args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
         if issubclass(machine, PeerDMA):
-            args.extend(["-device", "edu,addr=0x6,dma_mask=0xffffffff"])
+            args.extend(["-device", f"edu,addr=0x6,dma_mask={mask}"])
         if issubclass(machine, StorageMachine):
             disk = path/"disk.raw"
             payload = bytes(512) if case == "wrong-sector" else SECTOR

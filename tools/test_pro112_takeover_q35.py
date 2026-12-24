@@ -43,6 +43,7 @@ def predecessor(controller):
 
 class Takeover(PeerDMA, Machine):
     pages = 12
+    initial_tail = 64
     enabled = stopped = False
 
     def buffers(self):
@@ -66,7 +67,7 @@ class Takeover(PeerDMA, Machine):
         assert self.c("readl", VTD+0x1c) == 0
         for reg, value in ((0x20, ROOT), (0x18, 0x40000000), (0xb8, ROOT+PAGE+7),
                            (0x18, 0x01000000), (0x90, ROOT+2*PAGE), (0x18, 0x04000000),
-                           (0x88, 64), (0x18, 0x06000000), (0x18, 0x86000000)):
+                           (0x88, self.initial_tail), (0x18, 0x06000000), (0x18, 0x86000000)):
             self.c("writel", VTD+reg, value)
             if self.case == "pointers" and reg == 0x18 and value == 0x01000000:
                 break
@@ -78,7 +79,8 @@ class Takeover(PeerDMA, Machine):
         if self.case == "pointers":
             assert self.c("readl", VTD+0x1c) == 0x41000000, hex(self.c("readl", VTD+0x1c))
             return
-        assert self.image() == self.images[1] and self.c("readl", VTD+0x1c) == 0xc7000000
+        assert self.image() == self.images[int(self.initial_tail == 64)]
+        assert self.c("readl", VTD+0x1c) == 0xc7000000
         assert self.c("readl", VTD+0x34) == 0 and self.pending() == {81}
 
     @staticmethod
@@ -91,8 +93,9 @@ class Takeover(PeerDMA, Machine):
         words = struct.pack("<QQ", 0x1200000000+self.epoch, 0x3400000000+self.epoch)
         self.finished = words.ljust(PAGE, b"\0") + words.ljust(PAGE, b"\0") + bytes(PAGE)
         self.busy = self.finished[:PAGE+8] + bytes(2*PAGE-8)
-        transfers = [self.dma(CMD, EDU_BUF, 1), self.dma(EDU_BUF, EVT, 3),
-                     self.dma(CMD+8, EDU_BUF, 1), self.dma(EDU_BUF, EVT+8, 7)]
+        src, dst = self.iova+CMD, self.iova+EVT
+        transfers = [self.dma(src, EDU_BUF, 1), self.dma(EDU_BUF, dst, 3),
+                     self.dma(src+8, EDU_BUF, 1), self.dma(EDU_BUF, dst+8, 7)]
         self.q.plan = ([("write", DATA, 16, "0x"+words.hex()), ("outw", 0xcfe, 0x81),
                         ("outw", 0xcfc, 0x406)] + [op for td in transfers for op in td])
         self.c("write", DATA, 16, "0x"+words.hex())
@@ -187,7 +190,7 @@ class Takeover(PeerDMA, Machine):
         assert self.c("readl", 0x50c) == 1+int(enabled) and self.c("readl", VTD+0x34) == 0
         assert self.c("readl", 0x520) == 1 and self.buffers() == self.finished
 
-    def challenge(self, case, drained):
+    def challenge(self, case, drained, copies=1):
         # Each deliberate breach of the PCI guard uses a separate VM.
         if case in ("compat-on", "compat-off"):
             self.compatibility(case == "compat-on")
@@ -199,10 +202,10 @@ class Takeover(PeerDMA, Machine):
             self.msi(REMAP, 0, False)
             self.fault(0x22, 0)
         else:
-            self.q.dma(BAR, EVT+8, write=True)
-            self.fault(2, EVT)
+            self.q.dma(BAR, self.iova+EVT+8, write=True)
+            self.fault(2, self.iova+EVT)
         assert not self.pending() and not self.pending("ISR") and self.image() == drained
-        self.check_buffers(1, challenged=True)
+        self.check_buffers(copies, challenged=True)
         self.step(expected=False)
 
     def qualify(self, case):

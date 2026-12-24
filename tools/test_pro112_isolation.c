@@ -11,7 +11,9 @@ static unsigned calls,fail,stores;
 static uint32_t regs[64];
 static bool remote,stall,storage,halted;
 static unsigned stage,damage,corrupt_stage;
-static const uint32_t inherited_offsets[]={0x1000,0xb000,0x1008,0xb008,0x7000,0x7008,0x7010,0x6010,0x5000};
+static const uint32_t inherited_offsets[]={0x1000,0xb000,0x1008,0xb008,0x7000,0x7008,0x7010,0x6010,0x5000,0xc008};
+static unsigned visible,head_reads,status_reads,head_delay,status_delay;
+static bool four,regress;
 static unsigned clears,drop,tick;
 enum fault { NONE, STUCK, NO_STATUS, OLD_STATUS, BAD_HEAD, LATE_FAULT };
 static enum fault fault;
@@ -31,6 +33,13 @@ static uint64_t guard(void *ctx) {
 static bool read_word(void *ctx,uint32_t reg,uint32_t *v) {
     (void)ctx;
     if(++calls==fail)return false;
+    if(four && stores && reg==0x80) {
+        head_reads++;
+        if(head_reads<=head_delay) {
+            *v=regress && head_reads==2?64:80;
+            return true;
+        }
+    }
     *v=remote?(uint32_t)exchange("read",reg,0):regs[reg/4];
     return true;
 }
@@ -61,6 +70,11 @@ static bool pages(void *ctx,uint32_t base,enum pro112_image phase) {
     if(++calls==fail)return false;
     if(remote)return exchange("pages",base,phase)==1;
     if(phase>=IMAGE_INHERITED) {
+        if(four) {
+            assert(phase>=IMAGE_FOUR && phase<=IMAGE_FOUR_DRAINED);
+            if(visible!=(phase==IMAGE_FOUR?0:10))return false;
+            return active.usb.tables.completion[16]==(phase==IMAGE_FOUR_DRAINED?0x51494452u:0);
+        }
         unsigned expected_clears=phase==IMAGE_INHERITED?0:9;
         uint32_t status=phase==IMAGE_INHERITED_DRAINED?0x51494452:0;
         return clears==expected_clears && active.usb.tables.completion[16]==status;
@@ -74,10 +88,10 @@ static bool stopped(void *ctx) {
 }
 static bool clear64(void *ctx,uint32_t address) {
     (void)ctx;
-    assert(address>=BASE && address<=BASE+12*4096-8 && !(address&7));
+    assert(address>=BASE && address<=BASE+14*4096-8 && !(address&7));
     if(remote)return exchange("clear",address,0)==1;
     if(stage) {
-        assert(stage==OLD_HELD && clears<9 && address==BASE+inherited_offsets[clears]);
+        assert(stage==OLD_HELD && clears<(four?10:9) && address==BASE+inherited_offsets[clears]);
         clears++;
         return ++calls!=fail;
     }
@@ -95,7 +109,26 @@ static uint64_t observe(void *ctx,enum pro112_stage step) {
     uint64_t result=(17ull<<32)|flags[step];
     return step==corrupt_stage?result^damage:result;
 }
-static const struct pro112_deny_io io={NULL,guard,read_word,write_word,pages,stopped,clear64,observe};
+static bool publish(void *ctx) {
+    (void)ctx;
+    if(remote)return exchange("publish",0,0)==1;
+    assert(four && clears==10 && !visible && !stores);
+    visible=drop?clears-1:clears;
+    return ++calls!=fail;
+}
+static bool completion(void *ctx,uint32_t *word) {
+    (void)ctx;
+    if(++calls==fail)return false;
+    if(remote)*word=(uint32_t)exchange("completion",0,0);
+    else {
+        assert(four && visible==10 && stores==1);
+        *word=++status_reads<=status_delay?0:active.usb.tables.completion[16];
+    }
+    return true;
+}
+static const struct pro112_deny_io io={
+    NULL,guard,read_word,write_word,pages,stopped,clear64,observe,publish,completion
+};
 static void init(void) {
     memset(regs,0,sizeof regs);
     regs[0]=0x10;
@@ -265,7 +298,7 @@ static void inherit(struct pro112_deny *o) {
 }
 static void no_retry(struct pro112_deny *o) {
     unsigned before=calls;
-    assert(!pro112_handoff_retire(o,io,17,10000));
+    assert(!pro112_handoff_retire(o,io,17,10000) && !pro112_four_retire(o,io,17,10000,FOUR_HIGH));
     retained(o);
     assert(calls==before);
 }
@@ -306,8 +339,81 @@ static void takeover(void) {
     no_retry(&o);
     printf("PASS %u handoff interruptions, 128 observation changes, 384 inherited register changes, stale epoch and Pro profile refused\n",total);
 }
+static void wide(struct pro112_deny *o,unsigned head,unsigned status) {
+    inherit(o);
+    regs[2]=0x222f0606;
+    four=true;
+    visible=head_reads=status_reads=drop=0;
+    head_delay=head;
+    status_delay=status;
+    regress=false;
+}
+static void four_level(void) {
+    struct pro112_deny o;
+    wide(&o,3,4);
+    struct pro112_deny_io missing=io;
+    missing.publish=NULL;
+    assert(!pro112_four_retire(&o,missing,17,10000,FOUR_HIGH));
+    missing=io;
+    missing.completion=NULL;
+    assert(!pro112_four_retire(&o,missing,17,10000,FOUR_LOW));
+    assert(!pro112_four_retire(&o,io,17,10000,THREE_LEVEL) && !calls);
+    assert(pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && pro112_deny_verify(&o));
+    assert(visible==10 && stores==1 && status_reads==5 && head_reads==10);
+    unsigned total=calls;
+    for(unsigned n=1;n<=total;n++) {
+        wide(&o,3,4);
+        fail=n;
+        assert(!(pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && pro112_deny_verify(&o)));
+        assert(calls==n && stores<=1);
+        no_retry(&o);
+    }
+    for(unsigned i=0;i<2;i++) {
+        wide(&o,127,128+i);
+        assert(pro112_four_retire(&o,io,17,10000,FOUR_HIGH)==!i);
+        assert(status_reads==129 && stores==1);
+        if(i)no_retry(&o);
+    }
+    wide(&o,256,0);
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && head_reads==256 && !status_reads);
+    no_retry(&o);
+    wide(&o,3,0);
+    regress=true;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && head_reads==2 && !status_reads);
+    no_retry(&o);
+    wide(&o,0,0);
+    drop=1;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && !stores && visible==9);
+    no_retry(&o);
+    wide(&o,0,0);
+    fault=OLD_STATUS;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && status_reads==1);
+    no_retry(&o);
+    wide(&o,0,0);
+    assert(pro112_four_retire(&o,io,17,10000,FOUR_HIGH));
+    uint64_t deadline=o.last;
+    wide(&o,0,200);
+    assert(!pro112_four_retire(&o,io,17,deadline,FOUR_HIGH) && status_reads>0 && status_reads<200);
+    no_retry(&o);
+    wide(&o,0,0);
+    regs[0x80/4]=48;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && !stage && !stores);
+    no_retry(&o);
+    wide(&o,0,0);
+    assert(!pro112_handoff_retire(&o,io,17,10000) && !stage && !stores);
+    no_retry(&o);
+    wide(&o,0,0);
+    regs[2]=0x22260206;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && !stage && !stores);
+    no_retry(&o);
+    wide(&o,0,0);
+    regs[2]=0x20660462; regs[3]=0xd20080; regs[4]=0xf010da; regs[7]=0x41000000;
+    assert(!pro112_four_retire(&o,io,17,10000,FOUR_HIGH) && !stage && !stores);
+    no_retry(&o);
+    printf("PASS four-level: %u interruptions, shared 256 polls, visibility, deadlines and profile checks\n",total);
+}
 int main(int argc,char **argv) {
-    if(argc==1) { host(); retirement(false); retirement(true); takeover(); }
+    if(argc==1) { host(); retirement(false); retirement(true); takeover(); four_level(); }
     else if(argc==2 && !strcmp(argv[1],"--live-pages")) {
         memset(&active,0xff,sizeof active);
         assert(!pro112_live_prepare(NULL,BASE) && !pro112_live_prepare(&active,BASE+4096));
@@ -330,9 +436,9 @@ int main(int argc,char **argv) {
         unsigned action;
         remote=true;
         while(scanf("%u",&action)==1) {
-            assert(action<=4);
+            assert(action<=6);
             unsigned epoch=0;
-            if(action==3)assert(scanf("%u",&epoch)==1);
+            if(action==3 || action>=5)assert(scanf("%u",&epoch)==1);
             if(action==4) {
                 struct pro112_deny cold={0};
                 assert(!pro112_deny_install(&cold,io,BASE,30000));
@@ -341,7 +447,8 @@ int main(int argc,char **argv) {
                 fflush(stdout);
                 continue;
             }
-            bool ok=action==3?pro112_handoff_retire(&o,io,epoch,30000):
+            bool ok=action>=5?pro112_four_retire(&o,io,epoch,30000,action==5?FOUR_HIGH:FOUR_LOW):
+                    action==3?pro112_handoff_retire(&o,io,epoch,30000):
                     action==2?pro112_storage_retire(&o):
                     action?pro112_deny_verify(&o):pro112_deny_install(&o,io,BASE,30000);
             printf("done %u %u %u\n",(unsigned)ok,(unsigned)o.state,o.writes);

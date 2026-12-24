@@ -36,7 +36,9 @@ bool pro112_live_prepare(struct pro112_live_pages *, uint32_t base);
 enum pro112_deny_state { DENY_UNUSED, DENY_REFUSED, DENY_RETAINED, DENY_INSTALLED, DENY_RETIRED };
 enum pro112_image {
     IMAGE_INITIAL, IMAGE_ACTIVE, IMAGE_REVOKED, IMAGE_DRAINED,
-    IMAGE_INHERITED, IMAGE_INHERITED_REVOKED, IMAGE_INHERITED_DRAINED
+    IMAGE_INHERITED, IMAGE_INHERITED_REVOKED, IMAGE_INHERITED_DRAINED,
+    IMAGE_FOUR, IMAGE_FOUR_REVOKED, IMAGE_FOUR_DRAINED,
+    IMAGE_LOW, IMAGE_LOW_REVOKED, IMAGE_LOW_DRAINED
 };
 
 /* A separate, supervised Q35 predecessor. The high 32 bits identify
@@ -55,23 +57,31 @@ struct pro112_deny_io {
     bool (*read)(void *, uint32_t reg, uint32_t *word);
     bool (*write)(void *, uint32_t reg, uint32_t word);
     /* Inherited phases require an independent comparison of all twelve
-     * pinned pages, including the outstanding batch and its status. */
+     * or fourteen pinned pages, including the batch and its status. */
     bool (*pages)(void *, uint32_t base, enum pro112_image);
     /* Optional, dedicated Q35 storage profiles only. Verify slot disable,
      * event consumption, halt, MSI and BME off throughout retirement.
-     * clear64 must zero one aligned word and make the change visible. */
+     * clear64 must zero one aligned word. Four-level clears are staged
+     * until publish. Other profiles require immediate visibility. */
     bool (*stopped)(void *);
     bool (*clear64)(void *, uint32_t address);
     /* Only for the cooperative fixture. The supervisor owns all writes
      * and latches any extra submission or lost exclusion in guard. */
     uint64_t (*observe)(void *, enum pro112_stage);
+    /* Four-level Q35 fixture only. Publish all staged lines to the
+     * device view, then compare that view via pages. Refresh the CPU
+     * view of the separate wait line before every completion sample. */
+    bool (*publish)(void *);
+    bool (*completion)(void *, uint32_t *word);
 };
 
+enum pro112_walk { THREE_LEVEL, FOUR_HIGH, FOUR_LOW };
 struct pro112_deny {
     const struct pro112_deny *self;
     struct pro112_deny_io io;
     uint64_t last, deadline;
     uint32_t base, writes, epoch;
+    enum pro112_walk walk;
     enum pro112_deny_state state;
 };
 
@@ -88,4 +98,8 @@ bool pro112_storage_retire(struct pro112_deny *);
  * No root switch, new DMA grant, firmware adoption or page reuse. */
 bool pro112_handoff_retire(struct pro112_deny *, struct pro112_deny_io,
                             uint32_t epoch, uint64_t deadline);
+/* Four-level Q35 only, with two private top-level pages and a
+ * separate visibility protocol. The cold installer remains 39-bit. */
+bool pro112_four_retire(struct pro112_deny *, struct pro112_deny_io,
+                        uint32_t epoch, uint64_t deadline, enum pro112_walk);
 #endif

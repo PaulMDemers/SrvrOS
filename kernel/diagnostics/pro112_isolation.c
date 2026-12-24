@@ -126,7 +126,10 @@ static bool command(struct pro112_deny *o,uint32_t current,uint32_t bit) {
 static bool pages(struct pro112_deny *o,enum pro112_image image) {
     if(o->epoch) {
         if(image==IMAGE_INITIAL)return false;
-        image=(enum pro112_image)(IMAGE_INHERITED+(image-IMAGE_ACTIVE));
+        enum pro112_image first=IMAGE_INHERITED;
+        if(o->walk==FOUR_HIGH)first=IMAGE_FOUR;
+        if(o->walk==FOUR_LOW)first=IMAGE_LOW;
+        image=(enum pro112_image)(first+(image-IMAGE_ACTIVE));
     }
     return guard(o) && o->io.pages(o->io.ctx,o->base,image);
 }
@@ -140,7 +143,7 @@ static bool valid(struct pro112_deny *o,uint32_t status,enum pro112_image image)
 }
 
 static bool q35(struct pro112_deny *o) {
-    return check(o,VER,0x10) && check(o,CAP,0x22260206) && check(o,CAP+4,0x80d2008c) &&
+    return check(o,VER,0x10) && check(o,CAP,o->walk!=THREE_LEVEL?0x222f0606:0x22260206) && check(o,CAP+4,0x80d2008c) &&
            pair(o,ECAP,0xf00f4a);
 }
 
@@ -184,6 +187,13 @@ static bool revoke(struct pro112_deny *o) {
     for(unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) {
         if(!stopped(o) || !o->io.clear64(o->io.ctx,o->base+offsets[i]))return false;
     }
+    if(o->walk!=THREE_LEVEL) {
+        /* Clear only the chosen PML4 slot. Leave peer page 13 intact.
+         * A CPU readback alone cannot prove visibility to a walker. */
+        unsigned slot=o->walk==FOUR_HIGH?1:0;
+        if(!stopped(o) || !o->io.clear64(o->io.ctx,o->base+12*PAGE+8*slot) ||
+           !stopped(o) || !o->io.publish(o->io.ctx) || !stopped(o))return false;
+    }
     /* Require all pinned pages, including an untouched second status
      * word, before advancing the queue. Never replay a lost doorbell. */
     if(!valid(o,ACTIVE,IMAGE_REVOKED) || !stopped(o) || !put(o,IQT,END))return false;
@@ -194,6 +204,16 @@ static bool revoke(struct pro112_deny *o) {
            head<previous || head>END || (head&15))return false;
         previous=head;
         if(head!=END)continue;
+        if(o->walk!=THREE_LEVEL) {
+            /* A consumed wait descriptor and an observable status write
+             * are separate conditions. Only the untouched zero can wait.
+             * Share one deadline and poll budget, never rewrite IQT. */
+            uint32_t word;
+            if(!pair(o,IQT,END) || !guard(o) || !o->io.completion(o->io.ctx,&word) ||
+               !guard(o))return false;
+            if(!word)continue;
+            if(word!=DRAIN)return false;
+        }
         if(!valid(o,ACTIVE,IMAGE_DRAINED) || !stopped(o))return false;
         o->state=DENY_RETIRED;
         return true;
@@ -210,20 +230,32 @@ bool pro112_storage_retire(struct pro112_deny *o) {
     return revoke(o);
 }
 
-bool pro112_handoff_retire(struct pro112_deny *o,struct pro112_deny_io io,
-                            uint32_t epoch,uint64_t deadline) {
+static bool handoff(struct pro112_deny *o,struct pro112_deny_io io,
+                    uint32_t epoch,uint64_t deadline,enum pro112_walk walk) {
     if(!o || o->self || o->state!=DENY_UNUSED || !epoch || !deadline ||
-       !io.guard || !io.read || !io.write || !io.pages || !io.observe || !io.clear64)return false;
+       !io.guard || !io.read || !io.write || !io.pages || !io.observe || !io.clear64 ||
+       (walk!=THREE_LEVEL && (!io.publish || !io.completion)))return false;
     /* Inherited work is already exposed. Even a preflight failure
      * retains the entire predecessor image and consumes this owner. */
     *o=(struct pro112_deny){.self=o,.io=io,.state=DENY_RETAINED,.base=0x1000000,
-                            .epoch=epoch,.deadline=deadline};
+                            .epoch=epoch,.deadline=deadline,.walk=walk};
     if(!q35(o) || !valid(o,ACTIVE,IMAGE_ACTIVE) ||
        !witness(o,OLD_BUSY,OLD_MASTER|OLD_MSI|OLD_RUNNING) ||
        !witness(o,OLD_INTERRUPT,OLD_MASTER|OLD_MSI|OLD_BYTES|OLD_SOURCE|OLD_PENDING) ||
        !witness(o,OLD_RELEASE,OLD_BYTES|OLD_SERVED|OLD_RELEASED) ||
        !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE) || !stopped(o))return false;
     return revoke(o);
+}
+
+bool pro112_handoff_retire(struct pro112_deny *o,struct pro112_deny_io io,
+                            uint32_t epoch,uint64_t deadline) {
+    return handoff(o,io,epoch,deadline,THREE_LEVEL);
+}
+
+bool pro112_four_retire(struct pro112_deny *o,struct pro112_deny_io io,
+                        uint32_t epoch,uint64_t deadline,enum pro112_walk walk) {
+    if(walk!=FOUR_HIGH && walk!=FOUR_LOW)return false;
+    return handoff(o,io,epoch,deadline,walk);
 }
 
 bool pro112_deny_install(struct pro112_deny *o,struct pro112_deny_io io,
