@@ -6,6 +6,7 @@
 
 enum { BASE=0x1000000 };
 static struct pro112_deny_pages image;
+static struct pro112_usb_pages usb;
 static unsigned calls,fail,stores;
 static uint32_t regs[64];
 static bool remote,stall;
@@ -110,6 +111,12 @@ static void host(void) {
 }
 int main(int argc,char **argv) {
     if(argc==1)host();
+    else if(argc==2 && !strcmp(argv[1],"--usb-pages")) {
+        memset(&usb,0xff,sizeof usb);
+        assert(!pro112_usb_prepare(NULL,BASE) && !pro112_usb_prepare(&usb,BASE+4096));
+        assert(pro112_usb_prepare(&usb,BASE));
+        assert(fwrite(&usb,sizeof usb,1,stdout)==1);
+    }
     else if(argc==2 && !strcmp(argv[1],"--pages")) {
         assert(pro112_deny_prepare(&image,BASE));
         assert(fwrite(&image,sizeof image,1,stdout)==1);

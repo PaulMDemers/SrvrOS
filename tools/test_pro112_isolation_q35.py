@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ from test_intel_peer_dma_q35 import (DENIED, MARKER, PAGE, Qtest, ROOT, VTD, con
 
 PORT, CARD, BAR = 0xe2, 0x200, 0xf0000000
 RAM, PEER, OTHER = 0x200000, 0xd0000000, 0xe0000000
+USB, XBAR = 0xa0, 0xc0000000
+CMD, EVT, DATA = 0x400000, 0x401000, 0x1800000
 COMPAT, REMAP = 0xfee00000, 0xfee00010
 
 
@@ -21,9 +24,10 @@ class Witness(Qtest):
     """Observe the only external writer. Firmware halts with interrupts off.
 
     During the protected interval only PCI address selection and the two
-    test devices' stimulus registers may be written. Latch even a transient
+    test devices' stimulus registers and optional xHCI doorbell may be written. Latch even a transient
     change before forwarding it. Negative controls deliberately break this.
     """
+    usb = False
     sealed = False
     lost = False
     stimuli = 0
@@ -34,6 +38,8 @@ class Witness(Qtest):
                 pass
             elif opcode == "outl" and args[0] == 0xcf8:
                 pass
+            elif self.usb and opcode == "writel" and args == (XBAR+0x2000, 0):
+                self.stimuli += 1
             elif ((opcode == "writel" and args[0] in
                    (BAR+0x60, BAR+0x64, OTHER+0x60, OTHER+0x64)) or
                   (opcode == "writeq" and args[0] in (BAR+0x80, BAR+0x88, BAR+0x90, BAR+0x98))):
@@ -44,10 +50,12 @@ class Witness(Qtest):
 
 
 class Machine:
+    pages = 4
+
     def __init__(self, q, monitor, owner, image):
         self.q, self.c, self.monitor, self.owner = q, q.command, monitor, owner
         self.start = time.monotonic()
-        assert len(image) == 4 * PAGE
+        assert len(image) == self.pages * PAGE
         self.images = [image, image[:3*PAGE] + bytes.fromhex("4e444951") + image[3*PAGE+4:]]
         self.writes = []
         assert "QMP" in json.loads(monitor.readline())
@@ -101,7 +109,7 @@ class Machine:
         self.cfg(PORT, 4, "w", 0x406)
         for address in (RAM, PEER):
             self.c("writeq", address, DENIED)
-        for off in range(0, 4*PAGE, PAGE):
+        for off in range(0, self.pages*PAGE, PAGE):
             self.c("write", ROOT+off, PAGE, "0x" + self.images[0][off:off+PAGE].hex())
 
     def intx(self, delivered, bar=BAR):
@@ -133,6 +141,9 @@ class Machine:
         self.c("writel", BAR+0x64, 1)
         self.cfg(CARD, 0x42, "w", 0x80)
 
+    def peer_ready(self, install):
+        return True
+
     def step(self, install=False, expected=True):
         def send(v):
             self.owner.stdin.write(f"{v:x}\n")
@@ -147,7 +158,8 @@ class Machine:
             reg, value = (int(s, 16) for s in args)
             if op == "guard":
                 ok = (not self.q.lost and self.cfg(CARD, 4, "w") == 0x402 and self.cfg(CARD, 0x42, "w") == 0x80
-                      and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200)
+                      and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200
+                      and self.peer_ready(install))
                 send(1 + int((time.monotonic()-self.start)*1000) if ok else 0)
             elif op == "read":
                 send(self.c("readl", VTD+reg))
@@ -165,13 +177,13 @@ class Machine:
 
     def image(self):
         return b"".join(self.c("read", ROOT+i, PAGE).to_bytes(PAGE, "big")
-                        for i in range(0, 4*PAGE, PAGE))
+                        for i in range(0, self.pages*PAGE, PAGE))
 
-    def fault(self, reason, address, read=False):
+    def fault(self, reason, address, read=False, source=CARD, pasid=0):
         # No clearing or retries. Require the first fresh fault in this VM.
         assert self.c("readl", VTD+0x34) == 2
         assert self.c("readq", VTD+0x220) == address
-        assert self.c("readq", VTD+0x228) == (1 << 63 | int(read) << 62 | reason << 32 | CARD)
+        assert self.c("readq", VTD+0x228) == (1 << 63 | int(read) << 62 | pasid << 40 | reason << 32 | source)
 
     def qualify(self, case):
         self.setup()
@@ -236,7 +248,112 @@ class Machine:
         assert len(self.writes) == 9
 
 
-def run(qemu, controller, image, case):
+class UsbMachine(Machine):
+    """One xHCI No Op with a source-checked interrupt, no attached USB device."""
+    pages = 8
+
+    def peer_ready(self, install):
+        return (self.cfg(USB, 4, "w") == (0x402 if install else 0x406)
+                and self.cfg(USB, 0x72, "w") == 0x89 and self.cfg(USB, 0x74) == REMAP
+                and self.cfg(USB, 0x78) == 0 and self.cfg(USB, 0x7c, "w") == 0)
+
+    def prepare_usb(self, case):
+        assert self.cfg(USB, 0) == 0x000d1b36 and self.cfg(USB, 0x70) == 0x880005
+        self.cfg(USB, 0x10, "l", XBAR | 4)
+        self.cfg(USB, 4, "w", 0x402)
+        self.cfg(USB, 0x74, "l", REMAP)
+        self.cfg(USB, 0x7c, "w", 0)
+        self.cfg(USB, 0x72, "w", 0x89)
+        assert [self.c("readl", XBAR+i) for i in (0, 0x14, 0x18, 0x44)] == [0x1000040, 0x2000, 0x1000, 1]
+        # Build one No Op TRB and a single 64-TRB event ring segment.
+        command = bytearray(PAGE)
+        struct.pack_into("<I", command, 12, 23 << 10 | 1)
+        event = CMD if case == "reverse-write" else EVT
+        struct.pack_into("<QI", command, 0x100, event, 64)
+        self.c("write", DATA, PAGE, "0x" + command.hex())
+        self.c("write", DATA+PAGE, PAGE, "0x" + bytes(PAGE).hex())
+        return command, event
+
+    def data(self):
+        return b"".join(self.c("read", addr, PAGE).to_bytes(PAGE, "big") for addr in (DATA, DATA+PAGE))
+
+    def qualify(self, case):
+        self.setup()
+        command, event = self.prepare_usb(case)
+        self.step(install=True)
+        assert self.c("readl", VTD+0x34) == 0 and len(self.writes) == 9
+        self.cfg(USB, 4, "w", 0x406)
+        # CRCR, ERSTSZ, ERDP, ERSTBA, IMAN, Run + interrupts.
+        self.c("writeq", XBAR+0x58, (EVT if case == "reverse-read" else CMD) | 1)
+        self.c("writel", XBAR+0x1028, 1)
+        self.c("writeq", XBAR+0x1038, event)
+        self.c("writeq", XBAR+0x1030, CMD+0x100)
+        self.c("writel", XBAR+0x1020, 2)
+        self.c("writel", XBAR+0x40, 5)
+        self.q.usb = self.q.sealed = True
+        self.step()
+        before = self.pending()
+        assert 97 not in before and self.data() == command + bytes(PAGE)
+        if case == "source":
+            # Same address and data as USB. Require rejection for RID 0200
+            # before a legitimate event can leave vector 97 pending.
+            self.cfg(CARD, 4, "w", 0x406)
+            self.msi(REMAP, 0, False)
+            self.fault(0x26, 0)
+            assert self.q.lost and self.pending() == before
+            self.step(expected=False)
+            return
+
+        self.c("writel", XBAR+0x2000, 0)
+        if case == "reverse-read":
+            self.fault(6, EVT, True, USB, 0xffff)
+            assert self.data() == command + bytes(PAGE)
+            self.step(expected=False)
+            return
+        if case == "reverse-write":
+            # QEMU 10.2 signals this vector even though the read-only
+            # command page received no completion. No fault was logged.
+            assert self.data() == command + bytes(PAGE)
+            assert self.pending() == before | {97}
+            assert self.c("readl", VTD+0x34) == 0 and self.image() == self.images[1]
+            return
+        completion = struct.pack("<QII", CMD, 1 << 24, 33 << 10 | 1)
+        expected = command + completion.ljust(PAGE, b"\0")
+        assert self.data() == expected and self.pending() == before | {97}
+        self.intx(True, OTHER)
+        self.intx(False)
+        self.step()
+        assert not self.q.lost and self.q.stimuli == 5
+        if case == "usb":
+            return
+        address, read = case
+        self.cfg(CARD, 4, "w", 0x406)
+        self.q.dma(BAR, address, write=not read)
+        self.fault(1, address, read)
+        assert self.q.lost and self.data() == expected and self.image() == self.images[1]
+        self.step(expected=False)
+
+
+def usb_tests(qemu, controller):
+    image = subprocess.check_output([controller, "--usb-pages"])
+    # Independently compare all 32 KiB, including unused contexts, leaves
+    # and interrupt entries. Only the xHCI requester may have translations.
+    expected = bytearray(subprocess.check_output([controller, "--pages"]) + bytes(4*PAGE))
+    for off, value in ((0, ROOT+0x4001), (0x1000, 0x610001), (0x1008, 0x400a0),
+                       (0x4a00, ROOT+0x5001), (0x4a08, 0x101), (0x5000, ROOT+0x6003),
+                       (0x6010, ROOT+0x7003), (0x7000, DATA+1), (0x7008, DATA+PAGE+2)):
+        struct.pack_into("<Q", expected, off, value)
+    assert image == expected
+    for case in ("usb", "source", "reverse-read", "reverse-write"):
+        run(qemu, controller, image, case, UsbMachine)
+    for address in (CMD, EVT, DATA, DATA+PAGE):
+        for read in (True, False):
+            run(qemu, controller, image, (address, read), UsbMachine)
+    print("PASS xHCI No Op, event and MSI, 0200 rejected on USB IRTE and 8 DMA attempts")
+    print("LIMIT xHCI misdirected event left memory unchanged but signaled MSI without a fault")
+
+
+def run(qemu, controller, image, case, machine=Machine):
     with tempfile.TemporaryDirectory(prefix="pro112-") as tmp:
         path = Path(tmp)
         bios = path/"halt.bin"
@@ -251,6 +368,8 @@ def run(qemu, controller, image, case):
                 "-device", "edu,bus=rp,addr=0,dma_mask=0xffffffff",
                 "-object", "memory-backend-memfd,id=peer,size=1M,share=on",
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
+        if machine is UsbMachine:
+            args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
         with (path/"log").open("w+") as log, subprocess.Popen(args, stdout=log, stderr=log) as vm:
             try:
                 with socket.socket(socket.AF_UNIX) as test, socket.socket(socket.AF_UNIX) as mon:
@@ -260,7 +379,7 @@ def run(qemu, controller, image, case):
                     with test.makefile("rwb") as stream, mon.makefile("rwb") as monitor, subprocess.Popen(
                             [controller, "--q35"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
                         try:
-                            Machine(Witness(stream), monitor, owner, image).qualify(case)
+                            machine(Witness(stream), monitor, owner, image).qualify(case)
                         finally:
                             owner.stdin.close()
                             assert owner.wait(timeout=3) == 0
@@ -280,6 +399,7 @@ def run(qemu, controller, image, case):
 def main(qemu, controller):
     if not __debug__:
         raise RuntimeError("assertions required")
+    usb_tests(qemu, controller)
     image = subprocess.check_output([controller, "--pages"])
     run(qemu, controller, image, "held")
     print("PASS single-writer interval, 32 stimulus writes, shared INTx source live")

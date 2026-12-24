@@ -27,6 +27,26 @@ bool pro112_deny_prepare(struct pro112_deny_pages *p,uint32_t base) {
     return true;
 }
 
+_Static_assert(sizeof(struct pro112_usb_pages)==8*PAGE,"Q35 USB table layout");
+
+bool pro112_usb_prepare(struct pro112_usb_pages *p,uint32_t base) {
+    /* Fixed, disjoint VM addresses. No context for bus 02. */
+    if(!p || base!=0x1000000 || !pro112_deny_prepare(&p->tables,base))return false;
+    for(unsigned i=0;i<512;i++)
+        p->context[i]=p->directory_pointer[i]=p->directory[i]=p->leaves[i]=0;
+    p->tables.root[0]=(base+4*PAGE)|1;
+    p->context[2*0xa0]=(base+5*PAGE)|1; /* 00:14.0 only */
+    p->context[2*0xa0+1]=(1u<<8)|1;    /* domain 1, 39-bit walk */
+    p->directory_pointer[0]=(base+6*PAGE)|3;
+    p->directory[2]=(base+7*PAGE)|3;
+    p->leaves[0]=0x1800000|1; /* IOVA 400000: command ring and ERST, read only */
+    p->leaves[1]=0x1801000|2; /* IOVA 401000: event ring, write only */
+    /* IRTE 0: fixed vector 97 to APIC 0, validate all 16 source bits. */
+    p->tables.interrupts[0]=(97u<<16)|1;
+    p->tables.interrupts[1]=(1u<<18)|0xa0;
+    return true;
+}
+
 static bool guard(struct pro112_deny *o) {
     uint64_t now=o->io.guard(o->io.ctx);
     if(!now || now<o->last || now>o->deadline)return false;

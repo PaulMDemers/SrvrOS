@@ -12,10 +12,19 @@ struct pro112_deny_pages {
     uint32_t completion[1024];
 };
 
+/* Separate Q35-only fixture. One stopped xHCI peer can be started
+ * after installation. Its four page-table pages follow the deny image.
+ * The transport must pin and compare the entire eight-page image. */
+struct pro112_usb_pages {
+    struct pro112_deny_pages tables;
+    uint64_t context[512], directory_pointer[512], directory[512], leaves[512];
+};
+bool pro112_usb_prepare(struct pro112_usb_pages *, uint32_t base);
+
 enum pro112_deny_state { DENY_UNUSED, DENY_REFUSED, DENY_RETAINED, DENY_INSTALLED };
 struct pro112_deny_io {
     void *ctx;
-    /* Exclusive single writer, peers stopped, interrupt sources masked,
+    /* Exclusive single writer, peers stopped and IRQ sources masked during install,
      * pages reserved and visible, prior work retired. Zero on loss, else
      * return the monotonic time. These obligations span calls too. */
     uint64_t (*guard)(void *);
