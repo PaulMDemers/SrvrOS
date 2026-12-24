@@ -37,6 +37,13 @@ void console_write(const char *text) { (void)text; }
 void console_printf(const char *text,...) { if(!strncmp(text,"pro112-route:",13))reported++; }
 
 static void reset(void) {
+    /* Each trial simulates a new boot. Production has no force-release path. */
+    memset(pci_reservations,0,sizeof pci_reservations);
+    pci_claims=0;
+    route_claim=(struct pci_claim){0};
+    devices[0]=card;
+    devices[1]=port;
+    device_count=2;
     active=lost=consumed=false;
     route_reads=inject_at=0;
     permit=NULL;
@@ -96,6 +103,12 @@ static void shared_storage(void) {
 int main(void) {
     registers[1]=23<<16;
     assert(ioapic_init());
+    reset();
+    struct pci_claim other={0};
+    const struct pci_device *members[]={&port};
+    assert(pci_claim_open(&other,members,1));
+    assert(!pro112_hold_begin(&port,&card) && !pro112_hold_command(&card,&attempts));
+    assert(!attempts && pci_claim_release(&other));
     shared_storage();
     start();
     struct pci_device usb={.device=20};

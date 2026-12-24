@@ -39,6 +39,8 @@ static void config_unlock(uint64_t flags) {
     if(flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
 #endif
 }
+#include "pci_claim.inc"
+
 static uint32_t legacy_address(uint8_t bus,uint8_t device,uint8_t function,uint8_t offset) {
     return (1u<<31)|((uint32_t)bus<<16)|((uint32_t)device<<11)|((uint32_t)function<<8)|(offset&0xfc);
 }
@@ -274,6 +276,13 @@ static bool map_ecam_windows(void) {
 }
 
 void pci_init(void) {
+    uint64_t flags = registry_lock();
+    if (pci_claims || pci_scanning || pci_writers) {
+        registry_unlock(flags);
+        return;
+    }
+    pci_scanning = true;
+    registry_unlock(flags);
     device_count = 0;
     for (uint64_t i = 0; i < sizeof(ecam_virtual_base) / sizeof(ecam_virtual_base[0]); i++) {
         ecam_virtual_base[i] = 0;
@@ -295,6 +304,9 @@ void pci_init(void) {
 #ifdef SRVROS_PRO112_WLAN
     if (observe) pro112_aer_capture(true);
 #endif
+    flags = registry_lock();
+    pci_scanning = false;
+    registry_unlock(flags);
     console_printf("pci: devices=%u config=%s\n", device_count, pci_config_backend_name());
     for (uint64_t i = 0; i < device_count; i++) {
         const struct pci_device *dev = &devices[i];
@@ -435,22 +447,18 @@ void pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_
 #ifdef SRVROS_PRO112_HOLD
     if (device && pro112_hold_pci_blocked(device)) return;
 #endif
-    if (device == 0) {
-        return;
-    }
-
+    if (!pci_begin_write(device)) return;
     pci_write32(device->bus, device->device, device->function, offset, value);
+    pci_end_write();
 }
 
 void pci_write_config16(const struct pci_device *device, uint8_t offset, uint16_t value) {
 #ifdef SRVROS_PRO112_HOLD
     if (device && pro112_hold_pci_blocked(device)) return;
 #endif
-    if (device == 0) {
-        return;
-    }
-
+    if (!pci_begin_write(device)) return;
     pci_write16_raw(device->bus, device->device, device->function, offset, value);
+    pci_end_write();
 }
 
 
@@ -486,12 +494,13 @@ void pci_write_config8(const struct pci_device *device,uint8_t offset,uint8_t va
 #ifdef SRVROS_PRO112_HOLD
     if (device && pro112_hold_pci_blocked(device)) return;
 #endif
-    if(!device) return;
+    if(!pci_begin_write(device)) return;
     volatile uint32_t *ecam=ecam_available?pci_ecam_config32(device->bus,device->device,device->function,offset):0;
-    if(ecam) { *((volatile uint8_t *)ecam+(offset&3))=value;return; }
+    if(ecam) { *((volatile uint8_t *)ecam+(offset&3))=value;pci_end_write();return; }
     uint64_t flags=config_lock();
     outl(PCI_CONFIG_ADDRESS,legacy_address(device->bus,device->device,device->function,offset));
     outb(PCI_CONFIG_DATA+(offset&3),value);config_unlock(flags);
+    pci_end_write();
 }
 
 /* Diagnostic ECAM-only read: never truncate into conventional config or

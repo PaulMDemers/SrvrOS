@@ -10,6 +10,19 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Kernel device ownership · 23 December 2026
+
+From `e7844e9ce` including main `a26ab96ac` with the same companion
+pins as the preceding entry. Start by excluding competing kernel
+configuration writes to a claimed PCI requester and its dependencies.
+Exercise real PCI entry points with host transports. Bind DMA lifetimes
+to the owner and retain memory after uncertain completion. Keep the
+Pro diagnostic checks and the Air remapper profiles intact. Coordinate
+with the Pro12,1 storage work by keeping controller changes separate.
+Check the kernel build and host and disposable guest regressions before
+any native proposal. A conflict, failed invalidation or missing drain
+must leave exclusion intact. Preserve Ubuntu and the fallback.
+
 ### SATA and USB takeover tests · 23 December 2026
 
 **The Q35 handoff preserved simultaneous SATA and USB reads.

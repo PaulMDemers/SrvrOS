@@ -1,5 +1,6 @@
 #include "pro112_route_hold.h"
 #include <srvros/acpi.h>
+#include <srvros/pci_claim.h>
 #include <srvros/console.h>
 #include "../src/arch/x86_64/ioapic.h"
 
@@ -7,12 +8,14 @@
  * GSI 18. Observe an already masked input. Never program a shared line. */
 enum { SHARED=18, MASKED=1u<<16 };
 static volatile bool active,lost;
+static struct pci_claim route_claim;
 static const struct pci_device *permit;
 static bool consumed;
 static unsigned next;
 
 static bool reject(void) {
     lost=true;
+    pci_claim_quarantine(&route_claim);
     return true;
 }
 
@@ -46,8 +49,8 @@ static bool sample(const struct pci_device *port,const struct pci_device *card,u
 }
 
 bool pro112_hold_check(const struct pci_device *port,const struct pci_device *card,unsigned phase) {
-    if(!active || lost || (phase && !consumed) || phase!=next || phase>3 || !sample(port,card,phase) || lost) {
-        lost=true;
+    if(!active || lost || pci_claim_state(&route_claim)!=PCI_CLAIMED || (phase && !consumed) || phase!=next || phase>3 || !sample(port,card,phase) || lost) {
+        reject();
         return false;
     }
     next++;
@@ -57,7 +60,12 @@ bool pro112_hold_check(const struct pci_device *port,const struct pci_device *ca
 
 bool pro112_hold_begin(const struct pci_device *port,const struct pci_device *card) {
     if(active) {
-        lost=true;
+        reject();
+        return false;
+    }
+    const struct pci_device *members[]={card,port};
+    if(!pci_claim_open(&route_claim,members,2)) {
+        active=lost=true;
         return false;
     }
     active=true;
@@ -67,8 +75,8 @@ bool pro112_hold_begin(const struct pci_device *port,const struct pci_device *ca
 }
 
 bool pro112_hold_take(const struct pci_device *card) {
-    if(!card || !active || lost || consumed || card!=permit || next!=1) {
-        lost=true;
+    if(!card || !active || lost || pci_claim_state(&route_claim)!=PCI_CLAIMED || consumed || card!=permit || next!=1) {
+        reject();
         return false;
     }
     consumed=true;
