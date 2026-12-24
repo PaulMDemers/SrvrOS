@@ -99,13 +99,28 @@ and ejected safely. Home shut down cleanly. All four offline checks
 passed and the three labels and three markers matched. See
 `evidence/usb-hotplug/descriptor-20261224`.
 
-Next on `device/macbookair7-2/usb-writes`, change only the high-speed
-startup retry to request the full 18-byte descriptor. Keep the initial
-request, slot retirement, reset timing and wiring fixed. Exercise this
-path in the xHCI tree fixture with the observed USB 2 descriptors.
-The integration baseline inspected was `7ee349d83`, with pins unchanged.
-Look for all three listings and safe ejections. Leave cables connected
-even on failure, return to Ubuntu and retain recovery `ae7b5048c0683033`.
+### December 24 full descriptor comparison
+
+**Changing the retry length did not recover the spare exFAT disk.**
+On `3fdf822a09f195ad` at `cc89c2b9e`, session
+`session-0006635b8c903078-00`, high-speed root 1, hub 2 port 3
+timed out at eight bytes on slot 3 and 18 bytes on slot 4. Both
+reported pending, no removal, EP0 state 1 and cursor 0. The cursor
+alone cannot identify a transfer stage. The hub again reported
+`0x0503`. No spare exFAT disk registered. Ubuntu found `13fe:6300`
+on the same route. FAT12 and FAT32 mounted writable, Files listed
+both, and shutdown safely ejected them. All four offline checks
+passed and all six marker and label hashes matched. See
+`evidence/usb-hotplug/full-descriptor-20261224`.
+
+Next on `device/macbookair7-2/usb-writes`, test whether the same
+single retry works after the other root ports have been scanned.
+Keep slot retirement immediate and recheck the path before reset.
+Scope is xHCI startup and the USB tree fixture on the existing pins.
+Integration tip `7ee349d83` inspected. Look for startup storage and
+all three listings before changing any cables. Keep the workspace
+attached. Preserve the first failure, Ubuntu default and fallback
+`ae7b5048c0683033`.
 
 ## December 23 ordinary FAT12 writes
 
