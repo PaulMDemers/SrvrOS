@@ -14225,3 +14225,28 @@ order on both slots. Test the early and workspace capture budgets,
 the independent RAM reader and the exact stage in disposable guests.
 Leave desktop policy, USB timing, PSR, GPU wake, bindings, reset,
 retirement, VT-d, SSD and Wi-Fi fencing unchanged.
+
+### 2026-12-24 · Tiles-first and 240 matched comparisons staged
+
+Implementation `b8a5a12f7`, release `9c3c012beb99385f`. The deterministic
+host check and independent Q35 consumer passed 2,234 updates, both
+slot restorations and all six returns. Each of twelve injected faults
+stopped publication and retained the buffers. 449 Python tests passed.
+The archived geometry matched the 933 rectangles. All fourteen prior
+sessions replayed with flipping blocked. The in-memory log rehearsal
+retained the full 165,722-byte synthetic exit snapshot. Real boot and
+workspace log tests preserved 262,144 bytes and refused late reservation.
+
+The exact image reached Help on Q35, refused hardware probes, preserved
+all three snapshots at the larger limit, unmounted and reset. Launcher
+dry run verified USB `8ADF-57E0`, the prior diagnostic and both normal
+payloads `67797f99737744c2` and `f9cbab44a38847a8`. Unprivileged GRUB
+device lookup warned as before. Direct inspection confirmed an empty
+`next_entry` and the previous custom menu. Nothing installed or armed.
+
+Local archive `../hardware-macbookpro12-1/shapes-9c3c012beb99385f/`
+contains the exact stage, evidence, guarded one-shot launcher and
+`collect.py`. After Ubuntu returns, check the matching receipt and
+compare the reversed trace with `d870fe48f73f6717`. Report the paired
+results by shape before considering any switch. Native results pending.
+All work stays in private RAM with the inherited display unchanged.
