@@ -56,9 +56,16 @@ class Takeover(PeerDMA, Machine):
                 and self.cfg(CARD, 0x42, "w") == msi and self.cfg(CARD, 0x44) == REMAP
                 and self.cfg(CARD, 0x48) == self.cfg(CARD, 0x4c, "w") == 0
                 and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200
-                and self.cfg(LIVE, 4, "w") == 0x406 and self.cfg(LIVE, 0x42, "w") == 0x81
+                and self.live_ready())
+
+    def live_ready(self):
+        return (self.cfg(LIVE, 4, "w") == 0x406 and self.cfg(LIVE, 0x42, "w") == 0x81
                 and self.cfg(LIVE, 0x44) == LIVE_MSI and self.cfg(LIVE, 0x48) == 0
                 and self.cfg(LIVE, 0x4c, "w") == 0)
+
+    def enable_peer(self):
+        self.cfg(LIVE, 0x42, "w", 0x81)
+        self.cfg(LIVE, 4, "w", 0x406)
 
     def boot_predecessor(self):
         self.setup()
@@ -71,8 +78,7 @@ class Takeover(PeerDMA, Machine):
             self.c("writel", VTD+reg, value)
             if self.case == "pointers" and reg == 0x18 and value == 0x01000000:
                 break
-        self.cfg(LIVE, 0x42, "w", 0x81)
-        self.cfg(LIVE, 4, "w", 0x406)
+        self.enable_peer()
         self.q.handoff = self.q.sealed = True
         self.step(cold_probe=True)
         assert not self.q.lost and self.guarded(False)
@@ -125,6 +131,9 @@ class Takeover(PeerDMA, Machine):
         self.enabled = False
         self.stopped = self.case != "no-release"
 
+    def interrupts_match(self, phase, pending, service):
+        return not service and (phase < 2 or not pending)
+
     def observation(self, phase):
         if phase < 3:
             assert phase == len(self.stages)
@@ -149,7 +158,7 @@ class Takeover(PeerDMA, Machine):
             "<7I", 1, 1, 2, 1, 1 << 17, 1, 1)
         if phase == 0:
             assert data == self.busy and pending == {81} and not service
-        if status not in (0, 0x100) or service or (phase >= 2 and pending):
+        if status not in (0, 0x100) or not self.interrupts_match(phase, pending, service):
             return 0
         flags = ((command & 4) >> 2 | (control & 1) << 1 | running << 2 |
                  int(data == self.finished) << 3 | int(bool(status)) << 4 |

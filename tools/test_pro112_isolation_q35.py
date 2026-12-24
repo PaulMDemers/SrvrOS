@@ -65,6 +65,7 @@ class Machine:
     aw = 39
     dma_mask = 0xffffffff
     handoff_action = 3
+    shared_storage = False
 
     def __init__(self, q, monitor, owner, image):
         self.q, self.c, self.monitor, self.owner = q, q.command, monitor, owner
@@ -143,6 +144,8 @@ class Machine:
         entry = re.search(rf"^{register}[ \t]+([^\r\n]*)", self.info("lapic"), re.M)
         assert entry
         raw = entry[1].strip()
+        if self.shared_storage:
+            raw = raw.replace("145(level)", "145")
         if raw == "(none)":
             return set()
         assert re.fullmatch(r"\d+(?:\s+\d+)*", raw), raw
@@ -356,11 +359,11 @@ class UsbMachine(Machine):
                 and self.cfg(USB, 0x72, "w") == 0x89 and self.cfg(USB, 0x74) == REMAP
                 and self.cfg(USB, 0x78) == 0 and self.cfg(USB, 0x7c, "w") == 0)
 
-    def prepare_usb(self, case):
+    def prepare_usb(self, case, base=DATA, msi=REMAP):
         assert self.cfg(USB, 0) == 0x000d1b36 and self.cfg(USB, 0x70) == 0x880005
         self.cfg(USB, 0x10, "l", XBAR | 4)
         self.cfg(USB, 4, "w", 0x402)
-        self.cfg(USB, 0x74, "l", REMAP)
+        self.cfg(USB, 0x74, "l", msi)
         self.cfg(USB, 0x7c, "w", 0)
         self.cfg(USB, 0x72, "w", 0x89)
         assert [self.c("readl", XBAR+i) for i in (0, 0x14, 0x18, 0x44)] == [0x1000040, 0x2000, 0x1000, 1]
@@ -369,8 +372,8 @@ class UsbMachine(Machine):
         struct.pack_into("<I", command, 12, 23 << 10 | 1)
         event = CMD if case == "reverse-write" else EVT
         struct.pack_into("<QI", command, 0x100, event, 64)
-        self.c("write", DATA, PAGE, "0x" + command.hex())
-        self.c("write", DATA+PAGE, PAGE, "0x" + bytes(PAGE).hex())
+        self.c("write", base, PAGE, "0x" + command.hex())
+        self.c("write", base+PAGE, PAGE, "0x" + bytes(PAGE).hex())
         return command, event
 
     def data(self):
@@ -379,6 +382,9 @@ class UsbMachine(Machine):
     def start_usb(self, command, event, storage=False):
         self.step(install=True)
         assert self.c("readl", VTD+0x34) == 0 and len(self.writes) == 9
+        self.run_usb(command, event, storage)
+
+    def run_usb(self, command, event, storage):
         self.cfg(USB, 4, "w", 0x406)
         # CRCR, ERSTSZ, ERDP, ERSTBA, IMAN, Run + interrupts.
         self.c("writeq", XBAR+0x58, command | 1)
@@ -441,6 +447,7 @@ class UsbMachine(Machine):
 
 USB_CLEARS = (0x1000, 0x4a00, 0x1008, 0x4a08, 0x7000, 0x7008, 0x7010, 0x6010, 0x5000)
 SECTOR = bytes((i*73+19) & 255 for i in range(512))
+SECOND = bytes((i*29+83) & 255 for i in range(512))
 
 
 class StorageMachine(UsbMachine):
@@ -455,11 +462,7 @@ class StorageMachine(UsbMachine):
                 and self.c("readq", XBAR+0x1038) == EVT+160
                 and not self.c("readl", XBAR+0x1020) & 3)
 
-    def qualify(self, case):
-        if case in ("irq-service", "no-eoi"):
-            wait_for(lambda: self.c("readl", 0x500) == 1, "IRQ witness did not start")
-        self.setup()
-        cmd, _ = self.prepare_usb(case)
+    def storage_commands(self, cmd, base):
         ports = [self.c("readl", XBAR+0x440+i*16) for i in range(8)]
         port, = [i+1 for i,v in enumerate(ports) if v & 1]
         assert ports[port-1] & 0x1c03 == 0x1003
@@ -493,8 +496,15 @@ class StorageMachine(UsbMachine):
         trb(0x710, EVT+0x800, 512, 1, 32)
         cmd[0x71c] &= ~1
         trb(0x720, EVT+0xa00, 13, 1, 32)
-        self.c("write", DATA, PAGE, "0x"+cmd.hex())
-        self.c("write", DATA+2*PAGE, PAGE, "0x"+bytes(PAGE).hex())
+        self.c("write", base, PAGE, "0x"+cmd.hex())
+        self.c("write", base+2*PAGE, PAGE, "0x"+bytes(PAGE).hex())
+
+    def qualify(self, case):
+        if case in ("irq-service", "no-eoi"):
+            wait_for(lambda: self.c("readl", 0x500) == 1, "IRQ witness did not start")
+        self.setup()
+        cmd, _ = self.prepare_usb(case)
+        self.storage_commands(cmd, DATA)
         self.start_usb(CMD, EVT, storage=True)
         before = self.pending()
         assert 97 not in before
@@ -954,12 +964,14 @@ def run(qemu, controller, image, case, machine=Machine):
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
         if issubclass(machine, UsbMachine):
             args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
-        if issubclass(machine, PeerDMA):
+        if machine.shared_storage:
+            args.extend(["-device", "edu,addr=1c.1"])
+        elif issubclass(machine, PeerDMA):
             args.extend(["-device", f"edu,addr=0x6,dma_mask={mask}"])
         if issubclass(machine, StorageMachine):
             disk = path/"disk.raw"
             payload = bytes(512) if case == "wrong-sector" else SECTOR
-            disk.write_bytes(bytes(512) + payload + bytes(1024*1024-1024))
+            disk.write_bytes(bytes(512) + payload + SECOND + bytes(1024*1024-1536))
             args.extend(["-drive", f"if=none,id=disk,format=raw,readonly=on,file={disk}",
                          "-device", "usb-storage,drive=disk"])
         with (path/"log").open("w+") as log, subprocess.Popen(args, stdout=log, stderr=log) as vm:

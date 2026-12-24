@@ -25,13 +25,20 @@ const struct srv_acpi_mcfg_allocation *acpi_mcfg_allocation_at(uint64_t i) { ret
 const struct acpi_ioapic_info *acpi_ioapic(void) { return &apic; }
 const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t i) { return i==9?&iso:NULL; }
 bool vmm_map_page(uint64_t a,uint64_t p,uint64_t f) { (void)a;(void)p;(void)f;return true; }
-uint32_t ioapic_test_read(uint8_t reg) { return registers[reg]; }
+static unsigned route_reads,inject_at;
+static uint32_t transient;
+uint32_t ioapic_test_read(uint8_t reg) {
+    if((reg==0x34 || reg==0x35) && ++route_reads==inject_at)
+        return registers[reg]^transient;
+    return registers[reg];
+}
 void ioapic_test_write(uint8_t reg,uint32_t value) { registers[reg]=value;stores++; }
 void console_write(const char *text) { (void)text; }
 void console_printf(const char *text,...) { if(!strncmp(text,"pro112-route:",13))reported++; }
 
 static void reset(void) {
     active=lost=consumed=false;
+    route_reads=inject_at=0;
     permit=NULL;
     reported=next=attempts=stores=0;
     ecam_available=true;
@@ -55,9 +62,41 @@ static void refused(void) {
     assert(!pro112_hold_command(&card,&attempts) && attempts==1);
     assert(!stores && pci_read_config32(&card,4)==0x08100402 && reported==2);
 }
+static void shared_storage(void) {
+    /* One changed read at each half of both samples, in all four
+     * phases. Keep an unrelated storage level interrupt in service.
+     * Neither the mismatched route nor its neighbour may be rewritten. */
+    const struct pci_device usb={.device=20};
+    for(unsigned word=0;word<16;word++)for(unsigned bit=0;bit<32;bit++) {
+        reset();
+        registers[0x30]=IOAPIC_REDIR_TRIGGER_LEVEL|(1u<<14)|41;
+        registers[0x31]=0;
+        inject_at=word+1;
+        transient=1u<<bit;
+        unsigned phase=word/4;
+        pci_write_config16(&usb,4,0x406);
+        bool ok=pro112_hold_begin(&port,&card);
+        if(phase) {
+            assert(ok && pro112_hold_command(&card,&attempts));
+            for(unsigned i=1;i<=phase;i++) {
+                ok=pro112_hold_check(&port,&card,i);
+                if(i<phase)assert(ok);
+            }
+        }
+        assert(!ok && lost && active && reported==phase && route_reads>=inject_at);
+        assert(!pro112_hold_command(&card,&attempts) && attempts==(phase!=0));
+        assert(!pro112_hold_check(&port,&card,phase) && !ioapic_mask_gsi(18,true));
+        assert(!stores && registers[0x34]==MASKED && registers[0x35]==0);
+        assert(registers[0x30]==(IOAPIC_REDIR_TRIGGER_LEVEL|(1u<<14)|41) && !registers[0x31]);
+        assert(pci_read_config16(&usb,4)==0x406);
+        assert(pci_read_config32(&card,4)==(phase?0x08100402:0x08100006));
+    }
+    puts("PASS 512 transient GSI 18 sample changes, GSI 16 in service and USB Command preserved");
+}
 int main(void) {
     registers[1]=23<<16;
     assert(ioapic_init());
+    shared_storage();
     start();
     struct pci_device usb={.device=20};
     pci_write_config16(&usb,4,0x406);
