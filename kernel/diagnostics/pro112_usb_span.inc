@@ -21,6 +21,10 @@ static uint64_t span_parameter(const struct xhci_trb *t) {
     return t->parameter_low | (uint64_t)t->parameter_high << 32;
 }
 
+#ifdef SRVROS_PRO112_USBEVENTS
+#include "pro112_usb_events.inc"
+#endif
+
 /* Authorize inspection only of already issued whole pages with the
  * original direct-map pointer. Unused capacity is outside the model. */
 static bool span_page(uint64_t address, const void *cpu) {
@@ -155,7 +159,12 @@ static void span_command(const struct xhci_trb *t,uint64_t index) {
         xhci.command_ring_phys!=usb_trace.base+18*4096 ||
         !span_link(xhci.command_ring,xhci.command_ring_phys) ||
         !(plain ? !span_parameter(t) : context && span_context(t,type))) usb_trace.failure=2;
-    else usb_trace.commands++;
+    else {
+#ifdef SRVROS_PRO112_USBEVENTS
+        event_command(t,type,index);
+#endif
+        usb_trace.commands++;
+    }
 }
 
 static bool span_payload(const struct span_ring *r,const struct xhci_trb *t) {
@@ -177,6 +186,9 @@ static void span_transfer(const struct xhci_trb *ring,uint64_t address,uint64_t 
             struct span_ring *r=&usb_trace.rings[i];
             if (r->address!=address) continue;
             if (index!=r->position || !span_payload(r,t)) break;
+#ifdef SRVROS_PRO112_USBEVENTS
+            if (!event_trace.fault && !event_submit(i,index,t)) event_refuse(3,r->slot,r->dci,0);
+#endif
             usb_trace.transfers++;
             if (++r->position==XHCI_TRB_COUNT-1) {
                 usb_trace.wraps++;
@@ -202,6 +214,12 @@ bool pro112_usb_submissions(unsigned phase) {
         uint64_t addr=usb_trace.rings[i].address;
         ok=span_link(controller_cpu(addr),addr);
     }
+#ifdef SRVROS_PRO112_USBEVENTS
+    struct event_totals totals;
+    bool matched=event_snapshot(&totals);
+    if (!matched) event_refuse(8,0,0,0);
+    ok=ok && matched;
+#endif
     if (ok) {
         prior_in=usb_trace.logger_in;
         prior_out=usb_trace.logger_out;
@@ -209,6 +227,9 @@ bool pro112_usb_submissions(unsigned phase) {
     } else if (!usb_trace.failure) usb_trace.failure=4;
     uint64_t commands=usb_trace.commands, transfers=usb_trace.transfers, wraps=usb_trace.wraps;
     event_irq_restore(flags);
+#ifdef SRVROS_PRO112_USBEVENTS
+    event_report(phase,&totals,ok);
+#endif
     if (!ok) {
         console_printf("pro112-usbspan: refused phase=%u fault=%u slots=%u rings=%u commands=%u transfers=%u\n",
                        (uint64_t)phase,(uint64_t)usb_trace.failure,(uint64_t)usb_trace.slots,

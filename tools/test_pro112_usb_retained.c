@@ -42,7 +42,7 @@ void pmm_free_frame_range(uint64_t address, uint64_t count) { (void)address; (vo
 void console_write(const char *s) { (void)s; abort(); }
 void console_printf(const char *fmt, ...) {
 #ifdef SRVROS_PRO112_USBSPAN
-    if (fixture && strstr(fmt,"pro112-usbspan:")) {
+    if (fixture && (strstr(fmt,"pro112-usbspan:") || strstr(fmt,"pro112-usbevents:"))) {
         va_list ap;
         va_start(ap,fmt);
         for (;*fmt;fmt++) {

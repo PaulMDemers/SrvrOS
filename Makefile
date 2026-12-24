@@ -8002,6 +8002,26 @@ pro112-irqquiet: build/pro112-irqquiet/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOO
 build/pro112-irqquiet/srvros.elf: $(PRO112_IRQQUIET_OBJ) $(PRO112_USBSPAN_OBJ) $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
 
+.PHONY: pro112-usbevents test-pro112-usbevents
+build/pro112-usbevents/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_events.inc kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -c $< -o $@
+-include build/pro112-usbevents/xhci.d
+pro112-usbevents: build/pro112-usbevents/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbevents/srvros.elf: $(PRO112_IRQQUIET_OBJ) build/pro112-usbevents/xhci.o build/pro112-usbspan/plan.o $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbevents$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc tools/test_pro112_usb_events.inc kernel/diagnostics/pro112_usb_events.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbevents$(HOST_EXE).d
+test-pro112-usbevents: build/tests/pro112-usbevents$(HOST_EXE) test-pro112-irqquiet
+	$< normal
+	$< low
+	$< high
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_events.py
+
 build/tests/pro112-irqquiet$(HOST_EXE): tools/test_pro112_peer_hold.c tools/test_pro112_irq_quiet.inc kernel/diagnostics/pro112_irq_quiet.c kernel/diagnostics/pro112_irq_quiet.h kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@

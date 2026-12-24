@@ -1174,13 +1174,65 @@ same single Command change, USB coverage and return checks. Replay
 the [interrupt return](../../tools/pro112_irq_quiet.py) with
 `--payloads ARCHIVE RUN` and the peer comparison above.
 
-Native interrupt verification is pending. Coverage ends at the final
+Coverage ends at the final
 check before writing the exit log. A dispatch count can miss an
 undelivered, coalesced or misdirected message. No check establishes
 firmware release, prior work retirement, continuous interrupt or DMA
 isolation, escape from a stalled access or full module reset. The
 diagnostic grants no authority to publish tables, write the remapper,
 access the WLAN BAR or attach a driver.
+
+#### CPU0 interrupt return and outstanding USB work · 24 December 2026
+
+Release `6f1925b6f3e5cce8` from `b499e29da` passed all five interrupt
+checks. All 24 I/O APIC inputs were held masked, with no serial route.
+Each pass found a masked PIC, zero task priority, LINT configuration
+`0x10700` and `0x10400`, zero trigger words and no in-service bits.
+Only vector 32 was pending in both passes at the first three checks.
+Neither of the final two checks saw a pending vector.
+
+| CPU0 checkpoint | Vector 32 | Vector 128 | Other dispatch |
+| --- | ---: | ---: | ---: |
+| First three PCI pairs, before enabling interrupts | 0 | 0 | 0 |
+| Before the boot log | 65 | 304 | 0 |
+| After the last PCI pair | 122 | 307 | 0 |
+
+The only Command change was the card fence. The delayed check at
+329177 µs followed one pending poll. The last check at 3228162 µs
+was 2898985 µs later. During logging the driver submitted 7182 more
+transfer entries including 5475 logger IN and 1504 logger OUT entries.
+All 63 pages and 14 rings still matched. Both remapper observations
+preceded the fence. Four logs, 456 prior files, both archived releases,
+Ubuntu binding and boot selection verified. Hub slot 3 ports 1 and 2
+again failed child enumeration. There is no proof that an undelivered
+message cannot arrive later.
+
+**Next private question.** Which requests remain outstanding on the
+USB evidence path? Use `make test-pro112-usbevents` and qualify the
+dedicated Retina RAM build with `SRVROS_PRO112_USBEVENTS=1`. The
+[observer](../../kernel/diagnostics/pro112_usb_events.inc) sees only
+outgoing metadata and the driver's existing copy of each consumed
+event. It never follows device pointers or reads transfer payloads.
+Keep the same pool, PCI holds, interrupt checks and Ubuntu return.
+No new register access, controller action or memory release.
+
+* Require ordered command completions, matching slot, endpoint and
+  live ring address, correct event cursor and cycle across wraps,
+  and one outstanding user at most per shared bulk buffer. Count
+  port events separately. A short EP0 data event leaves the request
+  pending until the status event, even on a failed descriptor read.
+* At each USB checkpoint require every logger submission to have a
+  matching successful completion. Count outstanding hub, keyboard
+  and trackpad requests only with matching driver state. Reconcile
+  the submitted entries against completed control stages, normal
+  transfers and still-live requests. Keep all pages pinned on failure.
+* Replay the [event check](../../tools/pro112_usb_events.py) with
+  `--payloads ARCHIVE RUN` and the peer comparison. Physical event
+  verification is pending. The last checkpoint precedes exit log
+  writes. Matching events cannot distinguish an old reply reusing
+  an identical ring address, prove actual fetch bounds, retire
+  earlier firmware work or establish controller halt. Hardware
+  containment, independent escape and full reset remain open.
 
 #### Ubuntu peer inventory and reset scope
 

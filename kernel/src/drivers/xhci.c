@@ -1621,6 +1621,9 @@ static bool poll_event(struct xhci_trb *event_out) {
 
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     copy_trb(event_out, event);
+#ifdef SRVROS_PRO112_USBEVENTS
+    event_observe(event_out);
+#endif
 #ifdef SRVROS_PRO112_POINTER
     ptr112_polled=ptr112_seen[xhci.event_dequeue];
     ptr112_polled_depth=ptr112_depth[xhci.event_dequeue];

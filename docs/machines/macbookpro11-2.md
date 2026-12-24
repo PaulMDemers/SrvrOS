@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### CPU0 interrupt checks passed · 24 December 2026
+
+Release `6f1925b6f3e5cce8` from `b499e29da` passed five checks with
+all 24 I/O APIC inputs held masked. The observer counted 122 vector
+32 and 307 vector 128 entries with no other dispatch. The USB logger
+remained active. All 456 prior files, four logs, recovery payloads
+and Ubuntu binding verified. Source attribution, prior work retirement,
+hardware isolation and independent reset remain open.
+
+Next scope on the same private RAM recipe is to match xHCI completion
+events to the 14 tracked rings and command queue. Account for remaining
+work on the live evidence controller without changing its behavior.
+Touch only the private observation points, build and replay tools.
+Keep the interrupt and firmware checks, PCI holds, one Command change
+and automatic Ubuntu return. Refuse mismatches and retain every page.
+No live translation, new MMIO, WLAN BAR access or grant. Same branch
+and companion pins. Inspected open work and main `982163034`. Leave
+the parallel hub and enumeration changes separate.
+
 ### USB submission coverage passed · 24 December 2026
 
 Release `9ff7f6d117529b49` from `185ca09d6` matched all 63 issued

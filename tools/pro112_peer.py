@@ -32,7 +32,8 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False):
+           usbspan=False, irqquiet=False, usbevents=False):
+    require(not usbevents or irqquiet, "USB events require interrupt checkpoints")
     require(not irqquiet or usbspan, "interrupt checkpoints require USB submissions")
     require(not usbspan or usbplan, "USB submission check requires a USB plan")
     require(not usbplan or peerhold, "USB plan requires peer hold")
@@ -44,6 +45,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-usbevents:" in log) == usbevents, "unexpected USB event profile")
         require(("pro112-irqquiet:" in log) == irqquiet and ("pro112-serial:" in log) == irqquiet,
                 "unexpected interrupt profile")
         require(("pro112-usbspan:" in log) == usbspan, "unexpected USB submission profile")
@@ -103,6 +105,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if irqquiet:
         from pro112_irq_quiet import receipts as irq_receipts
         report["interrupts"] = irq_receipts(boot, final)
+    if usbevents:
+        from pro112_usb_events import receipts as event_receipts
+        report["usb_events"] = event_receipts(boot, final, report["usb_submissions"])
     return report
 
 

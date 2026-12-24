@@ -1,5 +1,9 @@
 /* Eight slots on the private Pro profile, including two that stop at EP0.
  * Exercise the actual context constructors and ring writer in host RAM. */
+#ifdef SRVROS_PRO112_USBEVENTS
+#include "test_pro112_usb_events.inc"
+#endif
+
 static void command(unsigned type, struct xhci_device *d) {
     struct xhci_trb t={.control=type<<10};
     if (d) {
@@ -7,6 +11,9 @@ static void command(unsigned type, struct xhci_device *d) {
         t.control|=(unsigned)d->slot_id<<24;
     }
     span_command(&t,usb_trace.commands);
+#ifdef SRVROS_PRO112_USBEVENTS
+    deliver(reply(33,event_trace.slot,0,xhci.command_ring_phys+(usb_trace.commands-1)*16,1,0));
+#endif
     assert(!usb_trace.failure);
 }
 
@@ -26,12 +33,20 @@ static void push_bulk(struct xhci_device *d,unsigned in) {
     struct xhci_bulk_endpoint *ep=&d->bulk_ep[in];
     struct xhci_trb t={.parameter_low=d->bulk_buffer_phys,.status=4096,
                        .control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
-    ring_push(ep->ring,ep->ring_phys,&ep->enqueue,&ep->cycle,&t);
+    uint64_t ptr=ring_push(ep->ring,ep->ring_phys,&ep->enqueue,&ep->cycle,&t);
+#ifdef SRVROS_PRO112_USBEVENTS
+    transfer_reply(d->slot_id,ep->dci,ptr,1,0);
+#else
+    (void)ptr;
+#endif
     assert(!usb_trace.failure);
 }
 
 static void populate(void) {
     xhci.port_count=21;
+#ifdef SRVROS_PRO112_USBEVENTS
+    deliver(reply(34,0,0,2u<<24,1,0));
+#endif
     command(XHCI_TRB_TYPE_NOOP,NULL);
     for (unsigned slot=1;slot<=8;slot++) {
         struct xhci_device *d=&xhci.devices[slot-1];
@@ -45,10 +60,18 @@ static void populate(void) {
         xhci.dcbaa[slot]=d->output_context_phys;
         assert(setup_address_input_context(d));
         command(XHCI_TRB_TYPE_ADDRESS_DEVICE,d);
-        struct xhci_trb setup={.status=8,.control=(2u<<10)|XHCI_TRB_IDT,.parameter_low=0x1000680};
+        struct xhci_trb setup={.status=8,.control=(2u<<10)|XHCI_TRB_IDT,.parameter_low=0x1000680,.parameter_high=18u<<16};
         ring_push_owned(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&setup,true);
         struct xhci_trb data={.status=18,.control=3u<<10,.parameter_low=d->descriptor_buffer_phys};
-        ring_push(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&data);
+        uint64_t ptr=ring_push(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&data);
+#ifdef SRVROS_PRO112_USBEVENTS
+        struct xhci_trb status={.control=4u<<10|XHCI_TRB_IOC};
+        uint64_t end=ring_push(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&status);
+        if (slot==4 || slot==5) transfer_reply(slot,1,ptr,13,10);
+        transfer_reply(slot,1,end,1,0);
+#else
+        (void)ptr;
+#endif
         if (slot==2 || slot==8) {
             d->vendor_id=slot==2 ? 0x13fe : 0x05ac;
             d->product_id=slot==2 ? 0x6700 : 0x8406;
@@ -143,12 +166,31 @@ int main(int argc,char **argv) {
     populate();
     assert(usb_trace.count==14 && usb_trace.slots==8);
     if (!fixture) faults();
+#ifdef SRVROS_PRO112_USBEVENTS
+    struct xhci_device *input=&xhci.devices[6],*hub=&xhci.devices[2];
+    input_request(input,true);
+    input_request(input,false);
+    hub_request();
+    if (!fixture) event_faults();
+#endif
     pro112_usb_check(0);
     assert(accepted==1 && !refused);
     for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
     assert(usb_trace.wraps==2);
+#ifdef SRVROS_PRO112_USBEVENTS
+    transfer_reply(7,3,input->trackpad.trb,13,4);
+    input->trackpad.pending=false;
+    transfer_reply(3,1,hub->control_td[2],1,0);
+    hub->control_pending=hub->hub_status_pending=false;
+#endif
     pro112_usb_check(1);
     assert(accepted==2 && !refused);
+#ifdef SRVROS_PRO112_USBEVENTS
+    struct xhci_trb duplicate=reply(32,7,3,input->trackpad.trb,13,4);
+    event_observe(&duplicate);
+    assert(event_trace.fault==6);
+    if (!fixture) puts("PASS completion matching, short control data, outstanding hub and input, stale events");
+#endif
     if (!fixture) puts("Pro11,2 checked 63 pages, command contexts, transfer lengths and ring wraps");
     return 0;
 }

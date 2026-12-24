@@ -5000,6 +5000,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_peer_private_kernel(self):
         self.check_pro112_private_kernel("peer")
 
+    def test_pro112_usbevents_private_kernel(self):
+        self.check_pro112_private_kernel("usbevents")
+
     def test_pro112_irqquiet_private_kernel(self):
         self.check_pro112_private_kernel("irqquiet")
 

@@ -12,6 +12,7 @@ from pro112_census import BRIDGES, PINS
 from pro112_peer_routes import CARD, IDENTITY, SATA, USB
 from pro112_recovery_paths import audit
 import pro112_irq_quiet
+import pro112_usb_events
 import pro112_usb_plan
 import pro112_usb_span
 
@@ -95,7 +96,7 @@ def verify(root, payloads):
         return json.loads((root / (name + ".json")).read_text())
 
     run = read("run")
-    verifier = next((profile for profile in (pro112_irq_quiet, pro112_usb_span, pro112_usb_plan)
+    verifier = next((profile for profile in (pro112_usb_events, pro112_irq_quiet, pro112_usb_span, pro112_usb_plan)
                      if list(profile.MARKERS) == run["expected_receipts"]), None)
     require(verifier is not None, "unknown USB hold profile")
     result = verifier.verify_return(root, payloads)
