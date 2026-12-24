@@ -3430,7 +3430,12 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_PEER
 #ifdef SRVROS_PRO112_SAMPLE
         extern bool haswell_air61_register_sample(void);
+#ifdef SRVROS_PRO112_VTD_STATE
+        boot_status("Pro11,2: reading VT-d fault, queue and interrupt state twice\n");
+        console_write("pro112-vtdstate: unit=1 passes=2 slots=27 writes=0 fence=0 attach=0\n");
+#else
         boot_status("Pro11,2: checking Wi-Fi VT-d translation status twice, read only\n");
+#endif
 #else
         extern bool haswell_air61_read_qualify(void);
         boot_status("Pro11,2: checking Wi-Fi VT-d mapping and removal without register loads\n");

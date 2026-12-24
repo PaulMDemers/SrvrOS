@@ -79,9 +79,11 @@ def firmware(reader, *, pro112=False):
     return proof
 
 
-def decode_gate(r, root, hhdm, begin, end, *, pro112=False, read_series=False):
+def decode_gate(r, root, hhdm, begin, end, *, pro112=False, read_series=False, vtd_state=False):
     phases, fw_bytes, config, selectors, efer_reads, reads0, reads1 = r.take('7I')
-    if (phases, fw_bytes, config, selectors, efer_reads) != (2, 3996 if read_series else 1840, 20, 40, 2): raise ValueError('fresh gate accounting')
+    if vtd_state and not (read_series and pro112): raise ValueError('invalid inventory gate')
+    expected_bytes = 6936 if vtd_state else 3996 if read_series else 1840
+    if (phases, fw_bytes, config, selectors, efer_reads) != (2, expected_bytes, 20, 40, 2): raise ValueError('fresh gate accounting')
     efer = r.take('2Q'); mcfg_pa = r.take('2Q'); mcfg = [r.raw(60), r.raw(60)]
     if efer[0] != efer[1] or efer[0] & ~0xd01 or efer[0] & 0xd00 != 0xd00: raise ValueError('NX enabled')
     if mcfg[0] != mcfg[1] or hashlib.sha256(mcfg[0]).hexdigest() != MCFG_PIN or mcfg_pa[0] != mcfg_pa[1]: raise ValueError('MCFG pin/endpoints')

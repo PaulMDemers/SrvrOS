@@ -13,15 +13,15 @@ OFFSETS=(0x1c,0,0x0c,8,0x0c,0x14,0x10,0x14,0x24,0x20,0x24,0x1c)
 PRO_RECEIPT_CAP=100000
 PRO_RAW_CAP=136000
 
-def _pass(data, sampled=False, *, pro112=False, peer=False):
+def _pass(data, sampled=False, *, pro112=False, peer=False, vtd_state=False):
     if peer and not pro112:raise ValueError('peer requires Pro profile')
     target = PA+4096 if peer else PA
     r=Reader(data)
-    if r.raw(8)!=((b'R3PAS112' if sampled else b'R0PAS112') if pro112 else b'R2PASS61' if sampled else b'R1PASS61'):raise ValueError('window version')
+    if r.raw(8)!=(b'R4PAS112' if vtd_state else (b'R3PAS112' if sampled else b'R0PAS112') if pro112 else b'R2PASS61' if sampled else b'R1PASS61'):raise ValueError('window version')
     state,=r.take('I')
     owner,epoch,root,pdpt,pd,pt,hhdm,begin,end=r.take('9Q')
     words,writes,parents,unlinks,invalidations,frees=r.take('6I')
-    if state!=4 or owner!=(0x61697273616d70 if sampled else 0x61697272656164) or not 0<epoch<=begin<end or end-begin>=100000 or not 0<words<=65536 or (writes,parents,unlinks,invalidations,frees)!=(1026,1,1,2,2) or r.take('3B')!=(1,1,0):raise ValueError('retired lifetime')
+    if state!=4 or owner!=(0x61697273616d70 if sampled else 0x61697272656164) or not 0<epoch<=begin<end or end-begin>=100000 or not 0<words<=(68161 if vtd_state else 65536) or (writes,parents,unlinks,invalidations,frees)!=(1026,1,1,2,2) or r.take('3B')!=(1,1,0):raise ValueError('retired lifetime')
     if len({root,pdpt,pd,pt})!=4 or any(not p or p&4095 or p>=1<<39 or p in (PA,PA+4096) for p in (root,pdpt,pd,pt)):raise ValueError('frames')
     if not hhdm or hhdm&4095 or hhdm>>47!=0x1ffff or hhdm+((1<<39)-1)>=1<<64:raise ValueError('HHDM')
     root0,pdpt0=r.words(512),r.words(512)
@@ -40,7 +40,7 @@ def _pass(data, sampled=False, *, pro112=False, peer=False):
     raw0,raw1=r.raw(b0),r.raw(b1)
     if raw0!=raw1:raise ValueError('raw census changed')
     graph=decode_pages(raw0,pages)
-    g=decode_gate(r,root,hhdm,begin,end,pro112=pro112,read_series=True);catalog=g['catalog']
+    g=decode_gate(r,root,hhdm,begin,end,pro112=pro112,read_series=True,vtd_state=vtd_state);catalog=g['catalog']
     def ram(page,owned=False):
         rows=[x for x in catalog if x[0]<page+4096 and page<x[0]+x[1]]
         if len(rows)!=1 or not rows[0][0]<=page<page+4096<=sum(rows[0][:2]) or rows[0][2] not in ((0,) if owned else (0,2,3,5,6)):raise ValueError('RAM provenance')
@@ -74,9 +74,9 @@ def _pass(data, sampled=False, *, pro112=False, peer=False):
     if not g['cpus'][0]['pm_us'][1]<=cb<cf<=g['firmware'][1]['samples'][0]['pm_us'][0]:raise ValueError('fresh census ordering')
     return dict(hhdm=hhdm,_cache_raw=g['cache_raw'],pd=pd,pt=pt,pdpt=pdpt,_policy=g['policy'][0],_mcfg_pa=g['mcfg_pa'][0],_root_words=root0,root=root,epoch=epoch,begin=begin,end=end,words=words,pages=pages,raw_bytes=len(data),census_bytes=b0,retirement_verified=True,claim_released=True,target_reads=0,target_writes=0,register_read_authorized=False,hardware_authority=False,ownership=False,_graph=graph,_cpus=g["cpus"],_firmware=g["firmware"],_controls=(g["efer"][0],g["policy"][0][0],g["policy"][0][1]))
 
-def pack(raw, sampled=False, *, pro112=False):
+def pack(raw, sampled=False, *, pro112=False,vtd_state=False):
     if not 0<len(raw)<=(PRO_RAW_CAP if pro112 else RAW_CAP):raise ValueError('raw bound')
-    out=bytearray(((b'Z3PRO112' if sampled else b'Z0PRO112') if pro112 else b'Z2AIR610' if sampled else b'Z1AIR610')+struct.pack('<I',len(raw)))
+    out=bytearray((b'Z4PRO112' if vtd_state else (b'Z3PRO112' if sampled else b'Z0PRO112') if pro112 else b'Z2AIR610' if sampled else b'Z1AIR610')+struct.pack('<I',len(raw)))
     def zeros(at):
         end=at
         while end<len(raw) and raw[end]==0 and end-at<32767:end+=1
@@ -93,10 +93,10 @@ def pack(raw, sampled=False, *, pro112=False):
     if len(out)>(PRO_RECEIPT_CAP if pro112 else RECEIPT_CAP):raise ValueError('wire bound')
     return bytes(out)
 
-def unpack(blob, sampled=False, *, pro112=False):
+def unpack(blob, sampled=False, *, pro112=False,vtd_state=False):
     if not 12<=len(blob)<=(PRO_RECEIPT_CAP if pro112 else RECEIPT_CAP):raise ValueError('wire bound')
     r=Reader(blob)
-    if r.raw(8)!=((b'Z3PRO112' if sampled else b'Z0PRO112') if pro112 else b'Z2AIR610' if sampled else b'Z1AIR610'):raise ValueError('compression version')
+    if r.raw(8)!=(b'Z4PRO112' if vtd_state else (b'Z3PRO112' if sampled else b'Z0PRO112') if pro112 else b'Z2AIR610' if sampled else b'Z1AIR610'):raise ValueError('compression version')
     size,=r.take('I')
     if not 0<size<=(PRO_RAW_CAP if pro112 else RAW_CAP):raise ValueError('raw bound')
     out=bytearray()
@@ -104,16 +104,22 @@ def unpack(blob, sampled=False, *, pro112=False):
         code,=r.take('H');n=code&32767
         if not n or n>size-len(out):raise ValueError('run bound')
         out+=bytes(n) if code&32768 else r.raw(n)
-    if r.at!=len(blob) or pack(out,sampled,pro112=pro112)!=blob:raise ValueError('noncanonical compression')
+    if r.at!=len(blob) or pack(out,sampled,pro112=pro112,vtd_state=vtd_state)!=blob:raise ValueError('noncanonical compression')
     return bytes(out)
 
 def decode(blob,session):
     return _decode(blob,session,False)
 
-def _decode(blob,session,sampled,*,pro112=False,peer=False):
+def _decode(blob,session,sampled,*,pro112=False,peer=False,vtd_state=False):
     if not re.fullmatch(r'session-[0-9a-f]{16}-[0-9a-f]{2}',session):raise ValueError('session grammar')
-    raw=unpack(blob,sampled,pro112=pro112);r=Reader(raw)
-    if r.raw(8)!=((b'R3PRO112' if sampled else b'R0PRO112') if pro112 else b'R2AIR610' if sampled else b'R1AIR610') or r.raw(27)!=session.encode():raise ValueError('series identity')
+    offsets=OFFSETS
+    if vtd_state:
+        if not (sampled and pro112 and peer):raise ValueError('Pro include-all observation only')
+        from pro112_vtd_state import EXTRA,decode
+        offsets+=EXTRA
+    count=len(offsets)
+    raw=unpack(blob,sampled,pro112=pro112,vtd_state=vtd_state);r=Reader(raw)
+    if r.raw(8)!=(b'R4PRO112' if vtd_state else (b'R3PRO112' if sampled else b'R0PRO112') if pro112 else b'R2AIR610' if sampled else b'R1AIR610') or r.raw(27)!=session.encode():raise ValueError('series identity')
     owner,epoch,root,begin,end,gap=r.take('6Q')
     started,retired,spins=r.take('3I')
     if owner!=(0x61697273616d70 if sampled else 0x61697272656164) or not 0<epoch<=begin<end or (started,retired)!=(2,2) or spins>1000000 or not 20000<=gap<=100000:raise ValueError('series bounds')
@@ -121,27 +127,27 @@ def _decode(blob,session,sampled,*,pro112=False,peer=False):
     for index in range(2):
         size,=r.take('I')
         if not 0<size<=(60000 if pro112 else 33000):raise ValueError('pass extent')
-        p=_pass(r.raw(size),sampled,pro112=pro112,peer=peer)
+        p=_pass(r.raw(size),sampled,pro112=pro112,peer=peer,vtd_state=vtd_state)
         if p['root']!=root or p['epoch']!=epoch+index:raise ValueError('pass binding')
         slots,coalescings,first,last=r.take('IIQQ')
         costs=r.take('7I');times=r.take('3Q');ram_steps,=r.take('Q')
         if not ram_steps:raise ValueError('RAM classifier accounting')
-        if slots!=12 or coalescings!=1 or not p['begin']<=times[0]<=times[1]<=times[2]<=first<last<=p['end']:raise ValueError('slot/lifetime ordering')
+        if slots!=count or coalescings!=1 or not p['begin']<=times[0]<=times[1]<=times[2]<=first<last<=p['end']:raise ValueError('slot/lifetime ordering')
         if costs[6]!=3*p['pages']*512 or costs[4]<costs[6] or costs[1]<p['words']+costs[6] or costs[2]<costs[1] or costs[3]<costs[1] or costs[5]!=1028 or not costs[0]:raise ValueError('cost accounting')
         if not p['_cpus'][1]['pm_us'][1]<=first:raise ValueError('fresh pre-slot gate')
         path=(p['_root_words'][384],p['pd']|0x23,p['pt']|0x23,LEAF+4096 if peer else LEAF)
         observations=[];values=[];load_times=[]
         admissions=[]
         if sampled:
-            if r.take('2I')!=(12,12) or r.take('I')!=(13,):raise ValueError('read attempt/count')
-            for index in range(13):
+            if r.take('2I')!=(count,count) or r.take('I')!=(count+1,):raise ValueError('read attempt/count')
+            for index in range(count+1):
                 attempted,=r.take('B');msrs,efer_reads=r.take('2I');efer,=r.take('Q');c=r.take('6I6Q4I43Q')
                 base=p['_cache_raw'][1]
                 if attempted!=1 or not 0<msrs<=49 or msrs!=c[13] or efer_reads!=1 or efer!=p['_controls'][0] or any(c[j]!=base[j] for j in range(len(c)) if j not in (10,11)):
                     raise ValueError('fresh slot cache/NX snapshot')
                 if not p['begin']<=c[10]<=c[11]<=p['end']:raise ValueError('cache sample lifetime')
                 admissions.append(dict(msr_reads=msrs,efer_reads=efer_reads,efer=efer,raw=c,begin=c[10],end=c[11]))
-        for offset in OFFSETS:
+        for offset in offsets:
             observed,=r.take('I');before=r.take('4Q');after=r.take('4Q')
             if observed!=offset or before!=path or after!=path:raise ValueError('exact per-slot path')
             observations.append((observed,before,after))
@@ -151,13 +157,14 @@ def _decode(blob,session,sampled,*,pro112=False,peer=False):
                 values.append((observed,value));load_times.append((lb,le))
         if sampled:
             from haswell_vtd_read_lifetime_audit import sample_words
-            sample_words(values)
+            if vtd_state:decode(values)
+            else:sample_words(values)
             if load_times[0][0]!=first or load_times[-1][1]!=last:raise ValueError('read endpoints')
             if admissions[0]['begin']<p['_cpus'][1]['pm_us'][1]:raise ValueError('stale first cache admission')
             for i,(lb,le) in enumerate(load_times):
                 if admissions[i]['end']>lb or (i and admissions[i]['begin']<load_times[i-1][1]):raise ValueError('cache/load ordering')
-            if admissions[12]['begin']<last:raise ValueError('post-batch cache ordering')
-            p.update(raw_sample=values,load_times=load_times,target_reads=12,target_attempts=12,cache_admissions=admissions)
+            if admissions[count]['begin']<last:raise ValueError('post-batch cache ordering')
+            p.update(raw_sample=values,load_times=load_times,target_reads=count,target_attempts=count,cache_admissions=admissions)
         p.update(slot_begin=first,slot_end=last,cost=costs,timing=times,ram_steps=ram_steps,slots=observations)
         passes.append(p)
     if r.at!=len(raw):raise ValueError('trailing series')
@@ -171,7 +178,7 @@ def _decode(blob,session,sampled,*,pro112=False,peer=False):
         if i not in (10,11,15,16) and x!=y:raise ValueError('changed pass cache')
     if a['_graph']!=b['_graph']:raise ValueError('changed borrowed graph')
     if sampled and a['raw_sample']!=b['raw_sample']:raise ValueError('changed raw sample')
-    return dict(status='RETAINED_QUALIFICATION_OBSERVATION',session=session,root=root,epoch=epoch,begin=begin,end=end,gap_us=gap,passes=passes,raw_payload=raw,wire_bytes=len(blob),target_reads=24 if sampled else 0,target_writes=0,source_completed=False,native_accepted=False,register_read_authorized=False,hardware_authority=False,ownership=False)
+    return dict(status='RETAINED_QUALIFICATION_OBSERVATION',session=session,root=root,epoch=epoch,begin=begin,end=end,gap_us=gap,passes=passes,raw_payload=raw,wire_bytes=len(blob),target_reads=2*count if sampled else 0,target_writes=0,source_completed=False,native_accepted=False,register_read_authorized=False,hardware_authority=False,ownership=False)
 
 
 def read_result(text,ecam_text,exit_text,session):

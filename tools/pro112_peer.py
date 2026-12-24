@@ -18,6 +18,9 @@ DONE = "pro112-peer: unit=1 attempted=1 retired=1 reads=0 writes=0 attach=0"
 SAMPLED = "pro112-peer: unit=1 attempted=1 retired=1 sample=1 writes=0 attach=0"
 
 
+STATE = "pro112-vtdstate: unit=1 passes=2 slots=27 writes=0 fence=0 attach=0"
+
+
 def translation(rows):
     status = decode_sample(rows)
     raw = status["raw"]
@@ -28,14 +31,22 @@ def translation(rows):
     return status, ("requester_context_unverified" if enabled else "translation_disabled_at_samples")
 
 
-def verify(folder, *, sample=False):
+def verify(folder, *, sample=False, vtd_state=False):
+    require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
     boundaries = pro112_aer.compare(boot, final)
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require([line for line in log.splitlines() if line.startswith("pro112-vtdstate:")] ==
+                ([STATE] if vtd_state else []), "unexpected register inventory")
         require([line for line in log.splitlines() if line.startswith("pro112-peer:")] == [done]
                 and log.index(pro112_alias.DONE) < log.index(done), "missing or refused peer check")
+        if vtd_state:
+            require(log.index(STATE) < log.index(pro112_alias.DONE) and
+                    not any(line.startswith(("pro112-fence:", "pro112-fence-end:", "pro112-route:",
+                                             "pro112-barmap:", "pro112-selector:")) for line in log.splitlines()),
+                    "mixed diagnostic or late register inventory")
     early = pro112_ecam.verified_receipt(folder, peer=True)
     alias = pro112_alias.census(boot)
     require(early["root"] == alias["root"], "changed ECAM root")
@@ -43,13 +54,19 @@ def verify(folder, *, sample=False):
     hits = pro112_alias.inspect_graph(alias, cache["cpu_samples"][0])["drhd_aliases"]
     require(not hits["0xfed90000"] and not hits["0xfed91000"], "prior DRHD alias")
     envelope = sampler.envelope if sample else qualification_envelope
-    proof = envelope((folder/"window.log").read_text(), final, folder.name, pro112=True, peer=True)
+    opts = {"vtd_state": True} if vtd_state else {}
+    proof = envelope((folder/"window.log").read_text(), final, folder.name, pro112=True, peer=True, **opts)
     require("passes" in proof and proof["root"] == alias["root"], "window or root")
     result = bind_source(proof, alias, cache, firmware(boot, completion=CACHE_DONE), folder.name)
     isolation = "unverified"
     if sample:
-        result = sampler.sampled(result)
-        result["include_all"], isolation = translation(result["raw_samples"][0])
+        result = sampler.sampled(result, **opts)
+        rows = result["raw_samples"][0]
+        if vtd_state:
+            from pro112_vtd_state import decode
+            result["inherited_registers"] = decode(rows)
+            rows = rows[:12]
+        result["include_all"], isolation = translation(rows)
     fields = ("begin", "end", "pages", "words", "target_reads", "retirement_verified", "claim_released")
     if sample:
         fields += ("slot_begin", "slot_end")

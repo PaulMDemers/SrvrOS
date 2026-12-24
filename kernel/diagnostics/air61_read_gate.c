@@ -75,7 +75,7 @@ AIR61_SAMPLE_CODE bool haswell_air61_read_qualify(void){
 #ifdef SRVROS_AIR61_REGISTER_SAMPLE
   for(unsigned p=0;p<2;p++){const struct air61_read_pass_result *v=vmm_air61_read_window_pass(p);
    console_printf("sample-count: pass=%u attempts=%u reads=%u\n",(uint64_t)p,(uint64_t)v->attempts,(uint64_t)v->reads);
-   for(unsigned i=0;i<v->attempts && i<12;i++)console_printf("sample-raw: pass=%u slot=%u offset=%x value=%x begin=%u end=%u\n",(uint64_t)p,(uint64_t)i,(uint64_t)v->offsets[i],(uint64_t)v->values[i],v->load_begin[i],v->load_end[i]);
+   for(unsigned i=0;i<v->attempts && i<AIR61_READ_SLOTS;i++)console_printf("sample-raw: pass=%u slot=%u offset=%x value=%x begin=%u end=%u\n",(uint64_t)p,(uint64_t)i,(uint64_t)v->offsets[i],(uint64_t)v->values[i],v->load_begin[i],v->load_end[i]);
   }
   console_write("Read-only sample stopped. Ownership retained; no clients or USB reuse. Photograph then restart Ubuntu.\n");console_sync();
 #else

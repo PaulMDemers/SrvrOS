@@ -167,7 +167,13 @@ static AIR61_SAMPLE_CODE bool eg_ram_page(void *ctx,uint64_t pa) {
 #endif
 }
 static AIR61_SAMPLE_CODE bool eg_copy(uint64_t pa,uint8_t *out,unsigned length) {
- if(length>4096-eg.firmware_bytes)return eg_fail("firmware-byte-cap",1,0,0,4096,eg.firmware_bytes+length);
+#if defined(SRVROS_PRO112_VTD_STATE) && defined(SRVROS_AIR61_WINDOW_GATE)
+ const unsigned cap=AIR61_READ_FIRMWARE_BYTES;
+#else
+ const unsigned cap=4096;
+#endif
+ if(eg.firmware_bytes>cap || length>cap-eg.firmware_bytes)
+  return eg_fail("firmware-byte-cap",1,0,0,cap,eg.firmware_bytes+length);
  eg.firmware_bytes+=length;
 #ifdef SRVROS_AIR61_WINDOW_GATE
  return vmm_air61_window_copy_ram(pa,out,length);

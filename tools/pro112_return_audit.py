@@ -67,6 +67,8 @@ def ubuntu(run, before, after, baseline, service):
 class PayloadAudit:
     """Recheck local archives without following paths from the trial records."""
 
+    required = frozenset({"exit.log", "pro112-fence:", "pro112-fence-end:"})
+
     def __init__(self, archive):
         import hardware_boot
         self.boot = hardware_boot
@@ -105,7 +107,7 @@ class PayloadAudit:
                 "reused Ubuntu start or return")
         markers = run["expected_receipts"]
         require(markers and len(set(markers)) == len(markers) and
-                {"exit.log", "pro112-fence:", "pro112-fence-end:"} <= set(markers), "incomplete receipt list")
+                self.required <= set(markers), "incomplete receipt list")
         actual = self.observed(markers, data)
         for saved in (live, replay):
             require(saved.keys() == actual.keys() and all(saved[k] is v for k, v in actual.items()),
@@ -123,7 +125,8 @@ class PayloadAudit:
                     complete_marker_sets=len(self.returns) - len(self.missing), incomplete=self.missing)
 
 
-def verify(root, payloads=None):
+def return_evidence(root):
+    """Check the common archive and boot pair before the profile-specific replay."""
     def read(name):
         return json.loads((root / name).read_text())
 
@@ -154,6 +157,12 @@ def verify(root, payloads=None):
     after = read("ubuntu-after.json")
     verdict = ubuntu(run, read("ubuntu-before.json"), after, before,
                      service[0] if service else None)
+    return folder, run, logs, live, replay, after, verdict
+
+
+def verify(root, payloads=None):
+    folder, run, logs, live, replay, after, verdict = return_evidence(root)
+    session = live["session"]
     row = pro112_fence.verify(folder)
     route = "pro112-route:" in run.get("expected_receipts", [])
     seen = any(b"pro112-route:" in logs[name] for name in ("boot.log", "exit.log"))
