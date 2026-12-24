@@ -3942,7 +3942,7 @@ The Air6,1 fixture checks separate routes for two identical SuperSpeed
 disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
 for Ubuntu launcher tests without attaching drives or modifying GRUB.
 
-Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools and mtools installed.
+Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools, mtools and e2fsprogs installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
 
@@ -3978,6 +3978,16 @@ a host block device. Run the following variants individually after `make all`.
   without selecting a workspace. It checks that the monitor can still
   start with only the system mounted before `usbmedia` requests all four volumes,
   then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree fat16-ext` boots with a workspace
+  and four removable disks. FAT16 and ext4 use MBR partitions, ext2 and ext3
+  use whole disks. The guest checks automatic writable mounts, creates and
+  replaces files, renames them, ejects, reconnects, reads back and writes
+  again. A journal-free ext4 disk must mount read-only and reject a write.
+  The host checks that this disk and the workspace are unchanged and uses
+  fsck.fat, mtools, e2fsck and debugfs to verify the four writable disks.
+* `python3 tools/usb_hotplug_smoke.py --desktop-fs ext4` exercises New folder
+  and Eject in Files, reopens the disk after insertion and checks the
+  directory offline. Repeat with `fat16`, `ext2` and `ext3`.
 * `python3 tools/usb_hotplug_smoke.py --tree writes` creates and replaces a
   file on each spare. It safely ejects and reconnects each device, reads
   the contents under new mount numbers and creates a second file. It
