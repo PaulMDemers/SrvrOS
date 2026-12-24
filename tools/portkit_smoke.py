@@ -51,6 +51,14 @@ def exercise(args):
             shutil.copyfile(ROOT / "tools/srvrdbg" / name, src / name)
         for name in ("test_dlfcn_module.c", "test_dlfcn_guest.c", "test_dlfcn_client.c"):
             shutil.copyfile(ROOT / "tools" / name, src / name)
+        if args.gnu:
+            # Take only the guest-built tools. The driver and loader must
+            # be built from the current sources with the boot image's cc.
+            shutil.copyfile(ROOT / "ports/srvros/gcc/driver.c", src / "driver.c")
+            with read_disk(args.gnu) as sdk:
+                for name in ("gcc/cc1", "bin/gas", "bin/gld"):
+                    (src / name).parent.mkdir(exist_ok=True)
+                    (src / name).write_bytes(sdk.read("sdk/" + name))
         generate(ROOT / "tools/mk_exfat_image.py", disk, "--work-disk", "--sdk=" + str(src))
     with disk.open("r+b") as stream, mmap.mmap(stream.fileno(), 0) as data:
         fs = ExfatFixture(data[:512])
@@ -78,6 +86,14 @@ def exercise(args):
                                     [b"DLFCN_SMOKE_OK", b"DLFCN_IMPORTS_OK"]))
         if not ok:
             raise RuntimeError("guest probe failed on " + evidence.name)
+        if args.gnu:
+            if evidence.name == "create":
+                program = "/fat/bin/sh /devkit/sdk/gnu-modules.sh"
+            else:
+                program = ("/devkit/sdk/gnu-test /devkit/sdk/gnu-add.so "
+                           "/devkit/sdk/gnu-client.so /devkit/sdk/gnu-plugin.so")
+            if not check_program(serial, wait, output, program, [b"DLFCN_IMPORTS_OK", b"DLFCN_SMOKE_OK"]):
+                raise RuntimeError("GNU library test failed on " + evidence.name)
         check_debugger(wait, serial)
         sync_disks(serial, wait, ["/devkit"])
 
@@ -104,4 +120,5 @@ if __name__ == "__main__":
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--kvm", action="store_true")
+    parser.add_argument("--gnu", type=Path, help="read cc1, gas and gld from a guest-built developer disk")
     exercise(parser.parse_args())

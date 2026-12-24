@@ -207,9 +207,9 @@ sh /devkit/os/tools/selfhost/native/fetch.sh
 
 Wait for `NATIVE_FETCH_READY`. The checkout can be quiet for many minutes.
 [fetch.sh](../tools/selfhost/native/fetch.sh) follows the parent gitlinks
-for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise, zlib and Lua. It also clones
+for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise, zlib, Lua and One True Awk. It also clones
 the pinned Limine protocol header, libarchive/bzip2 and XZ Embedded
-from GitHub. Only the dependencies required to build the image are needed.
+from GitHub. The Lua and Awk trees supply native package recipes.
 Use trusted repositories. The guest compiles and executes their contents.
 
 On a fresh boot with these checkouts already present, start here.

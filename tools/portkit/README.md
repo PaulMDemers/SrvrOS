@@ -28,8 +28,14 @@ srvrports check flex
 
 For the two-volume checkout, start with
 `sh /devkit/os/tools/portkit/build.sh` instead. All other commands are the same.
+
+The bootstrap compiles a private TinyCC driver from the image's own SDK
+in `/build/portkit-bin`. The package manager puts this directory first
+on the recipe PATH. The driver links applications above the ordinary
+stack so the kernel selects the higher stack and leaves more heap
+space for large programs. The system compiler stays at `/fat/bin/cc`.
 These recipes use sources from the Git checkouts, including the Lua
-and zlib submodules. Use the full `/out/local/bin/` path for a program
+and zlib submodules and One True Awk. Use the full `/out/local/bin/` path for a program
 that also has a shell built-in or system version.
 The bootstrap compiles [unpack](unpack/README.md) and the package driver
 from C sources. `list` shows the supported recipes and prerequisites.
@@ -96,6 +102,41 @@ The new image runs the CLI with the active system trust bundle. If a
 release host is unavailable, already cached releases and the bundled
 recipes remain usable.
 
+## Development tools
+
+The matching [catalog](../../ports/srvros/portkit/PORT.md) contains 33
+packages. Pick a group for the current session. Each command builds
+prerequisites first and validates the declared products. When several
+roots need the same prerequisite, put them on one command line to build
+it once. For example, this installs the parser and filter tools.
+
+```sh
+srvrports install awk jq bison
+srvrports check awk jq bison
+awk 'BEGIN {print 6*7}'
+jq -M -n '6*7'
+```
+
+| Command | What it builds |
+| --- | --- |
+| `srvrports install meson` | Python with SQLite and zlib, Samurai and Meson |
+| `srvrports install automake` | Dash, sed, Perl, M4, Byacc, Awk, Autoconf and Automake |
+| `srvrports install git` | An independent build of Git with HTTPS |
+| `srvrports install gdb` | GDB for ELF, symbol and disassembly inspection |
+| `srvrports install gcc` | Python prerequisites and the C and C++ compilers |
+| `srvrports install ninja cmake` | The GCC prerequisites, uClibc++, Ninja and CMake |
+
+The live `/build` filesystem holds 512 MiB including the onboard SDK.
+Use a fresh boot for each large group. Keep the same persistent volume
+at `/out`, then rerun the bootstrap and export PATH. Existing installations
+are checked against receipts. A recipe can still need a prerequisite
+in its private build directory, so installing more packages may rebuild
+those inputs. Each completed package has its own receipt and rollback
+scope. A later error leaves completed prerequisites installed.
+
+For interactive C debugging, see the [source checkpoint debugger](../srvrdbg/README.md).
+Use `python3 -B -S -m pdb script.py` for Python source debugging.
+
 ## Tests from the SrvrOS checkout
 
 Use the pinned XZ Embedded and bzip2 trees from the native source build
@@ -130,3 +171,30 @@ For a second check of an installed volume use its `work.exfat` as the
 second argument and select `--installed`. Add `--cached` when the volume
 also has the seven external recipes installed. This mode runs just the
 offline reboot and receipt checks, again on a private copy.
+
+
+For the additional offline groups, use `--suite parsers`, `--suite python`,
+`--suite debug`, `--suite network`, `--suite autotools`, `--suite compiler`
+or `--suite cpp`. Each run uses its own new evidence directory.
+The network group compiles Git and checks a local repository offline.
+The Python and compiler groups include a scripted Python debugging
+session after reboot. The C++ group includes the compiler checks.
+
+Repeat `--suite` to retain the same private source volume between
+builds. Each group gets a fresh boot. A final offline session checks
+all selected packages together. This example tests the parsers and Python.
+
+```sh
+tools/host-env.sh make smoke-portkit-packages SELFHOST_KVM=1 \
+  SELFHOST_USB_IMG=build/review/git-selfhost/srvros.img \
+  PORTKIT_SOURCES=build/review/git-selfhost/work.exfat \
+  PORTKIT_PACKAGES_EVIDENCE=build/review/portkit-combined \
+  PORTKIT_SUITES="parsers python"
+```
+
+For all catalog entries, give the Python harness `--suite base --suite parsers
+--suite python --suite autotools --suite debug --suite network --suite cpp`
+and either `--fetch` or `--cached`. Only the base install uses networking
+with `--fetch`. The other groups use the source checkout. You can continue
+from a completed run by supplying its `work.exfat` as the new source
+volume. Use `make test-portkit` for the host checks.

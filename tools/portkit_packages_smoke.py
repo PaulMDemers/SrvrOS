@@ -5,14 +5,18 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from devkit_smoke import check_program
+from devkit_smoke import check_pdb, check_program
 from exfat_test_image import check_clean_image
 from git_https_smoke import devices, shell
 from git_selfhost_smoke import sync_disks
 from install_devkit_https import read_disk
 from selfhost_smoke import UEFI_LOADER, command, ovmf_args, run_guest
 
-PACKAGES = {"sqlite": ("3.53.1", [b"SQLITE_LIVE_OK"]),
+# Keep each heavy toolchain in a separate volatile build workspace.
+PACKAGES = {"awk": ("20260426", [b"BYACC_LIVE_OK", b"AWK_LIVE_OK"]),
+            "jq": ("1.8.2", [b"JQ_LIVE_OK"]),
+            "bison": ("3.0.5", [b"BISON_SMOKE_OK"]),
+            "sqlite": ("3.53.1", [b"SQLITE_LIVE_OK"]),
             "nano": ("8.4", [b"NANO_PTY_OK", b"NANO_LIVE_OK"]),
             "sed": ("4.1.5", [b"SED_AUTOTOOLS_OK"]),
             "lua": ("5.4.8", [b"LUA_SCRIPT_OK", b"LUA_EMBED_OK", b"LUA_LIVE_OK"]),
@@ -20,13 +24,77 @@ PACKAGES = {"sqlite": ("3.53.1", [b"SQLITE_LIVE_OK"]),
             "minigzip": ("1.3.2", [b"ZLIB_LIVE_OK", b"MINIGZIP_LIVE_OK"]),
             "pkgconf": ("2.5.1", [b"PKGCONF_OK"]),
             "samurai": ("1.3", [b"SAMU_HELLO_OK", b"SAMU_BUILD_OK"]),
-            "flex": ("2.6.4", [b"M4_SMOKE_OK", b"FLEX_SMOKE_42"])}
+            "flex": ("2.6.4", [b"M4_SMOKE_OK", b"FLEX_SMOKE_42"]),
+            "meson": ("0.44.1", [b"CPYTHON_ZLIB_OK", b"CPYTHON_SQLITE_READ_OK",
+                                  b"PYTHON_LIVE_OK", b"MESON_SMOKE_OK", b"MESON_LIVE_OK"]),
+            "gdb": ("7.6.2", [b"GDB_SCRIPT_OK 42"]),
+            "git": ("2.56.1.srvros", [b"GIT_SOURCES_READY", b"git version 2.56.1.srvros", b"GIT_LIVE_OK"]),
+            "automake": ("1.17", [b"PERL_LIVE_OK", b"AUTOCONF_FROZEN", b"AUTOCONF_GENERATED",
+                                  b"AUTOCONF_LIVE_OK", b"AUTOMAKE_GENERATED", b"AUTOMAKE_HELLO_OK",
+                                  b"AUTOMAKE_LIVE_OK"]),
+            "gcc": ("4.2.4", [b"GCC_NATIVE_42", b"CXX_NATIVE_42", b"CXX_VECTOR_42", b"GCC_LIVE_OK"]),
+            "ninja": ("1.7.2", [b"UCLIBCXX_LIVE_OK", b"NINJA_LIVE_OK"]),
+            "cmake": ("2.8.12.2", [b"CMAKE_LIVE_OK"])}
 EXTERNAL = {"bash": ("5.3", [b"BASH_SMOKE_OK"]),
             "bsdtar": ("3.8.12", [b"BSDTAR_SMOKE_OK"]),
             "mpc": ("1.3.1", [b"GMP_LIVE_OK", b"MPFR_LIVE_OK", b"MPC_LIVE_OK"]),
             "binutils": ("2.24", [b"GNU_BINUTILS_OK", b"GNU_MODULE_OK", b"BINUTILS_LIVE_OK"]),
             "muon": ("0.7.1", [b"MUON_BUILD_OK", b"MUON_HEADER_OK", b"MUON_SMOKE_OK"])}
-DEPENDENCIES = {"zlib": "1.3.2", "m4": "1.4.6"}
+SUITES = {
+    "base": "sqlite nano sed lua dash minigzip pkgconf samurai flex",
+    "parsers": "awk jq bison",
+    "python": "meson",
+    "debug": "gdb",
+    "network": "git",
+    "autotools": "automake",
+    "compiler": "gcc",
+    "cpp": "gcc ninja cmake",
+}
+VERSIONS = {"byacc": "20260126", "zlib": "1.3.2", "m4": "1.4.6", "python3": "3.10.19",
+            "perl": "5.38.5", "autoconf": "2.72", "uclibcxx": "0.2.5",
+            "gmp": "6.3.0", "mpfr": "4.2.2"}
+VERSIONS.update({n: v for n, (v, _) in {**PACKAGES, **EXTERNAL}.items()})
+REQUIRES = {
+    "awk": "byacc", "bison": "m4", "minigzip": "zlib", "flex": "m4", "git": "zlib",
+    "meson": "python3 samurai", "python3": "sqlite zlib", "gcc": "python3", "uclibcxx": "gcc",
+    "cmake": "uclibcxx", "ninja": "uclibcxx", "automake": "autoconf", "autoconf": "perl m4 awk",
+    "perl": "dash sed", "bsdtar": "zlib", "mpc": "mpfr", "mpfr": "gmp", "muon": "samurai",
+}
+
+
+def closure(names):
+    result = {}
+    def add(name):
+        if name not in result:
+            result[name] = VERSIONS[name]
+            for prerequisite in REQUIRES.get(name, "").split():
+                add(prerequisite)
+    for name in names:
+        add(name)
+    return result
+
+
+def plan(suites, external=False):
+    """Give each large build a fresh /build but retain /out for the whole run."""
+    groups = {}
+    for suite in suites:
+        roots = SUITES[suite].split()
+        if suite == "base" and external:
+            roots.extend(EXTERNAL)
+        groups[suite] = [roots] if suite == "cpp" else [[name] for name in roots]
+    return groups
+
+
+def installed_roots(disk, names):
+    found = set()
+    with read_disk(disk) as fs:
+        for name in names:
+            try:
+                fs.read("local/receipts/" + name)
+            except StopIteration:
+                continue
+            found.add(name)
+    return found
 
 
 def exercise(args):
@@ -34,9 +102,10 @@ def exercise(args):
     base.mkdir(parents=True)
     disk = base / "work.exfat"
     shutil.copyfile(args.sources, disk)
-    packages = dict(PACKAGES)
-    if args.fetch or args.cached:
-        packages.update(EXTERNAL)
+    groups = plan(args.suite or ["base"], args.fetch or args.cached)
+    recipes = {**PACKAGES, **EXTERNAL}
+    packages = {n: recipes[n] for batch in groups.values() for names in batch for n in names}
+    versions = closure(packages)
     flags = ["-accel", "kvm"] if args.kvm else []
     flags += [*ovmf_args(), "-drive", f"if=none,id=ports,file={disk},format=raw",
               "-device", "virtio-blk-pci,drive=ports,disable-legacy=on", "-nic", "none"]
@@ -49,37 +118,104 @@ def exercise(args):
         if UEFI_LOADER not in output:
             raise RuntimeError("expected source-built UEFI loader")
         command(serial, wait, "mount exfat virtio0 /out", b"type=exfat mode=rw", 240)
-        if evidence.name == "install":
+        if suite is not None:
             program("/fat/bin/sh /out/os/tools/portkit/build.sh single",
                     [b"minigzip 1.3.2 requires zlib", b"flex 2.6.4 requires m4"])
-            if args.fetch:
+            if network:
                 program("/fat/bin/sh -c dhcp", [b"dhcp: 10.0.2.15"])
                 for name in EXTERNAL:
                     program("/build/srvrports fetch " + name, [f"verified {name} {EXTERNAL[name][0]}".encode()])
                     print("Fetched", name, flush=True)
-            for name, (version, markers) in packages.items():
-                program("/build/srvrports install " + name,
-                        [*markers, f"installed {name} {version}".encode()])
-                print("Installed", name, flush=True)
+            # A single invocation shares the work tree of common prerequisites.
+            for names in groups[suite]:
+                expected = []
+                for name in names:
+                    version, markers = packages[name]
+                    if name in existing:
+                        expected.append(f"checked {name} {version}".encode())
+                    else:
+                        expected.extend([*markers, f"installed {name} {version}".encode()])
+                program("/build/srvrports install " + " ".join(names), expected)
+                print("Verified", *names, flush=True)
+                existing.update(closure(names))
             # Save this run's manager for verification with an empty /build.
-            program("/fat/bin/cp /build/srvrports /out/local/bin/srvrports", [])
-            program("/fat/bin/chmod 755 /out/local/bin/srvrports", [])
+            if suite == next(reversed(groups)):
+                program("/fat/bin/cp /build/srvrports /out/local/bin/srvrports", [])
+                program("/fat/bin/chmod 755 /out/local/bin/srvrports", [])
         else:
             for name, (version, _) in packages.items():
                 program("/out/local/bin/srvrports check " + name, [f"checked {name} {version}".encode()])
+            if "python3" in versions:
+                check_pdb(serial, wait, "/out/local/bin/python3", "/out/ports/srvros/python3/smoke.py")
             run = shell(wait, serial, output)
             run("export PATH=/out/local/bin:/fat/bin:/")
             run("export M4=/out/local/bin/m4")
             run("cd /build")
-            run("flex -o again.c /out/ports/srvros/flex/smoke.l")
-            run("cc -o again again.c")
-            run("./again", "FLEX_SMOKE_42")
-            run("samu --version", "1.9.0")
-            run("pkg-config --version", "2.5.1")
-            run("echo retained > text")
-            run("minigzip < text > compressed")
-            run("minigzip -d < compressed > copy")
-            run("cmp text copy")
+            if "parsers" in groups:
+                run("awk 'BEGIN {print 6*7}'", "42")
+                run("jq -M -n '6*7'", "42")
+                run("bison -o parse.c /out/ports/srvros/bison/smoke.y")
+                run("cc -o parse parse.c")
+                run("./parse", "BISON_SMOKE_OK")
+            if "base" in groups:
+                run("flex -o again.c /out/ports/srvros/flex/smoke.l")
+                run("cc -o again again.c")
+                run("./again", "FLEX_SMOKE_42")
+                run("samu --version", "1.9.0")
+                run("pkg-config --version", "2.5.1")
+                run("echo retained > text")
+                run("minigzip < text > compressed")
+                run("minigzip -d < compressed > copy")
+                run("cmp text copy")
+            if "git" in packages:
+                run("/out/local/bin/git --version", "git version 2.56.1.srvros")
+                run("git init repo")
+                run("cd repo")
+                run("echo hello > example")
+                run("git add example")
+                run("git ls-files", "example")
+                run("cd /build")
+            if "automake" in packages:
+                run("cp /out/ports/srvros/perl/smoke.pl smoke.pl")
+                run("perl smoke.pl", "PERL_STATIC_OK")
+                run("autoconf --version", "autoconf (GNU Autoconf) 2.72")
+                run("automake --version", "automake (GNU automake) 1.17")
+                run("aclocal --version", "aclocal (GNU automake) 1.17")
+                run("mkdir project")
+                run("cd project")
+                run("export recipe=/out/ports/srvros/automake")
+                run("cp $recipe/configure.ac configure.ac")
+                run("cp $recipe/hello.c hello.c")
+                run("sed 's|/devkit/sdk/bin/cc|/fat/bin/cc|' $recipe/Makefile.am > Makefile.am")
+                run("export CONFIG_SHELL=/out/local/bin/dash")
+                run("export SHELL=$CONFIG_SHELL")
+                run("export MAKE=/fat/bin/gmake")
+                run("aclocal")
+                run("automake --add-missing --copy")
+                run("autoconf")
+                run("dash ./configure")
+                run("gmake check-local", "AUTOMAKE_HELLO_OK")
+                run("cd /build")
+            if "gcc" in packages:
+                run("export r=/out/ports/srvros/gcc")
+                run("gcc -O2 -DEXTERNAL -o multi $r/probe.c $r/multiply.c")
+                run("./multi", "GCC_NATIVE_42")
+                run("g++ -O2 -o vector-test $r/container.cpp")
+                run("./vector-test", "CXX_VECTOR_42")
+            if "cmake" in packages:
+                run("ninja --version", "1.7.2")
+                run("export CMAKE_ROOT=/out/local/share/cmake-2.8")
+                run("cmake -P /out/ports/srvros/cmake/smoke.cmake", "-- CMAKE_SCRIPT_OK 2.8.12.2")
+            if "meson" in packages:
+                run("python3 -B -S /out/ports/srvros/python3/smoke.py", "CPYTHON_SMOKE_OK")
+                run("python3 -B -S /out/ports/srvros/python3/sqlite_smoke.py write data.db", "CPYTHON_SQLITE_WRITE_OK")
+                run("export AR=/fat/bin/ar")
+                run("meson setup /out/ports/srvros/meson/demo out")
+                run("samu -C out -j 1")
+                run("./out/hello", "MESON_SMOKE_OK")
+            if "gdb" in packages:
+                run("cc -c -o probe.o /out/ports/srvros/gdb/probe.c")
+                run("gdb -nx -batch -x /out/ports/srvros/gdb/smoke.gdb probe.o", "GDB_SCRIPT_OK 42")
             if "sqlite" in packages:
                 run("sqlite3 -batch -noheader sample.db 'select 6*7;'", "42")
             if "nano" in packages:
@@ -112,21 +248,22 @@ def exercise(args):
             wait(b"srv> ", 60)
         sync_disks(serial, wait, ["/out"])
 
-    sessions = ("reopen",) if getattr(args, "installed", False) else ("install", "reopen")
-    for session in sessions:
+    sessions = [] if args.installed else list(groups)
+    for suite in sessions + [None]:
+        session = "reopen"
+        network = suite == "base" and args.fetch
+        if suite is not None:
+            session = "install" if len(groups) == 1 else "install-" + suite
+            existing = installed_roots(disk, packages)
         logs = base / session
         logs.mkdir()
         with tempfile.TemporaryDirectory() as tmp:
-            hardware = devices(disk, args.kvm) if session == "install" and args.fetch else flags
+            hardware = devices(disk, args.kvm) if network else flags
             run_guest(args.qemu, None, logs, Path(tmp), args.image.resolve(), test,
                       "3072M", usb_boot=True, extra_devices=hardware)
         print(session, "passed", flush=True)
     print(check_clean_image(disk), flush=True)
     with read_disk(disk) as fs:
-        versions = {name: v for name, (v, _) in packages.items()}
-        versions.update(DEPENDENCIES)
-        if "mpc" in packages:
-            versions.update(gmp="6.3.0", mpfr="4.2.2")
         for name, version in versions.items():
             header, *lines = fs.read("local/receipts/" + name).decode("ascii").splitlines()
             if header != name + " " + version or not lines:
@@ -145,12 +282,16 @@ if __name__ == "__main__":
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--kvm", action="store_true")
+    parser.add_argument("--suite", choices=SUITES, action="append",
+                        help="build group, repeat to use one persistent volume (default base)")
     releases = parser.add_mutually_exclusive_group()
     releases.add_argument("--fetch", action="store_true", help="enable networking for the additional pinned releases")
     releases.add_argument("--cached", action="store_true", help="test the additional packages with /out/distfiles populated")
     parser.add_argument("--installed", action="store_true",
                         help="recheck a previously installed work disk, adding --cached for external packages")
     options = parser.parse_args()
+    if options.suite and "base" not in options.suite and (options.fetch or options.cached):
+        parser.error("optional external releases belong to the base suite")
     if options.installed and options.fetch:
         parser.error("--installed only runs offline checks")
     exercise(options)

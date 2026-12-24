@@ -83,13 +83,35 @@ cp payload "$1"
     payload = work / "payload"
     good = b"test release bytes"
     catalog = (ROOT/"ports/srvros/portkit/catalog.h").read_text()
+    # A synthetic recipe exercises the nested data and rollback
+    # beyond the original eight-product limit without unpacking any additional external releases.
+    tree = ports / "upstream/nested/vendor/library"
+    tree.mkdir(parents=True)
+    (tree/"payload").write_bytes(good)
+    (recipes/"nested").mkdir()
+    (recipes/"nested/live.sh").write_text("cmp vendor/library/payload vendor/library/payload\n")
+    source = "vendor/library/payload"
+    outputs = ", ".join(f'{{"{source}", "share/nested/data/{i}"}}' for i in range(80))
+    declaration = "static const struct package catalog[] = {"
+    assert catalog.count(declaration) == 1
+    catalog = catalog.replace(declaration, f"""
+static const struct source nested_files[] = {{
+    {{"{source}", "{hashlib.sha256(good).hexdigest()}"}}, {{NULL, NULL}}
+}};
+{declaration}
+    {{"nested", "1", NULL, "nested", NULL, NULL, nested_files, PRODUCTS({outputs}), NULL, NULL}},
+    {{"diamond", "1", "nested zlib minigzip", "nested", NULL, NULL, nested_files,
+      PRODUCTS({{"vendor/library/payload", "share/diamond"}}), NULL, NULL}},
+    {{"cycle", "1", "cycle", "nested", NULL, NULL, nested_files,
+      PRODUCTS({{"vendor/library/payload", "share/cycle"}}), NULL, NULL}},
+""")
     real = "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
     assert catalog.count(real) == 1
     (work/"catalog.h").write_text(catalog.replace(real, hashlib.sha256(good).hexdigest()))
     paths = {"PORTS": ports, "PREFIX": prefix, "WORK": work,
              "SHELL": "/bin/sh", "TOOLPATH": "/usr/bin:/bin", "CACHE": cache, "CURL": curl}
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Ikernel/include",
-                    f"-I{work}", *[f'-D{key}="{path}"' for key, path in paths.items()],
+                    f"-I{work}", "-Iports/srvros/portkit", *[f'-D{key}="{path}"' for key, path in paths.items()],
                     HERE / "srvrports.c", "kernel/src/sha256.c", "-o", driver], check=True, cwd=ROOT)
 
     def run(*args, error=""):
@@ -99,9 +121,31 @@ cp payload "$1"
             raise RuntimeError(f"{args}: {proc.returncode}\n{proc.stdout[-1600:]}")
         return proc.stdout
 
-    assert "minigzip 1.3.2 requires zlib" in run("list")
+    # Keep the installer, live source suites and checkout pins in sync.
+    import sys
+    sys.path.insert(0, str(HERE.parent))
+    from portkit_packages_smoke import EXTERNAL, REQUIRES, SUITES, VERSIONS, closure, plan
+    groups = plan(SUITES, external=True)
+    names = [n for batch in groups.values() for group in batch for n in group]
+    assert groups["cpp"] == [["gcc", "ninja", "cmake"]]
+    assert all([n] in groups["base"] for n in EXTERNAL)
+    assert plan(["parsers", "python", "parsers"]) == {
+        "parsers": [["awk"], ["jq"], ["bison"]], "python": [["meson"]]}
+    assert closure(names) == VERSIONS
+    installed = {}
+    for line in run("list").splitlines():
+        name, version, *requires = line.split()
+        if name in ("cycle", "nested", "diamond"):
+            continue
+        assert name not in installed and (ROOT/"ports/srvros"/name/"live.sh").is_file(), name
+        assert requires == (["requires", *REQUIRES[name].split()] if name in REQUIRES else []), name
+        installed[name] = version
+    assert installed == VERSIONS
     run("build", "../m4", error="unknown package")
     run("verify", "minigzip")
+    run("verify", "cycle", error="dependency cycle")
+    result = run("verify", "zlib", "diamond", "nested")
+    assert result.count("verified zlib ") == 1 and "verified nested " in result
     helper = ports / "upstream/tinycc/tcc-0.9.27.tar.bz2"
     helper.parent.mkdir()
     shutil.copyfile(ROOT / "ports/upstream/tinycc" / helper.name, helper)
@@ -139,6 +183,7 @@ cp payload "$1"
         source.write_bytes(original + b"X")
         run("build", name, error="source digest mismatch")
         source.write_bytes(original)
+    run("install", "nested", "missing", error="unknown package")
     assert not prefix.exists()
     run("build", "minigzip")
     assert not prefix.exists()
@@ -150,6 +195,32 @@ cp payload "$1"
     assert conflict.read_bytes() == b"retain" and not (prefix / "bin/pkgconf").exists()
     assert not (prefix / "receipts/pkgconf").exists()
     conflict.unlink()
+    nested = prefix / "share/nested/data"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("keep")
+    run("install", "nested", error="cannot create directory")
+    assert nested.read_text() == "keep"
+    nested.unlink()
+    nested.symlink_to(tree, target_is_directory=True)
+    run("install", "nested", error="cannot create directory")
+    assert not (tree / "0").exists()
+    nested.unlink()
+    nested.mkdir()
+    (nested/"79").write_text("keep")
+    run("install", "nested", error="cannot create new file")
+    assert [p.name for p in nested.iterdir()] == ["79"]
+    assert not (prefix/"receipts/nested").exists()
+    (nested/"79").unlink()
+    nested.rmdir()
+    run("install", "nested")
+    run("check", "nested")
+    assert len(list(nested.iterdir())) == 80
+    assert all((nested/str(i)).read_bytes() == good for i in range(80))
+    # A previously installed root must also be materialized exactly once
+    # when another root needs it as a sibling within this invocation.
+    run("install", "zlib")
+    result = run("install", "zlib", "minigzip", "zlib")
+    assert result.count("built zlib in ") == 1 and result.count("installed minigzip ") == 1
     for name in ("minigzip", "pkgconf", "samurai", "flex"):
         run("install", name)
         run("check", name)
@@ -160,6 +231,20 @@ cp payload "$1"
         for line in receipt.read_text().splitlines()[1:]:
             digest, path = line.split("  ")
             assert hashlib.sha256((prefix / path).read_bytes()).hexdigest() == digest
+    command = prefix / "bin/minigzip"
+    command.chmod(0o644)
+    run("check", "minigzip", error="invalid installed file")
+    command.chmod(0o755)
+    original = command.rename(prefix / "backup")
+    command.symlink_to(original)
+    run("check", "minigzip", error="invalid installed file")
+    command.unlink()
+    original.rename(command)
+    run("check", "minigzip")
+    receipt = prefix / "receipts/nested"
+    assert receipt.stat().st_size > 4096
+    receipt.write_bytes(receipt.read_bytes() + b"x")
+    run("check", "nested", error="invalid install receipt")
     (prefix / "include/zlib.h").write_bytes(b"edited")
     run("check", "minigzip", error="invalid install receipt")
     run("install", "minigzip", error="invalid install receipt")

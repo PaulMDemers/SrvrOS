@@ -12989,13 +12989,28 @@ run-devkit-sources: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=r
 run-devkit-sources-single: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on
 run-devkit-sources run-devkit-sources-single: run-selfhost-usb
 
-.PHONY: run-devkit-sources-single smoke-portkit test-native-modules
+.PHONY: run-devkit-sources-single smoke-portkit test-native-modules test-portkit smoke-portkit-packages
 test-native-modules: test-native-cc
 	$(PYTHON) tools/test_dlfcn.py --cc build/ports/tinycc/host-cc
 
+PORTKIT_DEPS ?= build/native-prep
+test-portkit:
+	$(PYTHON) -B tools/test_native_usb_boot.py
+	$(PYTHON) -B tools/srvrdbg/test_host.py
+	$(PYTHON) -B tools/portkit/unpack/test_unpack.py --deps "$(PORTKIT_DEPS)"
+	$(PYTHON) -B tools/portkit/test_ports.py --deps "$(PORTKIT_DEPS)"
+
+PORTKIT_SUITES ?= base
+PORTKIT_SOURCES ?= $(GIT_SELFHOST_DIR)/work.exfat
+PORTKIT_PACKAGES_EVIDENCE ?= build/review/portkit-packages
+smoke-portkit-packages:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_packages_smoke.py \
+	    "$(SELFHOST_USB_IMG)" "$(PORTKIT_SOURCES)" "$(PORTKIT_PACKAGES_EVIDENCE)" --qemu "$(QEMU)" \
+	    $(foreach suite,$(PORTKIT_SUITES),--suite $(suite)) $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
 PORTKIT_EVIDENCE ?= build/review/portkit
 smoke-portkit:
-	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(PORTKIT_GNU_DISK),--gnu "$(PORTKIT_GNU_DISK)")
 
 smoke-devkit: selfhost-sources
 	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/devkit_smoke.py "$(SELFHOST_USB_IMG)" "$(DEVKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
