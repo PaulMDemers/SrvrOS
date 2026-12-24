@@ -8,6 +8,7 @@ submodule files.
 
 | Component | Location / notice | Role |
 | --- | --- | --- |
+| Vue, Vite Vue plugin and VS Code HTML, CSS and JSON language services | [Locked npm graph](userspace/code/web/package-lock.json) and [staging](tools/node_code_web.py), dependency notices in `/vol/code/web-licenses.txt` | Srvr Code web language services and optional Vue workspace |
 | ws 8.19.0 | [Pinned registry client](tools/node_code_debug.py), MIT license staged at `/vol/code/ws/LICENSE` | Optional WebSocket transport for Srvr Code browser debugging |
 | Intel Broadwell context layout | [MIT notice and adaptation](kernel/diagnostics/intel_bdw_bcs_context.c) | Private CPU context register layout cross-checked against Intel Linux v6.12 `intel_lrc.c` |
 | musl float math | [MIT and Sun notices, pinned-source adaptation](userspace/lib/src/posix_math_hyperbolic.c) | `tanhf` and `expm1f` SDK support for ICU; algorithms from Zig 0.15.2 musl |

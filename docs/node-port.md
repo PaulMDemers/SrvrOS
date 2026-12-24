@@ -3309,6 +3309,81 @@ executables like true. When .rodata is empty the application linker
 script now aligns the read-only segment before unwind records so it
 cannot overlap the last executable page.
 
+## Web language support in Srvr Code (M41)
+
+New editor disks include an [offline service bundle](../userspace/code/web/service.mjs).
+The editor loads it on demand in its existing Node process. The original
+TypeScript and Oxlint clients receive only JS, JSX, TS and TSX documents.
+Ctrl Space requests completions, Enter or Tab accepts a suggestion, Ctrl I
+shows hover information and F8 moves to the next problem. The editor
+checks unsaved buffers, including undo and redo.
+
+| Files | Language features |
+| --- | --- |
+| HTML, HTM | Element and attribute completion and hover, tag structure checks with the Vue DOM parser |
+| CSS | Selector, property and value assistance, CSS syntax and lint diagnostics |
+| JSON | Strict syntax, local package.json field descriptions, completions and basic type checks |
+| JSONC, tsconfig and jsconfig | JSON with comments and trailing commas |
+| Vue | Single-file component parsing, script setup bindings, HTML and directive suggestions, embedded CSS checks and completion |
+
+HTML checks focus on structural errors and can flag optional end tags.
+The package schema covers common keys and does not fetch remote schemas.
+Vue support uses the Vue compiler and the HTML and CSS services. It does
+not provide Volar project-wide type checking, preprocessor support or
+source-level debugging of compiled Vue files.
+
+### Running the web workspace
+
+Stage a new disk with Linux Node, npm and the existing Silver image.
+The [runner](../tools/node_code_web.py) uses the locked npm dependency
+graph, disables lifecycle scripts, bundles the services with esbuild
+and includes dependency notices in /vol/code/web-licenses.txt. It can
+use the npm CLI in the prepared V8 source tree if npm is absent from PATH.
+An initial download requires registry access or a populated Linux npm cache.
+
+```sh
+python3 tools/node_code.py --silver --web --compact --kvm --build build/node-linux \
+  --iso build/node-linux/virtio.iso --app ports/srvros/node/linux/runtime/npm/react \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new41.ext2 \
+  --chromium /path/to/chrome
+```
+
+The optional `--web` fixture adds the Vue template from the integrity-checked
+create-vite archive to a copy of the React and TypeScript workspace.
+It stages Vue and its plugin in vue-app/node_modules and uses the guest
+Vite installation in the parent directory. The original workspace stays
+unchanged. Use `--interactive` for a GTK session and F6 to cycle through
+the open files. F5 starts or stops Vite for the active package. Use
+`--reopen --interactive` without `--from-workspace` for an existing disk.
+Reopening a disk preserves its installed editor version.
+
+### M41 verification
+
+The Linux Q35/KVM run used SrvrOS `8e6356377` plus M41, SrvrPorts
+`f1b99029a`, SrvrApps `6815962d0` and SrvrUI `290014624`. It used
+the existing Node 24.16.0 Silver image, Vue 3.5.48, the Vue plugin
+6.1.2 and guest Vite 8.4.6.
+
+The default mode starts TypeScript and Oxlint and runs Vite in a child
+process. The 2 GiB default configuration passed the four new language
+checks and served the Vue app. Host paging interrupted the full suite.
+For a small Linux host, `--compact` on a new Silver disk keeps TypeScript,
+omits Oxlint and runs each Vite server in a fresh Node worker. It shares
+the runtime with the editor. The worker uses an explicit project root and
+the editor's working directory. The setting persists on reopen. The
+standard editor runner selects 1,152 MiB for compact disks, matching the
+QEMU memory override used in verification. Debugger runs still use 2 GiB.
+
+The compact run checked the original 30 template files and drove Silver
+through QMP. Malformed input produced diagnostics in all four modes.
+Undo cleared them. HTML completed section and hover identified title,
+CSS color, package name and the Vue count ref. The editor saved a new
+heading in HelloWorld.vue. Linux Chromium observed the update without
+reloading and verified two counter clicks in each of the TypeScript and
+React apps. All three servers stopped. The editor and desktop exited
+zero. The unmounted filesystem passed e2fsck and all seven source files
+matched the expected bytes. The two Linux test suites passed 16 tests.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

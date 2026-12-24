@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, realpathSync } from 'node:fs'
@@ -9,6 +10,12 @@ import { terminal, scripts } from './tools.mjs'
 import { Debugger } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
+
+const webModes = { '.html': 'html', '.htm': 'html', '.css': 'css', '.json': 'json', '.jsonc': 'jsonc', '.vue': 'vue' }
+async function web (doc, action, position) {
+  const { default: service } = await import('./web.cjs')
+  return service.webRequest(doc, action, position)
+}
 
 function projectRoot (file) {
   let dir = dirname(file)
@@ -26,7 +33,8 @@ class Document {
     this.uri = pathToFileURL(this.path).href
     const info = statSync(this.path)
     if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
-    this.language = ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' })[extname(this.path)]
+    this.web = /^(tsconfig|jsconfig)(\..*)?\.json$/.test(this.base) ? 'jsonc' : webModes[extname(this.path).toLowerCase()]
+    this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' })[extname(this.path)]
     this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
     if (this.saved.includes('\0')) throw new Error('Binary file')
     this.text = this.saved
@@ -98,7 +106,7 @@ const roots = [...new Set(docs.map(doc => doc.project))]
 const project = new Project(roots)
 const folders = project.entries.map(({ path }) =>
   ({ name: basename(path), uri: pathToFileURL(path).href }))
-const ui = { docs, project, silver, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
+const ui = { docs, project, silver, compact: workspace?.compact, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
 const screen = silver ? { stdin: process.stdout, stdout: process.stdin } : spawn(import.meta.dirname + '/screen', [], { stdio: ['pipe', 'pipe', 'inherit'] })
 const closed = silver ? [0] : once(screen, 'close')
 const events = createInterface({ input: screen.stdout })
@@ -148,7 +156,8 @@ async function stopVite () {
   const session = vite
   vite = null
   ui.dev = null
-  session.child.stdin.end()
+  if (session.child instanceof Worker) session.child.postMessage('stop')
+  else session.child.stdin.end()
   const [code] = await session.closed
   if (code !== 0) throw new Error('Vite exited with status ' + code)
   paint('Vite stopped ' + session.name)
@@ -157,10 +166,16 @@ async function stopVite () {
 async function toggle (doc) {
   if (vite) return stopVite()
   paint('Starting Vite...')
-  const child = spawn(process.execPath,
-    [import.meta.dirname + '/dev.mjs', trace ? '0.0.0.0' : '127.0.0.1'],
-    { cwd: doc.project, stdio: ['pipe', 'pipe', 'inherit'] })
-  const session = { child, project: doc.project, name: basename(doc.project), closed: once(child, 'close') }
+  const host = trace ? '0.0.0.0' : '127.0.0.1'
+  const child = ui.compact
+    ? new Worker(new URL('./dev.mjs', import.meta.url), {
+        workerData: { root: doc.project, host }, stdout: true, stderr: true
+      })
+    : spawn(process.execPath, [import.meta.dirname + '/dev.mjs', host],
+      { cwd: doc.project, stdio: ['pipe', 'pipe', 'inherit'] })
+  if (ui.compact) child.stderr.pipe(process.stderr, { end: false })
+  const session = { child, project: doc.project, name: basename(doc.project),
+    closed: once(child, ui.compact ? 'exit' : 'close') }
   const lines = createInterface({ input: child.stdout })
   const listening = new Promise(resolve => {
     lines.on('line', line => {
@@ -191,17 +206,21 @@ function schedule () {
 
 async function check (doc) {
   const version = doc.version
-  const results = await Promise.all(servers.map(s => s.request('textDocument/diagnostic', { textDocument: doc.id })))
+  const issues = doc.web
+    ? (await web(doc, 'diagnostic')).map(d => ({ ...d, tag: doc.web.toUpperCase() + (d.code ? ' ' + d.code : '') }))
+    : (await Promise.all(servers.map(s => s.request('textDocument/diagnostic', { textDocument: doc.id }))))
+        .flatMap(({ items }, index) => items.map(d => ({
+          ...d, index, tag: (index ? 'Oxlint ' : 'TS') + d.code
+        })))
   if (version !== doc.version || stopping || !docs.includes(doc)) return
-  doc.issues = results.flatMap(({ items }, index) => items.map(d => ({
-    ...d, index, tag: (index ? 'Oxlint ' : 'TS') + d.code
-  })))
+  doc.issues = issues
   doc.checked = true
   if (doc === ui.active && !ui.panel && !project.focus && !ui.popup && ui.search === null) paint('Checked')
 }
 
 async function start () {
-  const results = await Promise.allSettled(['tsc', 'oxlint'].map(name => language(name, folders, schedule)))
+  const programs = ui.compact ? ['tsc'] : ['tsc', 'oxlint']
+  const results = await Promise.allSettled(programs.map(name => language(name, folders, schedule)))
   const failed = results.find(r => r.status === 'rejected')
   servers = results.filter(r => r.status === 'fulfilled').map(r => r.value)
   if (failed) {
@@ -216,7 +235,7 @@ async function start () {
 }
 
 function opened (doc) {
-  if (!doc.language) return
+  if (!doc.language || doc.web) return
   for (const server of servers) server.notify('didOpen', { textDocument: {
     ...doc.id, version: doc.version, languageId: doc.language, text: doc.text
   } })
@@ -252,7 +271,7 @@ function openFile (file) {
 function closeTab (doc) {
   if (doc.dirty) return paint('Save or undo changes before closing this tab')
   if (docs.length === 1) return paint('Use Ctrl Q to close the last tab')
-  if (ui.online && doc.language) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
+  if (ui.online && doc.language && !doc.web) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
   const index = docs.indexOf(doc)
   docs.splice(index, 1)
   activate(doc === ui.active ? docs[Math.min(index, docs.length - 1)] : ui.active, 'Closed ' + doc.base)
@@ -268,7 +287,7 @@ function edit (doc, start, end, text, direction) {
     doc.replace(start, end, text)
   }
   if (ui.online && doc.language) {
-    for (const server of servers) server.notify('didChange', {
+    if (!doc.web) for (const server of servers) server.notify('didChange', {
       textDocument: { ...doc.id, version: doc.version }, contentChanges: [{ text: doc.text }]
     })
     schedule()
@@ -295,16 +314,18 @@ async function command (doc, action) {
     edit(doc, doc.offset(range.start), doc.offset(range.end), newText)
     return paint('Quick fix applied')
   }
-  const result = await servers[0].request('textDocument/' + action, params)
+  const result = doc.web ? await web(doc, action, params.position)
+    : await servers[0].request('textDocument/' + action, params)
   if (generation !== current) return
   if (action === 'hover') {
-    const label = result?.contents?.value ?? result?.contents
+    const content = result?.contents?.value ?? result?.contents
+    const label = doc.web ? content?.replace(/!\[[^\]]*\]\([^)]+\)/g, '').replaceAll('&nbsp;', ' ').replace(/\s+/g, ' ').slice(0, 220) : content
     if (!label) return paint('No type information')
     ui.popup = { items: [{ label: String(label) }], index: -1 }
     return paint('Hover ' + label)
   }
   const prefix = /[\w$]*$/.exec(doc.text.slice(0, doc.cursor))[0]
-  const items = (result?.items ?? result ?? []).filter(i => i.label.startsWith(prefix)).slice(0, 6)
+  const items = doc.web ? result.items : (result?.items ?? result ?? []).filter(i => i.label.startsWith(prefix)).slice(0, 6)
   if (!items.length) return paint('No completions')
   ui.popup = { items, index: 0, prefix }
   paint('Complete ' + items.map(i => i.label).join(' '))
@@ -489,7 +510,14 @@ function key (usage, code, modifiers) {
     }
     if (usage === 40 || usage === 43) {
       ui.popup = null
-      return edit(doc, doc.cursor - prefix.length, doc.cursor, items[index].label)
+      const item = items[index]
+      const start = item.start ?? doc.cursor - prefix.length
+      edit(doc, start, item.end ?? doc.cursor, item.replacement ?? item.label)
+      if (item.cursor !== undefined) {
+        doc.cursor = start + item.cursor
+        paint()
+      }
+      return
     }
   }
   ui.popup = null
@@ -500,7 +528,7 @@ function key (usage, code, modifiers) {
     if (usage === 22) {
       if (!doc.dirty) return paint('Saved')
       doc.save()
-      if (ui.online && doc.language) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
+      if (ui.online && doc.language && !doc.web) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
       return paint('Saved')
     }
     if (usage === 29 || usage === 28) return edit(doc, 0, 0, '', usage === 29 ? 'undo' : 'redo')
@@ -608,7 +636,7 @@ await starting
 await changingServer
 if (vite) await stopVite()
 if (servers) {
-  for (const doc of docs) if (doc.language) for (const s of servers) s.notify('didClose', { textDocument: doc.id })
+  for (const doc of docs) if (doc.language && !doc.web) for (const s of servers) s.notify('didClose', { textDocument: doc.id })
   await Promise.all(servers.map(s => s.close()))
 }
 const [exit] = await closed

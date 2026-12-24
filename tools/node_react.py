@@ -188,9 +188,9 @@ def install(serial, args):
 
 
 @contextmanager
-def mounted(args, tmp, image, volume):
+def mounted(args, tmp, image, volume, *, memory='2048M'):
     disk = Path(shutil.copyfile(image, tmp / 'apps.exfat'))
-    with guest(args, disk, memory='2048M', virtio_disk=True, workspace=volume) as (serial, qmp):
+    with guest(args, disk, memory=memory, virtio_disk=True, workspace=volume) as (serial, qmp):
         monitor(serial, 'mount -w ext2 virtio1 /vol', b'type=ext2 mode=rw')
         yield serial, qmp
         unmount(serial)

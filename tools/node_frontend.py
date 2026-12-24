@@ -34,8 +34,8 @@ def install(serial, *, native=False):
         raise RuntimeError('npm ci did not report an installation')
 
 
-def get(port, path, *markers):
-    client = HTTPConnection(LOCAL, port, timeout=180)
+def get(port, path, *markers, timeout=180):
+    client = HTTPConnection(LOCAL, port, timeout=timeout)
     try:
         client.request('GET', path, headers={'Connection': 'close'})
         response = client.getresponse()

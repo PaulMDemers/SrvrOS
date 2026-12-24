@@ -12,6 +12,8 @@ const violet = 0xc3a2ff
 const danger = issue => issue.severity === 1 ? red : gold
 const tokens = /\/\/.*|['"][^'"]*['"]|<\/?[\w.-]+|\b(?:import|export|from|const|let|var|return|function|default|if|else|async|await|interface|type|class|new|true|false|null)\b|\b(?:number|boolean|string|void|[A-Z]\w*)\b|\b\d+\b|[\w$]+(?=\()|[{}()[\]]/g
 
+const webTokens = /<!--.*?-->|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'[^']*'|<\/?[\w.-]+|[\w:@.-]+(?==)|[\w-]+(?=\s*:)|#[\da-fA-F]{3,8}\b|\b(?:true|false|null|const|import|from|export|return|let|function)\b|-?\d+(?:\.\d+)?(?:px|rem|em|%)?|[{}()[\]]/g
+
 function layout ({ width, height, docs, active, project }) {
   const side = width >= 850 || project.focus ? 228 : 0
   const count = Math.max(1, Math.floor((width - side) / 164))
@@ -55,7 +57,8 @@ export function view (ui) {
   text(60, 10, 'Srvr Code', ink, 2)
   label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - (w >= 950 ? 658 : 470)) / 10)), search === null ? dim : teal)
   if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.ws ? 'DEBUGGING' : 'F12   Debug', paused ? gold : debug?.ws ? teal : dim)
-  for (const [i, name] of ['TypeScript', 'Oxlint'].entries()) {
+  const modes = doc.web ? [doc.web === 'vue' ? 'Vue SFC' : doc.web.toUpperCase()] : ui.compact ? ['TypeScript'] : ['TypeScript', 'Oxlint']
+  for (const [i, name] of modes.entries()) {
     const sx = w - 230 + 131 * i
     rect(sx, 21, 7, 7, online ? teal : gold)
     label(sx + 16, 13, name)
@@ -111,9 +114,9 @@ export function view (ui) {
     text(side + 12, y, String(i + 1).padStart(4), i === row ? teal : 0x7488a6)
     const source = lines[i].slice(left, left + cols).replace(/\t/g, ' ')
     let start = 0
-    for (const { index, 0: word } of source.matchAll(tokens)) {
+    for (const { index, 0: word } of source.matchAll(doc.web ? webTokens : tokens)) {
       text(x + start * 10, y, source.slice(start, index))
-      const color = word.startsWith('//') ? dim : /^['"]/.test(word) ? teal
+      const color = /^(\/\/|\/\*|<!--)/.test(word) ? dim : /^['"]/.test(word) ? teal
         : /^\d|[{}()[\]]/.test(word) ? gold : /^<|^[A-Z]|^(number|string|boolean|void)$/.test(word) ? blue
           : source[index + word.length] === '(' ? 0x8ed6fa : violet
       text(x + index * 10, y, word, color)

@@ -45,11 +45,16 @@ def stage(args, tmp, volume, image):
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
     for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs']:
         files[name] = Path('userspace/code') / name
+    from node_code_web import bundle, vue_project, TABS
+    files.update(bundle(args.build))
     if args.silver:
         config = tmp / 'project.json'
-        config.write_text(json.dumps({'files': [MAIN, REACT], 'trace': True}))
+        config.write_text(json.dumps({'files': [MAIN, REACT] + (TABS if args.web else []),
+                                      'trace': True, 'compact': args.compact}))
         files['workspace.json'] = config
     commands = ['mkdir /code']
+    if args.web:
+        vue_project(volume, tmp, args.build, commands)
     if args.debug:
         from node_code_debug import stage_client
         stage_client(args, tmp, commands, files)
@@ -298,18 +303,24 @@ def test(args):
             subprocess.run(['e2fsck', '-fn', volume], check=True)
             read(volume, '/code/code.mjs')
             if args.silver:
-                read(volume, '/code/workspace.json')
+                args.compact = json.loads(read(volume, '/code/workspace.json')).get('compact', False)
                 if args.debug:
                     read(volume, '/code/debug.mjs')
                     read(volume, '/code/ws/index.js')
         else:
             stage(args, tmp, volume, image)
         original = {name: read(volume, '/' + name) for name in (MAIN, REACT, COUNTER)}
+        if args.web and not args.interactive:
+            from node_code_web import TABS, COMPONENT
+            original.update({name: read(volume, '/' + name) for name in TABS})
+            if args.chromium:
+                original[COMPONENT] = original[COMPONENT].replace(b'Get started', b'SrvrOS Get started', 1)
         args.display = 'gtk' if args.interactive else 'none'
         if args.debug:
             from node_code_debug import run
             return run(args, tmp, volume, image, captures, finish_editor)
-        with mounted(args, tmp, image, volume) as (serial, qmp):
+        memory = '1152M' if args.compact else '2048M'
+        with mounted(args, tmp, image, volume, memory=memory) as (serial, qmp):
             # The QEMU trace mode enables guest networking for the local
             # forward. A direct guest invocation defaults to loopback.
             app = (App(serial, '--bundle /fat/apps/Code.app', program='deskd') if args.silver else
@@ -319,7 +330,17 @@ def test(args):
                 print(f'Press F5 to serve the active project at http://{LOCAL}:{port}/', flush=True)
                 finish_editor(app, qmp, args.silver, 86400)
                 return
-            exercise(app, qmp, captures, args.chromium, args.silver)
+            if args.web:
+                from node_code_web import exercise_web
+                exercise_web(app, qmp, captures, args.chromium)
+                finish_editor(app, qmp, True, 180)
+            else:
+                exercise(app, qmp, captures, args.chromium, args.silver)
+        if args.web:
+            if any(read(volume, '/' + name) != data for name, data in original.items()):
+                raise RuntimeError('unintended edits to the original workspace')
+            print('Silver web language checks passed')
+            return
 
         prefix = b"export const title: string = 'SrvrOS'\nexport const label = title.toUpperCase()\n"
         for name, first in [(MAIN, prefix), (REACT, b'\n')]:
@@ -340,6 +361,8 @@ if __name__ == '__main__':
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--workspace', type=Path, help='retain the edited disk at a new path')
     parser.add_argument('--from-workspace', type=Path, help='copy a fresh M34 or M36 workspace')
+    parser.add_argument('--compact', action='store_true', help='stage Silver without the separate Oxlint process')
+    parser.add_argument('--web', action='store_true', help='include Vue and exercise web language support')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
     parser.add_argument('--interactive', action='store_true', help='drive the editor in a QEMU GTK window')
@@ -349,6 +372,10 @@ if __name__ == '__main__':
     parser.add_argument('--kvm', action='store_true')
     parser.set_defaults(fresh=True, vite8=True, typescript7=True, registry=False, incremental=False, editor=False)
     options = parser.parse_args()
+    if options.compact and (not options.silver or options.reopen or not (options.web or options.interactive)):
+        parser.error('--compact needs a new Silver --web or --interactive disk')
+    if options.web and (not options.silver or (options.debug and not options.interactive)):
+        parser.error('--web requires --silver and runs separately from the automated debugger test')
     if options.debug and (not options.silver or not options.chromium):
         parser.error('--debug requires --silver and --chromium')
     if options.interactive and not options.workspace:

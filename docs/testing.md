@@ -731,6 +731,15 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   opens a third document from search and the tree, switches tabs with
   unsaved edits, runs both builds and React lint from the npm picker,
   and checks the production previews after reboot.
+  New editor disks need Linux Node and npm for the locked web service bundle.
+  Add `--web` to `NODE_APP_FLAGS` for the
+  [M41 web workspace](node-port.md#web-language-support-in-srvr-code-m41).
+  This checks HTML, CSS, JSON and Vue diagnostics, undo and hover, HTML
+  completion and three Vite servers. Include `--chromium` for Vue hot
+  updates and the React and TypeScript browser checks. Add `--compact`
+  on a new disk for the 1,152 MiB run without Oxlint.
+  Run `python3 tools/node_code_web.py` followed by
+  `node --test tools/test_node_code_web.mjs` to test the bundle on Linux.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed
