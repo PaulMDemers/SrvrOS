@@ -3,6 +3,20 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 physical USB regression after integration
+
+Release `46036055a8525b25` from `c2a077f08` passed on the MacBookAir7,2
+in session `000663687edf7bc1-00` with the integration pins below.
+SrvrOS wrote `SR798C37.TXT` to each existing FAT16, ext2, ext3 and
+ext4 partition on one spare. Every flush, unmount, cache drop, remount
+and readback passed. All three drives ejected cleanly.
+
+Ubuntu verified both sets of proof files, the four filesystems, the
+FAT12 and exFAT controls, workspace, EFI trace and saved snapshots.
+The default remained Ubuntu with no one-shot pending. This trial used
+the automated write diagnostic with all hubs attached throughout.
+See `evidence/usb-hotplug/four-merged-20261224` in the parent workspace.
+
 ## December 24 USB branch integration
 
 Merge `83c530391` brought `main` at `f2174866f` into
