@@ -207,6 +207,112 @@ reset or a safe terminal state on this unit.
    recheck identity, link, ownership, selectors and error state, and verify
    Ubuntu recovery. An incomplete record remains a failed qualification.
 
+### Pro interrupt routes and DMA denial
+
+**SrvrOS has no continuous native DMA or interrupt isolation receipt.**
+At `a881fb7f9` a separate Pro diagnostic covers the kernel PCI and
+I/O APIC write paths. A second test exercises a cold remapper in Q35.
+The VM writer is absent from the Pro diagnostic and ordinary boot.
+
+#### What the physical Mac supports
+
+Run `python3 -B tools/pro112_route_hold.py --ubuntu ARCHIVED_ACPI` from
+the checkout with this unit's saved ACPI directory. The
+[comparison](../../tools/pro112_route_hold.py) pins the DMAR, MADT and
+DSDT, checks two live Ubuntu inventories and reads the current boot's
+kernel journal. The December 23 Ubuntu return from the clock run showed
+translated default domains, queued invalidation on dmar1 and interrupt
+remapping in x2APIC mode. These observations establish platform support.
+SrvrOS cannot inherit Linux's ownership.
+
+* Requester 0200 was alone in its Linux group. The include-all remapper
+  at 0xfed91000 covered 22 PCI functions, including xHCI, storage and
+  Thunderbolt. 21 had Command bus master enabled. The count describes
+  configuration, not activity. An all-absent root installed here would
+  affect the controllers needed to save evidence.
+* On the pinned DSDT the APIC branch of RP03._PRT selects AR06. Device
+  zero pin A maps to GSI 18. PCI0._PRT selects AR00 and device 31 pin C
+  also maps to 18. Ubuntu reported both 02:00.0 and SMBus 00:1f.3 on
+  that level-triggered input with i801_smbus registered. The native
+  endpoint's PCI line byte of zero cannot identify this route.
+* The MADT describes I/O APIC 2 at 0xfec00000 with base GSI zero.
+  DMAR scopes that controller and HPET to the same remapper. Replacing
+  the interrupt table requires preserving those routes and validating
+  interrupt sources independently of endpoint MSI. A shared legacy
+  input cannot identify which endpoint asserted it.
+
+#### What is held continuously in Q35
+
+Run `make test-pro112-isolation test-pro112-isolation-q35` on Linux x86-64.
+The [freestanding controller](../../kernel/diagnostics/pro112_isolation.c)
+requires the cold Q35 register profile. It installs empty DMA and
+interrupt tables, enables queued invalidation, verifies the latched queue
+address and submits global context, IOTLB (read/write drains) and
+interrupt cache invalidations followed by a fenced completion write.
+It checks the queue head, status word, all four pages and fault status
+before enabling interrupt remapping and then DMA translation. See the
+[Intel VT-d specification](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf)
+and [descriptor definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.h#L362-L390).
+The first run stopped because Q35 returned zero for the queue address
+before enablement. Verify the address immediately after enablement
+and before submitting any descriptor. The first secondary interrupt
+fixture drove input 20 instead of 16. Moving it to another function
+in the same slot gave a verified positive control on input 16.
+Neither emulated input number describes the Mac's GSI 18.
+
+Failure after any attempted write retains ownership. There is no restore
+or retry. Host tests cut 288 operations and changed 384 register bits.
+
+The [Q35 test](../../tools/test_pro112_isolation_q35.py) uses TCG, a
+halted guest CPU, no assigned devices and a single qtest writer.
+A [PCI EDU device](https://www.qemu.org/docs/master/specs/edu.html)
+behind 00:1c.2 issues traffic as 02:00.0. Before denial it can write
+every test destination and assert both interrupt formats used for
+positive controls (legacy INTx and compatibility MSI).
+
+During the protected interval the writer records every command.
+It allows only reads, PCI address selection and the two devices'
+stimulus registers. All 32 stimulus writes left the tables and targets
+intact, Command at 0x0402 and MSI disabled. The second device still
+asserted the shared I/O APIC input. A temporary re-enable followed by
+restoration invalidated the interval despite equal final PCI values.
+This argument depends on exclusive control of the test environment.
+
+Separate disposable VMs deliberately break exclusion to test each
+layer. Twelve read/write challenges with bus mastering on produced
+fresh faults naming requester 0200, direction and address for RAM, a
+peer BAR and all four owner pages. A remappable MSI produced interrupt
+fault 0x22 and no new local APIC pending vector. With QEMU 10.2.1,
+**a compatibility MSI reached the local APIC with bus mastering on**.
+With bus mastering off it did not. QEMU's
+[compatibility branch](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L3989-L3993)
+passes that format through. Do not promote these results to universal
+interrupt exclusion or use them as evidence of physical peer routing.
+
+#### Native route diagnostic
+
+Build with `make pro112-route-hold` and select only
+`SRVROS_PRO112_ROUTEHOLD=1` for Retina qualification. Check a returned
+session with `python3 -B tools/pro112_route_hold.py --session SESSION`.
+The [guard](../../kernel/diagnostics/pro112_route_hold.c) begins before
+the one 16-bit Command change from 0x0006 to 0x0402. It requires
+the existing GSI 18 entry masked with no pending delivery or remote
+IRR, both MSI controls disabled and the expected pin. It repeats those
+checks immediately after the write, after the hold and at exit.
+The private build rejects further kernel PCI configuration writes to
+bus 02, RP03 and device 31, and rejects changes to GSI 18 through the
+I/O APIC API. A rejected attempt invalidates the run until reset.
+It leaves unrelated routes alone. No BCM4360 BAR or VT-d store occurs.
+
+A pass addresses these software paths only. Direct accesses outside
+those APIs, firmware writers, existing work, requester aliases and
+peer routing still require independent evidence. The native profile
+has firmware pointers already latched and a noncoherent remapper.
+A hardware transition requires an exclusive handoff, reserved and
+visible tables, every live peer and interrupt route accounted for,
+a verified drain and a bounded external recovery path. The Q35
+controller explicitly refuses that profile before its first write.
+
 ### Indirect PMU stores
 
 The [protected PMU sequence](macbookpro11-2-bcm4360-query.md#resource-selector-timer-and-pll-delivery)

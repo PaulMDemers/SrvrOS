@@ -12,13 +12,38 @@ Dated sections retain the bring-up history.
 
 ### DMA and interrupt isolation · 23 December 2026
 
-Can SrvrOS keep a requester denied while it exercises the device fence?
-Scope is Pro isolation code, hardware evidence review and a Q35 test.
-Require working positive controls and actual blocked DMA and interrupt
-attempts, retain protection on uncertainty and report missing paths.
-No physical table switch or driver attachment without independent
-recovery and ownership of every affected route. Preserve Ubuntu first
-and recovery `b9104e58fb899f42`. Checked main `3a551e0d8` and open PRs.
+**Continuous native isolation remains unproven.** The
+[route and DMA investigation](macbookpro11-2-bcm4360-reset-trial.md#pro-interrupt-routes-and-dma-denial)
+takes priority over further PMU simulation. Ubuntu used translated
+DMA and x2APIC interrupt remapping on this unit. BCM4360 and SMBus
+shared GSI 18. The include-all remapper covered 22 PCI functions.
+
+At `a881fb7f9` the freestanding Q35 owner installed empty translation
+and interrupt tables, completed queued invalidations and retained
+the tables on failure. Normal and sanitized runs agreed. In 19
+disposable VMs, the controlled interval held, 12 DMA challenges
+faulted, INTx was masked without silencing the other source and a
+remappable MSI faulted. Compatibility MSI still reached the CPU
+with bus mastering enabled. No DMA permission follows from this test.
+
+**Staged only.** Separate release `8bd929f9f4f823bc` passed both
+Retina workspace rehearsals. The native image excludes the VM
+remapper writer and STA. It guards kernel writes to the PCI route
+and GSI 18 across the existing Command fence. Host checks rejected
+5,376 PCI writes, five I/O APIC paths and 320 altered samples.
+Both older captures failed the new receipt check as intended.
+The installed pair remains `052bb7054f4b4de8` and recovery
+`b9104e58fb899f42`. No install or boot selection by this session.
+
+**Next evidence.** On a supervised return require the original PCI
+and error state, four ordered route receipts, all four logs, archive
+replay and Ubuntu recovery. Use
+`python3 -B tools/pro112_route_hold.py --session SESSION` on the
+matched session. Stop on any missing evidence. Do not change native
+VT-d tables or allow attachment. Account for firmware ownership,
+prior work, all covered devices and peer paths, interrupt sources and
+independent reset before a hardware transition. Reviewed main
+`3a551e0d8` and open PRs. No dependency on the source-boot pin change.
 
 ### PMU resource and PLL investigation · 23 December 2026
 
