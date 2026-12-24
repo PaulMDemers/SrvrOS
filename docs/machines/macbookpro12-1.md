@@ -13696,3 +13696,35 @@ bounded cooperative wake handshake, no extra MMIO aliases, GPU mapping
 changes, submission, reset, retirement, PSR changes, VT-d, scheduler or
 USB changes, SSD operations or Wi-Fi activation. Stop before installation
 and physical reboot.
+
+### 2026-12-23 · Broadwell graphics PAT trial ready for first physical observation
+
+Built release `eb7f90cfdd1a7c34` from clean SrvrOS `028993f02` with
+widgets `4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [register investigation and recipe](macbookpro12-1-flip-evidence.md#broadwell-graphics-pat-observation)
+limit the new accesses to eight 32-bit reads of 0x40e0 and 0x40e4
+through the shared, strict UC, read-only page. Keep both private
+framebuffers unbound through the existing held survey. No new GT writes.
+
+The host adapter passed 36 cases across both blitter states. The VMM
+fixture rejected duplicate mappings and seven bad leaf variants.
+PAT, held and cache tests passed. An in-memory synthetic extension of
+the previous held capture passed end-to-end PAT replay and failed the
+older replay as intended. The eleven flip evidence tests passed and
+the seven archived observations still permit no grants.
+
+The synthetic Q35 adapter passed both inherited states and eight
+refusals with verified wake cleanup. The exact staged Q35 boot refused
+the unsupported GPU, reached the Help trial, saved logs, unmounted the
+disposable USB and reset. The local launcher dry run verified the VM
+hashes, previous archive, Ubuntu loader, standard and recovery releases,
+GRUB slot and workspace contents. Unprivileged grub-editenv printed
+disk access warnings. Direct inspection confirmed an empty next_entry.
+
+No installation or reboot yet. The launcher can reuse the verified
+archived diagnostic slot 93420046c87e5a28, preserving current
+67797f99737744c2 and recovery f9cbab44a38847a8. Physical access,
+the inherited register values and wake cleanup on this machine still
+need a receipt. GPU reset, retirement, binding, PSR changes, flips and
+VT-d activation remain blocked. No changes to scheduling, USB timing,
+SSD operation or the Wi-Fi fence.
