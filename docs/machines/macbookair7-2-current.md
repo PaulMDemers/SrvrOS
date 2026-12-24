@@ -5,15 +5,35 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## December 23 ordinary FAT12 writes
 
-Branch `device/macbookair7-2/usb-writes` starts this change at `86f343751`.
-The matched pins are unchanged. Checked `origin/main` at `a26ab96ac` and
-the open device work. No overlapping storage work was found. Can Files
-and the shell write to the verified UDisk on startup and hotplug without
-the diagnostic request? Scope covers the USB storage and media drivers,
-block synchronization, hotplug fixtures and the ordinary Air Home image.
-Keep the raw device read-only and limit checked writes to the validated
-FAT12 filesystem. Require sector readback, fail closed on mismatch,
-preserve FAT admission and release the mount on eject or removal.
+**Ordinary Home saved an edit on the physical FAT12 stick and the edit
+survived reboot.** Release `ff9e010eff2c915d` at `d3f30f772` passed both
+exact-stage boot paths. Session `session-00066359a80c8d8e-00` mounted
+all three spares writable at startup. Files opened `/usb1` and Text
+read 42 bytes, saved and reopened 53 bytes. SrvrOS verified 20 writes
+across 18 sectors and six checkpoints. All three spares reached safe
+eject as Home closed. No diagnostic request was present.
+
+Ubuntu mounted the FAT12 drive read-only. Comparing against the private
+pre-boot backup showed that `SRAE5A95.TXT` grew from 42 to 53 bytes.
+All six other files matched byte for byte. The directory listing was
+unchanged. This run exercised editing an existing file. Folder creation,
+shell writes and reinsertion on this checked mount have VM coverage.
+Offline filesystem checks passed on all three spares and the workspace.
+All four were left unmounted. Wi-Fi logged zero receive drops and zero
+lease losses during this run.
+
+The changed Ubuntu boot ID, six session hashes, EFI trace and installed
+pair verified. The installed Home image is archived in
+`recovery/ff9e010eff2c915d`. Recovery remains `ae7b5048c0683033`.
+Ubuntu is the default with no pending one-shot selection. See
+`evidence/usb-hotplug/fat12-home-20261223/return.md` and
+`evidence/automatic/20261223-232900-ff9e010eff2c915d` beside the checkout.
+
+### Implementation and rehearsal
+
+Work on `device/macbookair7-2/usb-writes` started at `86f343751`
+with unchanged companion pins. The baseline review covered `origin/main`
+at `a26ab96ac` and open device work.
 
 The normal removable mount now holds a private, bounded view for each
 matching no-flush UDisk, with no fixed port, mount number or volume ID.
@@ -28,10 +48,7 @@ passed independent checks of file contents, allocation, the unused tail
 and the workspace. Files created a folder and reopened the drive. Hub
 replacement, stale eject and all four diagnostic cases passed. The
 initial host compiler warning about the boot buffer was resolved by
-zero-initializing it. Local logs and the exact release handoff belong in
-`evidence/usb-hotplug/fat12-home-20261223`. Native acceptance is pending.
-The next native checkpoint is an ordinary Home file operation followed
-by a clean return and independent read-only verification in Ubuntu.
+zero-initializing it.
 
 ## December 23 checked FAT12 trial
 
@@ -59,10 +76,9 @@ loss. The zero-drop Wi-Fi check failed. The USB checks passed independently.
 The changed Ubuntu boot ID, one new session, six archive hashes, EFI
 trace, installed pair and retained recovery `ae7b5048c0683033` verified.
 Ubuntu remains the default with no pending one-shot selection. The
-installed SrvrOS release is a diagnostic image. Keep its test files
-in place. Local evidence is in `evidence/usb-hotplug/usb-readback-20261223`
+diagnostic image was subsequently replaced by ordinary Home. Local evidence is in `evidence/usb-hotplug/usb-readback-20261223`
 and `evidence/automatic/20261223-224751-da4416656c7dee1b` beside the checkout.
-The installed release is archived under `recovery/da4416656c7dee1b`.
+The diagnostic release is archived under `recovery/da4416656c7dee1b`.
 
 ### Preparation and scope
 
