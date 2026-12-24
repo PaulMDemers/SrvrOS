@@ -47,6 +47,9 @@ struct block_device *block_register_memory(const char *name,
 /* Explicit volatile boot-lifetime copy, capped at 128 MiB. Registration failure
  * releases its frames; successful devices live until reboot. Original is immutable. */
 struct block_device *block_register_ram_copy(const char *name,const uint8_t *data,uint64_t size);
+#ifdef SRVROS_SELFHOST
+struct block_device *block_register_build_ram(const uint8_t *prefix,uint64_t length);
+#endif
 struct block_device *block_register(const char *name,
     uint64_t block_size,
     uint64_t block_count,
@@ -92,6 +95,18 @@ struct block_gpt_map {
     uint32_t count;
     struct block_gpt_partition partitions[BLOCK_GPT_MAX_PARTITIONS];
 };
+struct block_gpt_expected { uint8_t type[16]; uint64_t first, last; };
+/* Conventional 128-entry GPT. Validate mirrored metadata in captured
+ * sectors without registering a disk or publishing partition views. */
+bool block_gpt_verify_pair512(const uint8_t primary[34 * 512],
+    const uint8_t backup[33 * 512], uint64_t sectors,
+    const struct block_gpt_expected *expected, unsigned count);
+#ifdef SRVROS_SELFHOST
+/* Validate a guest image and move its backup GPT to the end of a larger
+ * READ(10) disk. Does not change partition extents or issue any I/O. */
+bool block_gpt_fit512(uint8_t *primary, uint8_t *backup, uint32_t original,
+    uint32_t sectors, const struct block_gpt_expected *partition);
+#endif
 bool block_gpt_scan(struct block_device *device, struct block_gpt_map *map);
 bool block_read(struct block_device *device, uint64_t offset, void *buffer, uint64_t length);
 bool block_write(struct block_device *device, uint64_t offset, const void *buffer, uint64_t length);

@@ -342,6 +342,91 @@ static uint32_t gpt_crc32(uint32_t crc, const uint8_t *bytes, uint64_t count) {
     return crc;
 }
 
+/* Conventional 128-entry GPT. Validate mirrored metadata in captured
+ * sectors without registering a disk or publishing partition views. */
+bool block_gpt_verify_pair512(const uint8_t primary[34 * 512],
+    const uint8_t backup[33 * 512], uint64_t sectors,
+    const struct block_gpt_expected *expected, unsigned count) {
+    if (!primary || !backup || sectors < 68 || primary[510] != 0x55 || primary[511] != 0xaa)
+        return false;
+    unsigned protective = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        const uint8_t *p = primary + 446 + 16 * i;
+        if (!p[4]) {
+            for (unsigned j = 0; j < 16; j++) if (p[j]) return false;
+        } else {
+            uint32_t length = read_le32(p + 12);
+            if (p[0] || p[4] != 0xee || read_le32(p + 8) != 1 ||
+                (length != UINT32_MAX && length != sectors - 1)) return false;
+            protective++;
+        }
+    }
+    if (protective != 1) return false;
+    const uint8_t *a = primary + 512, *b = backup + 32 * 512;
+    for (unsigned i = 0; i < 32 * 512; i++) if (primary[1024 + i] != backup[i]) return false;
+    uint32_t table_crc = ~gpt_crc32(UINT32_MAX, backup, 32 * 512);
+    for (unsigned copy = 0; copy < 2; copy++) {
+        const uint8_t *h = copy ? b : a;
+        uint32_t size = read_le32(h + 12);
+        if (read_le64(h) != UINT64_C(0x5452415020494645) || read_le32(h + 8) != 0x10000 ||
+            size < 92 || size > 512 || read_le32(h + 20) ||
+            read_le64(h + 24) != (copy ? sectors - 1 : 1) ||
+            read_le64(h + 32) != (copy ? 1 : sectors - 1) ||
+            read_le64(h + 40) < 34 || read_le64(h + 40) > read_le64(h + 48) ||
+            read_le64(h + 48) >= sectors - 33 || !(read_le64(h + 56) | read_le64(h + 64)) ||
+            read_le64(h + 72) != (copy ? sectors - 33 : 2) ||
+            read_le32(h + 80) != 128 || read_le32(h + 84) != 128 ||
+            read_le32(h + 88) != table_crc) return false;
+        const uint8_t zero[4] = {0};
+        uint32_t crc = gpt_crc32(gpt_crc32(UINT32_MAX, h, 16), zero, 4);
+        if (~gpt_crc32(crc, h + 20, size - 20) != read_le32(h + 16)) return false;
+    }
+    for (unsigned i = 40; i < 72; i++) if (a[i] != b[i]) return false;
+    if (!expected || !count || count > 128) return false;
+    for (unsigned i = 0; i < 128; i++) {
+        const uint8_t *p = backup + i * 128;
+        bool used = read_le64(p) || read_le64(p + 8);
+        if (used != (i < count)) return false;
+        if (!used) continue;
+        for (unsigned j = 0; j < 16; j++) if (p[j] != expected[i].type[j]) return false;
+        uint64_t first = read_le64(p + 32), last = read_le64(p + 40);
+        if (first != expected[i].first || last != expected[i].last || first > last ||
+            first < read_le64(a + 40) || last > read_le64(a + 48) ||
+            (i && first <= expected[i - 1].last) || !(read_le64(p + 16) | read_le64(p + 24))) return false;
+        for (unsigned j = 0; j < i; j++) {
+            const uint8_t *q = backup + j * 128;
+            if (read_le64(p + 16) == read_le64(q + 16) && read_le64(p + 24) == read_le64(q + 24)) return false;
+        }
+    }
+    return true;
+}
+
+#ifdef SRVROS_SELFHOST
+static void gpt_set32(uint8_t *p, uint32_t v) {
+    for (unsigned i=0; i<4; i++) p[i]=(uint8_t)(v>>(8*i));
+}
+
+bool block_gpt_fit512(uint8_t *primary, uint8_t *backup, uint32_t original,
+    uint32_t sectors, const struct block_gpt_expected *partition) {
+    if (sectors < original || !block_gpt_verify_pair512(primary,backup,original,partition,1))
+        return false;
+    if (sectors == original) return true;
+    /* The image writer puts the protective entry in slot zero. The validated
+     * original LBAs and all new LBAs fit in 32 bits, leaving high words zero. */
+    if (primary[450] != 0xee) return false;
+    gpt_set32(primary+458,sectors-1);
+    for (unsigned i=0; i<2; i++) {
+        uint8_t *header = i ? backup+32*512 : primary+512;
+        gpt_set32(header+(i ? 24 : 32),sectors-1);
+        gpt_set32(header+48,sectors-34);
+        if (i) gpt_set32(header+72,sectors-33);
+        gpt_set32(header+16,0);
+        gpt_set32(header+16,~gpt_crc32(UINT32_MAX,header,read_le32(header+12)));
+    }
+    return block_gpt_verify_pair512(primary,backup,sectors,partition,1);
+}
+#endif
+
 /* Validate the complete primary map before exposing any writable aliases.
  * Bounded to a 64 KiB table and 32 used entries. No backup repair or disk writes. */
 static uint64_t gpt_scan(struct block_device *device, struct block_gpt_map *map, bool *valid) {

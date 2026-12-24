@@ -1,0 +1,9 @@
+command=/fat/bin/webd
+args=/fat/www
+process=webd
+log=/fat/var/log/webd.log
+requires=network
+health=listen:80
+enabled=true
+restart=always
+max_log=16384

@@ -322,7 +322,7 @@ static bool station_queries(volatile uint32_t *d,void *iface) {
     if(!guarded_query(d,iface,SCAN_GET_VAR,supp,sizeof supp,&s->supp_error))return false;
     s->probes++;
     if(!s->supp_error)s->readable|=4;
-    if((s->readable&3)!=3)return true;
+    if(bus->discovery_only || (s->readable&3)!=3)return true;
     if((bus->personal || (bus->focused && bus->focused->complete)) && !station_identity(d,iface,1))return false;
     if(!station_policy(d,iface))return false;
     return s->station_error || !s->station_ready || station_identity(d,iface,4);
@@ -355,17 +355,23 @@ static bool fetch_scan(volatile uint32_t *d,void *iface) {
        s->count>(s->bytes-12)/128 || (s->partials && s->home_reads<2))return false;
     /* A completed SSID-filtered survey may contain no records. Give a
      * pending Home selection one wildcard pass under the same deadline.
-     * The first buffer is then complete, so filtering() cannot loop. The
-     * wildcard result must still match the original BSSID, channel and RSN. */
+     * The wildcard result must still match the original BSSID, channel and RSN. */
     bool empty_confirmation=bus->personal && bus->connect_turn && !s->count && s->bytes==12;
     if(filtering() && (!bus->personal || empty_confirmation)) {
-        /* Keep the two result buffers independent. Carry the DMA queue
-         * ownership and MAC accounting across both scans. Re-prove all
-         * scan progress under the original absolute receive deadline. */
-        struct sta_scan *first=bus->focused;
-        osl_memcpy(first,s,sizeof *s);
-        first->complete=true;
-        first->phase=6;
+        /* A missed beacon can leave a valid empty result. Repeat only
+         * the passive startup filter once, without extending the deadline.
+         * Leave focused incomplete so start_scan reuses the same filter. */
+        if(bus->retry_empty_focus && !bus->personal && !s->focus_retried &&
+           !s->count && s->bytes==12) {
+            s->focus_retried=true;
+        } else {
+            struct sta_scan *first=bus->focused;
+            osl_memcpy(first,s,sizeof *s);
+            first->complete=true;
+            first->phase=6;
+        }
+        /* Carry DMA ownership and MAC accounting across passes but
+         * require fresh channel progress and independent results. */
         osl_memset(s->data,0,sizeof s->data);
         osl_memset(s->visited,0,sizeof s->visited);
         s->passive=s->polls=s->visits=s->events=s->status=s->visits_low=0;

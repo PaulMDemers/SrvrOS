@@ -14,10 +14,15 @@ fi'''
 NAME = 'srvros-air71.env'
 MARKER = '# SrvrOS Air7,1 one-time selection '
 KEY = 'srvros_air71'
+# Each fixed-width name plus its separator or final newline uses 28 bytes.
+# Retain the complete sorted baseline and a separate bounded hook.
+MAX_SESSIONS = 256
+BASELINE_BYTES = MAX_SESSIONS * 28
+HOOK_BYTES = 48 * 1024
 
 
 def validate_sessions(names):
-    if (not 2 <= len(names) <= 128 or names != sorted(set(names)) or
+    if (not 2 <= len(names) <= MAX_SESSIONS or names != sorted(set(names)) or
             any(not re.fullmatch(r'session-[0-9a-f]{16}-[0-9a-f]{2}', name) for name in names)):
         raise ValueError('expected a sorted, distinct USB session baseline')
     return names
@@ -89,7 +94,7 @@ def managed():
     cfg = GRUB / 'custom.cfg'
     if not os.path.lexists(cfg):
         return None
-    if cfg.is_symlink() or not cfg.is_file() or cfg.stat().st_size > 24576:
+    if cfg.is_symlink() or not cfg.is_file() or cfg.stat().st_size > HOOK_BYTES:
         raise ValueError('foreign GRUB custom.cfg')
     text = cfg.read_text()
     release = text.splitlines()[0].removeprefix(MARKER) if text else ''

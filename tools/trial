@@ -288,9 +288,9 @@ def observed_receipts(markers, data):
                 key, separator, _ = line.partition(b":")
                 if separator and key + separator in prefixes:
                     found.add(key + separator)
-    # Versioned markers must begin a line and match a complete version token.
+    # Only accept a complete leading version or Pro11,2 panel readiness token.
     for marker in markers:
-        if re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):
+        if marker == "pro112-panel: ready=1" or re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):
             key = marker.encode()
             if any(line == key or line.startswith(key + b" ") for raw in data.values() for line in raw.splitlines()):
                 found.add(key)
@@ -410,6 +410,125 @@ def air71_idle_result(startup, final, copies):
     return dict(raw=raw, requester_bits=requests, hardware_control=bool(raw["ctl"] & (1 << 31)),
                 timeout_mode=bool(raw["ctl"] & (1 << 28)), rc6_enabled=bool(raw["ctl"] & (1 << 18)),
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
+
+
+def air71_pci_prep_result(data):
+    rows = [[s for s in data[name].decode(errors="replace").splitlines()
+             if s.startswith("ap-pci-prep:")] for name in ("boot.log", "exit.log")]
+    require(rows[0] == rows[1] and len(rows[0]) == 1, "Missing or conflicting PCI timing")
+    m = re.fullmatch(r"ap-pci-prep: v=1 begin_us=(\d{1,20}) end_us=(\d{1,20}) complete=([01])", rows[0][0])
+    require(m, "Invalid PCI timing")
+    begin, end, complete = map(int, m.groups())
+    require(max(begin, end) < 2**64 and (not complete or
+            (900000 <= begin < 920000 and begin < end < 980000)), "PCI preparation outside slot")
+    return dict(begin_us=begin, end_us=end, duration_us=end-begin if end > begin else None,
+                complete=bool(complete))
+
+
+def air71_ready_result(data):
+    """Keep a refused RTC gate readable even without a complete wake report."""
+    boot_rows, exit_rows = [[s for s in data[name].decode(errors="replace").splitlines()
+                             if s.startswith("ap-ready:")] for name in ("boot.log", "exit.log")]
+    require(boot_rows == exit_rows and 1 <= len(boot_rows) <= 3, "Missing or conflicting RTC readiness")
+    early = {"counter", "delivered", "attempted", "borrowed", "owned", "rtc_irqs", "timer_irqs"}
+    late = {"route", "rtc_b", "pic", "svr", "lint0", "irr", "isr", "tpr", "ppr", "none"}
+    points = []
+    for stage, row in zip(("blitter", "vcs1", "wait"), boot_rows):
+        m = re.fullmatch(f"ap-ready: v=1 stage={stage} " +
+                         r"timed=([01]) age_us=(\d{1,20}) failed=([a-z0-9_]+) value=(\d{1,20})", row)
+        require(m and (not points or points[-1]["failed"] == "none"), "Invalid RTC readiness sequence")
+        timed, age, value = map(int, (m[1], m[2], m[4]))
+        failed = m[3]
+        require(max(age, value) < 2**64 and (failed != "none" or not value) and
+                ((not timed and not age and failed in early) or
+                 (timed and age < 400000 and failed in late) or
+                 (timed and age >= 400000 and failed == "age_us" and value == age)),
+                "Inconsistent RTC readiness evidence")
+        points.append(dict(stage=stage, age_us=age if timed else None, failed=failed, value=value))
+    return dict(points=points, admitted=len(points) == 3 and points[-1]["failed"] == "none")
+
+
+def air71_transition_result(startup, final, copies, source, last_us):
+    """Bind the original BCS state to a fresh census before the first idle sample."""
+    from intel_completion_audit import completion_result, W
+
+    def evidence(lines):
+        return [s for s in lines if s.startswith(("air71-transition:", "air71-post-"))]
+
+    rows = evidence(startup)
+    block = rows[:14]
+    require(len(block) == 14 and copies in (1, 2) and rows == block * copies == evidence(final),
+            "Missing or conflicting blitter handback")
+    mask = source["summary"]["enabled"]
+    require(mask in (0, 16), "Unexpected enabled engines")
+    writes = int(mask == 16)
+    require(block[0] == f"air71-transition: kind={1 if writes else 2} reason=0 readers=2 samples=4 "
+            f"attempts={writes} writes={writes} epoch=0,{writes} returned=1 complete=1",
+            "Incomplete blitter shutdown or incorrect ownership epoch")
+    post = completion_result("\n".join(block[1:]).replace("air71-post-", "intel-completion-"))
+    first = air71_vcs1_result(startup, final, copies, rtc=True)["samples"][0]
+    require(post and post["contexts"] == source["contexts"] and
+            source["summary"]["end_us"] <= last_us < post["summary"]["begin_us"] <
+            post["summary"]["end_us"] <= first["begin"], "Stale or late post-shutdown census")
+    for audit, enabled in ((source, mask), (post, 0)):
+        s = audit["summary"]
+        require(s["complete"] and s["reads"] == 92 and s["enabled"] == enabled and s["parser_idle"] == 3
+                and not (s["pending"] or s["flip_wait"] or s["tlb_pending"]) and
+                all(c["v"] == 2 and c["c3"] == 512 and c["c5"] == 0 for c in audit["contexts"]),
+                "Incomplete or busy engine census")
+        for row in audit["rows"]:
+            start = 0x3eef000 if writes and row["engine"] == 4 else 0
+            ctl = (0xf000 | int(bool(enabled))) if start else 0
+            require(row["v"] == 2 and tuple(row[k] for k in W) == (0, 0, start, ctl, 1, 0, 0, 0),
+                    "Unexpected ring state across shutdown")
+    return dict(writes=writes, post=post["summary"], returned=True)
+
+
+def air71_bcs_result(startup, final, copies, *, handoff=False):
+    """Compare the first guarded BCS read to both census passes and the last read."""
+    from intel_completion_audit import completion_result
+
+    def evidence(lines):
+        return [s for s in lines if s.startswith(("air71-bcs:", "air71-vcs1:",
+                                                  "intel-wake-check: grants=", "intel-wake-census-"))]
+
+    rows = evidence(startup)
+    block = rows[:17]
+    require(copies in (1, 2) and len(block) == 17 and rows == block * copies == evidence(final),
+            "Incomplete or conflicting BCS checks")
+    census = completion_result("\n".join(block[4:]).replace("intel-wake-census-", "intel-completion-"))
+    require(census and census["summary"]["complete"] and
+            all(r["v"] == 2 for r in census["rows"] + census["contexts"]), "Missing BCS census")
+    summary = census["summary"]
+    points = []
+    for n in range(2):
+        m = re.fullmatch(f"air71-bcs: n={n} " + r"us=(\d{1,20}) smi_delta=(\d{1,10}) d=(\d{1,10}(?:,\d{1,10}){7})", block[n])
+        require(m, "Malformed startup BCS point")
+        us, smi = map(int, m.groups()[:2])
+        words = list(map(int, m[3].split(",")))
+        require(0 < us < 2**64 and smi < 2**32 and max(words) < 0xffffffff and words[7] <= 1,
+                "Invalid startup BCS registers")
+        points.append(dict(us=us, smi_delta=smi, words=words, enabled=bool(words[3] & 1)))
+    require(points[0]["us"] <= summary["begin_us"] < summary["end_us"] <= points[1]["us"],
+            "BCS observations do not bracket the census")
+    middle = [[r[f"w{i}"] for i in range(8)] for r in census["rows"] if r["engine"] == 4]
+    require(len(middle) == 2 and middle[0] == middle[1], "Unstable BCS census")
+    stable = points[0]["words"] == middle[0] == points[1]["words"]
+    transition = None
+    if handoff:
+        require(stable and not any(p["smi_delta"] for p in points), "Unstable pre-shutdown BCS")
+        air71_wake_result(startup, final, copies, vcs1=True)
+        transition = air71_transition_result(startup, final, copies, census, points[1]["us"])
+    elif not stable or summary["enabled"] or any(p["smi_delta"] for p in points):
+        require(block[2] == "air71-vcs1: original=0 applied=0 persisted=0 restored=0 stores=0 leases=1 wake_writes=3 complete=0"
+                and block[3] == "intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
+                "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 complete=0 reset=0 ggtt=0 flip=0",
+                "BCS refusal or handback missing")
+    else:
+        air71_wake_result(startup, final, copies, vcs1=True)
+    return dict(points=points, census=middle, stable=stable, enabled_mask=summary["enabled"],
+                pending_mask=summary["pending"], parser_idle=summary["parser_idle"],
+                **({"transition": transition} if transition else {}))
 
 
 def air71_wake_result(startup, final, copies, *, full=False, vcs1=False):
@@ -616,7 +735,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
         if wake_trace or any(line.startswith("ap-wake:") for line in final):
             from hardware_ap_owner import air71_wake_trace
-            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
+            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
             def evidence(log):
                 return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
             require(evidence(startup) == evidence(final), "Conflicting wake traces")
@@ -626,7 +745,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH))
+            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH))
             depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
             rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
@@ -635,6 +754,8 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
             vcs1 = profile.startswith(boot.AIR_VCS1)
             require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
+            if profile.startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)):
+                result["blitter"] = air71_bcs_result(startup, final, len(rows), handoff=True)["transition"]
             if vcs1:
                 traffic = idle = True
                 result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3), rtc=rtc)
@@ -650,7 +771,9 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s)
+                result["paired_idle"] = air71_rc6_result(
+                    "\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s,
+                    transfer=profile.startswith((boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER)))
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]
@@ -659,7 +782,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         from hardware_ap_owner import air71_latency_result
                         result["latency"] = c7s and air71_latency_result(final, cpu)
                         require(result["latency"], "Missing or inconsistent device latency snapshots")
-                    if profile.startswith(boot.AIR_VCS1_PCH):
+                    if profile.startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)):
                         from air71_audio import pch_comparison
                         require(result.get("latency") and result.get("wake_trace"), "Missing PCH prerequisites")
                         result["pch_comparison"] = pch_comparison(final, cpu, result["latency"])
@@ -764,7 +887,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
@@ -811,6 +934,74 @@ def collect(run_dir, archive):
                 timing="intel-panel-edge:" in run.get("expected_receipts", []),
                 motion="intel-panel-motion:" in run.get("expected_receipts", []),
                 banner="intel-panel-banner:" in run.get("expected_receipts", []))
+            wpulse = run["profile"].startswith(boot.AIR_VCS1_WPULSE)
+            hreset = wpulse or run["profile"].startswith(boot.AIR_VCS1_HRESET)
+            hwake = hreset or run["profile"].startswith(boot.AIR_VCS1_HWAKE)
+            widget = hwake or run["profile"].startswith(boot.AIR_VCS1_WIDGET)
+            vendor = widget or run["profile"].startswith(boot.AIR_VCS1_VENDOR)
+            hmark = "air71-hmark:" in run.get("expected_receipts", [])
+            h04 = "air71-h04:" in run.get("expected_receipts", [])
+            hprof = "air71-hprof:" in run.get("expected_receipts", [])
+            if not (hprof and h04 and hmark and hreset) and any(
+                    b"air71-hprof:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Unexpected HDMI recovery profile")
+            if not (h04 and hmark and hreset) and any(
+                    b"air71-h04:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Unexpected H04 timing records")
+            if not (hmark and hreset) and any(b"air71-hmark:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Unexpected HDMI owner checkpoints")
+            if not wpulse and any(b"air71-wpulse:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Well pulse outside v24")
+            if not hreset and any(b"air71-hreset:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("HDMI reset outside v23/v24")
+            if not hwake and any(prefix in data[name] for prefix in (b"air71-htag:", b"air71-sdin:")
+                                 for name in ("boot.log", "exit.log")):
+                raise ValueError("HDMI wake qualification outside v22/v23/v24")
+            if not widget and any(b"air71-hget:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("HDMI widget capture outside v21/v22/v23/v24")
+            if not vendor and any(b"air71-hdmi:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("HDMI query outside vendor profile")
+            if vendor or run.get("constraint_scan") or b"air71-pcie:" in data["boot.log"] or b"air71-pcie:" in data["exit.log"]:
+                from air71_constraints import constraints_result
+                require(run["profile"].startswith((boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)), "Wrong constraint profile")
+                report["air71_constraints"] = constraints_result(
+                    data, report["intel_display"].get("latency"), "air71-wm:" in run.get("expected_receipts", []),
+                    "air71-well:" in run.get("expected_receipts", []))
+                if run["profile"].startswith((boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER)):
+                    from air71_constraints import transfer_result
+                    report["air71_transfer"] = transfer_result(data, report["air71_constraints"])
+                    if "air71-marker:" in run.get("expected_receipts", []) or any(
+                            b"air71-marker:" in data[name] or b"air71-control:" in data[name]
+                            for name in ("boot.log", "exit.log")):
+                        from air71_constraints import marker_result
+                        report["air71_marker"] = marker_result(data)
+                    if "air71-gate-hda:" in run.get("expected_receipts", []) or any(
+                            b"air71-gate-hda:" in data[name] for name in ("boot.log", "exit.log")):
+                        from air71_constraints import gate_audio_result
+                        report["air71_gate_audio"] = gate_audio_result(data)
+                    if "air71-display-reply:" in run.get("expected_receipts", []) or any(
+                            b"air71-display-reply:" in data[name] for name in ("boot.log", "exit.log")):
+                        from air71_constraints import display_reply_result
+                        report["air71_display_reply"] = display_reply_result(data)
+                    if widget:
+                        from air71_constraints import hdmi_widgets_result
+                        report["air71_hdmi_widgets"] = hdmi_widgets_result(
+                            data, hwake=hwake, hreset=hreset, hmark=hmark, h04=h04, hprof=hprof,
+                            joined=run.get("hdmi_joined", False), wpulse=wpulse)
+                        if wpulse:
+                            rows = report["intel_display"]["paired_idle"]["allidle"]["rows"]
+                            require(len(rows) == 32 and all(r["tsc"] > 0 and 0 <= r["p3"] <= r["tsc"]
+                                                            for r in rows), "Missing powered C3 baseline")
+                            report["air71_constraints"]["well_release_tested"] = True
+                            report["air71_well_pulse"] = dict(
+                                report["air71_hdmi_widgets"]["well_pulse"],
+                                powered_idle_tsc=sum(r["tsc"] for r in rows),
+                                powered_idle_c3=sum(r["p3"] for r in rows))
+                    elif vendor:
+                        from air71_constraints import display_vendor_result
+                        report["air71_display_vendor"] = display_vendor_result(data)
+                elif any(b"air71-transfer:" in data[name] for name in ("boot.log", "exit.log")):
+                    raise ValueError("Unexpected transfer in observer profile")
         except ValueError as exc:
             report["intel_display"] = {"observation_complete": False, "error": str(exc)}
     if run["model"] == "MacBookAir7,1" and kind:
@@ -853,14 +1044,39 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
-    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith(boot.AIR_VCS1_PCH)):
+    if "ap-pci-prep:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)), "Wrong PCI preparation profile")
+            report["air71_pci_prep"] = air71_pci_prep_result(data)
+            complete = complete and report["air71_pci_prep"]["complete"]
+        except ValueError as exc:
+            report["air71_pci_prep"] = dict(error=str(exc))
+            complete = False
+    if "ap-ready:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)), "Wrong RTC readiness profile")
+            report["air71_ready"] = air71_ready_result(data)
+            complete = complete and report["air71_ready"]["admitted"]
+        except ValueError as exc:
+            report["air71_ready"] = dict(error=str(exc))
+            complete = False
+    if "air71-bcs:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)), "Wrong BCS observer profile")
+            logs = [data[name].decode(errors="replace").splitlines() for name in ("boot.log", "exit.log")]
+            copies = sum(s.startswith("intel-handoff-check:") for s in logs[0])
+            report["air71_bcs"] = air71_bcs_result(*logs, copies, handoff=run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)))
+        except ValueError as exc:
+            report["air71_bcs"] = dict(error=str(exc))
+            complete = False
+    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS))):
         from air71_audio import audio_result
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong audio profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong audio profile")
             report["air71_audio"] = audio_result(data)
             if "air71-link:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import link_result
-                require(run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong link profile")
+                require(run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_WPULSE, boot.AIR_VCS1_HRESET, boot.AIR_VCS1_HWAKE, boot.AIR_VCS1_WIDGET, boot.AIR_VCS1_VENDOR, boot.AIR_VCS1_TRANSFER, boot.AIR_VCS1_BCS)), "Wrong link profile")
                 report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
             if "air71-response:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import response_result
@@ -871,6 +1087,56 @@ def collect(run_dir, archive):
         except ValueError as exc:
             report["air71_audio"] = dict(complete=False, error=str(exc))
         complete = complete and report["air71_audio"]["complete"]
+    if efi and run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC)):
+        from air71_audio import codec_result
+        try:
+            audio = report["air71_audio"]
+            require(audio["complete"] and "response" in audio, "Missing codec preflight")
+            report["air71_codec"] = codec_result(data, audio["link"], audio["response"])
+        except ValueError as exc:
+            report["air71_codec"] = dict(error=str(exc), d3_authorized=False)
+            complete = False
+    if efi and run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES)):
+        from air71_audio import route_result, restart_result
+        try:
+            require("afg" in report["air71_codec"], "Missing v12 power handback")
+            restart = run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART))
+            report["air71_routes"] = route_result(data, restart=restart)
+            if restart:
+                report["air71_restart"] = restart_result(data)
+                if run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST)):
+                    from air71_audio import crst_result
+                    bounded = run.get("ack_wait", False)
+                    timed = run.get("widget_timing", False)
+                    d3_trial = run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT))
+                    if d3_trial:
+                        require(bounded and run.get("inactive_pin_trial"), "Missing D3hot prerequisites")
+                    if bounded:
+                        require(timed and run.get("reset_stage2"), "Missing bounded recovery requirements")
+                    if timed:
+                        require(run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK)), "Wrong widget timing profile")
+                    report["air71_crst"] = crst_result(data, timed=timed)
+                    if run["profile"].startswith((boot.AIR_VCS1_D3IDLE, boot.AIR_VCS1_D3HOT, boot.AIR_VCS1_PREACK)):
+                        from air71_audio import preack_result, audio_progress
+                        report["air71_preack"] = preack_result(data, report["air71_crst"]["low_us"], bounded=bounded)
+                        report["audio_progress"] = audio_progress(data)
+                        if d3_trial:
+                            from air71_audio import d3_result
+                            report["air71_d3"] = d3_result(
+                                data, report["air71_crst"]["low_us"],
+                                coordinated=run["profile"].startswith(boot.AIR_VCS1_D3IDLE))
+                    if run.get("reset_stage2"):
+                        from air71_audio import reset_stage2
+                        report["reset_stage2"] = reset_stage2(data, report["air71_crst"]["low_us"], bounded=bounded)
+                    if run.get("audio_progress"):
+                        from air71_audio import audio_progress
+                        report["audio_progress"] = audio_progress(data)
+            if run.get("inactive_pin_trial"):
+                require("rechecks" in report["air71_routes"], "Missing inactive pin recheck evidence")
+            complete = complete and report["air71_routes"]["restored"]
+        except ValueError as exc:
+            report["air71_routes"] = dict(error=str(exc), d3_authorized=False)
+            complete = False
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") == f"ram-usb-v1-air71-battery-laptop-probe-{volume}-auto-return"):
         report["air71_battery"] = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))

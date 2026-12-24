@@ -1,0 +1,712 @@
+--- a/builtin/index-pack.c
++++ b/builtin/index-pack.c
+@@ -2,6 +2,7 @@
+ #define DISABLE_SIGN_COMPARE_WARNINGS
+ 
+ #include "builtin.h"
++#include "srvr-https.h"
+ #include "config.h"
+ #include "delta.h"
+ #include "environment.h"
+@@ -358,23 +359,14 @@
+ 
+ static const char *open_pack_file(const char *pack_name)
+ {
+-	if (from_stdin) {
+-		input_fd = 0;
+-		if (!pack_name) {
+-			struct strbuf tmp_file = STRBUF_INIT;
+-			output_fd = odb_mkstemp(the_repository->objects, &tmp_file,
+-						"pack/tmp_pack_XXXXXX");
+-			pack_name = strbuf_detach(&tmp_file, NULL);
+-		} else {
+-			output_fd = xopen(pack_name, O_CREAT|O_EXCL|O_RDWR, 0600);
+-		}
+-		nothread_data.pack_fd = output_fd;
+-	} else {
+-		input_fd = xopen(pack_name, O_RDONLY);
+-		output_fd = -1;
+-		nothread_data.pack_fd = input_fd;
+-	}
+-	git_hash_init(&input_ctx, the_hash_algo);
++	if (!from_stdin || pack_name || !srvr_pack_path)
++        die("expected a downloaded HTTPS pack");
++    /* index-pack frees curr_pack. The HTTP cleanup owns the original. */
++    pack_name = xstrdup(srvr_pack_path);
++    input_fd = xopen(pack_name, O_RDONLY);
++    output_fd = -1;
++    nothread_data.pack_fd = input_fd;
++    git_hash_init(&input_ctx, the_hash_algo);
+ 	return pack_name;
+ }
+ 
+@@ -392,6 +384,7 @@
+ 	hdr += 4;
+ 
+ 	nr_objects = get_be32(hdr);
++	if (nr_objects > srvr_pack_size - 32) die("impossible HTTPS object count");
+ 	use(sizeof(struct pack_header));
+ }
+ 
+@@ -1298,12 +1291,7 @@
+ 		die(_("pack is corrupted (SHA1 mismatch)"));
+ 	use(the_hash_algo->rawsz);
+ 
+-	/* If input_fd is a file, we should have reached its end now. */
+-	if (fstat(input_fd, &st))
+-		die_errno(_("cannot fstat packfile"));
+-	if (S_ISREG(st.st_mode) &&
+-			lseek(input_fd, 0, SEEK_CUR) - input_len != st.st_size)
+-		die(_("pack has junk at the end"));
++	if (input_len || consumed_bytes != srvr_pack_size) die("trailing HTTPS pack data");
+ 
+ 	for (i = 0; i < nr_objects; i++) {
+ 		struct object_entry *obj = &objects[i];
+@@ -1615,14 +1603,7 @@
+ 	struct strbuf index_name = STRBUF_INIT;
+ 	struct strbuf rev_index_name = STRBUF_INIT;
+ 
+-	if (!from_stdin) {
+-		close(input_fd);
+-	} else {
+-		fsync_component_or_die(FSYNC_COMPONENT_PACK, output_fd, curr_pack_name);
+-		if (close(output_fd))
+-			die_errno(_("error while closing pack file"));
+-	}
+-
++	if (close(input_fd)) die_errno("closing HTTPS pack");
+ 	if (keep_msg)
+ 		write_special_file("keep", keep_msg, final_pack_name, hash,
+ 				   &report);
+@@ -2084,9 +2065,11 @@
+ 	if (show_stat)
+ 		CALLOC_ARRAY(obj_stat, st_add(nr_objects, 1));
+ 	CALLOC_ARRAY(ofs_deltas, nr_objects);
++	fprintf(stderr, "Checking pack: %u objects\n", nr_objects);
+ 	parse_pack_objects(pack_hash);
+ 	if (report_end_of_input)
+ 		write_in_full(2, "\0", 1);
++	fprintf(stderr, "Resolving deltas: %u objects\n", nr_objects);
+ 	resolve_deltas(&opts);
+ 	conclude_pack(fix_thin_pack, curr_pack, pack_hash);
+ 	free(ofs_deltas);
+@@ -2097,6 +2080,7 @@
+ 	if (show_stat)
+ 		show_pack_info(stat_only);
+ 
++	fprintf(stderr, "Writing index: %u objects\n", nr_objects);
+ 	ALLOC_ARRAY(idx_objects, nr_objects);
+ 	for (i = 0; i < nr_objects; i++)
+ 		idx_objects[i] = &objects[i].idx;
+--- a/builtin/pack-objects.c
++++ b/builtin/pack-objects.c
+@@ -2,6 +2,7 @@
+ #define DISABLE_SIGN_COMPARE_WARNINGS
+ 
+ #include "builtin.h"
++#include "srvr-https.h"
+ #include "environment.h"
+ #include "gettext.h"
+ #include "hex.h"
+@@ -1364,7 +1365,7 @@
+ 				.progress = progress_state,
+ 				.buffer_len = LARGE_PACKET_DATA_MAX - 1,
+ 			};
+-			f = hashfd_ext(the_repository->hash_algo, 1,
++			f = hashfd_ext(the_repository->hash_algo, srvr_pack_fd,
+ 				       "<stdout>", &opts);
+ 		} else {
+ 			f = create_tmp_packfile(the_repository, &pack_tmp_name);
+@@ -4921,7 +4922,7 @@
+ 	save_warning = cfg->warn_on_object_refname_ambiguity;
+ 	cfg->warn_on_object_refname_ambiguity = 0;
+ 
+-	while (fgets(line, sizeof(line), stdin) != NULL) {
++	while (srvr_pack_revision(line, sizeof(line))) {
+ 		int len = strlen(line);
+ 		if (len && line[len - 1] == '\n')
+ 			line[--len] = 0;
+--- a/compat/posix.h
++++ b/compat/posix.h
+@@ -1,3 +1,4 @@
++#include "srvr-config.h"
+ #ifndef COMPAT_POSIX_H
+ #define COMPAT_POSIX_H
+ 
+@@ -122,9 +123,9 @@
+ #include <time.h>
+ #include <signal.h>
+ #include <assert.h>
+-#include <regex.h>
++#include "regex/regex.h"
+ #include <utime.h>
+-#include <syslog.h>
++
+ #if !defined(NO_POLL_H)
+ #include <poll.h>
+ #elif !defined(NO_SYS_POLL_H)
+@@ -216,7 +217,7 @@
+ struct itimerval {
+ 	struct timeval it_interval;
+ 	struct timeval it_value;
+-};
++};;
+ #endif
+ 
+ #ifdef NO_SETITIMER
+--- a/compat/regex/regex.c
++++ b/compat/regex/regex.c
+@@ -1,3 +1,8 @@
++#define NO_MBSUPPORT 1
++#include <stdbool.h>
++#ifndef MAX
++#define MAX(a,b) ((a)>(b)?(a):(b))
++#endif
+ /* Extended regular expression matching and search library.
+    Copyright (C) 2002, 2003, 2005 Free Software Foundation, Inc.
+    This file is part of the GNU C Library.
+@@ -68,7 +73,7 @@
+ #undef alloca
+ #define alloca alloca_is_bad_you_should_never_use_it
+ #endif
+-#include <regex.h>
++#include "regex.h"
+ #include "regex_internal.h"
+ 
+ #include "regex_internal.c"
+--- a/entry.c
++++ b/entry.c
+@@ -14,6 +14,7 @@
+ #include "progress.h"
+ #include "fsmonitor.h"
+ #include "entry.h"
++#include "srvr-https.h"
+ #include "parallel-checkout.h"
+ 
+ static void create_directories(const char *path, int path_len,
+@@ -131,9 +132,21 @@
+ 				 int *fstat_done, struct stat *statbuf)
+ {
+ 	int result = 0;
+-	int fd;
+-
+-	fd = open_output_fd(path, ce, to_tempfile);
++    int fd;
++#ifdef __srvros__
++    size_t size;
++    if (!to_tempfile &&
++        odb_read_object_info(the_repository->objects, &ce->oid, &size) == OBJ_BLOB &&
++        size >= (8u << 20)) {
++        struct odb_stream *st = odb_stream_from_object(the_repository->objects, &ce->oid, filter);
++        if (!st) {
++            free_stream_filter(filter);
++            return -1;
++        }
++        return srvr_checkout(path, ce->ce_mode, st, NULL, 0);
++    }
++#endif
++    fd = open_output_fd(path, ce, to_tempfile);
+ 	if (fd < 0)
+ 		return -1;
+ 
+@@ -378,7 +391,15 @@
+ 		 */
+ 
+ 	write_file_entry:
+-		fd = open_output_fd(path, ce, to_tempfile);
++#ifdef __srvros__
++        if (!to_tempfile && size >= (8u << 20)) {
++            ret = srvr_checkout(path, ce->ce_mode, NULL, new_blob, size);
++            free(new_blob);
++            if (ret) return error("cannot stream file %s", path);
++            break;
++        }
++#endif
++        fd = open_output_fd(path, ce, to_tempfile);
+ 		if (fd < 0) {
+ 			free(new_blob);
+ 			return error_errno("unable to create file %s", path);
+--- a/git-compat-util.h
++++ b/git-compat-util.h
+@@ -1,3 +1,4 @@
++#include "srvr-config.h"
+ #ifndef GIT_COMPAT_UTIL_H
+ #define GIT_COMPAT_UTIL_H
+ 
+--- a/git.c
++++ b/git.c
+@@ -1,6 +1,7 @@
+ #define USE_THE_REPOSITORY_VARIABLE
+ 
+ #include "builtin.h"
++#include "srvr-https.h"
+ #include "config.h"
+ #include "environment.h"
+ #include "exec-cmd.h"
+@@ -532,160 +533,50 @@
+ 
+ static struct cmd_struct commands[] = {
+ 	{ "add", cmd_add, RUN_SETUP | NEED_WORK_TREE },
+-	{ "am", cmd_am, RUN_SETUP | NEED_WORK_TREE },
+-	{ "annotate", cmd_annotate, RUN_SETUP },
+ 	{ "apply", cmd_apply, RUN_SETUP_GENTLY },
+-	{ "archive", cmd_archive, RUN_SETUP_GENTLY },
+-	{ "backfill", cmd_backfill, RUN_SETUP },
+-	{ "bisect", cmd_bisect, RUN_SETUP },
+ 	{ "blame", cmd_blame, RUN_SETUP },
+ 	{ "branch", cmd_branch, RUN_SETUP | DELAY_PAGER_CONFIG },
+-	{ "bugreport", cmd_bugreport, RUN_SETUP_GENTLY },
+-	{ "bundle", cmd_bundle, RUN_SETUP_GENTLY },
+ 	{ "cat-file", cmd_cat_file, RUN_SETUP },
+-	{ "check-attr", cmd_check_attr, RUN_SETUP },
+-	{ "check-ignore", cmd_check_ignore, RUN_SETUP | NEED_WORK_TREE },
+-	{ "check-mailmap", cmd_check_mailmap, RUN_SETUP },
+-	{ "check-ref-format", cmd_check_ref_format, NO_PARSEOPT  },
+ 	{ "checkout", cmd_checkout, RUN_SETUP | NEED_WORK_TREE },
+-	{ "checkout--worker", cmd_checkout__worker,
+-		RUN_SETUP | NEED_WORK_TREE },
+-	{ "checkout-index", cmd_checkout_index,
+-		RUN_SETUP | NEED_WORK_TREE},
+-	{ "cherry", cmd_cherry, RUN_SETUP },
+-	{ "cherry-pick", cmd_cherry_pick, RUN_SETUP | NEED_WORK_TREE },
+-	{ "clean", cmd_clean, RUN_SETUP | NEED_WORK_TREE },
+-	{ "clone", cmd_clone },
+-	{ "column", cmd_column, RUN_SETUP_GENTLY },
+ 	{ "commit", cmd_commit, RUN_SETUP | NEED_WORK_TREE },
+-	{ "commit-graph", cmd_commit_graph, RUN_SETUP },
+-	{ "commit-tree", cmd_commit_tree, RUN_SETUP },
+ 	{ "config", cmd_config, RUN_SETUP_GENTLY | DELAY_PAGER_CONFIG },
+-	{ "count-objects", cmd_count_objects, RUN_SETUP },
+-	{ "credential", cmd_credential, RUN_SETUP_GENTLY | NO_PARSEOPT },
+-	{ "credential-cache", cmd_credential_cache },
+-	{ "credential-cache--daemon", cmd_credential_cache_daemon },
+-	{ "credential-store", cmd_credential_store },
+-	{ "describe", cmd_describe, RUN_SETUP },
+-	{ "diagnose", cmd_diagnose, RUN_SETUP_GENTLY },
+ 	{ "diff", cmd_diff, NO_PARSEOPT },
+ 	{ "diff-files", cmd_diff_files, RUN_SETUP | NEED_WORK_TREE | NO_PARSEOPT },
+ 	{ "diff-index", cmd_diff_index, RUN_SETUP | NO_PARSEOPT },
+-	{ "diff-pairs", cmd_diff_pairs, RUN_SETUP | NO_PARSEOPT },
+ 	{ "diff-tree", cmd_diff_tree, RUN_SETUP | NO_PARSEOPT },
+-	{ "difftool", cmd_difftool, RUN_SETUP_GENTLY },
+-	{ "fast-export", cmd_fast_export, RUN_SETUP },
+-	{ "fast-import", cmd_fast_import, RUN_SETUP | NO_PARSEOPT },
+-	{ "fetch", cmd_fetch, RUN_SETUP },
+-	{ "fetch-pack", cmd_fetch_pack, RUN_SETUP | NO_PARSEOPT },
+ 	{ "fmt-merge-msg", cmd_fmt_merge_msg, RUN_SETUP },
+-	{ "for-each-ref", cmd_for_each_ref, RUN_SETUP },
+-	{ "for-each-repo", cmd_for_each_repo, RUN_SETUP_GENTLY },
+-	{ "format-patch", cmd_format_patch, RUN_SETUP },
+-	{ "format-rev", cmd_format_rev, RUN_SETUP },
+-	{ "fsck", cmd_fsck, RUN_SETUP },
+-	{ "fsck-objects", cmd_fsck, RUN_SETUP },
+-	{ "fsmonitor--daemon", cmd_fsmonitor__daemon, RUN_SETUP },
+-	{ "gc", cmd_gc, RUN_SETUP },
+-	{ "get-tar-commit-id", cmd_get_tar_commit_id, NO_PARSEOPT },
+ 	{ "grep", cmd_grep, RUN_SETUP_GENTLY },
+ 	{ "hash-object", cmd_hash_object },
+-	{ "help", cmd_help },
+-	{ "history", cmd_history, RUN_SETUP },
+-	{ "hook", cmd_hook, RUN_SETUP_GENTLY },
+-	{ "index-pack", cmd_index_pack, RUN_SETUP_GENTLY | NO_PARSEOPT },
+ 	{ "init", cmd_init_db },
+-	{ "init-db", cmd_init_db },
+-	{ "interpret-trailers", cmd_interpret_trailers, RUN_SETUP_GENTLY },
+-	{ "last-modified", cmd_last_modified, RUN_SETUP },
+ 	{ "log", cmd_log, RUN_SETUP },
+ 	{ "ls-files", cmd_ls_files, RUN_SETUP },
+-	{ "ls-remote", cmd_ls_remote, RUN_SETUP_GENTLY },
+ 	{ "ls-tree", cmd_ls_tree, RUN_SETUP },
+-	{ "mailinfo", cmd_mailinfo, RUN_SETUP_GENTLY },
+-	{ "mailsplit", cmd_mailsplit, NO_PARSEOPT },
+-	{ "maintenance", cmd_maintenance, RUN_SETUP },
+ 	{ "merge", cmd_merge, RUN_SETUP | NEED_WORK_TREE },
+ 	{ "merge-base", cmd_merge_base, RUN_SETUP },
+ 	{ "merge-file", cmd_merge_file, RUN_SETUP_GENTLY },
+-	{ "merge-index", cmd_merge_index, RUN_SETUP | NO_PARSEOPT },
+-	{ "merge-ours", cmd_merge_ours, RUN_SETUP | NO_PARSEOPT },
+ 	{ "merge-recursive", cmd_merge_recursive, RUN_SETUP | NEED_WORK_TREE | NO_PARSEOPT },
+-	{ "merge-recursive-ours", cmd_merge_recursive, RUN_SETUP | NEED_WORK_TREE | NO_PARSEOPT },
+-	{ "merge-recursive-theirs", cmd_merge_recursive, RUN_SETUP | NEED_WORK_TREE | NO_PARSEOPT },
+-	{ "merge-subtree", cmd_merge_recursive, RUN_SETUP | NEED_WORK_TREE | NO_PARSEOPT },
+-	{ "merge-tree", cmd_merge_tree, RUN_SETUP },
+-	{ "mktag", cmd_mktag, RUN_SETUP },
+-	{ "mktree", cmd_mktree, RUN_SETUP },
+-	{ "multi-pack-index", cmd_multi_pack_index, RUN_SETUP },
+ 	{ "mv", cmd_mv, RUN_SETUP | NEED_WORK_TREE },
+-	{ "name-rev", cmd_name_rev, RUN_SETUP },
+ 	{ "notes", cmd_notes, RUN_SETUP },
+-	{ "pack-objects", cmd_pack_objects, RUN_SETUP },
+-#ifndef WITH_BREAKING_CHANGES
+-	{ "pack-redundant", cmd_pack_redundant, RUN_SETUP | NO_PARSEOPT | DEPRECATED },
+-#endif
+-	{ "pack-refs", cmd_pack_refs, RUN_SETUP },
+-	{ "patch-id", cmd_patch_id, RUN_SETUP_GENTLY | NO_PARSEOPT },
+-	{ "pickaxe", cmd_blame, RUN_SETUP },
+-	{ "prune", cmd_prune, RUN_SETUP },
+-	{ "prune-packed", cmd_prune_packed, RUN_SETUP },
++	{ "stripspace", cmd_stripspace },
++	{ "read-tree", cmd_read_tree, RUN_SETUP },
++	{ "reset", cmd_reset, RUN_SETUP },
++	{ "rev-list", cmd_rev_list, RUN_SETUP | NO_PARSEOPT },
++	{ "rev-parse", cmd_rev_parse, NO_PARSEOPT },
++	{ "rm", cmd_rm, RUN_SETUP },
++	{ "shortlog", cmd_shortlog, RUN_SETUP_GENTLY | USE_PAGER },
++	{ "show", cmd_show, RUN_SETUP },
++	{ "show-ref", cmd_show_ref, RUN_SETUP },
++	{ "status", cmd_status, RUN_SETUP | NEED_WORK_TREE },
++	{ "tag", cmd_tag, RUN_SETUP | DELAY_PAGER_CONFIG },
++	{ "update-index", cmd_update_index, RUN_SETUP },
++	{ "update-ref", cmd_update_ref, RUN_SETUP },
++	{ "version", cmd_version },
++	{ "write-tree", cmd_write_tree, RUN_SETUP },
++	{ "clone", cmd_clone },
++	{ "fetch", cmd_fetch, RUN_SETUP },
+ 	{ "pull", cmd_pull, RUN_SETUP | NEED_WORK_TREE },
+ 	{ "push", cmd_push, RUN_SETUP },
+-	{ "range-diff", cmd_range_diff, RUN_SETUP | USE_PAGER },
+-	{ "read-tree", cmd_read_tree, RUN_SETUP },
+-	{ "rebase", cmd_rebase, RUN_SETUP | NEED_WORK_TREE },
+-	{ "receive-pack", cmd_receive_pack },
+-	{ "reflog", cmd_reflog, RUN_SETUP },
+-	{ "refs", cmd_refs, RUN_SETUP },
+-	{ "remote", cmd_remote, RUN_SETUP },
+-	{ "remote-ext", cmd_remote_ext, NO_PARSEOPT },
+-	{ "remote-fd", cmd_remote_fd, NO_PARSEOPT },
+-	{ "repack", cmd_repack, RUN_SETUP },
+-	{ "replace", cmd_replace, RUN_SETUP },
+-	{ "replay", cmd_replay, RUN_SETUP },
+-	{ "repo", cmd_repo, RUN_SETUP },
+-	{ "rerere", cmd_rerere, RUN_SETUP },
+-	{ "reset", cmd_reset, RUN_SETUP },
+-	{ "restore", cmd_restore, RUN_SETUP | NEED_WORK_TREE },
+-	{ "rev-list", cmd_rev_list, RUN_SETUP | NO_PARSEOPT },
+-	{ "rev-parse", cmd_rev_parse, NO_PARSEOPT },
+-	{ "revert", cmd_revert, RUN_SETUP | NEED_WORK_TREE },
+-	{ "rm", cmd_rm, RUN_SETUP },
+-	{ "send-pack", cmd_send_pack, RUN_SETUP },
+-	{ "shortlog", cmd_shortlog, RUN_SETUP_GENTLY | USE_PAGER },
+-	{ "show", cmd_show, RUN_SETUP },
+-	{ "show-branch", cmd_show_branch, RUN_SETUP },
+-	{ "show-index", cmd_show_index, RUN_SETUP_GENTLY },
+-	{ "show-ref", cmd_show_ref, RUN_SETUP },
+-	{ "sparse-checkout", cmd_sparse_checkout, RUN_SETUP },
+-	{ "stage", cmd_add, RUN_SETUP | NEED_WORK_TREE },
+-	{ "stash", cmd_stash, RUN_SETUP | NEED_WORK_TREE },
+-	{ "status", cmd_status, RUN_SETUP | NEED_WORK_TREE },
+-	{ "stripspace", cmd_stripspace },
+-	{ "submodule--helper", cmd_submodule__helper, RUN_SETUP },
+-	{ "switch", cmd_switch, RUN_SETUP | NEED_WORK_TREE },
+-	{ "symbolic-ref", cmd_symbolic_ref, RUN_SETUP },
+-	{ "tag", cmd_tag, RUN_SETUP | DELAY_PAGER_CONFIG },
+-	{ "unpack-file", cmd_unpack_file, RUN_SETUP | NO_PARSEOPT },
+-	{ "unpack-objects", cmd_unpack_objects, RUN_SETUP | NO_PARSEOPT },
+-	{ "update-index", cmd_update_index, RUN_SETUP },
+-	{ "update-ref", cmd_update_ref, RUN_SETUP },
+-	{ "update-server-info", cmd_update_server_info, RUN_SETUP },
+-	{ "upload-archive", cmd_upload_archive, NO_PARSEOPT },
+-	{ "upload-archive--writer", cmd_upload_archive_writer, NO_PARSEOPT },
+-	{ "upload-pack", cmd_upload_pack },
+-	{ "url-parse", cmd_url_parse },
+-	{ "var", cmd_var, RUN_SETUP_GENTLY | NO_PARSEOPT },
+-	{ "verify-commit", cmd_verify_commit, RUN_SETUP },
+-	{ "verify-pack", cmd_verify_pack },
+-	{ "verify-tag", cmd_verify_tag, RUN_SETUP },
+-	{ "version", cmd_version },
+-#ifndef WITH_BREAKING_CHANGES
+-	{ "whatchanged", cmd_whatchanged, RUN_SETUP | DEPRECATED },
+-#endif
+-	{ "worktree", cmd_worktree, RUN_SETUP },
+-	{ "write-tree", cmd_write_tree, RUN_SETUP },
++	{ "submodule", srvr_submodule, RUN_SETUP | NEED_WORK_TREE },
+ };
+ 
+ static struct cmd_struct *get_builtin(const char *s)
+@@ -788,135 +679,6 @@
+ 		free(argv_copy);
+ 		exit(ret);
+ 	}
+-}
+-
+-static void execv_dashed_external(const char **argv)
+-{
+-	struct child_process cmd = CHILD_PROCESS_INIT;
+-	int status;
+-
+-	if (use_pager == -1 && !is_builtin(argv[0]))
+-		use_pager = check_pager_config(the_repository, argv[0]);
+-	commit_pager_choice();
+-
+-	strvec_pushf(&cmd.args, "git-%s", argv[0]);
+-	strvec_pushv(&cmd.args, argv + 1);
+-	cmd.clean_on_exit = 1;
+-	cmd.wait_after_clean = 1;
+-	cmd.silent_exec_failure = 1;
+-	cmd.trace2_child_class = "dashed";
+-
+-	trace2_cmd_name("_run_dashed_");
+-
+-	/*
+-	 * The code in run_command() logs trace2 child_start/child_exit
+-	 * events, so we do not need to report exec/exec_result events here.
+-	 */
+-	trace_argv_printf(cmd.args.v, "trace: exec:");
+-
+-	/*
+-	 * If we fail because the command is not found, it is
+-	 * OK to return. Otherwise, we just pass along the status code,
+-	 * or our usual generic code if we were not even able to exec
+-	 * the program.
+-	 */
+-	status = run_command(&cmd);
+-
+-	/*
+-	 * If the child process ran and we are now going to exit, emit a
+-	 * generic string as our trace2 command verb to indicate that we
+-	 * launched a dashed command.
+-	 */
+-	if (status >= 0)
+-		exit(status);
+-	else if (errno != ENOENT)
+-		exit(128);
+-}
+-
+-static int is_deprecated_command(const char *cmd)
+-{
+-	struct cmd_struct *builtin = get_builtin(cmd);
+-	return builtin && (builtin->option & DEPRECATED);
+-}
+-
+-static int run_argv(struct strvec *args)
+-{
+-	int done_alias = 0;
+-	struct string_list expanded_aliases = STRING_LIST_INIT_DUP;
+-
+-	while (1) {
+-		/*
+-		 * Allow deprecated commands to be overridden by aliases. This
+-		 * creates a seamless path forward for people who want to keep
+-		 * using the name after it is gone, but want to skip the
+-		 * deprecation complaint in the meantime.
+-		 */
+-		if (is_deprecated_command(args->v[0]) &&
+-		    handle_alias(args, &expanded_aliases)) {
+-			done_alias = 1;
+-			continue;
+-		}
+-		/*
+-		 * If we tried alias and futzed with our environment,
+-		 * it no longer is safe to invoke builtins directly in
+-		 * general.  We have to spawn them as dashed externals.
+-		 *
+-		 * NEEDSWORK: if we can figure out cases
+-		 * where it is safe to do, we can avoid spawning a new
+-		 * process.
+-		 */
+-		if (!done_alias)
+-			handle_builtin(args);
+-		else if (get_builtin(args->v[0])) {
+-			struct child_process cmd = CHILD_PROCESS_INIT;
+-			int err;
+-
+-			/*
+-			 * The current process is committed to launching a
+-			 * child process to run the command named in (**argv)
+-			 * and exiting.  Log a generic string as the trace2
+-			 * command verb to indicate this.  Note that the child
+-			 * process will log the actual verb when it runs.
+-			 */
+-			trace2_cmd_name("_run_git_alias_");
+-
+-			commit_pager_choice();
+-
+-			strvec_push(&cmd.args, "git");
+-			strvec_pushv(&cmd.args, args->v);
+-
+-			trace_argv_printf(cmd.args.v, "trace: exec:");
+-
+-			/*
+-			 * if we fail because the command is not found, it is
+-			 * OK to return. Otherwise, we just pass along the status code.
+-			 */
+-			cmd.silent_exec_failure = 1;
+-			cmd.clean_on_exit = 1;
+-			cmd.wait_after_clean = 1;
+-			cmd.trace2_child_class = "git_alias";
+-			err = run_command(&cmd);
+-			if (err >= 0 || errno != ENOENT)
+-				exit(err);
+-			die("could not execute builtin %s", args->v[0]);
+-		}
+-
+-		/* .. then try the external ones */
+-		execv_dashed_external(args->v);
+-
+-		/*
+-		 * It could be an alias -- this works around the insanity
+-		 * of overriding "git log" with "git show" by having
+-		 * alias.log = show
+-		 */
+-		if (!handle_alias(args, &expanded_aliases))
+-			break;
+-		done_alias = 1;
+-	}
+-
+-	string_list_clear(&expanded_aliases, 0);
+-
+-	return done_alias;
+ }
+ 
+ int cmd_main(int argc, const char **argv)
+@@ -986,31 +748,6 @@
+ 	for (int i = 0; i < argc; i++)
+ 		strvec_push(&args, argv[i]);
+ 
+-	while (1) {
+-		int was_alias = run_argv(&args);
+-		if (errno != ENOENT)
+-			break;
+-		if (was_alias) {
+-			fprintf(stderr, _("expansion of alias '%s' failed; "
+-					  "'%s' is not a git command\n"),
+-				cmd, args.v[0]);
+-			strvec_clear(&args);
+-			exit(1);
+-		}
+-		if (!done_help) {
+-			char *assumed = help_unknown_cmd(cmd);
+-			strvec_replace(&args, 0, assumed);
+-			free(assumed);
+-			cmd = args.v[0];
+-			done_help = 1;
+-		} else {
+-			break;
+-		}
+-	}
+-
+-	fprintf(stderr, _("failed to run command '%s': %s\n"),
+-		cmd, strerror(errno));
+-	strvec_clear(&args);
+-
+-	return 1;
+-}
++	handle_builtin(&args);
++	die("unsupported SrvrOS command: %s", cmd);
++}
+--- a/ident.c
++++ b/ident.c
+@@ -102,28 +102,7 @@
+ 
+ static int canonical_name(const char *host, struct strbuf *out)
+ {
+-	int status = -1;
+-
+-#ifndef NO_IPV6
+-	struct addrinfo hints, *ai;
+-	memset (&hints, '\0', sizeof (hints));
+-	hints.ai_flags = AI_CANONNAME;
+-	if (!getaddrinfo(host, NULL, &hints, &ai)) {
+-		if (ai && ai->ai_canonname && strchr(ai->ai_canonname, '.')) {
+-			strbuf_addstr(out, ai->ai_canonname);
+-			status = 0;
+-		}
+-		freeaddrinfo(ai);
+-	}
+-#else
+-	struct hostent *he = gethostbyname(host);
+-	if (he && strchr(he->h_name, '.')) {
+-		strbuf_addstr(out, he->h_name);
+-		status = 0;
+-	}
+-#endif /* NO_IPV6 */
+-
+-	return status;
++	return -1;
+ }
+ 
+ static void add_domainname(struct strbuf *out, int *is_bogus)
+--- a/progress.c
++++ b/progress.c
+@@ -106,7 +106,7 @@
+ static int is_foreground_fd(int fd)
+ {
+ 	int tpgrp = tcgetpgrp(fd);
+-	return tpgrp < 0 || tpgrp == getpgid(0);
++	return tpgrp < 0 || tpgrp == getpgrp();
+ }
+ 
+ static void display(struct progress *progress, uint64_t n, const char *done)
+--- a/repo-settings.c
++++ b/repo-settings.c
+@@ -168,7 +168,7 @@
+ {
+ 	if (!repo->settings.big_file_threshold)
+ 		repo_cfg_ulong(repo, "core.bigfilethreshold",
+-			       &repo->settings.big_file_threshold, 512 * 1024 * 1024);
++			       &repo->settings.big_file_threshold, 8 * 1024 * 1024);
+ 	return repo->settings.big_file_threshold;
+ }
+ 
+--- a/repo-settings.h
++++ b/repo-settings.h
+@@ -71,8 +71,8 @@
+ 	.fetch_negotiation_algorithm = FETCH_NEGOTIATION_CONSECUTIVE, \
+ 	.warn_ambiguous_refs = -1, \
+ 	.delta_base_cache_limit = DEFAULT_DELTA_BASE_CACHE_LIMIT, \
+-	.packed_git_window_size = DEFAULT_PACKED_GIT_WINDOW_SIZE, \
+-	.packed_git_limit = DEFAULT_PACKED_GIT_LIMIT, \
++	.packed_git_window_size = 8 * 1024 * 1024, \
++	.packed_git_limit = 32 * 1024 * 1024, \
+ 	.max_allowed_tree_depth = DEFAULT_MAX_ALLOWED_TREE_DEPTH, \
+ }
+ 
+--- a/run-command.c
++++ b/run-command.c
+@@ -1986,10 +1986,7 @@
+ 
+ int run_auto_maintenance(struct repository *r, int quiet)
+ {
+-	struct child_process maint = CHILD_PROCESS_INIT;
+-	if (!prepare_auto_maintenance(r, quiet, &maint))
+-		return 0;
+-	return run_command(&maint);
++	return 0;
+ }
+ 
+ void sanitize_repo_env(struct strvec *env)
+--- a/setup.c
++++ b/setup.c
+@@ -2291,7 +2291,7 @@
+ 		static char *dir;
+ 
+ 		if (!dir)
+-			dir = system_path(DEFAULT_GIT_TEMPLATE_DIR);
++			dir = "";
+ 		template_dir = dir;
+ 	}
+ 	return template_dir;
+--- a/sha1dc/sha1.c
++++ b/sha1dc/sha1.c
+@@ -1,3 +1,4 @@
++#include "srvr-config.h"
+ /***
+ * Copyright 2017 Marc Stevens <marc@marc-stevens.nl>, Dan Shumow (danshu@microsoft.com)
+ * Distributed under the MIT Software License.
+--- a/sha1dc/ubc_check.c
++++ b/sha1dc/ubc_check.c
+@@ -1,3 +1,4 @@
++#include "srvr-config.h"
+ /***
+ * Copyright 2017 Marc Stevens <marc@marc-stevens.nl>, Dan Shumow <danshu@microsoft.com>
+ * Distributed under the MIT Software License.
+--- a/upload-pack.c
++++ b/upload-pack.c
+@@ -176,7 +176,7 @@
+ 
+ static void reset_timeout(unsigned int timeout)
+ {
+-	alarm(timeout);
++	(void)timeout;
+ }
+ 
+ static void send_client_data(int fd, const char *data, ssize_t sz,

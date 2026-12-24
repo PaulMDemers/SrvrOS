@@ -1,5 +1,46 @@
 # Disk installation and recovery
 
+## MacBookAir6,2 read-only desktop
+
+The [regular Air6,2 desktop](machines/macbookair6-2.md#regular-desktop-2026-12-22)
+runs from RAM with persistent Home and reports on USB. The internal SSD
+stays detached by default. From Console, `desktop ssd` requests read-only
+access to the matched Ubuntu partition at `/ssd`.
+A [shutdown refusal](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope)
+remains under investigation. If shutdown stops, keep the USB attached and
+follow the console recovery instructions.
+
+The `ssd health` console command shows a boot-time SMART snapshot and
+live transfer counters. Shutdown requires the existing unmount and
+controller retirement checks. No internal writes or journal replay
+are enabled. This profile does not install SrvrOS on the SSD.
+
+### Earlier Air6,2 probes
+
+Use the [Air6,2 raw read recipe](machines/macbookair6-2.md#first-ssd-read-recipe)
+for the captured 113 GiB SD0128F with EFI starting at LBA 4096. The
+[partition trial](machines/macbookair6-2.md#2026-12-17--read-only-partition-trial-scope)
+adds read-only GPT views and bounded EFI reads. The optional
+[EFI FAT32 trial](machines/macbookair6-2.md#efi-fat32-trial) mounts only
+the EFI view to verify the Ubuntu boot files. The separate
+[ext4 superblock trial](machines/macbookair6-2.md#ubuntu-ext4-superblock-trial)
+checks Ubuntu metadata without mounts or replay. The
+[ext4 directory trial](machines/macbookair6-2.md#ubuntu-ext4-directory-trial)
+also validates group descriptors and looks up one path on demand. The
+[regular file trial](machines/macbookair6-2.md#ubuntu-ext4-regular-file-trial)
+compares three public license files against Ubuntu SHA-256 hashes. The
+[large and sparse file trial](machines/macbookair6-2.md#ubuntu-ext4-large-and-sparse-file-trial)
+streams three fixed files across discontiguous extents and holes. The attended
+[console and desktop trial](machines/macbookair6-2.md#ubuntu-ext4-console-and-desktop-trial)
+publishes these six files under read-only `/ssd`. The
+[automatic confirmation](machines/macbookair6-2.md#automatic-ssd-console-and-desktop-confirmation)
+runs the console reads, Files, Text, idle interval and restart. The optional
+[on-demand browsing trial](machines/macbookair6-2.md#on-demand-read-only-ubuntu-browsing)
+adds public directories and regular files within the Ubuntu partition. The
+[regular desktop trial](machines/macbookair6-2.md#regular-desktop-ssd-trial)
+adds paged Files navigation, confined symlinks and document opening. Keep each Ubuntu
+reference and USB receipt separate from the Air6,1 trials below.
+
 ## MacBookAir6,1 internal SSD probe
 
 The standalone Air6,1 probe qualifies raw reads on the captured Marvell
@@ -134,6 +175,30 @@ tools/host-env.sh python3 tools/ahci_file_persistence_smoke.py \
 The harness reports its evidence directory under `build/review/ahci-file-persistence`.
 It accepts no target disk argument. Its result covers the emulated AHCI
 controller, regular host image, and clean reboot workflow.
+
+### Experimental verified writes in QEMU
+
+Use the separate test kernel only with the generated image. The ordinary
+kernel, install images and Air6,2 read-only profile do not include this path.
+
+```sh
+tools/host-env.sh make -j2 test-ahci-verify-vm ahci-verify-vm-kernel build/userspace/dd.elf build/userspace/posixutils.elf
+tools/host-env.sh python3 tools/ahci_file_persistence_smoke.py --verified-writes \
+  --ovmf /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+```
+
+The test requires TCG, ICH9 AHCI port zero, the fixture model, serial,
+capacity, flush support and matching GPT copies. Only the generated exFAT
+partition (LBAs 559104 through 624639) accepts writes. The harness checks
+that a wrong serial and a conflicting backup GPT both leave the image unchanged.
+Each native DMA write covers at most eight sectors. Under the same request
+lock the driver flushes, rereads and compares every byte, including the
+untouched bytes of partial sectors. Uncertain completion or a mismatch takes
+the disk offline. Host tests exercise these failures and range checks.
+
+The guest cannot determine what backs a virtual disk. Keep the harness
+restricted to its own private regular files. Successful clean reboots do
+not establish power-loss durability or physical SSD write safety.
 
 ## Install with console sign-in
 

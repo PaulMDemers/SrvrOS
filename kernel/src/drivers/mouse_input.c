@@ -4,6 +4,9 @@
 #include <srvros/scheduler.h>
 #include <srvros/process.h>
 #include <srvros/timer.h>
+#ifdef SRVROS_PRO112_POINTER
+#include "../../diagnostics/pro112_pointer.h"
+#endif
 
 /* One CPU currently owns input. IRQ exclusion also covers producers reached
  * from storage service hooks. Keep button edges even if userspace is delayed. */
@@ -38,6 +41,19 @@ static void unlock(uint64_t flags) {
     (void)flags;
 #endif
 }
+#ifdef SRVROS_AIR62_PRESENT
+#include "air62_pointer.h"
+static struct air62_pointer latest_motion;
+
+struct air62_pointer air62_pointer_take(void) {
+    uint64_t flags=lock();
+    struct air62_pointer sample=latest_motion;
+    latest_motion=(struct air62_pointer){0};
+    unlock(flags);
+    return sample;
+}
+#endif
+
 static bool observing;
 static struct air61_delivery pending_delivery;
 static struct air61_deliveries deliveries;
@@ -171,6 +187,13 @@ bool mouse_scan(struct mouse_event *out) {
     *out=queue[head]; out->reserved=0;
     if(queued_first[head]) {
         uint64_t now=timer_monotonic_us();
+#ifdef SRVROS_PRO112_POINTER
+        ptr112_record(2,now,queued_first[head],queued_last[head],ptr112_xy(out->dx,out->dy),out->buttons);
+#endif
+#ifdef SRVROS_AIR62_PRESENT
+        if((out->dx || out->dy) && !out->wheel_x && !out->wheel_y && !(out->flags&MOUSE_CANCEL))
+            latest_motion=(struct air62_pointer){queued_first[head],queued_last[head],now,out->buttons&1};
+#endif
         if(observing)delivery_scan(now);
         input_timing_add(&queue_oldest,queued_first[head],now);
         input_timing_add(&queue_latest,queued_last[head],now);

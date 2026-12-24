@@ -1,4 +1,4 @@
-"""Strict v5 dual-file boot ECAM/census proof. No VT-d or firmware ownership."""
+"""Air v5 and Pro v6 ECAM proof. Only Air v5 includes the alias census. No VT-d or firmware ownership."""
 import base64
 import hashlib
 import re
@@ -39,22 +39,23 @@ def one(text, prefix, pattern):
     return m.groups()
 
 
-def blob(text):
+def blob(text, *, pro112=False):
+    version = "6" if pro112 else "5"
     parts = []
     for line in text.splitlines():
         if not line.startswith('hsw-ecam-data:'): continue
-        m = re.fullmatch(r'hsw-ecam-data: v=5 chunk=(\d+) data=([A-Za-z0-9+/]*={0,2})', line)
+        m = re.fullmatch(r'hsw-ecam-data: v=' + version + r' chunk=(\d+) data=([A-Za-z0-9+/]*={0,2})', line)
         if not m or int(m[1]) != len(parts) or len(parts) >= 65: raise ValueError('chunk ordering')
         data = base64.b64decode(m[2], validate=True)
         if not 1 <= len(data) <= 512 or base64.b64encode(data).decode() != m[2]: raise ValueError('chunk bytes')
         parts.append(data)
-    n, chunks, report, ok = map(int, one(text, 'hsw-ecam-end:', r'hsw-ecam-end: v=5 bytes=(\d+) chunks=(\d+) report=(\d+) ok=([01])'))
+    n, chunks, report, ok = map(int, one(text, 'hsw-ecam-end:', r'hsw-ecam-end: v=' + version + r' bytes=(\d+) chunks=(\d+) report=(\d+) ok=([01])'))
     if chunks != len(parts) or n != sum(map(len, parts)) or n > 33000 or not 0 < report < 1 << 64: raise ValueError('raw extent')
     if any(len(v) != min(512, n-i*512) for i, v in enumerate(parts)): raise ValueError('chunk extent')
     return b''.join(parts), report, ok
 
 
-def firmware(reader):
+def firmware(reader, *, pro112=False):
     records = []
     for _ in range(2):
         meta = reader.take('6I3Q'); count = meta[5]
@@ -67,34 +68,46 @@ def firmware(reader):
     for phase, (meta, dmar, rows) in enumerate(records):
         for kind, raw in (('meta', struct.pack('<6I3Q', *meta)), ('dmar', dmar), ('map', rows)):
             text += f'hsw-firmware-{kind}: v=1 phase={phase} data='+base64.b64encode(raw).decode()+'\n'
-    proof = firmware_result(text+'laptop-capture: completed=yes\n')
+    if pro112:
+        from hardware_haswell_firmware import _parse
+        from pro112_binding import IDENTITY, PIN
+        proof = _parse(text+'laptop-capture: completed=yes\n', IDENTITY, PIN,
+                       'laptop-capture: completed=yes')
+    else:
+        proof = firmware_result(text+'laptop-capture: completed=yes\n')
     if not proof or proof['status'] != 'OBSERVED': raise ValueError('firmware sub-proof')
     return proof
 
 
-def decode_gate(r, root, hhdm, begin, end):
+def decode_gate(r, root, hhdm, begin, end, *, pro112=False, read_series=False):
     phases, fw_bytes, config, selectors, efer_reads, reads0, reads1 = r.take('7I')
-    if (phases, fw_bytes, config, selectors, efer_reads) != (2, 1840, 20, 40, 2): raise ValueError('fresh gate accounting')
+    if (phases, fw_bytes, config, selectors, efer_reads) != (2, 3996 if read_series else 1840, 20, 40, 2): raise ValueError('fresh gate accounting')
     efer = r.take('2Q'); mcfg_pa = r.take('2Q'); mcfg = [r.raw(60), r.raw(60)]
     if efer[0] != efer[1] or efer[0] & ~0xd01 or efer[0] & 0xd00 != 0xd00: raise ValueError('NX enabled')
     if mcfg[0] != mcfg[1] or hashlib.sha256(mcfg[0]).hexdigest() != MCFG_PIN or mcfg_pa[0] != mcfg_pa[1]: raise ValueError('MCFG pin/endpoints')
-    policy = [r.take('9I6Q') for _ in range(2)]
+    count = 8 if pro112 else 4
+    mask = (1 << count) - 1
+    policy = [r.take(f'{count+5}I6Q') for _ in range(2)]
     for p in policy:
-        if (p[0] < 0x80000008 or p[1] & 0x4100000 != 0x4100000 or p[2] or sorted(p[3:7]) != [0, 1, 2, 3] or
-                p[7] != 15 or p[8] > 15 or any(p[8] & (1 << i) for i in range(4) if p[3+i]) or
-                p[9] != 0x620 or p[10] & 512 or not p[10] & 2 or p[11:] != (0, 0, 4, 0)):
+        ids = p[3:3+count]
+        present, launched, cr4, irq, revision, flags, cpus, bsp = p[3+count:]
+        if (p[0] < 0x80000008 or p[1] & 0x4100000 != 0x4100000 or p[2] or
+                sorted(ids) != list(range(count)) or present != mask or launched & ~mask or
+                any(launched & (1 << i) for i, cpu in enumerate(ids) if cpu) or
+                cr4 != 0x620 or irq & 512 or not irq & 2 or (revision, flags, cpus, bsp) != (0, 0, count, 0)):
             raise ValueError('CPU0/parked topology/control')
-    if policy[0][:10]+policy[0][11:] != policy[1][:10]+policy[1][11:]: raise ValueError('changed admission controls')
+    if policy[0][:-5]+policy[0][-4:] != policy[1][:-5]+policy[1][-4:]:
+        raise ValueError('changed admission controls')
     if r.take('2I') != (1, 1): raise ValueError('incomplete firmware phases')
     cache_raw = [r.take('6I6Q4I43Q') for _ in range(2)]
     cpus = []
     for phase, c in enumerate(cache_raw):
         if c[12] != 1 or c[4] & 0x11028 != 0x11028 or c[6] & 0x80010001 != 0x80010001:
             raise ValueError('MSR snapshot status/features/protected paging')
-        expanded = list(c[:12])+[root, policy[phase][9], hhdm, begin, end]+[c[13], c[14], c[15], 0]+list(c[16:])
-        cpus.append(cpu_record(expanded, msr_only=True))
+        expanded = list(c[:12])+[root, policy[phase][-6], hhdm, begin, end]+[c[13], c[14], c[15], 0]+list(c[16:])
+        cpus.append(cpu_record(expanded, msr_only=True, signature=0x40661 if pro112 else 0x40651))
     if any(cache_raw[0][i] != cache_raw[1][i] for i in range(len(cache_raw[0])) if i not in (10, 11)) or (reads0, reads1) != tuple(c['msr_reads'] for c in cpus): raise ValueError('changed cache or read counts')
-    fw = [firmware(r), firmware(r)]
+    fw = [firmware(r, pro112=pro112) for _ in range(2)]
     if r.at != len(r.data): raise ValueError('trailing wire data')
     a, b = fw[0]['samples'][0], fw[1]['samples'][0]
     for key in ('identity', 'table_pa', 'dmar_base64', 'catalog'):
@@ -108,12 +121,12 @@ def decode_gate(r, root, hhdm, begin, end):
             rows = [x for x in catalog if x[0] < page+4096 and page < x[0]+x[1]]
             if len(rows) != 1 or not rows[0][0] <= page < page+4096 <= sum(rows[0][:2]) or rows[0][2] not in (2,3):
                 raise ValueError('complete firmware source page')
-    return dict(policy=policy,efer=efer,cpus=cpus,firmware=fw,catalog=catalog,mcfg_pa=mcfg_pa)
+    return dict(policy=policy,efer=efer,cpus=cpus,firmware=fw,catalog=catalog,mcfg_pa=mcfg_pa,cache_raw=cache_raw)
 
 
-def decode(data):
+def decode(data, *, pro112=False):
     r = Reader(data)
-    if r.raw(8) != b'E5ECAM01': raise ValueError('wire version')
+    if r.raw(8) != (b'E6ECAM01' if pro112 else b'E5ECAM01'): raise ValueError('wire version')
     state, root, pdpt, frame, hhdm, begin, end, adopted_us, words, writes, parents, inv, metadata, frees, adoptions = r.take('I7Q7I')
     if (state != 3 or not 0 < begin < end == adopted_us < 1 << 64 or end-begin >= 100000 or
             not 25281 <= words <= 65536 or (writes, parents, inv, metadata, frees, adoptions) != (512, 1, 39936, 39936, 0, 1)):
@@ -136,7 +149,7 @@ def decode(data):
     if any(VA <= a < VA+SIZE for a, _, _ in old_meta): raise ValueError('stale registry overlap')
     expected_meta = old_meta[:before_count] + [(VA+i*4096, PA+i*4096, 0x8000000000000012) for i in range(128-before_count)]
     if new_meta != expected_meta: raise ValueError('registry preservation')
-    g=decode_gate(r,root,hhdm,begin,end)
+    g=decode_gate(r,root,hhdm,begin,end,pro112=pro112)
     policy,efer,cpus,fw,catalog,mcfg_pa=(g[k] for k in ('policy','efer','cpus','firmware','catalog','mcfg_pa'))
     for pa in (root, pdpt, frame):
         rows = [x for x in catalog if x[0] < pa+4096 and pa < x[0]+x[1]]

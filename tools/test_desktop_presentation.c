@@ -24,6 +24,13 @@ int main(void) {
     assert(bytes==20);
     damage.count=0;f=(struct fixture){0};bytes=9;
     assert(!desktop_present(&damage,1,4,3,&ops,&f,&bytes) && !f.count && bytes==9);
+    assert(desktop_motion_progress(1,0,9,13,10,11));
+    assert(desktop_motion_progress(0,1,9,13,10,11));
+    assert(!desktop_motion_progress(0,0,9,13,10,11));
+    assert(!desktop_motion_progress(1,1,9,13,10,11));
+    assert(!desktop_motion_progress(1,0,9,bytes,10,11));
+    assert(!desktop_motion_progress(1,0,9,13,10,10));
+    assert(!desktop_motion_progress(1,0,9,13,10,-1));
     uint32_t raster[100], whole[16], partial[16];
     struct desk_canvas canvas={.pixels=raster,.width=4,.height=4,.stride=10,.scale=2};
     for(unsigned y=0;y<8;y++)for(unsigned x=0;x<10;x++)raster[y*10+x]=(x*24+y*8)*0x010101u;

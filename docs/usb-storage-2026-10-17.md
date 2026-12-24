@@ -6,20 +6,37 @@ MBR primary partition 1 starting at LBA 2048, exFAT UUID `37D8-C5D0`.
 Linux's `/dev/sdc` name is only an observation, never a write target in these
 tools. The internal SATA SSD remains disabled in the hardware boot profile.
 
-## Runtime insertion on xHCI
+## Startup and runtime insertion on xHCI
 
-Ordinary boots start the USB worker after workspace selection. Devices already
-present at boot keep their boot policy. For new bulk-only disks the worker
-tries the first mountable exFAT volume on GPT, primary MBR or a whole disk.
-Open Files and click **USB N** to browse `/usbN`. **Next** cycles through
-multiple devices. An insertion receives a new number even on the same port.
-Four media records are available, subject to free filesystem mount slots.
+xHCI scans root ports and downstream hubs using their descriptors. USB 2
+and 5 Gb/s SuperSpeed branches use separate port status layouts. A USB 3
+hub can appear on both buses. Each branch has its own slot and route.
+The driver supports up to five route components, 15 ports per hub and
+32 device records, subject to the controller's slot limit. Hub and disk
+selection does not depend on make, product ID or a saved port layout.
 
-Clean portable volumes can be written. Filesystem recovery flags, conflicting
+Home selects its prepared workspace first. The USB worker then publishes
+unclaimed bulk-only disks already attached and processes later insertions.
+A bare monitor keeps boot disks available for manual mounts until Files or
+`usbmedia` first asks for the removable list. Publication is asynchronous.
+Use `block` for the raw inventory and `usbmedia` again to see mount results.
+The active and parked workspace stay outside this list. An explicit
+`srvros.usb-storage=rw` keeps boot disks under manual control.
+
+The worker tries registered filesystem drivers on primary GPT or MBR
+partitions, or on the whole disk when no partitions were published.
+Open Files and click **USB N** to browse the first mountable volume
+at `/usbN`. **Next** cycles through multiple devices. An insertion
+receives a new number even on the same port. Four media records are
+available, subject to free filesystem mount slots.
+
+Removable FAT12, FAT16 and FAT32 mounts are read-only. Clean portable
+exFAT volumes can be written when the driver can validate allocation
+ownership. Multi-cluster allocation bitmaps, recovery flags, conflicting
 SrvrOS metadata or a missing write/flush path prevent writable admission.
 Portable volumes neither import account metadata nor create path-dependent
-SrvrOS sidecars. The driver does not format disks. Other formats and UAS
-are outside this path. The workspace is never a removable Files row.
+SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
+See [filesystem drivers](filesystem-drivers.md) for other formats and limits.
 
 Close files and leave the drive's directory in any shell before clicking
 **Eject**. Wait for **Safe to remove**. If the drive is in use, close the

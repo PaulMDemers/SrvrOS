@@ -645,6 +645,10 @@ static bool send_ipv4_packet(const uint8_t *dst_mac,
     return send_ipv4_packet_from(dst_mac, local_ip_bytes, dst_ip, protocol, payload, payload_length, 0);
 }
 
+#ifdef SRVROS_AIR71_ENDURANCE
+/* Keep the 1500-byte datagram out of the DNS builder's stack frame. */
+__attribute__((noinline))
+#endif
 static bool send_udp_packet(const uint8_t *dst_mac,
     const uint8_t *src_ip_bytes,
     uint32_t dst_ip,
@@ -2655,7 +2659,12 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
     if (ip[9] == IP_PROTO_ICMP) {
         handle_icmp(frame, length, ip, header_length, payload_length, src_ip);
     } else if (ip[9] == IP_PROTO_TCP) {
+        /* The ordinary RX worker is preemptible. Match the socket reader's
+         * IRQ exclusion across compaction, wakeup and sequence publication.
+         * Cover one TCP segment, leaving the driver poll outside this scope. */
+        uint64_t flags = bounded_connection_lock();
         handle_tcp(frame, length, ip, header_length, payload_length, src_ip);
+        bounded_connection_unlock(flags);
     } else if (ip[9] == IP_PROTO_UDP) {
         handle_udp(ip, header_length, payload_length);
     }
@@ -3198,14 +3207,18 @@ bool net_bounded_probe_init(struct net_bounded_probe *p,const struct net_bounded
 }
 
 static uint64_t bounded_connection_lock(void) {
-#if defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
+#ifdef SRVROS_NET_IRQ_HOST_TEST
+    return net_test_irq_save();
+#elif defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
     return 0;
 #else
     uint64_t flags;__asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");return flags;
 #endif
 }
 static void bounded_connection_unlock(uint64_t flags) {
-#if defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
+#ifdef SRVROS_NET_IRQ_HOST_TEST
+    net_test_irq_restore(flags);
+#elif defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
     (void)flags;
 #else
     if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");
@@ -3377,6 +3390,28 @@ static bool dhcp_maintain(uint64_t now,bool tx_idle) {
     }
     return true;
 }
+#ifdef SRVROS_AIR71_GATEWAY
+/* Called only from the resident RX worker under its connection lock.
+ * Refuse stale bindings without refreshing the cache or renewing DHCP. */
+bool net_gateway_lease_current(const struct net_bounded_probe *p,uint64_t epoch,
+                               uint32_t address,uint32_t router,const uint8_t mac[6]) {
+    uint8_t cached[6];
+    uint64_t now=timer_monotonic_us();
+    if(!p || !p->closed || p->identity!=(uintptr_t)p || !p->connection_scope ||
+       p->failed || p->disconnected || p->epoch!=epoch || p->epoch_guard!=epoch ||
+       !bounded_connection.active || !bounded_connection.resident || bounded_connection.failed ||
+       bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.epoch!=epoch ||
+       !worker_started || !normal_worker_connection || !bounded_connection_adapter() ||
+       !dhcp_configured || ipv4_lease.epoch!=epoch || ipv4_lease.expired ||
+       now<ipv4_lease.last || now>=ipv4_lease.renew || now>=ipv4_lease.expire ||
+       p->deadline_us!=p->deadline_guard || now>=dhcp_after(p->deadline_us,56000000ull) ||
+       !address || address!=local_ip || !router || router!=read_be32(dhcp_router_ip_bytes) ||
+       !mac || !arp_cache_lookup(router,cached))return false;
+    for(unsigned i=0;i<6;i++)if(mac[i]!=cached[i])return false;
+    return true;
+}
+#endif
+
 bool net_dhcp_lease_service(const struct net_bounded_probe *p,bool tx_idle) {
     return p && p->closed && p->identity==(uintptr_t)p && p->connection_scope &&
         bounded_connection.active && bounded_connection.resident && !bounded_connection.failed &&
@@ -4181,7 +4216,15 @@ static bool http_worker_current(struct net_bounded_probe *p,const struct net_bou
        !io->current || !io->retry_ready || !io->current(io->context,p->epoch) ||
        process_should_exit_current())return false;
     uint64_t now=timer_monotonic_us(),tick=timer_ticks();
-    if(now<p->last_us || now>=p->deadline_us || tick<p->last_tick || tick-p->start_tick>=1500)return false;
+    if(now<p->last_us || tick<p->last_tick)return false;
+#ifdef SRVROS_AIR71_ENDURANCE
+    /* Only the private resident HTTP worker has two extra 28 s waits.
+     * The sealed DHCP/DNS probe and all per-request limits stay intact. */
+    if(now>=dhcp_after(p->deadline_us,56000000ull) || tick-p->start_tick>=7100 ||
+       ipv4_lease.epoch!=p->epoch || lease_unusable() || now>=ipv4_lease.renew)return false;
+#else
+    if(now>=p->deadline_us || tick-p->start_tick>=1500)return false;
+#endif
     p->last_us=now;
     p->last_tick=tick;
     return true;

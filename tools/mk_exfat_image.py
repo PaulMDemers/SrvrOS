@@ -2,18 +2,30 @@
 from audio_fixture import channel_test_wav
 from pathlib import Path
 import struct
+import tempfile
 import sys
 from pack_runtime_elf import runtime_elf
 
 SECTOR_SIZE = 512
-SECTORS_PER_CLUSTER = 8
+# The native build disk also holds an entire output ISO. Keep its FAT
+# and allocation bitmap within the existing single-bitmap layout.
+SYSTEM_BUILD = __name__ == "__main__" and any(a.startswith(("--system-src=", "--work-disk")) for a in sys.argv)
+# Scale the FAT with the volume, retaining 16 KiB clusters and one bitmap.
+# The single checkout also holds the USB export, release cache and installs.
+WORK_SCALE = 1
+if SYSTEM_BUILD:
+    if "--work-disk-1536m" in sys.argv[2:]:
+        WORK_SCALE = 3
+    elif "--work-disk-1g" in sys.argv[2:]:
+        WORK_SCALE = 2
+SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 8
 CLUSTER_SIZE = SECTOR_SIZE * SECTORS_PER_CLUSTER
 # Keep enough room for the growing base userspace and early ports. The builder
 # validates cluster usage below so future growth fails loudly instead of writing
 # data past the declared exFAT volume.
-TOTAL_SECTORS = 262144
+TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 262144
 FAT_OFFSET = 24
-FAT_LENGTH = 256
+FAT_LENGTH = WORK_SCALE * 256
 CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
 CLUSTER_COUNT = (TOTAL_SECTORS - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
 ROOT_DIRECTORY_CLUSTER = 4
@@ -123,11 +135,16 @@ def bundle_directory(children, allocate, files, label):
         names.add(name.upper())
         if isinstance(data, list):
             cluster, length = bundle_directory(data, allocate, files, f"{label}/{name}")
-            directory.extend(file_entry(name, cluster, b"", attributes=0x10, data_length=length))
+            entry = file_entry(name, cluster, b"", attributes=0x10, data_length=length)
         else:
             cluster = allocate(len(data))
             files.append((cluster, data))
-            directory.extend(file_entry(name, cluster, data))
+            entry = file_entry(name, cluster, data)
+        # Keep the entire entry set in one cluster, even for large SDK directories.
+        offset = len(directory)
+        directory.extend(bytes(len(entry) + CLUSTER_SIZE))
+        end = append_directory_entry(directory, offset, entry, label)
+        del directory[end:]
     length = ((len(directory) + 32 + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE
     directory.extend(b"\0" * (length - len(directory)))
     cluster = allocate(length)
@@ -152,18 +169,79 @@ def bundle_files(root):
     return children
 
 
+def ca_refresh_service(schedule_ca):
+    enabled = "true" if schedule_ca else "false"
+    return ("command=/fat/bin/ca-refresh\n"
+            "process=ca-refresh\n"
+            "log=/fat/var/log/ca-refresh.log\n"
+            f"enabled={enabled}\n"
+            "restart=always\n"
+            "max_log=16384\n").encode("ascii")
+
+
+def system_update_service():
+    return (b"command=/fat/bin/system-update\n"
+            b"process=system-update\n"
+            b"log=/fat/var/log/system-update.log\n"
+            b"enabled=false\n"
+            b"restart=always\n"
+            b"max_log=16384\n")
+
+
+def system_files(store, keys, commands, bundles):
+    """Verify the selected generation and exclude ownership of built-in files."""
+    import srvpkg
+    import srvpkg_system
+
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        catalog, manifests = srvpkg_system.load(store, keys, root)
+        extra = dict(bundle_files(root))
+    reserved = {name.lower() for name in commands} | {"node-http-demo.js"}
+    for name, data in extra.get("bin", []):
+        if name.lower() in reserved or not isinstance(data, bytes) or not data:
+            raise ValueError(f"system command conflicts with image or is empty: {name}")
+    ids = {app["id"] for manifest in manifests.values() for app in manifest["applications"]}
+    for name, files in bundles:
+        contents = dict(dict(files)["Contents"])
+        if srvpkg.read_json(contents["manifest.json"])["id"] in ids:
+            raise ValueError(f"duplicate built-in application in {name}")
+    reserved = {"help", "examples", "wallpapers", "srvpkg-system.json"}
+    for name, _ in extra.get("share", []):
+        if name.lower() in reserved:
+            raise ValueError(f"reserved system data path: share/{name}")
+    receipt = {"generation": catalog["generation"], "packages": catalog["active"]}
+    extra.setdefault("share", []).append(("srvpkg-system.json", srvpkg.json_bytes(receipt)))
+    return extra
+
+
+def extra_entries(children, allocate, payloads, label):
+    entries = []
+    for name, data in sorted(children):
+        if isinstance(data, list):
+            first, size = bundle_directory(data, allocate, payloads, label + "/" + name)
+            entries.append(file_entry(name, first, b"", attributes=0x10, data_length=size))
+        else:
+            first = allocate(len(data))
+            payloads.append((first, data))
+            entries.append(file_entry(name, first, data))
+    return entries
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048}
+    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--air61-home": 56 * 2048, "--air62-home": 36 * 2048}
     profile = sys.argv[2] if len(sys.argv) > 2 else ""
     compact = profile in sizes
     total_sectors = 6144 if capture_only else sizes.get(profile, TOTAL_SECTORS)
     cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
+    if (cluster_count + 2) * 4 > FAT_LENGTH * SECTOR_SIZE or cluster_count > CLUSTER_SIZE * 8:
+        raise ValueError("volume exceeds FAT or single-cluster bitmap capacity")
     image = bytearray(total_sectors * SECTOR_SIZE)
 
     boot = bytearray(SECTOR_SIZE)
@@ -179,7 +257,7 @@ def main():
     struct.pack_into("<I", boot, 100, 0x53525652)
     struct.pack_into("<H", boot, 104, 0x0100)
     boot[108] = 9
-    boot[109] = 3
+    boot[109] = SECTORS_PER_CLUSTER.bit_length() - 1
     boot[110] = 1
     boot[111] = 0x80
     boot[112] = 1
@@ -191,14 +269,43 @@ def main():
     default_names = ["hello", "cat", "webd", "httpget", "udpdns", "udpecho", "netstat", "ifconfig", "route",
                      "arp", "ping", "host", "netcheck", "netabi", "tcpstress", "sysabi", "spin", "ui", "desktop", "displayd", "gui", "surfacedemo", "gui2demo", "calc", "notes", "textedit",
                      "paint"]
+    schedule_ca = False
     app_names = []
     app_data = {}
+    sdk = None
     bundles = []
+    system_store, system_keys = None, []
     wallpapers = []
     air62_checklist = False
+    ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg.startswith("--system-store="):
+            if system_store is not None or not arg.split("=", 1)[1]:
+                raise ValueError("provide one system package store")
+            system_store = Path(arg.split("=", 1)[1])
+            continue
+        if arg.startswith("--system-key="):
+            system_keys.append(Path(arg.split("=", 1)[1]))
+            continue
+        if arg == "--schedule-ca":
+            schedule_ca = True
+            continue
+        if arg=="--air62-ssd-checklist" and profile=="--compact-desktop":
+            ssd_checklist=True
+            continue
         if arg=="--air62-checklist" and profile=="--compact-desktop":
             air62_checklist=True
+            continue
+        if arg in ("--work-disk", "--work-disk-1g", "--work-disk-1536m"):
+            continue
+        if arg.startswith("--sdk="):
+            sdk = bundle_files(Path(arg.split("=", 1)[1]))
+            continue
+        if arg.startswith(("--kernel-src=", "--system-src=")):
+            name = arg[2:].split("-", 1)[0]
+            if sdk is None:
+                raise ValueError(f"--{name}-src requires --sdk first")
+            sdk.append((name, bundle_files(Path(arg.split("=", 1)[1]))))
             continue
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
@@ -227,6 +334,14 @@ def main():
             except ValueError as error:
                 print(f"{path}: {error}", file=sys.stderr)
                 return 2
+
+    if bool(system_store) != bool(system_keys):
+        raise ValueError("specify --system-store and --system-key together")
+    extra = system_files(system_store, system_keys, app_names, bundles) if system_store else {}
+    bundles.extend(extra.pop("apps", []))
+    for name, data in extra.pop("bin", []):
+        app_names.append(name)
+        app_data[name] = data
 
     allocated_clusters = set([2, 3])
     allocated_clusters.update(range(ROOT_DIRECTORY_CLUSTER, ROOT_DIRECTORY_CLUSTER + ROOT_DIRECTORY_CLUSTERS))
@@ -328,7 +443,28 @@ def main():
             b"restart=always\n"
             b"max_log=16384\n"),
     ]
+    if "ca-refresh" in app_data:
+        service_files.append(("ca-refresh.svc", ca_refresh_service(schedule_ca)))
+    if "system-update" in app_data:
+        service_files.append(("system-update.svc", system_update_service()))
     help_files = [
+        ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
+         b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
+         b"Command-Space opens apps. Try Help, Files and Calculator.\n"
+         b"Type and edit in Text. Scroll Help. Switch between apps.\n"
+         b"Drag, resize, close and reopen windows. Try small targets.\n"
+         b"Leave it idle for a minute, then move and drag again.\n"
+         b"Watch for jumps, lag, trails and missed clicks.\n\n"
+         b"At 10 min done, use SrvrOS > Return to console.\n"
+         b"Ctrl-Alt-Esc exits early. Discard any edits.\n"
+         b"If halted, photograph the screen and power off without retry.\n"),
+        ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"
+         b"Drag Text aside, then click and drag Help.\n"
+         b"Release each window. Resize Text if time permits.\n"
+         b"Watch for trails, flicker or a split image.\n\n"
+         b"Leave both windows open. Avoid editing or saving.\n"
+         b"Keep USB connected until Ubuntu returns automatically.\n"
+         b"If halted, photograph the screen and power off without retrying.\n"),
         ("shell.txt",
             b"srvsh shell\n"
             b"\n"
@@ -460,7 +596,9 @@ def main():
             b"EDITOR, PAGER, and a small ll alias.\n"),
     ]
     example_files = [] if capture_only else [("stereo.wav", channel_test_wav()),
-        ("workload.wav", channel_test_wav(repeats=20)),
+        # Keep room for both Home releases and the pinned EFI recovery
+        # during upgrades. Only the battery workload uses the two-minute clip.
+        *([] if profile == "--air62-home" else [("workload.wav", channel_test_wav(repeats=20))]),
         ("device-checks.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/device-checks.sh").read_bytes()),
         ("tap-diagnostics.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/tap-diagnostics.sh").read_bytes()),
         ("tap-checks.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/tap-checks.sh").read_bytes()),
@@ -638,7 +776,11 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
-    if air62_checklist:
+    if profile=="--air62-home":
+        help_files.append(("home62.txt",Path(__file__).with_name("air62-home.txt").read_bytes()))
+    elif ssd_checklist:
+        help_files.append(("air62.txt",Path(__file__).with_name("air62-ssd.txt").read_bytes()))
+    elif air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
         help_files.append(("audio62.txt",Path(__file__).with_name("air62-audio.txt").read_bytes()))
         help_files.append(("range62.txt",Path(__file__).with_name("air62-range.txt").read_bytes()))
@@ -657,11 +799,15 @@ def main():
         if data:
             bin_files.append((name, allocate_clusters(len(data)), data))
     bundle_payloads = []
+    if sdk:
+        sdk_cluster, sdk_size = bundle_directory(sdk, allocate_clusters, bundle_payloads, "sdk")
     wallpapers_cluster, wallpapers_size = (0, 0)
     if wallpapers:
         wallpapers_cluster, wallpapers_size = bundle_directory(wallpapers, allocate_clusters, bundle_payloads, "wallpapers")
     if bundles:
         apps_dir_cluster, apps_dir_size = bundle_directory(bundles, allocate_clusters, bundle_payloads, "apps")
+    extra_share = extra_entries(extra.pop("share", []), allocate_clusters, bundle_payloads, "share")
+    extra_root = extra_entries(extra.items(), allocate_clusters, bundle_payloads, "usr")
     used_clusters = next_cluster - 2
     if used_clusters > cluster_count:
         print(
@@ -698,6 +844,8 @@ def main():
     struct.pack_into("<I", root, offset + 4, checksum32(upcase))
     offset += 32
 
+    for entry in extra_root:
+        offset = append_directory_entry(root, offset, entry, "root")
     bin_entries = bytearray(BIN_DIRECTORY_SIZE)
     bin_offset = 0
     etc_entries = bytearray(SMALL_DIRECTORY_SIZE)
@@ -708,6 +856,10 @@ def main():
         file_entry("bin", bin_dir_cluster, b"", attributes=0x10, data_length=BIN_DIRECTORY_SIZE),
         "root",
     )
+    if sdk:
+        offset = append_directory_entry(
+            root, offset, file_entry("sdk", sdk_cluster, b"", attributes=0x10, data_length=sdk_size), "root"
+        )
     if bundles:
         offset = append_directory_entry(
             root, offset, file_entry("apps", apps_dir_cluster, b"", attributes=0x10, data_length=apps_dir_size), "root"
@@ -855,6 +1007,8 @@ def main():
 
     share_entries = bytearray(SMALL_DIRECTORY_SIZE)
     share_offset = 0
+    for entry in extra_share:
+        share_offset = append_directory_entry(share_entries, share_offset, entry, "share")
     help_entry_set = file_entry("help", help_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     share_offset = append_directory_entry(share_entries, share_offset, help_entry_set, "share")
     examples_entry_set = file_entry("examples", examples_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
@@ -901,8 +1055,21 @@ def main():
     image[cluster_offset(help_dir_cluster):cluster_offset(help_dir_cluster) + SMALL_DIRECTORY_SIZE] = help_entries
     image[cluster_offset(examples_dir_cluster):cluster_offset(examples_dir_cluster) + SMALL_DIRECTORY_SIZE] = example_entries
 
-    with open(sys.argv[1], "wb") as output:
-        output.write(image)
+    if system_store:
+        # Publish only a complete regular image. Never open an existing disk
+        # device or write through a symlink for a system package build.
+        destination = Path(sys.argv[1])
+        if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+            raise ValueError("expected a regular image output")
+        if destination.resolve().is_relative_to(system_store.resolve()):
+            raise ValueError("choose an image outside the system store")
+        with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+            staged = Path(work) / "system.exfat"
+            staged.write_bytes(image)
+            staged.replace(destination)
+    else:
+        with open(sys.argv[1], "wb") as output:
+            output.write(image)
     return 0
 
 

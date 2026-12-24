@@ -35,7 +35,20 @@ int main(void){
  setup();words[0][0]|=1ull<<39;assert(!hac_capture(&r,&io,0x100000));
  setup();memset(words,0,sizeof(words));for(unsigned i=0;i<63;i++)words[0][i]=(0x101000+4096*i)|3;assert(hac_capture(&r,&io,0x100000) && r.pages==64 && r.reads[0]==32768 && r.reads[1]==32768);
  setup();for(unsigned i=0;i<64;i++)words[0][i]=(0x101000+4096*i)|3;assert(!hac_capture(&r,&io,0x100000) && r.status==2);
- setup();words[0][0]=0;for(unsigned i=0;i<512;i++)words[0][i]=(uint64_t)(i*i*17)<<12;assert(!hac_capture(&r,&io,0x100000) && r.status==2); /* Lossless output exhaustion. */
+ /* 41 reachable tables, with the 40th and 41st poorly compressible.
+  * Reproduce the Pro refusal without needing any native table bytes. */
+ setup();memset(words,0,sizeof(words));
+ for(unsigned i=0;i<40;i++)words[0][i]=(0x101000+4096*i)|3;
+ for(unsigned n=39;n<=40;n++)for(unsigned i=0;i<512;i++)words[n][i]=(uint64_t)(i*i*17)<<12;
+#ifdef SRVROS_PRO112_ALIAS
+ assert(hac_capture(&r,&io,0x100000) && r.pages==41 && r.prepare_reads==20992);
+ assert(r.reads[0]==20992 && r.reads[1]==20992 && r.bytes[0]>8192 && r.bytes[0]==r.bytes[1]);
+ assert(!memcmp(r.data[0],r.data[1],r.bytes[0]));
+ for(unsigned n=37;n<=38;n++)memcpy(words[n],words[39],sizeof(words[n]));
+#else
+ assert(!hac_capture(&r,&io,0x100000) && r.reads[0]==20480 && r.bytes[0]==4096);
+#endif
+ assert(!hac_capture(&r,&io,0x100000) && r.status==2 && r.reads[1]==0);
  setup();assert(!hac_capture(&r,&io,0x100001));
  puts("haswell-alias-core PASS complete/shared/4KiB/2MiB/1GiB graphs, bounded first-touch preparation, exact A/D/address-change rejection, source/change/clock/cycle/physical/table/output bounds; no target loads");return 0;
 }

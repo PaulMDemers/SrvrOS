@@ -7,11 +7,11 @@ static struct {
     bool complete;
 } vcs1;
 
-static bool vcs1_profile(const struct intel_completion_result *c)
+static bool vcs1_inputs(const struct intel_completion_result *c)
 {
     if (!idle_config.seen || !idle_config.held || idle_config.ctl!=0x90040000 ||
         idle_config.target!=0x40000 || idle_config.threshold!=625 ||
-        !c->complete || !c->stable || c->enabled || c->pending || c->flip_wait ||
+        !c->complete || !c->stable || c->pending || c->flip_wait ||
         c->tlb_pending || c->parser_idle!=3 || air_rc6_count!=2) return false;
     for (unsigned n=0;n<2;n++) {
         if (!traffic_samples[n].valid) return false;
@@ -22,6 +22,11 @@ static bool vcs1_profile(const struct intel_completion_result *c)
         for (unsigned i=14;i<18;i++) if (w[i]&0xff0000u) return false;
     }
     return true;
+}
+
+static bool vcs1_profile(const struct intel_completion_result *c)
+{
+    return !c->enabled && vcs1_inputs(c);
 }
 
 static bool vcs1_owner(struct wake_adapter *a,struct intel_gt_access *g)
@@ -74,11 +79,22 @@ static bool vcs1_pair(struct wake_adapter *a,unsigned first)
 #define vcs1_pair air_rc6_pair
 #endif
 
+#ifdef SRVROS_AIR71_BCS_IDLE
+#include "air71_bcs_idle.inc"
+#endif
 static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
                      const struct intel_completion_result *c,unsigned grants)
 {
     (void)air_idle_trial; /* The five-engine post-reset experiment stays disabled. */
+#ifdef SRVROS_AIR71_BCS_IDLE
+    bool ready=grants==GT_ACCESS_REQUIRED && air_bcs_handoff(a,g,c);
+    if(a->uncertain)goto retained;
+#else
     bool ready=grants==GT_ACCESS_REQUIRED && vcs1_profile(c);
+#ifdef SRVROS_AIR71_PCH
+    ready=ready && bcs_matches(c);
+#endif
+#endif
     if (!vcs1_close(g)) goto retained;
     if (!ready || !vcs1_pair(a,2) || !intel_window_handoff_revalidate(joint.snapshot)) return true;
     if (!intel_gt_access_open_with_guarded_snapshot(g,&a->fw.gt.token,grants,g->io) ||

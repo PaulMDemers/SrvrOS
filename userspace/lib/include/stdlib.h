@@ -73,6 +73,10 @@ int unsetenv(const char *name);
 int putenv(char *string);
 int clearenv(void);
 int mbtowc(wchar_t *pwc, const char *s, size_t n);
+/* The current C locale widens bytes individually and narrows ASCII only.
+ * With a null destination these functions count the full result without NUL. */
+size_t mbstowcs(wchar_t *__restrict dest, const char *__restrict src, size_t n);
+size_t wcstombs(char *__restrict dest, const wchar_t *__restrict src, size_t n);
 int atexit(void (*function)(void));
 int system(const char *command);
 int mkstemp(char *template_path);

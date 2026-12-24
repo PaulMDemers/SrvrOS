@@ -225,12 +225,23 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
     irq_restore(flags);return result;
 }
 static unsigned light_active;
-static bool air72_light;
+static bool broker_light;
 static struct gui_light_stats light_stats;
+void gui_light_air71(bool keyboard,bool range) {
+    light_stats=(struct gui_light_stats){0};
+    broker_light=true;
+    light_active=!keyboard?SRV_LIGHT_AIR71_KEYS:
+        range?SRV_LIGHT_AIR71_RANGE:SRV_LIGHT_AIR71_KEYLIGHT;
+}
 void gui_light_air72(void) {
     light_stats=(struct gui_light_stats){0};
-    air72_light=display_profile_is_air72_board();
-    light_active=air72_light?SRV_LIGHT_DESKTOP:0;
+    broker_light=display_profile_is_air72_board();
+    light_active=broker_light?SRV_LIGHT_DESKTOP:0;
+}
+void gui_light_pro112(void) {
+    light_stats=(struct gui_light_stats){0};
+    broker_light=display_profile_is_pro112_board();
+    light_active=broker_light?SRV_LIGHT_PRO112_KEYS:0;
 }
 void gui_light_air61(void) {
     light_stats=(struct gui_light_stats){0};
@@ -250,6 +261,10 @@ void gui_light_desktop(bool power_trial) {
         light_active=power_trial?SRV_LIGHT_POWER_TRIAL:SRV_LIGHT_DESKTOP;
     else light_active=0;
 }
+void gui_light_air62_present(void) {
+    gui_light_desktop(false);
+    broker_light=light_active!=0;
+}
 void gui_light_sensors(void) {
     gui_light_desktop(true);
     if(light_active) light_active=SRV_LIGHT_SENSOR_TRIAL;
@@ -268,11 +283,11 @@ void gui_light_audio(void) {
 }
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
-    air72_light=false;
+    broker_light=false;
     return light_stats;
 }
 static int gui_panel_percent(unsigned percent) {
-    return air72_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
+    return broker_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
@@ -281,10 +296,10 @@ int64_t gui_brightness(uint64_t percent) {
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
-        else if((light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
+        else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
                  light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
             /* Record the physical event even if the worker refuses it. */

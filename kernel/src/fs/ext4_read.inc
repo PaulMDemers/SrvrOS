@@ -294,6 +294,7 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     if(!ext4_raw(v,ino,raw,&seed)) goto done;
     unsigned mode=le16(raw)&0170000,flags=le32(raw+32),size=le32(raw+4),links=le16(raw+26);
     bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
+    if(v->inspect_mode && mode!=v->inspect_mode) goto done;
     bool fast=link && !(flags&EXT4_EXTENTS);
     if(next) {
         if(mode!=VFS_MODE_IFREG || (flags&0x30)) goto done;
@@ -358,9 +359,10 @@ static bool ext4_dx_header(struct volume *v,struct inode *f,const uint8_t *buf,u
     if(le16(buf+off)!=limit || !count || count>limit) return false;
     if(!v->metadata_csum) return true;
     unsigned crc=jbd_crc32c(f->seed,buf,off+8*count);
-    /* Include the reserved word and a zero checksum in the index tail. */
-    return !le32(buf+v->unit-8) &&
-        ext4_number_crc(ext4_number_crc(crc,0),0)==le32(buf+v->unit-4);
+    /* A converted directory can retain its old leaf marker in the
+     * reserved word of dx_tail. Hash it as stored, zeroing only the CRC. */
+    crc=jbd_crc32c(crc,buf+v->unit-8,4);
+    return ext4_number_crc(crc,0)==le32(buf+v->unit-4);
 }
 static bool ext4_dx(struct volume *v,struct inode *f,uint8_t *roles,unsigned b,
                     unsigned lower,unsigned upper,uint8_t *buf) {
@@ -405,8 +407,8 @@ static uint8_t *ext4_index(struct volume *v,struct inode *f,uint8_t *buf) {
     return NULL;
 }
 
-/* Link targets are immutable. Traverse just this volume's validated entries
- * without I/O, recursive VFS calls, or crossing the root via "..". */
+/* Absolute links restart at this volume. Only the opt-in desktop mount
+ * can discover a missing component, without recursive VFS lookup. */
 static const char *ext4_follow(struct volume *v,const char *path,bool follow_final) {
     const char *suffix[40],*p=path+length(v->path);
     unsigned pending=0,followed=0,steps=0;
@@ -441,7 +443,8 @@ static const char *ext4_follow(struct volume *v,const char *path,bool follow_fin
             while(i<len && component[i]==name[i]) i++;
             if(i==len && !component[i]) break;
         }
-        if(!e) return followed?NULL:path;
+        if(!e && v->desktop) e=browse_component(v,dir,name,len);
+        if(!e) return followed || v->desktop?NULL:path;
         if(!e->inode->link) { dir=e;continue; }
         if(!follow_final && !*p && !pending) return e->path;
         if(++followed>40) return NULL;

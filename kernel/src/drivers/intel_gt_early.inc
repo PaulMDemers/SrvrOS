@@ -59,6 +59,22 @@ static const char *early_observe(struct limine_framebuffer *fb)
 }
 #endif
 
+#ifdef SRVROS_AIR71_BCS_IDLE
+/* Inventory once. A refused timer path may still need early_takeover
+ * for cleanup. Never remap ECAM if enumeration already ran. */
+static bool early_pci_scanned;
+bool air71_prepare_pci(void)
+{
+    if (!early_started || early_attempted || early_pci_scanned) return false;
+    if (!early_serial() || !timer_reference_ready() ||
+        !display_access_held(&early_cpu) || !display_present_handoff_idle() ||
+        intel_boot_policy()!=INTEL_BOOT_OBSERVER || intel_boot_claimed_client()) return false;
+    pci_init();
+    early_pci_scanned=true;
+    return true;
+}
+#endif
+
 static bool early_takeover(void)
 {
     if (!early_started || early_attempted) return false;
@@ -67,7 +83,11 @@ static bool early_takeover(void)
         !display_access_held(&early_cpu) || !display_present_handoff_idle() ||
         intel_boot_policy()!=INTEL_BOOT_OBSERVER || intel_boot_claimed_client()) return false;
     struct limine_framebuffer *fb=framebuffer_request.response->framebuffers[0];
+#ifdef SRVROS_AIR71_BCS_IDLE
+    if (!early_pci_scanned) pci_init();
+#else
     pci_init();
+#endif
 #if defined(SRVROS_AIR71_EFI_WAKE) || (defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY))
     intel_display_probe_cmdline(fb,early_observer_command);
 #else

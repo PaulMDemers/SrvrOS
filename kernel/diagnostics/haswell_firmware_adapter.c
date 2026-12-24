@@ -1,5 +1,6 @@
 /* Firmware copies only. No GPU/VT-d register, control or mapping operation. */
 #include <srvros/haswell_firmware.h>
+#include "haswell_observer_profile.h"
 #include <srvros/acpi.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
@@ -7,7 +8,7 @@
 #include <srvros/timer.h>
 #include <srvros/console.h>
 extern volatile struct limine_memmap_request memmap_request;
-static const uint8_t pin[32]={0xaa,0xfa,0x82,0x6c,0xe5,0x0c,0x10,0x38,0x8f,0x2c,0x41,0x98,0xde,0x9a,0x42,0x9a,0xb5,0x1a,0x55,0x73,0xad,0x1c,0x5d,0x28,0x56,0xea,0x32,0xed,0x07,0x8b,0x63,0x07};
+static const uint8_t pin[32]=HFW_DMAR_SHA256;
 static bool identity(void *ctx,uint32_t out[5]) {
  (void)ctx;const struct pci_device *g=NULL,*h=NULL,*p=NULL;
  for(uint64_t i=0;i<pci_device_count();i++) {
@@ -67,14 +68,78 @@ void hfw_report_named(const struct hfw_result *r,const char *prefix) {
   b64(bytes,n,data);console_printf("%s-map: v=1 phase=%u data=%s\n",prefix,(uint64_t)phase,data);
  }
 }
-void hfw_report(const struct hfw_result *r){hfw_report_named(r,"hsw-firmware");}
+void hfw_report(const struct hfw_result *r){hfw_report_named(r,HFW_PREFIX);}
 bool haswell_firmware_run(void) {
  static struct hfw_result result;
+#ifdef SRVROS_PRO112_DISPLAY
+ console_write("pro112-firmware-progress: firmware only, no VT-d registers\n");
+#else
  console_write("hsw-firmware-progress: exact Air6,1 firmware-only preflight; no VT-d register access\n");
+#endif
  const struct hfw_io io={.identity=identity,.catalog=catalog,.table=table,.now=now,.progress=progress};
  bool ok=timer_reference_ready() && hfw_capture(&result,&io,pin);
  if(!timer_reference_ready())result=(struct hfw_result){.status=6};
  hfw_report(&result);return ok;
 }
 
+#if !defined(SRVROS_PRO112_DISPLAY) || defined(SRVROS_PRO112_CACHE)
 #include "haswell_cache_context.inc"
+#endif
+
+#if defined(SRVROS_PRO112_OPREGION) && defined(SRVROS_PRO112_CACHE)
+/* Compare the live write-back policy with the admitted post-PCI sample. */
+bool pro112_opregion_wb(uint64_t root) {
+ const struct x86_cache_io io={NULL,hcc_read_cpu,hcc_read_msr,now};
+ struct x86_cache_snapshot current;
+ unsigned m,p,e;
+ return root==hcc_cr3[1] && hcc_root()==root && hcc_control()==hcc_cr4[1] &&
+        pmm_hhdm_offset()==hcc_hhdm[1] && x86_cache_snapshot(&current,&io) &&
+        x86_cache_equal(&current,&hcc_cpu[1]) && current.cpu.signature==HFW_SIGNATURE &&
+        current.cpu.physical_bits==39 && x86_cache_page(&current,0x7ad18000,0,&m,&p,&e) &&
+        m==6 && p==6 && e==6;
+}
+#endif
+
+#ifdef SRVROS_PRO112_WAKE
+/* The complete sole-root census precedes the observer's temporary mappings.
+ * Exclude every present leaf overlapping BAR0, including large aliases. */
+bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
+ if(root!=hac_root_pa || hac_result.status!=1 || !hac_result.pages ||
+    hac_result.pages>HAC_TABLE_CAP || !pro112_opregion_wb(root))return false;
+ for(unsigned n=0;n<hac_result.pages;n++) {
+  const struct hac_page *p=&hac_result.table[n];
+  if(p->level>3)return false;
+  for(unsigned i=0;i<512;i++) {
+   uint64_t w=p->word[i];
+   if(!(w&1) || (p->level!=3 && !(w&128)))continue;
+   uint64_t bytes=1ull<<(39-p->level*9);
+   uint64_t base=w&((1ull<<39)-1)&~(bytes-1);
+   if(base<0xa0400000ull && base+bytes>0xa0000000ull)return false;
+  }
+ }
+ for(unsigned i=0;i<count;i++) {
+  unsigned m,p,e;
+  if(offsets[i]>=0x400000 || (offsets[i]&4095) ||
+     !x86_cache_page(&hcc_cpu[1],0xa0000000ull+offsets[i],2,&m,&p,&e) || e)return false;
+ }
+ return true;
+}
+#endif
+
+#ifdef SRVROS_PRO112_REHEARSE
+#include "pro112_layout.h"
+/* Require WB RAM, UC GGTT and the same live cache policy as the census. */
+bool pro112_publication_cache(uint64_t root,uint64_t base) {
+    unsigned m,p,e,n,a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    if (a!=HFW_SIGNATURE || !(d&(1u<<19)) || ((b>>8)&255)!=8 ||
+        !pro112_opregion_wb(root) ||
+        !x86_cache_range(&hcc_cpu[1],0xa0200000,512,2,&m,&p,&e,&n) || e) return false;
+    for (unsigned i=0;i<RAM112_PAGES;i+=4096) {
+        unsigned left=RAM112_PAGES-i;
+        if (!x86_cache_range(&hcc_cpu[1],base+4096ull*i,left>4096 ? 4096 : left,0,&m,&p,&e,&n) ||
+            m!=6 || p!=6 || e!=6) return false;
+    }
+    return true;
+}
+#endif

@@ -167,7 +167,50 @@ static void benchmark_profiles(void) {
         }
     }
 }
+/* Move a large Settings window over two overlapping clients. Include the
+ * old position in damage, leave stride padding poisoned and vary density. */
+static void drag_case(unsigned scale,unsigned source) {
+    enum { WIDTH=1366, HEIGHT=768, STRIDE=WIDTH+7 };
+    static uint32_t pixels[2][STRIDE*HEIGHT],surface[900*600];
+    for(unsigned i=0;i<900*600;i++)surface[i]=(i*73u)&0xffffff;
+    initialize(3);
+    for(int i=0;i<3;i++) {
+        windows[i].pixels=surface;
+        windows[i].scale=source;
+        windows[i].width=900/source;windows[i].height=600/source;
+        windows[i].frame=(struct desk_rect){(100+i*65)/(int)scale,52+i*10,
+                                            900/(int)scale+2,600/(int)scale+45};
+    }
+    windows[2].application=DESK_APP_SETTINGS;
+    desktop_stack(&scene,order);
+    uint64_t samples[2][REPS],writes[2]={0};
+    memset(pixels,0xa5,sizeof pixels);
+    for(int rep=0;rep<REPS;rep++) {
+        struct desk_rect *r=&windows[2].frame;
+        int dx=rep%2?13:-13;
+        r->x+=dx;scene.cursor_x=r->x+70;scene.cursor_y=r->y+15;
+        for(int turn=0;turn<2;turn++) {
+            int mode=(rep+turn)&1;
+            struct desk_canvas c;
+            assert(!desk_canvas_init_scaled(&c,pixels[mode],WIDTH/scale,HEIGHT/scale,STRIDE,scale));
+            desk_clip(&c,(struct desk_rect){r->x-(dx>0?dx:0),r->y,r->w+18,r->h+7});
+            struct desk_rect saved=c.clip;
+            uint64_t start=now_ns();
+            desktop_draw_ordered(&c,&scene,order,mode);
+            samples[mode][rep]=now_ns()-start;
+            writes[mode]+=c.pixel_writes;
+            assert(!memcmp(&saved,&c.clip,sizeof saved));
+        }
+        assert(!memcmp(pixels[0],pixels[1],sizeof pixels[0]));
+    }
+    assert(writes[1]<writes[0]);
+    for(int i=0;i<2;i++)qsort(samples[i],REPS,sizeof(uint64_t),compare_u64);
+    printf("drag: scale=%u source=%u reference_ns=%llu optimized_ns=%llu writes=%llu/%llu\n",
+           scale,source,(unsigned long long)samples[0][REPS/2],(unsigned long long)samples[1][REPS/2],
+           (unsigned long long)writes[1],(unsigned long long)writes[0]);
+}
 int main(void) {
+    drag_case(1,1);drag_case(2,2);drag_case(2,1);drag_case(1,2);
     for(unsigned i=0;i<310*260;i++) content[i]=(i*1291U)&0xffffff;
     adversarial();randomized();benchmark();benchmark_profiles();
     puts("desktop-overdraw: PASS exact reference pixels, 128 records, randomized clips, shadow holes, stale caches, tiny frames and stride guards");

@@ -25,10 +25,17 @@ def postamble_bound():
     for version in (1,2,3):
         config=boot.limine_config('test',f'ram-usb-v{version}-hsw-laptop-probe-1234abcd-auto-return')
         assert 'srvros.power=' not in config and 'srvros.air61-services=' not in config
+        assert 'srvros.bcm4360=' not in config
         assert ('srvros.hsw-cpu-control=read-only' in config)==(version>=2)
-    # Main also initializes power for the separately gated Air6,1 Home
-    # service bundle. Neither gate is set in any backing probe config.
-    assert len(re.findall(r'\bpower_init\s*\(',main))==2
+    # Account for the separately gated Air6,1 and Air7,2 Home bundles.
+    # None of the BCM4360 power modes is enabled by a backing probe.
+    assert len(re.findall(r'\bpower_init\s*\(',main))==3
+    assert main.count('if(bcm_power)power_init();')==1
+    assert re.findall(r'\bbcm_(?:power|discharge)\s*=(?!=)[^;]*;',main)==[
+        *(f'bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360={mode}");'
+          for mode in ('rc6','idle','park')),
+        'bcm_discharge=cmdline_has_token(cmdline,"srvros.bcm4360=discharge");',
+        'bcm_power=bcm_discharge || cmdline_has_token(cmdline,"srvros.bcm4360=power");']
     assert 'if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();' in main
     assert re.findall(r'\bair61_laptop_services\s*=(?!=)[^;]*;',main)==[
         'air61_laptop_services=air61_session && cmdline_has_token(cmdline,"srvros.air61-services=home");']

@@ -76,6 +76,11 @@ static void check_guards(void) {
 }
 static void test_font_and_bytes(void) {
     setup(false);
+    assert(console_local_label("Local",5) && !memcmp(cells[0],"Local",5));
+    assert(!console_local_label("unsafe\n",7) && !console_local_label(NULL,1));
+    assert(!console_local_label("too long",33) && !serial_count && !saved_count);
+    check_guards();
+    setup(false);
     for (unsigned c = 33; c <= 126; c++) {
         unsigned ink = 0;
         for (unsigned row = 0; row < 7; row++) ink |= srv_font5x7[c-32][row];

@@ -1526,6 +1526,11 @@ static void receive_batch(void *iface) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
+    if(bus->discovery_only && (!bus->scan || bus->focused || bus->target_size || bus->target_channel ||
+       bus->hold || bus->probe || bus->link || bus->proof || bus->beacon || bus->personal ||
+       bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
+    if(bus->single_batch && (bus->scan || bus->hold || bus->probe || bus->link || bus->proof ||
+       bus->beacon || bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
     if(!queues_ready(d))return;
     if(bus->scan && (!r->channel || r->channel>=197 || !bus->scan->allowed[r->channel]))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
@@ -1539,6 +1544,9 @@ static void receive_batch(void *iface) {
         if(*(const volatile uint16_t *)samples[i])return;
     }
     if(r->refused || r->timed_out)return;
+    /* Refuse before touching the MAC filter, while normal teardown is
+     * still possible. The owner checks status again at the DMA grant. */
+    if(bus->before_listen && !bus->before_listen())return;
     r->rx_gate=4;
     step(21,bus->scan?"Starting passive network discovery":"Listening for beacons and servicing the live queue");
     r->mac_before=d[MAC_CTL];
@@ -1575,6 +1583,7 @@ static void receive_batch(void *iface) {
         uint64_t resumed=live_start,last_timer=live_start,last_query=live_start;
         unsigned idle_polls=0;
         for(unsigned i=0;r->published && !r->refused && i<360000 && (scan || idle_polls<8000);i++) {
+            if(bus->single_batch && bus->now()-live_start>=1000000u)break;
             uint64_t now=desktop?bus->now():0;
             bool query=scan && (desktop?(!i || now-last_query>=25600):!(i&255));
             if(query || (desktop?(!i || now-last_timer>=6400):!(i&63))) {
@@ -1606,6 +1615,9 @@ static void receive_batch(void *iface) {
                 r->completed=0;
                 break;
             }
+            /* The first Air7,1 DMA trial owns one posting only. Stop
+             * before inspecting any packet, even on a short batch. */
+            if(bus->single_batch && r->completed>=SAMPLE_LIMIT)break;
             if(r->completed>=r->refilled+(scan?1:SAMPLE_LIMIT)) {
                 r->mac_irq=d[MAC_IRQ];
                 r->rx_irq=d[RX_IRQ];

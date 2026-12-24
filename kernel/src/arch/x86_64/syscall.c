@@ -1,3 +1,6 @@
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+#include "../../drivers/air62_input.h"
+#endif
 #ifdef SRVROS_PRO121_JITTER
 #include "pro121_jitter.h"
 #include "pro121_order.h"
@@ -643,7 +646,8 @@ static int64_t write_buffer(uint64_t fd, const char *buffer, uint64_t length, bo
         return console_write_checked(fd,buffer,length,owned);
     }
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
-    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
+    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_NULL ||
+       file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
         return process_file_write(process_current(),fd,(const uint8_t *)buffer,length);
 #endif
     if(syscall_pipe_write_type(file->type))
@@ -685,7 +689,7 @@ static int64_t regular_user_io(uint64_t fd, void *buffer, uint64_t length,
     struct process_file *file = process_file_at(process_current(), fd);
     if (!user_buffer_ok(buffer, length, !writing)) result = SRV_ERR_FAULT;
     else if (!positional && (!file || (file->type != PROCESS_FILE_VFS &&
-             file->type != PROCESS_FILE_VFS_WRITE))) result = SRV_ERR_BADF;
+             file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL))) result = SRV_ERR_BADF;
     else if (positional) result = writing ?
         process_file_pwrite(process_current(), fd, buffer, length, offset) :
         process_file_pread(process_current(), fd, buffer, length, offset);
@@ -706,7 +710,7 @@ static int64_t syscall_write(uint64_t fd, const char *buffer, uint64_t length) {
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     if(file && (file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE))
         return process_file_pty_write_checked(process_current(),fd,length,pipe_user_copyin,(void *)buffer);
-    if (file && file->type == PROCESS_FILE_VFS_WRITE)
+    if (file && (file->type == PROCESS_FILE_VFS_WRITE || file->type == PROCESS_FILE_NULL))
         return regular_user_io(fd, (void *)buffer, length, true, false, 0);
 #endif
     return write_buffer(fd,buffer,length,false);
@@ -896,7 +900,7 @@ static int64_t read_buffer(uint64_t fd, char *buffer, uint64_t length, bool owne
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     return SRV_ERR_NOTSUP;
 #else
-    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE &&
+    if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE && file->type != PROCESS_FILE_NULL &&
         file->type != PROCESS_FILE_PTY_MASTER && file->type != PROCESS_FILE_PTY_SLAVE) {
         return SRV_ERR_BADF;
     }
@@ -951,7 +955,8 @@ static int64_t syscall_read(uint64_t fd, char *buffer, uint64_t length) {
         struct pipe_user_iov out={&iov,1};
         return process_file_pty_read_checked(process_current(),fd,length,pipe_user_copyout,&out);
     }
-    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE))
+    if (file && (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_VFS_WRITE ||
+                 file->type == PROCESS_FILE_NULL))
         return regular_user_io(fd, buffer, length, false, false, 0);
 #endif
     return read_buffer(fd,buffer,length,false);
@@ -1332,6 +1337,8 @@ static int64_t syscall_open(const char *user_path) {
 
     if(fs_stream_busy(path,false))return SRV_ERR_BUSY;
     const struct vfs_node *node = vfs_lookup(path);
+    if (node && node->type == VFS_NODE_NULL)
+        return process_file_alloc(process_current(), node, NULL, 0);
     const uint8_t *data;
     uint64_t size;
     if (node == NULL || !vfs_read_all(node, &data, &size)) {
@@ -2828,7 +2835,8 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.blue_mask_shift = display.blue_mask_shift;
     copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
         (display_mode_switch_available() ? 0x20ull : 0) |
-        (display_present_active() ? 0x40ull : 0);
+        (display_present_active() ? 0x40ull : 0) |
+        (display_present_pro112_desktop() ? 0x80ull : 0);
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
 }
@@ -2991,6 +2999,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #endif
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+        if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
 #endif
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(previous);
@@ -3258,6 +3269,18 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
         .struct_size = sizeof(copy),
     };
     if (!abi_user_struct_size(event,sizeof(copy),SRV_ABI_VERSION)) return -1;
+#if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
+    /* Ring and MMIO access use the kernel root, as in the blit path.
+     * Restore the caller before accessing its ABI buffer or yielding. */
+    uint64_t flags=irq_save();
+    uint64_t previous=vmm_current_address_space(),kernel=vmm_kernel_address_space();
+    if(previous && kernel) {
+        if(previous!=kernel)vmm_switch_address_space(kernel);
+        air62_input_poll(AIR62_SCAN);
+        if(previous!=kernel)vmm_switch_address_space(previous);
+    }
+    irq_restore(flags);
+#endif
     if (!mouse_scan(&kernel_event)) {
         return 0;
     }
@@ -3671,12 +3694,19 @@ static int64_t syscall_net_arp_list(uint64_t index, struct srv_arp_info *info) {
     return copy_net_struct_to_user(info, &copy, sizeof(copy)) ? next : -1;
 }
 
+#ifdef SRVROS_AIR62_SAVED
+#include "../../air62_wifi.h"
+struct air62_ping_status air62_pings;
+#endif
 static int64_t syscall_net_ping(uint32_t remote_ip,
     uint16_t sequence,
     uint64_t timeout_ticks,
     uint64_t *elapsed_ticks_out) {
     uint64_t elapsed_ticks = 0;
     int64_t result = net_ping(remote_ip, sequence, timeout_ticks, &elapsed_ticks);
+#ifdef SRVROS_AIR62_SAVED
+    air62_ping_record(&air62_pings,sequence,timeout_ticks,elapsed_ticks_out!=NULL,result>=0);
+#endif
     if (result < 0) {
         return -1;
     }

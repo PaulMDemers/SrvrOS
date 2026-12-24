@@ -38,7 +38,7 @@ def _parse_owner(text, native_signature):
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
 
 
-def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=False, depth=False, c7s=False):
+def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=False, depth=False, c7s=False, transfer=False):
     """Only accept a full ordered trace and matching processor retirement."""
     owner = ap_owner_result(text) if vm else air71_ap_result(text)
     mode = "vm" if vm else "native"
@@ -55,6 +55,11 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=Fa
         return None
     extra = "61 62 63 64 " if cycles or allidle else "61 62 63 " if single else ""
     expected = "01 05 10 20 21 22 23 30 40 50 60 " + extra + "70 80 90"
+    if transfer:
+        checkpoint = "ap-step: 84 Display request transfer. Restart into Ubuntu if halted."
+        if not c7s or lines.count(checkpoint) != 1:
+            return None
+        expected = expected.replace("80 90", "80 84 90")
     if steps != [[n] for n in expected.split()]:
         return None
     if [s for s in lines if s.startswith("ap-step: 90 ")] != ["ap-step: 90 PASS. Starting devices for USB save"]:
@@ -214,11 +219,11 @@ def _depth_phases(rows, levels, c7s=False):
     return phases
 
 
-def air71_rc6_result(text, *, temporary=False, cadence=False, depth=False, c7s=False):
+def air71_rc6_result(text, *, temporary=False, cadence=False, depth=False, c7s=False, transfer=False):
     """Pair cold GT brackets with the CPU timeline relative to RTC edge two."""
     if depth and not (temporary and cadence):
         return None
-    timer = air71_timer_result(text, allidle=True, depth=depth, c7s=c7s)
+    timer = air71_timer_result(text, allidle=True, depth=depth, c7s=c7s, transfer=transfer)
     lines = [s for s in text.splitlines() if s.startswith("ap-rc6:")]
     expected = ("ap-rc6: v=2 vcs1=10 borrowed=1 rounds=32" if temporary else
                 "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32")

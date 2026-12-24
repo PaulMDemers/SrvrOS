@@ -289,7 +289,7 @@ static void window_control(struct desk_canvas *c,struct desk_rect frame,unsigned
         desk_fill(c,(struct desk_rect){x+11-n,y+1+n,2,2},ink);
     }
 }
-static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int focused,int standard,const struct desk_theme *t,int skip_body,int skip_content) {
+static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int focused,int standard,const struct desk_theme *t,int skip_body,int skip_content,int optimize) {
     if (!w->visible || w->minimized) return;
     struct desk_rect r=w->frame;
     /* Shadow stays inside the established right+5 / bottom+7 damage bounds.
@@ -304,7 +304,10 @@ static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int
         desk_fill(c,(struct desk_rect){r.x,r.y+44,1,r.h-44},t->chrome_border);
         desk_fill(c,(struct desk_rect){r.x+r.w-1,r.y+44,1,r.h-44},t->chrome_border);
         desk_fill(c,(struct desk_rect){r.x+1,r.y+r.h-1,r.w-2,1},t->chrome_border);
-        if(!skip_body)desk_fill(c,(struct desk_rect){r.x+1,r.y+44,r.w-2,r.h-45},t->surface);
+        /* A cached surface can lag a resize. Only omit the underpaint
+         * when the entire body will be replaced by this client. */
+        int replaces=optimize && !skip_content && w->pixels && w->width>=r.w-2 && w->height>=r.h-45;
+        if(!skip_body && !replaces)desk_fill(c,(struct desk_rect){r.x+1,r.y+44,r.w-2,r.h-45},t->surface);
     } else {
         desk_fill(c,(struct desk_rect){r.x,r.y+44,r.w,r.h-44},t->chrome_border);
         desk_fill(c,(struct desk_rect){r.x+1,r.y+44,r.w-2,r.h-45},t->surface);
@@ -341,7 +344,18 @@ static void draw_window(struct desk_canvas *c,const struct desktop_window *w,int
             desk_intersect(content,(struct desk_rect){r.x+1,r.y+44,r.w-2,r.h-45}));
         unsigned density=desk_canvas_scale(c),source_density=w->scale?w->scale:1;
         struct desk_rect physical=desk_canvas_physical_rect(c,visible);
-        for(int y=physical.y;y<physical.y+physical.h;y++) {
+        if(optimize && density==source_density && physical.w && physical.h) {
+            /* Equal densities are the common drag path. Preserve source
+             * pitch when the viewport clips either edge of the surface. */
+            size_t pitch=(size_t)w->width*source_density;
+            size_t sx=physical.x-content.x*(int)density;
+            size_t sy=physical.y-content.y*(int)density;
+            for(int y=0;y<physical.h;y++) {
+                const uint32_t *src=w->pixels+(sy+y)*pitch+sx;
+                uint32_t *dst=c->pixels+(size_t)(physical.y+y)*c->stride+physical.x;
+                for(int x=0;x<physical.w;x++)dst[x]=src[x];
+            }
+        } else for(int y=physical.y;y<physical.y+physical.h;y++) {
             unsigned sy=(y-content.y*(int)density)*source_density/density;
             for(int x=physical.x;x<physical.x+physical.w;x++) {
                 unsigned sx=(x-content.x*(int)density)*source_density/density;
@@ -404,8 +418,8 @@ void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s) {
     int inline_order[DESKD_WINDOWS];int *order=s->order?s->order:inline_order;
     desktop_stack(s,order);desktop_draw_ordered(c,s,order,1);
 }
-void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
-    const int *order,int occlusion) {
+static void draw_layers(struct desk_canvas *c,const struct desktop_scene *s,
+    const int *order,int end,int occlusion) {
     const struct desk_theme *t=scene_theme(s);
     struct desk_rect desktop={0,0,c->width,c->height};
     if(!s->wallpaper_pixels || s->wallpaper_layout==DESK_WALLPAPER_FIT || s->wallpaper_layout==DESK_WALLPAPER_CENTER) {
@@ -509,15 +523,54 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
             desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==6?air62_tap_steps[i]:s->trackpad_trial==5?scroll_steps[i]:s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
     }
-    for(int n=0;n<desktop_capacity(s);n++) {
+    for(int n=0;n<end;n++) {
         const struct desktop_window *w=desktop_window_at(s,order[n]);
         struct desk_rect r=w->frame;
         int bounded=w->visible && !w->minimized && r.w>=128 && r.h>=45;
         if(occlusion && bounded && covered_by_body(s,order,n,(struct desk_rect){r.x,r.y,r.w+5,r.h+7},c->clip))continue;
         int skip_body=occlusion && bounded && covered_by_body(s,order,n,(struct desk_rect){r.x+1,r.y+44,r.w-2,r.h-45},c->clip);
         int skip_content=occlusion && !skip_body && content_covered(s,order,n,c->clip);
-        draw_window(c,w,order[n]==s->focus,s->apps,t,skip_body,skip_content);
+        draw_window(c,w,order[n]==s->focus,s->apps,t,skip_body,skip_content,occlusion);
     }
+}
+
+/* For large moves, the old and new window rectangles merge into one
+ * damage clip. Paint the layers underneath only in the four disjoint
+ * strips outside the front window's opaque body. Its glass title and
+ * shadows still need the true backdrop. Keep small clips single-pass. */
+static void draw_stack(struct desk_canvas *c,const struct desktop_scene *s,
+    const int *order,int occlusion) {
+    struct desk_rect clip=c->clip;
+    int count=desktop_capacity(s);
+    if(occlusion && (int64_t)clip.w*clip.h>=16384) {
+        for(int n=count-1;n>=0;n--) {
+            const struct desktop_window *w=desktop_window_at(s,order[n]);
+            if(!w->visible || w->minimized)continue;
+            struct desk_rect r=w->frame;
+            if(r.w<128 || r.h<45)break;
+            struct desk_rect body=desk_intersect(clip,(struct desk_rect){r.x,r.y+44,r.w,r.h-44});
+            if((int64_t)body.w*body.h*2<(int64_t)clip.w*clip.h)break;
+            int right=body.x+body.w,bottom=body.y+body.h;
+            struct desk_rect strips[]={
+                {clip.x,clip.y,clip.w,body.y-clip.y},
+                {clip.x,bottom,clip.w,clip.y+clip.h-bottom},
+                {clip.x,body.y,body.x-clip.x,body.h},
+                {right,body.y,clip.x+clip.w-right,body.h}
+            };
+            for(unsigned i=0;i<4;i++)if(strips[i].w && strips[i].h) {
+                desk_clip(c,strips[i]);
+                draw_layers(c,s,order,n,1);
+            }
+            desk_clip(c,clip);
+            draw_window(c,w,order[n]==s->focus,s->apps,scene_theme(s),0,0,1);
+            return;
+        }
+    }
+    draw_layers(c,s,order,count,occlusion);
+}
+
+static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
+    const struct desk_theme *t=scene_theme(s);
     if(s->snap_preview) for(unsigned i=0;i<4;i++) {
         struct desk_rect r=snap_corner(s->snap_frame,i);
         if(r.w<4 || r.h<4)continue;
@@ -550,6 +603,51 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     }
     if(s->apps) desk_popup_draw(c,&s->context,t);
     desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
+}
+
+void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
+    const int *order,int occlusion) {
+    draw_stack(c,s,order,occlusion);
+    draw_overlays(c,s);
+}
+
+/* Borrow only the current top client's opaque pixels. Never translate a
+ * composed framebuffer: title glass, shadow, cursor and dock depend on the
+ * new position. Leave partial publications and mixed geometry to the oracle. */
+int desktop_draw_translation(struct desk_canvas *c,const struct desktop_scene *s,const int *order) {
+    int top=desktop_capacity(s)-1;
+    if(top<0 || s->focus<0 || order[top]!=s->focus || desk_canvas_scale(c)!=2)return 0;
+    const struct desktop_window *w=desktop_window_at(s,s->focus);
+    struct desk_rect r=w->frame,clip=c->clip;
+    if(!w->visible || w->minimized || !w->pixels || r.w<128 || r.h<=45 ||
+       w->width!=r.w-2 || w->height!=r.h-45 || w->scale>2)return 0;
+    struct desk_rect body={r.x+1,r.y+44,w->width,w->height};
+    struct desk_rect b=desk_intersect(clip,body);
+    if(b.w<=0 || b.h<=0)return 0;
+    struct desk_rect strips[]={
+        {clip.x,clip.y,clip.w,b.y-clip.y},
+        {clip.x,b.y+b.h,clip.w,clip.y+clip.h-b.y-b.h},
+        {clip.x,b.y,b.x-clip.x,b.h},
+        {b.x+b.w,b.y,clip.x+clip.w-b.x-b.w,b.h}
+    };
+    for(unsigned i=0;i<4;i++)if(strips[i].w && strips[i].h) {
+        desk_clip(c,strips[i]);
+        draw_layers(c,s,order,desktop_capacity(s),1);
+    }
+    c->clip=clip;
+    for(int y=0;y<b.h*2;y++) {
+        uint32_t *out=c->pixels+(size_t)(2*b.y+y)*c->stride+2*b.x;
+        if(w->scale==2) {
+            const uint32_t *in=w->pixels+(size_t)(2*(b.y-body.y)+y)*2*w->width+2*(b.x-body.x);
+            for(int x=0;x<b.w*2;x++)out[x]=in[x];
+        } else {
+            const uint32_t *in=w->pixels+(size_t)(b.y-body.y+y/2)*w->width+(b.x-body.x);
+            for(int x=0;x<b.w;x++)out[2*x]=out[2*x+1]=in[x];
+        }
+    }
+    c->pixel_writes+=(uint64_t)b.w*b.h*4;
+    draw_overlays(c,s);
+    return 1;
 }
 
 enum { CURSOR_GRID=17,CURSOR_CENTER=8 };

@@ -105,17 +105,26 @@ class ServiceTests(unittest.TestCase):
                     receive()
             with patch.dict(hashes,{service.boot.AIR_HANDOFF:'0'*64}), self.assertRaises(ValueError):
                 receive()
-            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE)):
+            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE),
+                                  ("v55", service.EFI_SERVICES_HOME_PROFILE), ("v55-keys", service.EFI_KEYS_HOME_PROFILE),
+                                  ("v55-range", service.EFI_RANGE_HOME_PROFILE), ("v22", service.EFI_ATTACH_PROFILE),
+                                  ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
+                                  ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE),
+                                  ("v22", service.EFI_HOLD_PROFILE), ("v22", service.EFI_PROBE_PROFILE),
+                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE), ("v22", service.EFI_DHCP_PROFILE), ("v22", service.EFI_HTTP_PROFILE), ("v22", service.EFI_WORKER_PROFILE), ("v22", service.EFI_ENDURANCE_PROFILE), ("v22", service.EFI_SAVED_PROFILE), ("v22", service.EFI_SAVEDCHECK_PROFILE), ("v22", service.EFI_DAILY_PROFILE), ("v22", service.EFI_CONNECTED_PROFILE), ("v22", service.EFI_RECONNECT_PROFILE), ("v22", service.EFI_WIFI_PROFILE), ("v22", service.EFI_GATEWAY_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
                                 dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
-                                dict(config_version=home.replace(version, 'v55')),
+                                dict(config_version=home.replace(version, 'v58')),
                                 dict(config_version=home.replace(version, 'v53')),
                                 dict(native_scanout_version=3), dict(desktop_present_version=3),
                                 dict(source_bound=False), dict(efi_config_handoff=0)):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
+            for mode in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+                with patch.dict(data, config_version=service.EFI_ATTACH_PROFILE.replace("attach", mode)), self.assertRaises(ValueError):
+                    receive()
             with patch.dict(data, config_version=service.EFI_SCANOUT_PROFILE):
                 with self.assertRaises(ValueError):
                     receive()
@@ -136,11 +145,11 @@ class ServiceTests(unittest.TestCase):
                                 dict(config_version=service.EFI_DESKTOP_PROFILE.replace("paced-", ""))):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10)):
+            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10), (service.EFI_VCS1_PREACK_PROFILE, 16), (service.EFI_VCS1_D3HOT_PROFILE, 17), (service.EFI_VCS1_D3IDLE_PROFILE, 18), (service.EFI_VCS1_TRANSFER_PROFILE, 19), (service.EFI_VCS1_VENDOR_PROFILE, 20), (service.EFI_VCS1_WIDGET_PROFILE, 21), (service.EFI_VCS1_HWAKE_PROFILE, 22), (service.EFI_VCS1_HRESET_PROFILE, 23), (service.EFI_VCS1_WPULSE_PROFILE, 24), (service.EFI_VCS1_CRST_PROFILE, 15), (service.EFI_VCS1_RESTART_PROFILE, 14), (service.EFI_VCS1_ROUTES_PROFILE, 13), (service.EFI_VCS1_CODEC_PROFILE, 12), (service.EFI_VCS1_BCS_PROFILE, 11)):
                 with self.subTest(profile=profile), patch.dict(data, config_version=profile):
                     with self.assertRaises(ValueError):
                         receive()
-                    for wrong in {1, 2, 3, 4, 5} - {version}:
+                    for wrong in {1, 2, 3, 4, 5, 10, 11} - {version}:
                         with patch.dict(data, wake_census_version=wrong), self.assertRaises(ValueError):
                             receive()
                     with patch.dict(data, wake_census_version=version):
@@ -314,10 +323,21 @@ class OnceTests(unittest.TestCase):
         self.assertFalse(self.env.exists() or self.hook.exists())
 
     def test_max_baseline_roundtrip(self):
-        names = [f'session-{n:016x}-00' for n in range(128)]
-        self.once.arm(self.current, self.cfg.read_text(), names)
-        self.assertEqual(self.once.state(self.current), 'armed')
-        self.once.cancel()
+        request = f'arm-usb {self.current} {self.seal}\n'
+        for count in (128, 129, 146, 147, self.once.MAX_SESSIONS):
+            names = [f'session-{n:016x}-00' for n in range(count)]
+            self.assertEqual(self.send(request + ' '.join(names))['selection'], 'armed')
+            self.assertEqual(self.once.state(self.current), 'armed')
+            self.assertIn(f'"$#" = "{count}"', self.hook.read_text())
+            self.assertLessEqual(self.hook.stat().st_size, self.once.HOOK_BYTES)
+            self.assertIn('/Logs/' + names[-1], self.hook.read_text())
+            self.once.cancel()
+        extra = names + ['session-ffffffffffffffff-00']
+        with self.assertRaises(ValueError):
+            self.once.validate_sessions(extra)
+        with self.assertRaises(ValueError):
+            self.send(request + ' '.join(extra))
+        self.assertFalse(self.env.exists() or self.hook.exists())
 
     def test_arm_readback_consume_and_cancel(self):
         import subprocess

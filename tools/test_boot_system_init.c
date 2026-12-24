@@ -6,13 +6,17 @@
 
 static unsigned spawns, reapers, waits, clocks, deferred;
 static int64_t next_pid=42;
-static bool startup_ready=true;
+static bool startup_ready=true, pending;
+static const void *vfs_lookup(const char *path) {
+    assert(!strcmp(path,"/fat/var/srvpkg/pending"));
+    return pending ? path : NULL;
+}
 static int64_t process_spawn_background_elf_args_quiet(const char *path,const char *args) {
     assert(!strcmp(path,"/init") && !strcmp(args,"--system"));spawns++;return next_pid;
 }
 static bool process_set_reaper(uint64_t pid) {assert(pid==42);reapers++;return true;}
 static bool process_wait_startup(uint64_t pid,uint64_t ticks) {
-    assert(pid==42 && ticks==300);waits++;return startup_ready;
+    assert(pid==42 && ticks==(pending ? 12000 : 300));waits++;return startup_ready;
 }
 static uint64_t timer_monotonic_us(void) {return ++clocks;}
 static void console_printf(const char *fmt,...) {(void)fmt;}
@@ -20,7 +24,7 @@ static void console_write(const char *s) {if(strstr(s,"deferred=gt-bootstrap-pre
 #include "../kernel/src/boot_system_init.inc"
 
 static void reset(void) {
-    spawns=reapers=waits=clocks=deferred=0;next_pid=42;startup_ready=true;
+    spawns=reapers=waits=clocks=deferred=0;next_pid=42;startup_ready=true;pending=false;
 }
 static void normal(const char *cmdline) {
     reset();assert(boot_system_init(cmdline,true));
@@ -37,6 +41,9 @@ int main(void) {
     normal(recipe);
 #endif
     normal(NULL);normal("");normal("srvros.desktop=session");
+    reset();pending=true;assert(boot_system_init("",true));
+    assert(spawns==1 && reapers==1 && waits==1 && clocks==2);
+    reset();pending=true;startup_ready=false;assert(!boot_system_init("",true));
     char bad[3000];unsigned tokens=0;
     for(const char *start=recipe;*start;) {
         const char *end=start;while(*end && *end!=' ')end++;

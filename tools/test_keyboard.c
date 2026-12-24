@@ -46,6 +46,13 @@ static void structured(void) {
     now=6000000; keyboard_repeat_hid(&s,now);
     e=take(); assert(e.usage==SRV_KEY_LEFT && (e.flags&SRV_KEY_REPEAT));
     report(&s,0,0); take(); take();
+    for(unsigned key=SRV_KEY_F5;key<=SRV_KEY_F6;key++) {
+        report(&s,0,key);e=take();assert(e.usage==key && e.flags==SRV_KEY_DOWN_EVENT);
+        keyboard_repeat_hid(&s,now+499999);assert(!keyboard_events_pending());
+        keyboard_repeat_hid(&s,now+500000);e=take();assert(e.usage==key && (e.flags&SRV_KEY_REPEAT));
+        report(&s,0,0);e=take();assert(e.usage==key && !e.flags);
+        keyboard_repeat_hid(&s,now+1000000);assert(!keyboard_events_pending());
+    }
     tap(&s,0,0x39); e=take(); assert(e.modifiers&SRV_KEY_CAPS); take();
     tap(&s,0,4); e=take(); assert(e.codepoint=='A'); take();
     report(&s,0,4); take();

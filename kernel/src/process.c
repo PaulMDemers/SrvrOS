@@ -1,6 +1,7 @@
 #ifdef SRVROS_PRO121_ORDER
 #include "arch/x86_64/pro121_order.h"
 #endif
+#include <srvros/file_buffer.h>
 #include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
@@ -73,7 +74,6 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define PROCESS_MAX_ENV SRV_EXEC_ENV_MAX
 #define PROCESS_ARGS_MAX 256
 #define PROCESS_PATH_MAX SRV_PATH_MAX
-#define PROCESS_WRITE_BUFFER_MAX (16 * 1024 * 1024)
 #define PROCESS_MAX_WRITE_FILES 64
 #define PROCESS_MAX_READ_FILES 128
 #define PROCESS_MAX_PIPES 64
@@ -2739,12 +2739,18 @@ bool process_run_elf_args(const char *path, const char *args) {
 }
 
 bool process_run_elf_args_status(const char *path, const char *args, unsigned *status) {
+    return process_lifetime_run(0,path,args,status);
+}
+
+/* Same foreground execution, with kernel supervision of the entire tree. */
+bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsigned *status) {
+    if(token && process_current()) return false;
     if(status) *status=1;
     if (path == NULL || path[0] == '\0') {
         return false;
     }
 
-    struct process *process = alloc_process(path, false);
+    struct process *process = alloc_process_lifetime(path,false,token);
     if (process == NULL) {
         console_write("run: process table full\n");
         return false;
@@ -5287,10 +5293,10 @@ static int64_t content_release(struct process_file_content *content) {
     }
     *content=(struct process_file_content){0};process_irq_restore(irq);return result;
 }
-int64_t process_file_alloc(struct process *process,
+static int64_t alloc_read_description(struct process *process,
     const struct vfs_node *node,
     const uint8_t *data,
-    uint64_t size) {
+    uint64_t size, uint64_t flags) {
     if (process == NULL || node == NULL || (data == NULL && size != 0)) {
         return -1;
     }
@@ -5319,8 +5325,14 @@ int64_t process_file_alloc(struct process *process,
         return -1;
     }
 
-    struct process_file_content *content=content_acquire(node,node->path,data,size);
-    if(!content) return SRV_ERR_NOMEM;
+    /* Device descriptions share lifetime and flags across dup/fork, but
+     * never own file contents, a write buffer or a writeback obligation. */
+    bool null_device = node->type == VFS_NODE_NULL;
+    struct process_file_content *content = NULL;
+    if (!null_device) {
+        content=content_acquire(node,node->path,data,size);
+        if(!content) return SRV_ERR_NOMEM;
+    }
     struct process_read_file *read = &read_files[handle - 1];
     uint8_t *read_bytes = (uint8_t *)read;
     for (uint64_t i = 0; i < sizeof(*read); i++) {
@@ -5331,6 +5343,12 @@ int64_t process_file_alloc(struct process *process,
     read->node = node;
     read->directory = node->type==VFS_NODE_DIRECTORY;
     read->content = content;
+    if (null_device) {
+        read->status_flags = ((flags & SRV_OPEN_READ) ? SRV_FD_READ : 0) |
+            ((flags & SRV_OPEN_WRITE) ? SRV_FD_WRITE : 0) |
+            ((flags & SRV_OPEN_APPEND) ? SRV_FD_APPEND : 0) |
+            ((flags & SRV_OPEN_NONBLOCK) ? SRV_FD_NONBLOCK : 0);
+    }
     read->offset = 0;
     (void)copy_process_path(read->path, sizeof(read->path), node->path);
 
@@ -5340,13 +5358,25 @@ int64_t process_file_alloc(struct process *process,
         bytes[i] = 0;
     }
     file->used = true;
-    file->type = PROCESS_FILE_VFS;
+    file->type = null_device ? PROCESS_FILE_NULL : PROCESS_FILE_VFS;
     file->node = node;
     /* Contents are resolved through the description, never a stale pointer. */
     file->handle = handle;
-    file->flags = 0;
+    file->flags = (flags & SRV_OPEN_CLOEXEC) ? SRV_FD_CLOEXEC : 0;
     (void)copy_process_path(file->path, sizeof(file->path), node->path);
     return (int64_t)(free_index);
+}
+
+int64_t process_file_alloc(struct process *process, const struct vfs_node *node,
+    const uint8_t *data, uint64_t size) {
+    return alloc_read_description(process, node, data, size, SRV_OPEN_READ);
+}
+
+static int64_t open_null_device(struct process *process, const struct vfs_node *node, uint64_t flags) {
+    if (flags & SRV_OPEN_DIRECTORY) return SRV_ERR_NOTDIR;
+    if ((flags & SRV_OPEN_TRUNC) && !(flags & SRV_OPEN_WRITE)) return SRV_ERR_INVAL;
+    int64_t fd = alloc_read_description(process, node, NULL, 0, flags);
+    return fd < 0 ? SRV_ERR_MFILE : fd;
 }
 
 static struct process_read_file *read_file_at(uint64_t handle) {
@@ -5376,7 +5406,7 @@ static int64_t read_file_close(uint64_t handle) {
     if (file->refs > 0) {
         return 0;
     }
-    int64_t result=content_release(file->content);
+    int64_t result=file->content ? content_release(file->content) : 0;
     uint8_t *bytes = (uint8_t *)file;
     for (uint64_t i = 0; i < sizeof(*file); i++) {
         bytes[i] = 0;
@@ -5505,12 +5535,26 @@ int64_t process_directory(uint64_t operation,uint64_t fd,void *out,uint64_t capa
     return result;
 }
 
+static int64_t null_io(const struct process_file *file, const void *buffer, uint64_t length, bool writing) {
+    const struct process_read_file *description = read_file_at(file->handle);
+    if (!description || !(description->status_flags & (writing ? SRV_FD_WRITE : SRV_FD_READ)))
+        return SRV_ERR_BADF;
+    if (!buffer && length) return SRV_ERR_FAULT;
+    if (length > INT64_MAX) return SRV_ERR_INVAL;
+    return writing ? (int64_t)length : 0;
+}
+
 int64_t process_file_read(struct process *process, uint64_t fd, uint8_t *buffer, uint64_t length) {
     struct process_file *endpoint=process_file_at(process,fd);
     if(endpoint && (endpoint->type==PROCESS_FILE_PTY_MASTER || endpoint->type==PROCESS_FILE_PTY_SLAVE))
         return pty_read(endpoint->handle,endpoint->type==PROCESS_FILE_PTY_MASTER,buffer,length,process_file_nonblocking(process,fd));
     uint64_t flags = process_irq_save();
     struct process_file *file = process_file_at(process, fd);
+    if (file && file->type == PROCESS_FILE_NULL) {
+        int64_t result = null_io(file, buffer, length, false);
+        process_irq_restore(flags);
+        return result;
+    }
     if (file == NULL ||
         (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE) ||
         (buffer == NULL && length != 0)) {
@@ -5751,11 +5795,18 @@ static bool ensure_write_capacity(struct process_write_file *file,uint64_t neede
     uint64_t capacity=content->capacity?content->capacity:4096;
     if(needed<content->size) needed=content->size;
     if(needed>PROCESS_WRITE_BUFFER_MAX) return false;
-    while(capacity<needed) capacity*=2;
+    /* Do not round a single large compiler output all the way up to the
+     * next power of two. Keep the old buffer live until allocation succeeds. */
+    while(capacity<needed) {
+        capacity+=capacity<16u*1024*1024 ? capacity : capacity/2;
+        if(capacity>PROCESS_WRITE_BUFFER_MAX) capacity=PROCESS_WRITE_BUFFER_MAX;
+    }
     uint8_t *next=kmalloc(capacity);
     if(!next) return false;
-    for(uint64_t i=0;i<content->size;i++) next[i]=content->data[i];
-    for(uint64_t i=content->size;i<capacity;i++) next[i]=0;
+    /* Only the logical file is readable. Writes and truncate zero any
+     * gap before publishing the new size. Reserved append publishes only
+     * the bytes copied. Avoid clearing up to 128 MiB of slack with IRQs off. */
+    copy_bytes(next,content->data,content->size);
     uint64_t irq=process_irq_save();
     const uint8_t *previous=content->data;bool owned=content->owned;
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)
@@ -6035,7 +6086,9 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
     else {
         const struct vfs_node *node=vfs_lookup(storage);const uint8_t *data;uint64_t size;
         if(!node) result=SRV_ERR_NOENT;
+        else if(node->type==VFS_NODE_NULL) result=open_null_device(process,node,flags);
         else if((flags&SRV_OPEN_DIRECTORY) && node->type!=VFS_NODE_DIRECTORY) result=SRV_ERR_NOTDIR;
+        else if(node->type==VFS_NODE_DIRECTORY && !vfs_prepare_directory(storage)) result=SRV_ERR_IO;
         else if(node->type==VFS_NODE_DIRECTORY) {
             result=process_file_alloc(process,node,NULL,0);
             if(result>=0) {
@@ -6092,6 +6145,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
     if(existing_content && existing_content->writeback.active)return SRV_ERR_BUSY;
 
     if(exists && (flags & SRV_OPEN_CREATE) && (flags & SRV_OPEN_EXCL)) return SRV_ERR_EXIST;
+    if(exists && node->type==VFS_NODE_NULL) return open_null_device(process,node,flags);
     if(exists && node->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
     if(exists && node->immutable && (flags&SRV_OPEN_WRITE)) return SRV_ERR_ACCES;
     if (!exists && (flags & SRV_OPEN_CREATE) == 0) return SRV_ERR_NOENT;
@@ -6199,6 +6253,11 @@ int64_t process_file_write(struct process *process, uint64_t fd, const uint8_t *
         return pty_write(endpoint->handle,endpoint->type==PROCESS_FILE_PTY_MASTER,buffer,length,process_file_nonblocking(process,fd));
     uint64_t flags = process_irq_save();
     struct process_file *file = process_file_at(process, fd);
+    if (file && file->type == PROCESS_FILE_NULL) {
+        int64_t result = null_io(file, buffer, length, true);
+        process_irq_restore(flags);
+        return result;
+    }
     if (file == NULL || file->type != PROCESS_FILE_VFS_WRITE || (buffer == NULL && length != 0)) {
         process_irq_restore(flags);
         return -1;
@@ -6260,6 +6319,7 @@ int64_t process_file_pread(struct process *process, uint64_t fd, uint8_t *buffer
     int64_t resolved=positional_fd(process,fd), result=resolved;
     if (resolved<0) goto done;
     struct process_file *file=process_file_at(process,(uint64_t)resolved);
+    if (file->type==PROCESS_FILE_NULL) { result=null_io(file,buffer,length,false);goto done; }
     const uint8_t *data=NULL;
     uint64_t size=0;
     if (file->type==PROCESS_FILE_VFS) {
@@ -6290,6 +6350,7 @@ int64_t process_file_pwrite(struct process *process, uint64_t fd, const uint8_t 
     int64_t resolved=positional_fd(process,fd), result=resolved;
     if (resolved<0) goto done;
     struct process_file *file=process_file_at(process,(uint64_t)resolved);
+    if (file->type==PROCESS_FILE_NULL) { result=null_io(file,buffer,length,true);goto done; }
     if (file->type!=PROCESS_FILE_VFS_WRITE) {
         result=file->type==PROCESS_FILE_VFS?SRV_ERR_BADF:SRV_ERR_SPIPE; goto done;
     }
@@ -6736,7 +6797,7 @@ int64_t process_file_flush(struct process *process, uint64_t fd) {
             struct process_read_file *read=read_file_at(file->handle);
             return read?content_flush(read->content):SRV_ERR_BADF;
         }
-        if (file->type == PROCESS_FILE_STDIO ||
+        if (file->type == PROCESS_FILE_STDIO || file->type == PROCESS_FILE_NULL ||
             file->type == PROCESS_FILE_PTY_MASTER || file->type == PROCESS_FILE_PTY_SLAVE ||
             file->type == PROCESS_FILE_PIPE_READ ||
             file->type == PROCESS_FILE_PIPE_WRITE ||
@@ -7574,6 +7635,13 @@ uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events)
         return SRV_POLLNVAL;
     }
 
+    if (file->type == PROCESS_FILE_NULL) {
+        int64_t access = process_file_get_flags(process, fd);
+        if (access < 0) return SRV_POLLNVAL;
+        return events & (((access & SRV_FD_READ) ? SRV_POLLIN : 0) |
+                         ((access & SRV_FD_WRITE) ? SRV_POLLOUT : 0));
+    }
+
     if (file->type == PROCESS_FILE_VFS) {
         uint16_t revents = 0;
         if ((events & SRV_POLLIN) != 0) {
@@ -7800,7 +7868,8 @@ static bool process_file_clone_entry(struct process_file *target, const struct p
         return true;
     }
 
-    if (source->type != PROCESS_FILE_VFS || source->handle == 0 || source->path[0] == '\0') {
+    if ((source->type != PROCESS_FILE_VFS && source->type != PROCESS_FILE_NULL) ||
+        source->handle == 0 || source->path[0] == '\0') {
         return false;
     }
     struct process_read_file *read = read_file_at(source->handle);
@@ -7814,7 +7883,7 @@ static bool process_file_clone_entry(struct process_file *target, const struct p
         bytes[i] = 0;
     }
     target->used = true;
-    target->type = PROCESS_FILE_VFS;
+    target->type = source->type;
     target->node = read->node;
     /* Shared content is reached through the retained description. */
     target->handle = source->handle;
@@ -7832,7 +7901,7 @@ static void process_file_release_entry(struct process_file *file) {
             file->type == PROCESS_FILE_NET_CONNECTION ||
             file->type == PROCESS_FILE_NET_UDP)) {
         (void)net_close(file->handle);
-    } else if (file->type == PROCESS_FILE_VFS) {
+    } else if (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_NULL) {
         read_file_close(file->handle);
     } else if (file->type == PROCESS_FILE_PIPE_READ) {
         pipe_close(file->handle, false);
@@ -8333,9 +8402,10 @@ static uint64_t *endpoint_status_flags(struct process_file *file) {
 int64_t process_file_get_flags(struct process *process, uint64_t fd) {
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
-    if(file->type==PROCESS_FILE_VFS) {
+    if(file->type==PROCESS_FILE_VFS || file->type==PROCESS_FILE_NULL) {
         struct process_read_file *read=read_file_at(file->handle);
-        return read?(int64_t)(SRV_FD_READ|read->status_flags):SRV_ERR_BADF;
+        if(!read) return SRV_ERR_BADF;
+        return (file->type==PROCESS_FILE_NULL ? 0 : SRV_FD_READ) | read->status_flags;
     }
     if(file->type==PROCESS_FILE_VFS_WRITE) {
         struct process_write_file *write=write_file_at(file->handle);
@@ -8379,10 +8449,11 @@ int64_t process_file_set_flags(struct process *process, uint64_t fd, uint64_t fl
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
     uint64_t irq=process_irq_save();
-    if(file->type==PROCESS_FILE_VFS) {
+    if(file->type==PROCESS_FILE_VFS || file->type==PROCESS_FILE_NULL) {
         struct process_read_file *read=read_file_at(file->handle);
         if(!read) { process_irq_restore(irq);return SRV_ERR_BADF; }
-        read->status_flags=flags&(SRV_FD_NONBLOCK|SRV_FD_APPEND);
+        read->status_flags=(read->status_flags&(SRV_FD_READ|SRV_FD_WRITE)) |
+            (flags&(SRV_FD_NONBLOCK|SRV_FD_APPEND));
     } else if(file->type==PROCESS_FILE_VFS_WRITE) {
         struct process_write_file *write=write_file_at(file->handle);
         if(!write) { process_irq_restore(irq);return SRV_ERR_BADF; }
@@ -8510,7 +8581,7 @@ static int64_t process_file_close_entry(struct process *process, struct process_
         result = SRV_ERR_IO;
     }
 
-    if (file->type == PROCESS_FILE_VFS) {
+    if (file->type == PROCESS_FILE_VFS || file->type == PROCESS_FILE_NULL) {
         result=read_file_close(file->handle);
     } else if (file->type == PROCESS_FILE_PIPE_READ) {
         pipe_close(file->handle, false);
@@ -8579,6 +8650,10 @@ int64_t process_file_seek(struct process *process, uint64_t fd, int64_t offset, 
     uint64_t flags = process_irq_save();
     struct process_file *file = process_file_at(process, fd);
     if (!file) { process_irq_restore(flags);return SRV_ERR_BADF; }
+    if(file->type==PROCESS_FILE_NULL) {
+        process_irq_restore(flags);
+        return whence<=2 ? 0 : SRV_ERR_INVAL;
+    }
     if(file->type!=PROCESS_FILE_VFS && file->type!=PROCESS_FILE_VFS_WRITE) {
         process_irq_restore(flags);return SRV_ERR_SPIPE;
     }
@@ -8656,6 +8731,11 @@ int64_t process_file_stat(struct process *process,
     if(file->type==PROCESS_FILE_STDIO) {
         *size_out=0;*type_out=0;
         if(metadata_out) *metadata_out=(struct vfs_metadata){.inode=file->handle+1,.mode=VFS_MODE_IFCHR|0600,.nlink=1};
+        return 0;
+    }
+    if(file->type==PROCESS_FILE_NULL) {
+        *size_out=0;*type_out=VFS_NODE_NULL;
+        if(metadata_out) *metadata_out=file->node->metadata;
         return 0;
     }
 
@@ -9164,7 +9244,15 @@ static int64_t process_mmap_impl(struct process *process,
     }
 
     uint64_t next = base + mapped_length;
-    process->mmap_next = next < USER_MMAP_LIMIT ? next : USER_MMAP_BASE;
+    /* A growing replacement may skip a hole just smaller than the request.
+     * Remember it: retiring the old buffer can extend that hole. Advancing
+     * past both buffers on every resize strands empty page tables until exit.
+     * Explicit placements and contiguous allocations keep their usual cursor. */
+    uint64_t cursor = process->mmap_next;
+    if (address || (flags & SRV_MAP_FIXED) || cursor < USER_MMAP_BASE ||
+        base <= cursor || !mmap_range_free(process, cursor, PAGE_SIZE)) {
+        process->mmap_next = next < USER_MMAP_LIMIT ? next : USER_MMAP_BASE;
+    }
     return (int64_t)base;
 }
 

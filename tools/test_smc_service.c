@@ -142,6 +142,91 @@ int main(void) {
     firmware=true;devices[1].device_id=0x9cc3;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     devices[1].device_id=0x8c4b;init();assert(expected_fans==2 && snapshot.state==SRV_SMC_STARTING);
     count[0]=1;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    static const char *names[]={"ACIN","BBIN","B0AC","B0AV","B0RM","B0FC","BRSC"};
+    static const char *types[]={"flag","flag","si16","ui16","ui16","ui16","ui16"};
+    for(unsigned trial=0;trial<4;trial++) {
+        init();info_index=info_matches=0;count[0]=2;
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan_info,6);
+        for(unsigned i=0;i<7;i++) {
+            reply(fan,2);assert(stage==5 && !memcmp(m.key,"F0Ac",4));
+            reply(fan,2);assert(stage==PRO112_KEY_INFO && !memcmp(m.key,"F1Ac",4));
+            assert(snapshot.samples==i+1 && snapshot.flags==SRV_SMC_FAN_VALID);
+            if(trial==2) {
+                transport.phase=SMC_IDLE;m=(struct model){.status=4};step();clock_us+=500000;step();
+                assert(!working && snapshot.state==SRV_SMC_FAULT && !info_index && !m.commands);
+                break;
+            }
+            if(trial==3) {
+                unsigned before=m.commands;
+                assert(smc_quiesce() && !working && !info_index && m.commands==before);
+                break;
+            }
+            uint8_t desc[6]={i<2?1:2,0,0,0,0,0x80};
+            memcpy(desc+1,types[i],4);
+            if(i==CURRENT)desc[5]=0x81;
+            if(trial==1 && i<3)desc[i==0?0:i==1?1:5]=0;
+            reply(desc,6);
+            assert(m.command==0x13 && !memcmp(m.key,names[i],4) && stage==4);
+            assert(info_index==i+1 && !battery_mode && snapshot.samples==i+1);
+        }
+        if(trial<2) {
+            assert(info_matches==(trial?120:127));
+            reply(fan,2);reply(fan,2);
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+            if(!trial) {
+                uint16_t words[]={1,1,(uint16_t)-123,12634,6298,6483,75,1};
+                for(unsigned n=0;n<3;n++) {
+                    assert(stage==PRO112_VALUES);
+                    if(n==1)words[AC_END]=0;
+                    if(n==2) { words[AC_END]=1;words[SOC]=101; }
+                    battery_sample(words);
+                    assert(stage==4 && battery_generation==n+1 && trial_power.value.attempts==n+1);
+                    assert(trial_power.value.rejected==n && trial_power.value.sample.generation==1);
+                    assert(trial_power.value.sample.current_ua==-123000 && trial_power.value.sample.relative_soc==75);
+                    assert(trial_power.value.sample.remaining_capacity==6298000 && trial_power.value.sample.full_capacity==6483000);
+                    assert(trial_power.value.sample.voltage_uv==12634000 && !(battery.value.flags&BATTERY_CACHE_VALID));
+                    assert(trial_power.value.error==(n==0?BATTERY_SERVICE_OK:n==1?BATTERY_SERVICE_AC_CHANGED:BATTERY_SERVICE_BAD_SAMPLE));
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                    struct battery_service_status cache;
+                    battery_service_status(&cache);
+                    struct srv_battery_status ui=battery_snapshot(&cache);
+                    assert(desk_battery_view(&ui).fresh==(n==0));
+#endif
+                    reply(fan,2);reply(fan,2);
+                }
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                assert(stage==PRO112_VALUES && source_phase==1);
+                words[AC_BEGIN]=words[AC_END]=0;words[SOC]=98;
+                battery_sample(words);
+                struct battery_service_status cache;
+                battery_service_status(&cache);
+                struct srv_battery_status ui=battery_snapshot(&cache);
+                struct desk_battery_view label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"98%") && strstr(label.detail,"Discharging"));
+                assert(source_phase==2 && dc_reads==1);
+                reply(fan,2);reply(fan,2);
+                words[AC_BEGIN]=words[AC_END]=1;words[CURRENT]=0;
+                battery_sample(words);battery_service_status(&cache);
+                ui=battery_snapshot(&cache);label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"AC · 98%") && strstr(label.detail,"On AC power"));
+                assert(source_phase==3 && ac_reads==2 && fresh_reads==3);
+                clock_us+=BATTERY_SERVICE_FRESH_US+1;
+                battery_service_status(&cache);ui=battery_snapshot(&cache);
+                assert(!desk_battery_view(&ui).fresh);
+                assert(smc_quiesce());battery_service_status(&cache);
+                assert(cache.state==BATTERY_SERVICE_STOPPED && !(cache.flags&BATTERY_CACHE_FRESH));
+#else
+                assert(stage==4 && snapshot.samples==11 && snapshot.transactions==57 && !snapshot.failures);
+#endif
+                battery_generation=0;
+            } else
+#endif
+            assert(stage==4 && snapshot.samples==8 && snapshot.transactions==27 && !snapshot.failures);
+        }
+    }
+    info_index=AC_END; /* Continue with the ordinary post-inspection fan tests. */
+#endif
     init();count[0]=2;reply(count_info,6);reply(count,1);reply(fan_info,6);
     assert(stage==3 && !snapshot.samples && !memcmp(m.key,"F0Ac",4));
     reply(fan_info,6);assert(stage==4 && !memcmp(m.key,"F1Ac",4));
@@ -174,7 +259,7 @@ int main(void) {
     for(unsigned pass=0;pass<2;pass++) {
         initialized=stopping=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
         smc_air61_keys_init();
-        assert(air61_target && light_enabled && require_off && !full_range);
+        assert(air61_target && light_enabled && require_off && full_range);
         reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
         assert(probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_PENDING);
         uint8_t info[]={2,'{','l','k','b',pass?0x50:0x40};reply(info,6);
@@ -183,13 +268,77 @@ int main(void) {
         if(pass) {
             light_index=7;
             transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+            assert(smc_air62_slider(-1)==-2 && smc_air62_slider(255)==-3);
             assert(smc_air62_light_key(true)==-3 && !light_commands);
             assert(!smc_air62_light_key(false));check_light(0);
-            assert(smc_air62_light_key(true)==32);check_light(32);
+            assert(smc_air62_light_key(true)==16);check_light(16);
+            assert(smc_air62_slider(255)==255);check_light(255);
+            assert(smc_air62_light_key(false)==240);check_light(240);
+            assert(smc_air62_slider(101)==101);check_light(101);
+            assert(smc_air62_slider(-1)==101 && power_trace.light_peak==255);
             assert(smc_quiesce() && power_trace.light_auto_off==1 && !light_wire[5]);
         } else assert(smc_air62_light_key(false)<0 && !light_commands);
     }
-    air61_keys=light_enabled=require_off=false;light_commands=0;
+    air61_keys=light_enabled=require_off=full_range=false;light_commands=0;
+    devices[0].device_id=0x1626;devices[0].device=2;
+    devices[1].device_id=0x9cc3;devices[1].device=31;devices[1].subclass=1;
+    for(unsigned pass=0;pass<4;pass++) {
+        initialized=stopping=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+        power_trace=(struct smc_power_trace){0};probe=(struct smc_probe_result){0};
+        subsystem=pass?0x011a106b:0x011b106b;
+        light_commands=0;
+        smc_air71_keys_init(pass!=2);
+        assert(light_enabled==(pass!=0) && full_range==(pass!=0 && pass!=2));
+        assert(smc_air62_slider(255)==-1 && smc_air62_light_key(false)==-1 && !light_commands);
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+        if(!pass) { assert(!probe.state && !light_ready());continue; }
+        assert(probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_PENDING);
+        uint8_t info[]={2,'{','l','k','b',pass>=2?0x50:0x40};reply(info,6);
+        assert(power_trace.keyboard_checked && light_ready()==(pass>=2));
+        if(pass==1) { assert(smc_air62_light_key(false)==-1 && !light_commands);continue; }
+        light_index=7;
+        transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+        for(unsigned visit=1;visit<=2;visit++) {
+            if(pass==3) {
+                assert(smc_air62_slider(-1)==-2 && smc_air62_slider(128)==-3);
+                assert(smc_air62_light_key(true)==-3 && !smc_air62_light_key(false));
+                assert(smc_air62_slider(-1)==-2 && smc_air62_light_key(true)==-2);
+                check_light(0);
+                for(int i=1;i<=16;i++)assert(smc_air62_light_key(true)==(i==16?255:i*16));
+                assert(smc_air62_light_key(true)==-4 && smc_air62_slider(-1)==255);
+                check_light(255);
+                for(int i=15;i>=0;i--)assert(smc_air62_light_key(false)==i*16);
+                assert(smc_air62_light_key(false)==-4);check_light(0);
+                assert(smc_air62_slider(256)==-1);
+                for(int i=1;i<=255;i++)assert(smc_air62_slider(i)==i && smc_air62_slider(-1)==i);
+                assert(smc_air62_slider(0)==0 && smc_air62_slider(127)==127);
+                check_light(127);
+                assert(smc_air71_light_finish() && light_ready() && !light_wire[5]);
+                assert(power_trace.light_auto_off==visit && light_commands==5*visit);
+                assert(power_trace.light_slider==257*visit && power_trace.light_merged==286*visit);
+                continue;
+            }
+            assert(smc_air62_light_key(true)==-3 && smc_air62_slider(255)==-1);
+            assert(smc_air62_light_key(false)==0);check_light(0);
+            assert(smc_air62_light_key(true)==32);check_light(32);
+            assert(smc_air62_light_key(true)==64);check_light(64);
+            assert(smc_air62_light_key(true)==-4);
+            assert(smc_air62_light_key(false)==32);check_light(32);
+            assert(smc_air62_light_key(true)==64); /* queued while exiting */
+            assert(smc_air71_light_finish() && working && light_ready());
+            assert(!power_trace.light_baseline && !power_trace.light_level && power_trace.light_off);
+            assert(light_commands==5*visit && power_trace.light_auto_off==visit && !light_wire[5]);
+        }
+        if(pass==2)continue;
+        assert(!smc_air62_light_key(false));check_light(0);
+        assert(smc_air62_slider(32)==32);check_light(32);
+        reject_light=true;
+        assert(!smc_air71_light_finish() && !working && power_trace.light_errors==1);
+        assert(!power_trace.light_off && smc_air62_light_key(true)==-1);
+        reject_light=light_closing=false;
+    }
+    devices[0].device_id=0x0a26;devices[1].device_id=0x9c43;subsystem=0x011b106b;
+    air71_keys=light_enabled=require_off=full_range=false;light_commands=0;
     power_trace=(struct smc_power_trace){0};probe=(struct smc_probe_result){0};
     init();count[0]=2;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
     devices[0].device_id=0x162b;devices[1].device_id=0x9cc3;

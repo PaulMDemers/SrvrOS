@@ -11,6 +11,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 static void usage(FILE *stream) {
     fputs("Usage: srvapp inspect ID-or-PATH\n"
@@ -99,6 +103,9 @@ int main(int argc, char **argv) {
     free(resolved);
     if (result != SRV_BUNDLE_OK) {
         fprintf(stderr, "srvapp: %s: %s\n", argv[2], srv_bundle_error(result));
+        if ((run || open) && !by_path && result == SRV_BUNDLE_INVALID &&
+            srv_package_recover_launch(home, argv[2], lock))
+            fprintf(stderr, "srvapp: restored previous release of %s. Launch again to use it.\n", argv[2]);
         return 1;
     }
     if (install) {
@@ -135,7 +142,30 @@ int main(int argc, char **argv) {
         perror("srvapp: environment");
         return 1;
     }
-    execv(bundle.executable, args);
+    /* Direct exec remains the default. An opted-in upgrade needs a parent
+     * to obtain the real signal, not a guessed shell exit code. */
+    struct srv_package_watch watch;
+    if (!by_path && lock >= 0 && srv_package_watch_start(home, bundle.root, &watch)) {
+        pid_t child;
+        int error = posix_spawn(&child, bundle.executable, NULL, NULL, args, environ);
+        if (!error) {
+            close(lock);
+            int status;
+            pid_t waited;
+            do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+            if (waited != child) {
+                perror("srvapp: wait");
+                return 1;
+            }
+            if (srv_package_watch_finish(&watch, status))
+                fprintf(stderr, "srvapp: restored previous release of %s after crash. Launch again to use it.\n", argv[2]);
+            return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+        }
+        errno = error;
+    } else execv(bundle.executable, args);
+    int rejected = errno == ENOEXEC;
     perror("srvapp: exec");
+    if (rejected && !by_path && srv_package_recover_launch(home, argv[2], lock))
+        fprintf(stderr, "srvapp: restored previous release of %s. Launch again to use it.\n", argv[2]);
     return 1;
 }

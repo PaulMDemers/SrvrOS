@@ -43,7 +43,7 @@ long srv_directory(uint64_t operation,int fd,void *buffer,size_t capacity) {
             snprintf(out[count].entry.name,sizeof(out[count].entry.name),"entry-%03u",synthetic_at++);count++;
         }
         if(count && synthetic_malformed==2)memset(out[0].entry.name,'x',sizeof(out[0].entry.name));
-        if(count && synthetic_malformed==3)out[0].entry.type=2;
+        if(count && synthetic_malformed==3)out[0].entry.type=3;
         return count;
     }
     if(!listing_dir){listing_dir=fdopendir(dup(fd));assert(listing_dir);}
@@ -139,6 +139,15 @@ int main(void) {
     for(unsigned i=0;i<r.count;i++)assert(entries[i].inode==i+100 && entries[i].directory==i%2 && entries[i].size==i*5 && entries[i].modified==1234);
     synthetic_entries=DESK_FILE_ENTRIES+1;synthetic_at=batch_calls=0;perform(&q,&r);
     assert(!r.status && r.count==DESK_FILE_ENTRIES && r.truncated && batch_calls==17);
+    q.flags=DESK_FILE_LIST_PAGE;q.list_offset=DESK_FILE_ENTRIES;
+    synthetic_at=batch_calls=0;perform(&q,&r);
+    assert(!r.status && r.count==1 && !r.truncated && entries[0].inode==100+DESK_FILE_ENTRIES);
+    synthetic_entries=2*DESK_FILE_ENTRIES+2;synthetic_at=batch_calls=0;perform(&q,&r);
+    assert(!r.status && r.count==DESK_FILE_ENTRIES && r.truncated);
+    for(unsigned i=0;i<r.count;i++)assert(entries[i].inode==100+DESK_FILE_ENTRIES+i);
+    q.list_offset=UINT32_MAX;synthetic_at=batch_calls=0;perform(&q,&r);
+    assert(!r.status && !r.count && !r.truncated);
+    q.flags=0;q.list_offset=0;
     synthetic_entries=130;synthetic_at=batch_calls=0;synthetic_failure=2;perform(&q,&r);
     assert(r.status==DESK_FILE_IO && !r.count && !r.length && batch_calls==2);
     synthetic_failure=0;

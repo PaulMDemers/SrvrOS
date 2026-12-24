@@ -73,7 +73,7 @@ const struct fs_driver *fs_mount_at(unsigned index,struct fs_volume *volume) {
     return NULL;
 }
 
-static bool mountpoint_free(const char *path) {
+bool fs_mountpoint_free(const char *path) {
     if(!path || path[0]!='/' || !path[1]) return false;
     unsigned start=1;
     for(unsigned i=1;;i++) {
@@ -99,7 +99,7 @@ static bool mountpoint_free(const char *path) {
 static bool can_mount(const struct fs_driver *driver,const char *path) {
     if(!driver) return false;
     for(unsigned i=0;fs_drivers[i];i++)
-        if(fs_drivers[i]==driver) return mountpoint_free(path);
+        if(fs_drivers[i]==driver) return fs_mountpoint_free(path);
     return false;
 }
 
@@ -110,7 +110,7 @@ bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_devi
 }
 
 const struct fs_driver *fs_mount_request(const char *type,const char *path,struct block_device *device) {
-    if(!device || !mountpoint_free(path) || !block_claim_available(device,NULL)) return NULL;
+    if(!device || !fs_mountpoint_free(path) || !block_claim_available(device,NULL)) return NULL;
     const struct fs_driver *d=type ? fs_driver_named(type) : probe(device,true);
     return fs_mount_block(d,path,device,FS_NORMAL) ? d : NULL;
 }

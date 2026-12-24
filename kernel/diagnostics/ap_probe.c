@@ -8,6 +8,12 @@
 #include <stddef.h>
 
 #define AP_MAX 4
+#ifdef SRVROS_AIR71_D3IDLE
+#define COORD_LIMIT (AP_PROBE_ROUNDS+3)
+_Static_assert(AP_PROBE_ROUNDS==32,"assembly mailbox sequence");
+#else
+#define COORD_LIMIT AP_PROBE_ROUNDS
+#endif
 _Static_assert(AP_PROBE_ROUNDS==SCHEDULER_MWAIT_ATTEMPTS && AP_PROBE_LIMIT_US==SCHEDULER_MWAIT_LIMIT_US,"existing limits");
 struct __attribute__((packed)) desc { uint16_t limit; uint64_t base; };
 struct __attribute__((packed)) gate { uint16_t low, cs; uint8_t ist, attr; uint16_t mid; uint32_t high, zero; };
@@ -62,6 +68,9 @@ _Static_assert(offsetof(struct slot,c7_delta)==264 && offsetof(struct slot,wake_
                offsetof(struct slot,last_ack)==296,"C7 assembly layout");
 #endif
 static unsigned depth_hint(unsigned seq) {
+#ifdef SRVROS_AIR71_D3IDLE
+    if(seq>=33 && seq<=35)return 0x32;
+#endif
     if(seq<9 || seq>24)return 0x10;
 #ifdef SRVROS_AIR71_C7S
     return 0x32;
@@ -86,7 +95,7 @@ static void report_admission(bool progress) {
         admission.cpus,admission.bsp,admission.mask,admission.monitor?"monitor-c1":"pause");
 }
 struct coord_row { uint64_t us,tsc,core,package,peer_tsc[3],peer_core[3]; };
-static struct coord_row coord_rows[AP_PROBE_ROUNDS];
+static struct coord_row coord_rows[COORD_LIMIT];
 static uint64_t read64(unsigned reg) {
     unsigned a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(reg));return a|((uint64_t)d<<32);
 }
@@ -294,6 +303,9 @@ static void exercise_timer(void) {
 }
 #endif
 
+#ifdef SRVROS_AIR71_D3IDLE
+#include "air71_d3idle.inc"
+#endif
 #ifdef SRVROS_AIR72_PARK
 #include "air72_park.inc"
 #elif defined(SRVROS_AIR72_PEER)
@@ -425,7 +437,49 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_PCH
+#ifdef SRVROS_AIR71_D3IDLE
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_D3HOT)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_PREACK)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_CRST)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_RESTART)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_ROUTES)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_CODEC)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_WPULSE)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-wpulse-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_HRESET)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hreset-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_HWAKE)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hwake-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_WIDGET)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-widget-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_VENDOR)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_TRANSFER)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_BCS_IDLE)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_PCH)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_C7S)
@@ -532,6 +586,9 @@ bool ap_probe_run(const char *cmdline) {
     }
 #ifdef SRVROS_AIR71_AP_TIMER
     if(ok)exercise_timer();
+#ifdef SRVROS_AIR71_D3IDLE
+    if(ok && timer_pass && !admission.vm)audio_idle_run();
+#endif
     checkpoint("80 Retiring secondary processors");
 #endif
 #ifdef SRVROS_AIR72_PARK
@@ -579,7 +636,7 @@ static bool coord_fail(unsigned code) {
     return false;
 }
 void ap_c3_cancel(void) { (void)coord_fail(1); }
-bool ap_c3_active(void) { return coord_mode && owner_pending && !coord_fault && coord_rounds<AP_PROBE_ROUNDS; }
+bool ap_c3_active(void) { return coord_mode && owner_pending && !coord_fault && coord_rounds<COORD_LIMIT; }
 static bool within(uint64_t start) {
     uint64_t now=timer_monotonic_us();return now>=start && now-start<=AP_PROBE_LIMIT_US;
 }
@@ -769,11 +826,62 @@ bool air_timer_early(const char *line,bool *passed) {
     }
 #endif
     wake_report();
+#ifdef SRVROS_AIR71_D3IDLE
+    if(audio_idle.started){
+        if(!audio_idle.safe || !owned)return false;
+        *passed=*passed && audio_idle.complete;
+        return true;
+    }
+    return true; /* Never fall through to a second audio probe. */
+#endif
+#ifdef SRVROS_AIR71_CRST
+    extern bool air71_audio_begin(void);
+    extern bool air71_audio_step(const char *);
+    extern void air71_audio_halt(void);
+    bool show_audio=!admission.vm && *passed;
+    if(show_audio && !air71_audio_begin()){
+        *passed=false; /* No reset without visible progress. */
+        console_write("ap-step: 80 REFUSED audio panel unavailable.\n");
+        return true;
+    }
+#endif
     extern bool air71_audio_audit(void);
     if(!admission.vm && !air71_audio_audit()) {
+#ifdef SRVROS_AIR71_CRST
+        air71_audio_halt();
+#endif
         console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
         return false;
     }
+#ifdef SRVROS_AIR71_CONSTRAINTS
+    extern bool air71_display_power(bool *);
+    if(!admission.vm && *passed && !air71_display_power(passed)){
+        console_write("ap-step: 85 HALTED uncertain display handback. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
+#ifdef SRVROS_AIR71_CODEC
+    extern bool air71_codec_query(void);
+#ifdef SRVROS_AIR71_CRST
+    if(show_audio && !air71_audio_step("Audio 81  Checking codec, routes and controller restart\n")){
+        *passed=false;
+        return true;
+    }
+#endif
+    if(!admission.vm && *passed && !air71_codec_query()){
+#ifdef SRVROS_AIR71_CRST
+        air71_audio_halt();
+#endif
+        console_write("ap-step: 85 HALTED uncertain codec transaction. Restart into Ubuntu.\n");
+        return false;
+    }
+#ifdef SRVROS_AIR71_CRST
+    if(show_audio){
+        air71_audio_step("Audio 89  Diagnostic returned. Preparing USB logs.\n");
+        (void)timer_delay_us(2000000);
+    }
+#endif
+#endif
 #endif
     return true;
 }

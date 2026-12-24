@@ -1,0 +1,24 @@
+Air6,2 • Desktop Diagnostics • Keep the SanDisk connected throughout
+
+1. Start on AC. Check saved settings and both brightness controls.
+   Return to Console and run desktop ssd
+2. In Files, browse /ssd/usr/share/doc and open
+   /ssd/usr/share/common-licenses/LGPL. Leave SSD files untouched.
+   Choose SrvrOS > Desktop Diagnostics. Confirm SSD read-only.
+3. Follow all nine cards. Pass / Fail / Skip records your observation.
+   Scroll the numbered field both ways on each axis. Resize the window.
+   Test brightness again. With enough battery charge, disconnect AC only,
+   wait for Battery, reconnect and wait for AC cycle 3/3. Idle 30 seconds.
+   Test sound at low volume. Skip the jack if headphones are unavailable.
+4. In Text save a NEW Home/Documents/M3-draft.txt containing "first".
+   Change it to "second", save, close and rename to M3.txt in Files.
+   Reopen it. Confirm "second". Do not replace existing documents.
+5. In Diagnostics press Save and wait for "Verified in Home".
+   Leave Diagnostics open. Return to Console. Run one line at a time
+   cat /ssd/etc/os-release
+   ssd health
+   desktop
+6. Open /ssd/usr/share/common-licenses/BSD through Files.
+   Confirm M3.txt again. Return to Console and run reboot.
+   Watch for keyboard light shutdown and USB unmount.
+   Photograph any stall, refusal or warning. Never pull a live USB.

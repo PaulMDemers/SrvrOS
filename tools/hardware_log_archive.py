@@ -15,12 +15,9 @@ SESSION = re.compile(r'session-[0-9a-f]{16}-[0-9a-f]{2}')
 LOG_NAMES = {'boot.log', 'exit.log', 'session-a.log', 'session-b.log'}
 
 def limits():
-    text = (ROOT/'kernel/src/fs/exfat.c').read_text()
-    def number(name):
-        values = re.findall(r'^#define '+name+r' (\d+)$', text, re.M)
-        if len(values) != 1: raise ValueError('Cannot determine driver node limits')
-        return int(values[0])
-    return number('EXFAT_MAX_FILES'), number('EXFAT_MAX_DIRS')
+    # Removable media may still boot previous kernels. Keep the previous
+    # workspace budgets even when newer kernels share a larger VFS pool.
+    return 8192, 2048
 
 def inventory(mount):
     mount = Path(mount)

@@ -15,6 +15,11 @@ static bool desk_dim_allowed(void)
     return b.state==BATTERY_SERVICE_ACTIVE &&
            (b.flags&mask)==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH);
 }
+#elif defined(SRVROS_AIR71_SERVICES)
+/* Share only guarded manual PWM and exact handback with Air7,2. */
+static bool desk_dim_allowed(void) { return false; }
+static int desk_brightness(unsigned percent);
+static bool desk_dim_end(void);
 #endif
 #include "intel_bdw_desktop.inc"
 
@@ -28,7 +33,7 @@ static const uint32_t desk_pages[]={
     0x881000,0x882000,0x883000,0x884000,0x885000,0x886000,
 #ifdef SRVROS_AIR72_RC6
     0x130000,0x138000
-#elif defined(SRVROS_AIR72_DIM)
+#elif defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
     0x48000,0xc8000
 #endif
 };
@@ -45,7 +50,7 @@ static struct {
 
 static uint64_t desk_va(unsigned index) { return DESK_BASE+4096ull*index; }
 static bool desk_writable(unsigned i) {
-#ifdef SRVROS_AIR72_DIM
+#if defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
     if (i==DESK_GTT+7) return true;
 #endif
     return !i || i==DESK_INVALIDATE || i==DESK_IRQ || (i>=DESK_GTT && i<DESK_GTT+6);
@@ -111,7 +116,7 @@ static bool desk_guard(void)
 
 #ifdef SRVROS_AIR72_RC6
 #include "intel_air72_rc6.inc"
-#elif defined(SRVROS_AIR72_DIM)
+#elif defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
 #include "intel_air72_dim.inc"
 #endif
 
@@ -349,10 +354,22 @@ bool intel_air_desktop_recent_frame(void)
 
 void intel_air_desktop_report(void)
 {
-#ifdef SRVROS_AIR72_DIM
-    console_printf("air72-brightness: changes=%u initial=%u selected=%u returned=%u errors=%u\n",
+#ifdef SRVROS_AIR71_INPUT
+    console_printf("air71-input: waits=%u scans=%u uploads=%u blocked=%u served=%u during_wait=%u pairs=%u rearmed=%u longest_us=%u\n",
+        desk_input.waits,desk_input.scans,desk_input.uploads,desk_input.blocked,desk_input.served,
+        desk_input.during_wait,desk_input.pairs,desk_input.rearmed,desk_input.longest);
+#endif
+#if defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
+#ifdef SRVROS_AIR71_SERVICES
+    console_printf("air71-brightness: "
+#else
+    console_printf("air72-brightness: "
+#endif
+        "changes=%u initial=%u selected=%u returned=%u errors=%u\n",
         (uint64_t)desk_pwm.changes,(uint64_t)(desk_pwm.initial&65535),(uint64_t)(desk_pwm.selected&65535),
         (uint64_t)desk_pwm.returned,(uint64_t)desk_pwm.errors);
+#endif
+#ifdef SRVROS_AIR72_DIM
     console_printf("air72-backlight: saved=%u lower=%u dims=%u restores=%u refused=%u pending=%u handback=%u\n",
         (uint64_t)(desk_pwm.saved&65535),(uint64_t)(desk_pwm.lower&65535),
         (uint64_t)desk_pwm.dims,(uint64_t)desk_pwm.restores,(uint64_t)desk_pwm.refused,

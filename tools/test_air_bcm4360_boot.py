@@ -45,14 +45,22 @@ check(park, park_recipe.replace("=park", "=power"), False)
 check(trial, park_recipe, False)
 check(normal, park_recipe, False)
 attach = recipe(boot.AIR_BCM4360)
+assert recipe(boot.AIR61_BCM4360) == attach
 home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)
+assert recipe(boot.AIR61_BCM4360_PREPARE) == prepare
 receive = recipe(boot.AIR_BCM4360_RECEIVE)
+assert recipe(boot.AIR61_BCM4360_RECEIVE) == receive
 held = recipe(boot.AIR_BCM4360_HOLD)
+assert recipe(boot.AIR61_BCM4360_HOLD) == held
 probe = recipe(boot.AIR_BCM4360_PROBE)
+assert recipe(boot.AIR61_BCM4360_PROBE) == probe
 proof = recipe(boot.AIR_BCM4360_PROOF)
+assert recipe(boot.AIR61_BCM4360_WPA) == proof
 interactive = recipe(boot.AIR_BCM4360_HOME)
+assert recipe(boot.AIR61_BCM4360_HOME) == interactive
 assert interactive == proof.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=home")
+assert recipe(boot.AIR61_BCM4360_CHECK) == recipe(boot.AIR_BCM4360_CHECK)
 for prefix in (boot.AIR_BCM4360_POWER, boot.AIR_BCM4360_DESKTOP, boot.AIR_BCM4360_CHECK):
     selected = recipe(prefix)
     check(normal, selected, False)
@@ -68,6 +76,7 @@ check(trial, proof, True)
 check(trial, proof+" srvros.bcm4360=associate", False)
 check(trial, proof+" srvros.usb-network=ecm", False)
 assoc = recipe(boot.AIR_BCM4360_ASSOC)
+assert recipe(boot.AIR61_BCM4360_ASSOC) == assoc
 check(normal, assoc, False)
 check(trial, assoc, True)
 check(trial, assoc+" srvros.bcm4360=probe-once", False)

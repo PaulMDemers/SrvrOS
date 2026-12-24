@@ -22,7 +22,12 @@ int backlight_percent(unsigned value);
 struct display_access_token;
 /* Scoped PWM access under the exact Air6,1 desktop exclusion. */
 bool backlight_air61_open(const struct display_access_token *);
-void backlight_air61_close(void);
+struct air61_pwm_result {
+    uint32_t initial, selected, lower, dims, restores, errors;
+    bool restored;
+};
+bool backlight_air61_idle(bool dim);
+struct air61_pwm_result backlight_air61_close(void);
 struct backlight_trial {
     uint32_t initial_duty, final_duty, writes;
     bool low, high, restored;
@@ -31,4 +36,7 @@ struct backlight_trial {
 struct backlight_trial backlight_pro81_finish(void);
 struct backlight_trial backlight_air62_finish(void);
 struct backlight_trial backlight_pro121_finish(void);
+int backlight_air62_percent(const struct display_access_token *,unsigned);
+int backlight_pro112_percent(const struct display_access_token *,unsigned);
+struct backlight_trial backlight_pro112_finish(void);
 #endif

@@ -284,7 +284,11 @@ ap_probe_entry:
 .sibling:
     cmpq $0, 168(%r12)
     je .bad
+#ifdef SRVROS_AIR71_D3IDLE
+    cmp $35, %r15
+#else
     cmp $32, %r15
+#endif
     jae .bad
     lea 257(%r15), %rax
     cmp %rax, %r14
@@ -330,9 +334,14 @@ ap_probe_entry:
     /* r15 is the checked, one-based round number. */
     cmp $9, %r15
     jb .hint_ready
+#ifdef SRVROS_AIR71_D3IDLE
+    cmp $33, %r15
+    jae .audio_c7s
+#endif
     cmp $24, %r15
     ja .hint_ready
 #ifdef SRVROS_AIR71_C7S
+.audio_c7s:
     mov $0x32, %eax
 #else
     mov $32, %eax

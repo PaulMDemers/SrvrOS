@@ -99,6 +99,7 @@ static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,
             program=bundle.executable;role="";root=bundle.root;
         } else if(explicit_bundle || result!=SRV_BUNDLE_MISSING) {
             desk_log("desktop-bundle: refused path=%s reason=%s\n",bundle_path,srv_bundle_error(result));
+            if(result==SRV_BUNDLE_INVALID && explicit_bundle && bundle_path[0]!='/')return SRV_ERR_NOEXEC;
             return result==SRV_BUNDLE_IO?SRV_ERR_IO:SRV_ERR_INVAL;
         }
     }
@@ -115,6 +116,8 @@ static long desktop_launch_application(struct desk_launch_owner *owner,int *appl
     int lock = srv_profile_has_store(profile) ? srv_bundle_launch_lock(profile->home, bundle_path) : SRV_BUNDLE_NO_LOCK;
     if (lock == SRV_BUNDLE_LOCK_ERROR) return SRV_ERR_IO;
     long pid = desktop_launch_application_unlocked(owner, application, path, bundle_path, profile);
+    if (pid == SRV_ERR_NOEXEC && lock >= 0 && srv_package_recover_launch(profile->home, bundle_path, lock))
+        desk_log("desktop-bundle: restored previous release of %s after launch failure\n", bundle_path);
     if (lock >= 0) close(lock);
     return pid;
 }

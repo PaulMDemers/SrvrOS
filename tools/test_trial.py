@@ -30,6 +30,41 @@ def framed(name, body, limit=65536, stamp=100):
 
 
 class TrialTest(unittest.TestCase):
+    def test_pci_prep(self):
+        row = b"ap-pci-prep: v=1 begin_us=900000 end_us=979999 complete=1"
+
+        def parse(a, b=None):
+            return trial.air71_pci_prep_result({"boot.log": a, "exit.log": a if b is None else b})
+
+        self.assertEqual(parse(row)["duration_us"], 79999)
+        self.assertFalse(parse(row[:-1] + b"0")["complete"])
+        for bad in (b"", row+b"\n"+row, row.replace(b"900000", b"920000"),
+                    row.replace(b"979999", b"980000"), row.replace(b"979999", b"899999")):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        with self.assertRaises(ValueError):
+            parse(row, row[:-1]+b"0")
+
+    def test_rtc_readiness(self):
+        rows = [f"ap-ready: v=1 stage={stage} timed=1 age_us=399999 failed=none value=0"
+                for stage in ("blitter", "vcs1", "wait")]
+
+        def parse(lines):
+            return trial.air71_ready_result(dict.fromkeys(("boot.log", "exit.log"), "\n".join(lines).encode()))
+
+        self.assertTrue(parse(rows)["admitted"])
+        self.assertFalse(parse(rows[:2])["admitted"])
+        expired = "ap-ready: v=1 stage=wait timed=1 age_us=400000 failed=age_us value=400000"
+        self.assertEqual(parse(rows[:2] + [expired])["points"][-1]["failed"], "age_us")
+        early = "ap-ready: v=1 stage=blitter timed=0 age_us=0 failed=rtc_irqs value=3"
+        self.assertIsNone(parse([early])["points"][0]["age_us"])
+        for bad in ([], rows[::-1], [early] + rows[1:], rows + rows, rows[:2] +
+                    [rows[-1].replace("399999", "400000")]):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        with self.assertRaises(ValueError):
+            trial.air71_ready_result({"boot.log": rows[0].encode(), "exit.log": early.encode()})
+
     def test_air71_banner(self):
         line = ("intel-panel-banner: width=960 rows=32 writes=402 checked=402 "
                 "max_line=779 max_us=230 restored=1 complete=1")
@@ -275,6 +310,12 @@ class TrialTest(unittest.TestCase):
         (folder / "boot.log").write_text(payload)
         (self.logs.parent / trace.GRUB).write_bytes(trace.seed(RELEASE)[trace.GRUB])
         self.assertFalse(self.report()[2])
+
+    def test_pro112_panel_receipt(self):
+        marker = "pro112-panel: ready=1"
+        for line, expected in ((marker + " initial=505", True), (marker + "0", False),
+                               ("pro112-panel: ready=0", False), ("echo " + marker, False)):
+            self.assertEqual(trial.observed_receipts([marker], {"exit.log": line.encode()})[marker], expected)
 
     def test_versioned_receipt(self):
         marker = "intel-display-observe: v=1"
