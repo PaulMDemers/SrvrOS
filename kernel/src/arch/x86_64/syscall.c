@@ -3357,6 +3357,10 @@ static int64_t syscall_gui_recv(struct gui_message *message) {
 }
 
 static int64_t syscall_yield(void) {
+#ifdef SRVROS_PRO121_HOME_SCAN
+    /* The raw I/O backend handles SYS_YIELD before the dispatch switch. */
+    pro121_home_wait_event(process_pid(process_current()),true,0);
+#endif
     scheduler_yield();
     return 0;
 }
@@ -4784,9 +4788,6 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_gui_recv((struct gui_message *)frame->rdi);
         return;
     case SYS_YIELD:
-#ifdef SRVROS_PRO121_HOME_SCAN
-        pro121_home_wait_event(process_pid(process_current()),true,0);
-#endif
         frame->rax = (uint64_t)syscall_yield();
         return;
     case SYS_SPAWN_ARGS:

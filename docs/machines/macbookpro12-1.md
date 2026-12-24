@@ -6046,4 +6046,51 @@ incomplete records. Verification against that format and both labels
 passed on the same staged bytes. Release `e86392d00f831d9a` passed
 the Ubuntu GRUB rehearsal with the expected identity refusal, manual
 Home path, Text save and unmount. The launcher and interrupted slot
-rollback passed on disposable copies. Native evidence is pending.
+rollback passed on disposable copies.
+
+### 2026-12-24 · Help and Text drag comparison
+
+Release `e86392d00f831d9a` returned to Ubuntu. The verified exit
+snapshot shows three launches and three reaps, clean observer shutdown
+and no admitted copy overrun. The operator saw frequent tearing when
+moving Help slowly and little tearing with Text.
+
+Across 8,829 updates, 4,954 rectangles used scanline timing and 4,947
+fell back to the ordinary copy. All 48,285,212,768 bytes reconcile.
+Size accounted for 4,594 fallbacks (2,462 height, 42 area, 2,087 both
+and three full screens). Another 352 needed longer than the wait cap
+and one encountered an exhausted update. These are session totals.
+There is no window identifier or visible tear counter per rectangle.
+
+The desktop damages the old and new frames, merges overlapping damage
+and scales the result by two. For an unclipped, isolated drag, a
+one-unit horizontal move turns the default 760 × 540 Help client into
+a 1,538 × 1,186 physical update including borders and shadow. That
+exceeds the 1,120-row limit even at the slowest speed. The default
+720 × 480 Text client produces 1,458 × 1,066. The largest recorded
+height-only fallback, 1,552 × 1,192 on update 5,311, matches the
+geometry of Help moving eight units across and three down. A horizontal
+move of 12 units already exceeds the 1,850,000-pixel limit too.
+
+Host replay combined the pinned widget damage merger and desktop
+scaling with the Home scanline fixture at y=160 and 5 µs yields.
+Across 1,646 starting phases, the one-unit move was admitted 1,247
+times at either width with a 480-high client. The remaining 399
+required too long a wait. At either width with height 540, all 1,646
+fell back for height. Swapping heights preserved this result across
+both widths. With height 480, 27 logical units of vertical motion
+still fit and 28 exceeded the limit. The replay tests geometry under
+synthetic timing. Confirm on hardware with matched short and tall
+windows before qualifying a larger copy budget.
+
+Two updates exceeded the shared 10 ms wait allowance. The peak was
+11,124 µs on update 2 with 8,476 µs requested. The recorder filtered
+four sibling events and rejected all 2,223 sequences. All four retained
+examples had clocks without yield markers, including the peak. The
+raw I/O backend handles SYS_YIELD before the instrumented switch.
+The shared syscall_yield helper now records it under the Pro Home
+guard. The raw backend host regression failed before the change and
+passed after it. The synthetic host and Q35 timing fixtures passed
+and the Home kernel linked. The fixed recorder awaits physical
+verification. The original peak remains unattributed. No display
+limits, app defaults, scheduler or hardware policy changed.

@@ -12282,11 +12282,15 @@ P121_HOME_FIXTURE := tools/test_pro121_home_scan.c kernel/src/drivers/pro121_hom
     kernel/src/drivers/pro121_home_scan.h kernel/src/drivers/pro121_home_clock.h \
     kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h userspace/lib/include/srvros/gfx.h kernel/src/drivers/bcm43602_probe.h
 .PHONY: test-pro121-home-scan vm-pro121-home-scan
-test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)
+test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE) build/tests/pro121-home-yield$(HOST_EXE)
 	$<
 	build/tests/pro121-cache-vmm$(HOST_EXE)
+	build/tests/pro121-home-yield$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p 'test_pro121_home.py'
 	$(PYTHON) tools/test_pro121_home_trace.py $<
+build/tests/pro121-home-yield$(HOST_EXE): tools/test_pro121_home_yield.c kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc kernel/src/drivers/pro121_home_scan.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
