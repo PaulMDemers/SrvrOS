@@ -72,12 +72,16 @@ static const struct {
 };
 static unsigned tree_slots,tree_depths;
 static bool tree_nested_ss;
-static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, SLOW_RETRY, DEADLINE_RETRY, FROZEN_RETRY, DEFAULT_SHORT, DEFAULT_CHANGE, DEFAULT_TIMEOUT, IDENTITY_CHANGE, PREFIX_RUNTIME } tree_fault;
+static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, SLOW_RETRY, DEADLINE_RETRY, FROZEN_RETRY, DEFAULT_SHORT, DEFAULT_CHANGE, DEFAULT_TIMEOUT, IDENTITY_CHANGE, PREFIX_RUNTIME, NESTED_START, NESTED_CHANGE } tree_fault;
 static unsigned tree_defaults,tree_port_disables;
 static unsigned tree_first_reads,tree_disables,tree_resets;
 static uint32_t tree_status[16][5];
 
 static const uint8_t *tree_find(unsigned root,uint32_t route) {
+    if(tree_fault==NESTED_START && root==2) {
+        if(route==1)return tree_13fe_6700;
+        if(route==4)return NULL;
+    }
     if(tree_fault && root==1) {
         if(route==2)return tree_05e3_0608;
         if(route==0x32)return tree_13fe_6300_hs;
@@ -177,7 +181,7 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
             if(feature==0x100) {
                 assert(len==8 || len==18);
                 memcpy(d->descriptor_buffer,dev,len);
-                if(dev==tree_13fe_6300_hs) {
+                if(dev==tree_13fe_6300_hs && tree_fault!=NESTED_START) {
                     if(d->control_success==(unsigned)d->retry_full_descriptor) {
                         tree_first_reads++;
                         assert(len==(tree_first_reads==1?8u:18u));
@@ -221,6 +225,9 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
             } else {
                 assert(feature==USB_FEATURE_PORT_RESET && !(*status>>16));
                 if(tree_fault && d->route_string==2 && port==3) {
+                    if(tree_fault==NESTED_START) {
+                        assert(!xhci.scanning_boot_roots && tree_slots==4 && xhci.devices[3].boot_media);
+                    }
                     if(tree_resets++)assert(tree_disables==1 && freed==4 && !xhci.dcbaa[3]);
                 }
                 *status|=0x100002|(d->speed==3?0x400:0);
@@ -334,8 +341,45 @@ static void test_usb_tree_retry(void) {
     puts("xhci-usb-tree: PASS deferred HS retry, address-zero read, port and identity checks, late completion, deadline, stalled clock, sibling reuse, path changes, disconnect, malformed and short replies, lost disable and runtime exclusion");
 }
 
+/* A still-present replacement of the parent must cancel the queued
+ * scan. A stable hub sees its first child reset after the other root. */
+static void test_nested_boot_scan(void) {
+    for(tree_fault=NESTED_START;tree_fault<=NESTED_CHANGE;tree_fault++) {
+        stop_fixture();
+        static uint64_t dcbaa[16];
+        memset(dcbaa,0,sizeof dcbaa);
+        xhci.dcbaa=dcbaa;xhci.max_slots=15;xhci.port_count=2;
+        tree_slots=tree_depths=tree_resets=tree_disables=0;
+        usb_tree_model=true;native_boundary_mmio_hook=tree_doorbell;
+        for(unsigned p=0;p<2;p++) {
+            uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|(3u<<10);
+            *(uint32_t *)(registers+xhci.op_base+port_offset(p))=xhci.ports[p].portsc=state;
+        }
+        /* The second root has a hub with a direct workspace disk. */
+        if(tree_fault==NESTED_START) {
+            enumerate_boot_tree();
+            assert(tree_slots==5 && tree_resets==1 && xhci.devices[4].boot_media &&
+                   xhci.devices[4].product_id==0x6300 && !tree_disables);
+            scan_nested_boot_hubs();
+            assert(tree_slots==5 && tree_resets==1);
+        } else {
+            xhci.scanning_boot_roots=true;
+            assert(enumerate_port(0) && tree_slots==2 && xhci.devices[1].boot_scan_pending);
+            xhci.scanning_boot_roots=false;
+            tree_status[1][2]|=1u<<16;
+            scan_nested_boot_hubs();
+            assert(xhci.devices[1].removed && !tree_resets && tree_slots==2);
+        }
+        assert(!xhci.scanning_boot_roots && !xhci.devices[1].boot_scan_pending);
+        usb_tree_model=false;native_boundary_mmio_hook=NULL;
+    }
+    tree_fault=TREE_OK;
+    puts("xhci-usb-tree: PASS nested first reset after sibling media, cancelled on upstream replacement");
+}
+
 static void test_usb_tree(void) {
     test_usb_tree_retry();
+    test_nested_boot_scan();
     for(unsigned test=0;test<3;test++) {
         bool runtime=test!=0;
         tree_nested_ss=test==2;
@@ -350,8 +394,9 @@ static void test_usb_tree(void) {
         for(unsigned p=0;p<4;p++) {
             uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|((p<2?3u:4u)<<10);
             *(uint32_t *)(registers+xhci.op_base+port_offset(p))=xhci.ports[p].portsc=state;
-            assert(enumerate_port(p));
+            if(runtime)assert(enumerate_port(p));
         }
+        if(!runtime)enumerate_boot_tree();
         hotplug_enumerating=false;
         if(runtime) {
             assert(tree_slots==4 && !hotplug_hub(&xhci.devices[0],xhci.devices[0].hub_insert_after-1));

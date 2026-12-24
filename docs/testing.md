@@ -3691,9 +3691,12 @@ a host block device. Run the following variants individually after `make all`.
 
 * `make test-xhci` replays the Air7,2 external device and configuration
   descriptors through modeled hub controls and xHCI completions at boot
-  and on delayed insertion. It drops the first device descriptor behind
-  two high-speed hubs to check a single startup retry after Disable Slot.
-  The remaining root ports run before the retry. The fixture checks
+  and on delayed insertion. Boot discovery powers a nested high-speed
+  hub during the root scan and visits its downstream ports after all
+  roots. The fixture requires a disk on a second root to be ready before
+  the first nested reset. An upstream replacement cancels that scan.
+  It also drops the first device descriptor behind two high-speed hubs
+  to check a single startup retry after Disable Slot. The fixture checks
   record reuse by a sibling, upstream replacement, loss of power and
   disconnection. The retry sets Block Set Address on the fresh slot
   and requests 64 bytes at address zero. The model returns 18 bytes

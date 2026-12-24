@@ -617,7 +617,7 @@ struct xhci_device {
     bool wheel_reported;
     bool hotplug_managed,media_pending,boot_media,hid_counted,configuration_counted;
     uint16_t hub_insertions,boot_retry_ports;
-    bool hub_powering;
+    bool hub_powering,boot_scan_pending;
     uint64_t hub_insert_after;
     bool present;
     bool ep0_quarantined;
@@ -783,6 +783,7 @@ struct xhci_state {
     uint64_t hubs_seen;
     uint64_t hub_ports_powered;
     uint64_t hub_ports_reset;
+    bool scanning_boot_roots;
     uint64_t boot_descriptor_deadline;
     uint64_t routed_devices;
     uint64_t unsupported_devices;
@@ -4419,14 +4420,14 @@ static bool retire_unanswered_prefix(struct xhci_device *child) {
 
 /* Check from the root outwards before touching a deferred port. A
  * still-connected replacement also sets the connection change latch. */
-static bool boot_retry_path_live(struct xhci_device *hub) {
+static bool boot_hub_path_live(struct xhci_device *hub) {
     uint32_t tt;
     if(!hub->present || !hub->configured || hub->control_failed || hub->speed!=3 ||
        device_removed(hub) || !device_tt_context(hub,&tt) || tt)return false;
     if(!hub->parent_slot_id)return true;
     struct xhci_device *parent=device_by_slot(hub->parent_slot_id);
     uint32_t status;
-    if(!parent || !boot_retry_path_live(parent))return false;
+    if(!parent || !boot_hub_path_live(parent))return false;
     if(!hub_get_port_status(parent,hub->hub_port_id,&status)) {
         if(parent->control_failed)quarantine_subtree(parent);
         return false;
@@ -4472,7 +4473,7 @@ static bool probe_hub_port(struct xhci_device *hub,uint8_t port,bool retry) {
         /* A default-address child must not answer another port's setup.
          * Disable only the unchanged downstream connection, never power.
          * Leave changed ports to the hotplug worker. */
-        if(boot_retry_path_live(hub) && hub_get_port_status(hub,port,&status) &&
+        if(boot_hub_path_live(hub) && hub_get_port_status(hub,port,&status) &&
            status==child->hub_port_status)
             (void)hub_clear_port_feature(hub,port,USB_FEATURE_PORT_ENABLE);
         if(child->slot_id && !xhci_retire_slot(child->slot_id))return false;
@@ -4503,7 +4504,7 @@ static void retry_boot_hub_ports(void) {
             work=true;
             for(uint8_t port=1;port<=hub->hub_ports;port++) {
                 if(!(ports&(1u<<port)))continue;
-                if(!boot_retry_path_live(hub))break;
+                if(!boot_hub_path_live(hub))break;
                 (void)probe_hub_port(hub,port,true);
                 if(hub->control_failed) {
                     quarantine_subtree(hub);
@@ -4542,6 +4543,18 @@ static bool setup_hub(struct xhci_device *hub,uint8_t configuration,uint32_t *se
     return true;
 }
 
+static bool scan_boot_hub(struct xhci_device *hub,bool deferred) {
+    for(uint8_t port=1;port<=hub->hub_ports;port++) {
+        if(deferred && !boot_hub_path_live(hub))return false;
+        (void)enumerate_hub_port(hub,port);
+        if(hub->control_failed) {
+            quarantine_subtree(hub);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool enumerate_hub(struct xhci_device *hub,uint8_t configuration) {
     uint32_t settle_ms;
     hub->stage="hub-setup";
@@ -4572,15 +4585,11 @@ static bool enumerate_hub(struct xhci_device *hub,uint8_t configuration) {
         hub->hub_insert_after=timer_monotonic_us()+settle_ms*1000;
         hub->hub_powering=true;
         hub->hub_insertions=powered;
-    } else {
-        for(uint8_t port=1;port<=hub->hub_ports;port++) {
-            (void)enumerate_hub_port(hub,port);
-            if(hub->control_failed) {
-                quarantine_subtree(hub);
-                return false;
-            }
-        }
-    }
+    } else if(xhci.scanning_boot_roots && hub->parent_slot_id && hub->speed==3) {
+        /* Leave the downstream devices at power-on until the other
+         * roots and direct siblings have completed discovery. */
+        hub->boot_scan_pending=true;
+    } else return scan_boot_hub(hub,false);
     return true;
 }
 
@@ -4847,22 +4856,24 @@ static bool retry_address_device(struct xhci_device *d,uint8_t identity[18]) {
         .value=USB_DESC_DEVICE<<8,.length=64};
     int actual=-1;
     uint64_t start=timer_monotonic_us();
-    bool read=send_address_command(d,true) &&
+    bool setup=send_address_command(d,true);
+    bool read=setup &&
         control_transfer_internal(d,&request,d->descriptor_buffer_phys,64,true,&actual);
     const uint8_t *b=d->descriptor_buffer;
     bool valid=read && actual==18 && b[0]==18 && b[1]==USB_DESC_DEVICE && b[7]==64;
-    console_printf("xhci: default descriptor slot=%u route=%x bytes=%u valid=%u elapsed_us=%u\n",
+    console_printf("xhci: default descriptor slot=%u route=%x bytes=%u valid=%u elapsed_us=%u setup=%u completed=%u pending=%u\n",
         (uint64_t)d->slot_id,(uint64_t)d->route_string,(uint64_t)(read?actual:0),
-        (uint64_t)valid,timer_monotonic_us()-start);
+        (uint64_t)valid,timer_monotonic_us()-start,(uint64_t)setup,(uint64_t)read,
+        (uint64_t)d->control_pending);
     if(!valid)return false;
     copy_bytes(identity,b,18);
     uint32_t status;
     uint8_t port=d->hub_port_id;
     d->stage="default-reset";
-    if(!boot_retry_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
+    if(!boot_hub_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
        !hub_port_live(hub,status) || status!=d->hub_port_status ||
        !reset_connected_hub_port(hub,port,status,&status,0) || !wait_microframes(80) ||
-       !boot_retry_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
+       !boot_hub_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
        status!=d->hub_port_status || device_removed(d))return false;
     return send_address_command(d,false);
 }
@@ -5222,7 +5233,22 @@ done:
     return trial->phase;
 }
 
-static void enumerate_connected_ports(void) {
+/* Drain queued hubs once, before descriptor retries or boot media
+ * selection. A deeper hub discovered here is scanned synchronously. */
+static void scan_nested_boot_hubs(void) {
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *hub=&xhci.devices[i];
+        if(!hub->boot_scan_pending)continue;
+        hub->boot_scan_pending=false;
+        console_printf("xhci: nested scan root=%u hub=%u route=%x at_us=%u\n",
+            (uint64_t)hub->port_id,(uint64_t)hub->slot_id,
+            (uint64_t)hub->route_string,timer_monotonic_us());
+        (void)scan_boot_hub(hub,true);
+    }
+}
+
+static void enumerate_boot_tree(void) {
+    xhci.scanning_boot_roots=true;
     uint64_t count = xhci.port_count;
     if (count > XHCI_MAX_PORTS) {
         count = XHCI_MAX_PORTS;
@@ -5230,7 +5256,13 @@ static void enumerate_connected_ports(void) {
     for (uint64_t i = 0; i < count; i++) {
         (void)enumerate_port(i);
     }
+    xhci.scanning_boot_roots=false;
+    scan_nested_boot_hubs();
     retry_boot_hub_ports();
+}
+
+static void enumerate_connected_ports(void) {
+    enumerate_boot_tree();
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid", xhci_poll_worker, 0, xhci_io_service_ready);
         if (!xhci_poll_worker_started) {
