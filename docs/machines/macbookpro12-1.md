@@ -14444,3 +14444,35 @@ Exit with Ctrl+Alt+Esc, wait for the USB unmount confirmation and type
 Check observations against admission, wait, fallback, overrun and
 cleanup counts. Synthetic return tests accepted a complete example
 and flagged an overrun with scheduling disabled for review.
+
+#### 2026-12-24 — Standard Home native scanline return
+
+Release `7b9305b9337b741b`, source `a9cd1f915`, session
+`0006635c3c8aca46-00`. The collector verified and archived all four
+logs. The boot and exit snapshots were 92.18 seconds apart. The
+inherited 2560 × 1600 mode passed 1,997 boot scanline samples. The
+observer stayed active and valid through shutdown and released cleanly.
+
+All 1,583 desktop frames had a corresponding update. Of 1,772 rectangles,
+1,475 used scanline scheduling, including 215 taller than 1,056 rows.
+That covers 93.1% of the 1,584 size-eligible rectangles. Another 109
+reached a timing or retry limit and 188 exceeded the size bounds.
+Both paths used ordinary copies. The kernel issued 357 retry hints.
+Peak charged wait was 9,996 µs per update. No admitted copy overran
+its reserve and scheduling never disabled. These counters do not
+measure visible tears or end-to-end input latency.
+
+Help recorded scrolling and a normal exit. The logs include F1/F2,
+F5/F6 and F10–F12. The desktop reaped both children, had no pending
+or dropped UI log entries and returned status zero. PID 6 exited
+with status 143 at shutdown, consistent with the bounded SIGTERM
+path and the earlier Home hotkey run. Its identity is absent from
+the retained launch lines. Graceful exit of every app remains unproven.
+
+Both AHCI observations showed the engines running with no active
+commands. The reservation held, Wi-Fi remained fenced and both
+translation samples were off. The graphics census recorded no wake,
+writes or grants. Only session logs and filesystem metadata changed.
+Ubuntu returned with a new boot ID, an empty GRUB next_entry and
+verified trial, current, recovery and Ubuntu EFI files. The exit
+snapshot precedes panel restoration and USB unmount. No boot armed.
