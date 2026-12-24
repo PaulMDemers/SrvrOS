@@ -4,6 +4,9 @@
 
 #include "ioapic.h"
 #include "irq.h"
+#ifdef SRVROS_PRO112_HOLD
+#include "../../../diagnostics/pro112_route_hold.h"
+#endif
 
 #define IOAPIC_DEFAULT_PHYS 0xfec00000u
 #define IOAPIC_VIRTUAL_BASE 0xffffc000fec00000ull
@@ -74,6 +77,9 @@ static uint32_t redirection_flags(uint16_t acpi_flags) {
 }
 
 static bool route_gsi(uint8_t irq, uint32_t gsi, uint8_t vector, uint16_t acpi_flags) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(gsi)) return false;
+#endif
     if (ioapic == 0) {
         return false;
     }
@@ -111,6 +117,9 @@ bool pro121_map_ioapic(void) {
     if (ioapic) return true;
 #else
 bool ioapic_init(void) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(UINT32_MAX)) return false;
+#endif
 #endif
     const struct acpi_ioapic_info *info = acpi_ioapic();
     uint32_t physical = IOAPIC_DEFAULT_PHYS;
@@ -187,6 +196,9 @@ bool ioapic_read_gsi(uint32_t gsi,uint32_t *low,uint32_t *high) {
     uint64_t f=lock();*low=read_reg(reg);*high=read_reg(reg+1);unlock(f);return true;
 }
 bool ioapic_prepare_gsi(uint32_t gsi,uint8_t vector,bool active_low,bool level) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(gsi)) return false;
+#endif
     uint8_t reg;if(vector<IRQ_VECTOR_BASE || vector>=IRQ_VECTOR_BASE+IRQ_COUNT || !gsi_register(gsi,&reg))return false;
     uint64_t f=lock();uint32_t old=read_reg(reg);
     if(!(old&IOAPIC_REDIR_MASKED) || (old&((1u<<12)|(1u<<14)))) { unlock(f);return false; }
@@ -196,6 +208,9 @@ bool ioapic_prepare_gsi(uint32_t gsi,uint8_t vector,bool active_low,bool level) 
     unlock(f);return ok;
 }
 bool ioapic_mask_gsi(uint32_t gsi,bool masked) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(gsi)) return false;
+#endif
     uint8_t reg;if(!gsi_register(gsi,&reg))return false;
     uint64_t f=lock();uint32_t low=read_reg(reg);
     if(!masked && ((low&0xff)<IRQ_VECTOR_BASE || (low&0xff)>=IRQ_VECTOR_BASE+IRQ_COUNT)) { unlock(f);return false; }
@@ -206,6 +221,9 @@ bool ioapic_mask_gsi(uint32_t gsi,bool masked) {
 }
 
 bool ioapic_restore_masked_gsi(uint32_t gsi, uint32_t low, uint32_t high) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(gsi)) return false;
+#endif
     uint8_t reg;
     const uint32_t pending = (1u << 12) | (1u << 14);
     if (!gsi_register(gsi, &reg) || !(low & IOAPIC_REDIR_MASKED) ||

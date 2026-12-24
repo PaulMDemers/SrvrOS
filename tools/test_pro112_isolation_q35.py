@@ -1,0 +1,297 @@
+"""Drive the freestanding owner on a disposable Q35. No assigned devices."""
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from test_intel_peer_dma_q35 import (DENIED, MARKER, PAGE, Qtest, ROOT, VTD, connect,
+                                     wait_for)
+
+PORT, CARD, BAR = 0xe2, 0x200, 0xf0000000
+RAM, PEER, OTHER = 0x200000, 0xd0000000, 0xe0000000
+COMPAT, REMAP = 0xfee00000, 0xfee00010
+
+
+class Witness(Qtest):
+    """Observe the only external writer. Firmware halts with interrupts off.
+
+    During the protected interval only PCI address selection and the two
+    test devices' stimulus registers may be written. Latch even a transient
+    change before forwarding it. Negative controls deliberately break this.
+    """
+    sealed = False
+    lost = False
+    stimuli = 0
+
+    def command(self, opcode, *args):
+        if self.sealed:
+            if opcode in ("read", "readl", "readq", "inw", "inl"):
+                pass
+            elif opcode == "outl" and args[0] == 0xcf8:
+                pass
+            elif ((opcode == "writel" and args[0] in
+                   (BAR+0x60, BAR+0x64, OTHER+0x60, OTHER+0x64)) or
+                  (opcode == "writeq" and args[0] in (BAR+0x80, BAR+0x88, BAR+0x90, BAR+0x98))):
+                self.stimuli += 1
+            else:
+                self.lost = True
+        return super().command(opcode, *args)
+
+
+class Machine:
+    def __init__(self, q, monitor, owner, image):
+        self.q, self.c, self.monitor, self.owner = q, q.command, monitor, owner
+        self.start = time.monotonic()
+        assert len(image) == 4 * PAGE
+        self.images = [image, image[:3*PAGE] + bytes.fromhex("4e444951") + image[3*PAGE+4:]]
+        self.writes = []
+        assert "QMP" in json.loads(monitor.readline())
+        self.qmp("qmp_capabilities")
+
+    def qmp(self, command, **args):
+        self.monitor.write((json.dumps({"execute": command, "arguments": args}) + "\n").encode())
+        self.monitor.flush()
+        return json.loads(self.monitor.readline())["return"]
+
+    def info(self, name):
+        return self.qmp("human-monitor-command", **{"command-line": "info " + name})
+
+    def cfg(self, dev, offset, width="l", value=None):
+        self.c("outl", 0xcf8, 0x80000000 | dev << 8 | (offset & ~3))
+        port = 0xcfc + (offset & 3)
+        if value is not None:
+            self.c("out" + width, port, value)
+        result = self.c("in" + width, port)
+        if value is not None:
+            assert result == value, (dev, offset, value, result)
+        return result
+
+    def setup(self):
+        assert self.cfg(PORT, 0) == 0x000c1b36
+        self.cfg(PORT, 0x18, "l", 0x020200)
+        self.cfg(PORT, 0x20, "l", 0xf000f000)
+        self.cfg(PORT, 4, "w", 6)
+        assert self.cfg(CARD, 0) == 0x11e81234
+        self.cfg(CARD, 0x10, "l", BAR)
+        self.cfg(CARD, 4, "w", 6)
+        assert self.c("readl", BAR) & 0xffff == 0xed
+        assert self.cfg(CARD, 0x34, "b") == 0x40 and self.cfg(CARD, 0x40) == 0x800005
+        # A second source keeps the shared IOAPIC input observable.
+        assert self.cfg(0xe0, 0) == 0x11e81234
+        self.cfg(0xe0, 0x10, "l", OTHER)
+        self.cfg(0xe0, 4, "w", 2)
+        self.q.shared_memory_bar(0x10, PEER)
+        # Positive controls use the very same endpoint, route and destinations.
+        self.c("writeq", RAM, MARKER)
+        self.q.dma(BAR, RAM)
+        self.c("writeq", RAM, DENIED)
+        for address in (RAM, PEER, ROOT, ROOT+PAGE, ROOT+2*PAGE, ROOT+3*PAGE):
+            self.c("writeq", address, DENIED)
+            self.q.dma(BAR, address, write=True)
+            assert self.c("readq", address) == MARKER
+        self.intx(True, OTHER)
+        self.intx(True)
+        self.msi(COMPAT, 81, True)
+        self.cfg(CARD, 4, "w", 0x402)
+        self.cfg(PORT, 4, "w", 0x406)
+        for address in (RAM, PEER):
+            self.c("writeq", address, DENIED)
+        for off in range(0, 4*PAGE, PAGE):
+            self.c("write", ROOT+off, PAGE, "0x" + self.images[0][off:off+PAGE].hex())
+
+    def intx(self, delivered, bar=BAR):
+        def count():
+            stats = self.info("irq").split("IRQ statistics for ioapic:")[1].split("IRQ statistics")[0]
+            line = re.search(r"^\s*16:\s*(\d+)", stats, re.M)
+            return int(line[1]) if line else 0
+
+        before = count()
+        self.c("writel", bar+0x60, 1)
+        assert self.c("readl", bar+0x24) == 1
+        assert count() == before + int(delivered)
+        self.c("writel", bar+0x64, 1)
+        assert not self.c("readl", bar+0x24)
+
+    def pending(self):
+        irr = re.search(r"^IRR\s+([^\r\n]+)", self.info("lapic"), re.M)
+        return {int(v) for v in re.findall(r"\d+", irr[1])}
+
+    def msi(self, address, vector, delivered):
+        self.cfg(CARD, 0x44, "l", address)
+        self.cfg(CARD, 0x4c, "w", vector)
+        self.cfg(CARD, 0x42, "w", 0x81)
+        before = self.pending()
+        assert vector not in before
+        self.c("writel", BAR+0x60, 1)
+        assert self.c("readl", BAR+0x24) == 1
+        assert self.pending() == (before | {vector} if delivered else before)
+        self.c("writel", BAR+0x64, 1)
+        self.cfg(CARD, 0x42, "w", 0x80)
+
+    def step(self, install=False, expected=True):
+        def send(v):
+            self.owner.stdin.write(f"{v:x}\n")
+            self.owner.stdin.flush()
+
+        send(0 if install else 1)
+        for line in self.owner.stdout:
+            op, *args = line.split()
+            if op == "done":
+                assert list(map(int, args)) == [int(expected), 3 if expected else 2, 9], line
+                return
+            reg, value = (int(s, 16) for s in args)
+            if op == "guard":
+                ok = (not self.q.lost and self.cfg(CARD, 4, "w") == 0x402 and self.cfg(CARD, 0x42, "w") == 0x80
+                      and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200)
+                send(1 + int((time.monotonic()-self.start)*1000) if ok else 0)
+            elif op == "read":
+                send(self.c("readl", VTD+reg))
+            elif op == "write":
+                assert install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)
+                self.writes.append((reg, value))
+                self.c("writel", VTD+reg, value)
+                send(1)
+            elif op == "pages":
+                assert reg == ROOT
+                send(int(self.image() == self.images[value]))
+            else:
+                raise ValueError(line)
+        raise RuntimeError("lost VT-d controller")
+
+    def image(self):
+        return b"".join(self.c("read", ROOT+i, PAGE).to_bytes(PAGE, "big")
+                        for i in range(0, 4*PAGE, PAGE))
+
+    def fault(self, reason, address, read=False):
+        # No clearing or retries. Require the first fresh fault in this VM.
+        assert self.c("readl", VTD+0x34) == 2
+        assert self.c("readq", VTD+0x220) == address
+        assert self.c("readq", VTD+0x228) == (1 << 63 | int(read) << 62 | reason << 32 | CARD)
+
+    def qualify(self, case):
+        self.setup()
+        self.step(install=True)
+        assert self.writes == [(0x20, ROOT), (0x18, 0x40000000), (0xb8, ROOT+PAGE+7),
+                               (0x18, 0x01000000), (0x90, ROOT+2*PAGE), (0x18, 0x04000000),
+                               (0x88, 64), (0x18, 0x06000000), (0x18, 0x86000000)]
+        self.q.sealed = True
+        self.step()
+        self.intx(True, OTHER)
+        self.intx(False)
+        self.step()
+        assert self.c("readl", VTD+0x34) == 0
+        # Deliberate challenge outside the owner. End this VM after a single
+        # loss of exclusion, even if the original PCI values are restored.
+        if case == "held":
+            # DMA engine runs to completion with BME clear. No destination
+            # may change and the IOMMU must see no new translation attempt.
+            for address in (RAM, PEER, ROOT, ROOT+PAGE, ROOT+2*PAGE, ROOT+3*PAGE):
+                before = self.c("readq", address)
+                self.q.dma(BAR, address, write=True)
+                assert self.c("readq", address) == before
+                self.step()
+            self.intx(True, OTHER)
+            self.intx(False)
+            self.step()
+            assert self.q.stimuli == 32 and not self.q.lost
+            return
+        if case == "transient":
+            self.cfg(CARD, 4, "w", 0x406)
+            self.cfg(CARD, 4, "w", 0x402)
+        elif case == "tables":
+            self.c("writeq", ROOT+PAGE, 1)
+        elif case == "fence":
+            self.cfg(CARD, 4, "w", 0x406)
+        elif case == "compat-fenced":
+            self.msi(COMPAT, 82, False)
+        else:
+            self.cfg(CARD, 4, "w", 0x406)
+            if case == "compat":
+                # QEMU 10.2 passes compatibility format even with IRES set.
+                self.msi(COMPAT, 82, True)
+            elif case == "remap":
+                self.msi(REMAP, 83, False)
+                self.fault(0x22, 0)
+            else:
+                address, read = case
+                if address in (RAM, PEER):
+                    self.c("writeq", address, DENIED)
+                before = self.c("readq", address)
+                self.q.dma(BAR, address, write=not read)
+                self.fault(1, address, read)
+                assert self.c("readq", address) == before
+                assert self.image() == self.images[1]
+            if case != "compat":
+                self.cfg(CARD, 4, "w", 0x402)
+        assert self.q.lost
+        self.step(expected=False)
+        self.cfg(CARD, 4, "w", 0x402)
+        self.step(expected=False)
+        assert self.c("readl", VTD+0x1c) == 0xc7000000
+        assert len(self.writes) == 9
+
+
+def run(qemu, controller, image, case):
+    with tempfile.TemporaryDirectory(prefix="pro112-") as tmp:
+        path = Path(tmp)
+        bios = path/"halt.bin"
+        bios.write_bytes(bytes(65520) + b"\xfa\xf4\xeb\xfd" + bytes(12))
+        args = [qemu, "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none",
+                "-bios", str(bios), "-m", "128", "-qtest-log", os.devnull,
+                "-qtest", f"unix:{path}/test,server=on,wait=off",
+                "-qmp", f"unix:{path}/mon,server=on,wait=off",
+                "-device", "intel-iommu,intremap=on,aw-bits=39",
+                "-device", "edu,addr=1c.0,multifunction=on",
+                "-device", "pcie-root-port,id=rp,addr=1c.2,slot=3",
+                "-device", "edu,bus=rp,addr=0,dma_mask=0xffffffff",
+                "-object", "memory-backend-memfd,id=peer,size=1M,share=on",
+                "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
+        with (path/"log").open("w+") as log, subprocess.Popen(args, stdout=log, stderr=log) as vm:
+            try:
+                with socket.socket(socket.AF_UNIX) as test, socket.socket(socket.AF_UNIX) as mon:
+                    for channel, name in ((test, "test"), (mon, "mon")):
+                        channel.settimeout(3)
+                        wait_for(lambda: connect(channel, path/name), "QEMU socket unavailable")
+                    with test.makefile("rwb") as stream, mon.makefile("rwb") as monitor, subprocess.Popen(
+                            [controller, "--q35"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+                        try:
+                            Machine(Witness(stream), monitor, owner, image).qualify(case)
+                        finally:
+                            owner.stdin.close()
+                            assert owner.wait(timeout=3) == 0
+            except Exception:
+                log.seek(0)
+                print(case, log.read(), file=sys.stderr)
+                raise
+            finally:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    vm.wait()
+
+
+def main(qemu, controller):
+    if not __debug__:
+        raise RuntimeError("assertions required")
+    image = subprocess.check_output([controller, "--pages"])
+    run(qemu, controller, image, "held")
+    print("PASS single-writer interval, 32 stimulus writes, shared INTx source live")
+    for address in (RAM, PEER, ROOT, ROOT+PAGE, ROOT+2*PAGE, ROOT+3*PAGE):
+        for read in (True, False):
+            run(qemu, controller, image, (address, read))
+    print("PASS 0200 DMA read/write faults for RAM, peer BAR and four owner pages")
+    for case in ("tables", "fence", "transient", "remap", "compat", "compat-fenced"):
+        run(qemu, controller, image, case)
+    print("PASS INTx masked, remappable MSI fault, table and fence changes retained")
+    print("LIMIT compatibility MSI delivered with bus mastering on, blocked with it off")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

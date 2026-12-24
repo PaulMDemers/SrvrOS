@@ -5,6 +5,9 @@
 #include <srvros/pci.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_PRO112_HOLD
+#include "pro112_route_hold.h"
+#endif
 
 extern bool pro112_aer_fence_ready(uint32_t);
 #if defined(SRVROS_PRO112_D11CLOCK) || defined(SRVROS_PRO112_HANDOFF)
@@ -128,6 +131,9 @@ static bool check(unsigned phase, unsigned command) {
         if (!i && aer[0] != 0x13c10001) return false;
     }
     uint32_t status = pci_read_config32(card,0xb4), cmd = pci_read_config32(card,4);
+#ifdef SRVROS_PRO112_HOLD
+    if (phase && !pro112_hold_check(port,card,phase)) return false;
+#endif
     if (phase<4) console_printf("pro112-fence-state: phase=%u command=%x device=%x ue=%x ce=%x us=%u\n",
         (uint64_t)phase,(uint64_t)cmd,(uint64_t)status,(uint64_t)aer[1],(uint64_t)aer[4],timer_monotonic_us());
 #ifdef SRVROS_PRO112_SELECTOR
@@ -156,8 +162,13 @@ static bool run(bool ready, const char *cmdline) {
         pci_read_config16(card,0xb6) != 0x12 || pci_read_config16(card,4) != INITIAL) return false;
     /* Air fence: preserve MEM, clear MASTER, mask legacy INTx. Never touch
      * the adjacent status halfword. Permit no retry or automatic re-enable. */
+#ifdef SRVROS_PRO112_HOLD
+    if (!pro112_hold_begin(port,card)) return false;
+    if (!pro112_hold_command(card,&writes)) return false;
+#else
     writes++;
     pci_write_config16(card,4,FENCED);
+#endif
     if (pci_read_config16(card,4) != FENCED) return false;
     for (unsigned i=0; i<1000; i++) {
         uint16_t status = pci_read_config16(card,0xb6);

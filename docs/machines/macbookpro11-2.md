@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### DMA and interrupt isolation · 23 December 2026
+
+Can SrvrOS keep a requester denied while it exercises the device fence?
+Scope is Pro isolation code, hardware evidence review and a Q35 test.
+Require working positive controls and actual blocked DMA and interrupt
+attempts, retain protection on uncertainty and report missing paths.
+No physical table switch or driver attachment without independent
+recovery and ownership of every affected route. Preserve Ubuntu first
+and recovery `b9104e58fb899f42`. Checked main `3a551e0d8` and open PRs.
+
 ### PMU resource and PLL investigation · 23 December 2026
 
 Draft [PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681)

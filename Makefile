@@ -7820,6 +7820,42 @@ $(PRO112_ROOTS_OBJ) build/pro112-efilog/observer.o $(PRO112_AERLOG_OBJ) $(PRO112
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
 -include $(PRO112_FENCE_OBJ:.o=.d)
 build/pro112-fence/srvros.elf: $(PRO112_FENCE_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+# Private command-only link. Keep the VT-d writer out of every native image.
+.PHONY: pro112-route-hold
+pro112-route-hold: build/pro112-routehold/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_HOLD := build/pro112-routehold
+PRO112_HOLD_OBJ := $(addprefix $(PRO112_HOLD)/,pci.o ioapic.o fence.o hold.o)
+$(PRO112_HOLD)/pci.o: kernel/src/arch/x86_64/pci.c
+$(PRO112_HOLD)/ioapic.o: kernel/src/arch/x86_64/ioapic.c
+$(PRO112_HOLD)/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_HOLD)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_HOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_HOLD_OBJ:.o=.d)
+$(PRO112_HOLD)/srvros.elf: $(PRO112_HOLD_OBJ) build/pro112-fence/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Link the same freestanding object to a test transport. Never part of a boot image.
+.PHONY: test-pro112-isolation test-pro112-isolation-q35
+build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/diagnostics/pro112_isolation.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/tests/pro112-isolation$(HOST_EXE): tools/test_pro112_isolation.c build/tests/pro112-isolation.o
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -no-pie $^ -o $@
+build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	build/tests/pro112-route-hold$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_route_hold.py
+test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE)
+	$(PYTHON) tools/test_pro112_isolation_q35.py $(QEMU) $<
+
 test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_fence.py

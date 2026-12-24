@@ -8,6 +8,9 @@
 #endif
 
 #include "io.h"
+#ifdef SRVROS_PRO112_HOLD
+#include "../../../diagnostics/pro112_route_hold.h"
+#endif
 
 #include <stdint.h>
 
@@ -90,6 +93,20 @@ static void pci_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t o
     }
     pci_legacy_write32(bus, device, function, offset, value);
 }
+
+#ifdef SRVROS_PRO112_HOLD
+/* Private one-shot halfword write, no legacy fallback. Public PCI writes
+ * to this route are already blocked before this command is issued. */
+bool pro112_hold_command(const struct pci_device *d, unsigned *writes) {
+    if (!pro112_hold_take(d) || !ecam_available || !writes || *writes ||
+        d->bus != 2 || d->device || d->function) return false;
+    volatile uint32_t *p = pci_ecam_config32(2, 0, 0, 4);
+    if (!p || *p != 0x08100006) return false;
+    ++*writes;
+    *(volatile uint16_t *)p = 0x0402;
+    return *p == 0x08100402;
+}
+#endif
 
 static void pci_write16_raw(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint16_t value) {
     /* A dword read/modify/write would acknowledge adjacent W1C status bits
@@ -415,6 +432,9 @@ uint32_t pci_read_config32(const struct pci_device *device, uint8_t offset) {
 }
 
 void pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_t value) {
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
     if (device == 0) {
         return;
     }
@@ -423,6 +443,9 @@ void pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_
 }
 
 void pci_write_config16(const struct pci_device *device, uint8_t offset, uint16_t value) {
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
     if (device == 0) {
         return;
     }
@@ -460,6 +483,9 @@ uint8_t pci_read_config8(const struct pci_device *device,uint8_t offset) {
     return pci_read8(device->bus,device->device,device->function,offset);
 }
 void pci_write_config8(const struct pci_device *device,uint8_t offset,uint8_t value) {
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
     if(!device) return;
     volatile uint32_t *ecam=ecam_available?pci_ecam_config32(device->bus,device->device,device->function,offset):0;
     if(ecam) { *((volatile uint8_t *)ecam+(offset&3))=value;return; }

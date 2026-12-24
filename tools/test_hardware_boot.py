@@ -5027,6 +5027,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_pmuctl_private_kernel(self):
         self.check_pro112_private_kernel("pmuctl")
 
+    def test_pro112_routehold_private_kernel(self):
+        self.check_pro112_private_kernel("routehold")
+
     def test_pro112_ccclock_private_kernel(self):
         self.check_pro112_private_kernel("ccclock")
 
