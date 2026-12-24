@@ -101,6 +101,13 @@ def audit(evidence):
                 native_takeover=False)
 
 
+def binding(directory, volume, returned):
+    first = snapshot(volume)
+    peer = routes.collect(directory)
+    evidence = dict(returned_boot=returned, first=first, routes=peer, last=snapshot(volume))
+    return dict(evidence=evidence, report=audit(evidence))
+
+
 def collect(directory, trial, payloads):
     # Revalidate the archived transition before using its workspace and
     # returned boot as local selectors. Do not open or mount any volume.
@@ -109,10 +116,7 @@ def collect(directory, trial, payloads):
     require(archive.report()["complete_marker_sets"] == 1, "incomplete return")
     volume = json.loads((trial / "run.json").read_text())["workspace_uuid"]
     returned, = archive.returns
-    first = snapshot(volume)
-    peer = routes.collect(directory)
-    evidence = dict(returned_boot=returned, first=first, routes=peer, last=snapshot(volume))
-    return dict(evidence=evidence, report=audit(evidence))
+    return binding(directory, volume, returned)
 
 
 if __name__ == "__main__":
