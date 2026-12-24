@@ -90,16 +90,18 @@ def main():
                             output+=chunk
                         except socket.timeout: pass
                     consumed=position
-                def ready_modal(marker):
+                def wait_all(markers):
                     nonlocal consumed
-                    start=consumed
-                    wait(marker)
-                    reported=consumed
+                    start=end=consumed
+                    for marker in markers:
+                        consumed=start
+                        wait(marker)
+                        end=max(end,consumed)
+                    consumed=end
+                def ready_modal(marker):
                     # Enumeration and conflict replies can arrive before the
                     # compositor admits and displays the owned modal window.
-                    consumed=start
-                    wait(b"deskd: commit pid="+text_pid+b" generation=1 ")
-                    consumed=max(consumed,reported)
+                    wait_all([marker,b"deskd: commit pid="+text_pid+b" generation=1 "])
                 def modal_closed():
                     wait(b"deskd: retired pid="+text_pid)
                     wait(b"deskd: focused pid="+text_pid+b" window="+text_window+b" ")
@@ -172,12 +174,13 @@ def main():
                 wait(b"file-result role=files op=3 status=0");shot("new-folder")
                 shortcut("alt-up");wait(b"file-result role=files op=3 status=0")
                 type_text("desktop-smoke");qmp.key("ret")
-                wait(b"deskd: document-route reply pid="+text_pid+b" accepted=1")
-                wait(b"text-runtime: admitted window=");wait(b"\n")
-                routed=re.findall(rb"text-runtime: admitted window=(\d+)",output)[-1]
+                # Text can admit and load the document before deskd logs the reply.
+                route_start=consumed
+                wait_all([b"deskd: document-route reply pid="+text_pid+b" accepted=1",
+                          b"text-runtime: admitted window=",b"file-result role=text op=1 status=0"])
+                routed=re.findall(rb"text-runtime: admitted window=(\d+)",output[route_start:])[-1]
                 assert routed!=text_window, "Routed document must have its own window"
                 assert re.search(rb"deskd: opened pid="+text_pid+rb" window=\d+ id="+routed+rb" parent=0(?:\r?\n)",output), "Routed window must belong to the existing Text process"
-                wait(b"file-result role=text op=1 status=0")
                 shot("opened-from-files");output+=read_for(serial,.1)
                 shortcut("ctrl-w");wait(b"text-runtime: closed window="+routed+b" ")
                 assert b"deskd: child-exit pid="+text_pid+b" " not in output, "Closing the routed window must preserve the original Text process"
