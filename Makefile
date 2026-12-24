@@ -1922,6 +1922,7 @@ build/tests/ca-refresh-host$(HOST_EXE): tools/test_ca_refresh.c userspace/ca-ref
 test-srvpkg: build/tools/srvapp-host$(HOST_EXE) build/tools/srvpkg-host$(HOST_EXE) build/tests/ca-refresh-host$(HOST_EXE)
 	build/tests/ca-refresh-host$(HOST_EXE)
 	SRVPKG_NATIVE=$(word 2,$^) $(PYTHON) tools/test_srvpkg.py
+	$(PYTHON) tools/test_system_pins.py
 
 # $(1) bundle basename, $(2) entry ELF, $(3) entry filename, $(4) manifest source.
 define release_app_bundle

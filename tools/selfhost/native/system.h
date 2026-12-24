@@ -138,8 +138,11 @@ static void trust(void)
     save(fmt("system/%s",bundle),buf,n);
     system_file("initramfs/etc/ssl/NOTICE");
     system_file("initramfs/etc/ssl/MPL-2.0.txt");
-    if (!access(source("initramfs/etc/ssl/ca-update.conf"),F_OK))
-        fail("policy-enabled build requires explicit review","ca-update.conf");
+    WORDS(pin,"initramfs/etc/ssl/ca-update.conf initramfs/etc/srvpkg-system.pub initramfs/etc/srvpkg-system.conf") {
+        struct stat st;
+        if (!lstat(source(pin),&st) || errno != ENOENT)
+            fail("policy-enabled build requires explicit review",pin);
+    }
     put("system/ca-refresh.svc","command=/fat/bin/ca-refresh\nprocess=ca-refresh\n"
         "log=/fat/var/log/ca-refresh.log\nenabled=false\nrestart=always\nmax_log=16384\n");
     install("ca-refresh.svc","etc/services/ca-refresh.svc");
