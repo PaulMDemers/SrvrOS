@@ -12,6 +12,10 @@ bool workspace_sync(void);
 bool workspace_flush_committed(void);
 bool workspace_unmount(void);
 bool workspace_active(void);
+#ifdef SRVROS_SELFHOST
+bool workspace_deploy(bool commit);
+#endif
+const char *workspace_mountpoint(void);
 bool workspace_suspend_ready(void);
 /* CPU0 mounted-lifetime pin, not an I/O lock or permission to access raw blocks.
  * One owner; acquisition requires a healthy mount and no active I/O scope.

@@ -1,5 +1,8 @@
 # Rebuild SrvrOS from its own USB image or live CD
 
+For a single drive with persistent checkouts and recoverable system updates,
+see the [developer USB guide](developer-usb.md).
+
 The x86-64 Q35 live system carries everything required to reproduce its
 boot medium. The USB disk supports UEFI. The CD supports BIOS and UEFI.
 A normal boot mounts the live system at `/fat` and a separate writable
