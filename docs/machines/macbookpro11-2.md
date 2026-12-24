@@ -37,6 +37,11 @@ points, build, staging and receipt checks. Refuse drift, keep claims
 until reboot and preserve the fallback. Firmware handoff, old work,
 hardware isolation and independent recovery remain open.
 
+In the standalone Q35 guest and runner, vary bus mastering, INTx and
+MSI individually after a cooperative release. Require permanent refusal
+even when the source returns to its former state. Use only disposable
+guest storage and the inactive second test endpoint.
+
 ### Physical VT-d inventory returned · 24 December 2026
 
 **The include-all unit has programmed table addresses with remapping
