@@ -1,5 +1,8 @@
 """Require the exact dispatch decision even where both routes copy equal amounts."""
 import unittest
+from unittest.mock import patch
+
+import pro121_flip_evidence as report
 
 from pro121_balance_trial import balanced
 from pro121_hybrid_trial import VERSION, boot, hybrid
@@ -40,6 +43,27 @@ class Hybrid(unittest.TestCase):
             self.assertEqual(item['update_us']['hybrid_wins'], 0)
             self.assertEqual(item['copy_flush_us']['hybrid_wins'], 20)
             self.assertEqual(item['mark_us']['tile_minus_hybrid']['median'], -8)
+
+    def test_offline_hybrid(self):
+        cache = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7], grants=0,
+                     gpu_visibility_verified=False, flip_allowed=False)
+        observed = dict(hybrid(self.log), cache=cache)
+        args = ('session', {}, 'release')
+        receipt = {'hybrid': observed}
+        with patch.object(report, 'hybrid_replay', return_value=observed):
+            result = report.hybrid_evidence(*args, receipt)
+            self.assertFalse(result['continuous_exclusion_proven'] or result['flip_allowed'])
+            totals = result['paired_sequence_savings_us']
+            self.assertEqual(totals['drag_reversal_catch_up']['median'], -6)
+            self.assertEqual(totals['both_full_updates']['median'], -4)
+            self.assertEqual(totals['script']['median'], -18)
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.hybrid_evidence(*args, {'paths': observed})
+            with patch.dict(observed['transitions'][3], copied_lines=64), self.assertRaisesRegex(
+                    ValueError, 'transitions'):
+                report.hybrid_evidence(*args, receipt)
+            with patch.dict(observed, flip_allowed=True), self.assertRaises(ValueError):
+                report.hybrid_evidence(*args, receipt)
 
     def test_faults(self):
         with self.assertRaises(ValueError):

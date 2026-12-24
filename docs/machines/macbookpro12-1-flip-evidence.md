@@ -1,4 +1,4 @@
-# MacBookPro12,1 private scanout evidence · 2026-12-23
+# MacBookPro12,1 private scanout evidence · 2026-12-24
 
 **Native page flipping remains blocked.** The [held reader survey](#held-reader-survey)
 verified that the same six RAM allocations stayed live through the reader
@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The twelve-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The thirteen-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `hybrid-7ccfd60833f6eb64`, session `0006635a117e873b-00` | [Hybrid CPU timings](#native-hybrid-update-result) include six additional slot transitions. | No scanout from either private buffer. |
 | `paths-ac4aeecf98cb8298`, session `0006635977f0b42b-00` | [Complete CPU update timings](#native-complete-update-result) include tracking, copying and flushing. | Both images unbound. No live presentation or GPU readback. |
 | `balance-4b2de416729cf788`, session `00066358cdc67ce5-00` | [Alternating measurements](#native-alternating-flush-result) on both buffers. Selective flushing won every partial-update pair. | One synthetic workload on one boot. No device readback. |
 | `select-eb34a1772b059b4e`, session `0006635858a22403-00` | [Nine paired flush measurements](#native-selective-flush-result) across both private buffers. All CPU checks passed. | Fixed order, one sample per policy and case. No device readback. |
@@ -1184,4 +1185,58 @@ After a physical trial, replay the three snapshots from one session.
 
 ```sh
 python3 tools/pro121_hybrid_trial.py --replay SESSION_DIRECTORY RELEASE
+```
+
+### Native hybrid update result
+
+Release `7ccfd60833f6eb64` passed the twelve baseline checks, 378
+comparison updates and six transition checks. The table gives median
+microseconds from starting damage tracking through the final fence.
+Savings are medians of paired differences against whole tiles on
+each boot. A negative value means the candidate took longer. The
+previous column uses the [earlier selective path](#native-complete-update-result).
+The 20 measured pairs per case exclude warm-up and transition checks.
+
+| Case | Whole tiles | Hybrid | Previous saving | Hybrid saving | Hybrid range of savings | Hybrid wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cursor | 67 | 34 | 33 | 33 | 32 to 34 | 20/20 |
+| Cursor edges | 112 | 66 | 46 | 46 | 45 to 49 | 20/20 |
+| Seams | 146.5 | 86.5 | 60 | 60 | 59 to 61 | 20/20 |
+| Drag | 4,096.5 | 3,820 | 147 | 275.5 | 265 to 287 | 20/20 |
+| Reversal | 4,177.5 | 3,986.5 | −3 | 191.5 | 181 to 201 | 20/20 |
+| Catch-up | 4,152 | 3,941 | 212.5 | 212.5 | 199 to 219 | 20/20 |
+| Unchanged | 2 | 2 | 0 | 0 | −1 to 1 | 2/20 |
+| Full | 18,986.5 | 18,987.5 | −532 | −2.5 | −19 to 15 | 8/20 |
+| Full catch-up | 19,090 | 19,092.5 | −39 | −5 | −18 to 17 | 5/20 |
+
+The median extra tracking cost fell from 129 to 4 µs on a drag and
+from 195 to 5 µs on reversal. The reversal saving was 193 µs when
+hybrid ran first and 190 µs when whole tiles ran first. The p95
+reversal cost fell from 4,186 µs for tiles to 3,992 µs for hybrid.
+
+Sum each sequence inside a pair before computing its median. Drag,
+reversal and catch-up together saved 678.5 µs (659–695 µs), or 5.46%
+of the reference cost, up from 352.5 µs (2.84%) on the previous boot.
+The two full updates together cost an extra 11 µs (savings ranged from
+−27 to 16 µs), down from 573.5 µs. The complete script saved 815 µs
+(783–835 µs) after a 76 µs penalty on the previous boot. The script
+measures CPU work on a prepared raster. It cannot predict input latency,
+visual tearing or the mix of updates in a desktop session.
+
+The transition checks copied 48, 256,000, 256,000, 1, 256,000 and
+256,000 lines. Slot 0 included the newest corner in a pending full
+repaint. Slot 1 caught up with one line. Both returned to baseline.
+The two CPU inventories were separated by 11,760,729 µs. Four mapping
+walks, the sealed ring and all six allocation returns verified. No
+binding, GPU wake, writes, device readbacks or flip grants occurred.
+
+Keep the full-panel rule for further testing. A useful next comparison
+would replay measured desktop damage across both pending buffers,
+including near-full and fragmented partial updates, to check whether
+any additional threshold earns its bookkeeping cost.
+
+```sh
+python3 tools/pro121_hybrid_trial.py --replay \
+  ../hardware-macbookpro12-1/hybrid-7ccfd60833f6eb64/session-0006635a117e873b-00 \
+  7ccfd60833f6eb64
 ```

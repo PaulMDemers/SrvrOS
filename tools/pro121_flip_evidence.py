@@ -11,6 +11,7 @@ from pro121_exclusion import coverage
 from pro121_balance_trial import distribution, replay_logs as balance_replay
 from pro121_cache_trial import replay_logs as cache_replay
 from pro121_held_trial import replay_logs as held_replay
+from pro121_hybrid_trial import replay_logs as hybrid_replay
 from pro121_paths_trial import replay_logs as paths_replay
 from pro121_publish_trial import replay_logs as publish_replay
 from pro121_efi_report import FILES, verify_snapshots
@@ -27,6 +28,7 @@ CAPTURES = {
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'publish': ('20b7a3f05bfc12c0', '4830e35fff2121dd55d53b48da164da251a5c823cda5628f36fe979d417c8de5'),
+    'hybrid': ('7ccfd60833f6eb64', '4179be83d92371289817c2f360536c21c569c8d047d8333adbf88378f3eafced'),
     'paths': ('ac4aeecf98cb8298', '0ef5da20390efa4e10f749c4b4340c7c9c022671ec189a75edd1feaf736acaeb'),
     'balance': ('4b2de416729cf788', '0d7eff223ebf2189d60adfd2e419c83a10a00abe804278ca3e52092c7e44a97a'),
     'select': ('eb34a1772b059b4e', '419f0ab43319f65c68096b6a8cd40ee44d178e62a3ca85dfc1160588a34dd986'),
@@ -36,7 +38,7 @@ CAPTURES = {
 }
 
 
-PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths')
+PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths', 'hybrid')
 PAIR_PROFILES = ('fourth', *PASSIVE_PROFILES, 'held', 'pat')
 
 
@@ -170,7 +172,21 @@ def balance_evidence(session, logs, release, receipt):
 
 
 def paths_evidence(session, logs, release, receipt):
-    result = alternating_summary(paths_replay(session, logs, release), receipt.get('paths'))
+    return complete_summary(paths_replay(session, logs, release), receipt.get('paths'))
+
+
+def hybrid_evidence(session, logs, release, receipt):
+    result = complete_summary(hybrid_replay(session, logs, release), receipt.get('hybrid'))
+    # Keep the six correctness checks out of the paired timing series.
+    if [(r['slot'], r['route'], r['copied_lines']) for r in result['transitions']] != [
+            (0, 'selective', 48), (1, 'full', 256000), (0, 'full', 256000),
+            (1, 'selective', 1), (0, 'full', 256000), (1, 'full', 256000)]:
+        raise ValueError('unexpected hybrid transitions')
+    return result
+
+
+def complete_summary(observed, saved):
+    result = alternating_summary(observed, saved)
     phases = {'mark_us', 'copy_flush_us', 'update_us', 'verify_us'}
     if any(set(summary) != phases for summary in result['summary'].values()):
         raise ValueError('expected complete CPU update timings')
@@ -339,7 +355,8 @@ def audit(root):
             evidence = desktop_evidence(logs['exit.log'].decode(), release)
         elif profile in PASSIVE_PROFILES:
             decode = {'cache': cache_evidence, 'publish': publish_evidence,
-                      'select': select_evidence, 'balance': balance_evidence, 'paths': paths_evidence}[profile]
+                      'select': select_evidence, 'balance': balance_evidence,
+                      'paths': paths_evidence, 'hybrid': hybrid_evidence}[profile]
             evidence = decode(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile in ('held', 'pat'):

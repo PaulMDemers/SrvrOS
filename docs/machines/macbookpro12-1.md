@@ -14084,3 +14084,25 @@ the archived ac4aeecf98cb8298 before replacing only that diagnostic.
 GRUB reported the unprivileged disk lookup warning. Direct inspection
 confirmed empty next_entry. No installation or boot selection yet.
 Run collect.py from the trial folder after automatic Ubuntu return.
+
+### 2026-12-24 · Hybrid CPU update comparison returned
+
+Release `7ccfd60833f6eb64` produced one new USB session
+`0006635a117e873b-00` on 8ADF-57E0. All three snapshots verified.
+Only `.srvros/meta` changed among existing files. Help ran for
+15,003,606 µs and the desktop exited safely despite the existing
+svscan warning. Ubuntu returned with a new boot ID. The menu,
+Ubuntu EFI files, trial and both standard payloads verified. Direct
+inspection confirmed empty next_entry despite the GRUB lookup warning.
+
+The [hybrid comparison](macbookpro12-1-flip-evidence.md#native-hybrid-update-result)
+passed 384 updates. Median savings against whole tiles across drag,
+reversal and catch-up rose from 352.5 to 678.5 µs. The penalty for
+the two full updates fell from 573.5 to 11 µs. The next useful test
+is to replay representative desktop damage with both slots pending.
+
+All 42 related tests passed. The offline review reproduced thirteen
+sessions with zero grants. Both SSD observations showed running
+engines with no active commands. Wi-Fi stayed fenced and translation
+was off in both samples. The buffers remained unbound. All six
+allocations returned. No production or hardware policy changed.
