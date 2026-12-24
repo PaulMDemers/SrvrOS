@@ -7862,6 +7862,7 @@ test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro11
 	$<
 	build/tests/pro112-route-hold$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_route_hold.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_peer_routes.py
 build/tests/pro112-irq.bin: tools/test_pro112_irq.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) -target x86_64-freestanding-none -c $< -o $@.o
