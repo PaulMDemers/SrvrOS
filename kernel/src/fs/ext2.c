@@ -837,14 +837,15 @@ static bool selected_access(const char *path) {
     return false;
 }
 
-static bool mount_attempt(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
+static bool mount_attempt(const char *path,struct block_device *d,enum fs_admission policy,
+                          unsigned kind,bool try_writes) {
     bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(v->device) continue;
         v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
-        v->writable=policy==FS_REQUIRE_WRITE || (policy==FS_REMOVABLE && transport(v));
+        v->writable=policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf;
@@ -885,9 +886,10 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
         return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
-    bool ok=mount_attempt(path,d,policy,kind);
-    if(!ok && policy==FS_REMOVABLE && d->write && block_device_online(d))
-        ok=mount_attempt(path,d,FS_NORMAL,kind);
+    bool automatic=policy==FS_REMOVABLE && d->write;
+    bool ok=mount_attempt(path,d,policy,kind,automatic);
+    if(!ok && automatic && block_device_online(d))
+        ok=mount_attempt(path,d,policy,kind,false);
     fs_scope_leave(&scope);
     return ok;
 }
