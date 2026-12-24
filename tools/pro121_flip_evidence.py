@@ -9,6 +9,7 @@ from bcm43602_inventory import inventory, isolation_observation
 from intel_display_capture import pro121_page, pro121_session
 from pro121_exclusion import coverage
 from pro121_cache_trial import replay_logs as cache_replay
+from pro121_held_trial import replay_logs as held_replay
 from pro121_efi_report import FILES, verify_snapshots
 from pro121_queue_review import compare, review_logs
 from pro121_reader_report import replay as reader_replay
@@ -21,6 +22,7 @@ CAPTURES = {
     'compare': ('7431edf0a2f5341f', '4b466bd5a057699f7e42dc5d73cbe9dfa846cc204c575da7c8aeea23a0a21e3c'),
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
+    'held': ('93420046c87e5a28', 'f1e8e8de60b70dae847379b948128eeddd9cbf048d0b75cd0c9ce4024b13f0a7'),
     'psr-dry': ('b2b455c25ea517ed', 'a4eafa8cfc810f05414ac9de9034ee23300da6df127daf5366764ddc6133e561'),
 }
 
@@ -43,7 +45,7 @@ def archive(root, profile):
     launch = json.loads((run / 'launch.json').read_text())
     receipt = json.loads((run / 'return.json').read_text())
     session = Path(receipt['session']).name
-    desktop = profile in ('fourth', 'cache')
+    desktop = profile in ('fourth', 'cache', 'held')
     if (not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session)
             or launch['model'] != 'MacBookPro12,1' or launch['workspace'] != '8adf57e0'
             or release != launch['release'] or release != receipt['release']
@@ -97,7 +99,24 @@ def cache_evidence(session, logs, release, receipt):
     return dict(observed, continuous_exclusion_proven=False)
 
 
-# Only the cache boot held the measured pair across both CPU checkpoints.
+def held_evidence(session, logs, release, receipt):
+    observed = held_replay(session, logs, release)
+    if observed != receipt['held']:
+        raise ValueError('held receipt disagrees with archived observations')
+    cache, policy = observed['cache'], observed['queue_policy']
+    if (cache['wb_pages'] != 8320 or len(cache['elapsed_us']) != 3 or
+            cache['strict_uc_indices'] != [3, 6, 7] or cache['grants'] or
+            cache['gpu_visibility_verified'] or cache['flip_allowed'] or
+            observed['private_walks'] != 6 or observed['open_obligations'] != 255 or
+            observed['readers_retired'] or observed['continuous_exclusion_proven'] or
+            observed['gpu_visibility_verified'] or observed['flip_allowed'] or
+            policy['state'] != 'preserve_disabled' or policy['mapping_allowed'] or
+            policy['retirement_allowed'] or policy['firmware_excluded'] or policy['peers_excluded']):
+        raise ValueError('outside the pinned held survey contract')
+    return dict(observed, same_allocation_generation=True)
+
+
+# The passive cache boot held the measured pair across two CPU checkpoints.
 # Require exact order. The remapper observations precede both checkpoints,
 # and the later requester report follows RAM release.
 PAIR_ORDER = (
@@ -136,42 +155,49 @@ def peer_evidence(text, release):
 
 
 def slot_evidence(text, profile):
-    """Review only the two pinned unbound profiles, one boot at a time.
+    """Review the pinned unbound profiles, one boot at a time.
 
-    phase 6 is reached inside private_finish_scan after returning RAM.
+    Phase 6 is reached after returning RAM.
     The following pair report describes the RAM rehearsal retrospectively.
     Its retired field cannot be used as a hardware reader completion.
     """
-    if profile not in ('fourth', 'cache'):
+    if profile not in ('fourth', 'cache', 'held'):
         raise ValueError('unexpected private pair profile')
     prefixes = ('pro121-private: begin', 'pro121-scan-end:', 'pro121-pair:',
                 'pro121-private: phase=', 'pro121-gt: enter', 'pro121-retire: samples=',
-                'pro121-cache: result=', 'pro121-cache: run=')
+                'pro121-cache: result=', 'pro121-cache: run=', 'pro121-held: begin ',
+                'pro121-held: post=', 'pro121-held: result=')
     rows = [line for line in text.splitlines() if line.startswith(prefixes)]
     expected = ['pro121-private: begin unbound RAM']
     sizes = (1400, 1400, 1360)
-    for point, phase in enumerate((3, 6)):
-        if profile == 'cache':
-            for run, pages in enumerate(sizes * 2):
-                expected.append(f'pro121-cache: run={run} pages={pages} leaves=1 sizes=4 nx=0 '
-                                'index=0 checks=1 wb=1 unique=1')
+    held = profile == 'held'
+    runs = [f'pro121-cache: run={run} pages={pages} leaves=1 sizes=4 nx=0 index=0 checks=1 wb=1 unique=1'
+            for run, pages in enumerate(sizes * 2)] if profile != 'fourth' else []
+    gt = ['pro121-gt: enter quiet=1',
+          'pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 '
+          'retired=0 tlb_writes=0 sa_writes=0 grant=0']
+    for point, phase in enumerate((3, 3 if held else 6)):
+        expected.extend(runs)
         expected.append(f'pro121-scan-end: checkpoint={point} views=1 completed={point+1} phase={phase} ok=1')
+    if held:
+        expected += ['pro121-held: begin holds=6 loans=2 pages=8320 bound=0', *gt,
+                     'pro121-held: post=1 passes=2 maps=4136 retained=0 drift=0 hits=0', *runs]
     expected += ['pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 mapped=8320 '
                  'checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0',
                  'pro121-private: phase=6 reason=0 created=6 scans=2 verified=6 released=6 '
                  'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
     if profile == 'cache':
         expected.append('pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0')
+    elif held:
+        expected.append('pro121-held: result=1 points=5 returned=6 ring=1 sealed=1 bound=0 retire=0 grants=0')
     else:
-        expected += ['pro121-gt: enter quiet=1',
-                     'pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 '
-                     'retired=0 tlb_writes=0 sa_writes=0 grant=0']
+        expected.extend(gt)
     if rows != expected:
         raise ValueError('unexpected slot coverage or retirement ordering')
     return [dict(slot=slot, pages=sum(sizes), image_pages=4000, padding_pages=160,
-                 cpu_wb_runs=[3*slot+i for i in range(3)] if profile == 'cache' else [],
-                 cpu_wb_checkpoints=2 if profile == 'cache' else 0,
-                 real_bindings=0, device_readbacks=0, retirement_samples_while_held=0,
+                 cpu_wb_runs=[3*slot+i for i in range(3)] if runs else [],
+                 cpu_wb_checkpoints=3 if held else 2 if runs else 0,
+                 real_bindings=0, device_readbacks=0, retirement_samples_while_held=2 if held else 0,
                  retirement_samples_after_release=2 if profile == 'fourth' else 0,
                  reader_completion_proven=False, device_visibility_proven=False)
             for slot in range(2)]
@@ -191,6 +217,8 @@ def audit(root):
         elif profile == 'cache':
             evidence = cache_evidence(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
+        elif profile == 'held':
+            evidence = held_evidence(session, logs, release, receipt)
         elif profile == 'psr-dry':
             result = reader_replay(session, logs, release, irq=True, psr=True)
             evidence = dict(reader_profile_match=result['profile_match'], psr=result['psr'],
@@ -201,7 +229,7 @@ def audit(root):
             evidence = {k: q[k] for k in ('state', 'reservation', 'queue_samples', 'unproven',
                                          'open_obligations', 'readers_retired', 'grants',
                                          'route_gaps_us', 'firmware_excluded', 'peers_excluded')}
-        if profile in ('fourth', 'cache'):
+        if profile in ('fourth', 'cache', 'held'):
             evidence['slot_coverage'] = slot_evidence(logs['exit.log'].decode(), profile)
         rows[profile] = dict(release=release, session=session, observation=evidence)
     compare(queues)  # Both inherited states, with each boot independently blocked.

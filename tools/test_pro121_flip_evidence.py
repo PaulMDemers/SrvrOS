@@ -124,6 +124,22 @@ class ArchiveTests(unittest.TestCase):
         for slot in fourth+both:
             self.assertFalse(slot['device_visibility_proven'] or slot['reader_completion_proven'])
             self.assertEqual(slot['retirement_samples_while_held'], 0)
+        start = 'pro121-held: begin holds=6 loans=2 pages=8320 bound=0'
+        post = 'pro121-held: post=1 passes=2 maps=4136 retained=0 drift=0 hits=0'
+        done = 'pro121-held: result=1 points=5 returned=6 ring=1 sealed=1 bound=0 retire=0 grants=0'
+        pre = [header, *runs, scans[0], *runs, scans[1].replace('phase=6', 'phase=3'), start]
+        held = [*pre, *gt, post, *runs, *release, done]
+        slots = report.slot_evidence('\n'.join(held), 'held')
+        self.assertEqual(len(slots), 2)
+        for slot in slots:
+            self.assertEqual(slot['cpu_wb_checkpoints'], 3)
+            self.assertEqual(slot['retirement_samples_while_held'], 2)
+            self.assertEqual(slot['retirement_samples_after_release'], 0)
+            self.assertFalse(slot['device_visibility_proven'] or slot['reader_completion_proven'])
+        for bad in [pre + release + gt + [post] + runs + [done], pre + [post] + gt + runs + release + [done],
+                    pre + gt + [post] + runs[:-1] + release + [done], held[:-1], held + [done]]:
+            with self.assertRaises(ValueError):
+                report.slot_evidence('\n'.join(bad), 'held')
         for profile, bad in [('fourth', [header, *scans, *gt, *release]),
                              ('fourth', rows[:-1] + [gt[-1].replace('retired=0', 'retired=1')]),
                              ('cache', cache+gt), ('cache', cache[0:1]+cache[2:]),
@@ -131,6 +147,25 @@ class ArchiveTests(unittest.TestCase):
                              ('cache', cache[:-1]+[cache[-1].replace('wake=0', 'wake=1')])]:
             with self.subTest(profile=profile), self.assertRaises(ValueError):
                 report.slot_evidence('\n'.join(bad), profile)
+
+    def test_held_observation_never_grants_ownership(self):
+        data = dict(cache=dict(wb_pages=8320, elapsed_us=[1, 2, 3], strict_uc_indices=[3, 6, 7],
+                               grants=0, gpu_visibility_verified=False, flip_allowed=False),
+                    queue_policy=dict(state='preserve_disabled', mapping_allowed=False,
+                                      retirement_allowed=False, firmware_excluded=False, peers_excluded=False),
+                    private_walks=6, open_obligations=255, readers_retired=False,
+                    continuous_exclusion_proven=False, gpu_visibility_verified=False, flip_allowed=False)
+        with patch.object(report, 'held_replay', return_value=data):
+            result = report.held_evidence(self.session, self.logs, 'test', {'held': data})
+            self.assertTrue(result['same_allocation_generation'])
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.held_evidence(self.session, self.logs, 'test', {'held': {}})
+            for target, key, value in [(data, 'open_obligations', 0), (data, 'readers_retired', True),
+                                       (data, 'private_walks', 4), (data, 'continuous_exclusion_proven', True),
+                                       (data['cache'], 'gpu_visibility_verified', True),
+                                       (data['queue_policy'], 'mapping_allowed', True)]:
+                with patch.dict(target, {key: value}), self.assertRaisesRegex(ValueError, 'contract'):
+                    report.held_evidence(self.session, self.logs, 'test', {'held': data})
 
     def test_duplicate_boot_or_session(self):
         first = (self.session, 'a', self.logs, {})

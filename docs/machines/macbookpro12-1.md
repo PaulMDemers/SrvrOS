@@ -13653,3 +13653,32 @@ No EFI or GRUB change, launch or physical reboot in this step.
 No GPU mapping, PSR change, native reset, retirement, VT-d activation
 or flip. USB timing, production scheduling, internal SSD and Wi-Fi
 fencing are unchanged.
+
+### 2026-12-23 · Private pair held through the physical reader survey
+
+Release `93420046c87e5a28` from `0e690aa4c` passed the
+[held reader survey](macbookpro12-1-flip-evidence.md#held-reader-survey).
+Archived USB session `000663566f7d8317-00` and verified its cumulative
+logs. The five checks covered both unbound 4,160-page buffers and the
+same software reservations. All three cache checks passed. Six GGTT
+walks reported no drift or private references. Both reader samples and
+the 92-read completion audit preceded RAM release. The disabled blitter
+retained its sealed 64 KiB ring. Wake released cleanly, all 16 temporary
+views closed, 8,320 RAM shadow entries were restored and all six runs
+returned. The inherited primary remained the sole sampled display reader.
+
+Both AHCI observations found command list and receive engines running
+with no active commands. Wi-Fi remained fenced. Both translation samples
+were off. The desktop and cleanup succeeded after timed Help. Ubuntu
+returned with a new boot ID, empty GRUB next_entry and verified Ubuntu,
+current and recovery EFI files. Only workspace metadata changed among
+existing USB files. Unprivileged grub-editenv reported host disk access
+warnings. Direct inspection also confirmed the empty next_entry.
+
+The seven-boot offline review reproduced the receipt and kept all
+permissions denied. Eleven evidence tests and six held and cache tests
+passed. No live binding, flip, reset, retirement, invalidation or VT-d
+activation. No production timing changes. The next investigation is the
+read-only access and cache policy needed for the Broadwell graphics PAT
+registers. The CPU cache observations alone cannot establish GPU pixel
+visibility, continuous exclusion or reader retirement.

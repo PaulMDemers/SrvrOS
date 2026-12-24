@@ -1,10 +1,10 @@
 # MacBookPro12,1 private scanout evidence · 2026-12-23
 
-**Native page flipping remains blocked.** The Pro passed the CPU-side
-two-buffer rehearsal and the [native cache inventory](#native-cache-inventory-result).
-The earlier engine survey began after releasing its six RAM runs.
-The cache inventory omitted engine access entirely. No capture establishes device visibility,
-prior reader retirement or continuous ownership for a live pair.
+**Native page flipping remains blocked.** The [held reader survey](#held-reader-survey)
+verified that the same six RAM allocations stayed live through the reader
+observations and post-wake checks. Both surfaces remained unbound. No
+capture proves device visibility, prior reader retirement or continuous
+exclusive ownership.
 
 ## Reproduce the review
 
@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The six-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The seven-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `held-93420046c87e5a28`, session `000663566f7d8317-00` | Three CPU cache observations and six private GGTT walks. Both reader samples preceded release of all six allocations. | Disabled blitter. No private image fetch or reader retirement proved. |
 | `fourth-5867ae203e463aa4`, session `000663519677c4da-00` | Two unbound write-back surfaces, 8,192,000 pixels checked by CPU, 320 tail pages, four table passes and 8,320 shadow entries restored. All six releases precede `pro121-gt: enter`. | No hardware binding, GPU readback, flip or common protected lifetime. The pair's `retired=1` applies to the RAM model only. |
 | Same desktop boot | Two samples, 92 reads, five engines with no pending translation requests or flip waits. Primary active. No invalidations issued. | All eight [completion obligations](../../kernel/include/srvros/intel_completion_audit.h) open (`0xff`). Quiet samples give no completion fence. |
 | `stream-7808a276ec364cc6`, `compare-7431edf0a2f5341f`, `linear-e94df44528f72134` | Five observations each. The first two preserved a disabled blitter and the third preserved an enabled, empty queue. All reserved the same 64 KiB ring. | Neither queue state excludes firmware or peers. Each boot independently reported zero grants. |
@@ -67,8 +68,8 @@ prove continuous exclusion or device-visible pixel contents.
 
 ## Device visibility and reader retirement
 
-The two pinned private-pair boots recorded **no device readback of
-either private image**. Neither boot bound the pages. The
+The three pinned private-pair boots recorded **no device readback of
+either private image**. All kept the pages unbound. The
 [offline review](../../tools/pro121_flip_evidence.py) checks the actual
 per-boot record order and emits `slot_coverage` for each. The data cannot
 be joined across boots to produce a completion.
@@ -78,15 +79,18 @@ be joined across boots to produce a completion.
 | Unbound CPU cache boot | Runs 0–2, 4,160 WB pages twice | Runs 3–5, 4,160 WB pages twice |
 | Displayable data and padding | 4,000 + 160 pages | 4,000 + 160 pages |
 | Device readbacks or flips | 0 | 0 |
-| Engine completion observations while held | 0 | 0 |
+| Held survey CPU cache checks | 4,160 WB pages three times | 4,160 WB pages three times |
+| Engine completion observations while held in the new survey | 2 | 2 |
 | Earlier desktop boot | Both engine samples followed release | Both engine samples followed release |
 
 The [private allocator](../../kernel/src/drivers/pro121_private.inc)
 finishes the CPU fill and inverse tile readback between its checkpoints.
-Its second successful scan returns the RAM before the phase 6 log.
+In the earlier desktop profile, the second successful scan returns
+the RAM before the phase 6 log. The held profile defers that return
+until the third cache check after wake cleanup.
 The [pair report](../../kernel/src/drivers/pro121_pair.inc) describes
-retirement of a shadow vector in kernel memory. The later 92 register
-reads spanned 21,832 µs. They showed no pending translation requests
+retirement of a shadow vector in kernel memory. In the earlier desktop profile the 92 register
+reads after release spanned 21,832 µs. They showed no pending translation requests
 or flip waits. All eight completion obligations remained open, including
 prefetch, pipeline, cache and prior flip retirement. The separate cache
 image omits GT wake entirely.
@@ -145,12 +149,10 @@ one. It cannot generate a completion fence for the laptop.
 
 ### Next physical evidence boundary
 
-A further hardware observation needs a separate early-boot diagnostic.
-Keep all six allocations unbound and held across both CPU observations
-and the reader census. Record the same boot, allocation generations,
-protected ring, unchanged mappings, reader state and verified wake
-release before permitting cleanup. Existing profiles cannot do this by
-combining their logs. Keep the fail-closed exit on uncertain teardown.
+The held survey closes the allocation-lifetime gap for the disabled
+blitter. The enabled-empty state has separate native observations and a
+simulated held test. No single held capture yet covers that state.
+Repeated quiet samples alone cannot establish exclusive ownership.
 
 The Gen8 [private PAT registers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L302-L303)
 share the 0x4000 page with the TLB controls. The cache inventory found
@@ -553,6 +555,29 @@ for the matching cumulative snapshots. A successful result reports
 prospective CPU compatibility and zero hardware grants.
 
 ## Held reader survey
+
+Release `93420046c87e5a28` passed on the Pro. The five lifetime checks
+spanned 143,576 µs. The wake lease lasted 112,639 µs. Reader samples
+were 25,408 µs apart, enclosing a 20,657 µs completion audit of 92
+register reads. Only the inherited primary was active. The blitter
+was disabled, the firmware ring stayed sealed and the wake released
+with three protocol writes and no mapping writes. The post-wake walks
+reported zero changes, private references or retained views. The three
+cache checks took 8,321, 8,310 and 8,323 µs. The strict UC indices
+remained 3, 6 and 7. All six allocations returned after shadow restoration.
+
+The first gap between firmware routing samples lasted 111,187 µs.
+Display audio and the two peer passes completed after wake release.
+Those records cannot rule out transient activity during the reader
+interval. All eight completion obligations remained open (`0xff`).
+
+Replay this physical session from SrvrOS with the local archive mounted.
+
+```sh
+python3 tools/pro121_held_trial.py --replay \
+  ../hardware-macbookpro12-1/held-93420046c87e5a28/session-000663566f7d8317-00 \
+  93420046c87e5a28
+```
 
 The dedicated `srvros.pro121-held=readers` recipe combines the private
 cache survey with the bounded cooperative EFI wake. It preserves the
