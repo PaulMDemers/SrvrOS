@@ -119,6 +119,15 @@ bool pro112_hold_take(const struct pci_device *card) {
 
 #ifdef SRVROS_PRO112_USBSTOP
 #include "pro112_usb_stop.h"
+#ifdef SRVROS_PRO112_DRAINCHECK
+/* Only the interval after the third census and before the logger. */
+bool pro112_drain_hold(void) {
+    if (!active || !consumed || next!=3 || snapshots!=3 || usb_checked || usb_skipped ||
+        first_error || !intact() || !sample(held_port,held_card,2) || !intact())
+        return pro112_peer_fail();
+    return true;
+}
+#endif
 bool pro112_stop_guard(void) {
     if (!active || !consumed || next!=4 || snapshots!=4 || !usb_checked || !usb_skipped ||
         first_error || !intact() || !pro112_stop_irq() ||

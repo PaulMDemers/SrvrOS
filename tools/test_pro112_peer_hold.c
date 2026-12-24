@@ -191,9 +191,23 @@ static void fenced(void) {
     assert(pro112_hold_check(held_port,held_card,2));
     now=330000;
     assert(pro112_census(2));
+#ifdef SRVROS_PRO112_DRAINCHECK
+    assert(pro112_drain_hold());
+#endif
 }
 
 int main(int argc,char **argv) {
+#ifdef SRVROS_PRO112_DRAINCHECK
+    ready();
+    assert(!pro112_drain_hold() && lost);
+    fenced();
+    space(0x200)[1]^=4;
+    assert(!pro112_drain_hold() && lost);
+    fenced();
+    pci_write_config16(host_usb,4,6);
+    assert(!pro112_drain_hold() && lost);
+    puts("PASS drain inventory only after WLAN fence and before xHCI startup");
+#endif
     /* Reproduce the original trial's unexpected legacy display path.
      * Even setting existing bits is a write request and must poison the hold. */
     fenced();

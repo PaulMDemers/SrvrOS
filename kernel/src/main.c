@@ -3569,7 +3569,13 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_PEERHOLD
         pro112_fence_once(peers_checked, cmdline);
 #ifdef SRVROS_PRO112_USBPLAN
-        if (peers_checked && pro112_census(2)) pro112_usb_begin();
+        if (peers_checked && pro112_census(2)) {
+#ifdef SRVROS_PRO112_DRAINCHECK
+            extern void pro112_drain_check(const struct limine_memmap_response *);
+            pro112_drain_check(memmap_request.response);
+#endif
+            pro112_usb_begin();
+        }
 #else
         if (peers_checked) (void)pro112_census(2);
 #endif

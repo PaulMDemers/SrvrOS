@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### VT-d drain completion scope · 24 December 2026
+
+Can a single global IOTLB invalidation request both read and write
+drains and return an unambiguous completion with translation, queued
+invalidation and interrupt remapping disabled? Exercise delay, stale
+status, failure and owner loss on the host and disposable Q35 first.
+Keep native access read-only at the remapper. Check the previously
+unobserved command registers twice under the WLAN fence before USB
+startup, retire the CPU mapping and repeat the witnessed USB sequence.
+Keep all pages and routes held. Reject any unverified result.
+
+Scope is a separate Pro11,2 diagnostic, pre-USB PCI and IRQ checks,
+host and Q35 fixtures, return tools, tests and handoff. No change to
+the Air devices, ordinary driver paths or prior trial profiles. Use the
+matched pins from main through #743. No firmware pointer dereference,
+native VT-d command, WLAN BAR access, reset or DMA grant. Preserve
+Ubuntu, SATA, USB and the installed recovery release. A stalled load
+can require manual recovery. Log ownership gaps independently of
+controller completion.
+
 ### USB bus mastering disabled after halt · 24 December 2026
 
 Release `6ce209621f981601` from `e05e006ec` passed on this Mac. After

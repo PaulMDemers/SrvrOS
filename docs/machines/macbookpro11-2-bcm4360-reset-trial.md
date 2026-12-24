@@ -1658,6 +1658,67 @@ and preservation of all peer mappings and interrupt routes. The quiet
 window gives no authority to reuse pages, reset a peer or attach WLAN.
 Independent stall recovery and firmware exclusion remain unresolved.
 
+#### Global read and write drain checks · 24 December 2026
+
+Intel describes [the scope of request draining](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+and [the legacy IOTLB register](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=241).
+Global invalidation with DR and DW covers untranslated memory requests
+already processed by this remapper. Reads must finish fetching the data
+and writes must become visible to the CPU before IVT clears. Account
+separately for work still inside the endpoint, translated requests,
+peer destinations and interrupt delivery.
+
+**Test controller.** Run `make test-pro112-draincheck` and
+`make test-pro112-drain-q35`. The test binary can submit one high DWORD
+of 0x90030000 with translation, interrupt remapping and queued
+invalidation disabled. Check IVT clear, global actual granularity and
+both request bits (0x12030000), then repeat both register observations.
+Refuse a stale acknowledgement, an occupied context or invalidation
+interface, changed pointers, faults, lost guards and expired deadlines.
+Never retry or infer success from a lost reply. The disposable Q35
+uses its own capability words and IRO at 0xf0. Allow two seconds for
+supervised qtest transport. The Mac inventory limit remains 100 ms.
+
+Q35 acknowledged the request with an endpoint read or write still
+busy. Check the busy bit on both sides of acknowledgement, then check
+the data independently after device completion. Repeat with the
+controller blocked on the write reply. Only the external VM supervisor
+can stop that owner and verify the late data, peer DMA and shared INTx.
+[QEMU's register handler](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L2575-L2593)
+models invalidation and acknowledgement. These tests cannot measure
+root-complex ordering or establish a physical escape path.
+
+**Mac inventory.** Use `make pro112-draincheck` and
+`SRVROS_PRO112_DRAINCHECK=1` for the separate Retina qualification.
+Only the read-only register path is linked. After the WLAN fence and
+third PCI census, before USB startup, borrow the retired virtual slot
+for one supervisor-only UC, NX, read-only mapping of 0xfed91000. Verify
+the boot CPU root, original parent entries, cache policy, MCFG and
+DMAR bytes, PCI claims, IRQ holds and new table contents. The two
+33-load observations require matching version and capabilities,
+GSTS 0x41000000, the recorded RTADDR and IRTA, zero fault status and
+empty queue registers. Read PMEN, CCMD and IOTLB (IRO 0x100 plus 8)
+without following either table pointer. Unlink, invalidate the VA,
+verify absence and free only the two temporary CPU table frames.
+Halt on uncertain teardown. A stalled load may require manual recovery.
+
+The existing six-line USB DMA photograph still covers only terminal
+USB shutdown and its Command change. Verify it and the 26 receipts
+against the same archive.
+
+```sh
+python3 -B tools/pro112_drain_check.py --payloads "$payloads" "$run" --screen "$transcript"
+python3 -B tools/pro112_peer_release.py --payloads "$payloads" "$run" --screen "$transcript"
+```
+
+A preexisting global result, a busy command or a profile mismatch
+cannot authorize a new command. This observation ends before the
+USB logger starts. The 128 pages remain pinned. The next hardware
+decision requires exclusive ownership through submission and completion,
+preserved SATA and USB recovery, continuous interrupt protection and
+independent recovery from a stuck access. No native drain, WLAN access,
+peer reset or translation change is authorized by these checks.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

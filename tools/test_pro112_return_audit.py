@@ -99,7 +99,7 @@ class ReturnAudit(unittest.TestCase):
                 audit.audit([d])
 
     def test_inventory_return(self):
-        for profile in ("vtdstate", "census", "peerhold", "usbplan", "usbspan", "irqquiet", "usbevents", "usbidle", "usbowner", "usbstop", "usbdma"):
+        for profile in ("vtdstate", "census", "peerhold", "usbplan", "usbspan", "irqquiet", "usbevents", "usbidle", "usbowner", "usbstop", "usbdma", "draincheck"):
             with self.subTest(profile=profile):
                 self.check_inventory_return(profile)
 
@@ -114,6 +114,16 @@ class ReturnAudit(unittest.TestCase):
         target = "pro112_peer.verify"
         if census:
             from pro112_census import MARKERS
+        elif profile == "draincheck":
+            import pro112_drain_check
+            import pro112_usb_dma
+            MARKERS = pro112_drain_check.MARKERS
+            check = pro112_drain_check.verify_return
+            other = pro112_usb_dma.verify_return
+            target = "pro112_drain_check.verify"
+            expected = dict(sample=True, peerhold=True, usbplan=True, usbspan=True,
+                            irqquiet=True, usbevents=True, usbidle=True, usbowner=True,
+                            usbstop=True, usbdma=True, draincheck=True)
         elif profile == "usbdma":
             import pro112_usb_stop
             import pro112_usb_dma

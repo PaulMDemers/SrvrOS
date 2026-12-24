@@ -32,7 +32,9 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False, usbdma=False):
+           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False, usbdma=False,
+           draincheck=False):
+    require(not draincheck or usbdma, "drain inventory requires the fenced logger")
     require(not usbdma or usbstop, "DMA fence requires terminal USB stop")
     require(not usbstop or usbowner, "USB stop requires controller readback")
     require(not usbowner or usbidle, "controller readback requires USB idle interval")
@@ -45,6 +47,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    require(("pro112-draincheck:" in boot) == draincheck == ("pro112-draincheck:" in final),
+            "wrong register inventory profile")
     require("pro112-usbdma:" not in boot and ("pro112-usbdma:" in final) == usbdma,
             "unexpected USB DMA profile")
     require(usbstop or ("pro112-usbpf:" not in boot and "pro112-usbpf:" not in final),
@@ -136,6 +140,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbdma:
         from pro112_usb_dma import plan as dma_plan
         report["usb_dma"] = dma_plan(boot, final, report)
+    if draincheck:
+        from pro112_drain_check import receipts as drain_receipts
+        report["drain_check"] = drain_receipts(boot, final, report)
     return report
 
 

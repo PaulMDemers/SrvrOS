@@ -8109,7 +8109,7 @@ build/tests/pro112-usbdma$(HOST_EXE): tools/test_pro112_usb_retained.c tools/tes
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
 build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
+	$(HOST_CC) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
 -include build/tests/pro112-usbdma$(HOST_EXE).d build/tests/pro112-dma-guard$(HOST_EXE).d
 test-pro112-usbdma: build/tests/pro112-usbdma$(HOST_EXE) build/tests/pro112-dma-guard$(HOST_EXE) test-pro112-usbstop
 	@set -e; for t in normal pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
@@ -8164,6 +8164,39 @@ test-pro112-usbplan: build/tests/pro112-usbplan$(HOST_EXE) build/tests/pro112-us
 	$<
 	build/tests/pro112-usb-retained$(HOST_EXE)
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_plan.py
+
+# Reopen one read-only UC page after the WLAN fence. Never link the test writer.
+.PHONY: pro112-draincheck test-pro112-draincheck
+PRO112_CHECK := build/pro112-draincheck
+PRO112_CHECK_OBJ := $(addprefix $(PRO112_CHECK)/,main.o hold.o drain.o window.o)
+$(PRO112_CHECK)/main.o: kernel/src/main.c
+$(PRO112_CHECK)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_CHECK)/drain.o: kernel/diagnostics/pro112_drain.c
+$(PRO112_CHECK)/window.o: kernel/diagnostics/pro112_drain_window.c
+$(PRO112_CHECK_OBJ): kernel/diagnostics/pro112_drain.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_CHECK_OBJ:.o=.d)
+pro112-draincheck: $(PRO112_CHECK)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
+
+build/tests/pro112-drain-window$(HOST_EXE): tools/test_pro112_drain_window.c kernel/diagnostics/pro112_drain_window.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_DRAINCHECK -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/pro112_drain.c -o $@
+test-pro112-draincheck: build/tests/pro112-drain-window$(HOST_EXE) test-pro112-drain test-pro112-usbdma
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_drain_check.py
+
+.PHONY: test-pro112-drain test-pro112-drain-q35
+build/tests/pro112-drain$(HOST_EXE): tools/test_pro112_drain.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_DRAIN_TEST $(filter %.c,$^) -o $@
+test-pro112-drain: build/tests/pro112-drain$(HOST_EXE)
+	$<
+test-pro112-drain-q35: build/tests/pro112-drain$(HOST_EXE)
+	$(PYTHON) -B tools/test_pro112_drain_q35.py $(QEMU) $<
 
 # Link the same freestanding object to a test transport. Never part of a boot image.
 .PHONY: test-pro112-isolation test-pro112-isolation-q35
