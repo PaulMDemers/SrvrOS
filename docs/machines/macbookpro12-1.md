@@ -13766,3 +13766,38 @@ synthetic tests and isolated VM validation. Keep private surfaces
 unbound. No display programming, GPU reset, retirement, GPU mapping
 writes, submissions, PSR changes, VT-d, SSD operations, Wi-Fi activation
 or changes to production scheduling or USB timing.
+
+### 2026-12-23 · CPU pixel publication trial staged
+
+[Display fetch policy investigation](macbookpro12-1-flip-evidence.md#display-fetch-policy-and-private-cpu-publication)
+and diagnostic release `20b7a3f05bfc12c0` from clean `5f7d4294b`
+with widgets `4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+Two read-only Ubuntu i915 queries returned 0x162b, HAS_LLC=1 and
+HAS_WT=0. This matches the archived UC framebuffer policy. The PAT
+table and a CPU alias cannot establish how the panel reads pixels.
+
+The separate cache-only profile records the primary GGTT flags and
+verifies two CPU patterns over both private images including their
+tails, with per-band store, flush and verify timings. No GPU wake or
+device readback. Host tests checked 1,064,960 line flushes. The Q35
+RAM fixture passed a complete simulated read and nine refusals covering
+missed lines, an absent barrier, image and padding damage, a stale
+generation, changed primary flags and loss of the ring reservation.
+All refusals retained both allocations. The publication, cache, held,
+PAT and evidence suites passed. All eight archived boots still deny
+admission. A temporary synthetic publication replay passed, and the
+original passive replay rejected that recipe.
+
+Exact-stage Q35 refused the physical path, completed timed Help,
+saved logs, unmounted the disposable USB and reset. The existing
+missing svscan startup warning also appeared in the preceding VM and
+physical image. Init still signaled ready. The local launcher dry run
+verified the archive, Ubuntu, recovery and USB. Unprivileged grub-editenv
+warned about disk access. Direct inspection found empty next_entry.
+
+Nothing installed or armed. The one-shot launcher in
+`hardware-macbookpro12-1/publish-20b7a3f05bfc12c0` reuses the archived
+PAT diagnostic slot, preserving Ubuntu, current 67797f99737744c2 and
+recovery f9cbab44a38847a8. Use the matching collect.py after return.
+No binding, display programming, reset, retirement, VT-d activation,
+SSD controller changes, Wi-Fi activation, USB or scheduler changes.
