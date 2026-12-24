@@ -740,6 +740,12 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   on a new disk for the 1,152 MiB run without Oxlint.
   Run `python3 tools/node_code_web.py` followed by
   `node --test tools/test_node_code_web.mjs` to test the bundle on Linux.
+  For [M42 executable sharing](node-port.md#sharing-executable-pages-in-srvros-m42),
+  use `--web --shared-exec --chromium /path/to/chrome` in `NODE_APP_FLAGS`
+  to test the full editor in 1,152 MiB. Run `make test-process-loader`
+  for page ownership and rollback. With the Node images built, run
+  `python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso`
+  for a two-process physical memory and reclamation check.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

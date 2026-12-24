@@ -115,8 +115,9 @@ struct process_context {
     uint64_t rip;
 };
 
-/* Tracking only. Shared frames belong to the file, not the image. */
+/* Tracking only. File mappings and immutable ELF frames have distinct owners. */
 #define PROCESS_MAPPING_SHARED (1ull << 9)
+#define PROCESS_MAPPING_EXEC (1ull << 10)
 struct process_mapping {
     uint64_t virtual_address;
     uint64_t physical_address;
@@ -2072,6 +2073,8 @@ static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_
     return true;
 }
 
+#include "process_executable.inc"
+
 static bool map_image_frame(struct process *process, uint64_t virtual_page,
     uint64_t flags,bool service,uint64_t shared_frame) {
     if (process == NULL || process->mapping_count >= USER_PAGE_SLOTS ||
@@ -2112,6 +2115,8 @@ static bool map_image_frame(struct process *process, uint64_t virtual_page,
         return false;
     }
 
+    uint64_t ownership = flags & PROCESS_MAPPING_EXEC;
+    flags &= ~PROCESS_MAPPING_EXEC;
     if (!shared_frame) zero_page(pmm_phys_to_virt(physical));
     if (!vmm_map_page_in_space(process->address_space, virtual_page, physical, flags)) {
         if(service && (!process || !process->private_build))console_printf("run: map page failed as=%x virt=%x phys=%x flags=%x count=%u\n",
@@ -2127,7 +2132,7 @@ static bool map_image_frame(struct process *process, uint64_t virtual_page,
     *mapping_at(process,process->mapping_count) = (struct process_mapping) {
         .virtual_address = virtual_page,
         .physical_address = physical,
-        .flags = flags | (shared_frame ? PROCESS_MAPPING_SHARED : 0),
+        .flags = flags | (ownership ? ownership : (shared_frame ? PROCESS_MAPPING_SHARED : 0)),
     };
     process->mapping_count++;
     uint64_t bytes=process->mapping_count*PAGE_SIZE;
@@ -2164,7 +2169,8 @@ static void process_unmap_mapping_at(struct process *process, uint64_t index) {
     uint64_t physical=0;
     if (!vmm_unmap_page_in_space(process->address_space,m->virtual_address,&physical))
         physical=m->physical_address;
-    if (physical && !(m->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
+    if (m->flags & PROCESS_MAPPING_EXEC) executable_release(m->virtual_address,physical);
+    else if (physical && !(m->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
     *mapping_at(process,index) = *mapping_at(process,--process->mapping_count);
     process_irq_restore(irq);
 }
@@ -2183,7 +2189,8 @@ static bool process_unmap_tracked_page_checked(struct process *process,uint64_t 
     process_futex_invalidate_page(process,page);
     uint64_t removed=0;
     if(!vmm_unmap_page_in_space(process->address_space,page,&removed) || removed!=physical)return false;
-    if (!(mapping_at(process,i)->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
+    if (mapping_at(process,i)->flags & PROCESS_MAPPING_EXEC) executable_release(page,physical);
+    else if (!(mapping_at(process,i)->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
     *mapping_at(process,i)=*mapping_at(process,--process->mapping_count);return true;
 }
 
@@ -2256,7 +2263,7 @@ void process_refresh_mappings(struct process *process) {
         (void)vmm_ensure_page_in_space(process->address_space,
             mapping_at(process,i)->virtual_address,
             mapping_at(process,i)->physical_address,
-            mapping_at(process,i)->flags & ~PROCESS_MAPPING_SHARED);
+            mapping_at(process,i)->flags & ~(PROCESS_MAPPING_SHARED | PROCESS_MAPPING_EXEC));
     }
     process_service_end(scope);
     process_latency_end(LATENCY_PROCESS_REFRESH,span);
@@ -2305,7 +2312,8 @@ static void close_cloexec_files(struct process *process) {
     }
 }
 
-static bool load_segment(struct process *process, const uint8_t *file, uint64_t file_size, const struct elf64_program_header *program) {
+static bool load_segment(struct process *process, const uint8_t *file, uint64_t file_size,
+                         const struct elf64_program_header *program, const struct vfs_node *node) {
     if (program->memsz < program->filesz ||
         program->offset > file_size ||
         program->filesz > file_size - program->offset) {
@@ -2327,29 +2335,31 @@ static bool load_segment(struct process *process, const uint8_t *file, uint64_t 
         flags |= VMM_PAGE_NO_EXECUTE;
     }
 
+    /* Keep tiny binaries out of the direct-mapped index. Only entirely
+     * file-backed immutable pages participate. The ordinary zeroed frame
+     * path covers writable data, BSS, alignment padding and tail bytes. */
+    bool eligible = !(program->flags & PF_W) && file_size >= 1024 * 1024;
     for (uint64_t page = start; page < end; page += PAGE_SIZE) {
-        if (!map_process_page(process, page, flags)) {
-            return false;
+        uint64_t address = page < program->vaddr ? program->vaddr : page;
+        uint64_t offset = address - program->vaddr;
+        uint64_t count = offset < program->filesz ? program->filesz - offset : 0;
+        if (count > page + PAGE_SIZE - address) count = page + PAGE_SIZE - address;
+        const uint8_t *data = count ? file + program->offset + offset : NULL;
+        bool share = eligible && count == PAGE_SIZE && page < USER_MMAP_BASE;
+        if (share) {
+            uint64_t frame = executable_lookup(page, (uintptr_t)node, data);
+            if (frame) {
+                if (!map_image_frame(process,page,flags | PROCESS_MAPPING_EXEC,true,frame)) {
+                    executable_release(page,frame);
+                    return false;
+                }
+                continue;
+            }
         }
-    }
-
-    for (uint64_t copied = 0; copied < program->filesz;) {
-        uint64_t virtual_address = program->vaddr + copied;
-        uint64_t physical_address;
-        if (!vmm_virt_to_phys_in_space(process->address_space, virtual_address, &physical_address)) {
-            return false;
-        }
-
-        uint64_t page_offset = virtual_address & (PAGE_SIZE - 1);
-        uint64_t chunk = PAGE_SIZE - page_offset;
-        if (chunk > program->filesz - copied) {
-            chunk = program->filesz - copied;
-        }
-
-        copy_bytes((uint8_t *)pmm_phys_to_virt(physical_address - page_offset) + page_offset,
-            file + program->offset + copied,
-            chunk);
-        copied += chunk;
+        if (!map_process_page(process,page,flags)) return false;
+        struct process_mapping *m = mapping_at(process,process->mapping_count-1);
+        if (count) copy_bytes((uint8_t *)pmm_phys_to_virt(m->physical_address) + (address-page), data, count);
+        if (share) executable_publish(m, (uintptr_t)node);
     }
 
     return true;
@@ -2590,7 +2600,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     }
 
     for (uint64_t i = 0; i < header->phnum; i++) {
-        if (programs[i].type == PT_LOAD && !load_segment(process, data, size, &programs[i])) {
+        if (programs[i].type == PT_LOAD && !load_segment(process, data, size, &programs[i], node)) {
             if(!view)console_printf("run: failed to load segment %u\n", i);
             if(!view)vfs_release_data(node, data);
             cleanup_process_mappings(process);
@@ -3339,6 +3349,14 @@ static bool process_clone_address_space_impl(struct process *child,const struct 
         if(child->mmap_regions[i].used) retain_region(&child->mmap_regions[i]);
     for(uint64_t i=0;i<parent->mapping_count;i++) {
         const struct process_mapping *source=mapping_at(parent,i);
+        if (source->flags & PROCESS_MAPPING_EXEC) {
+            if (!executable_retain(source)) return false;
+            if (!map_image_frame(child,source->virtual_address,source->flags,true,source->physical_address)) {
+                executable_release(source->virtual_address,source->physical_address);
+                return false;
+            }
+            continue;
+        }
         if(source->flags & PROCESS_MAPPING_SHARED) {
             if(!map_image_frame(child,source->virtual_address,source->flags & ~PROCESS_MAPPING_SHARED,
                                 true,source->physical_address)) return false;

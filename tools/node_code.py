@@ -319,7 +319,12 @@ def test(args):
         if args.debug:
             from node_code_debug import run
             return run(args, tmp, volume, image, captures, finish_editor)
-        memory = '1152M' if args.compact else '2048M'
+        memory = '1152M' if args.compact or args.shared_exec else '2048M'
+        if args.shared_exec:
+            config = json.loads(read(volume, '/code/workspace.json'))
+            if config.get('compact'):
+                raise RuntimeError('shared executable test requires both language servers')
+            print('Full Silver workspace, TypeScript and Oxlint, separate Vite process,', memory, flush=True)
         with mounted(args, tmp, image, volume, memory=memory) as (serial, qmp):
             # The QEMU trace mode enables guest networking for the local
             # forward. A direct guest invocation defaults to loopback.
@@ -334,6 +339,9 @@ def test(args):
                 from node_code_web import exercise_web
                 exercise_web(app, qmp, captures, args.chromium)
                 finish_editor(app, qmp, True, 180)
+                if args.shared_exec:
+                    from node_exec_memory import verify_sharing
+                    verify_sharing(serial, minimum=2 * 32768)
             else:
                 exercise(app, qmp, captures, args.chromium, args.silver)
         if args.web:
@@ -361,6 +369,8 @@ if __name__ == '__main__':
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--workspace', type=Path, help='retain the edited disk at a new path')
     parser.add_argument('--from-workspace', type=Path, help='copy a fresh M34 or M36 workspace')
+    parser.add_argument('--shared-exec', action='store_true',
+                        help='verify full web tooling and executable sharing in 1152 MiB')
     parser.add_argument('--compact', action='store_true', help='stage Silver without the separate Oxlint process')
     parser.add_argument('--web', action='store_true', help='include Vue and exercise web language support')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
@@ -372,6 +382,8 @@ if __name__ == '__main__':
     parser.add_argument('--kvm', action='store_true')
     parser.set_defaults(fresh=True, vite8=True, typescript7=True, registry=False, incremental=False, editor=False)
     options = parser.parse_args()
+    if options.shared_exec and (not options.web or options.compact or options.interactive or not options.chromium):
+        parser.error('--shared-exec requires --web --chromium and the full automated editor')
     if options.compact and (not options.silver or options.reopen or not (options.web or options.interactive)):
         parser.error('--compact needs a new Silver --web or --interactive disk')
     if options.web and (not options.silver or (options.debug and not options.interactive)):

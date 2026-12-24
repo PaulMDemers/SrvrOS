@@ -3384,6 +3384,90 @@ React apps. All three servers stopped. The editor and desktop exited
 zero. The unmounted filesystem passed e2fsck and all seven source files
 matched the expected bytes. The two Linux test suites passed 16 tests.
 
+## Sharing executable pages in SrvrOS (M42)
+
+The [ELF loader](../kernel/src/process.c) can reuse the physical frames
+of live read-only program segments. A second instance of the same
+executable still has its own address space, V8 heap, writable data, TLS,
+stacks and page tables. The change applies to the SDK's static executables
+and requires no Node runtime patches or ABI changes.
+
+### Ownership and limits
+
+The [frame index](../kernel/src/process_executable.inc) has one entry
+per virtual page below the 256 MiB mmap arena. It costs 1 MiB of kernel
+BSS on x86-64. Images smaller than 1 MiB, incomplete pages, writable
+segments, zero-fill and frames above the index's 16 TiB physical range
+use private backing. A collision also falls back to private allocation.
+The VFS node address is a lookup hint. Every hit requires byte equality
+across the entire page of the current ELF input, so a new launch after
+a file change can see new bytes while a running instance keeps its old
+image. The loader still reads a complete file on launch.
+
+Each borrowed page acquires a reference before mapping. Fork retains it.
+Failed insertion, ordinary unmapping, failed image installation and
+process teardown release references. The final release frees the frame.
+Tracking flags stay out of hardware page permissions. Interrupt exclusion
+serializes the index on the current single-CPU kernel. A future SMP kernel
+will need cross-CPU synchronization. The `memstat` monitor command reports
+live indexed frames, references and the peak number of avoided page copies
+since boot. Those counters describe physical sharing. Process RSS still
+includes mapped shared pages in each address space.
+
+### Reproduction
+
+Use the standard Linux Node Silver images and a Q35 ISO built with the
+updated kernel and virtio enabled. For the A/B measurement, preserve a
+copy of the pre-change virtio ISO and pass it to `--baseline`. Omit that
+option to check only sharing and reclamation.
+
+```sh
+python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso \
+  --baseline /path/to/before.iso
+python3 tools/node_code.py --silver --web --shared-exec --kvm --build build/node-linux \
+  --iso build/node-linux/virtio.iso --app ports/srvros/node/linux/runtime/npm/react \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new42.ext2 \
+  --chromium /path/to/chrome
+```
+
+The second test requires a new disk, TypeScript, Oxlint, a separate Node
+process for Vite and a Linux Chromium binary with a matching driver.
+It rejects compact mode. Both tests use 1,152 MiB of guest RAM.
+
+### M42 verification
+
+The baseline was SrvrOS `9a50e1da9`. Only the kernel changed between
+the two Q35/KVM memory runs. Both used the same Node 24.16.0 executable.
+The guest parent sampled OS free memory before launching its child.
+The child sampled free memory while both processes were alive.
+
+| Incremental guest physical memory | Bytes | MiB |
+| --- | ---: | ---: |
+| Baseline | 167,157,760 | 159.4 |
+| With executable sharing | 16,269,312 | 15.5 |
+| Reduction | 150,888,448 | 143.9 |
+
+The loader recorded 36,843 avoided page copies at peak. The 90.3%
+reduction applies to the incremental cost in this two-process probe.
+The fixed kernel index and other first-process costs are outside that
+delta. After exit there were zero live indexed frames and references.
+
+The Silver run used the M41 Node image and the new kernel with an
+unmodified copy of the M36 workspace. The companion revisions were
+SrvrApps `6815962d0`, SrvrUI `290014624` and SrvrPorts `f939d917d`,
+whose tree matches the merged pin `c17707b05`. Linux Chromium verified
+a Vue hot update without reloading and two counter clicks each in
+TypeScript and React. All three Vite processes stopped. Code and Silver
+exited zero. The seven source files matched expected bytes after unmount
+and e2fsck passed. The guest-wide peak was 109,671 avoided page copies
+(428.4 MiB). All indexed frames and references were released.
+
+The [loader host test](../tools/test_process_loader.c) also changes the
+last byte of one page while a previous image is live, injects mapping
+failure, forks, retires the original process first and checks final
+frame reclamation. It verifies writable, partial and BSS pages stay
+private and that ownership flags never reach the page tables.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
