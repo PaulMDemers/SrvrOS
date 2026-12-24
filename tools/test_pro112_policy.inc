@@ -112,21 +112,22 @@ enum pmu_view { PMU_OFF, PMU_SPLIT, PMU_FROZEN, PMU_SHARED, PMU_CLEAR_UPDATE };
 static enum pmu_view pmu_view;
 static uint32_t pmu_value;
 static unsigned pmu_events;
-static bool warm_status,synthetic_ht;
+static bool warm_status,have_ht;
+static uint32_t cc_clock;
 
 /* With ChipCommon HAVEHT already set, the hosted trace omits the
  * first PLL access group. Do not skip any of its operations piecemeal. */
 enum { PLL_FIRST=6, RESOURCE_SELECT=21 };
 static bool skip_pll(unsigned i) {
-    return synthetic_ht && i>=PLL_FIRST && i<RESOURCE_SELECT;
+    return have_ht && i>=PLL_FIRST && i<RESOURCE_SELECT;
 }
 static unsigned omitted_pll_ops(void) {
-    return synthetic_ht?RESOURCE_SELECT-PLL_FIRST:0;
+    return have_ht?RESOURCE_SELECT-PLL_FIRST:0;
 }
 
 static void pmu_step(unsigned index,struct policy_op *op) {
     static const unsigned order[]={2,3,18,19,20,27,28,29};
-    unsigned pos=pmu_events+(synthetic_ht && pmu_events>=2?3:0);
+    unsigned pos=pmu_events+(have_ht && pmu_events>=2?3:0);
     assert(pos<8 && order[pos]==index);
     bool fixed=op->off==0x3600;
     assert(fixed==(pmu_events>=2));
@@ -143,7 +144,7 @@ static void pmu_step(unsigned index,struct policy_op *op) {
 }
 
 static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
-    if(synthetic_ht && access_test->prefix==PLL_FIRST)access_test->prefix=RESOURCE_SELECT;
+    if(have_ht && access_test->prefix==PLL_FIRST)access_test->prefix=RESOURCE_SELECT;
     unsigned i=access_test->prefix++;
     assert(i<PREFIX_OPS && n==4);
     /* The first +d4 read affects this wrapper store before the driver
@@ -161,9 +162,9 @@ static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
         assert(pmu_events==2 && expected.off==0x608 && !write);
         expected.value=0x2e;
     }
-    if(synthetic_ht && i==5) {
+    if(have_ht && i==5) {
         assert(expected.off==0x1e0 && !write);
-        expected.value=0x20000;
+        expected.value=cc_clock;
     }
     if(write)assert(offered==expected.value);
     else memcpy(regs+expected.off,&expected.value,4);

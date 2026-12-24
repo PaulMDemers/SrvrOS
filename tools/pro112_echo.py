@@ -112,7 +112,7 @@ def compare(command, rom, words, cuts):
         print("PASS all 472 DMA probe interruptions matched the uninterrupted prefixes")
 
 
-def ht_trace(trace, fixed):
+def ht_trace(trace, fixed, word=0x20000):
     """Predict the HAVEHT trace from a checked clock-zero trace."""
     bar = "18000000 18100000"
     clock = trace.index(f"BAR 2 337 58 {bar} R4 1e0 0")
@@ -125,7 +125,7 @@ def ht_trace(trace, fixed):
     for i, op in enumerate(group, 338):
         require(trace[clock+i-337] == f"BAR 2 {i} 58 {bar} {op}", "unexpected PLL access")
     require(trace[clock+16] == "CFG 2 352 59 80 18001000", "missing selector after PLL update")
-    result = trace[:clock] + [f"BAR 2 337 58 {bar} R4 1e0 20000"]
+    result = trace[:clock] + [f"BAR 2 337 58 {bar} R4 1e0 {word:x}"]
     for line in trace[clock+16:]:
         fields = line.split()
         if fields[0] in ("BAR", "CFG", "PCI"):
@@ -141,13 +141,15 @@ def ht_trace(trace, fixed):
     return result
 
 
-def compare_pmu(command, rom, words, measured=None, status=None):
+def compare_pmu(command, rom, words, measured=None, status=None, clock_word=None):
     """Check both clock paths against independently predicted changes to the zero trace."""
     seeds = [0, 0xffffffff, 0xaaaaaaaa, 0x55555555]
     for bit in range(32):
         seeds.extend((1 << bit, 0xffffffff ^ (1 << bit)))
     inputs = list(enumerate(seeds)) if measured is None else [("warm", measured)]
     label = "68 synthetic inputs" if measured is None else f"warm input {measured:#010x}"
+    if clock_word is not None:
+        require(status is not None and clock_word == 0x01030000, "unexpected clock profile")
     if status is not None:
         require((measured, status) == (0x01770381, 0x2e), "unexpected PMU pair")
         inputs = [("warm-status", measured)]
@@ -186,6 +188,13 @@ def compare_pmu(command, rom, words, measured=None, status=None):
                     require(high == ht_trace(expected, fixed), f"HAVEHT trace drift at {station} {policy} {mode}")
                     for key, trace in ((index, actual), ("warm-ht", high)):
                         check_cuts([*base, key], rom, trace)
+                    if clock_word is not None:
+                        measured_trace = run([*base, "warm-clock"], rom)
+                        require(measured_trace == ht_trace(expected, fixed, clock_word),
+                                f"measured clock drift at {station} {policy} {mode}")
+                        check_cuts([*base, "warm-clock"], rom, measured_trace)
         print(f"PASS {station} {policy} 4 PMU models x {label}, full traces matched")
     if status is not None:
         print("PASS 1888 probe interruptions matched the corresponding clock and PMU prefixes")
+    if clock_word is not None:
+        print(f"PASS {clock_word:#010x} matched 16 HAVEHT traces except the clock word and 944 interruptions")

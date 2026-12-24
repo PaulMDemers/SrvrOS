@@ -79,8 +79,8 @@ static const struct post_step ht_available[]={
 enum { PMU_READ=12, PMU_WRITE=13, STATUS_READ=28, POST_STEPS=sizeof following/sizeof *following,
        CLOCK_READ=POST_STEPS-1, HT_STEPS=sizeof ht_available/sizeof *ht_available,
        REG_BYTES=32768, RAM_BYTES=2097152 };
-static uint32_t pmu_sample,status_reply,synthetic_clock;
-static bool replay_pmu,replay_status;
+static uint32_t pmu_sample,status_reply,clock_reply;
+static bool replay_pmu,replay_status,replay_clock;
 
 static const struct post_step *step_at(unsigned index) {
     if(index>STATUS_READ && (status_reply&0x100))
@@ -88,7 +88,7 @@ static const struct post_step *step_at(unsigned index) {
     if(index<POST_STEPS)return &following[index];
     if(!replay_status)return NULL;
     unsigned i=index-POST_STEPS;
-    if(synthetic_clock&0x20000)return i<HT_STEPS?&ht_available[i]:NULL;
+    if(clock_reply&0x20000)return i<HT_STEPS?&ht_available[i]:NULL;
     return !i?&pll_address:NULL;
 }
 static const struct sta_bus *host_bus;
@@ -270,7 +270,7 @@ uint32_t __wrap_osl_readl(volatile uint32_t *p) {
     uintptr_t off=(uintptr_t)p-(uintptr_t)host_bus->regs;
     /* The fixed-page sample is a hypothesis for the banked view only. */
     if(consume((struct post_request){LOAD,off,4,0})) {
-        if(model.clock_answered)return synthetic_clock;
+        if(model.clock_answered)return clock_reply;
         return model.status_answered?status_reply:pmu_sample;
     }
     (void)__real_osl_readl(p);
@@ -325,7 +325,7 @@ static void check_exits(const struct limine_memmap_response *map,unsigned variat
         assert(waitpid(pid,&status,0)==pid);
         if(!WIFEXITED(status) || WEXITSTATUS(status)) {
             fprintf(stderr,"after echo cut %u status %08x clock %08x exit change %u failed\n",
-                    cut,status_reply,synthetic_clock,variation);
+                    cut,status_reply,clock_reply,variation);
             abort();
         }
     }
@@ -360,10 +360,10 @@ static void clock_cases(const struct limine_memmap_response *map) {
            rp[18],empty_mac?"empty":"synthetic",status_reply);
     unsigned resources=0;
     for(unsigned i=0;i<68;i++) {
-        synthetic_clock=input_pattern(i);
-        bool ht=synthetic_clock&0x20000;
+        clock_reply=input_pattern(i);
+        bool ht=clock_reply&0x20000;
         unsigned last=CLOCK_READ+(ht?HT_STEPS:1);
-        bool full=synthetic_clock==0 || synthetic_clock==0x20000;
+        bool full=clock_reply==0 || clock_reply==0x20000;
         for(cut=full?CLOCK_READ+1:last;cut<=last;cut++)check_exits(map,full?12:1);
         resources+=ht;
     }
@@ -372,6 +372,14 @@ static void clock_cases(const struct limine_memmap_response *map) {
 }
 
 static void after_echo_cases(const struct limine_memmap_response *map) {
+    if(replay_clock) {
+        /* The synthetic sweep already covers stops through the clock load.
+         * Refuse each subsequent selector and the resource store in turn. */
+        for(cut=CLOCK_READ+1;cut<=CLOCK_READ+HT_STEPS;cut++)check_exits(map,12);
+        printf("PASS RP03=%x %s +1e0=%08x, selectors 59-62, +620 store of 6 refused\n",
+               rp[18],empty_mac?"empty":"synthetic",clock_reply);
+        return;
+    }
     if(replay_status) {
         clock_cases(map);
         return;

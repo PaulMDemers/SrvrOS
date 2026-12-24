@@ -32,7 +32,7 @@ static void echo_case(char **argv,const char *cut) {
     assert(a.unchanged==1 && !a.denied_cfg && a.requests_d4==1);
     assert(bar_events==report.reads+report.writes+query->reads+query->writes+suppressed);
     assert(report.ring_count==report.ring_frees && report.ring_count==(empty?9u:10u));
-    unsigned reads_skipped=synthetic_ht?10:0, stores_skipped=synthetic_ht?5:0;
+    unsigned reads_skipped=have_ht?10:0, stores_skipped=have_ht?5:0;
     unsigned omitted=omitted_pll_ops();
     assert(omitted==reads_skipped+stores_skipped);
     assert(query_cc+stores_skipped==118 && query_d11==(empty?70u:71u) && query_clock==(empty?14u:19u));

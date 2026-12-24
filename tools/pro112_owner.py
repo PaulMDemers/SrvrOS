@@ -6,6 +6,7 @@ import struct
 import subprocess
 
 import pro112_chipword
+import pro112_ccclock
 import pro112_d11clock
 import pro112_selector
 import pro112_erom
@@ -194,7 +195,10 @@ if __name__ == "__main__":
     parser.add_argument("--after-echo", action="store_true", help="dedicated protected BAR continuation test")
     parser.add_argument("--pmuctl", type=Path, help="also replay the measured warm PMU control reply")
     parser.add_argument("--pmustat", type=Path, help="also test the matching PMU status and both clock paths")
+    parser.add_argument("--ccclock", type=Path, help="also replay the matching warm ChipCommon clock")
     args = parser.parse_args()
+    if args.ccclock and not args.pmustat:
+        parser.error("--ccclock requires --pmustat")
     if args.pmustat and not args.pmuctl:
         parser.error("--pmustat requires --pmuctl")
     if args.pmuctl and not args.after_echo:
@@ -239,7 +243,11 @@ if __name__ == "__main__":
                         batches.append((("--pmu-synthetic", "--pmu-empty"), warm))
                         if args.pmustat:
                             status = pro112_pmustat.replay_value(args.pmustat, port, value)
-                            batches.append((("--status-synthetic", "--status-empty"), warm + struct.pack("<I", status)))
+                            pair = warm + struct.pack("<I", status)
+                            batches.append((("--status-synthetic", "--status-empty"), pair))
+                            if args.ccclock:
+                                word = pro112_ccclock.replay_value(args.ccclock, port, value, status)
+                                batches.append((("--clock-synthetic", "--clock-empty"), pair + struct.pack("<I", word)))
                     for modes, data in batches:
                         for mode in modes:
                             run_case(args.executable, mode, data, cuts=None)

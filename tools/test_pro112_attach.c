@@ -1701,8 +1701,10 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<4;i++)
             if(!strcmp(argv[8],names[i]))pmu_view=(enum pmu_view)(i+1);
         assert(pmu_view);
-        synthetic_ht=!strcmp(argv[9],"warm-ht");
-        warm_status=synthetic_ht || !strcmp(argv[9],"warm-status");
+        if(!strcmp(argv[9],"warm-ht"))cc_clock=0x20000;
+        else if(!strcmp(argv[9],"warm-clock"))cc_clock=0x01030000;
+        have_ht=(cc_clock&0x20000)!=0;
+        warm_status=have_ht || !strcmp(argv[9],"warm-status");
         if(warm_status || !strcmp(argv[9],"warm"))pmu_value=0x01770381;
         else {
             unsigned seed;
@@ -1713,7 +1715,7 @@ int main(int argc,char **argv) {
         }
         assert(argc==10 || warm_status);
         echo_case(argv,argc==11?argv[10]:NULL);
-        assert(pmu_events==(synthetic_ht?5u:8u));
+        assert(pmu_events==(have_ht?5u:8u));
         return 0;
     }
     if((argc==8 || argc==9) && !strcmp(argv[1],"--echo")) {

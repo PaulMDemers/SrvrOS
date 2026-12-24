@@ -24,12 +24,14 @@ class ChipCommonClock(unittest.TestCase):
         times = native()["fence"]["checked_us"]
         fields = dict(force_ht=2, ht_request=16, have_alp=1 << 16, have_ht=1 << 17,
                       backplane_alp=1 << 18, backplane_ht=1 << 19)
-        for word in (0, 0xfffffffe, *(1 << bit for bit in range(32))):
+        for word in (0, 0x01030000, 0xfffffffe, *(1 << bit for bit in range(32))):
             sample = clock.receipt(fixture(word), True, times)
             self.assertEqual(sample["value"], f"0x{word:08x}")
             for name, mask in fields.items():
                 self.assertIs(sample[name], bool(word & mask))
-            self.assertEqual(int(sample["other_bits"], 16), word & ~sum(fields.values()))
+            self.assertEqual(sample["external_resource_request"], (word & 0x700) >> 8)
+            self.assertEqual(sample["external_resource_status"], (word & 0x7000000) >> 24)
+            self.assertEqual(int(sample["other_bits"], 16), word & ~(sum(fields.values()) | 0x07000700))
             self.assertEqual((sample["passes"], sample["loads"], sample["width"]), (2, 20, 4))
             self.assertFalse(sample["mmio_writes"] or sample["selector_writes"] or sample["attach"])
 
@@ -75,3 +77,26 @@ class ChipCommonClock(unittest.TestCase):
             row["sample"]["passes"][-1]["end"] = 330001
             with self.assertRaisesRegex(ValueError, "pre-fence"):
                 clock.verify(root)
+
+    @patch.object(clock, "verify")
+    def test_replay_requires_full_warm_word_and_pmu_pair(self, verify):
+        port = dict(device="0x11000e")
+        sample = clock.receipt(fixture(0x01030000), True, native()["fence"]["checked_us"])
+        verify.return_value = dict(boundaries={"00:1c.2": dict(before=port, after=port)}, ccclock=sample)
+        args = [0x11000e, 0x01770381, 0x2e]
+        self.assertEqual(clock.replay_value(None, *args), 0x01030000)
+        for i in range(len(args)):
+            for bit in range(32):
+                changed = args.copy()
+                changed[i] ^= 1 << bit
+                with self.subTest(input=i, bit=bit), self.assertRaises(ValueError):
+                    clock.replay_value(None, *changed)
+        port["device"] = "0x10000e"
+        for profile in (0x11000e, 0x10000e):
+            with self.assertRaisesRegex(ValueError, "RP03"):
+                clock.replay_value(None, profile, *args[1:])
+        port["device"] = "0x11000e"
+        for word in [0, 0x20000, 0x01770381, 0x2e] + [0x01030000 ^ (1 << bit) for bit in range(32)]:
+            sample["value"] = hex(word)
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, "ChipCommon clock"):
+                clock.replay_value(None, *args)

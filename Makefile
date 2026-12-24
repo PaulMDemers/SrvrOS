@@ -13151,7 +13151,8 @@ test-pro112-after-echo-local: $(PRO112_OWNER_TEST) tools/test_pro112_owner_after
 	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-after-echo" "$(PRO112_CLOCK_SESSION)" --after-echo \
 		--erom "$(PRO112_SESSION)" --pciepi "$(PRO112_PCIEPI_SESSION)" --chipword "$(PRO112_CHIPWORD_SESSION)" \
 		--shadow-product "$(PRO112_SHADOWID_SESSION)" "$(PRO112_FULLROM_SESSION)" $(if $(strip $(PRO112_PMUCTL_SESSION)),--pmuctl "$(PRO112_PMUCTL_SESSION)") \
-		$(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)")
+		$(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)") \
+		$(if $(strip $(PRO112_CCCLOCK_SESSION)),--ccclock "$(PRO112_CCCLOCK_SESSION)")
 
 test-pro112-owner: $(PRO112_OWNER_TEST)
 	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test
@@ -13192,9 +13193,10 @@ pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
 .PHONY: test-pro112-pmu-views-local
 test-pro112-pmu-views-local: pro112-build-replay
 	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" --pmu-views
-ifneq ($(strip $(PRO112_PMUCTL_SESSION) $(PRO112_PMUSTAT_SESSION)),)
+ifneq ($(strip $(PRO112_PMUCTL_SESSION) $(PRO112_PMUSTAT_SESSION) $(PRO112_CCCLOCK_SESSION)),)
 	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" \
-		$(if $(strip $(PRO112_PMUCTL_SESSION)),--pmuctl "$(PRO112_PMUCTL_SESSION)") $(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)")
+		$(if $(strip $(PRO112_PMUCTL_SESSION)),--pmuctl "$(PRO112_PMUCTL_SESSION)") $(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)") \
+		$(if $(strip $(PRO112_CCCLOCK_SESSION)),--ccclock "$(PRO112_CCCLOCK_SESSION)")
 endif
 
 .PHONY: test-pro112-echo-local test-pro112-echo-cuts-local

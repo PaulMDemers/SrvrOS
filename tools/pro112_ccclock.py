@@ -29,7 +29,8 @@ def receipt(text, final, checked_us):
                 force_ht=bool(word & 2), ht_request=bool(word & 0x10),
                 have_alp=bool(word & 0x10000), have_ht=bool(word & 0x20000),
                 backplane_alp=bool(word & 0x40000), backplane_ht=bool(word & 0x80000),
-                other_bits=f"0x{word & ~0xf0012:08x}")
+                external_resource_request=(word >> 8) & 7, external_resource_status=(word >> 24) & 7,
+                other_bits=f"0x{word & ~0x070f0712:08x}")
 
 
 def verify(folder):
@@ -45,6 +46,19 @@ def verify(folder):
                   hold_to_start_us=begin[0] - times[2], end_to_exit_us=times[3] - end[1])
     result["ccclock"] = sample
     return result
+
+
+def replay_value(folder, clock_port, control, status):
+    """Pin all three replies to the independently verified warm sessions."""
+    evidence = verify(folder)
+    port = int(evidence["boundaries"]["00:1c.2"]["before"]["device"], 16)
+    sample = evidence["ccclock"]
+    require(port == clock_port == 0x11000e, "mismatched warm RP03 profile")
+    require(int(sample["control"], 16) == control == 0x01770381 and
+            int(sample["status"], 16) == status == 0x2e, "mismatched PMU pair")
+    value = int(sample["value"], 16)
+    require(value == 0x01030000, "unrecognized warm ChipCommon clock")
+    return value
 
 
 if __name__ == "__main__":
