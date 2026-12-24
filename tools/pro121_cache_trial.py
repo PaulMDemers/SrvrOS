@@ -24,7 +24,7 @@ def require(ok, what):
 def stage(version=VERSION):
     profiles = {VERSION: 'pro121-cache', boot.PRO121_HELD_VERSION: 'pro121-held',
                 boot.PRO121_PAT_VERSION: 'pro121-pat', boot.PRO121_PUBLISH_VERSION: 'pro121-publish',
-                boot.PRO121_SELECT_VERSION: 'pro121-select'}
+                boot.PRO121_SELECT_VERSION: 'pro121-select', boot.PRO121_BALANCE_VERSION: 'pro121-balance'}
     require(version in profiles, 'unexpected pair profile')
     profile = profiles[version]
 
@@ -111,7 +111,7 @@ def replay(folder, release):
     return replay_logs(folder.name, logs, release)
 
 
-def replay_logs(session, logs, release, *, publish=False, selective=False):
+def replay_logs(session, logs, release, *, publish=False, selective=False, balanced=False):
     text = verify_snapshots(session, logs, release).decode()
     require(all(logs[name].count(b'pro121-cache:') == 17 for name in FILES), 'late cache records')
     require(all(logs[name].count(b'pro121-publish:') == (13 if publish else 0) for name in FILES),
@@ -119,7 +119,11 @@ def replay_logs(session, logs, release, *, publish=False, selective=False):
     require(not selective or publish, 'selective profile requires full publication')
     require(all(logs[name].count(b'pro121-select:') == (19 if selective else 0) for name in FILES),
             'missing, late or unexpected selective flush records')
-    version = boot.PRO121_SELECT_VERSION if selective else boot.PRO121_PUBLISH_VERSION if publish else VERSION
+    require(not balanced or (publish and not selective), 'balanced profile requires separate publication')
+    require(all(logs[name].count(b'pro121-balance:') == (379 if balanced else 0) for name in FILES),
+            'missing, late or unexpected alternating flush records')
+    version = (boot.PRO121_BALANCE_VERSION if balanced else boot.PRO121_SELECT_VERSION if selective
+               else boot.PRO121_PUBLISH_VERSION if publish else VERSION)
     cmd = boot.limine_config(release, version).split('cmdline: ')[1].splitlines()[0]
     require([s for s in text.splitlines() if s.startswith('cmdline:')] == ['cmdline: '+cmd],
             'wrong cache recipe')

@@ -27,7 +27,11 @@ static bool p121_recipe(const char *s) {
 #ifdef SRVROS_PRO121_PUBLISH
         " srvros.pro121-publish=cpu"
 #ifdef SRVROS_PRO121_SELECT
+#ifdef SRVROS_PRO121_BALANCED
+        " srvros.pro121-select=balanced"
+#else
         " srvros.pro121-select=lines"
+#endif
 #endif
 #endif
 #else

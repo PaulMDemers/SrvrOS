@@ -1,6 +1,12 @@
 /* Q35-only simulated consumer. No implicit propagation of CPU stores.
  * Start from the last independently checked full-image generation. */
 static unsigned select_cut,select_seen;
+#ifdef SRVROS_PRO121_BALANCED
+/* Inject faults during the first reversed pair after warm-up. */
+enum { MODEL_LINE_START=18 };
+#else
+enum { MODEL_LINE_START=9 };
+#endif
 static uint32_t visible_pair[2][4160*1024];
 static uint64_t offered[4000];
 static bool skipped;
@@ -10,8 +16,8 @@ static void select_model_line(unsigned step,unsigned band,unsigned word) {
     assert(i<4096000);
     uint64_t bit=1ull<<(i%1024/16);
     assert(!(offered[i/1024]&bit));
-    if(!skipped && ((select_cut==1 && step==9) || (select_cut==2 && step==10 && band==2) ||
-       (select_cut==3 && step==11 && band==1 && i%1024/128>=3))) {
+    if(!skipped && ((select_cut==1 && step==MODEL_LINE_START+0) || (select_cut==2 && step==MODEL_LINE_START+1 && band==2) ||
+       (select_cut==3 && step==MODEL_LINE_START+2 && band==1 && i%1024/128>=3))) {
         skipped=true;
         return;
     }
@@ -27,7 +33,7 @@ static bool select_model_barrier(unsigned step,unsigned slot,volatile uint32_t *
     for(unsigned i=0;i<4000;i++) {
         uint64_t bits=offered[i];
         offered[i]=0;
-        if(select_cut==4 && step==12)continue;
+        if(select_cut==4 && step==MODEL_LINE_START+3)continue;
         for(;bits;bits&=bits-1) {
             unsigned first=i*1024+16*__builtin_ctzll(bits);
             for(unsigned j=first;j<first+16;j++)
@@ -36,9 +42,9 @@ static bool select_model_barrier(unsigned step,unsigned slot,volatile uint32_t *
     }
     for(unsigned i=0;i<4160*1024;i++)
         if(visible_pair[slot][i]!=p[i/(1400*1024)][i%(1400*1024)])return false;
-    if(select_cut==5 && step==13)p[0][1]^=1;
-    if(select_cut==6 && step==14)p[2][1360*1024-1]=1;
-    if(select_cut==7 && step==15)p[0][0]^=1;
+    if(select_cut==5 && step==MODEL_LINE_START+4)p[0][1]^=1;
+    if(select_cut==6 && step==MODEL_LINE_START+5)p[2][1360*1024-1]=1;
+    if(select_cut==7 && step==MODEL_LINE_START+6)p[0][0]^=1;
     ++select_seen;
     return true;
 }

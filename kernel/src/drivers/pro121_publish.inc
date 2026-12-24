@@ -38,7 +38,7 @@ static bool publish_primary(const struct private_trial *t,unsigned checkpoint,ui
            publication.flags_or!=any || publication.flags_and!=all ||
            publication.runs[11].end>census[1].begin)return false;
 #ifdef SRVROS_PRO121_SELECT
-        if(sel.failed || sel.done!=2*SEL_STEPS || sel.step[sel.done-1].end>census[1].begin)return false;
+        if(sel.failed || sel.done!=SEL_TOTAL || sel.step[sel.done-1].end>census[1].begin)return false;
 #endif
         publication.complete=true;
     }

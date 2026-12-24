@@ -101,8 +101,8 @@ _Noreturn void pro121_held_vm_start(void) {
             census[1].complete=false;
         }
         if(!private_finish_scan(&t,n,true,lo,hi)) {
-            static const unsigned expected[]={18,9,10,11,12,13,14,15,18,18};
-            assert(cut && observations==12 && sel.done==expected[cut] && !frees && !t.returned &&
+            unsigned expected=cut<=7?MODEL_LINE_START+cut-1:SEL_TOTAL;
+            assert(cut && observations==12 && sel.done==expected && !frees && !t.returned &&
                 !publication.complete && !pair.mapped && !private_return(&t));
             if(cut<=3)assert(skipped);
             stop(18,"REFUSED selective publication, both buffers retained\n");
@@ -127,7 +127,13 @@ _Noreturn void pro121_held_vm_start(void) {
     assert(!cut && observations==12 && publication.done==12 && publication.complete &&
            t.phase==6 && frees==6 && t.returned==6 && pair_retired(&t) && pair.restored==8320);
 #ifdef SRVROS_PRO121_SELECT
-    assert(sel.done==18 && !sel.failed && select_seen==18);
+    assert(sel.done==SEL_TOTAL && !sel.failed && select_seen==SEL_TOTAL);
+#ifdef SRVROS_PRO121_BALANCED
+    assert(SEL_TOTAL==378);
+    for(unsigned i=0;i<SEL_TOTAL;i++)
+        assert(sel.step[i].precise==(i%36>=9 && i%36<27));
+    stop(16,"PASS 378 alternating updates, both slots, six returns\n");
+#endif
     stop(16,"PASS selective and tile flushes, both slots, six returns\n");
 #else
     stop(16,"PASS two CPU patterns, simulated consumer, 8320 shadow restores, six returns\n");

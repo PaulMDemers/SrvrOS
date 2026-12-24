@@ -229,11 +229,17 @@ static void negative(const char *mode) {
 static void check_selective(void) {
     static const unsigned counts[9][2]={{48,8},{94,12},{99,15},{44124,767},{46510,784},
         {45898,778},{0,0},{256000,4000},{256000,4000}};
-    assert(sel.done==18 && !sel.failed && !sel_trial(&t));
-    for(unsigned i=0;i<18;i++) {
+#ifdef SRVROS_PRO121_BALANCED
+    assert(SEL_TOTAL==378);
+#else
+    assert(SEL_TOTAL==18);
+#endif
+    assert(sel.done==SEL_TOTAL && !sel.failed && !sel_trial(&t));
+    for(unsigned i=0;i<SEL_TOTAL;i++) {
         const struct sel_step *r=&sel.step[i];
         assert(r->lines==counts[i%9][0] && r->tiles==counts[i%9][1]);
-        assert(r->flushed==(i<9?r->tiles*64:r->lines));
+        bool lines=i%36>=9 && i%36<27;
+        assert(r->precise==lines && r->flushed==(lines?r->lines:r->tiles*64));
     }
     static struct sel_damage damage;
     assert(!memcmp(&damage,&sel.pending,sizeof damage));
@@ -265,7 +271,8 @@ static void check_selective(void) {
             memset(damage.tiles.bits[slot],0,sizeof damage.tiles.bits[slot]);
         }
     }
-    puts("PASS selective CPU coverage, 18 updates, 512 rectangle unions and independent slots");
+    printf("PASS selective CPU coverage, %u updates, 512 rectangle unions and independent slots\n",
+           (unsigned)SEL_TOTAL);
 }
 #endif
 

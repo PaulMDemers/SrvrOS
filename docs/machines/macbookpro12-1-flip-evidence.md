@@ -919,3 +919,49 @@ python3 tools/pro121_select_trial.py --replay \
   ../hardware-macbookpro12-1/select-eb34a1772b059b4e/session-0006635858a22403-00 \
   eb34a1772b059b4e
 ```
+
+### Alternating flush experiment
+
+The dedicated `srvros.pro121-select=balanced` image repeats the same
+nine cases. Each sweep begins with both slots at the baseline pattern
+and uses identical pixel values. The two full-image writes at the end
+return both slots to baseline. Each pair uses both policies.
+
+| Pair | First sweep | Second sweep | Included in comparison |
+| --- | --- | --- | --- |
+| 0 | Tiles | Lines | Warm-up only |
+| 1, 3, …, 19 | Lines | Tiles | Yes |
+| 2, 4, …, 20 | Tiles | Lines | Yes |
+
+All 378 updates must pass, including warm-up. The probe keeps the same
+250 ms per-update limit, both cache checkpoints, twelve initial pattern
+passes and full pixel and tail verification. It logs the raw records
+after the measurements. Each compact row gives the zero-based step,
+destination, policy (0 tiles, 1 lines), dirty line count, touched tiles,
+lines flushed and five timestamps in µs (begin, marked, filled, fenced,
+verified). The [decoder](../../tools/pro121_balance_trial.py) checks
+policy order even for the controls where flush counts are identical.
+
+For each case and phase the report retains all 20 signed differences
+(tile time minus line time), paired median, wins and ties, separate
+medians by order, and each policy's median, nearest-rank p95 and range.
+Positive differences favor lines. Use the minimum paired difference to
+see whether even the worst comparison saved time. With 20 observations
+the p95 is the second slowest. Check both orders and full-image and
+unchanged controls for timing drift. Retain outliers. The samples share
+one boot and cannot establish a permanent deadline. The experiment
+measures CPU work only and keeps both buffers unbound.
+
+Run sequentially with the pinned checkout and disposable guest disks.
+
+```sh
+make test-pro121-balance
+make pro121-balance
+make vm-pro121-balance
+release=$(python3 tools/pro121_balance_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --balance
+```
+
+After collection use
+`python3 tools/pro121_balance_trial.py --replay SESSION_DIRECTORY RELEASE`.
+The earlier single-pair recipe retains its separate decoder.

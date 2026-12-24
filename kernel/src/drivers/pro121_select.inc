@@ -4,9 +4,17 @@
 #error Selective publication requires both passive checks
 #endif
 enum { SEL_STEPS=9, SEL_TILES=4000, SEL_WORDS=4096000 };
+#ifdef SRVROS_PRO121_BALANCED
+/* First pair warms up the exact workload. Pairs 1..20 alternate BA/AB. */
+enum { SEL_PAIRS=21 };
+#else
+enum { SEL_PAIRS=1 };
+#endif
+enum { SEL_TOTAL=2*SEL_PAIRS*SEL_STEPS };
 struct sel_rect { unsigned x,y,w,h; };
 struct sel_step {
     unsigned lines,tiles,flushed;
+    bool precise;
     uint64_t begin,marked,filled,fenced,end;
 };
 struct sel_damage {
@@ -15,7 +23,7 @@ struct sel_damage {
 };
 static struct {
     struct sel_damage pending;
-    struct sel_step step[2*SEL_STEPS];
+    struct sel_step step[SEL_TOTAL];
     unsigned done;
     bool failed;
     /* Reference raster. One version byte per pixel, no device address. */
@@ -49,13 +57,20 @@ static bool sel_mark(unsigned step) {
         {{672,631,800,608},{391,493,800,608},{391,493,800,608}},
         {{0}},{{0}},{{0,0,2560,1600}},{{0}}
     };
+    /* Every balanced sweep starts and finishes with the baseline raster.
+     * Reuse the same version bytes in both orders, even past step 255. */
+#ifdef SRVROS_PRO121_BALANCED
+    unsigned version=step%SEL_STEPS==SEL_STEPS-2?0:step%SEL_STEPS+1;
+#else
+    unsigned version=step==SEL_TOTAL-2?0:step+1;
+#endif
     for(unsigned i=0;i<3;i++) {
         struct sel_rect r=updates[step%SEL_STEPS][i];
         if(!r.w)continue;
         if(!sel_add(&sel.pending,r))return false;
         for(unsigned y=r.y;y<1600 && y-r.y<r.h;y++)
             for(unsigned x=r.x;x<2560 && x-r.x<r.w;x++)
-                sel.version[y*2560+x]=step==2*SEL_STEPS-2?0:step+1;
+                sel.version[y*2560+x]=version;
     }
     return true;
 }
@@ -70,8 +85,9 @@ static bool sel_live(struct private_trial *t,unsigned slot,const struct scanout_
 
 static bool sel_update(struct private_trial *t,unsigned step,const struct scanout_memory_cpu leases[3]) {
     unsigned k=step%SEL_STEPS,slot=k%2;
-    bool precise=step>=SEL_STEPS;
-    if(step>=2*SEL_STEPS || step!=sel.done || !sel_live(t,slot,leases))return false;
+    unsigned sweep=step/SEL_STEPS;
+    bool precise=(sweep%2)^(sweep/2%2);
+    if(step>=SEL_TOTAL || step!=sel.done || !sel_live(t,slot,leases))return false;
     volatile uint32_t *p[3];
     for(unsigned i=0;i<3;i++) {
         p[i]=pmm_phys_to_virt(leases[i].physical);
@@ -80,6 +96,7 @@ static bool sel_update(struct private_trial *t,unsigned step,const struct scanou
     struct sel_step *r=&sel.step[step];
     uint64_t *pending=sel.pending.lines[slot];
     uint32_t *tiles=sel.pending.tiles.bits[slot];
+    r->precise=precise;
     r->begin=now(NULL);
     if(r->begin<(step?sel.step[step-1].end:publication.runs[11].end) || !sel_mark(step))return false;
     r->marked=now(NULL);
@@ -130,13 +147,13 @@ static bool sel_update(struct private_trial *t,unsigned step,const struct scanou
     r->end=now(NULL);
     if(r->marked<r->begin || r->filled<r->marked || r->fenced<r->filled ||
        r->end<=r->fenced || r->end-r->begin>250000 || !sel_live(t,slot,leases))return false;
-    if(precise && (r->lines!=sel.step[k].lines || r->tiles!=sel.step[k].tiles))return false;
+    if(sweep && (r->lines!=sel.step[k].lines || r->tiles!=sel.step[k].tiles))return false;
     return true;
 }
 
 static bool sel_trial(struct private_trial *t) {
     if(sel.done || sel.failed || publication.done!=12 || t->verified!=6)return false;
-    for(unsigned step=0;step<2*SEL_STEPS;step++) {
+    for(unsigned step=0;step<SEL_TOTAL;step++) {
         unsigned slot=(step%SEL_STEPS)%2,acquired=0;
         struct scanout_memory_cpu leases[3]={0};
         for(;acquired<3;acquired++) {
@@ -158,13 +175,27 @@ static bool sel_trial(struct private_trial *t) {
 
 #ifndef PRO121_PRIVATE_TEST
 static void sel_report(bool ok) {
+#ifdef SRVROS_PRO121_BALANCED
+    /* Compact rows keep every raw timestamp in the existing capture.
+     * Report only after the CPU checks, outside the measured interval. */
+    console_printf("pro121-balance: complete=%u steps=%u warmup=1 pairs=20 device_reads=0 grants=0\n",
+        (uint64_t)(ok && !sel.failed && sel.done==SEL_TOTAL),(uint64_t)sel.done);
+    for(unsigned i=0;i<sel.done;i++) {
+        const struct sel_step *r=&sel.step[i];
+        console_printf("pro121-balance: %u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            (uint64_t)i,(uint64_t)(i%SEL_STEPS%2),(uint64_t)r->precise,
+            (uint64_t)r->lines,(uint64_t)r->tiles,(uint64_t)r->flushed,
+            r->begin,r->marked,r->filled,r->fenced,r->end);
+    }
+#else
     console_printf("pro121-select: complete=%u steps=%u device_reads=0 grants=0\n",
-        (uint64_t)(ok && !sel.failed && sel.done==2*SEL_STEPS),(uint64_t)sel.done);
+        (uint64_t)(ok && !sel.failed && sel.done==SEL_TOTAL),(uint64_t)sel.done);
     for(unsigned i=0;i<sel.done;i++) {
         const struct sel_step *r=&sel.step[i];
         console_printf("pro121-select: step=%u slot=%u lines=%u tiles=%u flushed=%u begin=%u marked=%u filled=%u fenced=%u end=%u\n",
             (uint64_t)i,(uint64_t)(i%SEL_STEPS%2),(uint64_t)r->lines,(uint64_t)r->tiles,
             (uint64_t)r->flushed,r->begin,r->marked,r->filled,r->fenced,r->end);
     }
+#endif
 }
 #endif
