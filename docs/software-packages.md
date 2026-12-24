@@ -1242,6 +1242,21 @@ image builder makes the copy read-only. Keep the signing key off the guest.
 A stock boot without a pin cannot use these commands. Only real and effective
 UID 0 can change the live selection. Profile publisher trust has no effect.
 
+For a local source boot, `make selfhost-sources` carries the same optional
+publisher pin into the guest-built initramfs. The key alone enables local
+archives. Add `initramfs/etc/srvpkg-system.conf` for the
+[live system repository](#live-system-repository). Both files must be
+regular files. The local staging steps check their public formats, reject
+a policy without a key and stop if the copies disagree. The image writer
+installs them read-only. The live client verifies signatures and freshness
+when opening the repository. Provisioning these files leaves automatic
+updates disabled.
+
+A native build from a Git checkout stops for explicit review if it finds
+either pin or the optional CA update policy. Keep machine-specific trust
+inputs out of the clone. Run `python3 tools/test_system_pins.py` for the
+local staging checks.
+
 Use the administrative shell on a backed-up volume with sufficient free
 space. Close affected apps and keep other installers and launches stopped
 throughout the transaction. For a coordinated update supply all changed

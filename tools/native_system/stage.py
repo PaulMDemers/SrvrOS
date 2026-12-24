@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_system_ca
+import system_pins
 from mk_exfat_image import ca_refresh_service, system_update_service
 
 parser = argparse.ArgumentParser()
@@ -125,6 +126,7 @@ def package_tls():
 def system_trust():
     trust = Path("initramfs/etc/ssl")
     check_system_ca.check(trust)
+    system_pins.stage(trust.parent, out/trust.parent)
     for rel in ("certs/ca-certificates.crt", "NOTICE", "MPL-2.0.txt"):
         stage(trust/rel)
     policy = trust/"ca-update.conf"
