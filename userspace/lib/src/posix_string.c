@@ -289,6 +289,8 @@ char *strerror(int error) {
         return "invalid argument";
     case 38:
         return "not implemented";
+    case EMLINK:
+        return "too many links";
     case ELOOP:
         return "too many symbolic links";
     case EOVERFLOW:

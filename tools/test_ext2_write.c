@@ -36,6 +36,13 @@ static void moves(struct block_device *d,const struct fs_driver *driver) {
     assert(!fs_replace_file("/vol/data","/vol/hello",&published) && !published);
     busy=NULL;
     assert(!writes && !flushes);
+    const struct vfs_node *original=vfs_lookup("/vol/Hello");
+    assert(original->metadata.inode==vfs_lookup("/vol/nested/link")->metadata.inode);
+    assert(fs_hardlink("/vol/Hello","/vol/extra")==0);
+    const struct vfs_node *alias=vfs_lookup("/vol/extra");
+    assert(alias && original->metadata.inode==alias->metadata.inode);
+    assert(original->metadata.nlink==3 && alias->metadata.nlink==3);
+    assert(fs_delete_file("/vol/extra") && original->metadata.nlink==2);
     assert(fs_create_directory("/vol/archive"));
     assert(fs_create_directory("/vol/archive/old"));
     assert(fs_create_directory("/vol/nested/sub"));

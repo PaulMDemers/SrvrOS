@@ -16,6 +16,7 @@ static unsigned owner_token;
 struct process *process_current(void){return (struct process *)&owner_token;}
 bool process_should_exit_current(void){return false;}
 bool process_signal_pending_current(void){return false;}
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void){}
 void scheduler_yield(void){ticks++;}
 void scheduler_wake_all(struct scheduler_wait_queue *q){(void)q;}

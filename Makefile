@@ -293,54 +293,6 @@ USER_CXXFLAGS := \
 	-MMD \
 	-MP
 
-USER_STL_CXXFLAGS := \
-	-target x86_64-freestanding-none \
-	-std=gnu++20 \
-	-ffreestanding \
-	-fno-exceptions \
-	-fno-rtti \
-	-fno-stack-protector \
-	-fno-stack-check \
-	-fno-lto \
-	-fno-PIC \
-	-ffunction-sections \
-	-fdata-sections \
-	-m64 \
-	-march=x86_64 \
-	-mabi=sysv \
-	-mno-80387 \
-	-mno-mmx \
-	-mno-red-zone \
-	-Wall \
-	-Wextra \
-	-Werror \
-	-g \
-	-O2 \
-	-MMD \
-	-MP \
-	-nostdinc++ \
-	-fno-strict-aliasing \
-	-Wno-unused-parameter \
-	-Wno-deprecated-declarations \
-	-Wno-invalid-offsetof \
-	-include ports/srvros/node/srvros-node-probe-shims.h \
-	-D_LIBCPP_HAS_NO_THREADS \
-	-D_LIBCPP_HAS_MONOTONIC_CLOCK=1 \
-	-D_LIBCPP_HAS_CLOCK_GETTIME=1 \
-	-D_LIBCPP_HAS_WIDE_CHARACTERS=1 \
-	-D_LIBCPP_HAS_LOCALIZATION=1 \
-	-D_LIBCPP_HAS_FILESYSTEM=1 \
-	-D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE=1 \
-	-D_LIBCPP_HARDENING_MODE_DEFAULT=_LIBCPP_HARDENING_MODE_NONE \
-	-DPATH_MAX=1024 \
-	-DHOST_NAME_MAX=63 \
-	-I $(ZIG_DIR)/lib/libcxx/include \
-	-I $(ZIG_DIR)/lib/libcxx/src/include \
-	-I $(ZIG_DIR)/lib/libcxxabi/include \
-	-I $(ZIG_DIR)/lib/include \
-	-isystem shared/include \
-	-isystem userspace/lib/include
-
 USER_LDFLAGS := \
 	-m elf_x86_64 \
 	-nostdlib \
@@ -1252,13 +1204,22 @@ libc-audit: $(USER_LIB_A)
 node-unresolved-audit:
 	$(PYTHON) tools/node_unresolved_audit.py --show 0
 
-$(USER_SYSROOT)/.ready: $(ZIG) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld $(USER_SYSROOT_HEADERS) userspace/widgets/include/srvros/desk_render.h
+SDK_DYNAMIC_FLAGS = -m elf_x86_64 -nostdlib --no-dynamic-linker --eh-frame-hdr \
+    --hash-style=both -z now -z nocopyreloc -z max-page-size=4096 --gc-sections \
+    -T $(USER_SYSROOT)/lib/dynamic.ld $(USER_SYSROOT)/lib/crt-dl.o
+
+build/userspace/lib/crt-dl.o: userspace/lib/crt0.S $(ZIG)
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -DSRVROS_DYNAMIC_START -c $< -o $@
+
+$(USER_SYSROOT)/.ready: $(ZIG) $(USER_CRT0_OBJ) build/userspace/lib/crt-dl.o $(USER_LIB_A) userspace/app.ld userspace/dynamic.ld $(USER_SYSROOT_HEADERS) userspace/widgets/include/srvros/desk_render.h
 	rm -rf $(USER_SYSROOT)
 	mkdir -p $(USER_SYSROOT)/include $(USER_SYSROOT)/lib
 	cp -R shared/include/* $(USER_SYSROOT)/include/
 	cp -R userspace/lib/include/* $(USER_SYSROOT)/include/
 	cp userspace/widgets/include/srvros/desk_render.h $(USER_SYSROOT)/include/srvros/desk_render.h
-	cp userspace/app.ld $(USER_SYSROOT)/lib/app.ld
+	cp userspace/app.ld userspace/dynamic.ld build/userspace/lib/crt-dl.o $(USER_SYSROOT)/lib/
+	printf '%s\n' $(SDK_DYNAMIC_FLAGS) $(USER_SYSROOT)/lib/libsrvros.a > $(USER_SYSROOT)/dynamic-link.rsp
 	cp $(USER_CRT0_OBJ) $(USER_SYSROOT)/lib/crt0.o
 	cp $(USER_LIB_A) $(USER_SYSROOT)/lib/libsrvros.a
 	printf '%s\n' 'x86_64-freestanding-none' > $(USER_SYSROOT)/TARGET
@@ -1723,17 +1684,21 @@ $(USER_CXXPROBE): $(ZIG) $(USER_CRT0_OBJ) $(USER_CXXPROBE_OBJ) $(USER_LIB_OBJ) u
 	mkdir -p $(dir $@)
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(USER_CXXPROBE_OBJ) $(USER_LIB_OBJ) -o $@
 
-$(USER_CXXSTLPROBE): $(ZIG) $(USER_CRT0_OBJ) $(USER_CXXSTLPROBE_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+include ports/srvros/libcxx/sdk.mk
+include ports/srvros/libcxx/checks.mk
+
+# The installed headers emit exception paths even for container bounds checks.
+$(USER_CXXSTLPROBE): $(USER_CXXSTLPROBE_OBJ) $(SDK_CXX_LINK)
 	mkdir -p $(dir $@)
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(USER_CXXSTLPROBE_OBJ) $(USER_LIB_OBJ) -o $@
+	$(LD) $(USER_CXXSTLPROBE_OBJ) @$(SDK_CXX_LINK) -o $@
 
 build/userspace/%.c.o: userspace/%.c $(ZIG) $(USER_SYSROOT_HEADERS) userspace/widgets/include/srvros/desk_render.h
 	mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
 
-build/userspace/cxxstlprobe/%.cc.o: userspace/cxxstlprobe/%.cc $(ZIG) $(USER_SYSROOT_HEADERS) userspace/widgets/include/srvros/desk_render.h
+build/userspace/cxxstlprobe/%.cc.o: userspace/cxxstlprobe/%.cc $(SDK_CXX_RSP)
 	mkdir -p $(dir $@)
-	$(CXX) $(USER_STL_CXXFLAGS) -c $< -o $@
+	$(CXX) @$(SDK_CXX_RSP) -O2 -g -MMD -MP -c $< -o $@
 
 build/userspace/%.cc.o: userspace/%.cc $(ZIG) $(USER_SYSROOT_HEADERS) userspace/widgets/include/srvros/desk_render.h
 	mkdir -p $(dir $@)
@@ -2492,7 +2457,7 @@ test-core: test-net-worker
 
 .PHONY: test-net-lifetime
 test-net-lifetime: build/tests/net-lifetime-host$(HOST_EXE)
-	@for mode in close pending inherited backlog abort deadline fin-failure simultaneous future-ack wrap-ack syn-ack stale-hold stale-io reuse stale-wait rst-window rst-connect receive-window receive-duplicate terminal-error terminal-eof timewait-pressure repeat-syn allocation-outbound allocation-inbound allocation-backlog partial-ack partial-fin partial-window overlap-wrap window-order window-overlap window-handshake persist-reopen persist-responsive persist-data persist-silent persist-close ipv4-fragments packet-bounds option-invalid option-valid mss-passive mss-active mss-default mss-syn-wire; do $< $$mode || exit $$?; done
+	@for mode in close pending ephemeral inherited backlog abort deadline fin-failure simultaneous future-ack wrap-ack syn-ack stale-hold stale-io reuse stale-wait rst-window rst-connect receive-window receive-duplicate terminal-error terminal-eof timewait-pressure repeat-syn allocation-outbound allocation-inbound allocation-backlog partial-ack partial-fin partial-window overlap-wrap window-order window-overlap window-handshake persist-reopen persist-responsive persist-data persist-silent persist-close ipv4-fragments packet-bounds option-invalid option-valid mss-passive mss-active mss-default mss-syn-wire; do $< $$mode || exit $$?; done
 build/tests/net-lifetime-host$(HOST_EXE): tools/test_net_lifetime.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
@@ -2513,16 +2478,16 @@ test-reserved-append: build/tests/reserved-append-syscall-host$(HOST_EXE) build/
 	build/tests/reserved-append-syscall-experimental-host$(HOST_EXE)
 	build/tests/reserved-append-syscall-public-host$(HOST_EXE)
 	CC="$(HOST_CC)" $(PYTHON) tools/test_reserved_append.py --limine-include $(LIMINE_PROTOCOL_DIR)/include
-build/tests/reserved-append-syscall-host$(HOST_EXE): tools/test_reserved_append_syscall.c kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/reserved-append-syscall-host$(HOST_EXE): tools/test_reserved_append_syscall.c tools/test_resident_buffer.inc kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 build/tests/reserved-append-scheduler-host$(HOST_EXE): tools/test_reserved_append_scheduler.c tools/test_io_scheduler.c kernel/src/scheduler.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/reserved-append-syscall-experimental-host$(HOST_EXE): tools/test_reserved_append_syscall.c kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/reserved-append-syscall-experimental-host$(HOST_EXE): tools/test_reserved_append_syscall.c tools/test_resident_buffer.inc kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_SIGNAL_EXPERIMENTAL_INFO -DSRVROS_SIGNAL_PUBLIC_GUEST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/reserved-append-syscall-public-host$(HOST_EXE): tools/test_reserved_append_syscall.c kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/reserved-append-syscall-public-host$(HOST_EXE): tools/test_reserved_append_syscall.c tools/test_resident_buffer.inc kernel/src/arch/x86_64/syscall.c kernel/src/arch/x86_64/signal_io_backend.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_SIGNAL_PUBLIC_GUEST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-reserved-append
@@ -2632,7 +2597,7 @@ test-vmm-user-range: build/tests/vmm-user-range-host$(HOST_EXE)
 	$<
 build/tests/vmm-user-range-host$(HOST_EXE): tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-initramfs test-vmm-user-range
 
 .PHONY: test-vmm-prepare
@@ -2659,7 +2624,7 @@ test-core: test-user-fault test-process-fault
 .PHONY: test-syscall-user-copy
 test-syscall-user-copy: build/tests/syscall-user-copy-host$(HOST_EXE)
 	$<
-build/tests/syscall-user-copy-host$(HOST_EXE): tools/test_syscall_user_copy.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/syscall-user-copy-host$(HOST_EXE): tools/test_syscall_user_copy.c tools/test_resident_buffer.inc kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-syscall-user-copy
@@ -5364,6 +5329,14 @@ build/tests/mt76-scan-host$(HOST_EXE): tools/test_mt76_scan.c kernel/src/drivers
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_rx.c -o $@
 
+.PHONY: test-event-queue
+test-core: test-event-queue
+test-event-queue: build/tests/event-queue-host$(HOST_EXE)
+	$<
+build/tests/event-queue-host$(HOST_EXE): tools/test_event_queue.c kernel/src/process_events.inc kernel/src/process_watch.inc kernel/src/process_inotify.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+
 .PHONY: test-process-event
 test-core: test-process-event
 test-process-event: build/tests/process-event-host$(HOST_EXE)
@@ -5713,7 +5686,7 @@ build/tests/pipe-message-host$(HOST_EXE): tools/test_pipe_message_syscall.c kern
 test-core: test-pipe-user-mapping
 test-pipe-user-mapping: build/tests/pipe-user-mapping-host$(HOST_EXE)
 	$<
-build/tests/pipe-user-mapping-host$(HOST_EXE): tools/test_pipe_user_mapping.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pipe-user-mapping-host$(HOST_EXE): tools/test_pipe_user_mapping.c tools/test_resident_buffer.inc kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
@@ -6189,6 +6162,8 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 
 
 # Third-party source preparation and target compilation belong to SrvrPorts.
+include tools/dl/build.mk
+include ports/srvros/node/build.mk
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk
@@ -6559,13 +6534,15 @@ build/tests/process-signal-state-host$(HOST_EXE): tools/test_process_signal_stat
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
 test-core: test-signal-state test-process-signal-state
 
-.PHONY: test-process-signal-delivery
+.PHONY: test-process-signal-delivery test-process-signal-public
 test-process-signal-delivery: build/tests/process-signal-delivery-host$(HOST_EXE)
 	$<
-build/tests/process-signal-delivery-host$(HOST_EXE): tools/test_process_signal_delivery.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/user_frame_copy.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+test-process-signal-public: build/tests/process-signal-public-host$(HOST_EXE)
+	$<
+build/tests/process-signal-delivery-host$(HOST_EXE) build/tests/process-signal-public-host$(HOST_EXE): build/tests/process-signal-%-host$(HOST_EXE): tools/test_process_signal_%.c kernel/src/process_signal_public.inc tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/user_frame_copy.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
-test-core: test-process-signal-delivery
+test-core: test-process-signal-delivery test-process-signal-public
 
 .PHONY: test-process-signal-action-defaults
 test-process-signal-action-defaults: build/tests/process-signal-action-defaults-host$(HOST_EXE)
@@ -7680,11 +7657,17 @@ build/tests/workspace-capture-write-wire$(HOST_EXE): tools/test_workspace_captur
 test-core: test-capture-write-timing
 
 # The real process host fixture includes this private timing implementation.
+build/tests/process-output-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE): tools/test_process_cache.inc
+build/tests/process-output-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE) \
+build/tests/syscall-io-host$(HOST_EXE): kernel/src/process_cache.inc kernel/src/process_demand.inc kernel/src/process_cache.h kernel/src/fs/file_range.h
+build/tests/exfat-driver$(HOST_EXE): kernel/src/fs/exfat_range.inc kernel/src/fs/file_range.h
 build/tests/process-output-host$(HOST_EXE): kernel/src/capture_write_timing_state.h
 build/tests/process-output-host$(HOST_EXE) build/tests/process-loader-host$(HOST_EXE) \
 build/tests/process-service-host$(HOST_EXE) build/tests/process-spawn-failure-host$(HOST_EXE) \
 build/tests/process-image-lifecycle-host$(HOST_EXE) build/tests/process-private-spawn-host$(HOST_EXE) \
-build/tests/file-stream-process-host$(HOST_EXE): tools/test_process_isolation_stubs.inc
+build/tests/file-stream-process-host$(HOST_EXE): tools/test_process_isolation_stubs.inc tools/test_process_file_pages.inc
+build/tests/process-private-lifecycle-host$(HOST_EXE) build/tests/process-mapping-storage-host$(HOST_EXE) \
+build/tests/process-pipe-handoff-host$(HOST_EXE): tools/test_process_file_pages.inc
 
 .PHONY: test-vfs-metadata-restore test-exfat-metadata-restore
 test-core: test-vfs-metadata-restore test-exfat-metadata-restore
@@ -12737,3 +12720,20 @@ build/tests/air62-saved$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI -DSRVROS_AI
 build/tests/air62-saved$(HOST_EXE): kernel/src/air62_wifi.h
 test-air62-saved: build/tests/air62-saved$(HOST_EXE)
 	@set -e; for t in totals air61wrong air61both board bar scope air62-homepassword air62-homedisconnect air62-homereconnect air62-homeprofiles air62-homeautojoin air62-homeexpiry air62-homebeaconloss; do $< $$t; done
+
+.PHONY: test-vmm-file-pages
+test-core: test-vmm-file-pages
+test-vmm-file-pages: build/tests/vmm-file-pages-host$(HOST_EXE)
+	$<
+build/tests/vmm-file-pages-host$(HOST_EXE): tools/test_vmm_file_pages.c kernel/src/memory/vmm.c kernel/src/memory/file_pages.inc kernel/src/memory/file_pages.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+
+.PHONY: test-posix-heap
+test-core: test-posix-heap
+test-posix-heap: build/tests/posix-heap-host$(HOST_EXE)
+	$<
+
+build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@

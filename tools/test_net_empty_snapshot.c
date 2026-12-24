@@ -5,6 +5,9 @@
 #define SRVROS_NET_DEVICE_HOST_TEST
 #include "../kernel/src/net_device.c"
 #include "../kernel/src/net.c"
+/* No live lease exists in this fixture. A clock read would violate the
+ * empty-device fast path. */
+uint64_t timer_monotonic_us(void) { assert(0); return 0; }
 static unsigned callbacks;
 static bool send_frame(void *c,const uint8_t *f,uint16_t n) {(void)c;(void)f;(void)n;callbacks++;return true;}
 static uint64_t poll_frames(void *c,uint64_t b,bool v) {(void)c;(void)b;(void)v;callbacks++;return 0;}

@@ -146,6 +146,18 @@ long srv_unix_listen(int fd, size_t backlog);
 long srv_unix_connect(const char *path);
 long srv_unix_accept(int fd);
 long srv_unix_unlink(const char *path);
+/* Per-image queues. A zero mask removes the native descriptor.
+ * Negative results are SRV_ERR_* values. Timeout is in milliseconds. */
+long srv_event_create(void);
+long srv_event_set(long queue, int fd, unsigned events, uint64_t token);
+long srv_event_wait(long queue, struct srv_event *events, size_t capacity, int64_t timeout_ms);
+long srv_event_close(long queue);
+/* Add returns a positive ID. SRV_WATCH_READY_FD stays readable until
+ * drained. Next returns 1 for a record, 0 if empty or a negative error.
+ * Queue-wide overflow has watch ID zero. Rescan after overflow. */
+long srv_watch_add(long queue, const char *path, unsigned flags);
+long srv_watch_remove(long queue, long watch);
+long srv_watch_next(long queue, struct srv_watch_event *out);
 long srv_poll(struct srv_pollfd *fds, size_t nfds, int64_t timeout_ms);
 long srv_fcntl(int fd, int command, uint64_t flags);
 /* Capacity only; refusal leaves ordinary writes available and unchanged. */
@@ -163,6 +175,7 @@ long srv_fchmod(int fd, uint64_t mode);
 long srv_sbrk(int64_t increment, uint64_t *previous_out);
 long srv_mmap(void *address, size_t length, int protection, int flags, int fd, int64_t offset);
 long srv_munmap(void *address, size_t length);
+long srv_discard_pages(void *address, size_t length);
 long srv_mprotect(void *address, size_t length, int protection);
 long srv_msync(void *address, size_t length, int flags);
 /* Whole-file replacement, copied before filesystem mutation; no preliminary

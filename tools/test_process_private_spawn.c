@@ -93,6 +93,7 @@ void fpu_init_state(struct fpu_state *p){memset(p,0,sizeof(*p));}
 void console_printf(const char *f,...){(void)f;assert(0);}
 void console_write(const char *s){(void)s;assert(0);}
 const struct vfs_node *vfs_lookup(const char *path){if(!strcmp(path,executable.path))return &executable;return &dir;}
+int64_t vfs_namespace_nofollow(const char *path,char *out,size_t n){assert(strlen(path)<n);strcpy(out,path);return 0;}
 int64_t vfs_namespace_system_path(const char *path,char *out,size_t n){assert(strlen(path)<n);strcpy(out,path);return 0;}
 bool fs_readonly_memory_view(const struct vfs_node *n,const uint8_t **d,uint64_t *bytes){assert(!irq && n==&executable);if(refuse_view)return false;*d=image;*bytes=sizeof(image);return true;}
 void vfs_note_read(const struct vfs_node *n){assert(n==&executable && !irq);notes++;}

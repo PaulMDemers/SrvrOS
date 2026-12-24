@@ -19,6 +19,7 @@
 #include <srvros/io_limits.h>
 #include <srvros/latency.h>
 #include <srvros/keyboard.h>
+#include <srvros/serial.h>
 #include <srvros/net.h>
 #include <srvros/pmm.h>
 #include <srvros/process.h>
@@ -30,6 +31,9 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#include "memory/file_pages.h"
+#include "process_cache.h"
+#include "fs/file_range.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -62,18 +66,27 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define USER_TLS_LIMIT 0x74000000ull
 #define USER_TLS_TCB_SIZE 16
 #define PROCESS_TLS_TEMPLATE_MAX 4096
-#define PROCESS_MAX_MAPPINGS 65536
+/* Keep the existing initial tracking allocation. Further records grow
+ * independently of user pages up to the address space's natural extent. */
+#define PROCESS_BASE_MAPPINGS 65536u
+#define MAPPING_CHUNK_PAGES 1024u
+#define USER_PAGE_SLOTS (USER_TLS_LIMIT / PAGE_SIZE)
+#define EXTRA_MAPPING_CHUNKS ((USER_PAGE_SLOTS - PROCESS_BASE_MAPPINGS + MAPPING_CHUNK_PAGES - 1) / MAPPING_CHUNK_PAGES)
 #define PROCESS_MAX_MMAP_REGIONS 512
 #define PROCESS_NAME_MAX 64
 #define PROCESS_KERNEL_STACK_SIZE 131072
 #define PROCESS_KERNEL_STACK_MIN_PHYSICAL 0x100000ull
 #define PROCESS_USER_PAGE_MIN_PHYSICAL 0x4000000ull
 #include <srvros/exec_limits.h>
+#include <srvros/thread_limits.h>
+#include <srvros/spawn_actions.h>
 #define PROCESS_MAX_ARGS SRV_EXEC_ARGS_MAX
 #define PROCESS_MAX_ENV SRV_EXEC_ENV_MAX
 #define PROCESS_ARGS_MAX 256
 #define PROCESS_PATH_MAX SRV_PATH_MAX
-#define PROCESS_WRITE_BUFFER_MAX (16 * 1024 * 1024)
+/* Small buffered files stay on the heap. Larger files and MAP_SHARED
+ * views use growable, page-backed kernel windows. */
+#define PROCESS_FILE_HEAP_THRESHOLD (1024ull * 1024)
 #define PROCESS_MAX_WRITE_FILES 64
 #define PROCESS_MAX_READ_FILES 128
 #define PROCESS_MAX_PIPES 64
@@ -84,7 +97,7 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
  * Fixed storage is 4 MiB across the 64-pipe pool; no allocation in I/O paths. */
 #define PROCESS_PIPE_CAPACITY (64 * 1024)
 #define PROCESS_STDIO_CLOSED_FD (-2)
-#define PROCESS_MAX_USER_THREADS 8
+#define PROCESS_MAX_USER_THREADS SRV_WORKER_THREADS_MAX
 #define PROCESS_MAX_FUTEXES 64
 #define PROCESS_EXIT_STATUS_CACHE 128
 
@@ -99,15 +112,24 @@ struct process_context {
     uint64_t rip;
 };
 
+/* Tracking only. Shared frames belong to the file, not the image. */
+#define PROCESS_MAPPING_SHARED (1ull << 9)
 struct process_mapping {
     uint64_t virtual_address;
     uint64_t physical_address;
     uint64_t flags;
 };
 
+struct mapping_extension {
+    unsigned allocated;
+    struct process_mapping *chunks[EXTRA_MAPPING_CHUNKS];
+};
+
 struct process_mmap_region {
     bool used;
-    bool anonymous;
+    bool anonymous, may_write, demand;
+    uint64_t offset, protection;
+    struct process_file_content *shared;
     uint64_t base;
     uint64_t length;
 };
@@ -185,6 +207,9 @@ struct process_file_content {
     const struct vfs_node *node;
     const uint8_t *data;
     uint64_t size,capacity;
+    uint64_t mapped_regions, writable_regions;
+    bool paged,cached;
+    struct file_cursor cursor;
     uint64_t dirty_generation,committed_size;
     struct {
         bool active;
@@ -298,9 +323,9 @@ struct process {
     struct fpu_state fpu;
     struct process_file files[PROCESS_MAX_OPEN_FILES];
     uint64_t file_generations[PROCESS_MAX_OPEN_FILES];
-    /* Full-capacity image-owned backing, acquired before its first user page.
-     * Only [0,mapping_count) is published. Empty slots own none. */
+    /* Only [0,mapping_count) is live. All backing belongs to the image. */
     struct process_mapping *mappings;
+    struct mapping_extension *extra_mappings;
     uint64_t mapping_count;
     struct process_mmap_region mmap_regions[PROCESS_MAX_MMAP_REGIONS];
     uint64_t mmap_next;
@@ -466,6 +491,9 @@ static void process_irq_restore(uint64_t flags) {
 #endif
 }
 
+#include "process_events.inc"
+#include "process_inotify.inc"
+
 /* Fixed embedded private storage; retirement never follows user-backed links.
  * Called before an image/stack/slot can become stale, with IRQs excluded. */
 static void process_signal_clear_records(struct process *process) {
@@ -480,6 +508,7 @@ static bool process_signal_records_active(const struct process *process) {
     return false;
 }
 static void process_signal_retire_image(struct process *process) {
+    event_retire(process);
     process_signal_clear_records(process);
     process->signal_catch_mask &= ~(1ull<<SRV_SIGNAL_USR1);
     process->usr1_action=(struct signal_action_descriptor){
@@ -662,6 +691,41 @@ struct process_frame_copy_plan {
     size_t page_count;
     struct fpu_state *user_fpu,*kernel_fpu;
 };
+static struct process_mapping *mapping_at(const struct process *p,uint64_t i) {
+    if (i < PROCESS_BASE_MAPPINGS) return &p->mappings[i];
+    i -= PROCESS_BASE_MAPPINGS;
+    return &p->extra_mappings->chunks[i / MAPPING_CHUNK_PAGES][i % MAPPING_CHUNK_PAGES];
+}
+
+static bool mapping_storage_valid(const struct process *p) {
+    if (p->mapping_count > USER_PAGE_SLOTS || (p->mapping_count && !p->mappings)) return false;
+    if (p->mapping_count <= PROCESS_BASE_MAPPINGS) return true;
+    unsigned needed = (p->mapping_count - PROCESS_BASE_MAPPINGS + MAPPING_CHUNK_PAGES - 1) / MAPPING_CHUNK_PAGES;
+    if (!p->extra_mappings || p->extra_mappings->allocated < needed) return false;
+    for (unsigned i=0;i<needed;i++) if (!p->extra_mappings->chunks[i]) return false;
+    return true;
+}
+
+static bool extend_mappings(struct process *p) {
+    unsigned index = (p->mapping_count - PROCESS_BASE_MAPPINGS) / MAPPING_CHUNK_PAGES;
+    if (index >= EXTRA_MAPPING_CHUNKS) return false;
+    struct mapping_extension *extra = p->extra_mappings;
+    if (!extra) {
+        extra = kmalloc(sizeof(*extra));
+        if (!extra) return false;
+        extra->allocated = 0;
+        p->extra_mappings = extra;
+    }
+    if (index < extra->allocated) return true;
+    if (index != extra->allocated) return false;
+    struct process_mapping *chunk = kmalloc(MAPPING_CHUNK_PAGES * sizeof(*chunk));
+    if (!chunk) return false;
+    /* Slots are written in full before publishing each increment of count.
+     * Keep chunks through decommit so the next fault can reuse them. */
+    extra->chunks[extra->allocated++] = chunk;
+    return true;
+}
+
 static bool process_prepare_frame_copy(const struct isr_frame *frame,
     const struct user_frame_source *source,uint64_t destination,size_t length,
     struct process_frame_copy_plan *out) {
@@ -679,7 +743,7 @@ static bool process_prepare_frame_copy(const struct isr_frame *frame,
      * narrower here: an exiting image cannot publish a future signal frame. */
     struct process *process=observed.process;
     if (!binding.new_worker_allowed || (!observed.user_thread && process->main_thread_exited) ||
-        (process->mapping_count>PROCESS_MAX_MAPPINGS || (process->mapping_count && !process->mappings))) return false;
+        !mapping_storage_valid(process)) return false;
     struct user_frame_stack stack;
     if (observed.user_thread) {
         struct scheduler_user_worker_stack worker;
@@ -699,7 +763,7 @@ static bool process_prepare_frame_copy(const struct isr_frame *frame,
     for(size_t page=0;page<page_count;page++) {
         uint64_t address=first+page*PAGE_SIZE;unsigned matches=0;
         for(uint64_t i=0;i<process->mapping_count;i++) {
-            const struct process_mapping *mapping=&process->mappings[i];
+            const struct process_mapping *mapping=mapping_at(process,i);
             if(mapping->virtual_address!=address) continue;
             if(++matches!=1 || !mapping->physical_address || (mapping->physical_address & (PAGE_SIZE-1)) ||
                (mapping->flags & ~allowed) ||
@@ -711,7 +775,7 @@ static bool process_prepare_frame_copy(const struct isr_frame *frame,
     for(size_t page=0;page<page_count;page++) {
         unsigned owners=0;
         for(uint64_t i=0;i<process->mapping_count;i++)
-            if(process->mappings[i].physical_address==pages[page].physical_address && ++owners>1) return false;
+            if(mapping_at(process,i)->physical_address==pages[page].physical_address && ++owners>1) return false;
         if(owners!=1) return false;
     }
     *out=(struct process_frame_copy_plan){.root=observed.address_space,.stack=stack,
@@ -1172,6 +1236,7 @@ static void process_apply_signal_defaults(struct process *process, uint64_t sign
 }
 
 static void process_wake_for_signal(struct process *process) {
+    event_interrupt(process);
     net_process_wake(process);
     scheduler_wake_all(&process_wait_queue);
     scheduler_wake_all(&pipe_wait_queue);
@@ -1861,74 +1926,7 @@ static uint64_t parse_argument(char *args, uint64_t cursor, char **value_out) {
     return cursor;
 }
 
-static bool setup_process_arguments(struct process *process, const char *path, const char *args) {
-    uint64_t argc = 0;
-    uint64_t argv[PROCESS_MAX_ARGS + 1];
-    const char *values[PROCESS_MAX_ARGS];
-    uint64_t lengths[PROCESS_MAX_ARGS];
-    char args_copy[PROCESS_ARGS_MAX];
-    uint64_t args_length = local_strlen_limit(args, sizeof(args_copy) - 1);
-    uint64_t cursor;
-    uint64_t stack_cursor;
-
-    if (process == NULL || process->address_space == 0 || path == NULL) {
-        return false;
-    }
-
-    values[argc] = path;
-    lengths[argc++] = local_strlen_limit(path, PROCESS_PATH_MAX - 1);
-
-    for (uint64_t i = 0; i < args_length; i++) {
-        args_copy[i] = args[i];
-    }
-    args_copy[args_length] = '\0';
-
-    cursor = 0;
-    while (args_copy[cursor] != '\0' && argc < PROCESS_MAX_ARGS) {
-        while (args_copy[cursor] == ' ' || args_copy[cursor] == '\t') {
-            cursor++;
-        }
-        if (args_copy[cursor] == '\0') {
-            break;
-        }
-
-        char *value;
-        cursor = parse_argument(args_copy, cursor, &value);
-        values[argc] = value;
-        lengths[argc] = local_strlen_limit(values[argc], PROCESS_ARGS_MAX);
-        argc++;
-    }
-
-    stack_cursor = process->stack_top;
-    for (uint64_t i = argc; i > 0; i--) {
-        uint64_t index = i - 1;
-        stack_cursor -= lengths[index] + 1;
-        if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-            return false;
-        }
-        if (!user_space_write(process, stack_cursor, values[index], lengths[index] + 1)) {
-            return false;
-        }
-        argv[index] = stack_cursor;
-    }
-
-    stack_cursor &= ~0xfull;
-    stack_cursor -= sizeof(uint64_t) * (argc + 1);
-    if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-        return false;
-    }
-    argv[argc] = 0;
-    if (!user_space_write(process, stack_cursor, argv, sizeof(uint64_t) * (argc + 1))) {
-        return false;
-    }
-
-    process->argc = argc;
-    process->argv = stack_cursor;
-    process->stack_top = stack_cursor & ~0xfull;
-    return true;
-}
-
-static bool setup_process_vectors(struct process *process,
+static int64_t setup_process_vectors(struct process *process,
     uint64_t argc,
     const char *const *argv_values,
     uint64_t envc,
@@ -1940,27 +1938,28 @@ static bool setup_process_vectors(struct process *process,
     uint64_t stack_cursor;
 
     if (process == NULL || process->address_space == 0 || argv_values == NULL) {
-        return false;
+        return SRV_ERR_INVAL;
     }
-    if (argc == 0 || argc > PROCESS_MAX_ARGS || envc > PROCESS_MAX_ENV) {
-        return false;
+    if (!argc) return SRV_ERR_NOMEM;
+    if (argc > PROCESS_MAX_ARGS || envc > PROCESS_MAX_ENV) {
+        return SRV_ERR_2BIG;
     }
 
     uint64_t budget=SRV_EXEC_BYTES_MAX-sizeof(uint64_t)*(argc+envc+2);
     for (uint64_t i = 0; i < argc; i++) {
         if (argv_values[i] == NULL) {
-            return false;
+            return SRV_ERR_INVAL;
         }
         argv_lengths[i] = local_strlen_limit(argv_values[i], budget);
-        if(argv_lengths[i]>=budget) return false;
+        if(argv_lengths[i]>=budget) return SRV_ERR_2BIG;
         budget-=argv_lengths[i]+1;
     }
     for (uint64_t i = 0; i < envc; i++) {
         if (env_values == NULL || env_values[i] == NULL) {
-            return false;
+            return SRV_ERR_INVAL;
         }
         env_lengths[i] = local_strlen_limit(env_values[i], budget);
-        if(env_lengths[i]>=budget) return false;
+        if(env_lengths[i]>=budget) return SRV_ERR_2BIG;
         budget-=env_lengths[i]+1;
     }
 
@@ -1969,10 +1968,10 @@ static bool setup_process_vectors(struct process *process,
         uint64_t index = i - 1;
         stack_cursor -= env_lengths[index] + 1;
         if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-            return false;
+            return SRV_ERR_NOMEM;
         }
         if (!user_space_write(process, stack_cursor, env_values[index], env_lengths[index] + 1)) {
-            return false;
+            return SRV_ERR_NOMEM;
         }
         envp[index] = stack_cursor;
     }
@@ -1980,10 +1979,10 @@ static bool setup_process_vectors(struct process *process,
         uint64_t index = i - 1;
         stack_cursor -= argv_lengths[index] + 1;
         if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-            return false;
+            return SRV_ERR_NOMEM;
         }
         if (!user_space_write(process, stack_cursor, argv_values[index], argv_lengths[index] + 1)) {
-            return false;
+            return SRV_ERR_NOMEM;
         }
         argv[index] = stack_cursor;
     }
@@ -1991,27 +1990,27 @@ static bool setup_process_vectors(struct process *process,
     stack_cursor &= ~0xfull;
     stack_cursor -= sizeof(uint64_t) * (envc + 1);
     if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-        return false;
+        return SRV_ERR_NOMEM;
     }
     envp[envc] = 0;
     if (!user_space_write(process, stack_cursor, envp, sizeof(uint64_t) * (envc + 1))) {
-        return false;
+        return SRV_ERR_NOMEM;
     }
     process->envp = stack_cursor;
 
     stack_cursor &= ~0xfull;
     stack_cursor -= sizeof(uint64_t) * (argc + 1);
     if (stack_cursor < process->stack_top - USER_STACK_PAGES * PAGE_SIZE) {
-        return false;
+        return SRV_ERR_NOMEM;
     }
     argv[argc] = 0;
     if (!user_space_write(process, stack_cursor, argv, sizeof(uint64_t) * (argc + 1))) {
-        return false;
+        return SRV_ERR_NOMEM;
     }
     process->argc = argc;
     process->argv = stack_cursor;
     process->stack_top = stack_cursor & ~0xfull;
-    return true;
+    return 0;
 }
 
 static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_header **header) {
@@ -2070,24 +2069,22 @@ static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_
     return true;
 }
 
-static bool map_process_page_mode(struct process *process, uint64_t virtual_page, uint64_t flags,bool service) {
-    if (process == NULL || process->mapping_count >= PROCESS_MAX_MAPPINGS ||
+static bool map_image_frame(struct process *process, uint64_t virtual_page,
+    uint64_t flags,bool service,uint64_t shared_frame) {
+    if (process == NULL || process->mapping_count >= USER_PAGE_SLOTS ||
         (process->mapping_count && !process->mappings)) {
         if(service && (!process || !process->private_build))console_printf("run: map page rejected process=%x count=%u limit=%u virt=%x\n",
             (uint64_t)process,
             process != NULL ? process->mapping_count : 0,
-            (uint64_t)PROCESS_MAX_MAPPINGS,
+            (uint64_t)USER_PAGE_SLOTS,
             virtual_page);
         return false;
     }
 
-    /* Ordinary/private image loading owns this record. Atomic growth requires
-     * its existing backing and never allocates a tracking array here. The full
-     * original capacity is reserved in one checked heap allocation; entries
-     * are fully zeroed privately in bounded service batches before publication. */
+    /* Only the image loader may create the initial backing. */
     if (!process->mappings) {
         if (!service) return false;
-        uint64_t bytes=sizeof(*process->mappings)*PROCESS_MAX_MAPPINGS;
+        uint64_t bytes=sizeof(*process->mappings)*PROCESS_BASE_MAPPINGS;
         struct process_mapping *backing=kmalloc(bytes);
         if (!backing) return false;
         for(uint64_t at=0;at<bytes;) {
@@ -2098,8 +2095,13 @@ static bool map_process_page_mode(struct process *process, uint64_t virtual_page
         process->mappings=backing;
     }
 
+    /* Reserve metadata before acquiring a frame or changing a PTE. The
+     * fault path may not yield or move records held by other callers. */
+    if (process->mapping_count >= PROCESS_BASE_MAPPINGS && !extend_mappings(process))
+        return false;
+
     /* Atomic callers return failure silently: console rendering may yield. */
-    uint64_t physical = pmm_alloc_frames_above_tagged(1,
+    uint64_t physical = shared_frame ? shared_frame : pmm_alloc_frames_above_tagged(1,
         PROCESS_USER_PAGE_MIN_PHYSICAL,
         PMM_FRAME_USER);
     if (physical == 0) {
@@ -2107,7 +2109,7 @@ static bool map_process_page_mode(struct process *process, uint64_t virtual_page
         return false;
     }
 
-    zero_page(pmm_phys_to_virt(physical));
+    if (!shared_frame) zero_page(pmm_phys_to_virt(physical));
     if (!vmm_map_page_in_space(process->address_space, virtual_page, physical, flags)) {
         if(service && (!process || !process->private_build))console_printf("run: map page failed as=%x virt=%x phys=%x flags=%x count=%u\n",
             process->address_space,
@@ -2115,20 +2117,25 @@ static bool map_process_page_mode(struct process *process, uint64_t virtual_page
             physical,
             flags,
             process->mapping_count);
-        pmm_free_frame(physical);
+        if (!shared_frame) pmm_free_frame(physical);
         return false;
     }
 
-    process->mappings[process->mapping_count++] = (struct process_mapping) {
+    *mapping_at(process,process->mapping_count) = (struct process_mapping) {
         .virtual_address = virtual_page,
         .physical_address = physical,
-        .flags = flags,
+        .flags = flags | (shared_frame ? PROCESS_MAPPING_SHARED : 0),
     };
+    process->mapping_count++;
     uint64_t bytes=process->mapping_count*PAGE_SIZE;
     if(bytes>process->peak_mapped_bytes) process->peak_mapped_bytes=bytes;
     if(service && !(process->mapping_count&31))process_service_checkpoint();
 
     return true;
+}
+
+static bool map_process_page_mode(struct process *process,uint64_t page,uint64_t flags,bool service) {
+    return map_image_frame(process,page,flags,service,0);
 }
 
 static bool map_process_page(struct process *process,uint64_t page,uint64_t flags) {
@@ -2140,7 +2147,7 @@ static int64_t process_mapping_index(struct process *process, uint64_t virtual_p
         return -1;
     }
     for (uint64_t i = 0; i < process->mapping_count; i++) {
-        if (process->mappings[i].virtual_address == virtual_page) {
+        if (mapping_at(process,i)->virtual_address == virtual_page) {
             return (int64_t)i;
         }
     }
@@ -2149,15 +2156,13 @@ static int64_t process_mapping_index(struct process *process, uint64_t virtual_p
 
 static void process_unmap_mapping_at(struct process *process, uint64_t index) {
     uint64_t irq = process_irq_save();
-    process_futex_invalidate_page(process, process->mappings[index].virtual_address);
-    uint64_t physical = 0;
-    if (vmm_unmap_page_in_space(process->address_space,
-            process->mappings[index].virtual_address, &physical)) {
-        pmm_free_frame(physical);
-    } else if (process->mappings[index].physical_address != 0) {
-        pmm_free_frame(process->mappings[index].physical_address);
-    }
-    process->mappings[index] = process->mappings[--process->mapping_count];
+    process_futex_invalidate_page(process, mapping_at(process,index)->virtual_address);
+    struct process_mapping *m=mapping_at(process,index);
+    uint64_t physical=0;
+    if (!vmm_unmap_page_in_space(process->address_space,m->virtual_address,&physical))
+        physical=m->physical_address;
+    if (physical && !(m->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
+    *mapping_at(process,index) = *mapping_at(process,--process->mapping_count);
     process_irq_restore(irq);
 }
 
@@ -2171,33 +2176,63 @@ static bool process_unmap_tracked_page(struct process *process, uint64_t virtual
 static bool process_unmap_tracked_page_checked(struct process *process,uint64_t page) {
     int64_t i=process_mapping_index(process,page);uint64_t physical=0;
     if(i<0 || !vmm_virt_to_phys_in_space(process->address_space,page,&physical) ||
-       physical!=process->mappings[i].physical_address)return false;
+       physical!=mapping_at(process,i)->physical_address)return false;
     process_futex_invalidate_page(process,page);
     uint64_t removed=0;
     if(!vmm_unmap_page_in_space(process->address_space,page,&removed) || removed!=physical)return false;
-    pmm_free_frame(physical);process->mappings[i]=process->mappings[--process->mapping_count];return true;
+    if (!(mapping_at(process,i)->flags & PROCESS_MAPPING_SHARED)) pmm_free_frame(physical);
+    *mapping_at(process,i)=*mapping_at(process,--process->mapping_count);return true;
 }
+
+static int64_t content_release(struct process_file_content *content);
+
+static void retain_region(struct process_mmap_region *region) {
+    struct process_file_content *c=region->shared;
+    if (!c) return;
+    c->refs++;
+    c->mapped_regions++;
+    if (region->may_write) c->writable_regions++;
+}
+
+static void retire_region(struct process_mmap_region *region) {
+    struct process_file_content *c=region->shared;
+    region->used=false;
+    if (!c) return;
+    region->shared=NULL;
+    c->mapped_regions--;
+    if (region->may_write) c->writable_regions--;
+    (void)content_release(c);
+}
+
+static void forget_file_aliases(struct process *,uint64_t,uint64_t);
 
 static void cleanup_process_mappings(struct process *process) {
     if (process == NULL) {
         return;
     }
 
+    forget_file_aliases(process,USER_MMAP_BASE,USER_MMAP_LIMIT);
     /* Publish each removed mapping before a service window. No freed frame
      * remains in the live tracking prefix, including failure/rollback cleanup. */
     unsigned batch=0;
     while(process->mapping_count) {
         if(process->private_retiring) {
-            uint64_t page=process->mappings[process->mapping_count-1].virtual_address;
+            uint64_t page=mapping_at(process,process->mapping_count-1)->virtual_address;
             if(!process_unmap_tracked_page_checked(process,page))for(;;)PROCESS_ARCH_HALT();
         } else process_unmap_mapping_at(process,process->mapping_count-1);
         if(!(++batch&31))process_service_checkpoint();
     }
     struct process_mapping *retired=process->mappings;
     process->mappings=NULL;
+    struct mapping_extension *extra=process->extra_mappings;
+    process->extra_mappings=NULL;
+    if(extra) {
+        while(extra->allocated) kfree(extra->chunks[--extra->allocated]);
+        kfree(extra);
+    }
     if(retired) kfree(retired);
     for (uint64_t i = 0; i < PROCESS_MAX_MMAP_REGIONS; i++) {
-        process->mmap_regions[i].used = false;
+        if (process->mmap_regions[i].used) retire_region(&process->mmap_regions[i]);
     }
     process->mmap_next = USER_MMAP_BASE;
 }
@@ -2212,13 +2247,13 @@ void process_refresh_mappings(struct process *process) {
     vmm_refresh_kernel_mappings(process->address_space);
     for (uint64_t i = 0; i < process->mapping_count; i++) {
         if(!(i&31))process_service_checkpoint();
-        if (process->mappings[i].physical_address == 0) {
+        if (mapping_at(process,i)->physical_address == 0) {
             continue;
         }
         (void)vmm_ensure_page_in_space(process->address_space,
-            process->mappings[i].virtual_address,
-            process->mappings[i].physical_address,
-            process->mappings[i].flags);
+            mapping_at(process,i)->virtual_address,
+            mapping_at(process,i)->physical_address,
+            mapping_at(process,i)->flags & ~PROCESS_MAPPING_SHARED);
     }
     process_service_end(scope);
     process_latency_end(LATENCY_PROCESS_REFRESH,span);
@@ -2458,8 +2493,42 @@ static void process_release_thread_tls(struct process_user_thread *thread) {
     thread->tls_base=0;thread->tls_thread_pointer=0;
 }
 
+/* Copy the interpreter and its single optional argument while the file
+ * snapshot is held. Each interpreter then goes through a fresh, admitted
+ * executable lookup. No pointer into filesystem storage crosses scopes. */
+#define SCRIPT_DEPTH 4
+#define SCRIPT_LINE 256
+struct interpreter_line {
+    char text[SCRIPT_LINE];
+    const char *path,*argument;
+};
+enum { LOAD_INTERPRETER=1 };
+static int64_t parse_interpreter(struct interpreter_line *line,const uint8_t *data,uint64_t size) {
+    if(size<2 || data[0]!='#' || data[1]!='!') return SRV_ERR_NOEXEC;
+    if(!line) return SRV_ERR_LOOP;
+    unsigned end=2;
+    while(end<size && end<SCRIPT_LINE && data[end]!='\n') {
+        if(!data[end]) return SRV_ERR_NOEXEC;
+        line->text[end]=(char)data[end];
+        end++;
+    }
+    if(end==SCRIPT_LINE) return SRV_ERR_NOEXEC;
+    if(end>2 && line->text[end-1]=='\r') end--;
+    while(end>2 && (line->text[end-1]==' ' || line->text[end-1]=='\t')) end--;
+    line->text[end]=0;
+    char *p=line->text+2;
+    while(*p==' ' || *p=='\t') p++;
+    if(*p!='/') return SRV_ERR_NOEXEC;
+    line->path=p;
+    while(*p && *p!=' ' && *p!='\t') p++;
+    if(*p) *p++=0;
+    while(*p==' ' || *p=='\t') p++;
+    line->argument=*p?p:NULL;
+    return LOAD_INTERPRETER;
+}
+
 struct process_exec_view { const struct vfs_node *node;const uint8_t *data;uint64_t size; };
-static int64_t load_elf_image_source(const char *path, struct process *process, uint64_t stack_top, uint64_t *entry_out,const struct process_exec_view *view) {
+static int64_t load_elf_image_source(const char *path, struct process *process, uint64_t stack_top, uint64_t *entry_out,const struct process_exec_view *view,struct interpreter_line *script) {
     if (process == NULL || process->address_space != 0) {
         return SRV_ERR_NOMEM;
     }
@@ -2487,11 +2556,11 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     }
 
     if (!validate_elf(data, size, &header)) {
-        if(!view)console_printf("run: invalid executable: %s\n", path);
+        error=view?SRV_ERR_NOEXEC:parse_interpreter(script,data,size);
         if(!view)vfs_release_data(node, data);
         vmm_destroy_address_space(process->address_space);
         process->address_space = 0;
-        return SRV_ERR_NOEXEC;
+        return error;
     }
 
     const struct elf64_program_header *programs =
@@ -2566,11 +2635,11 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     return 0;
 }
 
-static int64_t load_elf_image_checked_impl(const char *path,struct process *p,uint64_t top,uint64_t *entry) {
-    return load_elf_image_source(path,p,top,entry,NULL);
+static int64_t load_elf_image_checked_impl(const char *path,struct process *p,uint64_t top,uint64_t *entry,struct interpreter_line *script) {
+    return load_elf_image_source(path,p,top,entry,NULL,script);
 }
 
-static int64_t load_elf_image_checked(const char *path,struct process *process,uint64_t stack_top,uint64_t *entry_out) {
+static int64_t load_elf_image_checked(const char *path,struct process *process,uint64_t stack_top,uint64_t *entry_out,struct interpreter_line *script) {
     struct process_latency_span span=process_latency_begin();
     struct process_service_scope scope=process_service_begin();
     char logical[PROCESS_PATH_MAX],storage[PROCESS_PATH_MAX];
@@ -2586,7 +2655,7 @@ static int64_t load_elf_image_checked(const char *path,struct process *process,u
     if(result>=0) result=vfs_namespace_system_path(logical,storage,sizeof(storage));
     if(result>=0 && current && current->credentials.uid)
         result=vfs_check_access(storage,current->credentials.uid,current->credentials.gid,1);
-    if(result>=0) result=load_elf_image_checked_impl(storage,process,stack_top,entry_out);
+    if(result>=0) result=load_elf_image_checked_impl(storage,process,stack_top,entry_out,script);
     process_service_end(scope);
     process_latency_end(LATENCY_PROCESS_IMAGE,span);return result;
 }
@@ -2612,7 +2681,7 @@ static struct process_service_scope process_spawn_image_scope(struct process *pa
 #endif
     return scope;
 }
-static int64_t load_spawn_image_checked(struct process *parent,struct process *child,const char *path) {
+static int64_t load_spawn_image_checked(struct process *parent,struct process *child,const char *path,struct interpreter_line *script) {
     char snapshot[PROCESS_PATH_MAX]={0};
     struct process_latency_span span=process_latency_begin();
     /* Resolve while the parent is admitted, then keep IRQs masked over the
@@ -2636,15 +2705,61 @@ static int64_t load_spawn_image_checked(struct process *parent,struct process *c
 #if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PROCESS_SERVICE_HOST_TEST)
         if(parent && !scope.held) result=SRV_ERR_IO;
 #endif
-        if(result>=0) result=snapshot[0]?load_elf_image_checked_impl(snapshot,child,USER_STACK_TOP,&child->entry):SRV_ERR_NAMETOOLONG;
+        if(result>=0) result=snapshot[0]?load_elf_image_checked_impl(snapshot,child,USER_STACK_TOP,&child->entry,script):SRV_ERR_NAMETOOLONG;
         process_service_end(scope);
     }
     process_irq_restore(irq);
     process_latency_end(LATENCY_PROCESS_IMAGE,span);return result;
 }
 
-static bool load_elf_image(const char *path, struct process *process, uint64_t stack_top, uint64_t *entry_out) {
-    return load_elf_image_checked(path,process,stack_top,entry_out)==0;
+/* Replace argv[0] at each script boundary. The script operand is its
+ * invocation path (including a .bin alias), never caller-controlled argv[0].
+ * The final vector copy charges the expanded arguments and original env. */
+static int64_t load_program(struct process *parent,struct process *image,const char *path,
+    uint64_t argc,const char *const *argv,uint64_t envc,const char *const *envp) {
+    struct interpreter_line chain[SCRIPT_DEPTH];
+    const char *expanded[PROCESS_MAX_ARGS];
+    for(unsigned depth=0;;depth++) {
+        struct interpreter_line *line=depth<SCRIPT_DEPTH?&chain[depth]:NULL;
+        int64_t rc=parent?load_spawn_image_checked(parent,image,path,line):
+            load_elf_image_checked(path,image,USER_STACK_TOP,&image->entry,line);
+        if(rc!=LOAD_INTERPRETER) {
+            if(rc) return rc;
+            if(depth) {
+                set_process_name(image,path);
+                (void)copy_process_path(image->executable_path,sizeof(image->executable_path),path);
+            }
+            return setup_process_vectors(image,argc,argv,envc,envp);
+        }
+        if(!argc || !argv || argc>PROCESS_MAX_ARGS) return SRV_ERR_2BIG;
+        unsigned extra=line->argument?2:1;
+        if(argc+extra>PROCESS_MAX_ARGS) return SRV_ERR_2BIG;
+        for(unsigned n=argc;n>1;n--) expanded[n-1+extra]=argv[n-1];
+        expanded[0]=line->path;
+        if(line->argument) expanded[1]=line->argument;
+        expanded[extra]=path;
+        argc+=extra;
+        argv=expanded;
+        path=line->path;
+    }
+}
+
+static bool load_command_line(struct process *image,const char *path,const char *args) {
+    char text[PROCESS_ARGS_MAX];
+    const char *values[PROCESS_MAX_ARGS]={path};
+    unsigned argc=1;
+    text[0]=0;
+    if(args && *args && !copy_process_path(text,sizeof(text),args)) return false;
+    uint64_t cursor=0;
+    while(text[cursor]) {
+        while(text[cursor]==' ' || text[cursor]=='\t') cursor++;
+        if(!text[cursor]) break;
+        if(argc==PROCESS_MAX_ARGS) return false;
+        char *value;
+        cursor=parse_argument(text,cursor,&value);
+        values[argc++]=value;
+    }
+    return !load_program(NULL,image,path,argc,values,0,NULL);
 }
 
 static const char *process_state(const struct process *process) {
@@ -2761,8 +2876,7 @@ bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsig
         return false;
     }
 
-    if (!load_elf_image(path, process, USER_STACK_TOP, &process->entry) ||
-        !setup_process_arguments(process, path, args != NULL ? args : "") ||
+    if (!load_command_line(process,path,args) ||
         process_prepare_image(process) < 0) {
         cleanup_process_address_space(process);
         release_process(process);
@@ -2799,8 +2913,7 @@ int64_t process_spawn_elf_args(const char *path, const char *args) {
         return -1;
     }
 
-    if (!load_elf_image(path, child, USER_STACK_TOP, &child->entry) ||
-        !setup_process_arguments(child, path, args) || process_prepare_image(child) < 0) {
+    if (!load_command_line(child,path,args) || process_prepare_image(child) < 0) {
         cleanup_process_address_space(child);
         release_process(child);
         return -1;
@@ -2853,8 +2966,7 @@ int64_t process_spawn_elf_args_redirect(const char *path,
         return -1;
     }
 
-    if (!load_elf_image(path, child, USER_STACK_TOP, &child->entry) ||
-        !setup_process_arguments(child, path, args) || process_prepare_image(child) < 0 ||
+    if (!load_command_line(child,path,args) || process_prepare_image(child) < 0 ||
         !process_set_stdout_redirect(child, stdout_path, append)) {
         cleanup_process_address_space(child);
         release_process(child);
@@ -2937,8 +3049,12 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     }
 
     child->private_build=view!=NULL;
-    int64_t error=view?load_elf_image_source(path,child,USER_STACK_TOP,&child->entry,view):load_spawn_image_checked(parent,child,path);
-    if(!error && !setup_process_vectors(child,argc,argv,envc,envp)) error=SRV_ERR_NOMEM;
+    int64_t error;
+    if(view) {
+        /* The private fast path admits only prevalidated ELF images. */
+        error=load_elf_image_source(path,child,USER_STACK_TOP,&child->entry,view,NULL);
+        if(!error) error=setup_process_vectors(child,argc,argv,envc,envp);
+    } else error=load_program(parent,child,path,argc,argv,envc,envp);
     if(!error) error=process_prepare_image(child);
     if(!error && (signal_flags&SRV_EXEC_INHERIT_FILES)) {
         error=process_inherit_files(child,parent);
@@ -3072,6 +3188,8 @@ static void move_process_image(struct process *destination, struct process *sour
     destination->mapping_count = load_process_u64(&source->mapping_count);
     if(source->peak_mapped_bytes>destination->peak_mapped_bytes)
         destination->peak_mapped_bytes=source->peak_mapped_bytes;
+    destination->extra_mappings=source->extra_mappings;
+    source->extra_mappings=NULL;
     destination->mappings=source->mappings;
     source->mappings=NULL;
 
@@ -3120,8 +3238,7 @@ int64_t process_exec_replace(const char *path,
     }
     image->stack_top = USER_STACK_TOP;
 
-    int64_t error=load_elf_image_checked(path,image,USER_STACK_TOP,&image->entry);
-    if (!error && !setup_process_vectors(image,argc,argv,envc,envp)) error=SRV_ERR_NOMEM;
+    int64_t error=load_program(NULL,image,path,argc,argv,envc,envp);
     if (!error) error=process_prepare_image(image);
     if (error) {
         cleanup_process_address_space(image);
@@ -3142,6 +3259,7 @@ int64_t process_exec_replace(const char *path,
     process_irq_restore(commit_irq);
     cleanup_process_address_space(process);
     move_process_image(process, image);
+    if(image->executable_path[0]) path=image->executable_path;
     set_process_name(process, path);
     (void)copy_process_path(process->executable_path, sizeof(process->executable_path), path);
     fpu_init_state(&process->fpu);
@@ -3158,6 +3276,7 @@ int64_t process_exec_replace(const char *path,
     if ((signal_flags & SRV_EXEC_SET_SIGNAL_MASK) != 0) {
         process->main_signal_mask = signal_mask;
     }
+    path=process->executable_path;
     kfree(image);
 
     close_cloexec_files(process);
@@ -3199,21 +3318,31 @@ static void background_process_thread(void *arg) {
     }
     release_process_runtime(process);
     process_notify_parent_child_exit(process);
+    uint64_t parent=process->parent_pid;
     bool atomic=process->private_retiring;
     /* No access to process after publication: another thread may reap it. */
     process->reapable = true;
+    event_child_exit(parent);
     scheduler_wake_all(&process_wait_queue);
     if(atomic)scheduler_exit_current();
 }
 
-/* Eager cloning is intentional for the first CLI fork profile. There is no
- * shared writable page or COW ownership to retire on a failed reservation. */
+/* Private frames are copied eagerly. Pin shared content before cloning
+ * PTEs so partial fork cleanup uses the same ownership rules as exit. */
 static bool process_clone_address_space_impl(struct process *child,const struct process *parent) {
     if(!vmm_create_address_space(&child->address_space)) return false;
+    copy_bytes((uint8_t *)child->mmap_regions,(const uint8_t *)parent->mmap_regions,sizeof(child->mmap_regions));
+    for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++)
+        if(child->mmap_regions[i].used) retain_region(&child->mmap_regions[i]);
     for(uint64_t i=0;i<parent->mapping_count;i++) {
-        const struct process_mapping *source=&parent->mappings[i];
+        const struct process_mapping *source=mapping_at(parent,i);
+        if(source->flags & PROCESS_MAPPING_SHARED) {
+            if(!map_image_frame(child,source->virtual_address,source->flags & ~PROCESS_MAPPING_SHARED,
+                                true,source->physical_address)) return false;
+            continue;
+        }
         if(!map_process_page(child,source->virtual_address,source->flags)) return false;
-        const struct process_mapping *target=&child->mappings[child->mapping_count-1];
+        const struct process_mapping *target=mapping_at(child,child->mapping_count-1);
         copy_bytes(pmm_phys_to_virt(target->physical_address),pmm_phys_to_virt(source->physical_address),PAGE_SIZE);
     }
     return true;
@@ -3250,7 +3379,6 @@ int64_t process_fork(const struct isr_frame *frame) {
     child->tls_align=parent->tls_align;child->tls_base=parent->tls_base;
     child->tls_thread_pointer=parent->tls_thread_pointer;
     copy_bytes(child->tls_template,parent->tls_template,sizeof(child->tls_template));
-    copy_bytes((uint8_t *)child->mmap_regions,(const uint8_t *)parent->mmap_regions,sizeof(child->mmap_regions));
     child->mmap_next=parent->mmap_next;
     child->signal_catch_mask=parent->signal_catch_mask;
     child->signal_ignore_mask=parent->signal_ignore_mask;
@@ -3311,8 +3439,7 @@ bool process_start_background(const char *path) {
         return false;
     }
 
-    if (!load_elf_image(path, process, USER_STACK_TOP, &process->entry) ||
-        !setup_process_arguments(process, path, "") || process_prepare_image(process) < 0) {
+    if (!load_command_line(process,path,"") || process_prepare_image(process) < 0) {
         cleanup_process_address_space(process);
         release_process(process);
         return false;
@@ -3352,6 +3479,9 @@ static int64_t process_posix_spawn_actions(struct process *child,
             if(result<0) return result;
             /* Spawn's same-FD action also clears CLOEXEC, unlike plain dup2. */
             (void)process_file_set_fd_flags(child,(uint64_t)a->new_fd,0);
+        } else if(a->type==SRV_SPAWN_FILE_ACTION_CHDIR) {
+            int64_t result=process_path_context_for(child,SRV_PATH_CHDIR,a->path,NULL,0);
+            if(result<0) return result;
         } else if(a->type==SRV_SPAWN_FILE_ACTION_OPEN) {
             char path[PROCESS_PATH_MAX];
             int64_t result=process_path_context_for(child,SRV_PATH_RESOLVE,a->path,path,sizeof(path));
@@ -3494,8 +3624,7 @@ static int64_t process_spawn_background_elf_args_quiet_pipe(const char *path, co
         return -1;
     }
 
-    if (!load_elf_image(path, process, USER_STACK_TOP, &process->entry) ||
-        !setup_process_arguments(process, path, args != NULL ? args : "") ||
+    if (!load_command_line(process,path,args) ||
         process_prepare_image(process) < 0 ||
         (ticket && !process_pipe_handoff_install(lifetime_find(lifetime),process,ticket))) {
         if(ticket) (void)cleanup_process_files(process);
@@ -3555,8 +3684,7 @@ int64_t process_spawn_background_elf_args_fds(const char *path,
         return -1;
     }
 
-    if (!load_elf_image(path, process, USER_STACK_TOP, &process->entry) ||
-        !setup_process_arguments(process, path, args != NULL ? args : "") ||
+    if (!load_command_line(process,path,args) ||
         process_prepare_image(process) < 0 ||
         !process_configure_stdio_fds(process, parent, stdin_fd, stdout_fd, -1)) {
         cleanup_process_address_space(process);
@@ -4329,6 +4457,14 @@ uint64_t process_current_kill_status(void) {
     return 128 + signal;
 }
 
+/* Keep projected namespace paths and filesystem spelling intact. For a
+ * directory link, subsequent ".." and getcwd must use its physical parent. */
+static bool directory_link(const char *logical,const char *storage) {
+    if(process_path_equal(logical,storage)) return false;
+    char entry[PROCESS_PATH_MAX];
+    return !vfs_namespace_nofollow(logical,entry,sizeof(entry)) && !process_path_equal(entry,storage);
+}
+
 /* Resolve every traversed component before folding dot/dot-dot. A regular
  * file followed by /.. must fail, not escape into its parent. The final name
  * may be absent so create operations can use the same checked resolver. */
@@ -4375,6 +4511,10 @@ static int64_t process_path_context_for(struct process *process,uint64_t operati
                 if(!node && operation==SRV_PATH_RESOLVE_DIRECTORY && !path[next]) continue;
                 if(!node) return SRV_ERR_NOENT;
                 if(node->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
+                if(directory_link(resolved,storage)) {
+                    copy_process_path(resolved,sizeof(resolved),storage);
+                    length=0;while(resolved[length]) length++;
+                }
                 if(process->credentials.uid) {
                     error=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,1);
                     if(error<0) return error;
@@ -4392,7 +4532,7 @@ static int64_t process_path_context_for(struct process *process,uint64_t operati
                 error=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,1);
                 if(error<0) return error;
             }
-            copy_process_path(process->cwd,sizeof(process->cwd),resolved);
+            copy_process_path(process->cwd,sizeof(process->cwd),directory_link(resolved,storage)?storage:resolved);
             copy_process_path(process->cwd_storage,sizeof(process->cwd_storage),storage);
             return 0;
         }
@@ -4480,6 +4620,7 @@ static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool ter
 #if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_STREAM_PROCESS_HOST_TEST)
     if(file_stream_owned(p->stream_instance)) goto done;
 #endif
+    event_retire(p);
     p->credentials=(struct process_credentials){.uid=uid,.gid=gid};
     if(name) {
         p->local_name=*name;
@@ -4571,7 +4712,7 @@ static int64_t process_thread_create_impl(uint64_t entry, uint64_t arg, uint64_t
     }
     if (thread == NULL) {
         process_irq_restore(irq);
-        return -1;
+        return SRV_ERR_AGAIN;
     }
 
     uint64_t tid = process->next_thread_id++;
@@ -4634,12 +4775,12 @@ bool process_try_thread_create_private(uint64_t entry,uint64_t arg,uint64_t stac
     for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++)if(p->user_threads[i].used)goto refused;
     int64_t code=process_mapping_index(p,entry&~(PAGE_SIZE-1));
     int64_t stack=process_mapping_index(p,(stack_top-8)&~(PAGE_SIZE-1));
-    if(code<0 || stack<0 || !(p->mappings[code].flags&VMM_PAGE_USER) ||
-       (p->mappings[code].flags&VMM_PAGE_NO_EXECUTE) ||
-       (p->mappings[stack].flags&(VMM_PAGE_USER|VMM_PAGE_WRITABLE))!=(VMM_PAGE_USER|VMM_PAGE_WRITABLE))goto refused;
+    if(code<0 || stack<0 || !(mapping_at(p,code)->flags&VMM_PAGE_USER) ||
+       (mapping_at(p,code)->flags&VMM_PAGE_NO_EXECUTE) ||
+       (mapping_at(p,stack)->flags&(VMM_PAGE_USER|VMM_PAGE_WRITABLE))!=(VMM_PAGE_USER|VMM_PAGE_WRITABLE))goto refused;
     uint64_t physical=0;
-    if(!vmm_virt_to_phys_in_space(p->address_space,entry&~(PAGE_SIZE-1),&physical) || physical!=p->mappings[code].physical_address ||
-       !vmm_virt_to_phys_in_space(p->address_space,(stack_top-8)&~(PAGE_SIZE-1),&physical) || physical!=p->mappings[stack].physical_address)goto refused;
+    if(!vmm_virt_to_phys_in_space(p->address_space,entry&~(PAGE_SIZE-1),&physical) || physical!=mapping_at(p,code)->physical_address ||
+       !vmm_virt_to_phys_in_space(p->address_space,(stack_top-8)&~(PAGE_SIZE-1),&physical) || physical!=mapping_at(p,stack)->physical_address)goto refused;
     *result=process_thread_create_impl(entry,arg,stack_top,flags,false);process_irq_restore(irq);return true;
 refused:
     process_irq_restore(irq);return false;
@@ -5183,15 +5324,41 @@ static void content_revoke_append(struct process_file_content *content) {
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)
         if(write_files[i].used && write_files[i].content==content)write_revoke_append(&write_files[i]);
 }
-static void content_mutated(struct process_file_content *content) {
+static void content_mark_dirty(struct process_file_content *content) {
     if(!content->dirty_generation)content->dirty_generation=1;
     else if(content->dirty_generation!=UINT64_MAX)content->dirty_generation++;
     if(content->dirty_generation==UINT64_MAX)content_revoke_append(content);
     content->dirty=true;
 }
+/* One content object per file. A directory watch sees only the spelling
+ * used by this description. Direct watches follow all aliases. */
+static void content_notify(const struct process_file_content *c,const char *path,uint32_t kind) {
+    if(c->unlinked) return;
+    process_watch_publish(path,kind,NULL);
+    if(!c->node || !c->node->alias_next) return;
+    const struct vfs_node *a=c->node;
+    do {
+        if(!process_path_equal(a->path,path)) process_watch_publish(a->path,kind|FS_WATCH_SELF,NULL);
+        a=a->alias_next;
+    } while(a && a!=c->node);
+}
+static void content_changed_at(struct process_file_content *content,const char *path) {
+    content_mark_dirty(content);
+    content_notify(content,path,SRV_WATCH_CHANGE);
+}
+static void content_mutated(struct process_file_content *content) {
+    content_changed_at(content,content->path);
+}
+#include "process_cache.inc"
+
 static struct process_file_content *content_find(const char *path) {
-    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++)
-        if(file_contents[i].refs && !file_contents[i].unlinked && process_path_equal(file_contents[i].path,path)) return &file_contents[i];
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) {
+        struct process_file_content *c=&file_contents[i];
+        if(!c->refs || c->unlinked) continue;
+        if(process_path_equal(c->path,path)) return c;
+        for(const struct vfs_node *a=c->node?c->node->alias_next:NULL;a && a!=c->node;a=a->alias_next)
+            if(process_path_equal(a->path,path)) return c;
+    }
     return NULL;
 }
 void process_revoke_reserved_append_path(const char *path) {
@@ -5220,7 +5387,7 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES+PROCESS_MAX_READ_FILES;i++) if(!file_contents[i].refs) {
         content=&file_contents[i];
         *content=(struct process_file_content){.refs=1,.node=node,.data=data,.size=size,
-            .dirty_generation=1,.committed_size=size};
+            .dirty_generation=1,.committed_size=size,.cached=!data && size>CACHE_THRESHOLD};
         if(copy_process_path(content->path,sizeof(content->path),path)) {
             content->diagnostic_identity=sync_timing_content_identity();return content;
         }
@@ -5232,6 +5399,10 @@ static struct process_file_content *content_acquire(const struct vfs_node *node,
 static int64_t content_flush_observed(struct process_file_content *content,uint64_t index,bool observe) {
     uint64_t irq=process_irq_save();
     if(content->writeback.active) {process_irq_restore(irq);return SRV_ERR_BUSY;}
+    if(content->cached) {
+        int64_t rc=cache_flush(content);
+        process_irq_restore(irq);return rc;
+    }
     if(content->unlinked || content->failed || !content->dirty) {
         bool timed=observe && sync_timing_content_begin(index,content->diagnostic_identity,
             content->unlinked?content->orphan_metadata.inode:content->node?content->node->metadata.inode:0,content->size);
@@ -5262,7 +5433,9 @@ static int64_t content_flush_observed(struct process_file_content *content,uint6
         content->failed=!retryable;
     } else {
         content->committed_size=size;
-        content->dirty=content->dirty_generation!=generation;
+        /* User stores bypass content_mutated. Keep writable mappings in
+         * the sync set until the final writable view is retired. */
+        content->dirty=content->writable_regions || content->dirty_generation!=generation;
     }
     struct sync_content_prefix prefix={.valid=1,.start_generation=generation,
         .end_generation=content->dirty_generation,.live_size=content->size,
@@ -5278,6 +5451,19 @@ static int64_t content_flush_observed(struct process_file_content *content,uint6
 static int64_t content_flush(struct process_file_content *content) {
     return content_flush_observed(content,0,false);
 }
+static void content_free_data(struct process_file_content *content) {
+    if(content->cached) {
+        cache_drop(content);
+        content->cached=false;
+    } else if(content->paged) {
+        vmm_file_release(content->data,content->capacity);
+        content->paged=false;
+    } else if(content->data) {
+        if(content->owned) kfree((void *)content->data);
+        else if(content->node) vfs_release_data(content->node,content->data);
+    }
+}
+
 static int64_t content_release(struct process_file_content *content) {
     uint64_t irq=process_irq_save();
     if(!content || !content->refs) {process_irq_restore(irq);return SRV_ERR_BADF;}
@@ -5287,17 +5473,32 @@ static int64_t content_release(struct process_file_content *content) {
      * its old data is freed. A zero refcount would let another pathname reuse
      * this fixed slot before the final free/reset of an IF1 kernel caller. */
     int64_t result=content_flush(content);
-    if(content->data) {
-        if(content->owned) kfree((void *)content->data);
-        else if(content->node) vfs_release_data(content->node,content->data);
-    }
+    content_free_data(content);
     *content=(struct process_file_content){0};process_irq_restore(irq);return result;
 }
+static bool file_open_data(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
+    *data=NULL;*size=0;
+    if (content_find(node->path)) return true;
+    if (!cache_eligible(node,node->size)) return vfs_read_all(node,data,size);
+    *size=node->size;
+#ifndef SRVROS_PROCESS_HOST_TEST
+    vfs_note_read(node);
+#endif
+    return true;
+}
+
+int64_t process_open_node(struct process *process,const struct vfs_node *node) {
+    const uint8_t *data;
+    uint64_t size;
+    if (!node || node->type!=VFS_NODE_FILE || !file_open_data(node,&data,&size)) return SRV_ERR_IO;
+    return process_file_alloc(process,node,data,size);
+}
+
 int64_t process_file_alloc(struct process *process,
     const struct vfs_node *node,
     const uint8_t *data,
     uint64_t size) {
-    if (process == NULL || node == NULL || (data == NULL && size != 0)) {
+    if (process == NULL || node == NULL || (data == NULL && size != 0 && !cache_eligible(node,size))) {
         return -1;
     }
 
@@ -5352,6 +5553,7 @@ int64_t process_file_alloc(struct process *process,
     file->handle = handle;
     file->flags = 0;
     (void)copy_process_path(file->path, sizeof(file->path), node->path);
+    content_notify(content,node->path,SRV_WATCH_OPEN|(read->directory?SRV_WATCH_DIRECTORY:0));
     return (int64_t)(free_index);
 }
 
@@ -5361,6 +5563,11 @@ static struct process_read_file *read_file_at(uint64_t handle) {
     }
     struct process_read_file *file = &read_files[handle - 1];
     return file->used ? file : NULL;
+}
+
+bool process_read_cached(uint64_t handle) {
+    struct process_read_file *read=read_file_at(handle);
+    return read && read->content && read->content->cached;
 }
 
 static void read_file_ref(uint64_t handle) {
@@ -5382,6 +5589,8 @@ static int64_t read_file_close(uint64_t handle) {
     if (file->refs > 0) {
         return 0;
     }
+    if(file->content && !file->content->unlinked)
+        content_notify(file->content,file->path,SRV_WATCH_CLOSE_READ|(file->directory?SRV_WATCH_DIRECTORY:0));
     int64_t result=content_release(file->content);
     uint8_t *bytes = (uint8_t *)file;
     for (uint64_t i = 0; i < sizeof(*file); i++) {
@@ -5396,6 +5605,7 @@ static int64_t read_file_close(uint64_t handle) {
 static int64_t directory_next(struct process_read_file *read,struct srv_dirent_info *out,bool metadata) {
     struct srv_dirent entry={0};
     const struct vfs_node *selected=NULL;
+    if(read->content->unlinked) return 0;
     const char *path=read->content->path;
     uint64_t length=0;while(path[length]) length++;
     if(read->offset<2) {
@@ -5414,19 +5624,23 @@ static int64_t directory_next(struct process_read_file *read,struct srv_dirent_i
         read->offset++;
     } else {
         for(;;) {
-            uint64_t index=read->offset-2;
-            const struct vfs_node *node=vfs_node_at(index);
+            uint64_t slot=read->offset-2;
+            const struct vfs_node *node=vfs_next_node(&slot);
             if(!node) {
                 if(path[0]!='/' || path[1]) return 0;
                 char projected[PROCESS_PATH_MAX];
-                int found=vfs_namespace_system_root((unsigned)(index-vfs_count()),projected,sizeof(projected),&node);
+                /* Root projections begin at a fixed cookie independent of
+                 * unrelated insertions or unlinks in the backing VFS. */
+                uint64_t index=slot<VFS_MAX_NODES?0:slot-VFS_MAX_NODES;
+                if(index>UINT32_MAX) return 0;
+                int found=vfs_namespace_system_root((unsigned)index,projected,sizeof(projected),&node);
                 if(found<=0) return found;
-                read->offset++;
+                read->offset=2+VFS_MAX_NODES+index+1;
                 selected=node;entry.inode=node->metadata.inode;entry.type=node->type;
                 if(!copy_process_path(entry.name,sizeof(entry.name),projected[0]=='/'?projected+1:projected)) return SRV_ERR_NAMETOOLONG;
                 break;
             }
-            read->offset++;
+            read->offset=2+slot;
             uint64_t i=0;while(i<length && node->path[i]==path[i]) i++;
             if(i!=length) continue;
             if(length>1) { if(node->path[i]!='/') continue;i++; }
@@ -5485,6 +5699,9 @@ int64_t process_directory(uint64_t operation,uint64_t fd,void *out,uint64_t capa
     if(!file) return SRV_ERR_BADF;
     struct process_read_file *read=file->type==PROCESS_FILE_VFS?read_file_at(file->handle):NULL;
     if(!read || !read->directory) return SRV_ERR_NOTDIR;
+    /* Never resolve a dead dirfd against a reused pathname. */
+    if(read->content->unlinked && (operation==SRV_DIRECTORY_PATH || operation==SRV_DIRECTORY_CHDIR))
+        return SRV_ERR_NOENT;
     const char *path=read->path;
     if(operation==SRV_DIRECTORY_PATH) {
         uint64_t length=0;while(path[length]) length++;
@@ -5552,7 +5769,12 @@ int64_t process_file_read(struct process *process, uint64_t fd, uint8_t *buffer,
 
     uint64_t remaining = offset <= size ? size - offset : 0;
     uint64_t count = length < remaining ? length : remaining;
-    for (uint64_t i = 0; i < count; i++) {
+    struct process_file_content *c=read?read->content:write->content;
+    if (c->cached) {
+        int64_t rc=cache_transfer(c,offset,buffer,NULL,count);
+        if (rc<0) {process_irq_restore(flags);return rc;}
+        count=(uint64_t)rc;
+    } else for (uint64_t i = 0; i < count; i++) {
         buffer[i] = data[offset + i];
     }
     if (write != NULL) {
@@ -5562,6 +5784,7 @@ int64_t process_file_read(struct process *process, uint64_t fd, uint8_t *buffer,
     } else {
         file->offset += count;
     }
+    if(count && !c->unlinked) content_notify(c,read?read->path:write->path,SRV_WATCH_ACCESS);
     process_irq_restore(flags);
     return (int64_t)count;
 }
@@ -5749,29 +5972,82 @@ static void write_file_ref(uint64_t handle) {
     }
 }
 
-static bool ensure_write_capacity(struct process_write_file *file,uint64_t needed) {
-    if(!file || !file->content) return false;
-    struct process_file_content *content=file->content;
-    if(content->owned && needed<=content->capacity) return true;
-    if(content->writeback.active)return false;
-    uint64_t capacity=content->capacity?content->capacity:4096;
+/* A file slot keeps one linear kernel address once promoted. Growing the
+ * window never moves old frames, including aliases held by another process.
+ * No allocation failure may revoke a lease or publish a partial extension. */
+static bool content_reserve(struct process_file_content *content,uint64_t needed,bool shared) {
+    if(content->cached) return false;
     if(needed<content->size) needed=content->size;
-    if(needed>PROCESS_WRITE_BUFFER_MAX) return false;
-    while(capacity<needed) capacity*=2;
-    uint8_t *next=kmalloc(capacity);
-    if(!next) return false;
-    for(uint64_t i=0;i<content->size;i++) next[i]=content->data[i];
-    for(uint64_t i=content->size;i<capacity;i++) next[i]=0;
-    uint64_t irq=process_irq_save();
-    const uint8_t *previous=content->data;bool owned=content->owned;
+    if(needed>INT64_MAX) return false;
+    if(content->owned && needed<=content->capacity && (!shared || content->paged)) return true;
+    if(content->writeback.active) return false;
+    bool paged=shared || content->paged || needed>PROCESS_FILE_HEAP_THRESHOLD;
+    uint64_t capacity=PAGE_SIZE;
+    uint8_t *next;
+    if(paged) {
+        capacity=page_up(needed);
+        uint64_t old=content->paged ? content->capacity : 0;
+        next=vmm_file_extend(content-file_contents,content->data,old,capacity);
+        if(!next) return false;
+    } else {
+        while(capacity<needed) capacity*=2;
+        next=kmalloc(capacity);
+        if(!next) return false;
+        for(uint64_t i=content->size;i<capacity;i++) next[i]=0;
+    }
+    if(!content->paged) {
+        if(content->size) copy_bytes(next,content->data,content->size);
+        content_free_data(content);
+    }
     for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++)
         if(write_files[i].used && write_files[i].content==content)write_files[i].append.valid=false;
-    content->data=next;content->capacity=capacity;content->owned=true;
-    if(previous) {
-        if(owned) kfree((void *)previous);
-        else if(content->node) vfs_release_data(content->node,previous);
+    content->data=next;content->capacity=capacity;content->owned=true;content->paged=paged;
+    return true;
+}
+
+static bool ensure_write_capacity(struct process_write_file *file,uint64_t needed) {
+    if(!file || !file->content) return false;
+    uint64_t irq=process_irq_save();
+    bool ok=content_reserve(file->content,needed,false);
+    process_irq_restore(irq);
+    return ok;
+}
+
+/* Promote only ordinary descriptor I/O. A pinned view or an explicit
+ * append reservation retains its stable backing until released. */
+static int64_t cache_activate(struct process_file_content *c,const struct vfs_node *node) {
+    int64_t rc=content_flush(c);
+    if (rc<0) return rc;
+    content_revoke_append(c);
+    content_free_data(c);
+    c->node=node;c->data=NULL;c->capacity=0;c->owned=false;c->cached=true;
+    return 0;
+}
+
+static int64_t cache_promote(struct process_file_content *c,uint64_t needed) {
+    if (c->cached) return needed>exfat_range_limit(c->node)?SRV_ERR_FBIG:0;
+    if (needed<=CACHE_THRESHOLD || needed<=c->capacity ||
+        c->mapped_regions || c->unlinked) return 0;
+    const struct vfs_node *node=vfs_lookup(c->path);
+    if (!cache_eligible(node,needed)) return 0;
+    if (needed>exfat_range_limit(node)) return SRV_ERR_FBIG;
+    return cache_activate(c,node);
+}
+
+/* Open unlinked files must retain all bytes even if
+ * the original disk extent disappears. Commit the switch only on success. */
+static bool cache_pin(struct process_file_content *c) {
+    if (!c->cached) return true;
+    uint64_t capacity=page_up(c->size?c->size:1);
+    uint8_t *data=vmm_file_extend(c-file_contents,NULL,0,capacity);
+    if (!data) return false;
+    cache_revoke(c);
+    if (cache_transfer(c,0,data,NULL,c->size)!=(int64_t)c->size) {
+        vmm_file_release(data,capacity);return false;
     }
-    process_irq_restore(irq);return true;
+    cache_drop(c);
+    c->cached=false;c->owned=true;c->paged=true;c->data=data;c->capacity=capacity;
+    return true;
 }
 
 #define PROCESS_RESERVED_APPEND_COPY_MAX 65536u
@@ -5795,7 +6071,7 @@ static struct process_write_file *reserved_append_binding(struct process *proces
        !content->data || content->failed || content->unlinked || !content->dirty_generation ||
        content->dirty_generation==UINT64_MAX || content->data!=write->append.data ||
        content->capacity!=write->append.capacity || content->size>write->append.limit ||
-       write->append.limit>content->capacity || write->append.limit>PROCESS_WRITE_BUFFER_MAX)return NULL;
+       write->append.limit>content->capacity)return NULL;
     if(content->writeback.active && (content->writeback.data!=content->data ||
        content->writeback.size>content->size))return NULL;
     return write;
@@ -5808,8 +6084,7 @@ static bool reserved_append_count(struct process *process,struct process_write_f
     if(position!=content->size || position>=process->fsize_limit.current)return false;
     uint64_t amount=requested;
     if(amount>process->fsize_limit.current-position)amount=process->fsize_limit.current-position;
-    if(!amount || amount>write->append.limit-position || position>PROCESS_WRITE_BUFFER_MAX ||
-       amount>PROCESS_WRITE_BUFFER_MAX-position)return false;
+    if(!amount || amount>write->append.limit-position)return false;
     uint64_t base=content->writeback.active?content->writeback.size:content->committed_size;
     if(window && (base>position || position+amount-base>PROCESS_RESERVED_APPEND_WINDOW))return false;
     *count=amount;return true;
@@ -5822,7 +6097,7 @@ int64_t process_file_reserve_append_ram(struct process *process,uint64_t fd,uint
     int64_t result=SRV_ERR_INVAL;
     if(!process || process!=process_current() || !process->allocated || !process->active ||
        !process->image_generation || fd>=PROCESS_MAX_OPEN_FILES ||
-       process->file_generations[fd]==UINT64_MAX || !limit || limit>PROCESS_WRITE_BUFFER_MAX)goto done;
+       process->file_generations[fd]==UINT64_MAX || !limit || limit>INT64_MAX)goto done;
     struct process_file *file=process_file_at(process,fd);
     struct process_write_file *write=file && file->type==PROCESS_FILE_VFS_WRITE?write_file_at(file->handle):NULL;
     if(!write || write->refs!=1 || !write->fresh_exclusive ||
@@ -5930,6 +6205,49 @@ bool process_file_try_reserved_append(struct process *process,uint64_t fd,uint64
     *result=(int64_t)count;process_irq_restore(irq);return true;
 }
 
+static void content_rebase(struct process_file_content *c,const char *old,const struct vfs_node *next) {
+    if(process_path_equal(c->path,old)) {
+        (void)copy_process_path(c->path,sizeof(c->path),next->path);
+        c->node=next;
+    }
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) {
+        struct process_read_file *r=&read_files[i];
+        if(r->used && r->content==c && process_path_equal(r->path,old)) {
+            r->node=next;
+            (void)copy_process_path(r->path,sizeof(r->path),next->path);
+        }
+    }
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) {
+        struct process_write_file *w=&write_files[i];
+        if(w->used && w->content==c && process_path_equal(w->path,old))
+            (void)copy_process_path(w->path,sizeof(w->path),next->path);
+    }
+}
+
+/* Called after the rmdir namespace, access and emptiness checks. libc++
+ * remove_all keeps its directory stream open through unlinkat. Detach just
+ * this directory description from busy checks during the owned removal.
+ * A cwd, active stream or open descendant still prevents removal. */
+int64_t process_remove_empty_directory(const char *path) {
+    const struct vfs_node *node=vfs_lookup(path);
+    if(!node) return SRV_ERR_NOENT;
+    if(node->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
+    struct process_file_content *content=content_find(path);
+    if(content) {
+        if(content->node!=node || content->writeback.active) return SRV_ERR_BUSY;
+        content->orphan_metadata=node->metadata;
+        content->orphan_metadata.nlink=0;
+        content->unlinked=true;
+    }
+    bool busy=process_has_open_vfs_prefix(path);
+    bool ok=!busy && fs_delete_directory(path);
+    if(content) {
+        if(ok || !vfs_lookup(path)) content->node=NULL;
+        else content->unlinked=false;
+    }
+    return busy?SRV_ERR_BUSY:ok?0:SRV_ERR_IO;
+}
+
 int64_t process_unlink_file(const char *path) {
     if(process_stream_busy(path,true))return SRV_ERR_BUSY;
     const struct vfs_node *node=vfs_lookup(path);
@@ -5939,14 +6257,24 @@ int64_t process_unlink_file(const char *path) {
     if(content && content->writeback.active)return SRV_ERR_BUSY;
     content_revoke_append(content);
     struct vfs_metadata metadata=node->metadata;
+    if(content && !cache_pin(content)) return SRV_ERR_NOMEM;
     if(content && !content->owned) {
         struct process_write_file temporary={.content=content};
         if(!ensure_write_capacity(&temporary,content->size)) return SRV_ERR_NOMEM;
     }
+    const struct vfs_node *next=node->alias_next;
+    /* The retained snapshot is independent of the retiring directory slot.
+     * Suppress the backend busy check only during this owned operation. */
+    if(content) content->unlinked=true;
     bool ok=fs_delete_file(path);
+    if(content) content->unlinked=false;
     /* Metadata/flush can fail after the backend removes the live name. Do not
      * leave that content indexed by a pathname which can now be reused. */
     if(content && !vfs_lookup(path)) {
+        if(next) {
+            content_rebase(content,path,next);
+            return ok?0:SRV_ERR_IO;
+        }
         content->unlinked=true;content->node=NULL;content->dirty=false;
         metadata.nlink=0;content->orphan_metadata=metadata;
     }
@@ -5970,39 +6298,38 @@ int64_t process_rename_file(const char *old_path,const char *new_path) {
     if(target && target->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
     if(vfs_namespace_system_protects(old_path) || vfs_namespace_system_protects(new_path)) return SRV_ERR_BUSY;
     if(source==target) return fs_rename(old_path,new_path)?0:SRV_ERR_IO;
+    if(source->alias_next && target && source->metadata.inode==target->metadata.inode) return 0;
+    const struct vfs_node *next=target?target->alias_next:NULL;
     uint64_t source_inode=source->metadata.inode;
     struct vfs_metadata target_metadata=target?target->metadata:(struct vfs_metadata){0};
     struct process_file_content *source_content=content_find(old_path),*target_content=content_find(new_path);
     if((source_content && source_content->writeback.active) ||
        (target_content && target_content->writeback.active))return SRV_ERR_BUSY;
+    if(target_content && !cache_pin(target_content)) return SRV_ERR_NOMEM;
     struct process_file_content *contents[2]={source_content,target_content};
     content_revoke_append(source_content);content_revoke_append(target_content);
     /* Promote retained backend snapshots before their directory slots can be
      * retired or reused. OOM leaves both names and contents unchanged. */
-    for(unsigned i=0;i<2;i++) if(contents[i] && !contents[i]->owned) {
+    for(unsigned i=0;i<2;i++) if(contents[i] && !contents[i]->owned && !contents[i]->cached) {
         struct process_write_file temporary={.content=contents[i]};
         if(!ensure_write_capacity(&temporary,contents[i]->size)) return SRV_ERR_NOMEM;
     }
     if(source_content && content_flush(source_content)<0) return SRV_ERR_IO;
     bool published=false;
+    if(source_content) source_content->unlinked=true;
+    if(target_content) target_content->unlinked=true;
     bool ok=target?fs_replace_file(old_path,new_path,&published):fs_rename(old_path,new_path);
+    if(source_content) source_content->unlinked=false;
+    if(target_content) target_content->unlinked=false;
     const struct vfs_node *renamed=vfs_lookup(new_path);
     if(!target) published=!vfs_lookup(old_path) && renamed && renamed->metadata.inode==source_inode;
     if(published) {
-        if(target_content) {
+        if(target_content && next) content_rebase(target_content,new_path,next);
+        else if(target_content) {
             target_content->unlinked=true;target_content->node=NULL;target_content->dirty=false;
             target_metadata.nlink=0;target_content->orphan_metadata=target_metadata;
         }
-        if(source_content) {
-            (void)copy_process_path(source_content->path,sizeof(source_content->path),new_path);
-            source_content->node=renamed;
-            for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) if(read_files[i].used && read_files[i].content==source_content) {
-                read_files[i].node=renamed;
-                (void)copy_process_path(read_files[i].path,sizeof(read_files[i].path),new_path);
-            }
-            for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) if(write_files[i].used && write_files[i].content==source_content)
-                (void)copy_process_path(write_files[i].path,sizeof(write_files[i].path),new_path);
-        }
+        if(source_content) content_rebase(source_content,old_path,renamed);
     }
     return ok?0:SRV_ERR_IO;
 }
@@ -6011,7 +6338,7 @@ static int64_t process_file_open_write_raw(struct process *process,const char *p
 
 int64_t process_file_open_flags(struct process *process,const char *path,uint64_t flags) {
     if(!(flags&(SRV_OPEN_READ|SRV_OPEN_WRITE)) ||
-        (flags&~(SRV_OPEN_READ|SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_TRUNC|SRV_OPEN_APPEND|SRV_OPEN_NONBLOCK|SRV_OPEN_EXCL|SRV_OPEN_CLOEXEC|SRV_OPEN_DIRECTORY|SRV_OPEN_PERMISSIONS|SRV_OPEN_MODE_MASK))) return SRV_ERR_INVAL;
+        (flags&~(SRV_OPEN_READ|SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_TRUNC|SRV_OPEN_APPEND|SRV_OPEN_NONBLOCK|SRV_OPEN_EXCL|SRV_OPEN_CLOEXEC|SRV_OPEN_DIRECTORY|SRV_OPEN_NOFOLLOW|SRV_OPEN_PERMISSIONS|SRV_OPEN_MODE_MASK))) return SRV_ERR_INVAL;
     if((flags&SRV_OPEN_MODE_MASK) && !(flags&SRV_OPEN_PERMISSIONS)) return SRV_ERR_INVAL;
     if((flags&SRV_OPEN_DIRECTORY) && (flags&(SRV_OPEN_CREATE|SRV_OPEN_WRITE|SRV_OPEN_TRUNC))) return SRV_ERR_INVAL;
     /* Hold filesystem admission across lookup, exclusive create and descriptor
@@ -6023,7 +6350,11 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
     char logical[PROCESS_PATH_MAX],storage[PROCESS_PATH_MAX];
     int64_t result=process_path_context_for(process,SRV_PATH_RESOLVE,path,logical,sizeof(logical));
     if(result<0) { process_service_end(scope);return result; }
-    result=vfs_namespace_system_path(logical,storage,sizeof(storage));
+    bool exclusive=(flags&(SRV_OPEN_CREATE|SRV_OPEN_EXCL))==(SRV_OPEN_CREATE|SRV_OPEN_EXCL);
+    if(exclusive || (flags&SRV_OPEN_NOFOLLOW)) {
+        result=vfs_namespace_nofollow(logical,storage,sizeof(storage));
+        if(!result && vfs_link_node(storage)) result=exclusive?SRV_ERR_EXIST:SRV_ERR_LOOP;
+    } else result=vfs_namespace_system_path(logical,storage,sizeof(storage));
     if(result<0) { process_service_end(scope);return result; }
 #ifdef SRVROS_PRO121_ORDER
     pro121_order_open(storage);
@@ -6053,7 +6384,7 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
                 (void)process_file_set_fd_flags(process,result,(flags&SRV_OPEN_CLOEXEC)?SRV_FD_CLOEXEC:0);
             }
         }
-        else if(!vfs_read_all(node,&data,&size)) result=SRV_ERR_IO;
+        else if(!file_open_data(node,&data,&size)) result=SRV_ERR_IO;
         else {
             result=process_file_alloc(process,node,data,size);
             if(result<0) result=SRV_ERR_MFILE;
@@ -6096,14 +6427,15 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
     bool trunc = (flags & SRV_OPEN_TRUNC) != 0;
     bool ensure_empty = trunc || (!exists && (flags & SRV_OPEN_CREATE) != 0);
     struct process_file_content *existing_content=content_find(path);
-    if(existing_content && existing_content->writeback.active)return SRV_ERR_BUSY;
+    if(existing_content && (existing_content->writeback.active ||
+       (ensure_empty && existing_content->mapped_regions)))return SRV_ERR_BUSY;
 
     if(exists && (flags & SRV_OPEN_CREATE) && (flags & SRV_OPEN_EXCL)) return SRV_ERR_EXIST;
     if(exists && node->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
     if(exists && node->immutable && (flags&SRV_OPEN_WRITE)) return SRV_ERR_ACCES;
     if (!exists && (flags & SRV_OPEN_CREATE) == 0) return SRV_ERR_NOENT;
 
-    if (exists && !content_find(path) && !vfs_read_all(node, &old_data, &old_size)) {
+    if (exists && !file_open_data(node, &old_data, &old_size)) {
         return SRV_ERR_IO;
     }
 
@@ -6134,7 +6466,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         if(write->content) (void)content_release(write->content);
         *write=(struct process_write_file){0};return SRV_ERR_NOMEM;
     }
-    if((flags&SRV_OPEN_WRITE) && !ensure_write_capacity(write,write->content->size)) {
+    if((flags&SRV_OPEN_WRITE) && !write->content->cached && !ensure_write_capacity(write,write->content->size)) {
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_NOMEM;
     }
     uint64_t mode=(flags&SRV_OPEN_PERMISSIONS)?
@@ -6148,8 +6480,11 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
     }
     if(ensure_empty) {
+        if(!write->content->node) write->content->node=vfs_lookup(path);
+        if(write->content->cached) cache_drop(write->content);
         content_revoke_append(write->content);write->content->size=0;
-        content_mutated(write->content);write->content->dirty=false;write->content->committed_size=0;
+        /* fs_write_file_owned already reported the create or truncation. */
+        content_mark_dirty(write->content);write->content->dirty=false;write->content->committed_size=0;
     }
     write->open_flags=flags;
     write->fresh_exclusive=!exists &&
@@ -6167,6 +6502,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
     file->flags = ((flags & SRV_OPEN_NONBLOCK)?SRV_FD_NONBLOCK:0) |
         ((flags & SRV_OPEN_CLOEXEC)?SRV_FD_CLOEXEC:0);
     (void)copy_process_path(file->path, sizeof(file->path), path);
+    content_notify(write->content,path,SRV_WATCH_OPEN);
     return (int64_t)(free_index);
 }
 
@@ -6226,10 +6562,16 @@ int64_t process_file_write(struct process *process, uint64_t fd, const uint8_t *
     int64_t allowed=process_fsize_write(process,position,length);
     if(allowed<0) { process_irq_restore(flags);return allowed; }
     length=(uint64_t)allowed;
-    if(position>PROCESS_WRITE_BUFFER_MAX || length>PROCESS_WRITE_BUFFER_MAX-position) {
+    if(position>INT64_MAX || length>INT64_MAX-position) {
         process_irq_restore(flags);return SRV_ERR_FBIG;
     }
     uint64_t needed=position+length;
+    int64_t rc=cache_promote(write->content,needed);
+    if(rc<0 || write->content->cached) {
+        if(rc>=0) rc=cache_transfer(write->content,position,NULL,buffer,length);
+        if(rc>0) write->offset=position+(uint64_t)rc;
+        process_irq_restore(flags);return rc;
+    }
     uint64_t retained_count=0;
     bool keep_append=reserved_append_binding(process,fd)==write &&
         reserved_append_count(process,write,length,false,&retained_count) && retained_count==length;
@@ -6247,7 +6589,7 @@ int64_t process_file_write(struct process *process, uint64_t fd, const uint8_t *
         write->content->size = write->offset;
     }
     if(!keep_append)content_revoke_append(write->content);
-    content_mutated(write->content);
+    content_changed_at(write->content,write->path);
     process_irq_restore(flags);
     return (int64_t)length;
 }
@@ -6282,8 +6624,14 @@ int64_t process_file_pread(struct process *process, uint64_t fd, uint8_t *buffer
     uint64_t position=(uint64_t)offset;
     uint64_t count=position<size?size-position:0;
     if (count>length) count=length;
-    for (uint64_t i=0;i<count;i++) buffer[i]=data[position+i];
-    result=(int64_t)count;
+    struct process_file_content *c=NULL;
+    if (file_content_for_fd(file,&c) && c->cached) {
+        result=cache_transfer(c,position,buffer,NULL,count);
+    } else {
+        for (uint64_t i=0;i<count;i++) buffer[i]=data[position+i];
+        result=(int64_t)count;
+    }
+    if(result>0 && c && !c->unlinked) content_notify(c,c->path,SRV_WATCH_ACCESS);
 done:
     process_irq_restore(irq);
     return result;
@@ -6308,17 +6656,22 @@ int64_t process_file_pwrite(struct process *process, uint64_t fd, const uint8_t 
     result=process_fsize_write(process,position,length);
     if(result<0) goto done;
     length=(uint64_t)result;
-    if (position>PROCESS_WRITE_BUFFER_MAX || length>PROCESS_WRITE_BUFFER_MAX-position) {
+    if (position>INT64_MAX || length>INT64_MAX-position) {
         result=SRV_ERR_FBIG; goto done;
     }
     uint64_t end=position+length;
+    result=cache_promote(write->content,end);
+    if(result<0) goto done;
+    if(write->content->cached) {
+        result=cache_transfer(write->content,position,NULL,buffer,length);goto done;
+    }
     if (!ensure_write_capacity(write,end)) { result=SRV_ERR_NOMEM; goto done; }
     /* Reserve first. A failed request must not poison or discard earlier writes.
      * O_APPEND intentionally does not affect a positional write. */
     for (uint64_t i=write->content->size;i<position;i++) ((uint8_t *)write->content->data)[i]=0;
     for (uint64_t i=0;i<length;i++) ((uint8_t *)write->content->data)[position+i]=buffer[i];
     if (end>write->content->size) write->content->size=end;
-    content_revoke_append(write->content);content_mutated(write->content);
+    content_revoke_append(write->content);content_changed_at(write->content,write->path);
     result=(int64_t)length;
 done:
     process_irq_restore(irq);
@@ -6336,6 +6689,14 @@ static struct process_pipe *pipe_at(uint64_t handle) {
     }
     struct process_pipe *pipe = &pipes[handle - 1];
     return pipe->used ? pipe : NULL;
+}
+
+static void pipe_poll_wake(struct process_pipe *pipe) {
+    /* A duplex endpoint has two handles and can also be ready on
+     * disconnection of its peer. Recheck that small group together. */
+    event_notify((uint64_t)(pipe-pipes)+1);
+    event_notify(UINT64_MAX);
+    scheduler_wake_all(&fd_poll_wait_queue);
 }
 
 static uint64_t pipe_alloc(void) {
@@ -6522,7 +6883,7 @@ static void pipe_rights_collect(void) {
         unreachable->rights[PROCESS_PIPE_RIGHTS_QUEUE - 1] = (struct process_pipe_rights){0};
         if (!unreachable->refs && !unreachable->rights[0].used) unreachable->used = false;
         scheduler_wake_all(&pipe_wait_queue);
-        process_file_poll_wake();
+        pipe_poll_wake(unreachable);
         process_irq_restore(irq);
         pipe_rights_release(&pipe_rights_retired);
         irq = process_irq_save();
@@ -6548,7 +6909,7 @@ static void pipe_close(uint64_t handle, bool write_end) {
     /* A disconnected queue is drained by the collector after the enclosing
      * close completes; arbitrary file releases may sleep or reenter. */
     scheduler_wake_all(&pipe_wait_queue);
-    process_file_poll_wake();
+    pipe_poll_wake(pipe);
 }
 
 /* The lifetime table is the authoritative capability store. Its monotonically
@@ -6702,6 +7063,9 @@ static int64_t write_file_close(uint64_t handle) {
         result = SRV_ERR_IO;
     }
 
+    if(!write->content->unlinked)
+        content_notify(write->content,write->path,(write->open_flags&SRV_OPEN_WRITE)?
+            SRV_WATCH_CLOSE_WRITE:SRV_WATCH_CLOSE_READ);
     if(content_release(write->content)<0) result=SRV_ERR_IO;
     uint8_t *bytes = (uint8_t *)write;
     for (uint64_t i = 0; i < sizeof(*write); i++) {
@@ -6719,13 +7083,19 @@ int64_t process_file_truncate(struct process *process, uint64_t fd, uint64_t len
     struct process_write_file *write=write_file_at(file->handle);
     if(!write || !(write->open_flags&SRV_OPEN_WRITE)) goto done;
     if(write->content->writeback.active) {result=SRV_ERR_BUSY;goto done;}
+    if(write->content->mapped_regions && length<write->content->size) {
+        result=SRV_ERR_BUSY;goto done;
+    }
     if(length>write->content->size && length>process->fsize_limit.current) {
         process_fsize_signal(process);result=SRV_ERR_FBIG;goto done;
     }
-    if(length>PROCESS_WRITE_BUFFER_MAX) { result=SRV_ERR_FBIG;goto done; }
+    if(length>INT64_MAX) { result=SRV_ERR_FBIG;goto done; }
+    result=cache_promote(write->content,length);
+    if(result<0) goto done;
+    if(write->content->cached) { result=cache_resize(write->content,length);goto done; }
     if(!ensure_write_capacity(write,length)) { result=SRV_ERR_NOMEM;goto done; }
     for(uint64_t i=write->content->size;i<length;i++) ((uint8_t *)write->content->data)[i]=0;
-    write->content->size=length;content_revoke_append(write->content);content_mutated(write->content);result=0;
+    write->content->size=length;content_revoke_append(write->content);content_changed_at(write->content,write->path);result=0;
 done:
     process_irq_restore(irq);return result;
 }
@@ -7260,7 +7630,7 @@ static int64_t pipe_read_common(struct process *process, uint64_t fd, uint8_t *b
                     }
                 } else {copy_bytes(buffer,pipe->buffer+pipe->read_pos,first);copy_bytes(buffer+first,pipe->buffer,count-first);}
                 pipe->read_pos=(pipe->read_pos+count)%PROCESS_PIPE_CAPACITY;pipe->size-=count;
-                scheduler_wake_all(&pipe_wait_queue);process_file_poll_wake();
+                scheduler_wake_all(&pipe_wait_queue);pipe_poll_wake(pipe);
             }
             process_irq_restore(irq);return (int64_t)count;
 #else
@@ -7301,7 +7671,7 @@ static int64_t pipe_read_common(struct process *process, uint64_t fd, uint8_t *b
             if (consume) {
                 pipe_commit_read(pipe, consume, retired, records);
                 scheduler_wake_all(&pipe_wait_queue);
-                process_file_poll_wake();
+                pipe_poll_wake(pipe);
             }
             process_irq_restore(irq);
             for (unsigned i = 0; i < records; i++) pipe_rights_release(&retired[i]);
@@ -7450,7 +7820,7 @@ static int64_t pipe_write_common(struct process *process, uint64_t fd, const uin
         pipe_publish_write(pipe, count);
         done += count;
         scheduler_wake_all(&pipe_wait_queue);
-        process_file_poll_wake();
+        pipe_poll_wake(pipe);
     }
     result = (int64_t)done;
 out:
@@ -7474,6 +7844,7 @@ struct scheduler_wait_queue *process_file_poll_wait_queue(void) {
 }
 
 void process_file_poll_wake(void) {
+    event_notify(0);
     scheduler_wake_all(&fd_poll_wait_queue);
 }
 
@@ -7529,6 +7900,7 @@ uint64_t process_fd_generation(struct process *process,uint64_t fd) {
     return process_file_at(process,fd)?process->file_generations[fd]:UINT64_MAX;
 }
 static void file_generation_invalidate(struct process *process,uint64_t fd) {
+    event_invalidate(process,fd);
     if(process->file_generations[fd]!=UINT64_MAX)process->file_generations[fd]++;
     process_file_poll_wake();
     scheduler_wake_all(&file_lock_wait_queue);
@@ -7538,6 +7910,10 @@ static void file_generation_invalidate(struct process *process,uint64_t fd) {
 int64_t process_file_readable_bytes(struct process *process, uint64_t fd) {
     struct process_file *file = process_file_at(process, fd);
     if (!file) return SRV_ERR_BADF;
+    if(file->type==PROCESS_FILE_INOTIFY) {
+        struct watch_stream *s=inotify_stream(file->handle);
+        return s?(int64_t)inotify_bytes(s):SRV_ERR_BADF;
+    }
     if (file->type == PROCESS_FILE_PIPE_READ || file->type == PROCESS_FILE_PIPE_DUPLEX) {
         struct process_pipe *pipe = pipe_at(file->handle);
         if (!pipe) return SRV_ERR_BADF;
@@ -7571,6 +7947,10 @@ uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events)
         return SRV_POLLNVAL;
     }
 
+    if(file->type==PROCESS_FILE_INOTIFY) {
+        struct watch_stream *s=inotify_stream(file->handle);
+        return !s ? SRV_POLLNVAL : stream_ready(s) ? events&SRV_POLLIN : 0;
+    }
     if (file->type == PROCESS_FILE_STDIO) {
         if (file->handle == 0) {
             return (events & SRV_POLLIN) != 0 ? SRV_POLLIN : 0;
@@ -7715,6 +8095,13 @@ static bool process_file_clone_entry(struct process_file *target, const struct p
         return false;
     }
 
+    if(source->type==PROCESS_FILE_INOTIFY) {
+        struct watch_stream *s=inotify_stream(source->handle);
+        if(!s) return false;
+        s->refs++;
+        *target=*source;
+        return true;
+    }
     if (source->type == PROCESS_FILE_STDIO) {
         uint64_t handle = source->handle;
         uint8_t *bytes = (uint8_t *)target;
@@ -7839,6 +8226,8 @@ static void process_file_release_entry(struct process_file *file) {
             file->type == PROCESS_FILE_NET_CONNECTION ||
             file->type == PROCESS_FILE_NET_UDP)) {
         (void)net_close(file->handle);
+    } else if (file->type == PROCESS_FILE_INOTIFY) {
+        inotify_close(file->handle);
     } else if (file->type == PROCESS_FILE_VFS) {
         read_file_close(file->handle);
     } else if (file->type == PROCESS_FILE_PIPE_READ) {
@@ -7982,7 +8371,7 @@ static int64_t process_file_send_rights_locked(struct process *process, uint64_t
     }
 
     pipe_rights_present = true;
-    process_file_poll_wake();
+    pipe_poll_wake(pipe);
     return 0;
 }
 
@@ -8082,7 +8471,7 @@ int64_t process_file_recv_rights_checked(struct process *process, uint64_t fd,
             pipe->rights[i - 1] = pipe->rights[i];
         pipe->rights[PROCESS_PIPE_RIGHTS_QUEUE - 1] = (struct process_pipe_rights){0};
         scheduler_wake_all(&pipe_wait_queue);
-        process_file_poll_wake();
+        pipe_poll_wake(pipe);
         process_irq_restore(irq);
         pipe_rights_release(retired);
         kfree(retired);
@@ -8200,7 +8589,7 @@ int64_t process_file_send_message(struct process *process, uint64_t fd,
             }
             pipe_publish_write(pipe, count);
             scheduler_wake_all(&pipe_wait_queue);
-            process_file_poll_wake();
+            pipe_poll_wake(pipe);
             process_irq_restore(irq);
             return (int64_t)count;
         }
@@ -8299,7 +8688,7 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
             if (!(request & SRV_PIPE_MSG_PEEK) && consume) {
                 pipe_commit_read(pipe, consume, retired, records);
                 scheduler_wake_all(&pipe_wait_queue);
-                process_file_poll_wake();
+                pipe_poll_wake(pipe);
             }
             process_irq_restore(irq);
             if (!(request & SRV_PIPE_MSG_PEEK))
@@ -8327,6 +8716,10 @@ fail:
 
 /* Status belongs to an endpoint's open description; CLOEXEC belongs to an FD. */
 static uint64_t *endpoint_status_flags(struct process_file *file) {
+    if(file->type==PROCESS_FILE_INOTIFY) {
+        struct watch_stream *s=inotify_stream(file->handle);
+        return s?&s->status_flags:NULL;
+    }
     if(file->type==PROCESS_FILE_PIPE_READ || file->type==PROCESS_FILE_PIPE_WRITE || file->type==PROCESS_FILE_PIPE_DUPLEX) {
         struct process_pipe *pipe=pipe_at(file->handle);
         return !pipe?NULL:file->type==PROCESS_FILE_PIPE_WRITE?&pipe->write_flags:&pipe->read_flags;
@@ -8353,7 +8746,7 @@ int64_t process_file_get_flags(struct process *process, uint64_t fd) {
             ((write->open_flags&SRV_OPEN_NONBLOCK)?SRV_FD_NONBLOCK:0);
     }
     uint64_t access=file->type==PROCESS_FILE_STDIO?(file->handle==0?SRV_FD_READ:SRV_FD_WRITE):
-        file->type==PROCESS_FILE_PIPE_READ?SRV_FD_READ:
+        (file->type==PROCESS_FILE_PIPE_READ || file->type==PROCESS_FILE_INOTIFY)?SRV_FD_READ:
         file->type==PROCESS_FILE_PIPE_WRITE?SRV_FD_WRITE:SRV_FD_READ|SRV_FD_WRITE;
     if(file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE) {
         int64_t flags=pty_get_flags(file->handle,file->type==PROCESS_FILE_PTY_MASTER);
@@ -8517,7 +8910,9 @@ static int64_t process_file_close_entry(struct process *process, struct process_
         result = SRV_ERR_IO;
     }
 
-    if (file->type == PROCESS_FILE_VFS) {
+    if(file->type==PROCESS_FILE_INOTIFY) {
+        inotify_close(file->handle);
+    } else if (file->type == PROCESS_FILE_VFS) {
         result=read_file_close(file->handle);
     } else if (file->type == PROCESS_FILE_PIPE_READ) {
         pipe_close(file->handle, false);
@@ -8660,6 +9055,11 @@ int64_t process_file_stat(struct process *process,
     }
     struct process_file *file=process_file_at(process,fd);
     if(!file) return SRV_ERR_BADF;
+    if(file->type==PROCESS_FILE_INOTIFY) {
+        *size_out=0;*type_out=0;
+        if(metadata_out) *metadata_out=(struct vfs_metadata){.inode=file->handle,.mode=0600,.nlink=1};
+        return 0;
+    }
     if(file->type==PROCESS_FILE_STDIO) {
         *size_out=0;*type_out=0;
         if(metadata_out) *metadata_out=(struct vfs_metadata){.inode=file->handle+1,.mode=VFS_MODE_IFCHR|0600,.nlink=1};
@@ -8675,7 +9075,8 @@ int64_t process_file_stat(struct process *process,
 
     struct process_file_content *content=NULL;
     if(file_content_for_fd(file,&content) && content->unlinked) {
-        *size_out=content->size;*type_out=VFS_NODE_FILE;
+        *size_out=content->size;
+        *type_out=(content->orphan_metadata.mode&VFS_MODE_IFMT)==VFS_MODE_IFDIR?VFS_NODE_DIRECTORY:VFS_NODE_FILE;
         if(metadata_out) *metadata_out=content->orphan_metadata;
         return 0;
     }
@@ -8786,7 +9187,7 @@ int64_t process_file_chmod(struct process *process,uint64_t fd,uint64_t mode) {
     }
     if(content->writeback.active)return SRV_ERR_BUSY;
     content_revoke_append(content);
-    if(content->unlinked) { content->orphan_metadata.mode=VFS_MODE_IFREG|(mode&07777);return 0; }
+    if(content->unlinked) { content->orphan_metadata.mode=(content->orphan_metadata.mode&VFS_MODE_IFMT)|(mode&07777);return 0; }
     return vfs_chmod(content->path,mode)?0:SRV_ERR_IO;
 }
 int64_t process_path_utime(const char *path,uint64_t atime,uint64_t mtime) {
@@ -8809,6 +9210,8 @@ int64_t process_file_utime(struct process *process,uint64_t fd,uint64_t atime,ui
     return vfs_utime(content->path,atime,mtime)?0:SRV_ERR_IO;
 }
 
+static void mmap_release_pages(struct process *,uint64_t,uint64_t);
+
 static int64_t process_sbrk_impl(struct process *process, int64_t increment, uint64_t *previous_out) {
     if (process == NULL || previous_out == NULL || process->address_space == 0) {
         return -1;
@@ -8827,21 +9230,19 @@ static int64_t process_sbrk_impl(struct process *process, int64_t increment, uin
             return -1;
         }
         next = previous + amount;
-        uint64_t target_mapped = page_up(next);
-        for (uint64_t page = process->mapped_break; page < target_mapped; page += PAGE_SIZE) {
-            if (!map_process_page(process, page, VMM_PAGE_USER | VMM_PAGE_WRITABLE | VMM_PAGE_NO_EXECUTE)) {
-                return -1;
-            }
-        }
-        process->mapped_break = target_mapped;
     } else {
-        uint64_t amount = (uint64_t)(-increment);
+        uint64_t amount = 0 - (uint64_t)increment;
         if (amount > previous - process->heap_base) {
             return -1;
         }
         next = previous - amount;
     }
 
+    /* The rounded break bounds the reservation. Shrink discards complete
+     * pages only, including any futex waiters attached to their old frames. */
+    if (page_up(next)<process->mapped_break)
+        mmap_release_pages(process,page_up(next),process->mapped_break-page_up(next));
+    process->mapped_break=page_up(next);
     process->program_break = next;
     *previous_out = previous;
     return 0;
@@ -8993,10 +9394,11 @@ static void mmap_forget_range(struct process *process, uint64_t base, uint64_t l
             continue;
         }
         if (overlap_start == region_start && overlap_end == region_end) {
-            region->used = false;
+            retire_region(region);
             continue;
         }
         if (overlap_start == region_start) {
+            region->offset += overlap_end-region_start;
             region->base = overlap_end;
             region->length = region_end - overlap_end;
             continue;
@@ -9009,40 +9411,30 @@ static void mmap_forget_range(struct process *process, uint64_t base, uint64_t l
         uint64_t tail_base = overlap_end;
         uint64_t tail_length = region_end - overlap_end;
         region->length = overlap_start - region_start;
-        (void)mmap_record_region(process, tail_base, tail_length,region->anonymous);
+        struct process_mmap_region *tail=mmap_free_region_slot(process);
+        *tail=*region;
+        tail->offset+=tail_base-region_start;
+        tail->base=tail_base;
+        tail->length=tail_length;
+        retain_region(tail);
     }
 }
 
-static bool mmap_file_source(struct process *process,
-    int64_t fd,
-    const uint8_t **data_out,
-    uint64_t *size_out) {
-    if (data_out == NULL || size_out == NULL || fd < 0) {
-        return false;
-    }
-    struct process_file *file = process_file_at(process, (uint64_t)fd);
-    if (file == NULL) {
-        return false;
-    }
-    if (file->type == PROCESS_FILE_VFS) {
-        struct process_read_file *read = read_file_at(file->handle);
-        if (read == NULL || read->directory) {
-            return false;
+static struct process_file_content *mmap_file_source(struct process *process,
+    int64_t fd,bool *may_write) {
+    struct process_file *file=process_file_at(process,fd);
+    if(!file) return NULL;
+    if(file->type==PROCESS_FILE_VFS) {
+        struct process_read_file *read=read_file_at(file->handle);
+        if(read && !read->directory) return read->content;
+    } else if(file->type==PROCESS_FILE_VFS_WRITE) {
+        struct process_write_file *write=write_file_at(file->handle);
+        if(write && (write->open_flags & SRV_OPEN_READ)) {
+            *may_write=(write->open_flags & SRV_OPEN_WRITE)!=0;
+            return write->content;
         }
-        *data_out = read->content->data;
-        *size_out = read->content->size;
-        return true;
     }
-    if (file->type == PROCESS_FILE_VFS_WRITE) {
-        struct process_write_file *write = write_file_at(file->handle);
-        if (write == NULL) {
-            return false;
-        }
-        *data_out = write->content->data;
-        *size_out = write->content->size;
-        return true;
-    }
-    return false;
+    return NULL;
 }
 
 static bool mmap_protection_valid(uint64_t protection) {
@@ -9069,13 +9461,13 @@ static bool mmap_apply_protection(struct process *process,
     if (index >= process->mapping_count) {
         return false;
     }
-    uint64_t page=process->mappings[index].virtual_address;
+    uint64_t page=mapping_at(process,index)->virtual_address;
     uint64_t irq = process_irq_save();
     if (!vmm_protect_page_in_space(process->address_space, page, page_flags)) {
         process_irq_restore(irq); return false;
     }
     if (!(page_flags & VMM_PAGE_USER)) process_futex_invalidate_page(process, page);
-    process->mappings[index].flags = page_flags;
+    mapping_at(process,index)->flags = page_flags | (mapping_at(process,index)->flags & PROCESS_MAPPING_SHARED);
     process_irq_restore(irq);
     return true;
 }
@@ -9090,6 +9482,45 @@ static void mmap_rollback_pages(struct process *process,uint64_t original_count)
     }
 }
 
+static void mmap_release_pages(struct process *process, uint64_t address, uint64_t mapped_length) {
+    /* Visit each tracked mapping once. Searching the complete table twice
+     * per page made large compositor-buffer teardown quadratic. Removal swaps
+     * in the last entry, so examine that replacement before advancing. Pages
+     * without physical mappings (for example PROT_NONE) need no frame release. */
+    unsigned scanned=0;
+    for (uint64_t index = 0; index < process->mapping_count;) {
+        if(!(++scanned&31))process_service_checkpoint();
+        uint64_t page = mapping_at(process,index)->virtual_address;
+        if (page >= address && page < address + mapped_length) {
+            process_unmap_mapping_at(process, index);
+        } else {
+            index++;
+        }
+    }
+}
+
+#include "process_demand.inc"
+
+static bool share_file_frames(struct process_file_content *c) {
+    if (!c->size || c->writeback.active || c->failed) return false;
+    if (c->cached) {
+        if (!c->mapped_regions) cache_zero_padding(c);
+        return true;
+    }
+    /* Even a small WAL index can grow after the first view. Establish
+     * its cache identity before any user PTE refers to the old backing. */
+    if (!c->mapped_regions && !c->unlinked) {
+        const struct vfs_node *node=vfs_lookup(c->path);
+        if (exfat_range_supported(node)) return !cache_activate(c,node);
+    }
+    if (!content_reserve(c,c->size,true)) return false;
+    content_revoke_append(c);
+    /* A previous view could have written into padding beyond EOF. */
+    if (!c->mapped_regions)
+        for(uint64_t i=c->size;i<page_up(c->size);i++) ((uint8_t *)c->data)[i]=0;
+    return true;
+}
+
 static int64_t process_mmap_impl(struct process *process,
     uint64_t address,
     uint64_t length,
@@ -9101,8 +9532,8 @@ static int64_t process_mmap_impl(struct process *process,
         return -1;
     }
     if ((flags & ~(SRV_MAP_ANONYMOUS | SRV_MAP_PRIVATE | SRV_MAP_SHARED | SRV_MAP_FIXED)) != 0 ||
-        (flags & SRV_MAP_PRIVATE) == 0 ||
-        (flags & SRV_MAP_SHARED) != 0) {
+        (!!(flags & SRV_MAP_PRIVATE) == !!(flags & SRV_MAP_SHARED)) ||
+        ((flags & SRV_MAP_SHARED) && (flags & SRV_MAP_ANONYMOUS))) {
         return -1;
     }
     if (!mmap_protection_valid(protection)) {
@@ -9110,17 +9541,18 @@ static int64_t process_mmap_impl(struct process *process,
     }
 
     const bool anonymous = (flags & SRV_MAP_ANONYMOUS) != 0;
-    const uint8_t *file_data = NULL;
+    struct process_file_content *source=NULL;
+    bool may_write=false;
     uint64_t file_size = 0;
     if (anonymous) {
         if (fd != -1 || offset != 0) {
             return -1;
         }
     } else {
-        if (fd < 0 || offset < 0 || (((uint64_t)offset) % PAGE_SIZE) != 0 ||
-            !mmap_file_source(process, fd, &file_data, &file_size)) {
-            return -1;
-        }
+        if (fd < 0 || offset < 0 || (((uint64_t)offset) % PAGE_SIZE) != 0) return -1;
+        source=mmap_file_source(process,fd,&may_write);
+        if (!source) return SRV_ERR_ACCES;
+        file_size=source->size;
     }
 
     uint64_t mapped_length = page_up(length);
@@ -9131,9 +9563,16 @@ static int64_t process_mmap_impl(struct process *process,
     uint64_t base = 0;
     if ((flags & SRV_MAP_FIXED) != 0) {
         base = address;
-        if (!mmap_range_valid(base, mapped_length) ||
-            !mmap_range_free(process, base, mapped_length)) {
-            return -1;
+        if (!mmap_range_valid(base, mapped_length)) return -1;
+        if (!mmap_range_free(process, base, mapped_length)) {
+            /* Anonymous PROT_NONE replacement decommits pages in an existing
+             * reservation. Keep the region registered throughout so no other
+             * allocation can claim the range before the next mprotect. */
+            if (!anonymous || protection != SRV_PROT_NONE) return -1;
+            if (!anonymous_range(process,base,base+mapped_length) ||
+                !protect_views(process,base,base+mapped_length,SRV_PROT_NONE)) return -1;
+            mmap_release_pages(process, base, mapped_length);
+            return (int64_t)base;
         }
     } else {
         int64_t found = mmap_find_free_range(process, mapped_length, address);
@@ -9143,23 +9582,44 @@ static int64_t process_mmap_impl(struct process *process,
         base = (uint64_t)found;
     }
 
+    struct process_file_content *shared=NULL;
+    if (flags & SRV_MAP_SHARED) {
+        if (!may_write && (protection & SRV_PROT_WRITE)) return SRV_ERR_ACCES;
+        if (!source || (uint64_t)offset>=file_size || length>file_size-(uint64_t)offset ||
+            !share_file_frames(source)) return -1;
+        shared=source;
+    }
     uint64_t original_count=process->mapping_count;
     uint64_t mapped = 0;
     uint64_t page_flags = mmap_page_flags_for_protection(protection);
-    if (protection != SRV_PROT_NONE) {
+    if (!anonymous && (shared ? !shared->cached : protection != SRV_PROT_NONE)) {
         for (; mapped < mapped_length; mapped += PAGE_SIZE) {
-            if (!map_process_page(process, base + mapped, page_flags)) {
+            uint64_t frame=0;
+            if ((shared && !vmm_virt_to_phys_in_space(0,(uint64_t)shared->data+(uint64_t)offset+mapped,&frame)) ||
+                !map_image_frame(process,base+mapped,page_flags,true,frame)) {
                 mmap_rollback_pages(process,original_count);
                 return -1;
             }
         }
     }
 
-    if (protection != SRV_PROT_NONE && !anonymous && (uint64_t)offset < file_size) {
+    if (!shared && protection != SRV_PROT_NONE && !anonymous && (uint64_t)offset < file_size) {
         uint64_t available = file_size - (uint64_t)offset;
         uint64_t copy_length = length < available ? length : available;
-        if (copy_length != 0 &&
-            !user_space_write(process, base, file_data + (uint64_t)offset, copy_length)) {
+        if (source->cached) {
+            for (uint64_t at=0;at<copy_length;) {
+                uint64_t pos=(uint64_t)offset+at;
+                uint64_t n=CACHE_PAGE-pos%CACHE_PAGE;
+                if(n>copy_length-at) n=copy_length-at;
+                struct cache_run *r;
+                if(cache_page(source,pos,false,&r)<0 ||
+                   !user_space_write(process,base+at,r->bytes+(pos-r->base),n)) {
+                    mmap_rollback_pages(process,original_count);return -1;
+                }
+                at+=n;
+            }
+        } else if (copy_length != 0 &&
+            !user_space_write(process, base, source->data + (uint64_t)offset, copy_length)) {
             mmap_rollback_pages(process,original_count);
             return -1;
         }
@@ -9170,6 +9630,17 @@ static int64_t process_mmap_impl(struct process *process,
         return -1;
     }
 
+    if (anonymous)
+        process->mmap_regions[mmap_region_index_for_page(process,base)].protection=protection;
+    if (shared) {
+        struct process_mmap_region *region=&process->mmap_regions[mmap_region_index_for_page(process,base)];
+        region->shared=shared;region->may_write=may_write;
+        region->demand=shared->cached;
+        region->offset=(uint64_t)offset;
+        region->protection=protection;
+        retain_region(region);
+        if (may_write && !region->demand) content_mark_dirty(shared);
+    }
     uint64_t next = base + mapped_length;
     /* A growing replacement may skip a hole just smaller than the request.
      * Remember it: retiring the old buffer can extend that hole. Advancing
@@ -9187,22 +9658,15 @@ bool process_try_mmap_private(struct process *p,uint64_t address,uint64_t length
     if(!result || !p || address || !length || length>2u*1024u*1024u ||
        protection!=(SRV_PROT_READ|SRV_PROT_WRITE) || flags!=(SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS) || fd!=-1 || offset)return false;
     uint64_t irq=process_irq_save(),mapped=page_up(length);
-    if(!p->allocated || !p->active || p->killed || p->exiting || p->mapping_count>4096-mapped/PAGE_SIZE ||
+    if(!p->allocated || !p->active || p->killed || p->exiting || p->mapping_count>4096 ||
        !scheduler_io_process_independent(p) || p->address_space!=vmm_current_address_space())goto refused;
     for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++)if(p->user_threads[i].used)goto refused;
     uint64_t base=p->mmap_next>=USER_MMAP_BASE && p->mmap_next<USER_MMAP_LIMIT?page_up(p->mmap_next):USER_MMAP_BASE;
     if(!mmap_range_valid(base,mapped) || !mmap_range_free(p,base,mapped) || !mmap_free_region_slot(p))goto refused;
     for(uint64_t i=0;i<p->mapping_count;i++)
-        if(p->mappings[i].virtual_address>=base && p->mappings[i].virtual_address<base+mapped)goto refused;
+        if(mapping_at(p,i)->virtual_address>=base && mapping_at(p,i)->virtual_address<base+mapped)goto refused;
     (void)mmap_record_region(p,base,mapped,true);
-    for(uint64_t page=0;page<mapped;page+=PAGE_SIZE) {
-        if(!map_process_page_mode(p,base+page,VMM_PAGE_USER|VMM_PAGE_WRITABLE|VMM_PAGE_NO_EXECUTE,false)) {
-            int64_t ignored;
-            /* Region/tracking stay owned if a checked unmap cannot finish. */
-            (void)process_try_munmap_private(p,base,mapped,&ignored);
-            *result=-1;process_irq_restore(irq);return true;
-        }
-    }
+    p->mmap_regions[mmap_region_index_for_page(p,base)].protection=protection;
     p->mmap_next=base+mapped<USER_MMAP_LIMIT?base+mapped:USER_MMAP_BASE;
     *result=(int64_t)base;process_irq_restore(irq);return true;
 refused:
@@ -9238,14 +9702,14 @@ bool process_try_munmap_private(struct process *process,uint64_t address,uint64_
     /* No allocation, callbacks or service windows. Verify every owned PTE
      * before mutation; the other I/O owner and all IRQ handlers stay paused. */
     for(uint64_t i=0;i<process->mapping_count;i++) {
-        struct process_mapping *m=&process->mappings[i];
+        struct process_mapping *m=mapping_at(process,i);
         if(m->virtual_address<address || m->virtual_address>=address+mapped)continue;
         uint64_t physical=0;
         if(!m->physical_address || !vmm_virt_to_phys_in_space(process->address_space,m->virtual_address,&physical) ||
            physical!=m->physical_address)goto refused;
     }
     for(uint64_t i=0;i<process->mapping_count;) {
-        struct process_mapping *m=&process->mappings[i];
+        struct process_mapping *m=mapping_at(process,i);
         if(m->virtual_address<address || m->virtual_address>=address+mapped) {i++;continue;}
         process_futex_invalidate_page(process,m->virtual_address);
         uint64_t physical=0;
@@ -9255,7 +9719,7 @@ bool process_try_munmap_private(struct process *process,uint64_t address,uint64_
             *result=-1;process_irq_restore(irq);return true;
         }
         pmm_free_frame(physical);
-        process->mappings[i]=process->mappings[--process->mapping_count];
+        *mapping_at(process,i)=*mapping_at(process,--process->mapping_count);
     }
     region->used=false;
     if(address<process->mmap_next)process->mmap_next=address;
@@ -9276,20 +9740,8 @@ static int64_t process_munmap_impl(struct process *process, uint64_t address, ui
         return -1;
     }
     if(!mmap_range_registered(process,address,mapped_length))return -1;
-    /* Visit each tracked mapping once. Searching the complete table twice
-     * per page made large compositor-buffer teardown quadratic. Removal swaps
-     * in the last entry, so examine that replacement before advancing. Pages
-     * without physical mappings (for example PROT_NONE) need no frame release. */
-    unsigned scanned=0;
-    for (uint64_t index = 0; index < process->mapping_count;) {
-        if(!(++scanned&31))process_service_checkpoint();
-        uint64_t page = process->mappings[index].virtual_address;
-        if (page >= address && page < address + mapped_length) {
-            process_unmap_mapping_at(process, index);
-        } else {
-            index++;
-        }
-    }
+    forget_file_aliases(process,address,address+mapped_length);
+    mmap_release_pages(process, address, mapped_length);
     mmap_forget_range(process, address, mapped_length);
     if (address < process->mmap_next) {
         process->mmap_next = address;
@@ -9312,10 +9764,18 @@ static int64_t process_mprotect_impl(struct process *process,
     }
     if(!mmap_range_registered(process,address,mapped_length))return -1;
     uint64_t page_flags=mmap_page_flags_for_protection(protection);
+    if(protection & SRV_PROT_WRITE) {
+        for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++) {
+            struct process_mmap_region *r=&process->mmap_regions[i];
+            if(r->used && r->shared && !r->may_write && r->base<address+mapped_length &&
+               address<r->base+r->length) return SRV_ERR_ACCES;
+        }
+    }
+    if (!protect_views(process,address,address+mapped_length,protection)) return -1;
     /* The tracking array is unsorted. Visit it once, publishing each PTE and
      * matching flags before a service turn; siblings remain excluded. */
     for(uint64_t i=0;i<process->mapping_count;i++) {
-        uint64_t page=process->mappings[i].virtual_address;
+        uint64_t page=mapping_at(process,i)->virtual_address;
         if(page>=address && page<address+mapped_length &&
            !mmap_apply_protection(process,i,page_flags))return -1;
         if(!((i+1)&31))process_service_checkpoint();
@@ -9323,6 +9783,12 @@ static int64_t process_mprotect_impl(struct process *process,
     if(protection!=SRV_PROT_NONE) {
         for(uint64_t page=address;page<address+mapped_length;page+=PAGE_SIZE) {
             uint64_t physical;
+            int64_t slot=mmap_region_index_for_page(process,page);
+            if (slot>=0 && (process->mmap_regions[slot].demand || process->mmap_regions[slot].anonymous)) {
+                struct process_mmap_region *r=&process->mmap_regions[slot];
+                page=r->base+r->length-PAGE_SIZE;
+                continue;
+            }
             /* PROT_NONE reservations may have no frame yet. Existing PTEs
              * were handled above; new mappings publish tracking atomically. */
             if(!vmm_virt_to_phys_in_space(process->address_space,page,&physical) &&
@@ -9348,15 +9814,17 @@ static int64_t process_msync_impl(struct process *process,
         return -1;
     }
     if(!mmap_range_registered(process,address,mapped_length))return -1;
-    uint64_t pages=0;
-    for(uint64_t i=0;i<process->mapping_count;i++) {
-        uint64_t page=process->mappings[i].virtual_address;
-        if(page>=address && page<address+mapped_length)pages++;
-        if(!((i+1)&31))process_service_checkpoint();
+    /* Registered anonymous and file-cache ranges may be entirely cold.
+     * Private mappings have no dirty file state to flush. */
+    struct process_file_content *last=NULL;
+    for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++) {
+        struct process_mmap_region *r=&process->mmap_regions[i];
+        if(r->used && r->shared && r->shared!=last && r->base<address+mapped_length &&
+           address<r->base+r->length) {
+            if(content_flush(r->shared)<0)return SRV_ERR_IO;
+            last=r->shared;
+        }
     }
-    /* Private mappings have no file writeback; retain the existing requirement
-     * that every requested page owns a tracked frame (including PROT_NONE). */
-    if(pages!=mapped_length/PAGE_SIZE)return -1;
     return 0;
 }
 
@@ -9388,6 +9856,7 @@ void process_exit(uint64_t status) {
         process_record_exit_status(process->pid, status);
         process->exiting = true;
         thread->active = false;
+        event_interrupt(process);
         net_process_wake(process);
         scheduler_wake_all(&pipe_wait_queue);
         scheduler_wake_all(&process->thread_wait_queue);

@@ -11,6 +11,14 @@ struct srv_mount_snapshot;
 struct fs_driver;
 struct fs_stream_ops;
 
+/* One kernel consumer. Paths are borrowed for this call only. */
+/* Internal observer controls. Exact alias events skip directory subscribers.
+ * Rebinding retains a watch when another name still refers to this file. */
+#define FS_WATCH_SELF 0x200u
+#define FS_WATCH_REBIND 0x400u
+typedef void (*fs_observer_fn)(const char *path,uint32_t kind,const char *destination);
+void fs_set_observer(fs_observer_fn observer);
+
 struct fs_info {
     uint64_t block_size, blocks, blocks_free, blocks_available, files, files_free;
     char filesystem[16];
@@ -49,6 +57,7 @@ bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,
 bool fs_create_directory(const char *path);
 bool fs_create_directory_mode(const char *path,uint64_t mode);
 bool fs_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid);
+int64_t fs_hardlink(const char *from,const char *to);
 bool fs_can_symlink(const char *path);
 bool fs_symlink(const char *target,const char *path);
 bool fs_delete_file(const char *path);

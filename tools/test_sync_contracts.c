@@ -23,7 +23,7 @@ static uint32_t released_value;
 static int error_value, last_clock, futex_calls, dispatches, wait_mode, clock_error;
 static pthread_mutex_t *clock_mutex_probe;
 static int clock_probes, clock_calls, wake_calls;
-static int creates, mappings, unmappings, fail_mapping;
+static int creates, mappings, unmappings, fail_mapping, protections, fail_guard;
 static int slot_model,slot_next=100,slot_live[1024];
 static uint64_t submitted_stack, largest_ticks;
 static int inspect_early, expected_detach, lifecycle, model_detach = 1;
@@ -159,6 +159,17 @@ void *mmap(void *address, size_t size, int protection, int flags, int fd, off_t 
     if (inspect_early || lifecycle) { expected_stack = memory; expected_size = size; }
     return memory;
 }
+int mprotect(void *address,size_t length,int prot) {
+    CHECK(length==4096 && prot==PROT_NONE);
+    protections++;
+    if (fail_guard) return -1;
+    if (inspect_early || lifecycle) {
+        CHECK(address==expected_stack);
+        expected_stack=(char *)address+length;
+        expected_size-=length;
+    }
+    return 0;
+}
 int munmap(void *address, size_t size) { (void)size; unmappings++; free(address); return 0; }
 static void *never_started(void *arg) { return arg; }
 
@@ -213,6 +224,17 @@ static void stack_tests(void) {
     int unmaps = unmappings;
     for (int i = 0; i < 20; i++) CHECK(pthread_create(&thread, &attr, never_started, NULL) == EAGAIN);
     CHECK(creates == before + 20 && unmappings == unmaps + 20);
+    size_t guard;
+    CHECK(!pthread_attr_getguardsize(&attr,&guard) && guard==4096);
+    CHECK(pthread_attr_setguardsize(&attr,SIZE_MAX)==EINVAL);
+    fail_guard=1;
+    CHECK(pthread_create(&thread,&attr,never_started,NULL)==ENOMEM);
+    CHECK(creates==before+20 && unmappings==unmaps+21);
+    int guards=protections;
+    CHECK(!pthread_attr_setguardsize(&attr,0));
+    CHECK(pthread_create(&thread,&attr,never_started,NULL)==EAGAIN);
+    CHECK(protections==guards && creates==before+21 && unmappings==unmaps+22);
+    fail_guard=0;
     puts("sync-contracts: stack bounds, invalid ranges, overflow and failure cleanup PASS");
 }
 
@@ -372,6 +394,7 @@ static void *inspect_worker(void *arg) {
     pthread_attr_t attr;
     CHECK(pthread_getattr_np(pthread_self(), &attr) == 0);
     CHECK(attr.stackaddr == expected_stack && attr.stacksize == expected_size);
+    CHECK(attr.guardsize == (expected_size == PTHREAD_STACK_MIN + 1 ? 0u : 4096u));
     CHECK(attr.detachstate == expected_detach);
     if (lifecycle) {
         char name[16];

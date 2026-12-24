@@ -103,7 +103,7 @@ static int check_map() {
     return 0;
 }
 
-extern "C" int main() {
+int main() {
     printf("cxxstlprobe: start\n");
     printf("cxxstlprobe: sizeof(set<Region*>)=%llu\n",
         (unsigned long long)sizeof(std::set<Region *, AddressEndOrder>));

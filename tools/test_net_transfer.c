@@ -17,6 +17,7 @@ uint64_t timer_ticks(void) { return 100; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 void console_printf(const char *s,...) { (void)s; }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) {}
 void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q; wakes++; }
 void scheduler_yield(void) {}

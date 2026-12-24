@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <srvros/cli.h>
+#include <srvros/exec_limits.h>
 #include <srvros/conio.h>
 #include <srvros/sys.h>
 #include <stdlib.h>
@@ -15,7 +16,7 @@ const char *linenoiseHistoryGet(size_t index);
 #define LINE_MAX 256
 #define EXPANDED_LINE_MAX 512
 #define ARG_EXPANDED_MAX 512
-#define PATH_MAX_ENTRIES 8
+#define PATH_MAX_ENTRIES 32
 #define PIPELINE_MAX_COMMANDS 6
 #define SHELL_MAX_ALIASES 16
 #define SHELL_MAX_FUNCTIONS 16
@@ -1162,29 +1163,20 @@ static int resolve_command(char *out, size_t capacity, const char *command) {
         cli_copy(out, capacity, command);
         return 1;
     }
+    /* A package bin directory is usually a tree of symlinks. Resolve
+     * candidates directly and skip directories and non-executable files.
+     * Retain a denied candidate for status 126 if nothing else matches. */
+    char denied[CLI_PATH_MAX]={0};
     for (size_t i = 0; i < path_count; i++) {
-        if (!cli_join_path(out, capacity, path_entries[i], command)) {
+        struct srv_stat info;
+        if (!cli_join_path(out, capacity, path_entries[i], command) || srv_stat(out,&info)<0)
             continue;
-        }
-        for (uint64_t index = 0;; index++) {
-            char listed[CLI_PATH_MAX];
-            uint64_t size = 0;
-            long result = srv_list(index, listed, sizeof(listed), &size);
-            if (result <= 0) {
-                break;
-            }
-            if (cli_streq(listed, out)) {
-                (void)size;
-                return 1;
-            }
-        }
-        long fd = srv_open(out);
-        if (fd >= 0) {
-            srv_close((int)fd);
-            return 1;
-        }
+        if (info.type==0 && (info.mode&0111)) return 1;
+        if (!denied[0]) cli_copy(denied,sizeof(denied),out);
     }
-    return 0;
+    if (!denied[0]) return 0;
+    cli_copy(out,capacity,denied);
+    return 1;
 }
 
 static int glob_match(const char *pattern, const char *text) {
@@ -3824,23 +3816,20 @@ static void clear_path(void) {
 }
 
 static void set_path_list(const char *value) {
-    char work[LINE_MAX];
-    char *entry = work;
     clear_path();
-    cli_copy(work, sizeof(work), value);
-    for (char *cursor = work; ; cursor++) {
-        if (*cursor == ':' || *cursor == '\0') {
-            char done = *cursor;
-            *cursor = '\0';
-            entry = cli_trim(entry);
-            if (entry[0] != '\0' && path_count < PATH_MAX_ENTRIES) {
-                cli_copy(path_entries[path_count++], CLI_PATH_MAX, entry);
-            }
-            if (done == '\0') {
-                break;
-            }
-            entry = cursor + 1;
+    /* An inherited PATH can be longer than a shell input line. Never
+     * resolve a command against a truncated directory name. */
+    while (value && *value && path_count < PATH_MAX_ENTRIES) {
+        size_t length = strcspn(value, ":");
+        if (length && length < CLI_PATH_MAX) {
+            char entry[CLI_PATH_MAX];
+            memcpy(entry, value, length);
+            entry[length] = '\0';
+            char *directory = cli_trim(entry);
+            if (*directory) cli_copy(path_entries[path_count++], CLI_PATH_MAX, directory);
         }
+        value += length;
+        if (*value) value++;
     }
     if (path_count == 0) {
         cli_copy(path_entries[path_count++], CLI_PATH_MAX, "/fat/bin");
@@ -4666,6 +4655,19 @@ static char *find_argument_tail(char *command) {
     return command;
 }
 
+/* Isolate the word before removing quotes so spaces in an executable
+ * name survive. Arguments still need their own expansion and splitting. */
+static char *split_command_word(char *command, int *quoted) {
+    char *args = find_argument_tail(command);
+    if (*args) {
+        *args++ = '\0';
+        args = cli_trim(args);
+    }
+    if (quoted) *quoted = strpbrk(command, "'\"\\") != NULL;
+    remove_word_quotes(command);
+    return args;
+}
+
 static int rewrite_heredoc_command(const char *line,
     const char *temp_path,
     char *rewritten,
@@ -5176,16 +5178,11 @@ static int prepare_external_command(char *line,
     struct command_redirection *redirection,
     int allow_redirect) {
     char *command = cli_trim(line);
-    char *args = find_argument_tail(command);
-
     init_redirection(redirection);
     if (*command == '\0' || *command == '#') {
         return 0;
     }
-    if (*args != '\0') {
-        *args++ = '\0';
-        args = cli_trim(args);
-    }
+    char *args = split_command_word(command, NULL);
     split_redirections(args, redirection);
     if (!allow_redirect &&
         (redirection->stdin_set ||
@@ -5305,11 +5302,11 @@ static long exec_external_command(const char *path,
     uint64_t process_group,
     int foreground) {
     char args_copy[ARG_EXPANDED_MAX];
-    char *argv[18];
+    char *argv[SRV_EXEC_ARGS_MAX+1];
     int argc;
     cli_copy(args_copy, sizeof(args_copy), args);
     argv[0] = (char *)path;
-    argc = split_words(args_copy, argv + 1, 16);
+    argc = split_words(args_copy, argv + 1, SRV_EXEC_ARGS_MAX-1);
     if (argc < 0) {
         cli_puts("sh: too many arguments\n");
         return -1;
@@ -5334,8 +5331,8 @@ static uint64_t exec_replace_command(const char *args,
     const struct command_redirection *redirection) {
     char args_copy[ARG_EXPANDED_MAX];
     char path[CLI_PATH_MAX];
-    char *words[18];
-    char *argv[18];
+    char *words[SRV_EXEC_ARGS_MAX+1];
+    char *argv[SRV_EXEC_ARGS_MAX+1];
     int argc;
     int input_fd = -1;
     int output_fd = -1;
@@ -5640,12 +5637,9 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         return run_pipeline(pipeline_segments, (size_t)pipeline_count, cwd, background, command_text);
     }
 
-    args = find_argument_tail(command);
-    if (*args != '\0') {
-        *args++ = '\0';
-        args = cli_trim(args);
-    }
-    struct shell_alias *alias = bypass_alias_functions ? 0 : find_alias(command);
+    int quoted;
+    args = split_command_word(command, &quoted);
+    struct shell_alias *alias = bypass_alias_functions || quoted ? 0 : find_alias(command);
     if (alias != 0) {
         char alias_line[EXPANDED_LINE_MAX];
         size_t alias_length = 0;
@@ -7055,6 +7049,7 @@ int main(int argc, char **argv) {
     if (getenv("PATH") == 0) {
         setenv("PATH", "/fat/bin:/:/fat", 1);
     }
+    set_path_list(getenv("PATH"));
     if (getenv("PS1") == 0) {
         setenv("PS1", "\\w $ ", 1);
     }

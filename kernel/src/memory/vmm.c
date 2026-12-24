@@ -170,6 +170,11 @@ static uint64_t active_address_space(void) {
     return current != 0 ? current : kernel_cr3;
 }
 
+#if !defined(SRVROS_VMM_HOST_TEST) || defined(SRVROS_VMM_FILE_PAGES_TEST)
+#include "file_pages.h"
+#include "file_pages.inc"
+#endif
+
 static bool is_kernel_virtual(uint64_t virtual_address) {
     return (virtual_address >> 47) == 0x1ffff;
 }
@@ -619,7 +624,7 @@ bool vmm_unmap_page(uint64_t virtual_address, uint64_t *physical_address) {
 
 static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
     uint64_t virtual_address,
-    uint64_t *physical_address) {
+    uint64_t *physical_address,bool file_view) {
     uint64_t *pdpt;
     uint64_t *pd;
     uint64_t *pt;
@@ -670,17 +675,43 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
         *physical_address = entry & PAGE_MASK;
     }
     pt[index] = 0;
-    if ((read_cr3() & PAGE_MASK) == address_space) {
-        invlpg(virtual_address);
+    /* A single sequential scan can cross more than 256 leaf tables.
+     * Detach empty, private user PTs from the root's destruction ledger
+     * before recycling them. Never touch a shared supervisor subtree. */
+    uint64_t retired=0;
+    if (file_view && address_space!=kernel_cr3 && !(virtual_address>>47) &&
+        (entry & VMM_PAGE_USER)) {
+        unsigned i=0;
+        while (i<ENTRIES_PER_TABLE && !pt[i]) i++;
+        if (i==ENTRIES_PER_TABLE) {
+            struct address_space_record *record=find_address_space_record(address_space);
+            uint64_t table=pd[pd_index(virtual_address)] & PAGE_MASK;
+            if (record) for (uint64_t j=0;j<record->table_count;j++) {
+                if (record->tables[j]!=table) continue;
+                pd[pd_index(virtual_address)]=0;
+                record->tables[j]=record->tables[--record->table_count];
+                retired=table;
+                break;
+            }
+        }
     }
+    if ((read_cr3() & PAGE_MASK) == address_space) invlpg(virtual_address);
+    if (retired) pmm_free_frame(retired);
     return true;
 }
 bool vmm_unmap_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t *physical_address) {
  if(!reserved_mutation_enter(RESERVED_REMOVE,address_space,virtual_address,0,0))return false;
- bool ok=vmm_unmap_page_in_space_impl(address_space,virtual_address,physical_address);
+ bool ok=vmm_unmap_page_in_space_impl(address_space,virtual_address,physical_address,false);
  reserved_mutation_leave();return ok;
+}
+
+bool vmm_unmap_file_page(uint64_t root,uint64_t page,uint64_t *frame) {
+    if (!reserved_mutation_enter(RESERVED_REMOVE,root,page,0,0)) return false;
+    bool ok=vmm_unmap_page_in_space_impl(root,page,frame,true);
+    reserved_mutation_leave();
+    return ok;
 }
 
 static bool vmm_protect_page_in_space_impl(uint64_t address_space,

@@ -10,7 +10,7 @@
 #include <srvros/syscall_numbers.h>
 #include <srvros/vfs.h>
 
-#define PROCESS_MAX_OPEN_FILES 67
+#define PROCESS_MAX_OPEN_FILES SRV_OPEN_MAX
 #define PROCESS_MAX_PROCESSES 64
 
 enum process_file_type {
@@ -27,6 +27,7 @@ enum process_file_type {
     PROCESS_FILE_UNIX_LISTENER,
     PROCESS_FILE_PTY_MASTER,
     PROCESS_FILE_PTY_SLAVE,
+    PROCESS_FILE_INOTIFY,
 };
 
 struct process_file {
@@ -357,6 +358,21 @@ int process_file_watch_capture(struct process *process,int64_t fd,uint16_t event
 uint16_t process_file_watch_poll(struct process *process,int64_t fd,uint16_t events,uint64_t generation,bool deferred);
 struct scheduler_wait_queue *process_file_poll_wait_queue(void);
 void process_file_poll_wake(void);
+void process_tcp_wake(uint64_t handle);
+int64_t process_inotify_init(struct process *,uint64_t);
+int64_t process_inotify_add(struct process *,uint64_t,const struct vfs_node *,bool,uint64_t);
+int64_t process_inotify_remove(struct process *,uint64_t,int64_t);
+int64_t process_inotify_read(struct process *,uint64_t,uint64_t,const struct srv_iovec *,uint64_t,
+    bool (*copy)(void *,const void *,uint64_t));
+int64_t process_watch_add(struct process *,uint64_t,const char *,bool,uint64_t);
+int64_t process_watch_remove(struct process *,uint64_t,uint64_t);
+int64_t process_watch_next(struct process *,uint64_t,void *,
+    bool (*copy)(void *,const void *,uint64_t));
+void process_watch_publish(const char *path,uint32_t kind,const char *destination);
+int64_t process_event_create(struct process *);
+int64_t process_event_close(struct process *,uint64_t);
+int64_t process_event_set(struct process *,uint64_t,uint64_t,uint64_t,uint64_t);
+int64_t process_event_wait(struct process *,uint64_t,struct srv_event *,unsigned,int64_t);
 int64_t process_handle_alloc(struct process *process,
     enum process_file_type type,
     uint64_t handle);
@@ -382,6 +398,7 @@ int64_t process_file_seek(struct process *process, uint64_t fd, int64_t offset, 
  * storage paths. Caller owns filesystem exclusion across resolve and use. */
 int64_t process_path_utime(const char *path,uint64_t atime,uint64_t mtime);
 int64_t process_unlink_file(const char *path);
+int64_t process_remove_empty_directory(const char *path);
 int64_t process_rename_file(const char *old_path, const char *new_path);
 int64_t process_path_context(uint64_t operation,const char *path,char *out,uint64_t capacity);
 /* Caller holds CPU0 filesystem exclusion across resolution and use. */
@@ -426,6 +443,8 @@ bool process_try_wait_retired(uint64_t pid, uint64_t *status, int64_t *result);
 typedef bool (*process_wait_copy_fn)(void *,uint64_t);
 bool process_try_wait_retired_checked(uint64_t pid,process_wait_copy_fn,void *,int64_t *result);
 int64_t process_wait_checked(int64_t selector,uint64_t flags,process_wait_copy_fn,void *);
+bool process_prepare_anonymous(uint64_t start,uint64_t length,bool write);
+int64_t process_discard_pages(struct process *,uint64_t address,uint64_t length);
 int64_t process_mprotect(struct process *process,
     uint64_t address,
     uint64_t length,

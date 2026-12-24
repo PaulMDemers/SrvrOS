@@ -11,6 +11,7 @@
 #include <srvros/fpu.h>
 #include <srvros/pmm.h>
 #include <srvros/process.h>
+#include "../../process_cache.h"
 #include <srvros/scheduler.h>
 #include <srvros/s3_interrupts.h>
 #include <srvros/syscall_numbers.h>
@@ -117,9 +118,13 @@ static void idt_load(const struct descriptor_pointer *idtr) {
 }
 
 static uint64_t read_cr2(void) {
+#ifdef SRVROS_SYSCALL_CANCEL_HOST_TEST
+    return 0x12345000;
+#else
     uint64_t value;
     __asm__ volatile ("mov %%cr2, %0" : "=r"(value));
     return value;
+#endif
 }
 
 #ifdef SRVROS_SYSCALL_CANCEL_HOST_TEST
@@ -294,6 +299,7 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
  * fatal diagnostic path. Synchronous handlers are not yet supported. */
 static bool dispatch_user_fault(struct isr_frame *frame) {
     if ((frame->cs & 3) != 3) return false;
+    uint64_t address=frame->vector==14 ? read_cr2() : 0;
     uint64_t signal;
     switch (frame->vector) {
     case 0: case 4: case 16: case 19: signal = SRV_SIGNAL_FPE; break;
@@ -304,6 +310,7 @@ static bool dispatch_user_fault(struct isr_frame *frame) {
     }
     scheduler_io_set_user_safe(false);
     scheduler_io_wait();
+    if (frame->vector==14 && process_page_fault(address,frame->error_code)) return true;
     if (!process_record_user_fault(signal)) return false;
     process_exit(process_current_kill_status());
     halt_forever(); /* A faulting continuation must never be resumed. */

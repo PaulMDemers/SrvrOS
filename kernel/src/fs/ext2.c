@@ -79,6 +79,7 @@ struct volume {
     unsigned nodes,files,mapped,dir_bytes;
     struct group *group;
     struct entry *head,*tail;
+    char resolved_leaf[SRV_PATH_MAX];
     char path[sizeof(((struct fs_info *)0)->mountpoint)];
 };
 static bool uses_jbd(const struct volume *v) { return v->ext3 || v->ext4; }
@@ -936,14 +937,14 @@ static bool stat_classic(const char *path,struct fs_info *info) {
 const struct fs_driver ext2_driver={
     .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
     .volume=describe_ext2,.probe=probe,.mount=mount_ext2,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
-    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
 const struct fs_driver ext3_driver={
     .name="ext3",.filesystem=SRV_MOUNT_EXT3,.slots=SRV_MOUNT_VOLUME_MAX,
     .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
-    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
@@ -951,6 +952,6 @@ const struct fs_driver ext4_driver={
     .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
     .local_access=selected_access,
     .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
-    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };

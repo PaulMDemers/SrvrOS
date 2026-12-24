@@ -92,6 +92,11 @@ long srv_syscall5(long op,long fd,long operation,long ptr,long length,long peer)
  memcpy((void *)ptr,response+response_at,n);response_at+=n;if(is("late-read"))now=deadline;return (long)n;
 }
 int forbidden_getaddrinfo(const char *a,const char *b,const struct addrinfo *c,struct addrinfo **d){(void)a;(void)b;(void)c;(void)d;abort();}
+int srv_getaddrinfo_trace(const char *a,const char *b,const struct addrinfo *c,
+    struct addrinfo **d,struct srv_resolver_trace *trace) {
+    (void)trace;
+    return forbidden_getaddrinfo(a,b,c,d);
+}
 int __real_http_exact_build_request(char *,size_t,size_t *);
 void __real_http_exact_init(struct http_exact_parser *);
 enum http_exact_result __real_http_exact_feed(struct http_exact_parser *,const void *,size_t);

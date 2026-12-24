@@ -5,22 +5,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-extern "C" {
-void abort(void) __attribute__((noreturn));
-void free(void *ptr);
-void *malloc(size_t size);
-int posix_memalign(void **memptr, size_t alignment, size_t size);
-}
-
 namespace std {
-struct nothrow_t {
-    explicit nothrow_t() = default;
-};
-
-enum class align_val_t : size_t {};
-
-[[gnu::used]] const nothrow_t nothrow;
-
 namespace regex_constants {
 enum error_type {
     error_collate = 0,
@@ -46,15 +31,6 @@ namespace _LIBCPP_ABI_NAMESPACE {
 #pragma clang diagnostic pop
     abort();
 }
-}
-
-class thread {
-public:
-    static unsigned hardware_concurrency() noexcept;
-};
-
-unsigned thread::hardware_concurrency() noexcept {
-    return 1;
 }
 
 [[noreturn]] void __throw_bad_array_new_length() {
@@ -108,102 +84,6 @@ size_t _Hash_bytes(const void *data, size_t length, size_t seed) {
 }
 }
 
-static void *cxx_allocate(size_t size) {
-    if (size == 0) {
-        size = 1;
-    }
-    void *ptr = malloc(size);
-    if (ptr == nullptr) {
-        abort();
-    }
-    return ptr;
-}
-
-static void *cxx_allocate_nothrow(size_t size) {
-    if (size == 0) {
-        size = 1;
-    }
-    return malloc(size);
-}
-
-static void *cxx_allocate_aligned(size_t size, size_t alignment, int abort_on_fail) {
-    if (size == 0) {
-        size = 1;
-    }
-    void *ptr = nullptr;
-    if (posix_memalign(&ptr, alignment, size) != 0) {
-        if (abort_on_fail) {
-            abort();
-        }
-        return nullptr;
-    }
-    return ptr;
-}
-
-void *operator new(size_t size) {
-    return cxx_allocate(size);
-}
-
-void *operator new[](size_t size) {
-    return cxx_allocate(size);
-}
-
-void *operator new(size_t size, const std::nothrow_t &) noexcept {
-    return cxx_allocate_nothrow(size);
-}
-
-void *operator new[](size_t size, const std::nothrow_t &) noexcept {
-    return cxx_allocate_nothrow(size);
-}
-
-void *operator new(size_t size, std::align_val_t alignment) {
-    return cxx_allocate_aligned(size, (size_t)alignment, 1);
-}
-
-void *operator new[](size_t size, std::align_val_t alignment) {
-    return cxx_allocate_aligned(size, (size_t)alignment, 1);
-}
-
-void *operator new(size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
-    return cxx_allocate_aligned(size, (size_t)alignment, 0);
-}
-
-void *operator new[](size_t size, std::align_val_t alignment, const std::nothrow_t &) noexcept {
-    return cxx_allocate_aligned(size, (size_t)alignment, 0);
-}
-
-void operator delete(void *ptr) noexcept {
-    free(ptr);
-}
-
-void operator delete[](void *ptr) noexcept {
-    free(ptr);
-}
-
-void operator delete(void *ptr, size_t) noexcept {
-    free(ptr);
-}
-
-void operator delete[](void *ptr, size_t) noexcept {
-    free(ptr);
-}
-
-void operator delete(void *ptr, std::align_val_t) noexcept {
-    free(ptr);
-}
-
-void operator delete[](void *ptr, std::align_val_t) noexcept {
-    free(ptr);
-}
-
-void operator delete(void *ptr, size_t, std::align_val_t) noexcept {
-    free(ptr);
-}
-
-void operator delete[](void *ptr, size_t, std::align_val_t) noexcept {
-    free(ptr);
-}
-
 extern "C" {
 
 uintptr_t __stack_chk_guard = 0x736276726f73534bull;
@@ -222,77 +102,67 @@ void __cxa_deleted_virtual(void) {
     abort();
 }
 
-struct cxa_record { void (*destructor)(void *); void *arg; void *dso; };
-static cxa_record cxa_records[128];
-static size_t cxa_record_count;
+struct cxa_record {
+    void (*destructor)(void *);
+    void *arg;
+    void *dso;
+    cxa_record *next;
+};
+static cxa_record *cxa_head;
 static pthread_mutex_t cxa_lock = {};
 static pthread_once_t cxa_once = PTHREAD_ONCE_INIT;
 static int cxa_ready;
 static void cxa_check(int result) { if (result) abort(); }
 void __cxa_finalize(void *dso_handle);
-static void cxx_tls_drain(void *);
-static int cxx_tls_ready;
-static void cxa_exit(void) { if (cxx_tls_ready) cxx_tls_drain(nullptr); __cxa_finalize(nullptr); }
+static void cxa_exit(void) { __cxa_finalize(nullptr); }
 static void cxa_init(void) { cxa_ready = (atexit(cxa_exit) == 0); }
+
 int __cxa_atexit(void (*destructor)(void *), void *arg, void *dso_handle) {
     if (!destructor || pthread_once(&cxa_once, cxa_init) || !cxa_ready) return -1;
+    auto *record = static_cast<cxa_record *>(malloc(sizeof(cxa_record)));
+    if (!record) return -1;
     cxa_check(pthread_mutex_lock(&cxa_lock));
-    if (cxa_record_count == sizeof(cxa_records) / sizeof(cxa_records[0])) {
-        cxa_check(pthread_mutex_unlock(&cxa_lock)); return -1;
-    }
-    cxa_records[cxa_record_count++] = {destructor, arg, dso_handle};
+    *record = {destructor, arg, dso_handle, cxa_head};
+    cxa_head = record;
     cxa_check(pthread_mutex_unlock(&cxa_lock));
     return 0;
 }
+
 void __cxa_finalize(void *dso_handle) {
     for (;;) {
         cxa_check(pthread_mutex_lock(&cxa_lock));
-        size_t i = cxa_record_count;
-        while (i && dso_handle && cxa_records[i-1].dso != dso_handle) --i;
-        if (!i) { cxa_check(pthread_mutex_unlock(&cxa_lock)); return; }
-        --i;
-        cxa_record record = cxa_records[i];
-        for (size_t j=i+1; j<cxa_record_count; ++j) cxa_records[j-1]=cxa_records[j];
-        --cxa_record_count;
+        auto **link = &cxa_head;
+        while (*link && dso_handle && (*link)->dso != dso_handle)
+            link = &(*link)->next;
+        auto *entry = *link;
+        if (entry) *link = entry->next;
         cxa_check(pthread_mutex_unlock(&cxa_lock));
+        if (!entry) return;
+        // A destructor may register another callback or recursively finalize.
+        auto record = *entry;
+        free(entry);
         record.destructor(record.arg);
     }
 }
 
-struct cxx_tls_record {
-    void (*destructor)(void *);
-    void *arg;
-    cxx_tls_record *next;
-};
-static _Thread_local cxx_tls_record *cxx_tls_head;
-static pthread_key_t cxx_tls_key;
-static pthread_once_t cxx_tls_once = PTHREAD_ONCE_INIT;
-static void cxx_tls_drain(void *) {
-    // pthread clears a key before invoking its destructor. Registrations made
-    // by destructors prepend to this same thread's list and are drained too.
-    while (cxx_tls_head != nullptr) {
-        cxx_tls_record *record = cxx_tls_head;
-        cxx_tls_head = record->next;
-        void (*destructor)(void *) = record->destructor;
-        void *arg = record->arg;
-        free(record);
-        destructor(arg);
+// Run before pthread keys, including libc++'s thread-exit notification key.
+// Pop before invoking the callback so another registration is drained too.
+static thread_local cxa_record *tls_head;
+void __srvros_cxx_tls_drain(void) {
+    while (tls_head) {
+        auto record = *tls_head;
+        free(tls_head);
+        tls_head = record.next;
+        record.destructor(record.arg);
     }
-    (void)pthread_setspecific(cxx_tls_key, nullptr);
 }
-static void cxx_tls_init(void) {
-    if (pthread_key_create(&cxx_tls_key, cxx_tls_drain) != 0) return;
-    cxx_tls_ready = 1;
-}
+
 int __cxa_thread_atexit(void (*destructor)(void *), void *arg, void *dso_handle) {
-    (void)dso_handle;
-    if (!destructor || pthread_once(&cxa_once, cxa_init) || !cxa_ready ||
-        pthread_once(&cxx_tls_once, cxx_tls_init) || !cxx_tls_ready) return -1;
-    cxx_tls_record *record = (cxx_tls_record *)malloc(sizeof(*record));
+    if (!destructor) return -1;
+    auto *record = static_cast<cxa_record *>(malloc(sizeof(cxa_record)));
     if (!record) return -1;
-    record->destructor = destructor; record->arg = arg; record->next = cxx_tls_head;
-    if (pthread_setspecific(cxx_tls_key, record) != 0) { free(record); return -1; }
-    cxx_tls_head = record;
+    *record = {destructor, arg, dso_handle, tls_head};
+    tls_head = record;
     return 0;
 }
 
@@ -323,16 +193,6 @@ void __cxa_guard_abort(uint64_t *guard) {
     bytes[1] = 0;
     cxa_check(pthread_cond_broadcast(&cxx_guard_cond));
     cxa_check(pthread_mutex_unlock(&cxx_guard_mutex));
-}
-
-void *__cxa_demangle(const char *mangled_name, char *output_buffer, size_t *length, int *status) {
-    (void)mangled_name;
-    (void)output_buffer;
-    (void)length;
-    if (status != nullptr) {
-        *status = -2;
-    }
-    return nullptr;
 }
 
 void __assert_fail(const char *assertion, const char *file, unsigned int line, const char *function) {

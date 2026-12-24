@@ -19,6 +19,8 @@ extern "C" {
 #define _SC_CLK_TCK 3
 #define _SC_OPEN_MAX 4
 #define _SC_ARG_MAX 10
+#define _SC_PHYS_PAGES 11
+#define _SC_THREAD_THREADS_MAX 12
 #define _SC_NPROCESSORS_CONF 5
 #define _SC_HOST_NAME_MAX 6
 #define _SC_LOGIN_NAME_MAX 7
@@ -60,6 +62,9 @@ int unlink(const char *path);
 int unlinkat(int dirfd, const char *path, int flags);
 int link(const char *old_path, const char *new_path);
 int symlink(const char *target, const char *link_path);
+int linkat(int oldfd,const char *oldpath,int newfd,const char *newpath,int flags);
+int symlinkat(const char *target,int fd,const char *path);
+ssize_t readlinkat(int fd,const char *path,char *buffer,size_t size);
 ssize_t readlink(const char *path, char *buffer, size_t size);
 int chown(const char *path, uid_t owner, gid_t group);
 int lchown(const char *path, uid_t owner, gid_t group);

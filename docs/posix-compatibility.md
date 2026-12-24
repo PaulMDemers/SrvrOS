@@ -197,8 +197,10 @@ profile, not completed POSIX conformance.
 Separate opens now retain one in-memory content object, with independent offsets
 and status flags. Readers observe writes and truncation from other opens before
 flush; stat/fstat report the live size. Read-only fsync flushes shared dirty data,
-and closing one writer cannot overwrite another writer's changes. Bounded reads
-remain allocation-free under IRQ exclusion during owned I/O. Host failure/lifetime
+and closing one writer cannot overwrite another writer's changes. Only bounded
+resident snapshot reads can bypass storage ownership. Reads from the
+[exFAT page cache](filesystem-drivers.md#cached-exfat-descriptors)
+can allocate, evict dirty data or wait for disk I/O. Host failure/lifetime
 tests and a full guest thread suite, including four independent atomic appenders,
 pass. Native whole-file replacement/append refuses a live open path to avoid
 invalidating that content. Open-file unlink now removes the name while retaining contents, inode metadata
@@ -206,8 +208,8 @@ and record locks until last close. Recreating the name creates a distinct object
 closing the deleted file cannot overwrite it. `tmpfile` uses exclusive creation
 followed by unlink. Record-lock range changes split/merge correctly and preserve
 the original locks when the bounded lock table is exhausted. Retaining an
-unlinked read-only snapshot currently requires memory within the 16 MiB file
-buffer bound; allocation failure leaves the name intact. Regular-file rename now follows open content identities, including replacement: the
+unlinked read-only snapshot requires enough RAM for the file.
+Allocation failure leaves the name intact. Regular-file rename now follows open content identities, including replacement: the
 displaced target becomes an orphan, and the source keeps its inode and locks. This does not implement power-loss atomicity or a
 general inode filesystem.
 
@@ -381,13 +383,13 @@ silent semantic substitutions are a different problem.
 | Signals | `posix_signal.c`, kernel pending signals and **per-thread masks** | Handler dispatch occurs at libc checkpoints; accepted flags exceed implemented delivery semantics; no general asynchronous userspace signal frame |
 | Poll/readiness | `posix_poll.c`, kernel poll and wait queues | Real readiness; select, interruption and descriptor namespace gaps below; no `pselect`/`ppoll` implementation found |
 | Network / local sockets | `posix_socket.c`: IPv4 TCP/UDP, AF_UNIX stream/socketpair and bounded FD passing | No IPv6; pseudo-descriptor table and partial options/ancillary semantics; not a complete BSD socket implementation |
-| Memory mapping | `posix_mman.c`: private anonymous and file-snapshot mappings, protection/unmap | MAP_SHARED rejected; no general shared-file mapping/writeback; demand paging not implemented |
+| Memory mapping | `posix_mman.c`: private anonymous and file snapshots, [shared regular files](posix-supported-profile.md#shared-regular-file-mappings), protection, unmap and sync | Map existing ranges and add views after growth. Eligible exFAT shared views use demand paging. No anonymous shared views |
 | Clocks and sleeping | `posix_time.c`: realtime and monotonic clock queries, tick-based sleeps | CPU-time accounting substituted with uptime in some APIs; interrupted-sleep remainder missing; absolute clock_nanosleep rejected |
 | Identity and resource controls | Root-only passwd/group/UID/GID adapters; `posix_resource.c` | No multi-user protection model; reported limits/accounting partly library placeholders |
 | Dynamic loading | `posix_dlfcn.c` exports the interface | dlopen/dlsym/dlclose return ENOSYS; dladdr placeholder; not a dynamic linker |
 | Locale and text | C locale adapter and bounded UTF-8/wide-character helpers | No general locale database, full Unicode collation or complete text semantics |
 | Shell and utilities | Native shell plus selected ports, `ports_smoke.py`, `posixutils_smoke.py` | Useful commands do not establish POSIX shell grammar, expansion, job-control or complete utility conformance |
-| Linux extensions | `posix_node_compat.c`: eventfd and poll-backed epoll adapters | Separate portability surface, not POSIX requirements; inotify ENOSYS, no Linux syscall ABI |
+| Linux extensions | Native [inotify descriptors](posix-supported-profile.md#linux-inotify), eventfd and poll-backed epoll adapters | Source compatibility through the SrvrOS SDK and syscall ABI |
 | libuv / Node | `ports/srvros/uv.c` adapter and selected upstream source | Adapter is not full upstream libuv; historical Node execution is not a current reproduced full runtime port |
 
 ## Original semantic findings and remaining priorities

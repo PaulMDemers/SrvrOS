@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
 from audio_fixture import channel_test_wav
 from pathlib import Path
+import mmap
 import struct
 import sys
 from pack_runtime_elf import runtime_elf
 
 SECTOR_SIZE = 512
-SECTORS_PER_CLUSTER = 8
+# Full ICU and WebAssembly exceed the base 128 MiB image. Keep the
+# allocation bitmap within one cluster, including on the compiler disks
+# which need room for Clang, headers and npm build products alongside Node.
+PROFILE = sys.argv[2] if __name__ == "__main__" and len(sys.argv) > 2 else ""
+CACHE_IMAGE = PROFILE == "--node-cache"
+NODE_IMAGE = PROFILE in ("--node-cxx", "--node-npm") or (
+    PROFILE and any(arg.startswith(("node=", "v8probe=")) for arg in sys.argv[2:]))
+SECTORS_PER_CLUSTER = 128 if CACHE_IMAGE else 16 if NODE_IMAGE else 8
 CLUSTER_SIZE = SECTOR_SIZE * SECTORS_PER_CLUSTER
 # Keep enough room for the growing base userspace and early ports. The builder
 # validates cluster usage below so future growth fails loudly instead of writing
 # data past the declared exFAT volume.
-TOTAL_SECTORS = 262144
+TOTAL_SECTORS = 524288 if NODE_IMAGE and not CACHE_IMAGE else 262144
 FAT_OFFSET = 24
-FAT_LENGTH = 256
+FAT_LENGTH = 512 if CACHE_IMAGE or PROFILE == "--node-cxx" else 256
 CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
 CLUSTER_COUNT = (TOTAL_SECTORS - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
 ROOT_DIRECTORY_CLUSTER = 4
@@ -116,20 +124,25 @@ def append_directory_entry(directory, offset, entry_set, label):
 def bundle_directory(children, allocate, files, label):
     """Allocate a deterministic set of regular files and directory entries."""
     names = set()
-    directory = bytearray()
+    directory = bytearray(CLUSTER_SIZE)
+    offset = 0
     for name, data in sorted(children):
         if name.upper() in names:
             raise ValueError(f"case collision in {label}: {name}")
         names.add(name.upper())
         if isinstance(data, list):
             cluster, length = bundle_directory(data, allocate, files, f"{label}/{name}")
-            directory.extend(file_entry(name, cluster, b"", attributes=0x10, data_length=length))
+            entry = file_entry(name, cluster, b"", attributes=0x10, data_length=length)
         else:
             cluster = allocate(len(data))
             files.append((cluster, data))
-            directory.extend(file_entry(name, cluster, data))
-    length = ((len(directory) + 32 + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE
-    directory.extend(b"\0" * (length - len(directory)))
+            entry = file_entry(name, cluster, data)
+        # The guest scans entry sets one cluster at a time. Use the same
+        # padding as /bin and reserve an end marker after the last entry.
+        if offset + len(entry) + 32 > len(directory):
+            directory.extend(bytes(CLUSTER_SIZE))
+        offset = append_directory_entry(directory, offset, entry, label)
+    length = len(directory)
     cluster = allocate(length)
     files.append((cluster, directory))
     return cluster, length
@@ -154,17 +167,23 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--air61-home": 56 * 2048, "--air62-home": 36 * 2048}
-    profile = sys.argv[2] if len(sys.argv) > 2 else ""
+    sizes = {"--node-cache": 3072 * 2048, "--node-cxx": 384 * 2048, "--node-npm": TOTAL_SECTORS, "--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--air61-home": 56 * 2048, "--air62-home": 36 * 2048}
+    profile = PROFILE
     compact = profile in sizes
     total_sectors = 6144 if capture_only else sizes.get(profile, TOTAL_SECTORS)
     cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
-    image = bytearray(total_sectors * SECTOR_SIZE)
+    if CACHE_IMAGE:
+        # Leave the unused portion of the 3 GiB test disk sparse.
+        with open(sys.argv[1], "w+b") as output:
+            output.truncate(total_sectors * SECTOR_SIZE)
+            image = mmap.mmap(output.fileno(), 0)
+    else:
+        image = bytearray(total_sectors * SECTOR_SIZE)
 
     boot = bytearray(SECTOR_SIZE)
     boot[0:3] = b"\xeb\x76\x90"
@@ -179,7 +198,7 @@ def main():
     struct.pack_into("<I", boot, 100, 0x53525652)
     struct.pack_into("<H", boot, 104, 0x0100)
     boot[108] = 9
-    boot[109] = 3
+    boot[109] = SECTORS_PER_CLUSTER.bit_length() - 1
     boot[110] = 1
     boot[111] = 0x80
     boot[112] = 1
@@ -483,7 +502,7 @@ def main():
     example_files = [] if capture_only else [("stereo.wav", channel_test_wav()),
         # Keep room for both Home releases and the pinned EFI recovery
         # during upgrades. Only the battery workload uses the two-minute clip.
-        *([] if profile == "--air62-home" else [("workload.wav", channel_test_wav(repeats=20))]),
+        *([] if profile in ("--air62-home", "--node-npm", "--node-cxx", "--node-cache") else [("workload.wav", channel_test_wav(repeats=20))]),
         ("device-checks.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/device-checks.sh").read_bytes()),
         ("tap-diagnostics.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/tap-diagnostics.sh").read_bytes()),
         ("tap-checks.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/tap-checks.sh").read_bytes()),
@@ -928,8 +947,11 @@ def main():
     image[cluster_offset(help_dir_cluster):cluster_offset(help_dir_cluster) + SMALL_DIRECTORY_SIZE] = help_entries
     image[cluster_offset(examples_dir_cluster):cluster_offset(examples_dir_cluster) + SMALL_DIRECTORY_SIZE] = example_entries
 
-    with open(sys.argv[1], "wb") as output:
-        output.write(image)
+    if CACHE_IMAGE:
+        image.close()
+    else:
+        with open(sys.argv[1], "wb") as output:
+            output.write(image)
     return 0
 
 

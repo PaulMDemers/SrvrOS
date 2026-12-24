@@ -38,7 +38,7 @@
 #define TCP_STATE_TIME_WAIT 8
 #define TCP_STATE_CLOSED 9 /* Application references only; no wire ownership. */
 
-#define TCP_MAX_CONNECTIONS 32
+#define TCP_MAX_CONNECTIONS 128
 #define UDP_MAX_SOCKETS 8
 #define UDP_RX_QUEUE 4
 #define UDP_PAYLOAD_MAX SRV_NET_UDP_PAYLOAD_MAX
@@ -48,6 +48,7 @@
 #define NET_CONNECTION_RX_MAX_SIZE 32768
 #define TCP_RX_WINDOW 4096
 #define TCP_SEGMENT_PAYLOAD_MAX 1400
+_Static_assert(TCP_SEGMENT_PAYLOAD_MAX <= SRV_SOCKET_TCP_TRY_COPY_MAX, "TCP send snapshot too small");
 #define TCP_DEFAULT_SEND_MSS 536
 #define TCP_TX_HISTORY 16
 #define TCP_TX_WINDOW_BYTES (TCP_SEGMENT_PAYLOAD_MAX * 4)
@@ -1367,10 +1368,16 @@ static struct net_listener *find_listener(uint64_t listener_id) {
     return 0;
 }
 
+/* A long-lived connection can collide with a much newer ID. Treat the
+ * index as a hint only and revalidate state and full identity on every hit. */
+static struct tcp_connection *connection_hint[TCP_MAX_CONNECTIONS];
 static struct tcp_connection *find_connection_by_id(uint64_t id) {
+    struct tcp_connection *hint=connection_hint[id%TCP_MAX_CONNECTIONS];
+    if (hint && hint->state!=TCP_STATE_EMPTY && hint->id==id) return hint;
     for (uint64_t i = 0; i < TCP_MAX_CONNECTIONS; i++) {
         if (tcp_connections[i].state != TCP_STATE_EMPTY &&
             tcp_connections[i].id == id) {
+            connection_hint[id%TCP_MAX_CONNECTIONS]=&tcp_connections[i];
             return &tcp_connections[i];
         }
     }
@@ -1512,7 +1519,7 @@ static bool local_port_available(uint16_t port) {
     return true;
 }
 
-static uint16_t allocate_client_port(void) {
+static uint16_t allocate_tcp_port(void) {
     for (uint32_t attempts = 0; attempts <= TCP_CLIENT_PORT_LAST - TCP_CLIENT_PORT_FIRST; attempts++) {
         uint16_t port = next_client_port++;
         if (next_client_port > TCP_CLIENT_PORT_LAST) {
@@ -1544,7 +1551,7 @@ static struct tcp_connection *alloc_client_connection_owned(uint32_t remote_ip,
     (void)tcp_reap_expired_time_wait(now);
 
 retry:
-    local_port = allocate_client_port();
+    local_port = allocate_tcp_port();
     if ((!owner && !probe) || !local_port) {
         if (owner || probe) {
             tcp_table_full_drops++;
@@ -1680,7 +1687,7 @@ static void tcp_set_peer_window(struct tcp_connection *connection, uint16_t wind
     }
     if (window > previous) {
         scheduler_wake_all(&write_wait_queue);
-        process_file_poll_wake();
+        process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
     }
 }
 
@@ -1962,7 +1969,7 @@ static void close_connection(struct tcp_connection *connection) {
     scheduler_wake_all(&read_wait_queue);
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
 }
 
 static bool tcp_state_can_read(uint8_t state) {
@@ -1998,7 +2005,7 @@ static void tcp_fail_connection(struct tcp_connection *connection, uint16_t erro
     scheduler_wake_all(&read_wait_queue);
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
 }
 
 static void tcp_enter_time_wait(struct tcp_connection *connection) {
@@ -2013,7 +2020,7 @@ static void tcp_enter_time_wait(struct tcp_connection *connection) {
     scheduler_wake_all(&read_wait_queue);
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
 }
 
 static void tcp_expire_connection(struct tcp_connection *connection) {
@@ -2041,7 +2048,7 @@ static void tcp_expire_connection(struct tcp_connection *connection) {
     scheduler_wake_all(&read_wait_queue);
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
 }
 
 static bool tcp_send_fin(struct tcp_connection *connection) {
@@ -2057,7 +2064,7 @@ static bool tcp_send_fin(struct tcp_connection *connection) {
         if (connection->close_deadline == 0) {
             connection->close_deadline = timer_ticks() + TCP_CLOSE_TIMEOUT_TICKS;
         }
-        process_file_poll_wake();
+        process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
         return true;
     }
     if (!send_tcp_segment(connection, connection->local_port, TCP_ACK | TCP_FIN, 0, 0)) {
@@ -2071,7 +2078,7 @@ static bool tcp_send_fin(struct tcp_connection *connection) {
     } else if (connection->state == TCP_STATE_ESTABLISHED || connection->state == TCP_STATE_SYN_RECEIVED) {
         connection->state = TCP_STATE_FIN_WAIT_1;
     }
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
     return true;
 }
 
@@ -2097,7 +2104,7 @@ static void tcp_handle_fin(struct tcp_connection *connection, bool ack_flag) {
     scheduler_wake_all(&read_wait_queue);
     scheduler_wake_all(&write_wait_queue);
     scheduler_wake_all(&connect_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
 }
 
 static bool tcp_ack_tx_records(struct tcp_connection *connection, uint32_t ack) {
@@ -2145,7 +2152,7 @@ static bool tcp_ack_tx_records(struct tcp_connection *connection, uint32_t ack) 
             }
         }
         scheduler_wake_all(&write_wait_queue);
-        process_file_poll_wake();
+        process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
     }
     return acked_fin;
 }
@@ -2321,7 +2328,7 @@ static bool append_connection_data(struct tcp_connection *connection,
     }
     connection->rx_length += payload_length;
     scheduler_wake_all(&read_wait_queue);
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
     return true;
 }
 
@@ -2486,7 +2493,7 @@ static void handle_tcp(const uint8_t *frame,
                 client->state = TCP_STATE_ESTABLISHED;
                 send_tcp_segment(client, client->local_port, TCP_ACK, 0, 0);
                 scheduler_wake_all(&connect_wait_queue);
-                process_file_poll_wake();
+                process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, client->id));
             } else {
                 send_tcp_reset(frame + 6, src_ip, dst_port, src_port, seq, ack, flags, data_length);
             }
@@ -2609,7 +2616,7 @@ static void handle_tcp(const uint8_t *frame,
         }
         if ((flags & TCP_FIN) != 0) {
             scheduler_wake_all(&read_wait_queue);
-            process_file_poll_wake();
+            process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
         }
         return;
     }
@@ -4746,13 +4753,20 @@ int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
     /* An independent listener would outlive the user-controlled connection
      * and prevent probe_worker_table_empty() at disconnect. This policy
      * also holds during the gap between connection generations. */
-    if (!initialized || bounded_connection.started || port == 0) {
+    if (!initialized || bounded_connection.started) {
         return -1;
     }
 
     struct process *owner = process_current();
     if (owner == 0) {
         return -1;
+    }
+
+    /* Share the outbound allocator so ephemeral listeners cannot reuse
+     * active or closing connections or a listener owned by this process. */
+    if (port == 0) {
+        port = allocate_tcp_port();
+        if (port == 0) return -1;
     }
 
     for (uint64_t i = 0; i < NET_LISTENERS; i++) {
@@ -5072,7 +5086,7 @@ int64_t net_shutdown(uint64_t handle, int how) {
         }
     }
 
-    process_file_poll_wake();
+    process_tcp_wake(make_handle(NET_HANDLE_CONNECTION, connection->id));
     return 0;
 }
 
@@ -5558,7 +5572,13 @@ uint16_t net_poll_events(uint64_t handle, uint16_t events) {
     }
 
     probe_worker_device_poll(32, false);
+    return net_peek_events(handle, events);
+}
 
+/* The RX worker owns device service for persistent queues. A readiness
+ * check here must not poll the NIC or recursively publish more events. */
+uint16_t net_peek_events(uint64_t handle, uint16_t events) {
+    if (!initialized) return SRV_POLLNVAL;
     if (handle_type(handle) == NET_HANDLE_LISTENER) {
         struct net_listener *listener = find_listener(handle);
         if (listener == 0) {
@@ -5579,37 +5599,29 @@ uint16_t net_poll_events(uint64_t handle, uint16_t events) {
     }
 
     if (handle_type(handle) == NET_HANDLE_CONNECTION) {
-        uint64_t value = handle_value(handle);
-        for (uint64_t i = 0; i < TCP_MAX_CONNECTIONS; i++) {
-            struct tcp_connection *connection = &tcp_connections[i];
-            if (connection->state == TCP_STATE_EMPTY || connection->refs == 0 ||
-                connection->id != value) {
-                continue;
-            }
-
-            uint16_t revents = 0;
-            if ((events & SRV_POLLIN) != 0 &&
-                (connection->rx_length != connection->rx_offset ||
-                    connection->peer_closed ||
-                    connection->local_read_closed)) {
-                revents |= SRV_POLLIN;
-            }
-            if ((events & SRV_POLLOUT) != 0 &&
-                tcp_state_can_write(connection->state) &&
-                !connection->local_write_closed &&
-                !connection->reset &&
-                tcp_tx_available_payload(connection) != 0) {
-                revents |= SRV_POLLOUT;
-            }
-            if (connection->reset) {
-                revents |= SRV_POLLERR;
-            }
-            if (connection->peer_closed) {
-                revents |= SRV_POLLHUP;
-            }
-            return revents;
+        struct tcp_connection *connection = find_referenced_connection_by_id(handle_value(handle));
+        if (!connection) return SRV_POLLNVAL;
+        uint16_t revents = 0;
+        if ((events & SRV_POLLIN) != 0 &&
+            (connection->rx_length != connection->rx_offset ||
+                connection->peer_closed ||
+                connection->local_read_closed)) {
+            revents |= SRV_POLLIN;
         }
-        return SRV_POLLNVAL;
+        if ((events & SRV_POLLOUT) != 0 &&
+            tcp_state_can_write(connection->state) &&
+            !connection->local_write_closed &&
+            !connection->reset &&
+            tcp_tx_available_payload(connection) != 0) {
+            revents |= SRV_POLLOUT;
+        }
+        if (connection->reset) {
+            revents |= SRV_POLLERR;
+        }
+        if (connection->peer_closed) {
+            revents |= SRV_POLLHUP;
+        }
+        return revents;
     }
 
     if (handle_type(handle) == NET_HANDLE_UDP_SOCKET) {

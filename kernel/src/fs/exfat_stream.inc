@@ -1,4 +1,5 @@
 /* Private bounded I/O leases. Callers additionally serialize namespace access. */
+#include "file_range.h"
 #define STREAM_SLOTS SRV_FILE_STREAM_GLOBAL_MAX
 #define STREAM_NOSPC (-28)
 struct stream_lease {
@@ -7,6 +8,7 @@ struct stream_lease {
     uint64_t inode, generation, slot, entry;
     uint64_t cursor_index;
     uint32_t cursor_cluster;
+    struct file_cursor *ranges;
     bool active, retired, output, failed, cursor_valid;
 };
 static struct stream_lease stream_leases[STREAM_SLOTS];
@@ -85,7 +87,27 @@ static bool stream_cluster(struct stream_lease *h,uint64_t index,uint32_t *out) 
         c+=(uint32_t)index;
     } else {
         if(h->cursor_valid && h->cursor_index<=index) { n=h->cursor_index;c=h->cursor_cluster; }
-        while(n<index) { if(!next_cluster(v,c,&c) || c>=EXFAT_FAT_CHAIN_END)return false;n++; }
+        /* Reverse scans of a large chain would repeatedly walk the entire
+         * prefix. Keep at most 1 KiB of verified cluster positions per open
+         * content. Coarsen the index as the file grows. A shrink resets it. */
+        struct file_cursor *map=h->ranges;
+        if (map) {
+            if (!map->stride) map->stride=1;
+            while ((uint64_t)map->stride*FILE_ANCHORS<f->allocated_clusters) {
+                for (unsigned i=0;i<FILE_ANCHORS;i++)
+                    map->anchors[i]=i<FILE_ANCHORS/2?map->anchors[2*i]:0;
+                map->stride*=2;
+            }
+            for (uint64_t i=index/map->stride;i*map->stride>n;i--) {
+                if (map->anchors[i]) {n=i*map->stride;c=map->anchors[i];break;}
+            }
+        }
+        while (n<index) {
+            if (!next_cluster(v,c,&c) || c<2 || c>=EXFAT_FAT_CHAIN_END ||
+                (uint64_t)c>=v->cluster_count+2ull) return false;
+            n++;
+            if (map && !(n%map->stride)) map->anchors[n/map->stride]=c;
+        }
     }
     uint64_t base;if(!cluster_offset(v,c,&base))return false;
     h->cursor_valid=true;h->cursor_index=index;h->cursor_cluster=c;*out=c;return true;
@@ -179,11 +201,9 @@ int64_t exfat_stream_create_owned(const char *path,uint64_t mode,uint64_t uid,ui
     result=stream_token(h);
 out: fs_leave(&access);return result;
 }
-int64_t exfat_stream_append(uint64_t token,const void *buffer,uint64_t length) {
-    if(length>SRV_FILE_STREAM_CHUNK || (!buffer && length))return SRV_ERR_INVAL;
-    struct fs_scope access;if(!fs_enter(&access))return SRV_ERR_BUSY;
-    struct stream_lease *h=stream_get(token);int64_t result=SRV_ERR_BADF;
-    if(!h || !h->output)goto out;
+/* Both paths hold the filesystem owner and exclude extent aliases. */
+static int64_t stream_append_data(struct stream_lease *h,const void *buffer,uint64_t length) {
+    int64_t result;
     if(h->failed || h->mount->volume.write_blocked){h->failed=true;result=SRV_ERR_IO;goto out;}
     if(!length){result=0;goto out;}
     struct exfat_file *f=h->file;struct exfat_volume *v=f->volume;
@@ -242,6 +262,14 @@ int64_t exfat_stream_append(uint64_t token,const void *buffer,uint64_t length) {
      * avoids re-walking a growing FAT chain for every chunk. */
     h->cursor_valid=true;h->cursor_index=total-1;h->cursor_cluster=c;
     result=(int64_t)length;
+out: return result;
+}
+int64_t exfat_stream_append(uint64_t token,const void *buffer,uint64_t length) {
+    if(length>SRV_FILE_STREAM_CHUNK || (!buffer && length))return SRV_ERR_INVAL;
+    struct fs_scope access;if(!fs_enter(&access))return SRV_ERR_BUSY;
+    struct stream_lease *h=stream_get(token);int64_t result=SRV_ERR_BADF;
+    if(!h || !h->output)goto out;
+    result=stream_append_data(h,buffer,length);
 out: fs_leave(&access);return result;
 }
 int64_t exfat_stream_sync(uint64_t token) {

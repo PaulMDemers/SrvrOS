@@ -19,15 +19,21 @@ static bool retired;
 static bool wait_pointer_ok=true,scope_write_ok=true;static unsigned wait_attempts;
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool write) {(void)address;(void)length;return wait_pointer_ok && (!write || scope_write_ok);}
 bool process_try_wait_retired_checked(uint64_t pid,process_wait_copy_fn copy,void *context,int64_t *result) {assert(pid==42);wait_attempts++;if(!retired)return false;*result=copy(context,9)?42:SRV_ERR_FAULT;return true;}
-int64_t process_wait_checked(int64_t pid,uint64_t flags,process_wait_copy_fn copy,void *context) {assert(pid==42 && !busy && !user_safe && (flags&SRV_WAIT_NOHANG));return copy(context,0)?0:SRV_ERR_FAULT;}
+int64_t process_wait_checked(int64_t pid,uint64_t flags,process_wait_copy_fn copy,void *context) {
+    assert(pid==42 && !busy && !user_safe && (flags&SRV_WAIT_NOHANG));
+    if (retired && (flags & SRV_WAIT_POSIX)) return copy(context,9u<<8)?42:SRV_ERR_FAULT;
+    return 0;
+}
 int64_t process_wait_posix(int64_t pid,uint64_t *status,bool nohang) {(void)pid;(void)status;(void)nohang;assert(0);return -1;}
 static bool byte_safe;
 bool process_file_pipe_io_safe(struct process *p,uint64_t fd,uint64_t length,bool writing) {
     (void)p;(void)writing;return fd==10 && length<=4096 && byte_safe;
 }
 void scheduler_io_request_turn(void) { assert(busy);turn_requests++; }
-static struct process_file pipe_file;
-struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p; return fd==10?&pipe_file:NULL; }
+static struct process_file pipe_file,console_input;
+static bool cached_read,demand_output;
+bool process_read_cached(uint64_t handle) { (void)handle;return cached_read; }
+struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p; return fd==10?&pipe_file:fd==0 && console_fd?&console_input:NULL; }
 bool process_file_nonblocking(struct process *p,uint64_t fd) { struct process_file *f=process_file_at(p,fd);return f && (f->flags&SRV_FD_NONBLOCK); }
 bool scheduler_io_busy(void) { return busy; }
 void scheduler_io_set_user_safe(bool value) { user_safe=value; }
@@ -436,7 +442,44 @@ static void scoped_desktop_admission(void) {
     assert(!isolated_syscall_allowed(&frame));
 }
 
+static bool asked_to_wait;
+uint64_t process_fd_generation(struct process *p,uint64_t fd) {
+    assert(p==process_current() && fd==0);
+    return 1;
+}
+bool process_signal_pending_current(void) { return false; }
+void console_putc(char c) { (void)c;assert(0); }
+int keyboard_read_char_commit(char *out,bool wait,int (*eligible)(void *),
+                              void (*commit)(void *,char),void *ctx) {
+    (void)out;(void)commit;
+    assert(eligible(ctx)==0);
+    asked_to_wait=wait;
+    return 0;
+}
+
+static void raw_console_reads(void) {
+    char byte=9;
+    struct srv_termios saved=console_termios;
+    console_fd=true;
+    console_termios.lflag=0;
+    console_termios.iflag=SRV_TTY_IFLAG_ICRNL;
+    assert(tty_filter_input('\r')=='\n');
+    console_termios.iflag=0;
+    assert(tty_filter_input('\r')=='\r' && tty_filter_input('\n')=='\n');
+    console_termios.cc[SRV_TTY_VMIN]=1;
+    console_input.flags=SRV_FD_NONBLOCK;
+    assert(tty_read_console(0,&byte,1,true)==SRV_ERR_AGAIN && !asked_to_wait && byte==9);
+    console_input.flags=0;
+    assert(tty_read_console(0,&byte,1,true)==0 && asked_to_wait);
+    console_termios.cc[SRV_TTY_VMIN]=0;
+    assert(tty_read_console(0,&byte,1,true)==0 && !asked_to_wait);
+    console_fd=false;
+    console_termios=saved;
+    puts("raw-console: PASS nonblocking EAGAIN and blocking VMIN");
+}
+
 int main(void) {
+    raw_console_reads();
     uint64_t saved_console_flags=console_termios.lflag;
     console_termios.lflag|=SRV_TTY_LFLAG_ISIG;assert(console_input_signals_enabled());
     console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled());
@@ -480,15 +523,19 @@ int main(void) {
     frame.rdx=SRV_WAIT_NOHANG; assert(syscall_io_safe(&frame));
     busy=true;user_safe=true;
     assert(io_defer_wait(SRV_WAIT_NOHANG) && turn_requests==1 && user_safe);
-    assert(io_defer_wait(SRV_WAIT_NOHANG|SRV_WAIT_POSIX) && turn_requests==2 && user_safe);
-    assert(!io_defer_wait(0) && turn_requests==2); /* Blocking path retains its gate. */
-    busy=false;assert(!io_defer_wait(SRV_WAIT_NOHANG) && turn_requests==2);
+    assert(!io_defer_wait(SRV_WAIT_NOHANG|SRV_WAIT_POSIX) && turn_requests==1 && user_safe);
+    assert(!io_defer_wait(0) && turn_requests==1); /* Blocking path retains its gate. */
+    busy=false;assert(!io_defer_wait(SRV_WAIT_NOHANG) && turn_requests==1);
     busy=user_safe=retired=true;uint64_t wait_status=0;wait_pointer_ok=false;
     assert(syscall_wait(42,&wait_status,0)==SRV_ERR_FAULT && !wait_attempts);
     wait_pointer_ok=true;assert(syscall_wait(42,&wait_status,0)==42 && wait_status==9 && busy && user_safe);
     unsigned attempts=wait_attempts;
     assert(syscall_wait(42,NULL,~(SRV_WAIT_NOHANG|SRV_WAIT_POSIX))==SRV_ERR_INVAL && wait_attempts==attempts);
-    assert(!syscall_wait(42,NULL,SRV_WAIT_NOHANG|SRV_WAIT_POSIX) && wait_attempts==attempts);
+    /* A one-shot exit event has been consumed while a different thread
+     * owns the I/O gate. A false zero here strands the child indefinitely. */
+    assert(syscall_wait(42,&wait_status,SRV_WAIT_NOHANG|SRV_WAIT_POSIX)==42);
+    assert(wait_status==(9u<<8) && wait_attempts==attempts && !busy && !user_safe);
+    busy=user_safe=true;
     retired=false;unsigned turns=turn_requests;assert(!syscall_wait(42,NULL,SRV_WAIT_NOHANG) && turn_requests==turns+1 && user_safe);
     busy=false;assert(!syscall_wait(42,NULL,SRV_WAIT_NOHANG) && !user_safe);
     frame.rax=SYS_READ; frame.rdi=10;
@@ -497,6 +544,8 @@ int main(void) {
     busy=true; user_safe=true; assert(io_defer_pipe_read(10,4096) && user_safe);
     busy=false; assert(!io_defer_pipe_read(10,4096) && !user_safe);
     pipe_file.type=PROCESS_FILE_VFS;frame.rdx=16384;assert(syscall_io_safe(&frame));
+    cached_read=true;assert(!syscall_io_safe(&frame));cached_read=false;
+    demand_output=true;assert(!syscall_io_safe(&frame));demand_output=false;
     frame.rdx=16385;assert(!syscall_io_safe(&frame));frame.rdx=UINT64_MAX;assert(!syscall_io_safe(&frame));
     frame.rdx=0;assert(syscall_io_safe(&frame));
     assert(!io_snapshot_read(0,16) && !io_snapshot_read(1,16) && !io_snapshot_read(2,16));
@@ -562,3 +611,4 @@ void scheduler_launch_trace_exec(uint64_t r,uint64_t q,uint64_t m,uint64_t a,uin
 void scheduler_launch_trace_fcntl(uint64_t f,uint64_t c,uint64_t a,uint64_t t,uint64_t g){assert(trace_on && !user_safe && busy && f==10 && c==SRV_F_GETLK && a==0xdeadbeef && t==PROCESS_FILE_PIPE_DUPLEX && g==SRV_FD_NONBLOCK);trace_fcntls++;}
 
 void scheduler_launch_trace_entry(void){assert(trace_on && !user_safe && busy);trace_entries++;}
+bool process_file_buffer(uint64_t start,uint64_t length) { (void)start;(void)length;return demand_output; }

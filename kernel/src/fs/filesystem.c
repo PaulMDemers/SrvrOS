@@ -141,10 +141,52 @@ static bool local_access(const char *path) {
     return !b.driver || (b.volume.ready && b.driver->local_access && b.driver->local_access(path));
 }
 
+static fs_observer_fn observer;
+void fs_set_observer(fs_observer_fn fn) { observer=fn; }
+
+static const struct vfs_node *entry_node(const char *path) {
+    const struct vfs_node *link=vfs_link_node(path);
+    return link?link:vfs_lookup(path);
+}
+
+static const struct vfs_node *surviving_alias(const char *path) {
+    const struct vfs_node *node=observer?entry_node(path):NULL;
+    return node?node->alias_next:NULL;
+}
+
+static void alias_events(const struct vfs_node *first,uint32_t kind) {
+    if(!first) return;
+    const struct vfs_node *a=first;
+    do {
+        observer(a->path,kind|FS_WATCH_SELF,NULL);
+        a=a->alias_next;
+    } while(a && a!=first);
+}
+
+static void alias_removed(const char *path,const struct vfs_node *next) {
+    if(!next) return;
+    observer(path,FS_WATCH_REBIND,next->path);
+    alias_events(next,SRV_WATCH_ATTRIB);
+}
+
+static bool changed(const char *path,uint32_t kind,bool success) {
+    if(success && observer) {
+        observer(path,kind,NULL);
+        if(kind==SRV_WATCH_CHANGE || kind==SRV_WATCH_ATTRIB) {
+            const struct vfs_node *node=vfs_lookup(path);
+            for(const struct vfs_node *a=node?node->alias_next:NULL;a && a!=node;a=a->alias_next)
+                observer(a->path,kind|FS_WATCH_SELF,NULL);
+        }
+    }
+    return success;
+}
+
 static bool metadata_changed(const char *path,const struct vfs_metadata *metadata) {
     struct binding b=lookup_slot(path);
-    return !b.driver || (b.volume.ready && b.driver->metadata_changed &&
-                         b.driver->metadata_changed(path,metadata));
+    bool directory=metadata && (metadata->mode&VFS_MODE_IFMT)==VFS_MODE_IFDIR;
+    bool ok=!b.driver || (b.volume.ready && b.driver->metadata_changed &&
+                          b.driver->metadata_changed(path,metadata));
+    return changed(path,SRV_WATCH_ATTRIB|(directory?SRV_WATCH_DIRECTORY:0),ok);
 }
 
 void fs_bind_vfs(void) {
@@ -154,7 +196,7 @@ void fs_bind_vfs(void) {
 
 bool fs_unmount(const char *path) {
     struct binding b=resolve(path);
-    return b.driver && equal(path,b.volume.path) && b.driver->unmount && b.driver->unmount(path);
+    return changed(path,SRV_WATCH_UNMOUNT|SRV_WATCH_DIRECTORY,b.driver && equal(path,b.volume.path) && b.driver->unmount && b.driver->unmount(path));
 }
 
 bool fs_is_writable(const char *path) {
@@ -174,7 +216,10 @@ static const struct fs_driver *writer(const char *path) {
 
 bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid) {
     const struct fs_driver *d=writer(path);
-    return d && d->write && d->write(path,data,size,mode,uid,gid,NULL);
+    if(!d || !d->write) return false;
+    bool existed=observer && vfs_lookup(path);
+    return changed(path,existed ? SRV_WATCH_CHANGE : SRV_WATCH_CREATE,
+                   d->write(path,data,size,mode,uid,gid,NULL));
 }
 bool fs_write_file_mode(const char *path,const uint8_t *data,uint64_t size,uint64_t mode) {
     return fs_write_file_owned(path,data,size,mode,0,0);
@@ -189,7 +234,7 @@ bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,
 }
 bool fs_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
     const struct fs_driver *d=writer(path);
-    return d && d->mkdir && d->mkdir(path,mode,uid,gid);
+    return changed(path,SRV_WATCH_CREATE|SRV_WATCH_DIRECTORY,d && d->mkdir && d->mkdir(path,mode,uid,gid));
 }
 bool fs_create_directory_mode(const char *path,uint64_t mode) {
     return fs_create_directory_owned(path,mode,0,0);
@@ -203,19 +248,33 @@ bool fs_can_symlink(const char *path) {
 }
 bool fs_symlink(const char *target,const char *path) {
     const struct fs_driver *d=writer(path);
-    return d && d->symlink && d->symlink(target,path);
+    return changed(path,SRV_WATCH_CREATE,d && d->symlink && d->symlink(target,path));
 }
 bool fs_delete_file(const char *path) {
     const struct fs_driver *d=writer(path);
-    return d && d->unlink && d->unlink(path);
+    const struct vfs_node *next=surviving_alias(path);
+    bool ok=d && d->unlink && d->unlink(path);
+    if(ok) alias_removed(path,next);
+    return changed(path,SRV_WATCH_DELETE,ok);
 }
 bool fs_delete_directory(const char *path) {
     const struct fs_driver *d=writer(path);
-    return d && d->rmdir && d->rmdir(path);
+    return changed(path,SRV_WATCH_DELETE|SRV_WATCH_DIRECTORY,d && d->rmdir && d->rmdir(path));
 }
 static struct binding pair(const char *from,const char *to) {
     struct binding a=resolve(from), b=resolve(to);
     return a.driver==b.driver && a.slot==b.slot ? a : (struct binding){0};
+}
+int64_t fs_hardlink(const char *from,const char *to) {
+    struct binding b=pair(from,to);
+    if(!b.driver) return SRV_ERR_XDEV;
+    if(!b.volume.writable || !b.driver->hardlink) return SRV_ERR_NOTSUP;
+    if(!b.driver->hardlink(from,to)) return SRV_ERR_IO;
+    if(observer) {
+        alias_events(entry_node(from),SRV_WATCH_ATTRIB);
+        observer(to,SRV_WATCH_CREATE,NULL);
+    }
+    return 0;
 }
 bool fs_same_mount(const char *from,const char *to) {
     return pair(from,to).driver!=NULL;
@@ -226,13 +285,26 @@ bool fs_can_replace_directory(const char *path) {
 }
 bool fs_rename(const char *from,const char *to) {
     struct binding b=pair(from,to);
-    return b.driver && b.volume.writable && b.driver->rename && b.driver->rename(from,to);
+    const struct vfs_node *source=observer?entry_node(from):NULL;
+    const struct vfs_node *next=surviving_alias(to);
+    if(next && source && source->metadata.inode==next->metadata.inode) return true;
+    bool directory=source && source->type==VFS_NODE_DIRECTORY;
+    bool success=b.driver && b.volume.writable && b.driver->rename && b.driver->rename(from,to);
+    if(success && observer && !equal(from,to)) {
+        alias_removed(to,next);
+        observer(from,SRV_WATCH_FROM|(directory?SRV_WATCH_DIRECTORY:0),to);
+    }
+    return success;
 }
 bool fs_replace_file(const char *from,const char *to,bool *published) {
     if(!published) return false;
     *published=false;
     struct binding b=pair(from,to);
-    return b.driver && b.volume.writable && b.driver->replace && b.driver->replace(from,to,published);
+    const struct vfs_node *next=surviving_alias(to);
+    bool success=b.driver && b.volume.writable && b.driver->replace && b.driver->replace(from,to,published);
+    if(*published) alias_removed(to,next);
+    if(*published && observer && !equal(from,to)) observer(from,SRV_WATCH_FROM,to);
+    return success;
 }
 bool fs_creation_capacity(const char *path,uint64_t files,uint64_t directories) {
     const struct fs_driver *d=writer(path);
