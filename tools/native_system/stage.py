@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_system_ca
 import system_pins
+from native_system.command_runtime import command_runtime
 from mk_exfat_image import ca_refresh_service, system_update_service
 
 parser = argparse.ArgumentParser()
@@ -138,11 +139,7 @@ def system_trust():
     files.append(("system-update.svc", "etc/services/system-update.svc"))
 
 
-# Keep command-line tools free of the full graphical widget/font payload.
-b = "../bootstrap/"
-commands.append("-I../bootstrap -r -o obj/base.o " +
-                " ".join(b+n for n in ["crt.o", *[f"libc{i}.o" for i in range(3, 9)],
-                                        "lib/mem.c","lib/sys.c","lib/signal_runtime.c"]))
+commands.append(command_runtime(Path("build/ports/tinycc/sdk/bootstrap")))
 stage(Path("ports/upstream/stb/stb_image.h"))
 copy_headers("userspace/wifihttpprobe")
 copy_headers("ports/upstream/linenoise")

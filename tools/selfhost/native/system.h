@@ -216,7 +216,8 @@ static void program(const char *name,int gui)
         if (!strcmp(path,"userspace/apps/deskfind/worker.c")) {
             command("","bin/deskfind-worker",path);
             install("bin/deskfind-worker","bin/deskfind-worker");
-        } else if (strcmp(path,"userspace/srvpkg/main.c") && strcmp(path,"userspace/srvpkg/review.c"))
+        } else if (strcmp(path,"userspace/srvpkg/main.c") && strcmp(path,"userspace/srvpkg/review.c") &&
+                   strcmp(path,"userspace/srvpkg/browser.c"))
             paths[n++]=path;
     }
     if (!strcmp(name,"httpget")) {
@@ -237,7 +238,8 @@ static void program(const char *name,int gui)
         flags=REPO_FLAGS;
         paths[0]="userspace/srvpkg/main.c";
         paths[1]="userspace/srvpkg/review.c";
-        n=2;
+        paths[2]="userspace/srvpkg/browser.c";
+        n=3;
     }
     if (!n) fail("empty program",name);
     const char *args=paths[0];
@@ -265,9 +267,7 @@ static void prepare_system(void)
     readall("system/compat.h",buf,FILE_LIMIT);
     put("system/compat.h",fmt("%s\n#define __builtin_nanf(x) ((float)__builtin_nan(x))\n",buf));
 
-    add(&commands,"-I../bootstrap -r -o obj/base.o ../bootstrap/crt.o");
-    for (int i=3;i<=8;i++) add(&commands," ../bootstrap/libc%d.o",i);
-    add(&commands," ../bootstrap/lib/mem.c ../bootstrap/lib/sys.c ../bootstrap/lib/signal_runtime.c\n");
+    command("-I../bootstrap -r","obj/base.o",base_objects);
     system_file(UP "stb/stb_image.h");
     walk("userspace/wifihttpprobe",1,system_headers);
     walk(UP "linenoise",1,system_headers);
