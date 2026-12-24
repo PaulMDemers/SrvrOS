@@ -8,9 +8,10 @@ import re
 from bcm43602_inventory import inventory, isolation_observation
 from intel_display_capture import pro121_page, pro121_session
 from pro121_exclusion import coverage
-from pro121_balance_trial import replay_logs as balance_replay
+from pro121_balance_trial import distribution, replay_logs as balance_replay
 from pro121_cache_trial import replay_logs as cache_replay
 from pro121_held_trial import replay_logs as held_replay
+from pro121_paths_trial import replay_logs as paths_replay
 from pro121_publish_trial import replay_logs as publish_replay
 from pro121_efi_report import FILES, verify_snapshots
 from pro121_queue_review import compare, review_logs
@@ -26,6 +27,7 @@ CAPTURES = {
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'publish': ('20b7a3f05bfc12c0', '4830e35fff2121dd55d53b48da164da251a5c823cda5628f36fe979d417c8de5'),
+    'paths': ('ac4aeecf98cb8298', '0ef5da20390efa4e10f749c4b4340c7c9c022671ec189a75edd1feaf736acaeb'),
     'balance': ('4b2de416729cf788', '0d7eff223ebf2189d60adfd2e419c83a10a00abe804278ca3e52092c7e44a97a'),
     'select': ('eb34a1772b059b4e', '419f0ab43319f65c68096b6a8cd40ee44d178e62a3ca85dfc1160588a34dd986'),
     'held': ('93420046c87e5a28', 'f1e8e8de60b70dae847379b948128eeddd9cbf048d0b75cd0c9ce4024b13f0a7'),
@@ -34,7 +36,7 @@ CAPTURES = {
 }
 
 
-PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance')
+PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths')
 PAIR_PROFILES = ('fourth', *PASSIVE_PROFILES, 'held', 'pat')
 
 
@@ -155,12 +157,32 @@ def flush_summary(observed, saved, expected_steps):
     return dict(observed, pattern_totals=baseline['pattern_totals'], continuous_exclusion_proven=False)
 
 
-def balance_evidence(session, logs, release, receipt):
-    observed = balance_replay(session, logs, release)
-    result = flush_summary(observed, receipt.get('balance'), 378)
+def alternating_summary(observed, saved):
+    result = flush_summary(observed, saved, 378)
     if (result['warmup_pairs'] != 1 or result['measured_pairs'] != 20 or
             set(result['summary']) != set(CASES)):
         raise ValueError('unexpected alternating comparison coverage')
+    return result
+
+
+def balance_evidence(session, logs, release, receipt):
+    return alternating_summary(balance_replay(session, logs, release), receipt.get('balance'))
+
+
+def paths_evidence(session, logs, release, receipt):
+    result = alternating_summary(paths_replay(session, logs, release), receipt.get('paths'))
+    phases = {'mark_us', 'copy_flush_us', 'update_us', 'verify_us'}
+    if any(set(summary) != phases for summary in result['summary'].values()):
+        raise ValueError('expected complete CPU update timings')
+    # Include deferred work in the same pair before taking a median.
+    # These sums describe the scripted steps only, never frame latency.
+    result['paired_sequence_savings_us'] = {}
+    for label, cases in [('drag_reversal_catch_up', ('drag', 'reversal', 'catch_up')),
+                         ('both_full_updates', ('full', 'full_catch_up')), ('script', CASES)]:
+        series = [result['summary'][k]['update_us']['paired_deltas'] for k in cases]
+        if any(len(values) != 20 for values in series):
+            raise ValueError('missing paired update timing')
+        result['paired_sequence_savings_us'][label] = distribution(map(sum, zip(*series)))
     return result
 
 
@@ -317,7 +339,7 @@ def audit(root):
             evidence = desktop_evidence(logs['exit.log'].decode(), release)
         elif profile in PASSIVE_PROFILES:
             decode = {'cache': cache_evidence, 'publish': publish_evidence,
-                      'select': select_evidence, 'balance': balance_evidence}[profile]
+                      'select': select_evidence, 'balance': balance_evidence, 'paths': paths_evidence}[profile]
             evidence = decode(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile in ('held', 'pat'):

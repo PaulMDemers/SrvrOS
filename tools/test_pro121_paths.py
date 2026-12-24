@@ -1,5 +1,8 @@
 """Replay the complete Pro update comparison without assuming either path wins."""
 import unittest
+from unittest.mock import patch
+
+import pro121_flip_evidence as report
 
 from pro121_balance_trial import balanced
 from pro121_paths_trial import VERSION, boot, host_summary
@@ -49,6 +52,29 @@ class Paths(unittest.TestCase):
             self.assertEqual(phases['update_us']['paired_deltas'], [-2]*20)
             self.assertEqual(phases['update_us']['line_wins'], 0)
             self.assertNotIn('flush_us', phases)
+
+    def test_offline_review(self):
+        cache = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7], grants=0,
+                     gpu_visibility_verified=False, flip_allowed=False)
+        observed = dict(balanced(self.log, paths=True), cache=cache)
+        args = ('session', {}, 'release')
+        receipt = {'paths': observed}
+        with patch.object(report, 'paths_replay', return_value=observed):
+            result = report.paths_evidence(*args, receipt)
+            self.assertFalse(result['continuous_exclusion_proven'] or result['flip_allowed'])
+            seq = result['paired_sequence_savings_us']
+            self.assertEqual(seq['drag_reversal_catch_up']['median'], -6)
+            self.assertEqual(seq['both_full_updates']['median'], -4)
+            self.assertEqual(seq['script']['median'], -18)
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.paths_evidence(*args, {'balance': observed})
+            with patch.dict(observed, grants=1), self.assertRaises(ValueError):
+                report.paths_evidence(*args, receipt)
+            drag = observed['summary']['drag']
+            with patch.dict(drag, flush_us={}), self.assertRaises(ValueError):
+                report.paths_evidence(*args, receipt)
+            with patch.dict(drag['update_us'], paired_deltas=[0]*19), self.assertRaises(ValueError):
+                report.paths_evidence(*args, receipt)
 
     def test_refuse(self):
         with self.assertRaises(ValueError):

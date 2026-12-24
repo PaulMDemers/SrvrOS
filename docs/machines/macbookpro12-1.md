@@ -14012,3 +14012,29 @@ warning. No installation or selection yet. The launcher checks the
 archived 4b2de416729cf788 diagnostic before reusing its slot.
 Collect the matching session with collect.py on return. Both surfaces
 remain unbound and all previous safeguards remain in force.
+
+### 2026-12-23 · Complete CPU update comparison returned
+
+Release `ac4aeecf98cb8298` produced one new USB session
+`0006635977f0b42b-00` on 8ADF-57E0. The three cumulative snapshots
+replayed against the return receipt. Only `.srvros/meta` changed among
+existing files. Help completed its 15-second dwell and exited safely
+despite the usual svscan warning. Ubuntu returned with a new boot ID.
+The Ubuntu EFI files, trial, menu and both standard payloads verified.
+Direct inspection confirmed empty next_entry despite the unprivileged
+GRUB lookup warning.
+
+All 378 native updates and twelve baseline checks passed.
+The [complete timing results](macbookpro12-1-flip-evidence.md#native-complete-update-result)
+show consistent savings on cursor movement and straight drags.
+Damage tracking consumed the reversal savings and made a full
+repaint 532 µs slower with selective lines. The median saving across
+drag, reversal and catch-up was 352.5 µs. Evaluate cheaper marking
+and a whole-tile fallback for full repaint in simulation.
+
+The offline review reproduced twelve boots with zero grants.
+Both SSD samples showed running engines and no active commands.
+Translation was off at both samples and Wi-Fi stayed fenced. Neither
+buffer was bound. No GPU wake, reset, retirement, mapping writes or
+flips occurred in the probe. All six allocations returned. No desktop
+policy changed.

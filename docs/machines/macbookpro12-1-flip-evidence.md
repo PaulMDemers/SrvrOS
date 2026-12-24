@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The eleven-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The twelve-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `paths-ac4aeecf98cb8298`, session `0006635977f0b42b-00` | [Complete CPU update timings](#native-complete-update-result) include tracking, copying and flushing. | Both images unbound. No live presentation or GPU readback. |
 | `balance-4b2de416729cf788`, session `00066358cdc67ce5-00` | [Alternating measurements](#native-alternating-flush-result) on both buffers. Selective flushing won every partial-update pair. | One synthetic workload on one boot. No device readback. |
 | `select-eb34a1772b059b4e`, session `0006635858a22403-00` | [Nine paired flush measurements](#native-selective-flush-result) across both private buffers. All CPU checks passed. | Fixed order, one sample per policy and case. No device readback. |
 | `publish-20b7a3f05bfc12c0`, session `00066358113397a5-00` | [Two patterns per private buffer](#native-cpu-publication-result). All 4,000 primary entries carried low bits 0x001. | CPU readback only. No GPU binding or display readback. |
@@ -1077,3 +1078,61 @@ Require the twelve baseline passes, all 378 updates, both cache
 checkpoints, unchanged mapping walks, sealed ring, six successful
 allocation returns and saved desktop cleanup. No hardware visibility,
 reader retirement, ownership or permission to flip follows.
+
+### Native complete update result
+
+Release `ac4aeecf98cb8298` passed all twelve baseline checks and 378
+updates. Selective copying consistently helped on small changes and
+straight drags. Both methods took about 4.18 ms on the reversal. Whole
+tiles won every full repaint, including the other slot's catch-up.
+
+Times are in µs. Tiles and lines are median complete CPU update times.
+The savings columns give the median of the 20 paired differences
+(tiles minus lines). Positive savings favor selective lines. Phase
+medians need not sum to the total. The range and win count refer to
+the complete update. Verification took another 19,704–19,789 µs and
+is excluded.
+
+| Case | Tiles | Lines | Tracking savings | Copy and flush savings | Total savings | Range | Line wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cursor | 67 | 34 | 0 | 33 | 33 | 31 to 34 | 20/20 |
+| Cursor edges | 112 | 66 | −1 | 47 | 46 | 45 to 47 | 20/20 |
+| Seams | 146 | 86 | 0 | 60 | 60 | 59 to 61 | 20/20 |
+| Drag | 4,097.5 | 3,950.5 | −129 | 277 | 147 | 139 to 157 | 20/20 |
+| Reversal | 4,179.5 | 4,181.5 | −195 | 192 | −3 | −11 to 9 | 7/20 |
+| Catch-up | 4,153.5 | 3,941 | 0 | 212.5 | 212.5 | 198 to 220 | 20/20 |
+| Unchanged | 2 | 2 | 0 | 0 | 0 | −1 to 1 | 1/20 |
+| Full | 18,988.5 | 19,520 | −507 | −25 | −532 | −549 to −510 | 0/20 |
+| Full catch-up | 19,096.5 | 19,135 | 0 | −39 | −39 | −57 to −20 | 0/20 |
+
+For a drag the median saving was 146 µs with tiles first and 148 µs
+with lines first. The p95 fell from 4,107 to 3,955 µs. Tracking cost
+an extra 129 µs, leaving 147 µs of the benefit in the complete update.
+On reversal, tracking the three rectangles, including the repeated
+one, cost an extra 195 µs against a 192 µs transfer saving. For a
+full repaint both policies copied 256,000 lines. Tracking accounted
+for 507 µs of the 532 µs median penalty.
+
+Summing within each pair before taking the median gives 352.5 µs
+saved across drag, reversal and catch-up (343–383 µs). Across the
+two full updates the selective path lost 573.5 µs (538–585 µs).
+It lost 76 µs across the entire nine-step script. Those proportions
+were chosen for coverage. They do not estimate typical desktop usage.
+
+A useful next experiment is to mark rectangular runs of lines with
+one mask per tile and handle full damage directly with whole tiles.
+Keep both slots' pending work until each refresh, including a reversal
+or partial change after a pending full repaint. Measure the choice
+and bookkeeping together before setting a cutoff.
+
+The CPU checkpoints were 11,563,140 µs apart. Four mapping walks
+showed no drift. The ring remained sealed, all six allocations
+returned, and the probe reported zero GPU writes, wakes, bindings,
+device reads and flips. Device visibility, hardware reader retirement
+and continuous exclusion remain open.
+
+```sh
+python3 tools/pro121_paths_trial.py --replay \
+  ../hardware-macbookpro12-1/paths-ac4aeecf98cb8298/session-0006635977f0b42b-00 \
+  ac4aeecf98cb8298
+```
