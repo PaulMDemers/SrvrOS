@@ -7,7 +7,8 @@ import sys
 import tempfile
 
 
-CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra")
+CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
+         "loaded", "inactive-queue")
 
 
 def trial(qemu, kernel, case):
@@ -64,7 +65,11 @@ def trial(qemu, kernel, case):
             raise
         log = p.stdout.decode(errors="replace").replace("\r", "")
         markers = ["cold remapper verified twice"]
-        if case == "storage-extra":
+        if case in ("loaded", "inactive-queue"):
+            markers.append("loaded root and IRTA refused" if case == "loaded" else "inactive IQA refused")
+            if "vtd-guest: four-level translation" in log:
+                raise RuntimeError("replaced unowned tables")
+        elif case == "storage-extra":
             markers += ["four-level translation", "additional SATA disk refused"]
         elif case != "inventory":
             markers += ["four-level translation", "distinct DMA payloads"]

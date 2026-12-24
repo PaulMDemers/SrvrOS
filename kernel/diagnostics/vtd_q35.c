@@ -84,8 +84,7 @@ static void inventory(bool run) {
     for (unsigned pass=0;pass<2;pass++) {
         CHECK(reg[0]==0x10 && reg[2]==0x222f0606 && reg[3]==0x80d2008c &&
               reg[4]==0xf00f4a && !reg[5]);
-        const unsigned offsets[]={0x1c,0x20,0x24,0x34,0x80,0x84,0x88,0x8c,0x90,0x94,0xb8,0xbc};
-        for (unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) CHECK(!reg[offsets[i]/4]);
+        CHECK(cold());
         for (unsigned i=0;i<2;i++) CHECK(pci_read_config32(edu[i],0x40)==0x800005);
     }
     console_write("vtd-guest: cold remapper verified twice, no inherited root, interrupt table or queue\n");
@@ -100,7 +99,8 @@ void __wrap_pci_init(void) {
     dropped=scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
-    bool run=retire || scenario("srvros.vtd-test=domains");
+    bool run=retire || scenario("srvros.vtd-test=domains") ||
+        scenario("srvros.vtd-test=loaded") || scenario("srvros.vtd-test=inactive-queue");
     inventory(run);
     if (run) run_domains();
     if (retire) retire_first();

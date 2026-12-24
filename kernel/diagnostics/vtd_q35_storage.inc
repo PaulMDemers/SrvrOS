@@ -23,7 +23,7 @@ static bool storage_guard(void *ctx,uint16_t id) {
     return id==targets[2+p->n].source && d==controller[p->n] &&
         pci_read_config32(d,0)==(p->n ? 0x000d1b36 : 0x29228086) &&
         (cmd==0x402 || cmd==0x406) && (p->switching || !!(cmd&4)==p->master) &&
-        timer_monotonic_us()<deadline && (active ? stable() : (!rd(0x1c) && !rd(0x34)));
+        timer_monotonic_us()<deadline && (active ? stable() : cold());
 }
 static bool storage_attach(void *ctx,uint16_t id) {
     return !active && storage_guard(ctx,id);

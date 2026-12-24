@@ -36,6 +36,71 @@ static void wr(unsigned reg,uint32_t value) {
     unit[reg/4]=value;
     CHECK(!rd(0x34));
 }
+/* Require an empty register set throughout setup, including before
+ * publishing the root. A disable bit or an empty queue is insufficient.
+ * These are only Q35 checks. Hardware would also need a platform lease. */
+static bool cold(void) {
+    const unsigned offsets[]={0x1c,0x20,0x24,0x34,0x80,0x84,0x88,0x8c,0x90,0x94,0xb8,0xbc,0x1c};
+    for (unsigned i=0;i<sizeof offsets/sizeof *offsets;i++)
+        if (rd(offsets[i])) return false;
+    return true;
+}
+
+/* Reproduce a predecessor between the initial inventory and handoff.
+ * Both cases have queue head == tail == 0 and TE, IRE and QIE clear.
+ * No device can issue work. Only the fixture knows the old pages. */
+static uint64_t predecessor(bool tables) {
+    for (unsigned i=0;i<pci_device_count();i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
+    uint64_t base=pmm_alloc_frames_tagged(4,PMM_FRAME_DMA_PINNED);
+    CHECK(base && base+4*PAGE<0x20000000 && cold());
+    volatile uint64_t *prior=pmm_phys_to_virt(base);
+    CHECK(prior);
+    for (unsigned i=0;i<4*PAGE/8;i++) prior[i]=0;
+    if (tables) {
+        wr(0x20,base);
+        wr(0x18,0x40000000);
+        CHECK(rd(0x1c)==0x40000000 && rd(0x20)==base);
+        wr(0xb8,base+PAGE+7);
+        wr(0x18,0x01000000);
+    }
+    /* Q35 exposes the latched queue base only after QIE. Let the
+     * predecessor run a real wait, observe completion, disable QI and
+     * reset its tail. No job is submitted by the incoming owner. */
+    const unsigned status=3*PAGE/8;
+    struct vtd_batch batch;
+    CHECK(vtd_legacy_batch(&batch,NULL,base+3*PAGE,TOKEN));
+    prior[2*PAGE/8]=batch.words[6];
+    prior[2*PAGE/8+1]=batch.words[7];
+    wr(0x90,base+2*PAGE);
+    wr(0x18,0x04000000);
+    CHECK(rd(0x1c)==(tables?0x45000000:0x04000000) && rd(0x90)==base+2*PAGE);
+    wr(0x88,16);
+    for (unsigned i=0;i<256 && rd(0x80)!=16;i++) __asm__ volatile("pause");
+    CHECK(rd(0x80)==16 && rd(0x88)==16 && prior[status]==TOKEN);
+    wr(0x18,0);
+    CHECK(rd(0x1c)==(tables?0x41000000:0));
+    wr(0x88,0);
+    return base;
+}
+
+static void verify_refusal(uint64_t base,bool tables) {
+    CHECK(base);
+    console_printf("vtd-guest: candidate base=%x GSTS=%x RTADDR=%x IRTA=%x IQA=%x IQH=%x IQT=%x\n",
+                   base,(uint64_t)rd(0x1c),(uint64_t)rd(0x20),(uint64_t)rd(0xb8),
+                   (uint64_t)rd(0x90),(uint64_t)rd(0x80),(uint64_t)rd(0x88));
+    for (unsigned pass=0;pass<2;pass++) {
+        CHECK(!cold() && !rd(0x34) && rd(0x1c)==(tables?0x41000000:0) &&
+              rd(0x20)==(tables?base:0) && !rd(0x24) && !rd(0x80) && !rd(0x84) &&
+              !rd(0x88) && !rd(0x8c) && rd(0x90)==base+2*PAGE && !rd(0x94) &&
+              rd(0xb8)==(tables?base+PAGE+7:0) && !rd(0xbc));
+        CHECK(!active && !root && pmm_frames_have_tag(base,4,PMM_FRAME_DMA_PINNED));
+        for (unsigned i=0;i<pci_device_count();i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
+        for (unsigned i=0;i<2;i++) CHECK(pci_read_config32(edu[i],0x40)==0x800005);
+    }
+    console_write(tables ? "vtd-guest: loaded root and IRTA refused, equal queue positions and all masters off\n"
+                         : "vtd-guest: inactive IQA refused with zero status and all masters off\n");
+    finish(true);
+}
 static bool equal(const uint64_t *image) {
     for (unsigned i=0;i<WORDS;i++) if (image[i]!=actual[i]) return false;
     return true;
@@ -63,7 +128,7 @@ static void install(void) {
     for (unsigned i=0;i<WORDS;i++) actual[i]=before[i];
     CHECK(equal(before));
     for (unsigned i=0;i<pci_device_count();i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
-    CHECK(!rd(0x1c) && !rd(0x34) && !rd(0x20) && !rd(0xb8) && !rd(0x90) && !rd(0x80) && !rd(0x88));
+    CHECK(cold());
     wr(0x20,root);
     wr(0x18,0x40000000);
     CHECK(rd(0x1c)==0x40000000 && rd(0x20)==root);
@@ -98,7 +163,7 @@ static bool grant_ok(void *ctx,uint16_t id) {
         (cmd==0x402 || cmd==0x406) && (p->switching || !!(cmd&4)==p->master) &&
         pci_read_config32(d,0x44)==0xfee00010+32*p->n && !pci_read_config32(d,0x48) &&
         !pci_read_config16(d,0x4c) && pci_read_config16(d,0x42)==(0x80u+p->enabled) &&
-        (active ? stable() : (!rd(0x1c) && !rd(0x34)));
+        (active ? stable() : cold());
 }
 static bool attach(void *ctx,uint16_t id) { return !active && grant_ok(ctx,id) && idle(ctx); }
 static bool map(void *ctx,const struct dma_mapping *m) {
@@ -223,6 +288,13 @@ static void run_domains(void) {
         pci_write_config16(d,4,cmd);
         CHECK(pci_read_config16(d,4)==cmd);
     }
+    bool tables=scenario("srvros.vtd-test=loaded");
+    uint64_t prior=(tables || scenario("srvros.vtd-test=inactive-queue")) ? predecessor(tables) : 0;
+    if (!cold()) {
+        verify_refusal(prior,tables);
+        return;
+    }
+    CHECK(!prior);
     setup_endpoint(0);
     setup_endpoint(1);
     if (storage) bind_storage();
