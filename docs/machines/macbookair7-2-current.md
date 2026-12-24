@@ -37,8 +37,11 @@ Host fixtures covered pending FAT journals without replay, conflicting
 sector counts, lost clusters, missing flush, a fragmented exFAT bitmap,
 a partial bitmap failure and stream round trips with 128 KiB clusters.
 The exFAT fault suite still shows a rename interruption can leave a
-duplicate destination that offline repair truncates. Always eject before
-removing a drive.
+duplicate destination that offline repair truncates. The append test
+reproduced an existing recovery issue in 81 of 131 injected failures.
+The strict allocation check failed after offline repair on both the
+candidate and baseline. Treat these images as unsafe for writes.
+Always eject before removing a drive.
 
 Native writes remain untested. The installed discovery release and Ubuntu
 recovery are unchanged. The read-only acceptance below applies only to
