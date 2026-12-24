@@ -35,12 +35,15 @@ The inventory verifier checked the full register-reported extents. All
 14 Q35 guests passed, including refusal without release, a changed
 interrupt table size, lost ownership and storage under simulated release.
 
-Next scope is a private Pro-only PCI census before and after the VT-d
-sample and after USB startup. Use the adopted ECAM mapping, the existing
-Pro sample kernel, isolated Makefile and hardware staging profiles,
-guarded PCI and main entry points, host tests and return verification.
-Keep native takeover, firmware exclusion, retirement of inherited work
-and independent recovery open. No new device writes or grants.
+The private [PCI census](macbookpro11-2-bcm4360-reset-trial.md#private-pci-census-around-the-register-sample)
+now checks the 22 include-all peers before and after the VT-d sample
+and after USB startup. The ordinary kernel excludes it. Host checks
+cover adopted ECAM access, interrupted reads and mixed receipts.
+Physical census results are pending. Ubuntu has 21 bus masters enabled
+on this unit, including the SATA and USB storage paths. The native
+settings still need measurement. No peer release, firmware exclusion,
+retirement of inherited work or independent stall recovery is proven.
+Keep native takeover and internal Wi-Fi attachment disabled.
 
 ### Translated storage and inherited register inventory · 24 December 2026
 

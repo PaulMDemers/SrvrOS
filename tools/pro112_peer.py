@@ -31,13 +31,15 @@ def translation(rows):
     return status, ("requester_context_unverified" if enabled else "translation_disabled_at_samples")
 
 
-def verify(folder, *, sample=False, vtd_state=False):
+def verify(folder, *, sample=False, vtd_state=False, census=False):
+    require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
     boundaries = pro112_aer.compare(boot, final)
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-census:" in log) == census, "unexpected PCI census profile")
         require([line for line in log.splitlines() if line.startswith("pro112-vtdstate:")] ==
                 ([STATE] if vtd_state else []), "unexpected register inventory")
         require([line for line in log.splitlines() if line.startswith("pro112-peer:")] == [done]
@@ -74,8 +76,12 @@ def verify(folder, *, sample=False, vtd_state=False):
         fields += ("slot_begin", "slot_end")
     result["passes"] = [{k: v[k] for k in fields} for v in result["passes"]]
     key = "sample" if sample else "rehearsal"
-    return dict(boundaries=boundaries, baseline=baseline, unit="0xfed91000",
-                dma_isolation=isolation, attach=False, **{key: result})
+    report = dict(boundaries=boundaries, baseline=baseline, unit="0xfed91000",
+                  dma_isolation=isolation, attach=False, **{key: result})
+    if census:
+        from pro112_census import decode
+        report["census"] = decode(boot, final, result["passes"], baseline)
+    return report
 
 
 if __name__ == "__main__":

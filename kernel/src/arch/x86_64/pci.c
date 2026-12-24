@@ -581,3 +581,21 @@ bool pci_read_extended_config32(const struct pci_device *dev,uint16_t offset,uin
     if(!p)return false;
     *value=*p;return true;
 }
+
+#ifdef SRVROS_PRO112_CENSUS
+/* Conventional space only. No legacy fallback or new mappings. */
+bool pro112_census_read(const struct pci_device *d, unsigned offset, uint32_t *out) {
+    if (!ecam_available || !d || !out || offset > 0xfc || (offset & 3) ||
+        d->bus > 7 || d->device > 31 || d->function > 7 ||
+        acpi_mcfg_allocation_count() != 1) return false;
+    const struct srv_acpi_mcfg_allocation *m = acpi_mcfg_allocation_at(0);
+    const struct ecam_boot_result *r = vmm_ecam_boot_result();
+    if (!m || !m->present || m->pci_segment || m->start_bus || m->end_bus != 155 ||
+        m->base_address != ECAM_BOOT_PA || !r || r->state != ECAM_ACTIVE ||
+        r->adoptions != 1 || r->invalidations != ECAM_BOOT_GRANULES) return false;
+    volatile const uint32_t *p = pci_ecam_config32(d->bus, d->device, d->function, offset);
+    if (!p) return false;
+    *out = *p;
+    return *out != UINT32_MAX;
+}
+#endif

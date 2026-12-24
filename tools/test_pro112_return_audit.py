@@ -98,9 +98,16 @@ class ReturnAudit(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed archived"):
                 audit.audit([d])
 
+    def test_inventory_return(self):
+        for census in (False, True):
+            with self.subTest(census=census):
+                self.check_inventory_return(census)
+
     @patch("pro112_peer.verify")
-    def test_inventory_return(self, peer):
+    def check_inventory_return(self, census, peer):
         from pro112_vtd_state import MARKERS, verify_return
+        if census:
+            from pro112_census import MARKERS
         session = native()["sample"]["session"]
         peer.return_value = dict(sample=dict(session=session))
         run = dict(self.run, phase="verified_installed_unarmed", ubuntu_default_verified=True,
@@ -132,19 +139,21 @@ class ReturnAudit(unittest.TestCase):
                                ("ubuntu-before", self.before), ("ubuntu-after", self.after),
                                ("linux-before", self.baseline), ("host-return", self.service)):
                 (d / (name + ".json")).write_text(json.dumps(data))
-            result = verify_return(d, d)
-            peer.assert_called_once_with(logs, sample=True, vtd_state=True)
+            result = verify_return(d, d, census=census)
+            peer.assert_called_once_with(logs, sample=True, vtd_state=True, census=census)
+            with self.assertRaisesRegex(ValueError, "wrong inventory receipt set"):
+                verify_return(d, d, census=not census)
             self.assertEqual(result["payloads"]["complete_marker_sets"], 1)
             self.assertEqual(result["ubuntu_service"], "matched")
             for key, value in (("transition", "cold"), ("expected_receipts", [*MARKERS, "pro112-fence:"]),
                                ("expected_receipts", MARKERS[:-1])):
                 (d / "run.json").write_text(json.dumps(dict(run, **{key: value})))
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    verify_return(d, d)
+                    verify_return(d, d, census=census)
             (d / "run.json").write_text(json.dumps(run))
             (d / "host-return.json").unlink()
             with self.assertRaisesRegex(ValueError, "unverified warm return"):
-                verify_return(d, d)
+                verify_return(d, d, census=census)
 
     def test_archive_payloads_and_missing_markers(self):
         history = audit.PayloadAudit(Path("fixtures"))

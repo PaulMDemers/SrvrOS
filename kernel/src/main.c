@@ -118,6 +118,9 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_PRO112_CENSUS
+extern bool pro112_census(unsigned);
+#endif
 #include <srvros/workqueue.h>
 #include <srvros/xhci.h>
 #include <srvros/mt76_probe.h>
@@ -1429,6 +1432,9 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_FENCE
             extern void pro112_fence_exit(void);
             pro112_fence_exit();
+#endif
+#ifdef SRVROS_PRO112_CENSUS
+            (void)pro112_census(2);
 #endif
             boot_status("pro112-wlan: saving baseline and returning to Ubuntu\n");
         }
@@ -3431,6 +3437,10 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_SAMPLE
         extern bool haswell_air61_register_sample(void);
 #ifdef SRVROS_PRO112_VTD_STATE
+#ifdef SRVROS_PRO112_CENSUS
+        boot_status("Pro11,2: sampling shared PCI devices before USB startup\n");
+        clean = clean && r->invalidations == 39936 && cmdline_tokens_unique(cmdline) && pro112_census(0);
+#endif
         boot_status("Pro11,2: reading VT-d fault, queue and interrupt state twice\n");
         console_write("pro112-vtdstate: unit=1 passes=2 slots=27 writes=0 fence=0 attach=0\n");
 #else
@@ -3448,6 +3458,9 @@ void kmain(void) {
         bool retired=captured && haswell_air61_register_sample();
         console_printf("pro112-peer: unit=1 attempted=%u retired=%u sample=1 writes=0 attach=0\n",
             (uint64_t)captured,(uint64_t)retired);
+#ifdef SRVROS_PRO112_CENSUS
+        if (retired) (void)pro112_census(1);
+#endif
 #ifdef SRVROS_PRO112_FENCE
         extern void pro112_fence_once(bool, const char *);
 #ifdef SRVROS_PRO112_PCIEPI

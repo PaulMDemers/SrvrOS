@@ -886,6 +886,38 @@ on the Mac. On return Ubuntu retained all 432 prior workspace files and
 the PCI binding. Two hub children still failed native enumeration.
 The management engine's Linux interrupt number moved from 60 to 62.
 
+#### Private PCI census around the register sample
+
+Build with `make pro112-census`. Use only the dedicated Retina qualification
+with `SRVROS_PRO112_CENSUS=1`. The profile requires the existing Pro sample
+gates and all 23 cached PCI identities in order. It skips the separate
+graphics unit. It reads conventional configuration on the adopted segment
+zero ECAM mapping. There is no fallback to the port-based interface.
+Each phase samples the other 22 functions in forward and reverse order
+within 100 ms. An incomplete observation closes the sequence to retry.
+
+The first pair precedes the alias check, the second follows both VT-d
+mapping retirements and the last follows USB startup and the boot
+snapshot. Compare command bits, interrupt pin and line, type 1 bus
+ranges, MSI and MSI-X enable bits and both PCIe Transactions Pending
+samples. A zero in the last three capability fields means absent, one
+means present and clear, two means present and set. The conventional
+capability list begins at the recorded anchor. Each aligned header in
+0x40–0xfc is visited at most once. The only extra capability read is
+PCIe Device Control/Status. See the [PCI register definitions](https://github.com/torvalds/linux/blob/v7.0/include/uapi/linux/pci_regs.h).
+No message target, MSI-X table, WLAN BAR or linked remapping page is
+read by the census. The normal USB driver still runs. An elapsed-time
+check cannot recover a stalled configuration access.
+
+Run `make test-pro112-census` and use
+`python3 -B tools/pro112_census.py --payloads ARCHIVE RUN` after collection.
+Require the matching release pair, unchanged workspace files, matching
+Ubuntu service and binding, four log digests and identical early records
+in both snapshots. Inspect every change between phases. A line byte does
+not identify an interrupt route. Clear pending samples cannot establish
+drain, and either enabled or disabled masters still require a real
+ownership transfer and independent recovery before takeover.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with
