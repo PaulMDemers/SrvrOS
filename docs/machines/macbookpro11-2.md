@@ -25,6 +25,27 @@ complete cleanup and verified Ubuntu recovery. Stop on discrepancy.
 No selector or MMIO write, PLL change, native STA attachment or DMA.
 Keep Ubuntu first and preserve recovery `b9104e58fb899f42`.
 
+**Host and VM.** The [clock diagnostic](macbookpro11-2-bcm4360-query.md#fixed-chipcommon-clock-diagnostic)
+from clean `3102a8b29` passed host and sanitized mapping tests with
+20 loads, individual read faults, loss of the fence and invalid timer
+samples. Three synthetic sessions rejected 84 altered logs. Release
+`052bb7054f4b4de8` passed Retina QEMU with the workspace present and
+missing. Neither VM activated the board probe. The staged kernel and
+archive matched. Both installed images verified against their archives.
+
+**Recovery.** The [archive check](macbookpro11-2-bcm4360-reset-trial.md#recovery-archive-cross-check)
+at `aa1917456` matched all 29 held returns with 23 candidate images
+and the same recovery payload. It reproduced two incomplete diagnostics.
+The 208 Pro, 465 hardware boot and 78 trial tests passed. Continuous
+isolation, prior work retirement, an independent stall exit and a
+full-device reset remain unverified.
+
+**Physical step pending.** The candidate is staged only. Use one
+supervised warm run with the single PCI Command fence write and
+verified Ubuntu return. Preserve a refusal and do not retry.
+Collect and replay the matching session before any further trial.
+Check the complete word, both pass intervals and Ubuntu recovery.
+There is no measured ChipCommon clock result yet.
 
 ### PMU status return and driver replay · 23 December 2026
 
@@ -54,8 +75,8 @@ reached the first DMA probe at 662 or 677 depending on the clock reply.
 Normal and sanitized runs agreed on 1,968 protected cases, 1,136 full
 traces and 1,888 interruptions with the measured status. All 204 Pro
 Python tests and the selected Air regressions passed. Reviewed main
-`6d20cf0cf` and open work. The status work is local to the branch for
-draft PR #681. No companion changes or outstanding trial.
+`6d20cf0cf` and open work. The status work was later pushed with the
+merge recorded above. No companion changes or outstanding trial.
 
 **Next scope.** Review how to establish the ChipCommon clock state
 before attachment. The D11 word at the same offset belongs to a

@@ -21,6 +21,8 @@ Neither path is in a Pro boot image.
 The separate protected host test uses the [warm PMU status](#measured-warm-status-and-clock-paths)
 to reach ChipCommon clock control at request 337. Synthetic clock
 replies then reach two different requests at 338.
+The [fixed clock diagnostic](#fixed-chipcommon-clock-diagnostic)
+has passed host and VM checks. No physical clock result yet.
 
 ## What ran on this card
 
@@ -1360,6 +1362,41 @@ policies, four PMU views and both clock replies. All 1,888 interruptions
 matched their path's expected prefix. A fixed cutoff at 677 would already be late
 on the HAVEHT path. Neither path established a physical clock state,
 hardware isolation or safe rollback.
+
+### Fixed ChipCommon clock diagnostic
+
+The [BCMA PCI implementation](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/host_pci.c#L23-L34)
+uses the fourth 4 KiB page for ChipCommon. Adding
+[CLKCTLST +0x1e0](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L4-L20)
+gives **BAR0 +0x31e0**. The D11 primary window remains at 0x18001000.
+Reading +0x1e0 through that window would sample a different core.
+
+Build with `make test-pro112-ccclock pro112-ccclock` and rehearse with
+`SRVROS_PRO112_CCCLOCK=1 tools/trial qualify retina`. The separate
+diagnostic reuses the PCI fence and read-only BAR mapping. Each of
+two passes uses the following aligned 32-bit loads in order.
+
+| BAR0 offsets | Required result |
+| --- | --- |
+| +0x3000, +0x30fc | Chip ID 0x15034360 and EROM pointer 0x1810a000 |
+| +0x3004, +0x30ac, +0x3604 | Capabilities 0x58680001, 3 and 0x10a22b11 |
+| +0x3600, +0x3608 | PMU control 0x01770381 and status 0x0000002e |
+| +0x31e0 | Clock word, identical on both passes. Reject 0xffffffff and 0xdeadbeef. |
+| +0x30fc, +0x3000 | Original pointer and ID in reverse order |
+
+Run `python3 -B tools/pro112_ccclock.py SESSION` on the saved session.
+Require both boot and exit records to match, 20 total loads, no selector
+or MMIO writes, both mappings absent and three page tables freed. The
+two guarded pass intervals must be ordered between the delayed hold
+check and the exit check. They include validation work and cannot
+measure individual load latency or bound a stalled read. The decoder
+also reports the gap from the last pre-fence remapper observation.
+
+Keep the entire word. HAVEHT (0x20000) selected the modeled path at
+337. A request for HT (0x10), forcing HT (0x2) and running the backplane
+on HT (0x80000) are distinct. A stable pre-attachment sample cannot
+predict whether the clock will change before the later banked read.
+No PLL or resource selector access, clock request or DMA grant follows.
 
 ## Shadow replay stops
 

@@ -69,6 +69,31 @@ can compare both supplies and reset simultaneously. Only synthetic
 traces were available. The reader can now account for uncertainty in
 sample times as well as voltages. A return to Ubuntu cannot fill that gap.
 
+### Recovery archive cross-check
+
+Add `--payloads DIRECTORY` to the return audit to check an independent
+local archive. It uses the specified directory and validated release
+IDs. It checks each distinct payload once and compares the manifest
+digest, workspace and clean source for each run. Require distinct
+candidate and recovery releases, one consistent fallback, Ubuntu first,
+no pending selection and unique starting and returning Ubuntu boots.
+A return may serve as the start of the next trial.
+
+The 29 held sessions matched 23 candidate images and one recovery
+image, `b9104e58fb899f42`. Recomputing the expected markers from the
+saved log bytes agreed with collection and replay. **27 sessions had
+complete marker sets.** The earlier shadow identity failure
+(`975b331e6d009086`) and first D11 wrapper stop (`75f1d358e7700d61`)
+both lacked `pro112-ccinfo:`. They remain failed diagnostics despite
+successful PCI handback. Marker presence by itself cannot certify
+a particular diagnostic, an independent reset or a safe retry.
+
+The [clock diagnostic](macbookpro11-2-bcm4360-query.md#fixed-chipcommon-clock-diagnostic)
+adds pass times on the PCI fence timer. They locate returning samples
+inside the prior observation gap. They add no post-write remapper
+read or independent stall exit. Keep the native attachment decision
+unchanged.
+
 ## Native attachment review
 
 ### What happens before the query
