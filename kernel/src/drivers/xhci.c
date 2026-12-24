@@ -616,7 +616,7 @@ struct xhci_device {
     uint8_t mouse_directions, wheel_directions;
     bool wheel_reported;
     bool hotplug_managed,media_pending,boot_media,hid_counted,configuration_counted;
-    uint16_t hub_insertions,boot_retry_ports;
+    uint16_t hub_insertions,boot_retry_ports,hub_empty_ports;
     bool hub_powering,boot_scan_pending;
     uint64_t hub_insert_after;
     bool present;
@@ -2972,13 +2972,25 @@ static bool hub_port_live(const struct xhci_device *hub,uint32_t status) {
 }
 
 static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t status) {
+    if(port && port<=XHCI_MAX_HUB_PORTS) {
+        uint16_t bit=1u<<port;
+        bool changed=status&(1u<<USB_FEATURE_C_PORT_CONNECTION);
+        bool powered=status&(hub->speed==4?USB_SS_PORT_POWER:USB_HUB_PORT_POWER);
+        bool arrived=(hub->hub_empty_ports&bit) && powered &&
+                     !(status&(USB_HUB_PORT_RESET|USB_HUB_PORT_OVERCURRENT));
+        /* Remember a confirmed absence until the next connection, even
+         * if the hub no longer has C_PORT_CONNECTION set. A steady CCS
+         * alone must never reset an ejected or failed device. */
+        if(!(status&USB_HUB_PORT_CONNECTION)) {
+            hub->hub_empty_ports|=bit;
+            hub->hub_insertions&=~bit;
+        } else if(hotplug_enabled && (changed || arrived)) {
+            if(!hub->hub_insertions)hub->hub_insert_after=timer_monotonic_us()+100000;
+            hub->hub_insertions|=bit;
+        }
+    }
     /* Replacement can already have CCS set again. Any change, reset, suspend,
      * overcurrent or lost enable quarantines that port's old descendants. */
-    if(hotplug_enabled && port && port<=XHCI_MAX_HUB_PORTS &&
-       (status & USB_HUB_PORT_CONNECTION) && (status & (1u<<USB_FEATURE_C_PORT_CONNECTION))) {
-        if(!hub->hub_insertions)hub->hub_insert_after=timer_monotonic_us()+100000;
-        hub->hub_insertions|=1u<<port;
-    }
     bool unchanged=hub_port_live(hub,status);
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
@@ -4440,6 +4452,10 @@ static bool boot_hub_path_live(struct xhci_device *hub) {
 static bool probe_hub_port(struct xhci_device *hub,uint8_t port,bool retry) {
     uint32_t route=child_route_string(hub->route_string,port),status;
     if(route==UINT32_MAX || !hub_get_port_status(hub,port,&status))return false;
+    /* Seed the observer during discovery and consume a queued transition
+     * only after the worker has sampled the actual port again. */
+    if(status&USB_HUB_PORT_CONNECTION)hub->hub_empty_ports&=~(1u<<port);
+    else hub->hub_empty_ports|=1u<<port;
     if(retry) {
         if(!hub_port_live(hub,status) || !(status&USB_HUB_PORT_POWER) ||
            hub_status_speed(status)!=3)return false;

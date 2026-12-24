@@ -3764,6 +3764,14 @@ a host block device. Run the following variants individually after `make all`.
   the contents under new mount numbers and creates a second file. It
   verifies both FAT volumes with mtools, runs read-only filesystem checks
   on all three images and checks the workspace hash and unused FAT12 tail.
+* `python3 tools/usb_hotplug_smoke.py --tree late-writes` puts exFAT on
+  port 3 of the inner hub. It disconnects all three spares after safe
+  eject, checks the returning FAT drives, then waits 45 seconds before
+  reattaching exFAT. It repeats the write and readback checks above.
+  The host xHCI fixture separately advances the clock by a day with an
+  empty port, then supplies a connected status without a change flag.
+  It checks for a single reset, no duplicate mount request and no
+  disturbance to the sibling disk.
 * After `make all usb-checked-monitor`, run `python3 tools/usb_hotplug_smoke.py`
   with each of `--tree checked-writes`, `--tree checked-unplug` and
   `--desktop-checked`. The disposable monitor simulates the UDisk after

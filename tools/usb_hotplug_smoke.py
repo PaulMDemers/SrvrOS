@@ -45,7 +45,7 @@ def expand_fat12(fat12):
         stream.truncate(480*1024*1024)
 
 
-def tree_devices(folder, disk):
+def tree_devices(folder, disk, large_port):
     from test_fat import create
     fat12, fat32 = folder/"fat12.img", folder/"fat32.img"
     create(fat12, 12)
@@ -64,9 +64,10 @@ def tree_devices(folder, disk):
     work = folder/"work.img"
     options = ["-device", "usb-hub,id=outer,bus=usb.0,port=1",
                "-device", "usb-hub,id=inner,bus=usb.0,port=1.4"]
-    # QEMU models full-speed hubs. Keep two direct SuperSpeed disks.
+    # QEMU models full-speed hubs. The late insertion case uses a
+    # second nested port for exFAT at boot and on its return.
     for name, path, port in (("small", fat12, "1.4.2"), ("work", work, "1.3"),
-                             ("large", disk, "2"), ("card", folder/"card.img", "3")):
+                             ("large", disk, large_port), ("card", folder/"card.img", "3")):
         options.extend(["-blockdev", f"driver=file,node-name={name},filename={path}",
                         "-device", f"usb-storage,id={name}stick,bus=usb.0,port={port},drive={name}"])
     return uuid, options, {p: digest(p)
@@ -93,7 +94,7 @@ def check_monitor_tree(boot, command, wait):
     print("PASS bare monitor discovery on demand and four ejections")
 
 
-def write_tree(found, command, wait, remove, add):
+def write_tree(found, command, wait, remove, add, large_port, late):
     command("run /fat/bin/sh"," $ ")
     for kind, path in found.items():
         command(f"echo initial-content > {path}/proof.txt"," $ ")
@@ -108,10 +109,20 @@ def write_tree(found, command, wait, remove, add):
     command(f"mv {path}/more/file0.bin {path}/more/moved.bin"," $ ")
     command(f"rm {path}/more/file1.bin"," $ ")
     command("exit")
-    devices = [("fat12","small","1.4.2"), ("fat32","card","3"), ("exfat","large","2")]
+    devices = [("fat12","small","1.4.2"), ("fat32","card","3"), ("exfat","large",large_port)]
+    if late:
+        for kind, name, _ in devices:
+            eject(command, found[kind])
+            remove(name+"stick")
     for number, (kind, name, port) in enumerate(devices, 4):
-        eject(command, found[kind])
-        remove(name+"stick")
+        if not late:
+            eject(command, found[kind])
+            remove(name+"stick")
+        elif kind=="exfat":
+            # Operator delay before insertion, independent of the harness
+            # deadline for the subsequent mount.
+            time.sleep(45)
+            assert "state=ready" in command("workspace status")
         add("usb-storage","new"+name,port,drive=name)
         path = f"/usb{number}"
         wait(f"path={path} state=1",60)
@@ -197,7 +208,7 @@ def check_written_images(folder, originals, trial=False):
     print("PASS FAT checks, FAT12 tail and workspace unchanged")
 
 
-def check_tree(boot, command, wait, remove, add, mode):
+def check_tree(boot, command, wait, remove, add, mode, large_port):
     # Boot logging can interleave with the first publication. Observe
     # the worker through its actual mount results.
     assert "workspace: ready at /work/srvros-work" in boot
@@ -219,8 +230,8 @@ def check_tree(boot, command, wait, remove, add, mode):
     if mode.startswith("checked-"):
         assert "usb-checked: mounted "+found["fat12"]+" " in boot
         assert "usb-write:" not in boot and "usb-trial:" not in rows
-    if mode in ("writes","checked-writes"):
-        return write_tree(found, command, wait, remove, add)
+    if mode in ("writes","checked-writes","late-writes"):
+        return write_tree(found, command, wait, remove, add, large_port, mode=="late-writes")
     old = found["fat12"]
     remove("smallstick")
     remove("inner")
@@ -258,7 +269,7 @@ def release_disk(qmp, drive, timeout=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","late-writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
@@ -297,7 +308,8 @@ def main():
         else:
             partition(volume, disk, 7)
         if args.tree:
-            uuid, devices, originals = tree_devices(folder, disk)
+            large_port = "1.4.3" if args.tree=="late-writes" else "2"
+            uuid, devices, originals = tree_devices(folder, disk, large_port)
             options = f" srvros.workspace-volume={uuid}" if args.tree!="monitor" else ""
             request = None
             if args.tree.startswith("trial"):
@@ -400,7 +412,7 @@ def main():
                 elif args.tree and args.tree.startswith("trial"):
                     check_trial(boot,command,wait,args.tree)
                 elif args.tree:
-                    check_tree(boot, command, wait, remove, add, args.tree)
+                    check_tree(boot, command, wait, remove, add, args.tree, large_port)
                 else:
                     assert "usb-hotplug: enabled=1" in boot
                 if args.desktop:
@@ -582,7 +594,7 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
-        if args.tree in ("writes","checked-writes","trial","trial-checked"):
+        if args.tree in ("writes","late-writes","checked-writes","trial","trial-checked"):
             check_written_images(folder, originals, args.tree.startswith("trial"))
         elif args.tree:
             for path, original in originals.items():

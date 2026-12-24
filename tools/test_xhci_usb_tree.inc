@@ -390,6 +390,61 @@ static void test_nested_boot_scan(void) {
     puts("xhci-usb-tree: PASS nested first reset after sibling media, cancelled on upstream replacement");
 }
 
+/* The hub reports a connection long after startup, without a change
+ * latch. Exercise the asynchronous GET_STATUS and the normal worker. */
+static void test_late_nested_connection(void) {
+    stop_fixture();
+    static uint64_t dcbaa[16];
+    memset(dcbaa,0,sizeof dcbaa);
+    xhci.dcbaa=dcbaa;xhci.max_slots=15;xhci.port_count=2;
+    tree_slots=tree_depths=tree_resets=tree_disables=0;
+    tree_fault=NESTED_START;
+    usb_tree_model=true;native_boundary_mmio_hook=tree_doorbell;
+    xhci.scanning_boot_roots=true;
+    for(unsigned p=0;p<2;p++) {
+        uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|(3u<<10);
+        *(uint32_t *)(registers+xhci.op_base+port_offset(p))=xhci.ports[p].portsc=state;
+        assert(enumerate_port(p));
+    }
+    xhci.scanning_boot_roots=false;
+    tree_status[2][3]=USB_HUB_PORT_POWER;
+    scan_nested_boot_hubs();
+    struct xhci_device *hub=&xhci.devices[1];
+    assert(tree_slots==4 && !tree_resets && hub->route_string==2);
+    hotplug_enabled=true;
+    test_time_step=0;
+    test_time=3600000000ull;
+    /* A transient connection must not cause a reset once gone. */
+    apply_hub_port_status(hub,3,USB_HUB_PORT_CONNECTION);
+    apply_hub_port_status(hub,3,USB_HUB_PORT_POWER|USB_HUB_PORT_CONNECTION|USB_HUB_PORT_RESET);
+    apply_hub_port_status(hub,3,USB_HUB_PORT_POWER|USB_HUB_PORT_CONNECTION|USB_HUB_PORT_OVERCURRENT);
+    assert(!hub->hub_insertions);
+    apply_hub_port_status(hub,3,USB_HUB_PORT_POWER|USB_HUB_PORT_CONNECTION);
+    assert(hub->hub_insertions==(1u<<3));
+    apply_hub_port_status(hub,3,USB_HUB_PORT_POWER);
+    assert(!hub->hub_insertions);
+    test_time+=86400000000ull;
+    tree_status[2][3]=USB_HUB_PORT_POWER|USB_HUB_PORT_CONNECTION;
+    xhci.hub_poll_cursor=1;hub->hub_poll_port=3;
+    service_hub_changes();
+    assert(hub->hub_status_pending);
+    struct xhci_trb event;
+    assert(poll_event(&event));dispatch_transfer_event(&event);
+    assert(hub->hub_insertions==(1u<<3));
+    uint64_t due=hub->hub_insert_after;
+    assert(!hotplug_hub(hub,due-1));
+    test_time=due+60000000;
+    apply_hub_port_status(hub,3,tree_status[2][3]);
+    assert(hotplug_hub(hub,test_time));
+    assert(tree_resets==1 && tree_slots==5 && xhci.devices[4].media_pending &&
+           xhci.devices[4].product_id==0x6300 && !xhci.devices[3].removed);
+    apply_hub_port_status(hub,3,tree_status[2][3]);
+    assert(!hub->hub_insertions && !hotplug_hub(hub,UINT64_MAX));
+    hotplug_enabled=false;test_time_step=1000;
+    tree_fault=TREE_OK;usb_tree_model=false;native_boundary_mmio_hook=NULL;
+    puts("xhci-usb-tree: PASS late nested connection without change flag, bounce and single admission");
+}
+
 static void start_usb_tree(bool runtime) {
     stop_fixture();
     static uint64_t dcbaa[16];
@@ -420,6 +475,7 @@ static void start_usb_tree(bool runtime) {
 static void test_usb_tree(void) {
     test_usb_tree_retry();
     test_nested_boot_scan();
+    test_late_nested_connection();
     for(unsigned test=0;test<3;test++) {
         bool runtime=test!=0;
         tree_nested_ss=test==2;

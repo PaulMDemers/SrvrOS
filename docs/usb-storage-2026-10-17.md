@@ -17,6 +17,14 @@ selection does not depend on make, product ID or a saved port layout.
 
 Home selects its prepared workspace first. The USB worker then publishes
 unclaimed bulk-only disks already attached and processes later insertions.
+There is no deadline for reconnecting a drive. A hub port observed empty
+stays eligible until a connected device is probed. A later powered
+connection can trigger discovery even if the hub lost the connection-change
+flag. A disconnect during debounce cancels the pending probe. The change
+flag still handles replacement between polls. A steady connection after
+eject does not remount the drive. Port settling and hardware transfer
+timeouts remain in force.
+
 A bare monitor keeps boot disks available for manual mounts until Files or
 `usbmedia` first asks for the removable list. Publication is asynchronous.
 Use `block` for the raw inventory and `usbmedia` again to see mount results.

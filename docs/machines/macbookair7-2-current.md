@@ -3,10 +3,41 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 merged Home return and delayed hub insertion
+
+Release `e2804b2c3ed13ee0` at `818cc193e` mounted all three spares
+writable at startup in both sessions. The Air observer expected one
+session. Its review flag and both sets of snapshots are preserved under
+`evidence/automatic/20261224-034839-e2804b2c3ed13ee0` in the parent workspace.
+
+* `0006635d488ca780-00` created folders on all three drives. An extra
+  empty `/work/srvros-work/New folder` was left in place. After
+  safe eject the FAT32 device appeared briefly on USB 2 with a bulk
+  error before returning via SuperSpeed. Files opened the folders on
+  FAT32 and FAT12. No new attachment attempt was logged for exFAT.
+* `0006635d5244261f-00` remounted all three after removal. Files listed
+  exFAT at `/usb6`. This run did not repeat the folder writes.
+* Both sessions closed media. Ubuntu remained the default, the installed
+  release and recovery `ae7b5048c0683033` verified, all four offline checks
+  passed, and each spare had its new empty folder and unchanged markers.
+
+The first physical log lacks per-port status history. There was no
+operator deadline. The cause of that missed connection remains open.
+The runtime hub observer now remembers an empty port and can discover
+a later powered connection without a change bit. The worker logs probe
+times and a hub status summary on shutdown. The xHCI host fixture passed
+after a simulated 25 hours. QEMU passed the 45-second delayed exFAT test,
+nested hub replacement, checked writes, two hub cycles and checked Files
+reinsertion. See `evidence/usb-hotplug/merged-native-20261224`.
+
+Next, recheck the same physical ports with the pins below. Return the
+two FAT drives first and leave exFAT out for a minute or longer. Verify
+the existing directory in Files, then check probe times, safe ejects
+and the original hashes on Ubuntu. Leave the workspace and hubs attached.
+
 ## December 24 USB integration
 
-**Host and QEMU checks passed. Native acceptance remains on the previous
-release.** Merge `823e40ed6` combined `4928cc77b` with main `982163034`.
+**Host and QEMU checks passed.** Merge `823e40ed6` combined `4928cc77b` with main `982163034`.
 After the exFAT fix, `2305ca94b` brought in main `245ff1baa` with the Pro
 Home changes. The matched pins are Ports `63d048a28`, Apps `6815962d0`
 and UI `290014624`.
@@ -30,11 +61,8 @@ The test now verifies the data after remount and checks that no
   direct Limine on Q35. Local evidence is under
   `evidence/usb-hotplug/integration-20261224` in the parent workspace.
 
-No installation or physical boot took place. Keep Ubuntu as default,
-installed `aba746f3f80d9857` and recovery `ae7b5048c0683033`. The next
-attended check is automatic discovery of all three writable drives on
-the chained hubs, then write, safe eject, reconnect and read back each
-test file. Stop on a mismatch or a change to the recovery image.
+The documentation commit changed the release ID. The new exact stage
+passed both VM paths before the physical sessions recorded above.
 
 ## December 24 ordinary Home hotplug
 
