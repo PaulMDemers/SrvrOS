@@ -10,12 +10,38 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Physical VT-d inventory returned · 24 December 2026
+
+**The include-all unit has programmed table addresses with remapping
+disabled. Internal Wi-Fi remains unattached.** Release `9e9ae17431a9d80d`
+from `56cdb6240` completed the supervised warm return. Both 27-read
+passes agreed. FSTS, IQA, IQH and IQT were zero. IRTA named a page
+immediately before the root. Both base pages were marked reserved.
+The two temporary mappings retired and their claims were released.
+Neither PCI error snapshot changed. There was no PCI Command change
+by the probe, remapper write, table walk, WLAN BAR access or DMA grant.
+
+The four live files matched archived replay. All 432 prior workspace
+files were unchanged. Ubuntu verified the original binding, GRUB,
+boot order, clear one-shot selection, clean exFAT and recovery
+`b9104e58fb899f42`. No run is pending. All 22 device identities,
+parents, pins and command values matched. Only the management engine
+changed Linux interrupt number, from 60 to 62.
+
+This branch still uses main `a26ab96ac`, UI `290014624`, Apps
+`6815962d0` and Ports `8ff22f690`. Fetched main `7ee349d83` is newer.
+Scope for this return is the Pro inventory verifier and the standalone
+Q35 kernel and runner. Check the complete table extents against the
+saved map, then reproduce the empty queue with adjacent programmed
+tables. Test refusal without release and continued storage and interrupt
+service under an explicit simulated release. Keep native takeover,
+firmware exclusion, old work retirement and independent recovery open.
+
 ### Translated storage and inherited register inventory · 24 December 2026
 
 **Q35 now runs the SrvrOS storage drivers behind four-level translation.
 Physical Wi-Fi remains unattached.** Same main and companion pins as
-below. The current Ubuntu return is still the route hold. No new
-physical run has been collected.
+below. At this checkpoint the route hold was the last physical run.
 
 - `35be2e703`, `7e84edaa7` and `416cebbef` bind AHCI and xHCI to
   distinct pinned DMA pools. They share I/O addresses with two EDUs.
