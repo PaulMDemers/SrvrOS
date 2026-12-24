@@ -22,7 +22,7 @@ static struct process *current;
 static bool exec_commit_test;
 static jmp_buf exec_commit;
 /* Exec now allocates privately and performs its own batched initialization. */
-void *kmalloc(size_t size) {if(size==sizeof(struct process_mapping)*PROCESS_MAX_MAPPINGS)return malloc(size);assert(size==sizeof(clone));memset(&clone,0xa5,sizeof(clone));return &clone;}
+void *kmalloc(size_t size) {if(size==sizeof(struct process_mapping)*PROCESS_BASE_MAPPINGS)return malloc(size);assert(size==sizeof(clone));memset(&clone,0xa5,sizeof(clone));return &clone;}
 bool scheduler_io_active(void) {return false;}
 void *kcalloc(size_t count,size_t size) {assert(count==1 && size==sizeof(clone));memset(&clone,0,sizeof(clone));return &clone;}
 void kfree(void *p) {if(p!=&clone)free(p);}
@@ -178,20 +178,20 @@ static void test_elf_loading(void) {
     image[4096]=0xaa; image[8192]=0xbb;
     uint64_t entry;
     h->entry=0x1000000500000ull;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     h->entry=0x502000; /* Mapped data is not an executable entry. */
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     h->entry=0x500000;
     ph[1].vaddr=0x1000000502000ull;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].vaddr=0xfffffffffffff000ull; ph[1].memsz=8192;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].vaddr=0x502000; ph[1].memsz=4096; ph[1].align=3;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].align=4096; ph[1].offset=8193;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==SRV_ERR_NOEXEC);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==SRV_ERR_NOEXEC);
     ph[1].offset=8192;
-    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry)==0 && entry==0x500000);
+    assert(load_elf_image_checked_impl("test",&clone,USER_STACK_TOP,&entry,NULL)==0 && entry==0x500000);
     uint64_t physical;
     assert(vmm_virt_to_phys_in_space(3,0x500000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xaa);
     assert(vmm_virt_to_phys_in_space(3,0x502000,&physical) && *(uint8_t *)pmm_phys_to_virt(physical)==0xbb);
@@ -219,13 +219,32 @@ static void test_real_elf(const char *path) {
     long n=ftell(f); assert(n>0 && !fseek(f,0,SEEK_SET));
     uint8_t *data=malloc((size_t)n); assert(data && fread(data,1,(size_t)n,f)==(size_t)n); fclose(f);
     executable_data=data; executable_size=(uint64_t)n;
-    uint64_t entry; assert(load_elf_image_checked_impl(path,&clone,USER_STACK_TOP,&entry)==0);
+    uint64_t entry; assert(load_elf_image_checked_impl(path,&clone,USER_STACK_TOP,&entry,NULL)==0);
     cleanup_process_address_space(&clone); free(data);
     executable_data=image; executable_size=sizeof(image);
     memset(freed_frames,0,sizeof(freed_frames)); allocated=freed=0; destroyed_spaces=0;
 }
 
+static void interpreter_lines(void) {
+    struct interpreter_line line;
+    const uint8_t script[]="#!  /usr/bin/env\t-S node --trace  \r\nignored";
+    assert(parse_interpreter(&line,script,sizeof(script))==LOAD_INTERPRETER);
+    assert(!strcmp(line.path,"/usr/bin/env") && !strcmp(line.argument,"-S node --trace"));
+    assert(parse_interpreter(NULL,script,sizeof(script))==SRV_ERR_LOOP);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!/bin/sh",9)==LOAD_INTERPRETER);
+    assert(!line.argument && !strcmp(line.path,"/bin/sh"));
+    assert(parse_interpreter(&line,(const uint8_t *)"#!  ",4)==SRV_ERR_NOEXEC);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!sh",4)==SRV_ERR_NOEXEC);
+    assert(parse_interpreter(&line,(const uint8_t *)"#!/a\0b",6)==SRV_ERR_NOEXEC);
+    uint8_t long_line[SCRIPT_LINE+1];
+    memset(long_line,'a',sizeof(long_line));
+    memcpy(long_line,"#!/",3);
+    assert(parse_interpreter(&line,long_line,sizeof(long_line))==SRV_ERR_NOEXEC);
+    long_line[SCRIPT_LINE-1]='\n';
+    assert(parse_interpreter(&line,long_line,sizeof(long_line))==LOAD_INTERPRETER);
+}
 int main(int argc, char **argv) {
+    interpreter_lines();
     test_elf_loading();
     test_scope_exec_hooks();
     for(int i=1;i<argc;i++) test_real_elf(argv[i]);

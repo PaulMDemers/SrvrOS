@@ -16,7 +16,7 @@ const char *linenoiseHistoryGet(size_t index);
 #define LINE_MAX 256
 #define EXPANDED_LINE_MAX 512
 #define ARG_EXPANDED_MAX 512
-#define PATH_MAX_ENTRIES 8
+#define PATH_MAX_ENTRIES 32
 #define PIPELINE_MAX_COMMANDS 6
 #define SHELL_MAX_ALIASES 16
 #define SHELL_MAX_FUNCTIONS 16
@@ -1163,19 +1163,20 @@ static int resolve_command(char *out, size_t capacity, const char *command) {
         cli_copy(out, capacity, command);
         return 1;
     }
+    /* A package bin directory is usually a tree of symlinks. Resolve
+     * candidates directly and skip directories and non-executable files.
+     * Retain a denied candidate for status 126 if nothing else matches. */
+    char denied[CLI_PATH_MAX]={0};
     for (size_t i = 0; i < path_count; i++) {
-        if (!cli_join_path(out, capacity, path_entries[i], command)) {
-            continue;
-        }
-        /* A developer checkout can contain tens of thousands of entries.
-         * Probe only the requested name. Leave opening and validating
-         * the executable to spawn. */
         struct srv_stat info;
-        if (srv_stat(out, &info) == 0 && info.type == 0) {
-            return 1;
-        }
+        if (!cli_join_path(out, capacity, path_entries[i], command) || srv_stat(out,&info)<0)
+            continue;
+        if (info.type==0 && (info.mode&0111)) return 1;
+        if (!denied[0]) cli_copy(denied,sizeof(denied),out);
     }
-    return 0;
+    if (!denied[0]) return 0;
+    cli_copy(out,capacity,denied);
+    return 1;
 }
 
 static int glob_match(const char *pattern, const char *text) {
@@ -3815,23 +3816,20 @@ static void clear_path(void) {
 }
 
 static void set_path_list(const char *value) {
-    char work[LINE_MAX];
-    char *entry = work;
     clear_path();
-    cli_copy(work, sizeof(work), value);
-    for (char *cursor = work; ; cursor++) {
-        if (*cursor == ':' || *cursor == '\0') {
-            char done = *cursor;
-            *cursor = '\0';
-            entry = cli_trim(entry);
-            if (entry[0] != '\0' && path_count < PATH_MAX_ENTRIES) {
-                cli_copy(path_entries[path_count++], CLI_PATH_MAX, entry);
-            }
-            if (done == '\0') {
-                break;
-            }
-            entry = cursor + 1;
+    /* An inherited PATH can be longer than a shell input line. Never
+     * resolve a command against a truncated directory name. */
+    while (value && *value && path_count < PATH_MAX_ENTRIES) {
+        size_t length = strcspn(value, ":");
+        if (length && length < CLI_PATH_MAX) {
+            char entry[CLI_PATH_MAX];
+            memcpy(entry, value, length);
+            entry[length] = '\0';
+            char *directory = cli_trim(entry);
+            if (*directory) cli_copy(path_entries[path_count++], CLI_PATH_MAX, directory);
         }
+        value += length;
+        if (*value) value++;
     }
     if (path_count == 0) {
         cli_copy(path_entries[path_count++], CLI_PATH_MAX, "/fat/bin");

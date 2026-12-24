@@ -161,6 +161,12 @@ full source build was not run during this setup pass. It requires extra developm
 venv support and iASL). Its hardware identity assumptions need correction;
 read the review below before using it as hardware evidence.
 
+## C++20 applications
+
+Run `make -j2 srvros-cxx-sdk` for threaded libc++, libc++abi and libunwind.
+See the [SDK guide](cxx-sdk.md) for C++20 flags, shared libraries, exception
+handling and QEMU checks.
+
 ## Node port recovery
 
 The incoming repository at `7d13270` recorded Node gitlink
@@ -175,11 +181,13 @@ patch passes `git apply --check` against that release, but it must not be
 assumed to contain every change in the missing local commits. The upstream
 checkout is left unpatched and clean.
 
-Recover the old Node repository or a Git bundle from the previous development
-machine before resuming the full Node runtime port. Preserve the missing
-commit's changes as tracked patches or publish them to an accessible fork.
-The default OS image and baseline tests do not build the full Node runtime;
-prior Node runtime milestones are not reproduced by this setup pass.
+The [Linux CLI bootstrap](node-port.md#linux-cli-bootstrap) starts from the
+public pin and needs no recovered sources. Run `make -j2 test-node-cli` for
+its QEMU checks. Follow the [V8 build instructions](node-port.md#linux-v8-cross-build-m2)
+for the LLVM prerequisites and `make test-node-v8`. Use `make -j2 test-node-runtime` for
+[Node with V8 and libuv](node-port.md#integrated-node-runtime-m4).
+Run `make -j2 test-node-apps` for the [filesystem and network applications](node-port.md#node-applications-m5).
+The default OS image ships only the separate compatibility probe.
 
 See [the October 2026 review](project-review-2026-10-16.md) for the physical
 hardware findings and validation results.

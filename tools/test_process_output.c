@@ -10,6 +10,7 @@ static void process_test_irq_restore(uint64_t flags);
 static uint64_t process_test_rflags(void);
 #define SRVROS_PROCESS_IRQ_HOST_TEST
 #define SRVROS_PROCESS_HOST_TEST
+#define SRVROS_CACHE_HOST_TEST
 #define SRVROS_CAPTURE_WRITE_CLOCK_HOST_TEST
 #include "../kernel/src/process.c"
 #include "test_process_isolation_stubs.inc"
@@ -52,6 +53,11 @@ uint64_t vfs_count(void) { return namespace_fixture?6:path_fixture?7:0; }
 const struct vfs_node *vfs_node_at(uint64_t i) {
     if(namespace_fixture) return i<6?&namespace_nodes[i]:NULL;
     assert(path_fixture);return i<7?&path_nodes[i]:NULL;
+}
+const struct vfs_node *vfs_next_node(uint64_t *slot) {
+    const struct vfs_node *node=vfs_node_at(*slot);
+    if(node) (*slot)++;
+    return node;
 }
 void vfs_set_retire_callback(vfs_retire_fn callback) { (void)callback; }
 static unsigned view_depth;
@@ -185,6 +191,7 @@ bool fs_write_file_mode(const char *path,const uint8_t *data,uint64_t size,uint6
     if(ok && created && mode!=UINT64_MAX) fixture_node.metadata.mode=VFS_MODE_IFREG|(mode&07777);
     return ok;
 }
+const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL; }
 const struct vfs_node *vfs_lookup(const char *path) {
     if(namespace_fixture) {
         for(unsigned i=0;i<6;i++) if(namespace_nodes[i].used && !strcmp(path,namespace_nodes[i].path)) return &namespace_nodes[i];
@@ -206,13 +213,14 @@ const struct vfs_node *vfs_lookup(const char *path) {
     if(opening && !strcmp(path,"/test")) return &path_nodes[1];
     assert(opening && !strcmp(path,"/test/output"));return fixture_exists?&fixture_node:NULL;
 }
-bool vfs_prepare_directory(const char *path) {
-    const struct vfs_node *node=vfs_lookup(path);
-    return node && node->type==VFS_NODE_DIRECTORY;
-}
 bool vfs_read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
     if(namespace_fixture) { assert(node==&namespace_nodes[5]);*data=saved;*size=saved_size;return true; }
     assert(opening && node==&fixture_node);*data=saved;*size=saved_size;return true;
+}
+bool fs_delete_directory(const char *path) {
+    assert(path_fixture && !strcmp(path, path_nodes[6].path));
+    assert(!process_has_open_vfs_prefix(path));
+    return !fail_delete;
 }
 bool fs_delete_file(const char *path) {
     assert(opening && !strcmp(path,"/test/output"));
@@ -414,8 +422,29 @@ static void snapshot_read_regression(void) {
     assert(process_file_read(&subject,5,out+1,16)==-1);
     memset(read_files,0,sizeof(read_files));clear_process(&subject);
 }
+#include "test_process_cache.inc"
+static void large_file_regression(void) {
+    setup(1);opening=fixture_exists=true;
+    const uint64_t offset=17ull*1024*1024;
+    subject.fsize_limit.current=offset+2;
+    assert(process_file_write(&subject,3,(const uint8_t *)"A",1)==1);
+    assert(process_file_pwrite(&subject,3,(const uint8_t *)"BCDE",4,offset)==2);
+    struct process_file_content *content=write_files[0].content;
+    assert(content->paged && content->size==offset+2 && write_files[0].offset==1);
+    const uint8_t *data=content->data;
+    subject.fsize_limit.current=UINT64_MAX;
+    fail_alloc=true;
+    assert(process_file_truncate(&subject,3,offset+2+PAGE_SIZE)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    assert(content->data==data && content->size==offset+2 && write_files[0].offset==1);
+    assert(data[0]=='A' && !data[1] && !data[offset-1] && !memcmp(data+offset,"BC",2));
+    assert(!process_file_truncate(&subject,3,0));
+    assert(!process_file_close(&subject,3) && !process_file_close(&subject,1));
+    opening=false;
+    puts("process-large-file: PASS promotion, zero fill, short write at RLIMIT_FSIZE and failed growth");
+}
 static void large_write_regression(void) {
-    setup(1);
+    setup(1);opening=fixture_exists=true;
     const uint64_t boundary=16u*1024*1024;
     const uint8_t marker[]="ELF";
     uint8_t data[5]={0};
@@ -427,9 +456,7 @@ static void large_write_regression(void) {
     assert(process_file_pread(&subject,1,data,5,27u*1024*1024-5)==5);
     assert(!memcmp(data,"\0\0\0\0\0",5));
     fail_alloc=true;
-    assert(process_file_pwrite(&subject,1,marker,3,PROCESS_WRITE_BUFFER_MAX-3)==SRV_ERR_NOMEM);
-    assert(process_file_pwrite(&subject,1,marker,3,PROCESS_WRITE_BUFFER_MAX-2)==SRV_ERR_FBIG);
-    assert(process_file_truncate(&subject,1,PROCESS_WRITE_BUFFER_MAX+1)==SRV_ERR_FBIG);
+    assert(process_file_pwrite(&subject,1,marker,3,32u*1024*1024)==SRV_ERR_NOMEM);
     fail_alloc=false;
     assert(write_files[0].content->size==27u*1024*1024);
     assert(process_file_pread(&subject,1,data,5,boundary-2)==5 && !memcmp(data,"\0\0ELF",5));
@@ -438,7 +465,7 @@ static void large_write_regression(void) {
     assert(process_file_pread(&subject,1,data,5,boundary)==5 && !memcmp(data,"\0\0\0EL",5));
     assert(process_file_truncate(&subject,3,1)==0);
     assert(process_file_close(&subject,3)==0 && process_file_close(&subject,1)==0);
-    clear_process(&subject);
+    opening=false;clear_process(&subject);
 }
 static void positional_regression(void) {
     large_write_regression();
@@ -549,6 +576,15 @@ static void open_flags_regression(void) {
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_ACCES);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_TRUNC)==SRV_ERR_ACCES && !saves);
     fixture_node.immutable=false;
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) write_files[i].used=true;
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NFILE);
+    memset(write_files,0,sizeof(write_files));
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) read_files[i].used=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NFILE);
+    memset(read_files,0,sizeof(read_files));
+    for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) subject.files[i].used=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_MFILE);
+    clear_process(&subject);
     long fd=process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE);assert(fd==3);
     uint8_t byte;assert(process_file_read(&subject,fd,&byte,1)<0);
     assert(process_file_write(&subject,fd,(const uint8_t *)"X",1)==1 && process_file_close(&subject,fd)==0);
@@ -950,6 +986,33 @@ static void path_context_regression(void) {
     assert(!process_directory(SRV_DIRECTORY_CHDIR,fd,NULL,0));
     assert(!process_file_close(&subject,fd) && !process_file_close(&subject,alias));
     assert(!process_has_open_vfs_prefix("/test/dir"));
+
+    /* A failed rmdir restores the open directory. A successful removal
+     * preserves fstat but never traverses a replacement at the old name. */
+    struct vfs_node *empty=&path_nodes[6];
+    empty->type=VFS_NODE_DIRECTORY;
+    empty->metadata=(struct vfs_metadata){.inode=7,.mode=VFS_MODE_IFDIR|0755,.nlink=2};
+    fd=process_file_alloc(&subject,empty,NULL,0);
+    assert(fd>=3);
+    fail_delete=true;
+    assert(process_remove_empty_directory(empty->path)==SRV_ERR_IO);
+    fail_delete=false;
+    assert(process_has_open_vfs_prefix(empty->path));
+    assert(!process_directory(SRV_DIRECTORY_PATH,fd,out,sizeof(out)));
+    assert(!process_remove_empty_directory(empty->path));
+    empty->metadata.inode=8;
+    assert(!process_has_open_vfs_prefix(empty->path));
+    assert(process_directory(SRV_DIRECTORY_READ,fd,&entry,sizeof(entry))==0);
+    assert(process_directory(SRV_DIRECTORY_READ_INFO,fd,batch,sizeof(batch))==0);
+    assert(process_directory(SRV_DIRECTORY_PATH,fd,out,sizeof(out))==SRV_ERR_NOENT);
+    assert(process_directory(SRV_DIRECTORY_CHDIR,fd,NULL,0)==SRV_ERR_NOENT);
+    struct vfs_metadata orphan;
+    uint64_t orphan_size,orphan_type;
+    assert(!process_file_stat(&subject,fd,&orphan,&orphan_size,&orphan_type));
+    assert(orphan.inode==7 && !orphan.nlink && orphan_type==VFS_NODE_DIRECTORY);
+    assert(!process_file_close(&subject,fd));
+    empty->type=VFS_NODE_FILE;
+    empty->metadata=(struct vfs_metadata){.inode=7};
     path_fixture=false;current_subject=NULL;
     puts("process-cwd: PASS checked traversal, errors and unchanged state on failure");
 }
@@ -1775,6 +1838,9 @@ int main(int argc, char **argv) {
     namespace_process_regression();
     descriptor_regression();
     positional_regression();
+    large_file_regression();
+    cache_regression();
+    demand_regression();
     snapshot_read_regression();
     pipe_close_admission();
     pipe_regression();

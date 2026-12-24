@@ -246,3 +246,5 @@ void reserved_append_case(const char *mode,struct block_device *device) {
         (unsigned long long)reserved_actual_prefix_bytes);
     free(reserved_expected);free(reserved_shadow);
 }
+
+#include "test_process_file_pages.inc"

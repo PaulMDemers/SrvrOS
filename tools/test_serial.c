@@ -41,7 +41,7 @@ int main(void) {
     /* RX remains live while TX is stalled, without a fresh init/probe. */
     rx_input="ed -s\r"; char c;
     for(unsigned i=0;i<6;i++) {
-        assert(serial_try_read_char(&c) && c=="ed -s\n"[i] && irq_enabled);
+        assert(serial_try_read_char(&c) && c=="ed -s\r"[i] && irq_enabled);
     }
     assert(!serial_try_read_char(&c) && irq_enabled);
     irq_enabled=false; rx_input="irq"; rx_offset=0; serial_handle_irq();

@@ -7,8 +7,8 @@
 #define PROCESS_MAX_FUTEXES 64
 #define PAGE_SIZE 4096
 #define VMM_PAGE_USER 4
-struct mapping { uint64_t virtual_address,physical_address,flags; };
-struct process { int id; uint64_t address_space,mapping_count;struct mapping mappings[2]; };
+#include "mapping-under-test.h"
+struct process { int id; uint64_t address_space,mapping_count;struct process_mapping mappings[2]; };
 struct scheduler_wait_queue { uint64_t waiters; };
 typedef bool (*scheduler_wait_condition_fn)(void *);
 static struct process a={.id=1},b={.id=2},*current=&a;
@@ -131,7 +131,7 @@ static void reset(unsigned next_mode) {
     memset(futexes,0,sizeof(futexes));current=&a;masked=false;killed=signaled=false;
     mapped=true;protect_fails=false;
     a.address_space=1;a.mapping_count=1;
-    a.mappings[0]=(struct mapping){.virtual_address=(uintptr_t)&word & ~(uint64_t)(PAGE_SIZE-1),.physical_address=123,.flags=VMM_PAGE_USER};
+    a.mappings[0]=(struct process_mapping){.virtual_address=(uintptr_t)&word & ~(uint64_t)(PAGE_SIZE-1),.physical_address=123,.flags=VMM_PAGE_USER};
     now=100;waits=yields=restore_hook=enable_hook=0;mode=next_mode;word=other=0;foreign=NULL;
 }
 static void reusable(void) {

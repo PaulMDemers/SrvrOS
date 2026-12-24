@@ -68,6 +68,9 @@ int main(void){
   }
   assert(!process_private_exit_admit() && !p.private_retiring && !freed && !unmapped);
  }
+ reset();
+ p.mmap_regions[0]=(struct process_mmap_region){.used=true,.shared=&file_contents[0],.demand=true};
+ assert(!process_private_exit_admit() && !p.private_retiring && !freed && !unmapped);
  for(unsigned type=PROCESS_FILE_VFS;type<=PROCESS_FILE_PTY_SLAVE;type++){
   reset();p.files[4]=(struct process_file){.used=true,.type=type};
   assert(!process_private_exit_admit() && !freed && !unmapped);
@@ -100,3 +103,9 @@ int main(void){
 
 uint64_t scheduler_io_process_atomic_reason(void *p){return scheduler_io_process_atomic(p)?LAUNCH_ATOMIC_OK:LAUNCH_ATOMIC_CALLER;}
 void scheduler_launch_trace_exec(uint64_t r,uint64_t q,uint64_t m,uint64_t a,uint64_t d){(void)r;(void)q;(void)m;(void)a;(void)d;}
+
+/* These private image tests must never release file-backed storage. */
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) {(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
+void vfs_release_data(const struct vfs_node *node,const uint8_t *data) {(void)node;(void)data;assert(0);}
+
+#include "test_process_file_pages.inc"

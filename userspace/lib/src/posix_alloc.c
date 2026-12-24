@@ -1,3 +1,4 @@
+#ifndef SRVROS_ALLOC_HOST_TEST
 #include <srvros/exec_limits.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -11,24 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #define ALIGNMENT 16
 #define HEAP_CHUNK_SIZE (64 * 1024)
-#ifndef SRVROS_DEVKIT_HEAP
-#define HEAP_MAX_BLOCKS 8192
-
-struct block_header {
-    size_t size;
-    int free;
-    int reserved;
-    uintptr_t padding;
-    struct block_header *next;
-};
-
-static struct block_header *heap_head;
-static struct block_header *heap_tail;
-#endif
+#ifdef SRVROS_DEVKIT_HEAP
 static int heap_lock_word;
 
 struct aligned_allocation {
@@ -42,177 +32,15 @@ static size_t align_size(size_t size) {
     return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
 }
 
-#ifndef SRVROS_DEVKIT_HEAP
-static void recompute_tail(void) {
-    heap_tail = heap_head;
-    for (size_t guard = 0; heap_tail != 0 && heap_tail->next != 0 && guard < HEAP_MAX_BLOCKS; guard++) {
-        heap_tail = heap_tail->next;
-    }
-}
 
-#endif
 
-#ifdef SRVROS_DEVKIT_HEAP
 #include "devkit_lock.h"
 static void heap_lock(void) { devkit_lock(&heap_lock_word); }
 static void heap_unlock(void) { devkit_unlock(&heap_lock_word); }
-#else
-static void heap_lock(void) {
-    int expected = 0;
-    while (!__atomic_compare_exchange_n(&heap_lock_word,
-            &expected,
-            1,
-            0,
-            __ATOMIC_ACQUIRE,
-            __ATOMIC_RELAXED)) {
-        expected = 0;
-        (void)srv_futex_wait((uint32_t *)&heap_lock_word, 1, 0);
-    }
-}
 
-static void heap_unlock(void) {
-    __atomic_store_n(&heap_lock_word, 0, __ATOMIC_RELEASE);
-    (void)srv_futex_wake((uint32_t *)&heap_lock_word, UINT64_MAX);
-}
 
-#endif
-
-#ifdef SRVROS_DEVKIT_HEAP
 #include "devkit_heap.inc"
-#else
-static void split_block(struct block_header *block, size_t size) {
-    if (block->size < size + sizeof(struct block_header) + ALIGNMENT) {
-        return;
-    }
 
-    int was_tail = block == heap_tail;
-    struct block_header *next = (struct block_header *)((unsigned char *)(block + 1) + size);
-    next->size = block->size - size - sizeof(struct block_header);
-    next->free = 1;
-    next->reserved = 0;
-    next->padding = 0;
-    next->next = block->next;
-    block->size = size;
-    block->next = next;
-    if (was_tail) {
-        heap_tail = next;
-    }
-}
-
-static struct block_header *extend_heap(size_t size) {
-    size_t needed = align_size(size + sizeof(struct block_header));
-    size_t chunk = needed < HEAP_CHUNK_SIZE ? HEAP_CHUNK_SIZE : needed;
-    chunk += ALIGNMENT;
-    void *memory = sbrk((intptr_t)chunk);
-    if (memory == (void *)-1) {
-        errno = ENOMEM;
-        return 0;
-    }
-
-    uintptr_t aligned = ((uintptr_t)memory + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1);
-    size_t prefix = aligned - (uintptr_t)memory;
-    struct block_header *block = (struct block_header *)aligned;
-    block->size = chunk - prefix - sizeof(struct block_header);
-    block->free = 1;
-    block->reserved = 0;
-    block->padding = 0;
-    block->next = 0;
-
-    if (heap_tail != 0 && heap_tail->free &&
-        (unsigned char *)(heap_tail + 1) + heap_tail->size == (unsigned char *)block) {
-        heap_tail->size += sizeof(struct block_header) + block->size;
-        return heap_tail;
-    }
-
-    if (heap_head == 0) {
-        heap_head = block;
-    } else {
-        heap_tail->next = block;
-    }
-    heap_tail = block;
-    return block;
-}
-
-void *malloc(size_t size) {
-    if (size == 0) {
-        return 0;
-    }
-    /* Leave room for both alignment operations, the header and the extra
-     * alignment space passed to sbrk.  sbrk takes a signed increment. */
-    if (size > (size_t)INTPTR_MAX - sizeof(struct block_header) - 3 * ALIGNMENT) {
-        errno = ENOMEM;
-        return 0;
-    }
-    size = align_size(size);
-    heap_lock();
-    for (;;) {
-        size_t guard = 0;
-        for (struct block_header *block = heap_head; block != 0; block = block->next) {
-            if (++guard > HEAP_MAX_BLOCKS ||
-                (block->next != 0 && (uintptr_t)block->next <= (uintptr_t)block)) {
-                errno = ENOMEM;
-                heap_unlock();
-                return 0;
-            }
-            if (!block->free || block->size < size) {
-                continue;
-            }
-            split_block(block, size);
-            block->free = 0;
-            heap_unlock();
-            return block + 1;
-        }
-        if (extend_heap(size) == 0) {
-            errno = ENOMEM;
-            heap_unlock();
-            return 0;
-        }
-    }
-}
-
-static void coalesce(void) {
-    size_t guard = 0;
-    for (struct block_header *block = heap_head; block != 0 && block->next != 0;) {
-        if (++guard > HEAP_MAX_BLOCKS || (uintptr_t)block->next <= (uintptr_t)block) {
-            return;
-        }
-        unsigned char *block_end = (unsigned char *)(block + 1) + block->size;
-        if (block->free && block->next->free && block_end == (unsigned char *)block->next) {
-            struct block_header *next = block->next;
-            block->size += sizeof(struct block_header) + next->size;
-            block->next = next->next;
-            if (heap_tail == next) {
-                heap_tail = block;
-            }
-            continue;
-        }
-        block = block->next;
-    }
-}
-
-static struct block_header *find_heap_block(void *ptr) {
-    if (ptr == 0) {
-        return 0;
-    }
-    size_t guard = 0;
-    for (struct block_header *block = heap_head; block != 0; block = block->next) {
-        if (++guard > HEAP_MAX_BLOCKS ||
-            (block->next != 0 && (uintptr_t)block->next <= (uintptr_t)block)) {
-            return 0;
-        }
-        if ((void *)(block + 1) == ptr) {
-            return block;
-        }
-    }
-    return 0;
-}
-
-static void release_block(struct block_header *block) {
-    block->free = 1;
-    coalesce();
-    recompute_tail();
-}
-#endif
 
 void free(void *ptr) {
     if (ptr == 0) {
@@ -334,6 +162,353 @@ void *aligned_alloc(size_t alignment, size_t size) {
     return ptr;
 }
 
+#else
+#define DIRECT_MAP_THRESHOLD (8u << 20)
+
+struct block_header {
+    size_t size;
+    int free;
+    int mapped;
+    size_t user_offset; /* Displacement for over-aligned allocations. */
+    struct block_header *next, *previous;
+    struct block_header *chain;
+    struct block_header **link;
+    size_t padding;
+};
+
+_Static_assert(sizeof(struct block_header) % ALIGNMENT == 0, "heap alignment");
+static struct block_header *heap_tail;
+static int heap_lock_word;
+
+static size_t align_size(size_t size) {
+    return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+}
+
+/* Break-backed blocks use the physical list. Dedicated mappings only
+ * appear in the live index. Each block belongs to exactly one index. Free blocks
+ * share a size bin. Live allocations use the published pointer as key, so
+ * an interior pointer never has to be dereferenced to find its header.
+ * Both indexes are fixed in size and protected by the heap lock. */
+#define HEAP_BUCKETS 1024u
+static struct block_header *live[HEAP_BUCKETS];
+static struct block_header *available[sizeof(size_t)*CHAR_BIT];
+
+static unsigned size_bin(size_t size) {
+    return (unsigned)(sizeof(unsigned long long)*CHAR_BIT-1-__builtin_clzll(size));
+}
+
+static unsigned pointer_bin(const void *ptr) {
+    uintptr_t n=(uintptr_t)ptr >> 4;
+    return (n ^ (n >> 10) ^ (n >> 20)) & (HEAP_BUCKETS-1);
+}
+
+static void index_block(struct block_header *block) {
+    struct block_header **head = block->free ? &available[size_bin(block->size)] :
+        &live[pointer_bin((unsigned char *)(block+1)+block->user_offset)];
+    block->chain=*head;
+    block->link=head;
+    if (*head) (*head)->link=&block->chain;
+    *head=block;
+}
+
+static void unindex_block(struct block_header *block) {
+    *block->link=block->chain;
+    if (block->chain) block->chain->link=block->link;
+}
+
+static void heap_lock(void) {
+    int expected = 0;
+    while (!__atomic_compare_exchange_n(&heap_lock_word,
+            &expected,
+            1,
+            0,
+            __ATOMIC_ACQUIRE,
+            __ATOMIC_RELAXED)) {
+        expected = 0;
+        (void)srv_futex_wait((uint32_t *)&heap_lock_word, 1, 0);
+    }
+}
+
+static void heap_unlock(void) {
+    __atomic_store_n(&heap_lock_word, 0, __ATOMIC_RELEASE);
+    (void)srv_futex_wake((uint32_t *)&heap_lock_word, UINT64_MAX);
+}
+
+static void split_block(struct block_header *block, size_t size) {
+    if (block->size < size + sizeof(struct block_header) + ALIGNMENT) {
+        return;
+    }
+
+    int was_tail = block == heap_tail;
+    struct block_header *next = (struct block_header *)((unsigned char *)(block + 1) + size);
+    next->size = block->size - size - sizeof(struct block_header);
+    next->free = 1;
+    next->mapped = 0;
+    next->user_offset = 0;
+    next->previous = block;
+    next->next = block->next;
+    if (next->next) next->next->previous = next;
+    index_block(next);
+    block->size = size;
+    block->next = next;
+    if (was_tail) {
+        heap_tail = next;
+    }
+}
+
+static struct block_header *extend_heap(size_t size) {
+    size_t needed = align_size(size + sizeof(struct block_header));
+    size_t chunk = needed < HEAP_CHUNK_SIZE ? HEAP_CHUNK_SIZE : needed;
+    chunk += ALIGNMENT;
+    void *memory = sbrk((intptr_t)chunk);
+    if (memory == (void *)-1) {
+        errno = ENOMEM;
+        return 0;
+    }
+
+    uintptr_t aligned = ((uintptr_t)memory + ALIGNMENT - 1) & ~(uintptr_t)(ALIGNMENT - 1);
+    size_t prefix = aligned - (uintptr_t)memory;
+    struct block_header *block = (struct block_header *)aligned;
+    block->size = chunk - prefix - sizeof(struct block_header);
+    block->free = 1;
+    block->mapped = 0;
+    block->user_offset = 0;
+    block->next = 0;
+
+    if (heap_tail != 0 && heap_tail->free &&
+        (unsigned char *)(heap_tail + 1) + heap_tail->size == (unsigned char *)block) {
+        unindex_block(heap_tail);
+        heap_tail->size += sizeof(struct block_header) + block->size;
+        return heap_tail;
+    }
+
+    block->previous = heap_tail;
+    if (heap_tail) heap_tail->next = block;
+    heap_tail = block;
+    return block;
+}
+
+void *malloc(size_t size) {
+    if (size == 0) {
+        return 0;
+    }
+    /* Leave room for both alignment operations, the header and the extra
+     * alignment space passed to sbrk.  sbrk takes a signed increment. */
+    if (size > (size_t)INTPTR_MAX - sizeof(struct block_header) - 3 * ALIGNMENT) {
+        errno = ENOMEM;
+        return 0;
+    }
+    size = align_size(size);
+    heap_lock();
+    struct block_header *block = NULL;
+    for (unsigned bin=size_bin(size); bin<sizeof(available)/sizeof(*available); bin++) {
+        block=available[bin];
+        while (block && block->size<size) block=block->chain;
+        if (block) break;
+    }
+    if (block) {
+        unindex_block(block);
+    } else {
+        /* The break ends below the initial stack. Give large allocations
+         * their own demand-zero region in the much larger mmap window. */
+        if (size >= DIRECT_MAP_THRESHOLD) {
+            void *p = mmap(NULL, sizeof(*block) + size, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (p != MAP_FAILED) {
+                block = p;
+                *block = (struct block_header){.size = size, .mapped = 1};
+            }
+        }
+        if (!block) block = extend_heap(size);
+    }
+    if (block) {
+        if (!block->mapped) split_block(block,size);
+        block->free=0;
+        index_block(block);
+    }
+    heap_unlock();
+    return block ? block+1 : NULL;
+}
+
+static void merge_next(struct block_header *block) {
+    struct block_header *next = block->next;
+    if (next && next->free && (unsigned char *)(block + 1) + block->size == (unsigned char *)next) {
+        unindex_block(next);
+        block->size += sizeof(struct block_header) + next->size;
+        block->next = next->next;
+        if (block->next) block->next->previous = block;
+        if (heap_tail == next) heap_tail = block;
+    }
+}
+
+static struct block_header *find_heap_block(void *ptr, struct block_header **previous) {
+    for (struct block_header *block=live[pointer_bin(ptr)]; block; block=block->chain) {
+        if ((unsigned char *)(block+1)+block->user_offset == ptr) {
+            if (previous) *previous=block->previous;
+            return block;
+        }
+    }
+    return NULL;
+}
+
+/* Large free spans keep their place in the size bins but give whole
+ * payload pages back to the kernel. Never discard a neighbouring header
+ * or live allocation on the shared boundary pages. For calloc the same
+ * operation supplies zeroes without touching each page in userspace. */
+static void release_payload(void *ptr, size_t size, int clear) {
+    uintptr_t start=(uintptr_t)ptr;
+    uintptr_t lo=(start+4095)&~(uintptr_t)4095;
+    uintptr_t hi=(start+size)&~(uintptr_t)4095;
+    if (size >= (256u<<10) && srv_discard_pages((void *)lo,hi-lo)==0) {
+        if (clear) {
+            memset(ptr,0,lo-start);
+            memset((void *)hi,0,start+size-hi);
+        }
+    } else if (clear) {
+        memset(ptr,0,size);
+    }
+}
+
+void free(void *ptr) {
+    if (ptr == 0) return;
+    heap_lock();
+    struct block_header *previous = 0;
+    struct block_header *block = find_heap_block(ptr, &previous);
+    if (block) {
+        unindex_block(block);
+        if (block->mapped) {
+            munmap(block, sizeof(*block) + block->size);
+            heap_unlock();
+            return;
+        }
+        release_payload(block+1,block->size,0);
+        block->user_offset = 0;
+        block->free = 1;
+        /* Only the two neighbours can become newly coalescible. */
+        merge_next(block);
+        index_block(block);
+        if (previous && previous->free) {
+            unindex_block(previous);
+            merge_next(previous);
+            index_block(previous);
+        }
+    }
+    heap_unlock();
+}
+
+size_t malloc_usable_size(void *ptr) {
+    if (ptr == 0) {
+        return 0;
+    }
+    heap_lock();
+    struct block_header *block = find_heap_block(ptr, 0);
+    size_t size = block == 0 ? 0 : block->size - block->user_offset;
+    heap_unlock();
+    return size;
+}
+
+void *calloc(size_t count, size_t size) {
+    if (size != 0 && count > ((size_t)-1) / size) {
+        errno = ENOMEM;
+        return 0;
+    }
+    size_t total = count * size;
+    void *ptr = malloc(total);
+    if (ptr != 0) {
+        release_payload(ptr,total,1);
+    }
+    return ptr;
+}
+
+void *realloc(void *ptr, size_t size) {
+    if (ptr == 0) {
+        return malloc(size);
+    }
+    if (size == 0) {
+        free(ptr);
+        return 0;
+    }
+
+    heap_lock();
+    struct block_header *block = find_heap_block(ptr, 0);
+    if (block == 0) {
+        heap_unlock();
+        errno = EINVAL;
+        return 0;
+    }
+    size_t old_size = block->size - block->user_offset;
+    /* Preserve any displacement for aligned allocations. Growing into
+     * the adjacent free block avoids copying a sparse allocation. */
+    if (block->mapped && size <= old_size) {
+        release_payload((unsigned char *)ptr + size, old_size - size, 0);
+        heap_unlock();
+        return ptr;
+    }
+    if (!block->mapped && size <= INTPTR_MAX - block->user_offset - ALIGNMENT) {
+        size_t wanted=align_size(size+block->user_offset);
+        struct block_header *right=block->next;
+        if (wanted>block->size && right && right->free &&
+            wanted<=block->size+sizeof(*right)+right->size)
+            merge_next(block);
+        if (wanted<=block->size) {
+            size_t before=block->size;
+            split_block(block,wanted);
+            if (block->size!=before) {
+                struct block_header *tail=block->next;
+                release_payload(tail+1,tail->size,0);
+                unindex_block(tail);
+                merge_next(tail);
+                index_block(tail);
+            }
+            heap_unlock();
+            return ptr;
+        }
+    }
+    heap_unlock();
+
+    void *next = malloc(size);
+    if (next == 0) {
+        return 0;
+    }
+    memcpy(next, ptr, old_size);
+    free(ptr);
+    return next;
+}
+
+int posix_memalign(void **memptr, size_t alignment, size_t size) {
+    if (memptr == 0 ||
+        alignment < sizeof(void *) ||
+        (alignment & (alignment - 1)) != 0) {
+        errno = EINVAL;
+        return EINVAL;
+    }
+    if (size == 0) size = 1;
+    if (size > SIZE_MAX - (alignment - 1)) return ENOMEM;
+    void *raw = malloc(size + alignment - 1);
+    if (!raw) return ENOMEM;
+    uintptr_t aligned = ((uintptr_t)raw + alignment - 1) & ~(uintptr_t)(alignment - 1);
+    /* raw came directly from malloc. Publish its offset under the same lock
+     * used by block traversal, before handing the aligned pointer to callers. */
+    heap_lock();
+    struct block_header *block = (struct block_header *)raw - 1;
+    unindex_block(block);
+    block->user_offset = aligned - (uintptr_t)raw;
+    index_block(block);
+    heap_unlock();
+    *memptr = (void *)aligned;
+    return 0;
+}
+
+void *aligned_alloc(size_t alignment, size_t size) {
+    void *ptr = 0;
+    if (posix_memalign(&ptr, alignment, size) != 0) {
+        return 0;
+    }
+    return ptr;
+}
+
+#endif
+#ifndef SRVROS_ALLOC_HOST_TEST
 int atoi(const char *text) {
     return (int)atol(text);
 }
@@ -701,9 +876,14 @@ void abort(void) {
     _exit(127); /* Only reached if the native signal service itself failed. */
 }
 
+/* C-only static links need no C++ runtime. */
+extern void __srvros_cxx_tls_drain(void) __attribute__((weak));
+
 void exit(int status) {
+    if (__srvros_cxx_tls_drain) __srvros_cxx_tls_drain();
     while (atexit_count > 0) {
         atexit_handlers[--atexit_count]();
     }
     _exit(status);
 }
+#endif

@@ -48,6 +48,7 @@ struct fs_driver {
      * operation's own storage window, including after any device I/O. */
     bool (*write)(const char *,const uint8_t *,uint64_t,uint64_t mode,uint64_t uid,uint64_t gid,bool *retryable);
     bool (*mkdir)(const char *,uint64_t mode,uint64_t uid,uint64_t gid);
+    bool (*hardlink)(const char *,const char *);
     bool (*symlink)(const char *,const char *);
     bool (*unlink)(const char *);
     bool (*rmdir)(const char *);

@@ -359,7 +359,7 @@ static int check_uv_and_stubs(void) {
         return -1;
     }
     if (dlopen("/fat/lib/nope.so", RTLD_NOW) != 0 || dlerror() == 0) {
-        fail("dlopen-stub");
+        fail("dlopen-missing-library");
         return -1;
     }
     puts("nodeprobe: uv/diagnostic stubs ok");

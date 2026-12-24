@@ -444,13 +444,26 @@ static const char *ext4_follow(struct volume *v,const char *path,bool follow_fin
             if(i==len && !component[i]) break;
         }
         if(!e && v->desktop) e=browse_component(v,dir,name,len);
+        /* Namespace lookup copies the result before releasing admission.
+         * Preserve the physical parent for O_CREAT and dangling links. */
+        if(!e && followed && !pending && !*p && v->writable && !v->desktop &&
+           dir->inode->directory && offset+len<sizeof(v->resolved_leaf)) {
+            copy(v->resolved_leaf,dir->path);
+            v->resolved_leaf[offset-1]='/';
+            for(unsigned i=0;i<len;i++) v->resolved_leaf[offset+i]=name[i];
+            v->resolved_leaf[offset+len]=0;
+            return v->resolved_leaf;
+        }
         if(!e) return followed || v->desktop?NULL:path;
         if(!e->inode->link) { dir=e;continue; }
         if(!follow_final && !*p && !pending) return e->path;
-        if(++followed>40) return NULL;
+        if(++followed>40) return "";
         if(*p) suffix[pending++]=p;
         p=e->inode->link;
-        if(*p=='/') dir=v->head;
+        if(*p=='/') {
+            dir=v->head;
+            if(under(p,v->path)) p+=length(v->path);
+        }
     }
 }
 static const char *ext4_links(const char *path,bool follow_final) {

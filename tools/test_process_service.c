@@ -216,11 +216,11 @@ static void private_scope_contract(void) {
     process_service_end(scope);assert(depth==1);process_service_end(outer);assert(!depth);
     available=false;scope=process_spawn_image_scope(parent,child,path,copy,sizeof(copy));assert(!scope.held && !depth);process_service_end(scope);available=true;
     observed=child;unsigned old_destroyed=destroyed;
-    assert(load_spawn_image_checked(parent,child,"/fat/bin/desktools")==SRV_ERR_NOENT);
+    assert(load_spawn_image_checked(parent,child,"/fat/bin/desktools",NULL)==SRV_ERR_NOENT);
     assert(!depth && !child->address_space && destroyed==old_destroyed+1);
     assert(vfs_namespace_system_activate());
     checking_namespace=true;namespace_admitted=false;old_destroyed=destroyed;
-    assert(load_spawn_image_checked(parent,child,"/bin/desktools")==SRV_ERR_NOENT);
+    assert(load_spawn_image_checked(parent,child,"/bin/desktools",NULL)==SRV_ERR_NOENT);
     assert(namespace_admitted && !depth && !child->address_space && destroyed==old_destroyed+1);
     checking_namespace=false;vfs_namespace_system_reset();observed=NULL;
     free(child);free(parent);puts("spawn-image-scope: PASS frozen path, fresh child only, ordinary fallback, nested ownership and unavailable gate");
@@ -231,7 +231,7 @@ static void foreign_loader_contract(void) {
     unsigned reads=namespace_reads,old_begins=begins,old_ends=ends;
     uint64_t entry=123;
     depth=1;available=false; /* A different thread owns admission. */
-    assert(load_elf_image_checked("/bin/desktools",image,USER_STACK_TOP,&entry)==SRV_ERR_IO);
+    assert(load_elf_image_checked("/bin/desktools",image,USER_STACK_TOP,&entry,NULL)==SRV_ERR_IO);
     assert(depth==1 && begins==old_begins+1 && ends==old_ends &&
         namespace_reads==reads && entry==123 && !image->address_space);
     depth=0;available=true;vfs_namespace_system_reset();free(image);
@@ -311,7 +311,7 @@ static void private_unmap_contract(void) {
     puts("private-unmap: PASS bounded/provenance/owner refusal unchanged, foreign gate retention, futex-before-free, partial failure ownership/retry, split and PROT_NONE");
 }
 static struct process *startup_process(void) {
-    reset();struct process *p=calloc(1,sizeof(*p));assert(p);p->mappings=calloc(PROCESS_MAX_MAPPINGS,sizeof(*p->mappings));assert(p->mappings);current=observed=p;
+    reset();struct process *p=calloc(1,sizeof(*p));assert(p);p->mappings=calloc(PROCESS_BASE_MAPPINGS,sizeof(*p->mappings));assert(p->mappings);current=observed=p;
     p->allocated=p->active=true;p->address_space=0x1000;p->image_generation=1;p->mmap_next=USER_MMAP_BASE;
     p->tls_align=16;p->tls_memsz=4096;p->tls_filesz=4;p->next_thread_id=2;
     memcpy(p->tls_template,"TLS!",4);independent=true;return p;
@@ -336,15 +336,22 @@ static void startup_map_contract(void) {
     p->mapping_count=4097;map_refused(p,0,4096,prot,flags,-1,0);p->mapping_count=0;
     assert(mmap_record_region(p,USER_MMAP_BASE,4096,true));map_refused(p,0,4096,prot,flags,-1,0);p->mmap_regions[0].used=false;
     depth=1;int64_t result=731;assert(process_try_mmap_private(p,0,2*1024*1024,prot,flags,-1,0,&result));
-    assert(result==USER_MMAP_BASE && p->mapping_count==512 && p->mmap_regions[0].anonymous && !checkpoints && !begins && !ends && depth==1);
-    for(unsigned i=0;i<512;i++)for(unsigned j=0;j<4096;j++)assert(!backing[p->mappings[i].physical_address+j]);
+    assert(result==USER_MMAP_BASE && !p->mapping_count && !alloc_calls && p->mmap_regions[0].anonymous && !checkpoints && !begins && !ends && depth==1);
+    for(unsigned i=0;i<512;i++) {
+        assert(anonymous_page(p,USER_MMAP_BASE+i*4096,true,false));
+        assert(!anonymous_page(p,USER_MMAP_BASE+i*4096,true,false));
+        for(unsigned j=0;j<4096;j++)assert(!backing[p->mappings[i].physical_address+j]);
+    }
     assert(process_try_munmap_private(p,USER_MMAP_BASE,2*1024*1024,&result) && !result && freed==512);
     depth=0;free(p->mappings);free(p);
     for(unsigned failure=0;failure<3;failure++) {
         p=startup_process();depth=1;
         if(failure==1)fail_map_at=4;else fail_alloc_at=4;
         if(failure==2)fail_at_unmap=1;
-        assert(process_try_mmap_private(p,0,65*4096,prot,flags,-1,0,&result) && result==-1);
+        assert(process_try_mmap_private(p,0,65*4096,prot,flags,-1,0,&result) && result==USER_MMAP_BASE);
+        for(unsigned i=0;i<3;i++)assert(anonymous_page(p,USER_MMAP_BASE+i*4096,true,false));
+        assert(!anonymous_page(p,USER_MMAP_BASE+3*4096,true,false) && p->mapping_count==3);
+        assert(process_try_munmap_private(p,USER_MMAP_BASE,65*4096,&result) && result==(failure==2?-1:0));
         assert(!checkpoints && !begins && !ends && depth==1 && console_prints==0);
         if(failure==2) {
             assert(p->mapping_count==3 && p->mmap_regions[0].used && !freed);
@@ -353,7 +360,7 @@ static void startup_map_contract(void) {
         depth=0;free(p->mappings);free(p);
     }
     current=observed=NULL;
-    puts("startup-anonymous-map: PASS sole-main refusal, bounded zeroed allocation, foreign gate retention, PMM/PTE failure rollback and failed-unmap ownership");
+    puts("startup-anonymous-map: PASS sole-main refusal, sparse reservation, zeroed first touch, foreign gate retention, PMM/PTE failure rollback and failed-unmap ownership");
 }
 static void thread_refused(struct process *p,uint64_t entry,uint64_t stack,uint64_t flags) {
     static struct process snapshot;memcpy(&snapshot,p,sizeof(snapshot));
@@ -499,7 +506,7 @@ static void protection_contract(void) {
     assert(!process_mprotect(p,base,65*4096,SRV_PROT_NONE));
     assert(depth==1 && yields>=before+2 && protects==130);
     before=yields;assert(!process_msync(p,base,65*4096,SRV_MS_SYNC));
-    assert(depth==1 && yields>=before+2);
+    assert(depth==1 && yields==before+1); /* msync walks reservations only. */
     unsigned old_protects=protects;
     assert(process_mprotect(p,base,66*4096,SRV_PROT_READ)==-1 && protects==old_protects);
     protect_fail_at=protects+2;
@@ -516,17 +523,22 @@ static void protection_contract(void) {
     reset();p=calloc(1,sizeof(*p));assert(p);observed=p;p->address_space=0x1000;
     assert(mmap_record_region(p,base,65*4096,true));
     assert(!process_mprotect(p,base,65*4096,SRV_PROT_NONE) && !p->mapping_count);
-    assert(process_msync(p,base,65*4096,SRV_MS_SYNC)==-1);
-    fail_alloc_at=4;assert(process_mprotect(p,base,65*4096,SRV_PROT_READ)==-1 && p->mapping_count==3);
-    fail_alloc_at=0;protection_watch=true;protected_at_checkpoint=protects;
-    for(uint64_t i=0;i<p->mapping_count;i++)leaf_flags[p->mappings[i].physical_address/4096]=p->mappings[i].flags;
-    assert(!process_mprotect(p,base,65*4096,SRV_PROT_READ) && p->mapping_count==65);
-    protection_watch=false;cleanup_process_address_space(p);assert(!p->mappings);assert(freed==65);free(p->mappings);free(p);observed=NULL;
+    assert(!process_msync(p,base,65*4096,SRV_MS_SYNC));
+    p->mappings=calloc(PROCESS_BASE_MAPPINGS,sizeof(*p->mappings));assert(p->mappings);
+    assert(!anonymous_page(p,base,false,false));
+    fail_alloc_at=4;
+    assert(!process_mprotect(p,base,65*4096,SRV_PROT_READ) && !p->mapping_count);
+    assert(!anonymous_page(p,base,true,false) && !anonymous_page(p,base,false,true));
+    for(unsigned i=0;i<3;i++)assert(anonymous_page(p,base+i*4096,false,false));
+    assert(!anonymous_page(p,base+3*4096,false,false) && p->mapping_count==3);
+    fail_alloc_at=0;
+    for(unsigned i=3;i<65;i++)assert(anonymous_page(p,base+i*4096,false,false));
+    cleanup_process_address_space(p);assert(!p->mappings);assert(freed==65);free(p);observed=NULL;
     reset();p=calloc(1,sizeof(*p));assert(p);observed=p;p->address_space=0x1000;
     uint64_t length=USER_MMAP_LIMIT-base;
     assert(mmap_record_region(p,base,length,true));
-    assert(!process_mprotect(p,base,length,SRV_PROT_NONE) && !p->mapping_count && yields);
-    assert(process_msync(p,base,length,SRV_MS_SYNC)==-1);
+    assert(!process_mprotect(p,base,length,SRV_PROT_NONE) && !p->mapping_count && !alloc_calls);
+    assert(!process_msync(p,base,length,SRV_MS_SYNC));
     assert(!process_munmap(p,base,length) && !p->mmap_regions[0].used && !p->mapping_count);
     assert(!depth && begins==ends);free(p->mappings);free(p);observed=NULL;
     reset();p=calloc(1,sizeof(*p));assert(p);observed=p;p->address_space=0x1000;
@@ -534,8 +546,12 @@ static void protection_contract(void) {
     assert(map_process_page(p,0x400000,VMM_PAGE_USER));
     assert(map_process_page(p,0x401000,VMM_PAGE_USER));
     process_service_end(outer);fail_alloc_at=68;
-    assert(process_mmap(p,0,96*4096,SRV_PROT_READ|SRV_PROT_WRITE,SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS,-1,0)==-1);
-    assert(p->mapping_count==2 && freed==65 && rollback_checks>=2 && !depth);
+    assert(process_mmap(p,0,96*4096,SRV_PROT_READ|SRV_PROT_WRITE,SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS,-1,0)==(int64_t)base);
+    assert(p->mapping_count==2 && !freed);
+    for(unsigned i=0;i<65;i++) assert(anonymous_page(p,base+i*4096,true,false));
+    assert(!anonymous_page(p,base+65*4096,true,false));
+    assert(!process_munmap(p,base,96*4096));
+    assert(p->mapping_count==2 && freed==65 && !depth);
     assert(p->mappings[0].virtual_address==0x400000 && p->mappings[1].virtual_address==0x401000);
     cleanup_process_address_space(p);assert(!p->mappings);assert(freed==67);free(p->mappings);free(p);observed=NULL;
     puts("mapping-protection: PASS service windows, inherited owner and coherent PTE/tracking publication");

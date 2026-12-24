@@ -3,6 +3,9 @@
 #include "test_process_user_frame_copy.c"
 #undef main
 
+/* Signal-state tests own neither watch storage nor event waiters. */
+void kfree(void *p) { (void)p;assert(0); }
+void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q;assert(0); }
 static unsigned exec_checks;
 static uint64_t deny_exec;
 void *scheduler_current_user_context(void) {return observation.process;}

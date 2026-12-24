@@ -2,6 +2,7 @@
 import argparse
 import os
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -35,14 +36,30 @@ def read_until(sock, marker, seconds):
     return data
 
 
-def read_until_all_after_launch(sock, markers, seconds):
+def run_status(runtime):
+    launch = re.match(rb"run: entering pid=(\d+) ", runtime)
+    if launch:
+        # libc++ can terminate without writing a final newline. In that
+        # case require the monitor prompt immediately after the receipt.
+        pattern = rb"run: pid=" + launch[1] + rb" exited status=(\d+)"
+        receipt = re.search(rb"(?:^|[\r\n])" + pattern + rb"[\r\n]", runtime)
+        if not receipt:
+            receipt = re.search(pattern + rb"[\r\n]+srv> ", runtime)
+        if receipt:
+            return int(receipt[1])
+    return None
+
+
+def read_until_all_after_launch(sock, markers, seconds, wait_for_exit=False):
     data = b""
     deadline = time.time() + seconds
     encoded = [marker.encode("utf-8") for marker in markers if marker]
     while time.time() < deadline:
         launch_index = data.find(b"run: entering")
         runtime = data[launch_index:] if launch_index >= 0 else b""
-        if encoded and all(marker in runtime for marker in encoded):
+        if run_status(runtime) is not None:
+            break
+        if not wait_for_exit and encoded and all(marker in runtime for marker in encoded):
             break
         data += read_for(sock, 0.5)
     return data
@@ -151,6 +168,8 @@ def main():
         help="Append a raw Node argument. Overrides the default --version probe unless --eval or --script-text is used.")
     parser.add_argument("--expect", action="append", default=[],
         help="Require this substring in the captured serial output. May be repeated.")
+    parser.add_argument("--expect-status", type=int, default=0,
+        help="Expected monitor exit status for a completed process (default 0).")
     parser.add_argument("--success-on-expect", action="store_true",
         help="Return success once all expected output is observed, even if the process remains running.")
     parser.add_argument("--probe-tcp-port", type=int, default=0,
@@ -169,6 +188,9 @@ def main():
     parser.add_argument("--serve-expect", default="",
         help="Require this substring in data received by --serve-tcp-port.")
     args = parser.parse_args()
+
+    if args.expect_status and (args.success_on_expect or args.allow_boundary):
+        parser.error("--expect-status requires a completed process")
 
     root = os.path.abspath(args.root)
     iso = args.iso if os.path.isabs(args.iso) else os.path.join(root, args.iso)
@@ -277,7 +299,9 @@ def main():
                 raise RuntimeError("monitor prompt not observed")
             sock.sendall(make_node_command(args.program, node_args).encode("utf-8"))
             if expected:
-                output += read_until_all_after_launch(sock, expected, args.runtime_wait)
+                output += read_until_all_after_launch(
+                    sock, expected, args.runtime_wait,
+                    wait_for_exit=not (args.success_on_expect or args.probe_tcp_port > 0 or host_server))
             else:
                 output += read_for(sock, args.runtime_wait)
             if args.probe_tcp_port > 0:
@@ -340,7 +364,8 @@ def main():
     if not missing and args.success_on_expect:
         print("node-runtime-smoke: observed expected output")
         return 0
-    if not missing and "run: pid=" in text and "exited status=0" in text:
+    status = run_status(output[output.index(b"run: entering"):])
+    if not missing and status == args.expect_status:
         print("node-runtime-smoke: ok")
         return 0
     if "exception:" in text:

@@ -123,7 +123,7 @@ def main():
         # dlfcn.h with Linux's other headers and rename only the API under test.
         shutil.copyfile(LIB / "include/dlfcn.h", work / "dlfcn.h")
         names = ["dlopen", "dlsym", "dlclose", "dlerror", "dladdr"]
-        flags = ["cc", "-I.", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread"]
+        flags = ["cc", "-DSRVROS_BOOTSTRAP_LOADER", "-I.", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-pthread"]
         flags += [f"-D{name}=test_{name}" for name in names]
         loader = LIB / "src/posix_dlfcn.c"
         guest = TOOLS / "test_dlfcn_guest.c"

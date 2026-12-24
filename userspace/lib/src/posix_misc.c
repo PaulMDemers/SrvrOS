@@ -112,8 +112,15 @@ int getpagesize(void) {
 
 long sysconf(int name) {
     switch (name) {
+    case _SC_THREAD_THREADS_MAX: return PTHREAD_THREADS_MAX;
     case _SC_THREAD_KEYS_MAX: return PTHREAD_KEYS_MAX;
     case _SC_THREAD_DESTRUCTOR_ITERATIONS: return PTHREAD_DESTRUCTOR_ITERATIONS;
+    case _SC_PHYS_PAGES: {
+        struct srv_meminfo info;
+        long result = srv_meminfo(&info);
+        if (result < 0) { errno = (int)-result; return -1; }
+        return (long)(info.total_bytes / SRVROS_PAGE_SIZE);
+    }
     case _SC_PAGESIZE:
         return SRVROS_PAGE_SIZE;
     case _SC_NPROCESSORS_ONLN:
