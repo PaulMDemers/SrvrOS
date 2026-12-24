@@ -13,6 +13,12 @@ static struct {
     volatile uint64_t ticks, calls, first;
     uint64_t origin, last;
     uint32_t lint0, lint1, tmr[BANKS];
+#ifdef SRVROS_PRO112_USBSTOP
+    struct {
+        bool open, done, pending, called, resolved;
+        uint64_t address, error, reads, writes, handled, returned;
+    } init;
+#endif
     unsigned phase;
 } watch;
 
@@ -60,12 +66,91 @@ static void observe_irq(uint64_t vector) {
     }
 }
 
+#ifdef SRVROS_PRO112_USBSTOP
+#include "../src/arch/x86_64/descriptor_tables.h"
+#ifdef SRVROS_PRO112_IRQ_HOST
+static uint64_t test_cr2;
+static uint64_t fault_address(void) { return test_cr2; }
+#else
+static uint64_t fault_address(void) {
+    uint64_t address;
+    __asm__ volatile("mov %%cr2,%0":"=r"(address));
+    return address;
+}
+#endif
+
+/* The normal user pager can now run during boot_system_init_mode.
+ * Track exactly one synchronous fault at a time. Never change the
+ * disposition of a fault or infer success just from returning to C. */
+void pro112_init_begin(void) {
+    uint64_t f=stop_irqs();
+    if (watch.active) {
+        if (watch.phase!=3 || watch.init.open || watch.init.done) watch.failed=true;
+        else watch.init.open=true;
+    }
+    resume_irqs(f);
+}
+
+void pro112_init_end(bool ready) {
+    uint64_t f=stop_irqs();
+    if (watch.active) {
+        if (!ready || !watch.init.open || watch.phase!=3 || watch.init.pending ||
+            watch.init.handled!=watch.init.returned ||
+            watch.init.reads+watch.init.writes!=watch.init.returned) watch.failed=true;
+        watch.init.open=false;
+        watch.init.done=true;
+        console_printf("pro112-usbpf: ready=%u reads=%u writes=%u resolved=%u returned=%u failed=%u\n",
+            (uint64_t)ready,watch.init.reads,watch.init.writes,watch.init.handled,
+            watch.init.returned,(uint64_t)watch.failed);
+    }
+    resume_irqs(f);
+}
+
+static bool begin_miss(const struct isr_frame *frame) {
+    if (!pro112_irq_intact() || !watch.init.open || watch.init.pending ||
+        frame->cs!=GDT_USER_CODE || (frame->error_code!=4 && frame->error_code!=6) ||
+        watch.init.returned>=UINT32_MAX) return false;
+    watch.init.address=fault_address();
+    watch.init.error=frame->error_code;
+    watch.init.pending=true;
+    watch.init.called=watch.init.resolved=false;
+    if (frame->error_code==4) watch.init.reads++;
+    else watch.init.writes++;
+    return true;
+}
+
+extern bool __real_process_page_fault(uint64_t address,uint64_t error);
+bool __wrap_process_page_fault(uint64_t address,uint64_t error) {
+    bool pair=pro112_irq_intact() && watch.init.open && watch.init.pending &&
+        !watch.init.called && watch.init.address==address && watch.init.error==error;
+    if (pair) watch.init.called=true;
+    else observe_irq(14);
+    bool resolved=__real_process_page_fault(address,error);
+    if (pair && resolved && pro112_irq_intact()) {
+        watch.init.resolved=true;
+        watch.init.handled++;
+    } else if (pair) observe_irq(14);
+    return resolved;
+}
+
+#endif
 /* Link only these two assembly call sites to the observer. The direct
  * legacy timer stub bypasses dispatch but advances timer_ticks(), checked
  * against observed vector 32 entries. Do not infer a source from a vector. */
 extern void __real_isr_dispatch(struct isr_frame *);
 extern void __real_irq1_legacy_dispatch(void);
 void __wrap_isr_dispatch(struct isr_frame *frame) {
+#ifdef SRVROS_PRO112_USBSTOP
+    if (frame->vector==14 && begin_miss(frame)) {
+        __real_isr_dispatch(frame);
+        if (!watch.init.resolved || !watch.init.pending || !watch.init.open ||
+            frame->vector!=14 || frame->cs!=GDT_USER_CODE || frame->error_code!=watch.init.error)
+            observe_irq(14);
+        else watch.init.returned++;
+        watch.init.pending=false;
+        return;
+    }
+#endif
     observe_irq(frame->vector);
     __real_isr_dispatch(frame);
 }
@@ -133,7 +218,7 @@ bool pro112_irq_check(unsigned phase) {
 bool pro112_stop_irq(void) {
     uint32_t pending=0,bad=0;
     uint64_t now=timer_ticks();
-    if (watch.phase!=FINAL+1 || !pro112_irq_intact() || now<watch.origin ||
+    if (!watch.init.done || watch.init.pending || watch.phase!=FINAL+1 || !pro112_irq_intact() || now<watch.origin ||
         now-watch.origin!=watch.ticks || !sample_irq(FINAL,&pending,&bad))
         watch.failed=true;
     return pro112_irq_intact();

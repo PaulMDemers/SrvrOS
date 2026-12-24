@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 /* Only the terminal, single-CPU Pro11,2 RAM diagnostic links these. */
+void pro112_init_begin(void);
+void pro112_init_end(bool ready);
 bool pro112_stop_fence(void);
 bool pro112_stop_peers(void);
 bool pro112_stop_guard(void);

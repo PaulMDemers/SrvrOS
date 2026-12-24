@@ -44,6 +44,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    require(usbstop or ("pro112-usbpf:" not in boot and "pro112-usbpf:" not in final),
+            "unexpected USB pager observation")
     require("pro112-usbstop:" not in boot and ("pro112-usbstop:" in final) == usbstop,
             "unexpected USB shutdown profile")
     boundaries = pro112_aer.compare(boot, final)

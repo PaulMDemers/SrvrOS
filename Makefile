@@ -8080,7 +8080,7 @@ $(PRO112_STOP_OBJ): kernel/diagnostics/pro112_usb_stop.h $(ZIG) $(LIMINE_PROTOCO
 pro112-usbstop: $(PRO112_STOP)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 $(PRO112_STOP)/srvros.elf: $(PRO112_STOP_OBJ) build/pro112-irqquiet/lapic.o \
         $(filter-out build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
-	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 
 build/tests/pro112-usbstop$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_stop.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)

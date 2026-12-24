@@ -177,6 +177,14 @@ int main(int argc,char **argv) {
     pro112_peer_after_usb();
     assert(usb_checked && !first_error && !lost && !intel_boot_claimed_client());
     assert(!intel_boot_select(INTEL_BOOT_LEGACY) && !intel_gfx_init() && !maps && intact());
+#ifdef SRVROS_PRO112_USBSTOP
+    pro112_init_begin();
+    page_miss(GDT_USER_CODE,4);
+    dispatch(32);
+    page_miss(GDT_USER_CODE,6);
+    pro112_init_end(true);
+    assert(watch.init.reads==1 && watch.init.writes==1 && watch.init.returned==2 && intact());
+#endif
 #ifdef SRVROS_PRO112_IRQQUIET
     dispatch(32);
     pro112_peer_before_log();
@@ -195,6 +203,7 @@ int main(int argc,char **argv) {
     banks[2].irr=0;
     assert(!pro112_stop_guard() && writes==1);
     puts("PASS post-log PCI and IRQ guard, unexpected queued interrupt quarantined");
+    test_misses();
     reset_irq(); /* Begin the independent dispatch tests with a fresh host fixture. */
 #endif
 #ifdef SRVROS_PRO112_IRQQUIET

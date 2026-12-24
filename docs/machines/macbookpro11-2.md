@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Terminal stop refused before shutdown · 24 December 2026
+
+Release `8e77f60088063178` from `6a33f065c` returned to Ubuntu.
+The photographed fault 4, zero stores and zero samples match the
+archived refusal. The first unexpected dispatch was vector 14 before
+the pre-log check. Three of five CPU0 checkpoints passed. The final
+PCI hold was unverified and the controller stop never ran. Both
+payloads, all four logs, 476 prior files and Ubuntu recovery verified.
+
+Can the private USB stop image pair a synchronous CPL3 page miss during
+init with successful resolution by the kernel pager? Limit observation
+to this image and the normal init call. Require the same address and
+error code and a completed dispatch. Preserve all IRQ, PCI and USB
+checks. Refuse on unresolved, overlapping or unexpected dispatch and
+retain the photographic stop result and automatic return path. Keep
+the tested source and companion pins fixed for this comparison. New
+Air7,2 USB work on main is outside this experiment.
+
 ### Terminal USB shutdown scope · 24 December 2026
 
 The [shutdown trial](macbookpro11-2-bcm4360-reset-trial.md#terminal-usb-shutdown-trial--24-december-2026)

@@ -10,13 +10,30 @@ from pro112_usb_owner import MARKERS as OWNER_MARKERS
 from pro112_vtd_state import inventory_return
 
 PREFIX = "pro112-usbstop:"
-MARKERS = (*OWNER_MARKERS, PREFIX)
+PAGER = "pro112-usbpf:"
+MARKERS = (*OWNER_MARKERS, PAGER, PREFIX)
+INIT = re.compile(PAGER + r" ready=1 reads=(0|[1-9][0-9]{0,9}) writes=(0|[1-9][0-9]{0,9}) "
+                  r"resolved=(0|[1-9][0-9]{0,9}) returned=(0|[1-9][0-9]{0,9}) failed=0")
 PLAN = PREFIX + " planned=1 after_unmount=1 witness=screen"
 SCREEN = re.compile(
     r"USB STOP PASS   (session-[0-9a-f]{16}-[0-9a-f]{2})\n"
     r"events=([1-9][0-9]{0,9}) bells=([1-9][0-9]{0,9}) writes=3 fault=0\n"
     r"samples=6 elapsed_us=([1-9][0-9]{4,5}) ticks=([1-9][0-9]{0,8})\n"
     r"Halted   EINT=0   IP=0   IE=0   PCI and IRQ holds retained\n?")
+
+
+def init_receipt(boot, final):
+    rows = [line for line in boot.splitlines() if PAGER in line]
+    require(len(rows) == 1 and rows == [line for line in final.splitlines() if PAGER in line],
+            "missing, repeated or changed pager receipt")
+    m = INIT.fullmatch(rows[0])
+    require(m, "refused or malformed init observation")
+    reads, writes, resolved, returned = map(int, m.groups())
+    require(reads+writes == resolved == returned < 2**32, "unmatched user page miss")
+    for log in (boot, final):
+        require(0 <= log.find("init: readiness=ready ") < log.index(rows[0]) <
+                log.find("pro112-irqquiet: phase=3 "), "pager receipt outside init")
+    return dict(reads=reads, writes=writes, resolved=resolved, returned=returned)
 
 
 def plan(boot, final, observation):
@@ -27,7 +44,7 @@ def plan(boot, final, observation):
     samples = observation["usb_owner"]["samples"]
     require(len(samples) == 9 and all((s["command"], s["status"], s["iman"]) == (1, 24, 1)
                                       for s in samples[2:]), "different running or pending profile")
-    return dict(planned=True, terminal_result="unobserved", native_takeover_authorized=False,
+    return dict(planned=True, init_misses=init_receipt(boot, final), terminal_result="unobserved", native_takeover_authorized=False,
                 memory_reuse_authorized=False)
 
 

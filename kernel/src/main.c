@@ -4941,8 +4941,14 @@ void kmain(void) {
 #else
     const bool scoped_init62=false;
 #endif
+#ifdef SRVROS_PRO112_USBSTOP
+    pro112_init_begin();
+#endif
     bool init_ready = !air61_preinit && !scoped_init62 && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
+#ifdef SRVROS_PRO112_USBSTOP
+    pro112_init_end(init_ready);
+#endif
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
         cmdline_has_token(cmdline,"srvros.http-network-vm=1") && cmdline_has_token(cmdline,"srvros.storage=ram"),

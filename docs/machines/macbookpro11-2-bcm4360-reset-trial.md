@@ -1471,6 +1471,41 @@ exclusion, the other 14 bus masters, continuous isolation, independent
 stall recovery and whole-module reset unresolved. Keep both translation
 images unpublished and all 128 pages reserved.
 
+#### Refusal before the terminal stores · 24 December 2026
+
+Release `8e77f60088063178` from `6a33f065c` returned to Ubuntu. The
+screen matched the saved session and showed fault 4, zero shutdown
+stores and zero samples. Those zero event and doorbell fields are
+unset. The guard had already refused the transition before copying
+the totals. The log shows 242 events at enumeration and 7462 at
+the idle check, including 5676 further IN and 1544 OUT completions.
+All seven live pairs still had USBSTS 0x18 and primary IMAN 1.
+
+The first recorded failure was dispatch vector 14 before the pre-log
+interrupt check. Only three of five checkpoints were recorded. The
+exit fence reported one write and `held=0`. Phase 3 of the PCI census
+refused and the stop plan was zero. The final PCI state is unknown.
+The fence verifier rejected the run as intended. Both payloads, four
+snapshots, all 23 marker names, peer and PCI recovery, clean exFAT,
+Ubuntu default and cleared one-shot entries verified independently.
+All 476 prior files were unchanged. Marker presence alone cannot
+establish a successful check.
+
+Vector 14 is a synchronous page fault. Commit `879388dd2` introduced
+the demand pager now called by the user exception path. The failed
+image captured neither the privilege level nor the pager result.
+Do not attribute the vector to USB or assume successful resolution.
+
+The next USB stop kernel observes the normal init call only. It pairs
+each non-present user data miss (error 4 or 6) with exactly one
+`process_page_fault` call for the same address and error, successful
+resolution and return through the original frame. Record counts only.
+Fail on an unpaired call, nesting, incomplete return, unexpected
+dispatch or failed init. Keep the other interrupt checks and the
+post-unmount sequence unchanged. Require identical `pro112-usbpf:`
+totals in the boot and exit snapshots and a separate screen witness.
+This experiment cannot establish hardware isolation or a DMA drain.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

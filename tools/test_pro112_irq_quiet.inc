@@ -20,9 +20,36 @@ bool pro112_irq_bank(unsigned bank,struct pro112_bank *out) {
     *out=banks[bank];
     return reads!=fail_at;
 }
+#ifdef SRVROS_PRO112_USBSTOP
+enum miss_case { VALID, NO_CALL, WRONG_ADDRESS, WRONG_ERROR, REJECT, TWICE, NESTED, OTHER_IRQ, MUTATED };
+static enum miss_case miss;
+static unsigned pager_calls;
+bool __real_process_page_fault(uint64_t address,uint64_t error) {
+    (void)address;
+    (void)error;
+    pager_calls++;
+    return miss!=REJECT;
+}
+
+#endif
 void __real_isr_dispatch(struct isr_frame *frame) {
     forwarded++;
     if (frame->vector==32) clock_ticks++;
+#ifdef SRVROS_PRO112_USBSTOP
+    if (frame->vector==14 && watch.init.pending && miss!=NO_CALL) {
+        if (miss==NESTED || miss==OTHER_IRQ) {
+            struct isr_frame inner=*frame;
+            inner.vector=miss==NESTED ? 14 : 96;
+            miss=NO_CALL;
+            __wrap_isr_dispatch(&inner);
+        }
+        bool ok=__wrap_process_page_fault(test_cr2+(miss==WRONG_ADDRESS),
+                                          frame->error_code^(miss==WRONG_ERROR ? 2u : 0u));
+        assert(ok==(miss!=REJECT));
+        if (miss==TWICE) assert(__wrap_process_page_fault(test_cr2,frame->error_code));
+        if (miss==MUTATED) frame->cs=GDT_KERNEL_CODE;
+    }
+#endif
 }
 void __real_irq1_legacy_dispatch(void) { forwarded++; }
 static void dispatch(unsigned v) {
@@ -43,6 +70,48 @@ static void reset_irq(void) {
     banks[5].tmr=256;
     pro112_irq_begin();
 }
+#ifdef SRVROS_PRO112_USBSTOP
+static void page_miss(unsigned cs,unsigned error) {
+    struct isr_frame frame={.vector=14,.cs=cs,.error_code=error};
+    test_cr2=0x12345678;
+    __wrap_isr_dispatch(&frame);
+}
+static void init_fixture(void) {
+    reset_irq();
+    for (unsigned i=0;i<3;i++) assert(pro112_irq_check(i));
+    miss=VALID;
+    pager_calls=0;
+    pro112_init_begin();
+}
+static void test_misses(void) {
+    for (unsigned error=0;error<64;error++) {
+        init_fixture();
+        page_miss(GDT_USER_CODE,error);
+        pro112_init_end(true);
+        assert(pro112_irq_intact()==(error==4 || error==6));
+        assert(forwarded==1 && pager_calls==(error==4 || error==6));
+    }
+    for (unsigned i=NO_CALL;i<=MUTATED;i++) {
+        init_fixture();
+        miss=i;
+        page_miss(GDT_USER_CODE,6);
+        pro112_init_end(true);
+        assert(watch.failed && watch.first==(i==OTHER_IRQ ? 96 : 14));
+        assert(pager_calls==(i==NO_CALL ? 0u : i==TWICE ? 2u : 1u));
+    }
+    init_fixture(); page_miss(GDT_KERNEL_CODE,6); assert(watch.failed);
+    init_fixture(); pro112_init_end(true); page_miss(GDT_USER_CODE,6); assert(watch.failed);
+    init_fixture(); pro112_init_end(false); assert(watch.failed);
+    init_fixture(); pro112_init_begin(); assert(watch.failed);
+    init_fixture(); watch.init.returned=UINT32_MAX; page_miss(GDT_USER_CODE,4); assert(watch.failed);
+    init_fixture(); assert(__wrap_process_page_fault(1,4) && watch.failed);
+    init_fixture(); watch.init.pending=true; pro112_init_end(true); assert(watch.failed);
+    reset_irq(); watch.active=false; page_miss(GDT_USER_CODE,6);
+    assert(!watch.failed && forwarded==1);
+    puts("PASS init page misses, pager pairing, error codes, unexpected dispatch and sticky refusal");
+}
+
+#endif
 static void test_irq(void) {
     watch.active=false;
     dispatch(36);
