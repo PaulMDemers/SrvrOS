@@ -2,6 +2,9 @@
 #include "file_range.h"
 #define STREAM_SLOTS SRV_FILE_STREAM_GLOBAL_MAX
 #define STREAM_NOSPC (-28)
+/* Metadata buffers can span one 128 KiB cluster. Payload transfers are
+ * independently bounded by SRV_FILE_STREAM_CHUNK, including partial tails. */
+#define STREAM_MAX_CLUSTER (128u*1024u)
 struct stream_lease {
     struct exfat_mount *mount;
     struct exfat_file *file;
@@ -117,16 +120,18 @@ static bool stream_cluster(struct stream_lease *h,uint64_t index,uint32_t *out) 
  * eight extra clusters cover sidecar and directory growth. */
 static int stream_preflight(struct exfat_mount *m,const char *path,uint64_t payload,uint64_t files) {
     struct exfat_volume *v=&m->volume;
-    if(!v->cluster_size || v->cluster_size>SRV_FILE_STREAM_CHUNK)return SRV_ERR_NOTSUP;
+    if(!v->cluster_size || v->cluster_size>STREAM_MAX_CLUSTER)return SRV_ERR_NOTSUP;
     if(!reserve_mutation(m,path,files,0))return SRV_ERR_NOMEM;
-    uint64_t base;if(!cluster_offset(v,v->allocation_bitmap_cluster,&base))return SRV_ERR_IO;
     uint64_t io_bytes=allocation_bitmap_io_bytes(v);if(!io_bytes)return SRV_ERR_IO;
     uint8_t *bits=kmalloc(io_bytes);if(!bits)return SRV_ERR_NOMEM;
-    if(!volume_read(v,base,bits,io_bytes)){kfree(bits);return SRV_ERR_IO;}
+    if(!bitmap_transfer(v,bits,NULL,0,io_bytes)){kfree(bits);return SRV_ERR_IO;}
     uint64_t max=allocation_bitmap_bytes(v)*8;if(max>v->cluster_count)max=v->cluster_count;
     uint64_t free=0;for(uint64_t i=0;i<max;i++)if(!bitmap_bit_is_set(bits,i))free++;
     kfree(bits);
-    uint64_t need=clusters_for_size(v,EXFAT_METADATA_MAX_BYTES)+8+
+    /* reserve_mutation sized this mount's serialization buffer for the
+     * pending change. Portable mounts have no sidecar. The VFS-wide limit
+     * can exceed the entire capacity of a small volume. */
+    uint64_t need=clusters_for_size(v,m->metadata_capacity)+8+
         clusters_for_size(v,payload)+1;
     return free<need ? STREAM_NOSPC : 0;
 }
@@ -135,7 +140,7 @@ int64_t exfat_stream_open_read(const char *path) {
     struct fs_scope scope;if(!fs_enter(&scope))return SRV_ERR_BUSY;
     int64_t result=SRV_ERR_NOENT;uint64_t i;struct exfat_mount *m=find_mount_and_index_for_file(path,&i);
     if(!m){if(vfs_lookup(path))result=SRV_ERR_NOTSUP;goto out;}
-    if(stream_internal(m,path) || m->volume.cluster_size>SRV_FILE_STREAM_CHUNK) {result=SRV_ERR_NOTSUP;goto out;}
+    if(stream_internal(m,path) || m->volume.cluster_size>STREAM_MAX_CLUSTER) {result=SRV_ERR_NOTSUP;goto out;}
     if(exfat_stream_busy(path,false) || process_has_open_vfs_prefix(path)){result=SRV_ERR_BUSY;goto out;}
     struct stream_lease *h=stream_reserve();if(!h){result=SRV_ERR_NFILE;goto out;}
     if(!stream_bind(h,m,i,false)){h->active=false;result=SRV_ERR_NOTSUP;goto out;}

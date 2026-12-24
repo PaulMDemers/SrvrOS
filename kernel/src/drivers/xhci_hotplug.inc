@@ -105,6 +105,8 @@ static bool hotplug_hub(struct xhci_device *hub,uint64_t now) {
         }
         if(!drain_replacement_events() || hub->removed || hub->control_pending)return false;
         hub->hub_insertions&=~(1u<<port);
+        console_printf("usb-hub: probe slot=%u port=%u at_us=%u\n",
+            (uint64_t)hub->slot_id,(uint64_t)port,now);
         hotplug_enumerating=true;
         bool ok=enumerate_hub_port(hub,port);
         hotplug_enumerating=false;
@@ -161,6 +163,16 @@ static void hotplug_worker(void *arg) {
            !xhci.sync_users && !xhci.poll_users && !xhci.diagnostic_users &&
            !strict_control.device && !scheduler_io_active() && scheduler_io_begin()) {
             if(hotplug_finishing) {
+                /* One final snapshot per hub, outside the polling path.
+                 * Distinguish an empty port from a stalled status worker. */
+                for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+                    struct xhci_device *d=&xhci.devices[i];
+                    if(d->present && d->hub_ports)
+                        console_printf("usb-hub: slot=%u root=%u empty=%x queued=%x last_request_us=%u pending=%u failed=%u removed=%u\n",
+                            (uint64_t)d->slot_id,(uint64_t)d->port_id,(uint64_t)d->hub_empty_ports,
+                            (uint64_t)d->hub_insertions,d->hub_status_since,(uint64_t)d->hub_status_pending,
+                            (uint64_t)d->control_failed,(uint64_t)d->removed);
+                }
                 hotplug_clean=usb_media_finish();
                 scheduler_io_end();
                 hotplug_enabled=false;

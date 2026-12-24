@@ -636,10 +636,15 @@ Wrong bitmap identity, missing/duplicate/misplaced system descriptors, unknown
 active critical entries and invalid system FAT chains are refused. The upcase
 stream must be even-sized and at most 128 KiB, with a valid checksum, complete
 compressed/uncompressed mapping coverage and the mandatory ASCII mappings.
-Supported filenames remain ASCII. System allocation checking follows FAT chains
-rather than assuming contiguous storage. Multi-cluster bitmaps remain read-only
-and the allocation checker explicitly refuses their unsupported graph checks;
-statfs counts their complete FAT chain under storage ownership. Rebuild old
+Supported filenames remain ASCII. Allocation checking, allocation, release
+and stream preflight follow the bitmap FAT chain, including fragmented
+extents. Writable admission bounds the required allocation bits to the
+larger of one cluster and 1 MiB. Larger maps remain read-only. statfs
+counts the complete bitmap under storage ownership. File streams accept
+clusters through 128 KiB and transfer up to 64 KiB per request. Before a
+stream write, the space check allows for a metadata replacement bounded by
+the mount's reserved serialization buffer. Portable mounts omit this cost
+because they never create the SrvrOS metadata sidecar. Rebuild old
 repository-generated images with missing boot checksums or zero upcase tables.
 
 

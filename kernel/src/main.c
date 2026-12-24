@@ -90,6 +90,7 @@
 #include <srvros/initramfs.h>
 #include <srvros/installed_root.h>
 #include <srvros/usb_storage.h>
+#include <srvros/usb_media.h>
 #include <srvros/intel_gfx.h>
 #include <srvros/virtio_gpu_probe.h>
 #include <srvros/virtio_input.h>
@@ -4823,7 +4824,15 @@ void kmain(void) {
             console_sync();
             arch_reboot_unattended();
         }
-        console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+#ifndef SRVROS_AIR71_WIFI_HOME
+        if(home_services) {
+            console_printf("Home shutdown: logging=%u safe=%u media=%u audio=%u display=%u battery=%u\n",
+                (uint64_t)logging,(uint64_t)safe,(uint64_t)home_media_ok,(uint64_t)home_audio_ok,
+                (uint64_t)home_display_ok,(uint64_t)home_battery_ok);
+            if(home_hotplug)usb_media_report();
+        }
+#endif
+        console_write("Shutdown stopped. Photograph this screen and restart manually.\n");
         console_sync();
         __asm__ volatile("cli"::: "memory");
         halt_forever();

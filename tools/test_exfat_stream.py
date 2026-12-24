@@ -24,7 +24,7 @@ command=shlex.split(os.environ.get('CC','cc'))+['-DSRVROS_EXFAT_HOST_TEST','-std
          str(ROOT/'kernel/src/autotest_storage.c'),'-Wl,-dead_strip' if platform.system()=='Darwin' else '-Wl,--gc-sections',
          '-o',str(driver)]
 subprocess.run(command,check=True)
-seed=OUT/'seed.img';seed.write_bytes(empty_image(256*1024*1024,cluster_shift=7).data)
+seed=OUT/'seed.img'
 work=OUT/'work.img'
 def run(size,mode):
     shutil.copyfile(seed,work)
@@ -33,6 +33,10 @@ def run(size,mode):
     if "fault=" not in p.stdout:check_clean_image(work)
     print(p.stdout.strip(),flush=True)
     return p.stdout
+# Exercise partial appends, boundary crossings and reads on 128 KiB clusters.
+seed.write_bytes(empty_image(32*1024*1024,cluster_shift=8).data)
+run(2*131072+17,'portable-128k')
+seed.write_bytes(empty_image(256*1024*1024,cluster_shift=7).data)
 for size in (0,1,511,512,513,65535,65536,65537,16*1024*1024,24+65536+64*1024*1024):
     run(size,'ok')
     if size in (16*1024*1024,24+65536+64*1024*1024):

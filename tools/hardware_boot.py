@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import struct
 import tarfile
 import tempfile
 
@@ -703,6 +704,67 @@ Keep the charger and workspace USB connected.
    If handy, try a USB mouse, wheel and keyboard.
 8. Leave Wi-Fi on. Choose SrvrOS > Return to console.
 """
+
+
+AIR72_USB_GUIDE = b"""USB hub and drive check
+Keep AC, the workspace drive and its hub connected.
+If unsure which hub is safe, skip steps 3 and 4.
+
+1. Open Files. Use Next to check all three USB drives.
+   Open each in turn. Empty folders are OK.
+2. Note the USB numbers. Leave files unchanged.
+3. Eject all three. Wait for Safe to remove on each.
+   If any drive is missing or busy, skip to step 5.
+4. Unplug ONLY the hub without the workspace drive.
+   Plug it back in. Wait for two new USB numbers.
+   Browse both in Files, then eject each safely.
+5. Leave Wi-Fi on. Choose SrvrOS > Return to console.
+   Sign in to Ubuntu and report what you saw.
+"""
+
+
+AIR72_USB_WRITE_GUIDE = b"""USB write check - keep all drives and AC connected
+SrvrOS tests all three spares automatically.
+It creates %s on each, remounts it
+and checks the contents. FAT12 uses sector
+readback if flush is unavailable. Keep power on.
+
+1. Wait 30 seconds. Leave Wi-Fi on.
+2. Optional: open Files and look for the new file
+   on each USB drive. Use Next to switch drives.
+   Close Files. Do not unplug anything.
+3. Choose SrvrOS > Return to console. This closes
+   the drives and restarts the Mac.
+4. Sign in to Ubuntu and tell me you're back.
+"""
+
+
+def usb_write_request(filename, targets):
+    """Pack three local (volume ID, disk sectors, view sectors) triples."""
+    if not re.fullmatch(rb"SR[0-9A-F]{6}\.TXT",filename) or len(targets)!=3:
+        raise ValueError("Invalid USB write trial name or volume count")
+    if len({t[0] for t in targets})!=3:
+        raise ValueError("USB write trial requires distinct volume IDs")
+    request=filename
+    for i,(serial,disk,view) in enumerate(targets):
+        if not (0<serial<2**32 and 0<view<=disk<2**32 and
+                (view==disk if i==0 else view+2048<=disk)):
+            raise ValueError("Invalid USB write trial layout")
+        request+=struct.pack("<III",serial,disk,view)
+    return request
+
+
+def add_usb_write_trial(path, request):
+    if len(request)!=48 or request!=usb_write_request(request[:12],list(struct.iter_unpack("<III",request[12:]))):
+        raise ValueError("Invalid USB write trial request")
+    add_home_guide(path,AIR72_USB_WRITE_GUIDE % request[:12])
+    with tarfile.open(path,"a",format=tarfile.USTAR_FORMAT) as image:
+        entry=tarfile.TarInfo("cfg/usb-write-trial.bin")
+        if any(Path(item.name)==Path(entry.name) for item in image):
+            raise ValueError("Duplicate USB write trial")
+        entry.mode=0o400
+        entry.size=len(request)
+        image.addfile(entry,io.BytesIO(request))
 
 
 AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
@@ -2456,7 +2518,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3522,6 +3584,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
+    if air_bcm4360=="desktop-usb-writes" and home!=AIR_HOME:
+        raise ValueError("The USB write trial requires MacBookAir7,2 Home")
     air61_guide = air_bcm4360 == "desktop-profiles-guide"
     if air61_guide:
         air_bcm4360 = "desktop-profiles"
@@ -3591,9 +3655,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 == "desktop-guide" else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide", "desktop-usb-writes") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
+            if air_bcm4360=="desktop-usb-writes":
+                kernel="air72-usb-writes"
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
         else:
             prefix = (AIR_EDIMAX_SURPRISE if air_edimax_surprise else
@@ -3674,6 +3740,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 == "desktop-guide":
                     add_air72_home_guide(target / name)
+                elif air_bcm4360 == "desktop-usb-guide":
+                    add_home_guide(target / name, AIR72_USB_GUIDE)
+                elif air_bcm4360=="desktop-usb-writes":
+                    request=(ROOT/"build/air72-usb-writes/targets.bin").read_bytes()
+                    add_usb_write_trial(target/name,request)
                 elif air61_guide:
                     add_home_guide(target / name, AIR61_HOME_GUIDE)
                 shutil.copymode(source, target / name)
@@ -4277,6 +4348,12 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-usb-writes"), dest="air_bcm4360",
+                           action="store_const", const="desktop-usb-writes",
+                           help="Run the explicit three-volume write trial using the local targets.bin")
+    bcm_group.add_argument(bcm4360_option("desktop-usb-guide"), dest="air_bcm4360",
+                           action="store_const", const="desktop-usb-guide",
+                           help="Open the attended USB hub and drive checklist in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-guide",
                            help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")

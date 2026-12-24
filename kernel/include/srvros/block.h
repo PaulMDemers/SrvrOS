@@ -37,6 +37,9 @@ struct block_device {
      * Immutable while mounted/leased. NULL identifies an independent medium. */
     struct block_device *backing;
     uint64_t backing_offset;
+    /* A private writable view exclusively leased from a read-only disk.
+     * Include its checkpoints in global sync without granting raw writes. */
+    struct block_device *sync_view;
 };
 
 void block_init(void);
