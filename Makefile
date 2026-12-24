@@ -4009,6 +4009,17 @@ build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) 
 
 DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
+# Disposable one-CPU Q35 only. No diagnostic entry in a native payload.
+.PHONY: test-vtd-kernel-q35
+test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
+build/vtd-q35/srvros.elf: build/vtd-q35/guest.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=pci_init $(filter %.o,$^) -o $@
+build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+-include build/vtd-q35/guest.d
+
 .PHONY: test-vtd-dmar
 test-core: test-vtd-dmar
 test-vtd-dmar: build/tests/vtd-dmar$(HOST_EXE)
