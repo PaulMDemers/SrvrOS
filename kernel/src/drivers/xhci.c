@@ -614,8 +614,9 @@ struct xhci_device {
     struct hid_mouse_layout mouse_layout;
     uint8_t mouse_directions, wheel_directions;
     bool wheel_reported;
-    bool hotplug_managed,media_pending,hid_counted,configuration_counted;
+    bool hotplug_managed,media_pending,boot_media,hid_counted,configuration_counted;
     uint16_t hub_insertions;
+    bool hub_powering;
     uint64_t hub_insert_after;
     bool present;
     bool ep0_quarantined;
@@ -2187,7 +2188,7 @@ static bool get_hub_descriptor(struct xhci_device *device, uint16_t length) {
     struct usb_setup_packet setup = {
         .request_type = 0xa0,
         .request = USB_REQ_GET_DESCRIPTOR,
-        .value = (uint16_t)(USB_DESC_HUB << 8),
+        .value = (uint16_t)((device->speed==4 ? USB_DESC_SS_HUB : USB_DESC_HUB) << 8),
         .index = 0,
         .length = length,
     };
@@ -2357,7 +2358,9 @@ static bool device_tt_context(const struct xhci_device *device,uint32_t *out) {
         if(!parent || parent->removed || parent->retiring || parent->control_failed || !parent->configured ||
            !parent->hub_ports || !node->hub_port_id || node->hub_port_id>parent->hub_ports ||
            node->hub_port_id>15 || parent->port_id!=device->port_id ||
-           (parent->speed!=1 && parent->speed!=3) || node->speed==4 ||
+           (parent->speed!=1 && parent->speed!=3 && parent->speed!=4) ||
+           (parent->speed==4)!=(node->speed==4) ||
+           (parent->speed==4 && node->route_string!=child_route_string(parent->route_string,node->hub_port_id)) ||
            (parent->speed==1 && node->speed>2))return false;
         unsigned index=parent-xhci.devices;
         if(visited&(1u<<index))return false;
@@ -2725,7 +2728,7 @@ static bool configure_hub_context(struct xhci_device *hub) {
     zero_bytes(hub->input_context, PMM_FRAME_SIZE);
     context_write32(hub->input_context, 0, 1, 1u << 0);
     uint32_t slot0 = context_read32(hub->output_context, 0, 0) | (1u << 26);
-    if(hub->speed==3)slot0&=~(1u<<25); /* Default single-TT interface only. */
+    if(hub->speed>=3)slot0&=~(1u<<25); /* Default single-TT interface only. */
     uint32_t slot1 = context_read32(hub->output_context, 0, 1);
     slot1 &= ~(0xffu << 24);
     slot1 |= ((uint32_t)hub->hub_ports << 24);
@@ -2916,6 +2919,16 @@ static void quarantine_subtree(struct xhci_device *root) {
         if(!changed)break;
     }
 }
+/* Only 5 Gb/s is supported. U1 and U2 are idle link states, not
+ * disconnects. Reject loss of power, reset, overcurrent and deeper states. */
+static bool hub_port_live(const struct xhci_device *hub,uint32_t status) {
+    if((status&3)!=3 || (status&(USB_HUB_PORT_OVERCURRENT|USB_HUB_PORT_RESET)))return false;
+    if(hub->speed!=4)return !(status&(0xffff0000u|4u));
+    return (status&USB_SS_PORT_POWER) && !(status&USB_SS_PORT_SPEED) &&
+        (status&USB_SS_PORT_LINK_STATE)<=0x40 &&
+        !(status&(0xffff0000u & ~USB_SS_CHANGE_LINK_STATE));
+}
+
 static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t status) {
     /* Replacement can already have CCS set again. Any change, reset, suspend,
      * overcurrent or lost enable quarantines that port's old descendants. */
@@ -2924,7 +2937,7 @@ static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t 
         if(!hub->hub_insertions)hub->hub_insert_after=timer_monotonic_us()+100000;
         hub->hub_insertions|=1u<<port;
     }
-    bool unchanged=(status&3)==3 && !(status&(0xffff0000u|0x1cu));
+    bool unchanged=hub_port_live(hub,status);
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
         if(!d->present || d->removed || d->retiring || d->slot_disabled ||
@@ -3496,7 +3509,7 @@ static void service_hub_changes(void) {
         struct xhci_device *d=&xhci.devices[i];
         if(!d->present || !d->configured || !d->hub_ports || device_removed(d) ||
            d->control_failed || d->control_pending || d->tt_cleanup_owner ||
-           (d->hub_insertions && now>=d->hub_insert_after))continue;
+           d->hub_powering || (d->hub_insertions && now>=d->hub_insert_after))continue;
 #ifdef SRVROS_AIR71_CPU_WAKE
         if (air71_defer_hub(d,now)) continue;
 #endif
@@ -4296,7 +4309,16 @@ static bool clear_hub_port_changes(struct xhci_device *hub, uint8_t port, uint32
     if ((status & (1u << USB_FEATURE_C_PORT_CONNECTION)) != 0) {
         if(!hub_clear_port_feature(hub, port, USB_FEATURE_C_PORT_CONNECTION))return false;
     }
-    if ((status & (1u << USB_FEATURE_C_PORT_ENABLE)) != 0) {
+    if((status&(1u<<USB_FEATURE_C_PORT_OVER_CURRENT)) &&
+       !hub_clear_port_feature(hub,port,USB_FEATURE_C_PORT_OVER_CURRENT))return false;
+    if(hub->speed==4) {
+        if((status&USB_SS_CHANGE_BH_RESET) &&
+           !hub_clear_port_feature(hub,port,USB_FEATURE_C_BH_PORT_RESET))return false;
+        if((status&USB_SS_CHANGE_LINK_STATE) &&
+           !hub_clear_port_feature(hub,port,USB_FEATURE_C_PORT_LINK_STATE))return false;
+        if((status&USB_SS_CHANGE_CONFIG_ERROR) &&
+           !hub_clear_port_feature(hub,port,USB_FEATURE_C_PORT_CONFIG_ERROR))return false;
+    } else if ((status & (1u << USB_FEATURE_C_PORT_ENABLE)) != 0) {
         if(!hub_clear_port_feature(hub, port, USB_FEATURE_C_PORT_ENABLE))return false;
     }
     if ((status & (1u << USB_FEATURE_C_PORT_RESET)) != 0) {
@@ -4307,16 +4329,22 @@ static bool clear_hub_port_changes(struct xhci_device *hub, uint8_t port, uint32
 
 static bool reset_connected_hub_port(struct xhci_device *hub,uint8_t port,
                                      uint32_t status,uint32_t *status_out,uint64_t deadline) {
-    if(!clear_hub_port_changes(hub,port,status))return false;
+    if((status&USB_HUB_PORT_OVERCURRENT) ||
+       (hub->speed==4 && !(status&USB_SS_PORT_POWER)) ||
+       !clear_hub_port_changes(hub,port,status))return false;
     if (!hub_set_port_feature(hub, port, USB_FEATURE_PORT_RESET)) {
         return false;
     }
-    for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
-        if(deadline && (i>=512 || timer_monotonic_us()>=deadline))return false;
+    /* One millisecond between polls also bounds the number of EP0
+     * round trips on a stuck port before the scheduler clock is live. */
+    for (unsigned i=0;i<=500;i++) {
+        if(i && !wait_microframes(8))return false;
+        if(deadline && timer_monotonic_us()>=deadline)return false;
         if (!hub_get_port_status(hub, port, &status)) {
             return false;
         }
-        if(!(status&USB_HUB_PORT_CONNECTION))return false;
+        if(!(status&USB_HUB_PORT_CONNECTION) ||
+           (status&(USB_HUB_PORT_OVERCURRENT|(1u<<USB_FEATURE_C_PORT_CONNECTION))))return false;
         if ((status & USB_HUB_PORT_ENABLE) != 0 && (status & (1u << USB_FEATURE_PORT_RESET)) == 0 &&
             (status&(1u<<USB_FEATURE_C_PORT_RESET))) {
             break;
@@ -4330,82 +4358,98 @@ static bool reset_connected_hub_port(struct xhci_device *hub,uint8_t port,
     return (status & USB_HUB_PORT_ENABLE) != 0;
 }
 
-static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *status_out) {
-    if(!hub_set_port_feature(hub,port,USB_FEATURE_PORT_POWER))return false;
-    xhci.hub_ports_powered++;
-    for(uint64_t i=0;i<250000;i++)__asm__ volatile("pause");
-    uint32_t status=0;
-    return hub_get_port_status(hub,port,&status) && (status&USB_HUB_PORT_CONNECTION) &&
-        reset_connected_hub_port(hub,port,status,status_out,0);
-}
-
 static bool enumerate_device(struct xhci_device *device);
 
-static bool enumerate_hub(struct xhci_device *hub, uint8_t configuration) {
-    /* USB3 hubs require a different descriptor/status contract. */
-    if(hub->speed==4)return false;
-    if (!set_configuration(hub, configuration)) {
+/* Startup and delayed insertions use the same reset and address path.
+ * Do not allocate a slot until the reset recovery interval has elapsed
+ * and a fresh status confirms the same connection. */
+static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
+    uint32_t route=child_route_string(hub->route_string,port),status;
+    if(route==UINT32_MAX || !hub_get_port_status(hub,port,&status))return false;
+    if(!(status&USB_HUB_PORT_CONNECTION)) {
+        clear_hub_port_changes(hub,port,status);
+        return false;
+    }
+    struct xhci_device *child=allocate_device_record();
+    if(!child || !reset_connected_hub_port(hub,port,status,&status,0) ||
+       !wait_microframes(80) || !hub_get_port_status(hub,port,&status) ||
+       !hub_port_live(hub,status))return false;
+
+    uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+    *child=(struct xhci_device){
+        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
+        .hub_port_id=port,.hub_port_status=status,.speed=speed,
+        .ep0_max_packet=default_ep0_packet_for_speed(speed),
+        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
+    };
+    xhci.routed_devices++;
+    return enumerate_device(child);
+}
+
+static bool setup_hub(struct xhci_device *hub,uint8_t configuration,uint32_t *settle_ms) {
+    bool ss=hub->speed==4;
+    if(!configuration || (ss && (hub->device_class!=USB_CLASS_HUB || hub->device_protocol!=3 ||
+       hub->first_interface_class!=USB_CLASS_HUB)))return false;
+    unsigned depth=0;
+    for(uint32_t route=hub->route_string;route;route>>=4) {
+        if(!(route&15) || ++depth>=5)return false;
+    }
+    if(!set_configuration(hub,configuration) || !get_hub_descriptor(hub,ss?12:8))return false;
+    const uint8_t *b=hub->descriptor_buffer;
+    if(ss ? (b[0]!=12 || b[1]!=USB_DESC_SS_HUB) : (b[0]<9 || b[1]!=USB_DESC_HUB))return false;
+    uint8_t ports=b[2];
+    if(!ports || ports>XHCI_MAX_HUB_PORTS)return false;
+    hub->hub_tt_think_time=hub->speed==3?(b[3]>>5)&3:0;
+    *settle_ms=2u*b[5]+100; /* Power-good in 2 ms units, then connection debounce. */
+    if(ss) {
+        struct usb_setup_packet setup={.request_type=0x20,.request=USB_REQ_SET_HUB_DEPTH,.value=depth};
+        if(!control_transfer(hub,&setup,0,0,false))return false;
+    }
+    hub->hub_ports=ports;
+    if(!configure_hub_context(hub)) {
+        hub->hub_ports=0;
+        return false;
+    }
+    return true;
+}
+
+static bool enumerate_hub(struct xhci_device *hub,uint8_t configuration) {
+    uint32_t settle_ms;
+    hub->stage="hub-setup";
+    if(!setup_hub(hub,configuration,&settle_ms))return false;
+    uint16_t powered=0;
+    for(uint8_t port=1;port<=hub->hub_ports;port++) {
+        if(!hub_set_port_feature(hub,port,USB_FEATURE_PORT_POWER)) {
+            hub->hub_ports=0;
+            return false;
+        }
+        xhci.hub_ports_powered++;
+        powered|=1u<<port;
+    }
+    if(!hotplug_enumerating && !wait_microframes(settle_ms*8)) {
+        hub->hub_ports=0;
         return false;
     }
     hub->configuration_counted=hub->configured=true;
+    hub->stage="hub-ready";
     xhci.configured_devices++;
-
-    if (!get_hub_descriptor(hub, 8)) {
-        console_printf("xhci: hub slot=%u descriptor failed\n", (uint64_t)hub->slot_id);
-        return false;
-    }
-    if(hub->descriptor_buffer[0]<9 || hub->descriptor_buffer[1]!=USB_DESC_HUB ||
-       !hub->descriptor_buffer[2])return false;
-    hub->hub_tt_think_time=hub->speed==3?(hub->descriptor_buffer[3]>>5)&3:0;
-    hub->hub_ports = hub->descriptor_buffer[2];
-    if (hub->hub_ports > XHCI_MAX_HUB_PORTS) {
-        hub->hub_ports = XHCI_MAX_HUB_PORTS;
-    }
-    if (hub->hub_ports == 0) {
-        return true;
-    }
-    if (!configure_hub_context(hub)) {
-        console_printf("xhci: hub slot=%u configure failed\n", (uint64_t)hub->slot_id);
-        return false;
-    }
-    console_printf("xhci: hub slot=%u root_port=%u ports=%u route=%x\n",
-        (uint64_t)hub->slot_id,
-        (uint64_t)hub->port_id,
-        (uint64_t)hub->hub_ports,
-        (uint64_t)hub->route_string);
-
-    for (uint8_t port = 1; port <= hub->hub_ports; port++) {
-        uint32_t route=child_route_string(hub->route_string,port);
-        if(route==UINT32_MAX) {
-            console_write("xhci: hub route depth exhausted; children retained unavailable\n");
-            return false;
-        }
-        uint32_t status = 0;
-        if (!reset_hub_port(hub, port, &status)) {
-            continue;
-        }
-        struct xhci_device *child = allocate_device_record();
-        if (child == 0) {
-            console_printf("xhci: device table full while scanning hub slot=%u port=%u\n",
-                (uint64_t)hub->slot_id,
-                (uint64_t)port);
-            return false;
-        }
-        *child = (struct xhci_device) {
-            .present = true,
-            .port_id = hub->port_id,
-            .parent_slot_id = hub->slot_id,
-            .hub_port_id = port,
-            .speed = hub_status_speed(status),
-            .ep0_max_packet = default_ep0_packet_for_speed(hub_status_speed(status)),
-            .route_string = route,
-            .slot_type = root_port_slot_type(hub->port_id),
-        };
-        xhci.routed_devices++;
-        if (!enumerate_device(child)) {
-            console_printf("xhci: hub slot=%u port=%u child enumerate failed\n",
-                (uint64_t)hub->slot_id,
-                (uint64_t)port);
+    xhci.hubs_seen++;
+    console_printf("xhci: hub slot=%u root_port=%u ports=%u route=%x speed=%u\n",
+        (uint64_t)hub->slot_id,(uint64_t)hub->port_id,(uint64_t)hub->hub_ports,
+        (uint64_t)hub->route_string,(uint64_t)hub->speed);
+    if(hotplug_enumerating) {
+        /* Never spin through power-good or recursively enumerate a whole
+         * newly attached tree on one hotplug worker turn. */
+        hub->hub_insert_after=timer_monotonic_us()+settle_ms*1000;
+        hub->hub_powering=true;
+        hub->hub_insertions=powered;
+    } else {
+        for(uint8_t port=1;port<=hub->hub_ports;port++) {
+            (void)enumerate_hub_port(hub,port);
+            if(hub->control_failed) {
+                quarantine_subtree(hub);
+                return false;
+            }
         }
     }
     return true;
@@ -4614,6 +4658,7 @@ static bool enumerate_storage(struct xhci_device *d) {
     d->storage.transfer_timing=storage_bulk_timing;
     bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,!hotplug_enumerating && storage_writable);
     d->media_pending=ready && hotplug_enumerating;
+    d->boot_media=ready && !hotplug_enumerating && !storage_writable;
     d->configuration_counted=true;
     d->stage=ready?"storage-ready":(d->bulk_failed?"storage-quarantined":"storage-no-media-or-unsupported");
     console_printf("xhci: storage slot=%u vendor=%x product=%x stage=%s\n",(uint64_t)d->slot_id,
@@ -4735,7 +4780,6 @@ static bool enumerate_device(struct xhci_device *device) {
         if (!hub_like && probe_wifi(device,total_length,NULL)) return true;
         if (!hub_like && network_enabled && enumerate_network(device,total_length)) return true;
         if (hub_like) {
-            xhci.hubs_seen++;
             return enumerate_hub(device, configuration);
         } else {
             xhci.unsupported_devices++;
