@@ -1,5 +1,8 @@
 """No host timings. Validate the trace, coverage and guarded damage receipt."""
 import unittest
+from unittest.mock import patch
+
+import pro121_flip_evidence as report
 
 from pro121_cache_trial import boot
 from pro121_damage import FULL, STEPS, coverage, fixture, grouped
@@ -65,6 +68,28 @@ class Damage(unittest.TestCase):
         self.assertEqual(buckets['100']['copied_bytes_saved'], 0)
         self.assertEqual(data['synthetic']['bands_100']['copied_bytes_saved'], 0)
         self.assertEqual(data['synthetic']['stripes_95']['copied_bytes_saved'], 2*12800*64)
+
+    def test_archived_comparison(self):
+        cache = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7], grants=0,
+                     gpu_visibility_verified=False, flip_allowed=False)
+        observed = dict(damage(self.log), cache=cache)
+        args = ('session', {}, 'release')
+        receipt = {'damage': observed}
+        with patch.object(report, 'damage_replay', return_value=observed):
+            result = report.damage_evidence(*args, receipt)
+            self.assertFalse(result['continuous_exclusion_proven'] or result['flip_allowed'])
+            self.assertEqual(result['fewer_lines']['count'], 595)
+            self.assertEqual(result['same_lines']['count'], 30)
+            self.assertEqual(result['pressure_only']['count'], 8)
+            self.assertEqual(result['pressure_only']['saved_us'], 16)
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.damage_evidence(*args, {'hybrid': observed})
+            with patch.dict(observed['measurements'][636], slot=1), self.assertRaisesRegex(ValueError, 'pair'):
+                report.damage_evidence(*args, receipt)
+            with patch.dict(observed['summary']['recorded'], count=626), self.assertRaisesRegex(ValueError, 'coverage'):
+                report.damage_evidence(*args, receipt)
+            with patch.dict(observed, grants=1), self.assertRaises(ValueError):
+                report.damage_evidence(*args, receipt)
 
     def test_refusals(self):
         for old, new in [('grants=0', 'grants=1'), ('steps=1272', 'steps=1271'), ('device_reads=0','device_reads=1'),

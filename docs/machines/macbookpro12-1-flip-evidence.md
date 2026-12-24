@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The thirteen-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The fourteen-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `damage-d870fe48f73f6717`, session `0006635b5a15e5eb-00` | [Recorded desktop replay](#native-recorded-damage-result) on both slots. All 1,272 updates checked. | Hybrid ran first. Separate synthetic stress cases. No live presentation. |
 | `hybrid-7ccfd60833f6eb64`, session `0006635a117e873b-00` | [Hybrid CPU timings](#native-hybrid-update-result) include six additional slot transitions. | No scanout from either private buffer. |
 | `paths-ac4aeecf98cb8298`, session `0006635977f0b42b-00` | [Complete CPU update timings](#native-complete-update-result) include tracking, copying and flushing. | Both images unbound. No live presentation or GPU readback. |
 | `balance-4b2de416729cf788`, session `00066358cdc67ce5-00` | [Alternating measurements](#native-alternating-flush-result) on both buffers. Selective flushing won every partial-update pair. | One synthetic workload on one boot. No device readback. |
@@ -1345,3 +1346,54 @@ file writes with late reservation. Early reservation preserved it
 byte for byte. Both outcomes also reproduced at exactly 131,072
 bytes. This is a demonstrated failure path. The missing physical
 session leaves the precise cause of that particular boot unconfirmed.
+
+### Native recorded damage result
+
+Release `d870fe48f73f6717` preserved the early reservation marker in
+all three snapshots. The first workspace directory message began at
+byte offset 90,815, already beyond the old 65,536-byte capacity.
+Boot, periodic and exit snapshots contained 93,343, 98,878 and
+106,795 bytes. The incomplete earlier attempt remains separate.
+
+The twelve baseline checks and 1,272 updates passed, including six
+allocation returns. The table sums CPU time from the start of damage
+tracking through the final store fence in microseconds. A win means
+that hybrid took less time on the same update. The recorded totals
+exclude the last drain, stress cases and restorations.
+
+| Group | Updates | Whole tiles | Hybrid | Time saved | Hybrid wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One rectangle | 480 | 3,187,351 | 3,051,431 | 135,920 | 454 |
+| Multiple rectangles | 145 | 616,719 | 584,479 | 32,240 | 143 |
+| All recorded | 625 | 3,804,070 | 3,635,910 | 168,160 | 597 |
+| All plus final drain | 626 | 3,804,187 | 3,636,001 | 168,186 | 598 |
+| Slot 0 including drain phase | 313 | 1,904,799 | 1,818,988 | 85,811 | 298 |
+| Slot 1 including drain phase | 313 | 1,899,388 | 1,817,013 | 82,375 | 300 |
+
+Hybrid saved 4.42% across recorded updates and 5.23% across fragmented
+updates. Median savings were 243 µs and 127 µs respectively. Tracking
+cost 2,127 µs extra over the recorded trace. Where hybrid copied fewer
+lines, it won 593 of 595 comparisons, tied once and lost once by 9 µs.
+Where line counts matched, it won four of 30 and cost 269 µs extra
+in total. This includes the initial full repaint and its catch-up.
+
+| Synthetic case including catch-up | Whole tiles (µs) | Hybrid (µs) | Extra hybrid time (µs) |
+| --- | ---: | ---: | ---: |
+| Top 90% of rows | 34,339 | 34,407 | 68 |
+| 95% in vertical strips | 38,132 | 38,512 | 380 |
+| All but the last row | 38,154 | 38,229 | 75 |
+| Full panel in 16 bands | 38,134 | 38,221 | 87 |
+
+Whole tiles won all eight stress comparisons. The strips saved
+1,638,400 copied bytes but cost 380 µs extra. Fewer bytes alone
+therefore cannot determine which routine to use. Hybrid ran first
+on this boot. Before choosing a crossover, reverse the order and
+repeat near-full cases with different shapes at matched coverage.
+This replay measured private RAM updates using recorded geometry.
+It provides no live tearing, input latency or device visibility data.
+
+```sh
+python3 tools/pro121_damage_trial.py --replay \
+  ../hardware-macbookpro12-1/damage-d870fe48f73f6717/session-0006635b5a15e5eb-00 \
+  d870fe48f73f6717
+```

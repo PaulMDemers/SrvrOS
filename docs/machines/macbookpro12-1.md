@@ -14189,3 +14189,28 @@ selection yet. On launch, replace only the archived 540892cf10ac877a
 diagnostic. Use launch.py and then collect.py on return under
 `hardware-macbookpro12-1/damage-d870fe48f73f6717`. Native recovery
 and timing remain unverified. All hardware safeguards remain in force.
+
+### 2026-12-24 · Recorded desktop replay returned
+
+The operator confirmed desktop startup. Release `d870fe48f73f6717`
+created only session `0006635b5a15e5eb-00` on USB 8ADF-57E0. Only
+`.srvros/meta` changed among existing files. Early capture verified
+in all three snapshots. Workspace logging started after 90,815 bytes.
+Help ran for 15,004,278 µs and the desktop exited safely despite the
+existing svscan warning. Ubuntu returned with a different boot ID.
+The menu, Ubuntu EFI, both standard payloads and trial verified.
+Direct inspection confirmed empty next_entry despite GRUB's disk
+lookup warning. Retain the incomplete first attempt separately.
+
+The [native replay](macbookpro12-1-flip-evidence.md#native-recorded-damage-result)
+passed all 1,272 updates. Hybrid saved 4.42% across the recorded
+trace and 5.23% on fragmented updates. Whole tiles won all eight
+synthetic stress comparisons. Reverse the fixed order and repeat
+matched shapes before selecting a threshold.
+
+All 48 related tests passed. Fourteen archived sessions replayed
+with zero grants. The SSD engines were running with no active
+commands in both observations. Translation was off and Wi-Fi stayed
+fenced. Both buffers stayed unbound, with no GPU wakes or writes
+from the probe. All six allocations returned. No scheduling, USB
+timing or hardware policy changed.

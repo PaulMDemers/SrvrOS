@@ -10,6 +10,8 @@ from intel_display_capture import pro121_page, pro121_session
 from pro121_exclusion import coverage
 from pro121_balance_trial import distribution, replay_logs as balance_replay
 from pro121_cache_trial import replay_logs as cache_replay
+from pro121_damage import RECORDED, STEPS as DAMAGE_STEPS
+from pro121_damage_trial import replay_logs as damage_replay, summary as damage_summary
 from pro121_held_trial import replay_logs as held_replay
 from pro121_hybrid_trial import replay_logs as hybrid_replay
 from pro121_paths_trial import replay_logs as paths_replay
@@ -28,6 +30,7 @@ CAPTURES = {
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'publish': ('20b7a3f05bfc12c0', '4830e35fff2121dd55d53b48da164da251a5c823cda5628f36fe979d417c8de5'),
+    'damage': ('d870fe48f73f6717', 'e3c52106a5fa5f97da203d1393e517a56f8bcc8f628aff0435171e6c829697f5'),
     'hybrid': ('7ccfd60833f6eb64', '4179be83d92371289817c2f360536c21c569c8d047d8333adbf88378f3eafced'),
     'paths': ('ac4aeecf98cb8298', '0ef5da20390efa4e10f749c4b4340c7c9c022671ec189a75edd1feaf736acaeb'),
     'balance': ('4b2de416729cf788', '0d7eff223ebf2189d60adfd2e419c83a10a00abe804278ca3e52092c7e44a97a'),
@@ -38,7 +41,7 @@ CAPTURES = {
 }
 
 
-PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths', 'hybrid')
+PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths', 'hybrid', 'damage')
 PAIR_PROFILES = ('fourth', *PASSIVE_PROFILES, 'held', 'pat')
 
 
@@ -157,6 +160,27 @@ def flush_summary(observed, saved, expected_steps):
             or len(observed['measurements']) != expected_steps):
         raise ValueError('outside the selective CPU flush contract')
     return dict(observed, pattern_totals=baseline['pattern_totals'], continuous_exclusion_proven=False)
+
+
+def damage_evidence(session, logs, release, receipt):
+    result = flush_summary(damage_replay(session, logs, release), receipt.get('damage'), 2*DAMAGE_STEPS)
+    rows = result['measurements']
+    pairs = list(zip(rows[:DAMAGE_STEPS], rows[DAMAGE_STEPS:]))
+    for i, (h, t) in enumerate(pairs):
+        if (h['index'] != i or t['index'] != i or h['slot'] != i%2 or t['slot'] != i%2 or
+                h['route'] not in ('full', 'selective') or t['route'] != 'tiles' or h['lines'] > t['lines']):
+            raise ValueError('mismatched damage pair')
+    recorded = pairs[:RECORDED]
+    if (sum(h['rectangles'] for h, _ in recorded) != 933 or
+            sum(h['rectangles'] > 1 for h, _ in recorded) != 145 or
+            damage_summary(recorded) != result['summary']['recorded'] or
+            damage_summary(pairs[:RECORDED+1]) != result['summary']['with_drain']):
+        raise ValueError('unexpected recorded damage coverage')
+    # Keep the last drain, stress cases and pattern restoration outside the trace.
+    result['fewer_lines'] = damage_summary([(h, t) for h, t in recorded if h['lines'] < t['lines']])
+    result['same_lines'] = damage_summary([(h, t) for h, t in recorded if h['lines'] == t['lines']])
+    result['pressure_only'] = damage_summary(pairs[RECORDED+1:-2])
+    return result
 
 
 def alternating_summary(observed, saved):
@@ -356,7 +380,8 @@ def audit(root):
         elif profile in PASSIVE_PROFILES:
             decode = {'cache': cache_evidence, 'publish': publish_evidence,
                       'select': select_evidence, 'balance': balance_evidence,
-                      'paths': paths_evidence, 'hybrid': hybrid_evidence}[profile]
+                      'paths': paths_evidence, 'hybrid': hybrid_evidence,
+                      'damage': damage_evidence}[profile]
             evidence = decode(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile in ('held', 'pat'):
