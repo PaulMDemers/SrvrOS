@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### xHCI handoff and ring readback passed · 24 December 2026
+
+Release `0bf976fdba94fdfb` from `e7c4411ae` passed all nine paired
+checks. The evidence controller reported halt before and after its
+ordinary boot reset. Its live DMA addresses matched the pinned pool
+and event counts. All 7172 additional logger requests completed. Six
+empty samples spanned 64756 µs. The controller remained running.
+All seven live pairs showed the primary interrupt pending with
+delivery disabled. No unexpected CPU0 dispatch was observed.
+
+All four logs, 472 prior files, the release pair, PCI bindings and
+Ubuntu recovery verified. Two hub children again failed enumeration.
+See the [readback results](macbookpro11-2-bcm4360-reset-trial.md#controller-readback-return--24-december-2026).
+No trial is outstanding. Next question is how to retire the pending
+source and verify terminal halt after logging while retaining an
+independent record. Fourteen other masters, effective DMA and
+interrupt isolation, firmware release and independent recovery remain
+open. Internal Wi-Fi attachment stays blocked.
+
 ### Logger-only idle interval passed · 24 December 2026
 
 Release `94f71f45d27a72dd` from `9e5af2811` blocked both background

@@ -1378,7 +1378,43 @@ the [return verifier](../../tools/pro112_usb_owner.py) with
 refused or mixed profile fails. These samples cannot attest command
 ring fetches, exclude other firmware activity or retire every peer.
 The original fence and recovery limits remain in effect. No new WLAN
-access, DMA grant or live remapper change. Native verification pending.
+access, DMA grant or live remapper change.
+
+#### Controller readback return · 24 December 2026
+
+Release `0bf976fdba94fdfb` from `e7c4411ae` passed the nine paired
+observations. The OS flag was set and the BIOS flag clear in every
+pair. The controller reported halt at 329500 µs before boot reset and
+was ready and halted at 329512 µs after reset. The observer made
+no stores. The driver performed its ordinary initialization.
+
+| Live check | Events consumed | Ring index | ERDP |
+| --- | ---: | ---: | --- |
+| Enumeration | 981 | 21 | `0x1013150` |
+| All six idle samples | 8153 | 25 | `0x1013190` |
+
+DCBAAP remained at `0x1000000` and ERSTBA at `0x1014000` with one
+segment. The additional 5636 IN and 1536 OUT requests all completed.
+The closed interval lasted 64756 µs with six ticks. The largest gap
+between readings was 24633 µs. No sampled empty ring proves a drain
+between observations.
+
+All seven running pairs showed USBCMD 1, USBSTS 0x18 and IMAN 1.
+The [primary interrupt pending bit](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h#L227-L230)
+was set with delivery disabled. The event status bit was also set.
+No acknowledgement was attempted by the observer. The five CPU0
+checkpoints recorded 137 timer and 309 vector 128 entries and no
+other dispatch. The PCI fence held at 3385750 µs. The last remapper
+read ended 3085561 µs earlier, before the fence. Translation was
+disabled at the samples. The four-level images remained unpublished.
+
+The four saved logs matched live and replay digests. All 472 prior
+files, both releases, Ubuntu binding, peer routes, clean exFAT and
+one-shot cleanup verified. Hub slot 3 ports 1 and 2 again failed
+enumeration. The boot reset covered xHCI only. Terminal controller
+halt, source retirement and hardware isolation through reset remain
+unverified. Preserve an independent record of any future terminal
+check since stopping this controller also stops the USB logger.
 
 #### Ubuntu peer inventory and reset scope
 
