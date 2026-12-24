@@ -225,6 +225,50 @@ static void negative(const char *mode) {
     assert(scanout_boot_gate_held(&t,pair.gate) && pair_registered(&pair.loan[0],0));
     assert(!scanout_memory_hold_end(&t.band[0].hold[1]));
 }
+#ifdef SRVROS_PRO121_SELECT
+static void check_selective(void) {
+    static const unsigned counts[9][2]={{48,8},{94,12},{99,15},{44124,767},{46510,784},
+        {45898,778},{0,0},{256000,4000},{256000,4000}};
+    assert(sel.done==18 && !sel.failed && !sel_trial(&t));
+    for(unsigned i=0;i<18;i++) {
+        const struct sel_step *r=&sel.step[i];
+        assert(r->lines==counts[i%9][0] && r->tiles==counts[i%9][1]);
+        assert(r->flushed==(i<9?r->tiles*64:r->lines));
+    }
+    static struct sel_damage damage;
+    assert(!memcmp(&damage,&sel.pending,sizeof damage));
+    assert(!sel_add(&damage,(struct sel_rect){0,0,0,1}));
+    assert(!sel_add(&damage,(struct sel_rect){1,1,2,0}));
+    assert(!sel_add(&damage,(struct sel_rect){2560,0,1,1}));
+    assert(!sel_add(&damage,(struct sel_rect){0,UINT32_MAX,1,1}));
+    assert(!memcmp(&damage,&sel.pending,sizeof damage));
+    /* Reference: mark each affected pixel using the original X-tile
+     * index, then compare every physical cache line on both slots. */
+    static uint64_t expected[2][4000];
+    unsigned seed=117;
+    for(unsigned n=0;n<512;n++) {
+        unsigned val[4];
+        for(unsigned j=0;j<4;j++)val[j]=(seed=seed*1664525u+1013904223u)>>4;
+        struct sel_rect r={val[0]%2560,val[1]%1600,1+val[2]%201,1+val[3]%35};
+        if(!n)r=(struct sel_rect){2559,1599,UINT32_MAX,UINT32_MAX};
+        assert(sel_add(&damage,r) && sel_add(&damage,r));
+        for(unsigned y=r.y;y<1600 && y-r.y<r.h;y++)
+            for(unsigned x=r.x;x<2560 && x-r.x<r.w;x++) {
+                unsigned word=pro121_tile_word(x,y);
+                for(unsigned i=0;i<2;i++)expected[i][word/1024]|=1ull<<(word%1024/16);
+            }
+        assert(!memcmp(expected,damage.lines,sizeof expected));
+        if(n%5==0) {
+            unsigned slot=n%2;
+            memset(expected[slot],0,sizeof expected[slot]);
+            memset(damage.lines[slot],0,sizeof damage.lines[slot]);
+            memset(damage.tiles.bits[slot],0,sizeof damage.tiles.bits[slot]);
+        }
+    }
+    puts("PASS selective CPU coverage, 18 updates, 512 rectangle unions and independent slots");
+}
+#endif
+
 int main(int argc,char **argv) {
     classify();
     for(unsigned i=1;i<=6;i++) {
@@ -258,6 +302,9 @@ int main(int argc,char **argv) {
     assert(!private_finish_scan(&t,1,true,lo,hi));
     assert(private_finish_scan(&t,0,true,lo,hi));
     assert(t.scanned==1 && t.phase==3 && t.verified==6);
+#ifdef SRVROS_PRO121_SELECT
+    check_selective();
+#endif
 #ifdef SRVROS_PRO121_PUBLISH
     assert(publication.done==12 && !publication.complete && !publish_primary(&t,0,lo,hi));
     assert(publication.flags_and==1 && publication.flags_or==1);

@@ -26,6 +26,9 @@ static bool p121_recipe(const char *s) {
         "srvros.pro121-cache=inventory"
 #ifdef SRVROS_PRO121_PUBLISH
         " srvros.pro121-publish=cpu"
+#ifdef SRVROS_PRO121_SELECT
+        " srvros.pro121-select=lines"
+#endif
 #endif
 #else
         "srvros.pro121-wake=cooperative-efi"

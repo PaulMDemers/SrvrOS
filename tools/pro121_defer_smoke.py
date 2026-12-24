@@ -12,7 +12,8 @@ from pro121_cycle import verify_exit
 if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
-publish=sys.argv[2:]==['--publish']
+selective=sys.argv[2:]==['--select']
+publish=selective or sys.argv[2:]==['--publish']
 cache=publish or sys.argv[2:]==['--cache']
 pat=sys.argv[2:]==['--pat']
 held=pat or sys.argv[2:]==['--held']
@@ -54,7 +55,7 @@ if controls or burst:
  assert not scan_vm and not manifest['git_dirty']
  token=b'pro121-pat: views=' if pat else b'pro121-held: result=' if held else b'pro121-cache: result=' if cache else b'pro121-scan-check:' if burst else b'pro121-controls: batches='
  assert token in (stage/'srvros.elf').read_bytes()
-assert manifest['config_version']==(b.PRO121_PUBLISH_VERSION if publish else b.PRO121_PAT_VERSION if pat else b.PRO121_HELD_VERSION if held else b.PRO121_CACHE_VERSION if cache else 'ram-usb-v1-pro121-auto-desktop-8adf57e0')
+assert manifest['config_version']==(b.PRO121_SELECT_VERSION if selective else b.PRO121_PUBLISH_VERSION if publish else b.PRO121_PAT_VERSION if pat else b.PRO121_HELD_VERSION if held else b.PRO121_CACHE_VERSION if cache else 'ram-usb-v1-pro121-auto-desktop-8adf57e0')
 logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
 logs.mkdir(parents=True)
 print(logs,flush=True)
@@ -163,7 +164,8 @@ with tempfile.TemporaryDirectory() as tmp:
    option='srvros.pro121-cache=inventory' if cache else 'srvros.pro121-wake=cooperative-efi'
    if publish:
     option+=' srvros.pro121-publish=cpu'
-    assert not re.search(r'^pro121-(publish|private|gt|wake|retire|pat|controls):',text,re.M)
+    if selective: option+=' srvros.pro121-select=lines'
+    assert not re.search(r'^pro121-(select|publish|private|gt|wake|retire|pat|controls):',text,re.M)
    if held:
     option+=' srvros.pro121-held=readers'
     if pat: option+=' srvros.pro121-pat=observe'
@@ -235,8 +237,9 @@ with tempfile.TemporaryDirectory() as tmp:
      assert b'pro121-cache:' not in end.read_bytes()
      proof['cache_refused']=True
      if publish:
-      assert not re.search(rb'^pro121-(publish|private|gt|wake|retire|pat|controls):',end.read_bytes(),re.M)
+      assert not re.search(rb'^pro121-(select|publish|private|gt|wake|retire|pat|controls):',end.read_bytes(),re.M)
       proof['publish_refused']=True
+      if selective: proof['select_refused']=True
     if wide:
      from pro121_wide import measure
      proof['wide']=measure(end.read_text(errors='replace'),vm=True)

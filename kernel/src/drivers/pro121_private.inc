@@ -78,6 +78,9 @@ static uint32_t private_pattern(unsigned pixel) {
     return 0x9e3779b1u*pixel+0x51a8b7c3u;
 }
 #ifdef SRVROS_PRO121_PUBLISH
+#ifdef SRVROS_PRO121_SELECT
+static bool sel_trial(struct private_trial *);
+#endif
 static bool publish_band(struct private_trial *,unsigned,const struct scanout_memory_cpu *);
 static bool publish_primary(const struct private_trial *,unsigned,uint64_t,uint64_t);
 #endif
@@ -150,6 +153,9 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
     if(n)return private_return(t);
     for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
         if(!private_fill(t,j))return false;
+#ifdef SRVROS_PRO121_SELECT
+    if(!sel_trial(t))return false;
+#endif
     return true;
 }
 
@@ -339,6 +345,9 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
         (uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
 #else
 #ifdef SRVROS_PRO121_PUBLISH
+#ifdef SRVROS_PRO121_SELECT
+    sel_report(ok);
+#endif
     publish_report(ok);
     ok=ok && publication.complete;
 #endif

@@ -1,0 +1,170 @@
+/* Opt-in CPU experiment only. The two slots have independent pending
+ * work. Each bit covers 16 horizontal pixels inside a 128x8 X tile. */
+#if !defined(SRVROS_PRO121_PUBLISH) || !defined(SRVROS_PRO121_CACHE_INVENTORY)
+#error Selective publication requires both passive checks
+#endif
+enum { SEL_STEPS=9, SEL_TILES=4000, SEL_WORDS=4096000 };
+struct sel_rect { unsigned x,y,w,h; };
+struct sel_step {
+    unsigned lines,tiles,flushed;
+    uint64_t begin,marked,filled,fenced,end;
+};
+struct sel_damage {
+    uint64_t lines[2][SEL_TILES];
+    struct bdw_damage tiles;
+};
+static struct {
+    struct sel_damage pending;
+    struct sel_step step[2*SEL_STEPS];
+    unsigned done;
+    bool failed;
+    /* Reference raster. One version byte per pixel, no device address. */
+    uint8_t version[SEL_WORDS];
+} sel;
+
+static bool sel_add(struct sel_damage *d,struct sel_rect r) {
+    if(!bdw_damage_add(&d->tiles,BDW_PANEL_PRO121,r.x,r.y,r.w,r.h))return false;
+    if(r.w>2560-r.x)r.w=2560-r.x;
+    if(r.h>1600-r.y)r.h=1600-r.y;
+    for(unsigned y=r.y;y<r.y+r.h;y++) {
+        for(unsigned line=r.x/16;line<=(r.x+r.w-1)/16;line++) {
+            unsigned tile=(y/8)*20+line/8;
+            uint64_t bit=1ull<<((y%8)*8+line%8);
+            d->lines[0][tile]|=bit;
+            d->lines[1][tile]|=bit;
+        }
+    }
+    return true;
+}
+
+static bool sel_mark(unsigned step) {
+    /* Cursor straddling both tile axes and a band boundary, clipped
+     * corners, overlapping window positions, reversal, catch-up, no-op,
+     * then a full repaint on both slots. No live desktop input. */
+    static const struct sel_rect updates[SEL_STEPS][3]={
+        {{119,551,24,24}},
+        {{119,551,24,24},{135,563,24,24},{2551,1590,24,24}},
+        {{15,1119,2,2},{0,0,1,1},{2559,1599,1,1}},
+        {{421,517,800,608},{672,631,800,608}},
+        {{672,631,800,608},{391,493,800,608},{391,493,800,608}},
+        {{0}},{{0}},{{0,0,2560,1600}},{{0}}
+    };
+    for(unsigned i=0;i<3;i++) {
+        struct sel_rect r=updates[step%SEL_STEPS][i];
+        if(!r.w)continue;
+        if(!sel_add(&sel.pending,r))return false;
+        for(unsigned y=r.y;y<1600 && y-r.y<r.h;y++)
+            for(unsigned x=r.x;x<2560 && x-r.x<r.w;x++)
+                sel.version[y*2560+x]=step==2*SEL_STEPS-2?0:step+1;
+    }
+    return true;
+}
+
+static bool sel_live(struct private_trial *t,unsigned slot,const struct scanout_memory_cpu leases[3]) {
+    if(t->verified!=6 || t->watch.passes!=2 || t->watch.changed || publication.done!=12 ||
+       slot>1 || sel.failed)return false;
+    for(unsigned i=0;i<3;i++)
+        if(!publish_live(t,slot*3+i,leases+i,6))return false;
+    return true;
+}
+
+static bool sel_update(struct private_trial *t,unsigned step,const struct scanout_memory_cpu leases[3]) {
+    unsigned k=step%SEL_STEPS,slot=k%2;
+    bool precise=step>=SEL_STEPS;
+    if(step>=2*SEL_STEPS || step!=sel.done || !sel_live(t,slot,leases))return false;
+    volatile uint32_t *p[3];
+    for(unsigned i=0;i<3;i++) {
+        p[i]=pmm_phys_to_virt(leases[i].physical);
+        if(!p[i] || (uintptr_t)p[i]%4096)return false;
+    }
+    struct sel_step *r=&sel.step[step];
+    uint64_t *pending=sel.pending.lines[slot];
+    uint32_t *tiles=sel.pending.tiles.bits[slot];
+    r->begin=now(NULL);
+    if(r->begin<(step?sel.step[step-1].end:publication.runs[11].end) || !sel_mark(step))return false;
+    r->marked=now(NULL);
+    for(unsigned tile=0;tile<SEL_TILES;tile++) {
+        uint64_t mask=pending[tile];
+        if(!!mask!=!!(tiles[tile/20]&(1u<<(tile%20))))return false;
+        if(!mask)continue;
+        ++r->tiles;
+        for(;mask;mask&=mask-1) {
+            unsigned line=__builtin_ctzll(mask);
+            unsigned x=tile%20*128+line%8*16,y=tile/20*8+line/8;
+            unsigned j=2560*y+x,off=pro121_tile_word(x,y%560);
+            for(unsigned i=0;i<16;i++)
+                p[y/560][off+i]=private_pattern(slot*SEL_WORDS+j+i)^sel.version[j+i];
+            ++r->lines;
+        }
+    }
+    __asm__ volatile("mfence":::"memory");
+    r->filled=now(NULL);
+    if(!sel_live(t,slot,leases))return false;
+    for(unsigned tile=0;tile<SEL_TILES;tile++) {
+        if(!pending[tile])continue;
+        uint64_t mask=precise?pending[tile]:UINT64_MAX;
+        for(;mask;mask&=mask-1) {
+            unsigned word=tile%1400*1024+16*__builtin_ctzll(mask);
+            __asm__ volatile("clflush (%0)"::"r"(p[tile/1400]+word):"memory");
+#ifdef PRO121_SELECT_MODEL
+            select_model_line(step,tile/1400,word);
+#endif
+            ++r->flushed;
+        }
+    }
+    __asm__ volatile("mfence":::"memory");
+    r->fenced=now(NULL);
+    if(r->flushed!=(precise?r->lines:64*r->tiles) || !sel_live(t,slot,leases))return false;
+#ifdef PRO121_SELECT_MODEL
+    if(!select_model_barrier(step,slot,p))return false;
+#endif
+    /* Independently invert physical word order, including untouched
+     * neighbors, retained regions and the 160-page zero tail. */
+    for(unsigned i=0;i<SEL_WORDS;i++) {
+        unsigned y=i/20480*8+i%1024/128,x=i/1024%20*128+i%128;
+        unsigned j=2560*y+x;
+        if(p[i/(1400*1024)][i%(1400*1024)]!=
+           (private_pattern(slot*SEL_WORDS+j)^sel.version[j]))return false;
+    }
+    for(unsigned i=1200*1024;i<1360*1024;i++)if(p[2][i])return false;
+    r->end=now(NULL);
+    if(r->marked<r->begin || r->filled<r->marked || r->fenced<r->filled ||
+       r->end<=r->fenced || r->end-r->begin>250000 || !sel_live(t,slot,leases))return false;
+    if(precise && (r->lines!=sel.step[k].lines || r->tiles!=sel.step[k].tiles))return false;
+    return true;
+}
+
+static bool sel_trial(struct private_trial *t) {
+    if(sel.done || sel.failed || publication.done!=12 || t->verified!=6)return false;
+    for(unsigned step=0;step<2*SEL_STEPS;step++) {
+        unsigned slot=(step%SEL_STEPS)%2,acquired=0;
+        struct scanout_memory_cpu leases[3]={0};
+        for(;acquired<3;acquired++) {
+            struct private_band *b=&t->band[slot*3+acquired];
+            if(!scanout_memory_cpu_begin(&b->memory,&b->token,&leases[acquired]))break;
+        }
+        bool ok=acquired==3 && sel_update(t,step,leases);
+        while(acquired) {
+            --acquired;
+            if(!scanout_memory_cpu_end(&t->band[slot*3+acquired].memory,&leases[acquired]))ok=false;
+        }
+        if(!ok) {sel.failed=true;return false;}
+        for(unsigned i=0;i<SEL_TILES;i++)sel.pending.lines[slot][i]=0;
+        for(unsigned i=0;i<200;i++)sel.pending.tiles.bits[slot][i]=0;
+        ++sel.done;
+    }
+    return true;
+}
+
+#ifndef PRO121_PRIVATE_TEST
+static void sel_report(bool ok) {
+    console_printf("pro121-select: complete=%u steps=%u device_reads=0 grants=0\n",
+        (uint64_t)(ok && !sel.failed && sel.done==2*SEL_STEPS),(uint64_t)sel.done);
+    for(unsigned i=0;i<sel.done;i++) {
+        const struct sel_step *r=&sel.step[i];
+        console_printf("pro121-select: step=%u slot=%u lines=%u tiles=%u flushed=%u begin=%u marked=%u filled=%u fenced=%u end=%u\n",
+            (uint64_t)i,(uint64_t)(i%SEL_STEPS%2),(uint64_t)r->lines,(uint64_t)r->tiles,
+            (uint64_t)r->flushed,r->begin,r->marked,r->filled,r->fenced,r->end);
+    }
+}
+#endif

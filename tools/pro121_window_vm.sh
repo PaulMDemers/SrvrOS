@@ -5,6 +5,7 @@ machine=q35
 if [[ ${1:-} == --pat ]]; then dir=build/pro121-pat-vm; fi
 if [[ ${1:-} == --held ]]; then dir=build/pro121-held-vm; fi
 if [[ ${1:-} == --publish ]]; then dir=build/pro121-publish-vm; fi
+if [[ ${1:-} == --select ]]; then dir=build/pro121-select-vm; fi
 memory=512M
 pair=0
 if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
@@ -185,6 +186,19 @@ if [[ $dir == build/pro121-pat-vm ]]; then
             trial 1 33 'PASS 8 read-only PAT loads, wake cleanup verified'
         else
             trial 1 37 'REFUSED PAT observation, wake cleanup verified'
+        fi
+    done
+    exit 0
+fi
+if [[ $dir == build/pro121-select-vm ]]; then
+    for cut in 0 1 2 3 4 5 6 7 8 9; do
+        sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
+        mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
+        echo "selective case $cut"
+        if [[ $cut == 0 ]]; then
+            trial 1 33 'PASS selective and tile flushes, both slots, six returns'
+        else
+            trial 1 37 'REFUSED selective publication, both buffers retained'
         fi
     done
     exit 0

@@ -15,6 +15,10 @@ static _Noreturn void stop(unsigned code,const char *s) {
 #define SRVROS_PRO121_CACHE_INVENTORY
 #define PRO121_PUBLISH_MODEL
 #include "pro121_publish_model.inc"
+#ifdef SRVROS_PRO121_SELECT
+#define PRO121_SELECT_MODEL
+#include "pro121_select_model.inc"
+#endif
 #else
 #define SRVROS_PRO121_HELD
 #endif
@@ -88,6 +92,22 @@ _Noreturn void pro121_held_vm_start(void) {
         walks=0;
         assert(private_cpu_views(&t,&cpu,root));
 #ifdef SRVROS_PRO121_PUBLISH
+#ifdef SRVROS_PRO121_SELECT
+        select_cut=cut;
+        if(n && cut==8)++census[1].run[3].epoch;
+        if(n && cut==9)fault=10;
+        if(n && cut==8) {
+            assert(!cache_same(census,census+1));
+            census[1].complete=false;
+        }
+        if(!private_finish_scan(&t,n,true,lo,hi)) {
+            static const unsigned expected[]={18,9,10,11,12,13,14,15,18,18};
+            assert(cut && observations==12 && sel.done==expected[cut] && !frees && !t.returned &&
+                !publication.complete && !pair.mapped && !private_return(&t));
+            if(cut<=3)assert(skipped);
+            stop(18,"REFUSED selective publication, both buffers retained\n");
+        }
+#else
         inject=cut;
         if(!n && cut==7)++census[0].run[3].epoch;
         if(n && cut==8)table[3999]^=8;
@@ -98,6 +118,7 @@ _Noreturn void pro121_held_vm_start(void) {
                    !publication.complete && !pair.mapped && !private_return(&t));
             stop(18,"REFUSED publication, both buffers retained\n");
         }
+#endif
 #else
         assert(private_finish_scan(&t,n,true,lo,hi));
 #endif
@@ -105,7 +126,12 @@ _Noreturn void pro121_held_vm_start(void) {
 #ifdef SRVROS_PRO121_PUBLISH
     assert(!cut && observations==12 && publication.done==12 && publication.complete &&
            t.phase==6 && frees==6 && t.returned==6 && pair_retired(&t) && pair.restored==8320);
+#ifdef SRVROS_PRO121_SELECT
+    assert(sel.done==18 && !sel.failed && select_seen==18);
+    stop(16,"PASS selective and tile flushes, both slots, six returns\n");
+#else
     stop(16,"PASS two CPU patterns, simulated consumer, 8320 shadow restores, six returns\n");
+#endif
 #else
     assert(survey_begin(&t,lo,hi) && !survey_begin(&t,lo,hi));
     for(unsigned n=1;n<=4;n++) {

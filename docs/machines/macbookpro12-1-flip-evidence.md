@@ -805,3 +805,71 @@ Both DMA samples preceded allocation. The CPU cache checkpoints were
 958,908 µs apart from the end of the first to the start of the second.
 No peer exclusion, independent device read, hardware reader retirement
 or flip permission follows from this observation.
+
+### Selective CPU flushing in the unbound pair
+
+The [shared Broadwell path](../../kernel/include/srvros/intel_bdw_surface.h)
+records pending tiles on both slots. A slot retains its damage until its
+own refresh. The [Air flush callback](../../kernel/src/drivers/intel_gt_desktop.inc)
+covers all 64 cache lines of a changed 4 KiB X tile. This experiment
+leaves that path unchanged. The isolated Pro probe adds a 64-bit mask
+per image tile per slot, or 64,000 bytes total. A bit represents 16 pixels
+on one row. The mask uses the X-tile address order, including the
+560-row allocation boundaries. Neighbor pixels on the same cache line
+come from the current reference raster.
+
+The probe retains the full two-pattern publication test and both passive
+cache checkpoints. Between them it borrows three CPU bands at a time
+and alternates destinations. Each update marks both slots. A successful
+update clears only its own slot after the fence, verification and return
+of the CPU leases. The other slot catches up on its next use. The test
+writes the same dirty lines in both sweeps. The first sweep flushes
+all lines of touched tiles and the second flushes only the marked lines.
+This isolates flush coverage. It does not benchmark the entire Air copy
+path. Unchanged pixels, neighbors and all 160 padding pages per target
+are included in each CPU verification. The final repaint restores both
+test patterns to their original normal values.
+
+| Step in each sweep | Destination | Changes including pending work | Tile flushes in lines | Selective lines |
+| --- | --- | --- | ---: | ---: |
+| 0 | 0 | Cursor across a tile and band boundary | 512 | 48 |
+| 1 | 1 | Cursor motion and clipped edge | 768 | 94 |
+| 2 | 0 | Prior cursor update, corners and one-pixel seams | 960 | 99 |
+| 3 | 1 | Overlapping window positions and prior seams | 49,088 | 44,124 |
+| 4 | 0 | Direction reversal with duplicated damage | 50,176 | 46,510 |
+| 5 | 1 | Catch-up without fresh damage | 49,792 | 45,898 |
+| 6 | 0 | No pending or fresh damage | 0 | 0 |
+| 7 | 1 | Full image repaint | 256,000 | 256,000 |
+| 8 | 0 | Pending full repaint | 256,000 | 256,000 |
+
+Counts are deterministic. Timings require physical evidence. The log
+separates marking and reference updates, line stores, guarded flush and
+fence, and diagnostic verification. Both policies pay the line tracking
+cost. Timing excludes acquisition and release of the CPU leases. Fixed
+order, single samples and a synthetic workload limit latency comparisons.
+
+The Q35 model maintains separate visible copies. Only lines issued to
+the modeled consumer and completed by its barrier become visible there.
+Faults cover dropped lines in either slot, a missed catch-up, an absent
+barrier, retained pixel and padding corruption, a damaged no-op, a
+generation change and loss of the ring reservation. Faults must retain
+both allocations. Neither CPU verification nor the modeled consumer
+provides hardware readback or permission to flip.
+
+Run these steps sequentially in a matched checkout.
+
+```sh
+make test-pro121-select
+make pro121-select
+make vm-pro121-select
+release=$(python3 tools/pro121_select_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --select
+```
+
+For the physical return use
+`python3 tools/pro121_select_trial.py --replay SESSION_DIRECTORY RELEASE`.
+Require the exact recipe, all twelve full-image band passes, eighteen
+ordered selective experiment records bracketed by the cache observations,
+the independent row-union counts, sealed ring and six successful returns.
+No GPU binding, wake, firmware handoff, submission, reset, retirement,
+display programming or change to production timing is involved.
