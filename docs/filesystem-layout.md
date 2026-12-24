@@ -1602,7 +1602,7 @@ ordinary disposable VM boot. Evidence and limitations are recorded below.
   A serial is not a security identity. The workspace must not silently become the
   OS root or replace another user's HOME.
 - VFS is a flat table of stable node addresses, with initramfs directories
-  synthesized at boot. It has 32,768 total slots. exFAT supports four mounts,
+  synthesized at boot. It has 32,768 total slots. exFAT supports six mounts,
   8,192 files and 2,048 directories per mount, and paths of at most 1023 bytes
   including the mount prefix (1024-byte buffer; components are at most 255 bytes). Capacity includes internal
   metadata and temporary replacement files; free bytes alone do not admit a write.

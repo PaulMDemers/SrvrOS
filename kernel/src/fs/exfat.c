@@ -18,7 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EXFAT_MAX_VOLUMES 4
+#define EXFAT_MAX_VOLUMES SRV_MOUNT_VOLUME_MAX
 #define EXFAT_MAX_FILES 8192
 #define EXFAT_MAX_DIRS 2048
 #define EXFAT_MAX_PATH SRV_PATH_MAX

@@ -18,7 +18,7 @@ static struct fs_volume volumes[]={
     {"/vol","one",true,true,0,0}, {"/volume","two",true,true,0,0},
     {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
-static bool spare;
+static bool spare,full;
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
     if(spare && (i==1 || i==3)) return false;
@@ -26,7 +26,12 @@ static bool volume(unsigned i,struct fs_volume *out) {
     return true;
 }
 static bool other_volume(unsigned i,struct fs_volume *out) {
-    assert(!i);
+    assert(i<2);
+    if(i) {
+        if(!full)return false;
+        *out=(struct fs_volume){"/last","six",true,true,0,0};
+        return true;
+    }
     *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
     return true;
 }
@@ -74,7 +79,7 @@ static const struct fs_driver alpha={
     .write=write_fixture,.rename=rename_fixture,.replace=replace_fixture
 };
 static const struct fs_driver beta={
-    .name="beta",.slots=1,.volume=other_volume,.probe=second,.mount=mount_fixture,
+    .name="beta",.slots=2,.volume=other_volume,.probe=second,.mount=mount_fixture,
     .recognize_backup=backup,.streams=&streams
 };
 const struct fs_driver *const fs_drivers[]={&alpha,&beta,NULL};
@@ -94,7 +99,10 @@ int main(void) {
     b=FS_PROBE_ERROR;assert(!fs_probe(&device));
     b=FS_NO_MATCH;assert(fs_probe(&device)==&alpha);
     assert(!mounts && !writes);
+    assert(fs_mountpoint_free("/new")); /* Five live or pending volumes. */
+    full=true;
     assert(!fs_mount_block(&alpha,"/new",&device,FS_CLEAN) && !mounts);
+    full=false;
     spare=true;
     const char *bad[]={NULL,"","/","rel","/a/","/a/./x","/a//x","/a/..","/vol",
                        "/vol/nested","/pending","/other","/other/fs/nested"};
