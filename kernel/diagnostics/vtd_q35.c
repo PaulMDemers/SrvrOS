@@ -12,7 +12,7 @@
 extern void __real_pci_init(void);
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 static const struct pci_device *edu[2],*controller[2];
-static bool storage;
+static bool storage,extra_port;
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
     outl(0xf4,ok?0x10:0x11);
@@ -95,7 +95,8 @@ static void inventory(bool run) {
 void __wrap_pci_init(void) {
     __real_pci_init();
     __asm__ volatile("cli":::"memory");
-    storage=scenario("srvros.vtd-test=storage") || scenario("srvros.vtd-test=storage-lost");
+    extra_port=scenario("srvros.vtd-test=storage-extra");
+    storage=extra_port || scenario("srvros.vtd-test=storage") || scenario("srvros.vtd-test=storage-lost");
     dropped=scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
@@ -103,6 +104,6 @@ void __wrap_pci_init(void) {
     inventory(run);
     if (run) run_domains();
     if (retire) retire_first();
-    if (storage) check_storage(1);
+    if (storage) check_storage(2);
     finish(true);
 }

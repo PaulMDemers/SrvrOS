@@ -100,6 +100,19 @@ static void check_storage(unsigned phase) {
                    (uint64_t)phase);
 }
 static void start_storage(void) {
+    if (extra_port) {
+        CHECK(!ahci_init() && !block_find("ahci0") && !block_find("usb0"));
+        for (unsigned i=0;i<2;i++) {
+            struct controller *p=&disks[i];
+            CHECK(!p->master && pci_read_config16(controller[i],4)==0x402);
+            CHECK(dma_domain_quarantine(&p->domain) && !pci_claim_release(&p->claim));
+            CHECK(pmm_frames_have_tag(ranges[i+4].mapping.physical,ranges[i+4].mapping.bytes/PAGE,
+                                      PMM_FRAME_DMA_PINNED));
+        }
+        CHECK(stable() && equal(before));
+        console_write("vtd-guest: additional SATA disk refused, both storage masters off and pools pinned\n");
+        finish(true);
+    }
     CHECK(ahci_init());
     disks[0].disk=block_find("ahci0");
     CHECK(disks[0].disk && disks[0].disk->write && disks[0].disk->flush);

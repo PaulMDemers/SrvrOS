@@ -291,6 +291,14 @@ static void retire_first(void) {
     }
     __asm__ volatile("mfence":::"memory");
     CHECK(clears==9 && !!(dev[1].bar[0x98/4]&1));
+    /* The retiring requester is stopped. Keep the peer transfer in
+     * flight and service both disks between clear and invalidation.
+     * Do not issue I/O if any other part of the image changed. */
+    if (storage) {
+        CHECK(lease(p) && equal(after));
+        check_storage(1);
+        CHECK(lease(p) && equal(after) && (dev[1].bar[0x98/4]&1));
+    }
     const struct vtd_job job={targets[0],root,root+PAGE,root+2*PAGE,root+3*PAGE+64,
                               deadline,TOKEN,64};
     const struct vtd_queue_io io={p,lease,read32,verify,publish,sample};

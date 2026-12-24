@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost")
+CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra")
 
 
 def trial(qemu, kernel, case):
@@ -45,13 +45,18 @@ def trial(qemu, kernel, case):
                     stream.write(bytes((n*51+i*17+23)&255 for i in range(512)))
                     if n:
                         stream.seek(4096)
-                        for phase in range(2):
+                        for phase in range(3):
                             stream.write(bytes((i*31+phase+113)&255 for i in range(512)))
             args.extend(["-drive", f"if=none,id=sata,file={sata},format=raw",
                          "-device", "ide-hd,drive=sata,bus=ide.0",
                          "-device", "qemu-xhci,addr=14,msi=off,msix=off",
                          "-drive", f"if=none,id=usb,file={usb},format=raw,readonly=on",
                          "-device", "usb-storage,drive=usb"])
+            if case == "storage-extra":
+                other = folder/"other.raw"
+                shutil.copyfile(sata, other)
+                args.extend(["-drive", f"if=none,id=other,file={other},format=raw",
+                             "-device", "ide-hd,drive=other,bus=ide.1"])
         try:
             p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
         except subprocess.TimeoutExpired as exc:
@@ -59,24 +64,34 @@ def trial(qemu, kernel, case):
             raise
         log = p.stdout.decode(errors="replace").replace("\r", "")
         markers = ["cold remapper verified twice"]
-        if case != "inventory":
+        if case == "storage-extra":
+            markers += ["four-level translation", "additional SATA disk refused"]
+        elif case != "inventory":
             markers += ["four-level translation", "distinct DMA payloads"]
         if case in ("retire", "lost-ack", "hidden", "storage", "storage-lost"):
             markers += ["selective invalidation confirmed" if case in ("retire", "storage") else "uncertain invalidation",
                         "peer DMA spanned retirement"]
-        if case.startswith("storage"):
+        if case in ("storage", "storage-lost"):
             markers.insert(2, "storage phase 0")
-            markers.append("storage phase 1")
+            markers.insert(4, "storage phase 1")
+            markers.append("storage phase 2")
         markers.append("result=pass")
         indices = [log.find("vtd-guest: "+marker) for marker in markers]
         if (p.returncode != 33 or indices != sorted(indices) or "vtd-guest: refused" in log or
                 any(log.count("vtd-guest: "+marker) != 1 for marker in markers)):
             print(log[-2800:])
             raise RuntimeError(f"guest exit {p.returncode}")
-        if case.startswith("storage"):
+        if case == "storage-extra":
+            if log.count("ahci: refusing unprovisioned link on port 1 before DMA") != 1:
+                raise RuntimeError("refusal did not identify the second link")
+            empty = bytearray(16*1024*1024)
+            empty[2048:2560] = bytes((i*17+23)&255 for i in range(512))
+            if any(path.read_bytes() != empty for path in (sata, other)):
+                raise RuntimeError("unexpected SATA write on second-port refusal")
+        elif case.startswith("storage"):
             with sata.open("rb") as stream:
                 stream.seek(4096)
-                for phase in range(2):
+                for phase in range(3):
                     if stream.read(512) != bytes((i*73+phase+17)&255 for i in range(512)):
                         raise RuntimeError("SATA backing image mismatch")
         print("\n".join(row for row in log.splitlines() if "vtd-guest:" in row))

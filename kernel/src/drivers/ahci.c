@@ -1021,6 +1021,30 @@ static void make_disk_name(char *name, uint64_t index) {
     name[5] = '\0';
 }
 
+#ifdef SRVROS_TRANSLATED_STORAGE
+/* Bus mastering is controller-wide. This profile only provisions port
+ * zero. Reject even a non-ATA or sleeping second link, and never stop
+ * another engine with work outstanding. */
+static bool translated_ports_idle(uint32_t implemented,bool stopped) {
+    if (!(implemented&1) || implemented==UINT32_MAX || hba->pi!=implemented ||
+        !controller_ready(binding.device,DMA_SETUP)) return false;
+    for (unsigned i=1;i<32;i++) {
+        if (!(implemented&(1u<<i))) continue;
+        volatile struct hba_port *other=&hba->ports[i];
+        uint32_t link=other->ssts;
+        if (link || other->ci || other->sact) {
+            if ((link&0xf)==3)
+                console_printf("ahci: refusing unprovisioned link on port %u before DMA\n",(uint64_t)i);
+            return false;
+        }
+        if (stopped && (other->ie ||
+            (other->cmd&(HBA_PORT_CMD_ST|HBA_PORT_CMD_FRE|HBA_PORT_CMD_CR|HBA_PORT_CMD_FR))))
+            return false;
+    }
+    return true;
+}
+#endif
+
 static bool prepare_port(struct ahci_disk *disk, uint8_t port_index, volatile struct hba_port *port,
     struct ahci_port_trace *trace) {
     disk->failed = false;
@@ -1065,22 +1089,20 @@ static enum ahci_probe_result init_port(uint8_t port_index, volatile struct hba_
     make_disk_name(disk->name, disk_count);
     trace_port(trace, AHCI_TRACE_BEFORE_STOP, port, port_index, NULL);
     if (trace && (port->ci || port->sact)) return AHCI_PROBE_UNSAFE;
-    if (!prepare_port(disk, port_index, port, trace)) return AHCI_PROBE_UNSAFE;
 #ifdef SRVROS_TRANSLATED_STORAGE
-    /* Bus mastering is controller-wide. Only port zero is provisioned. */
     uint32_t implemented=hba->pi;
-    if (!(implemented&1) || implemented==UINT32_MAX) return AHCI_PROBE_UNSAFE;
+    if (port_index || port->ci || port->sact || !translated_ports_idle(implemented,false))
+        return AHCI_PROBE_UNSAFE;
     for (unsigned i=1;i<32;i++) {
         if (!(implemented&(1u<<i))) continue;
         volatile struct hba_port *other=&hba->ports[i];
-        if (other->ci || other->sact || port_present(other) ||
-            !controller_ready(binding.device,DMA_SETUP) || !stop_port(other))
-            return AHCI_PROBE_UNSAFE;
+        if (other->ssts || other->ci || other->sact || !stop_port(other)) return AHCI_PROBE_UNSAFE;
         other->ie=0;
-        if (other->ci || other->sact || other->ie || port_present(other) ||
-            (other->cmd&(HBA_PORT_CMD_ST|HBA_PORT_CMD_FRE|HBA_PORT_CMD_CR|HBA_PORT_CMD_FR)))
-            return AHCI_PROBE_UNSAFE;
     }
+#endif
+    if (!prepare_port(disk, port_index, port, trace)) return AHCI_PROBE_UNSAFE;
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!translated_ports_idle(implemented,true)) return AHCI_PROBE_UNSAFE;
     if (port->ci || port->sact || port->ie || (hba->ghc&2) ||
         (port->clb | ((uint64_t)port->clbu<<32))!=disk->command_list_phys ||
         (port->fb | ((uint64_t)port->fbu<<32))!=disk->fis_phys ||
