@@ -52,7 +52,7 @@ change("system/mkiso.c", "/fat/sdk/system/", "/build/sdk/system/")
 change("system/limine.conf", "srvros.ram-writable=on",
        "srvros.ram-writable=on srvros.build=ram srvros.virtio=on")
 
-# Build the same Git profile on the transition disk as native/https.h.
+# Build the same Git and curl profiles on the transition disk as native/https.h.
 # All executables, libraries and objects are produced later by SrvrOS.
 net = sdk/"net"
 net.mkdir()
@@ -65,10 +65,9 @@ change("net/posix_file.c", "/devkit/.null-", "/fat/tmp/.null-")
     '#define SDK "/build/sdk"\n#define SRVROS_ARCHIVES\n#define SRVROS_DEVKIT\n' +
     (sdk/"bootstrap/tinycc/cc.c").read_text())
 change("net/driver.c", 'SDK "/lib/libc.a"', 'SDK "/net/libc.a"')
-for package in ("git", "curl"):
+for package, option in (("git", "--https"), ("curl", "--cli")):
     dest = sdk/"system"/package
-    subprocess.run([sys.executable, f"ports/srvros/{package}/stage.py", dest,
-                    *(["--https"] if package == "git" else [])], check=True)
+    subprocess.run([sys.executable, f"ports/srvros/{package}/stage.py", dest, option], check=True)
 for name in ("git/sources", "git/smoke.sh", "curl/probe.c"):
     (sdk/"system"/name).unlink()
 for name in ("mbedtls", "curl"):
@@ -78,7 +77,8 @@ change("system/git/build.sh", "/build/sdk/bootstrap/workcc", "/build/sdk/net/cc"
 change("system/git/srvr-https.c", "/devkit/sdk/certs.pem", "/etc/ssl/certs/ca-certificates.crt")
 with (sdk/"system/files").open("a") as files:
     files.write("git/git bin/git\ngit/COPYING licenses/Git\n"
-                "git/sha1dc/LICENSE.txt licenses/sha1dc\ncurl/COPYING licenses/curl\n")
+                "git/sha1dc/LICENSE.txt licenses/sha1dc\n"
+                "curl/curl bin/curl\ncurl/COPYING licenses/curl\n")
 
 # This list copies itself along with the sources. It never includes a
 # previous generation's compiler, runtime, binary tree, objects or ISO.

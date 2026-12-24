@@ -5117,6 +5117,14 @@ build/tests/battery-startup-timing$(HOST_EXE): tools/test_battery_startup_timing
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
 
+.PHONY: test-stdio-fgets
+test-core: test-stdio-fgets
+test-stdio-fgets: build/tests/stdio-fgets-host$(HOST_EXE)
+	$<
+build/tests/stdio-fgets-host$(HOST_EXE): tools/test_stdio_fgets.c userspace/lib/src/posix_stdio.c userspace/lib/src/stdio_float.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -ffreestanding -fvisibility=hidden -O2 -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include $< -o $@
+
 .PHONY: test-stdio-float
 test-core: test-stdio-float
 test-stdio-float: build/tests/stdio-float-host$(HOST_EXE)
@@ -12958,7 +12966,7 @@ HTTPS_EVIDENCE ?= build/review/git-https
 .PHONY: run-devkit-https smoke-git-https
 run-devkit-https: SELFHOST_USB_IMG = .local/devkit/srvros.img
 run-devkit-https: DEVKIT_VOLUME = $(HTTPS_VOLUME)
-run-devkit-https run-devkit-sources: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
+run-devkit-https run-devkit-sources run-devkit-sources-single: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
     -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on
 run-devkit-https: run-devkit
 
@@ -12968,15 +12976,26 @@ smoke-git-https: selfhost-sources
 # Opt-in public GitHub build. Reopen the resulting persistent checkouts
 # with the new USB image, without reseeding either source volume.
 GIT_SELFHOST_DIR ?= build/review/git-selfhost
-.PHONY: smoke-git-selfhost run-devkit-sources
+.PHONY: smoke-git-selfhost run-devkit-sources smoke-git-selfhost-single
+smoke-git-selfhost-single: GIT_SELFHOST_FLAGS = --single-disk
+smoke-git-selfhost-single: smoke-git-selfhost
 smoke-git-selfhost:
-	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" $(GIT_SELFHOST_FLAGS) $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
 
-run-devkit-sources: SELFHOST_USB_IMG = $(GIT_SELFHOST_DIR)/srvros.img
-run-devkit-sources: SELFHOST_MEMORY = 3072M
+run-devkit-sources run-devkit-sources-single: SELFHOST_USB_IMG = $(GIT_SELFHOST_DIR)/srvros.img
+run-devkit-sources run-devkit-sources-single: SELFHOST_MEMORY = 3072M
 run-devkit-sources: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on \
     -drive "if=none,id=ports,format=raw,file=$(GIT_SELFHOST_DIR)/ports.exfat" -device virtio-blk-pci,drive=ports,disable-legacy=on
-run-devkit-sources: run-selfhost-usb
+run-devkit-sources-single: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on
+run-devkit-sources run-devkit-sources-single: run-selfhost-usb
+
+.PHONY: run-devkit-sources-single smoke-portkit test-native-modules
+test-native-modules: test-native-cc
+	$(PYTHON) tools/test_dlfcn.py --cc build/ports/tinycc/host-cc
+
+PORTKIT_EVIDENCE ?= build/review/portkit
+smoke-portkit:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
 
 smoke-devkit: selfhost-sources
 	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/devkit_smoke.py "$(SELFHOST_USB_IMG)" "$(DEVKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))

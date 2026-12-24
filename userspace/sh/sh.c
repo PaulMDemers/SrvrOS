@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <srvros/cli.h>
+#include <srvros/exec_limits.h>
 #include <srvros/conio.h>
 #include <srvros/sys.h>
 #include <stdlib.h>
@@ -4089,7 +4090,7 @@ static uint64_t run_function(struct shell_function *function, const char *args, 
 }
 
 static uint64_t export_command(const char *args) {
-    char work[LINE_MAX];
+    char work[ARG_EXPANDED_MAX];
     char *name;
     char *equals;
     cli_copy(work, sizeof(work), args);
@@ -4098,13 +4099,17 @@ static uint64_t export_command(const char *args) {
         print_env();
         return 0;
     }
-    equals = strchr(name, '=');
-    if (equals == name) {
+    if (split_words(name, &name, 1) != 1) {
         cli_puts("usage: export NAME[=value]\n");
         return 2;
     }
+    equals = strchr(name, '=');
     if (equals != 0) {
         *equals++ = '\0';
+    }
+    if (!valid_shell_name(name)) {
+        cli_puts("export: bad name\n");
+        return 2;
     }
     if (setenv(name, equals != 0 ? equals : (getenv(name) != 0 ? getenv(name) : ""), 1) < 0) {
         cli_puts("export: failed\n");
@@ -4236,27 +4241,65 @@ static uint64_t type_command(const char *args) {
     return result;
 }
 
-static uint64_t command_lookup(const char *args, int verbose) {
-    char work[LINE_MAX];
-    char *name;
-    uint64_t result = 0;
-
-    cli_copy(work, sizeof(work), args);
-    name = cli_trim(work);
-    if (name[0] == '\0') {
-        return 0;
+static char *skip_command_word(char *cursor, int *quoted) {
+    char quote = '\0';
+    if (quoted) *quoted = 0;
+    while (*cursor != '\0') {
+        if (quote != '\0') {
+            if (*cursor == quote) {
+                quote = '\0';
+            } else if (shell_escape_pair(quote, *cursor, cursor[1])) {
+                cursor++;
+            }
+            cursor++;
+            continue;
+        }
+        if (shell_escape_pair(quote, *cursor, cursor[1])) {
+            if (quoted) *quoted = 1;
+            cursor += 2;
+            continue;
+        }
+        if (*cursor == '\'' || *cursor == '"') {
+            if (quoted) *quoted = 1;
+            quote = *cursor++;
+            continue;
+        }
+        if (*cursor == ' ' || *cursor == '\t') {
+            break;
+        }
+        cursor++;
     }
+    return quote ? NULL : cursor;
+}
+
+/* Decode just the command word. Keep the rest in shell syntax for the
+ * argument, redirection and glob parsers. Quoting suppresses aliases. */
+static char *take_command_word(char *command, int *quoted) {
+    char *args = skip_command_word(command, quoted);
+    char *word;
+    if (!args) {
+        cli_puts("sh: unterminated command name\n");
+        return NULL;
+    }
+    if (*args) {
+        *args++ = '\0';
+        args = cli_trim(args);
+    }
+    if (split_words(command, &word, 1) != 1 || !*word) {
+        cli_puts("sh: empty command name\n");
+        return NULL;
+    }
+    return args;
+}
+
+static uint64_t command_lookup(char *name, int verbose) {
+    uint64_t result = 0;
     while (*name != '\0') {
-        char *next = name;
+        char *next = take_command_word(name, NULL);
         char path[CLI_PATH_MAX];
         struct shell_alias *alias;
         struct shell_function *function;
-        while (*next != '\0' && *next != ' ' && *next != '\t') {
-            next++;
-        }
-        if (*next != '\0') {
-            *next++ = '\0';
-        }
+        if (!next) return 1;
         alias = find_alias(name);
         function = find_function(name);
         if (verbose && alias != 0) {
@@ -4290,71 +4333,44 @@ static uint64_t command_lookup(const char *args, int verbose) {
         } else {
             result = 1;
         }
-        name = cli_trim(next);
+        name = next;
     }
     return result;
 }
 
-static uint64_t command_command(const char *args, char *cwd, int background) {
+/* Only consume the options. Rejoining decoded words would split quoted
+ * paths and reparse literal pipes or redirects as shell operators. */
+static char *command_options(char *args, int *lookup, int *verbose) {
     char work[ARG_EXPANDED_MAX];
-    char command_line[ARG_EXPANDED_MAX];
-    char *argv[32];
-    int argc;
-    int index = 0;
-    int lookup = 0;
-    int verbose = 0;
-    size_t out = 0;
-
     cli_copy(work, sizeof(work), args);
-    argc = split_words(work, argv, sizeof(argv) / sizeof(argv[0]));
-    if (argc < 0) {
-        cli_puts("command: too many arguments\n");
-        return 2;
-    }
-    if (argc == 0) {
-        return 0;
-    }
-    while (index < argc) {
-        if (cli_streq(argv[index], "--")) {
-            index++;
+    char *word = cli_trim(work);
+    while (*word) {
+        char *next = take_command_word(word, NULL);
+        if (!next) return NULL;
+        if (cli_streq(word, "--")) {
+            word = next;
             break;
         }
-        if (cli_streq(argv[index], "-p")) {
-            index++;
-            continue;
-        }
-        if (cli_streq(argv[index], "-v")) {
-            lookup = 1;
-            verbose = 0;
-            index++;
-            continue;
-        }
-        if (cli_streq(argv[index], "-V")) {
-            lookup = 1;
-            verbose = 1;
-            index++;
-            continue;
-        }
-        if (argv[index][0] == '-') {
+        if (cli_streq(word, "-v") || cli_streq(word, "-V")) {
+            *lookup = 1;
+            *verbose = word[1] == 'V';
+        } else if (!cli_streq(word, "-p")) {
+            if (word[0] != '-') break;
             cli_puts("usage: command [-p] [-v|-V] command [args]\n");
-            return 2;
+            return NULL;
         }
-        break;
+        word = next;
     }
-    if (index >= argc) {
-        return 0;
-    }
-    command_line[0] = '\0';
-    for (int i = index; i < argc; i++) {
-        if (i > index) {
-            append_char(command_line, sizeof(command_line), &out, ' ');
-        }
-        append_text(command_line, sizeof(command_line), &out, argv[i]);
-    }
-    if (lookup) {
-        return command_lookup(command_line, verbose);
-    }
-    return run_command_impl(command_line, cwd, background, 1);
+    return args + (word - work);
+}
+
+static uint64_t command_command(char *args, char *cwd, int background) {
+    int lookup = 0, verbose = 0;
+    char *line = command_options(args, &lookup, &verbose);
+    if (!line) return 2;
+    if (!*line) return 0;
+    if (lookup) return command_lookup(line, verbose);
+    return run_command_impl(line, cwd, background, 1);
 }
 
 static uint64_t loop_control_command(const char *args, int is_continue) {
@@ -4511,6 +4527,11 @@ static int parse_assignment_token(const char *token, char *name, size_t name_cap
     char *argv[2];
     int argc;
 
+    /* Only a literal assignment prefix can precede the command. */
+    const char *prefix = token;
+    if (!shell_is_name_start(*prefix)) return 0;
+    while (shell_is_name_char(*prefix)) prefix++;
+    if (*prefix != '=') return 0;
     cli_copy(decoded, sizeof(decoded), token);
     argc = split_words(decoded, argv, 1);
     if (argc != 1) {
@@ -4531,34 +4552,6 @@ static int parse_assignment_token(const char *token, char *name, size_t name_cap
     return 1;
 }
 
-static char *skip_command_word(char *cursor) {
-    char quote = '\0';
-    while (*cursor != '\0') {
-        if (quote != '\0') {
-            if (*cursor == quote) {
-                quote = '\0';
-            } else if (shell_escape_pair(quote, *cursor, cursor[1])) {
-                cursor++;
-            }
-            cursor++;
-            continue;
-        }
-        if (shell_escape_pair(quote, *cursor, cursor[1])) {
-            cursor += 2;
-            continue;
-        }
-        if (*cursor == '\'' || *cursor == '"') {
-            quote = *cursor++;
-            continue;
-        }
-        if (*cursor == ' ' || *cursor == '\t') {
-            break;
-        }
-        cursor++;
-    }
-    return cursor;
-}
-
 static size_t collect_leading_assignments(char *command,
     struct temporary_assignment *assignments,
     size_t capacity,
@@ -4570,7 +4563,8 @@ static size_t collect_leading_assignments(char *command,
     }
     while (*cursor != '\0') {
         char token[ARG_EXPANDED_MAX];
-        char *end = skip_command_word(cursor);
+        char *end = skip_command_word(cursor, NULL);
+        if (!end) break;
         char saved = *end;
         size_t token_length = 0;
         if ((size_t)(end - cursor) + 1 >= sizeof(token)) {
@@ -4636,34 +4630,6 @@ static void restore_temporary_assignments(struct temporary_assignment *assignmen
             }
         }
     }
-}
-
-static char *find_argument_tail(char *command) {
-    char quote = '\0';
-    while (*command != '\0') {
-        if (quote != '\0') {
-            if (*command == quote) {
-                quote = '\0';
-            } else if (shell_escape_pair(quote, *command, command[1])) {
-                command++;
-            }
-            command++;
-            continue;
-        }
-        if (shell_escape_pair(quote, *command, command[1])) {
-            command += 2;
-            continue;
-        }
-        if (*command == '\'' || *command == '"') {
-            quote = *command++;
-            continue;
-        }
-        if (*command == ' ' || *command == '\t') {
-            break;
-        }
-        command++;
-    }
-    return command;
 }
 
 static int rewrite_heredoc_command(const char *line,
@@ -5176,16 +5142,14 @@ static int prepare_external_command(char *line,
     struct command_redirection *redirection,
     int allow_redirect) {
     char *command = cli_trim(line);
-    char *args = find_argument_tail(command);
+    char *args;
 
     init_redirection(redirection);
     if (*command == '\0' || *command == '#') {
         return 0;
     }
-    if (*args != '\0') {
-        *args++ = '\0';
-        args = cli_trim(args);
-    }
+    args = take_command_word(command, NULL);
+    if (!args) return 0;
     split_redirections(args, redirection);
     if (!allow_redirect &&
         (redirection->stdin_set ||
@@ -5305,11 +5269,11 @@ static long exec_external_command(const char *path,
     uint64_t process_group,
     int foreground) {
     char args_copy[ARG_EXPANDED_MAX];
-    char *argv[18];
+    char *argv[SRV_EXEC_ARGS_MAX + 1];
     int argc;
     cli_copy(args_copy, sizeof(args_copy), args);
     argv[0] = (char *)path;
-    argc = split_words(args_copy, argv + 1, 16);
+    argc = split_words(args_copy, argv + 1, SRV_EXEC_ARGS_MAX - 1);
     if (argc < 0) {
         cli_puts("sh: too many arguments\n");
         return -1;
@@ -5334,15 +5298,14 @@ static uint64_t exec_replace_command(const char *args,
     const struct command_redirection *redirection) {
     char args_copy[ARG_EXPANDED_MAX];
     char path[CLI_PATH_MAX];
-    char *words[18];
-    char *argv[18];
+    char *argv[SRV_EXEC_ARGS_MAX + 1];
     int argc;
     int input_fd = -1;
     int output_fd = -1;
     int error_fd = -1;
 
     cli_copy(args_copy, sizeof(args_copy), args);
-    argc = split_words(args_copy, words, sizeof(words) / sizeof(words[0]) - 1);
+    argc = split_words(args_copy, argv, SRV_EXEC_ARGS_MAX);
     if (argc < 0) {
         cli_puts("exec: too many arguments\n");
         return 2;
@@ -5351,17 +5314,14 @@ static uint64_t exec_replace_command(const char *args,
         cli_puts("usage: exec <command> [args]\n");
         return 2;
     }
-    if (!resolve_command(path, sizeof(path), words[0])) {
+    if (!resolve_command(path, sizeof(path), argv[0])) {
         cli_puts("exec: command not found: ");
-        cli_puts(words[0]);
+        cli_puts(argv[0]);
         cli_puts("\n");
         return 127;
     }
 
     argv[0] = path;
-    for (int i = 1; i < argc; i++) {
-        argv[i] = words[i];
-    }
     argv[argc] = 0;
 
     if (redirection->stdin_set) {
@@ -5530,16 +5490,17 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
 }
 
 static int echo_text(const char *text, const char *redirect_path, int append) {
-    char buffer[LINE_MAX];
+    char buffer[ARG_EXPANDED_MAX];
+    /* Even one-byte words need a separator. split_words packs their
+     * decoded strings in place, including literal quotes and backslashes. */
+    char *words[ARG_EXPANDED_MAX / 2];
+    cli_copy(buffer, sizeof(buffer), text);
+    int count = split_words(buffer, words, sizeof(words) / sizeof(words[0]));
+    if (count < 0) return 1;
     size_t out = 0;
-    for (size_t i = 0; text[i] != '\0' && out + 1 < sizeof(buffer); i++) {
-        if (text[i] == '\'' || text[i] == '"') {
-            continue;
-        }
-        if (text[i] == '\\' && text[i + 1] != '\0') {
-            i++;
-        }
-        buffer[out++] = text[i];
+    for (int i = 0; i < count; i++) {
+        if (i) buffer[out++] = ' ';
+        out += cli_strlen(words[i]);
     }
     buffer[out++] = '\n';
     if (redirect_path != 0 && redirect_path[0] != '\0') {
@@ -5640,12 +5601,10 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         return run_pipeline(pipeline_segments, (size_t)pipeline_count, cwd, background, command_text);
     }
 
-    args = find_argument_tail(command);
-    if (*args != '\0') {
-        *args++ = '\0';
-        args = cli_trim(args);
-    }
-    struct shell_alias *alias = bypass_alias_functions ? 0 : find_alias(command);
+    int quoted;
+    args = take_command_word(command, &quoted);
+    if (!args) return 127;
+    struct shell_alias *alias = bypass_alias_functions || quoted ? 0 : find_alias(command);
     if (alias != 0) {
         char alias_line[EXPANDED_LINE_MAX];
         size_t alias_length = 0;
@@ -5666,7 +5625,7 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         return run_function(function, args, cwd);
     }
     char *equals = strchr(command, '=');
-    if (equals != 0 && args[0] == '\0') {
+    if (!quoted && equals != 0 && args[0] == '\0') {
         *equals++ = '\0';
         if (!apply_assignment(command, equals)) {
             cli_puts("sh: bad assignment\n");

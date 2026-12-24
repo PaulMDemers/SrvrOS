@@ -124,21 +124,29 @@ def check_image():
     return image
 
 
+def app_exit(output, bundle):
+    # The client can print its startup line between writes by the desktop.
+    # Join only that known interruption. Still require the complete bundle
+    # launch and match the parent's exit status to the same child PID.
+    log = bytes(output).replace(b"\r\n", b"\n")
+    log = log.replace(b"deskterm: starting\n", b"")
+    marker = b"desktop-bundle: launched id=srvros." + bundle + b" root=/fat/apps/" + bundle.capitalize() + b".app\n"
+    start = log.rfind(marker)
+    if start < 0:
+        raise RuntimeError(f"missing desktop launch for {bundle!r}")
+    record = log[start + len(marker):].split(b"desktop-bundle: launched ", 1)[0]
+    child = re.search(rb"desktop-launch: app=\d+ pid=(\d+) ", record)
+    if not child:
+        raise RuntimeError(f"missing desktop launch PID for {bundle!r}")
+    return b"deskd: child-exit pid=" + child[1] + b" status=0 "
+
+
 def boot(qmp, wait, serial, evidence, output):
     from PIL import Image
 
     def shortcut(keys):
         qmp.call("human-monitor-command", {"command-line": "sendkey " + keys})
         time.sleep(.4)
-
-    def app_exit(bundle):
-        # The client and desktop can write overlapping serial messages
-        # during teardown. Match the parent's wait status for this client.
-        launch = output.rindex(b"desktop-bundle: launched id=srvros." + bundle + b" ")
-        child = re.search(rb"desktop-launch: app=\d+ pid=(\d+) ", output[launch:])
-        if not child:
-            raise RuntimeError(f"missing desktop launch PID for {bundle!r}")
-        return b"deskd: child-exit pid=" + child[1] + b" status=0 "
 
     def capture(name):
         time.sleep(1)
@@ -185,13 +193,13 @@ def boot(qmp, wait, serial, evidence, output):
     wait(b"/fat/bin/ls entry=", 30)
     wait(b"exited status=0", 30)
     capture("terminal")
-    terminal_exit = app_exit(b"terminal")
+    terminal_exit = app_exit(output, b"terminal")
     type_line(qmp, "srvapp open /fat/apps/Sketch.app")
     wait(b"desktop-bundle: launched id=srvros.sketch root=/fat/apps/Sketch.app", 30)
     wait(b"desksketch: loaded bundle welcome resource", 30)
     wait(b"deskd: commit", 30)
     capture("sketch")
-    sketch_exit = app_exit(b"sketch")
+    sketch_exit = app_exit(output, b"sketch")
     shortcut("ctrl-w")
     wait(sketch_exit, 30)
     type_line(qmp, "exit")

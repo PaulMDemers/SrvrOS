@@ -2,6 +2,46 @@
 
 ## Self-hosted developer tools
 
+### Native development foundation
+
+Base SrvrOS `703cf65de` and SrvrPorts `88f7a4c4`. Expand development
+workspace capacity, shell and runtime behavior, compiler dependency
+tracking and archive tooling. Check large source trees, incremental builds
+and native source preparation with disposable volumes. Keep the existing
+application and widget revisions. Scope is host and Q35 guest validation.
+
+The December 23 Q35 KVM bootstrap used the guest-built Git image from
+the preceding validation and local source snapshots. SrvrPorts
+`b887b621b` supplies the recipes and compilers. The guest exported a
+208 MiB UEFI USB image with SHA-256
+`9e7c59b2631ad644010928f82acd14213e8d93e7ddc3478d5ade63e404aec185`.
+All 3,592 onboard inputs matched independent staging. The image booted
+offline through Terminal and Sketch. With pinned release archives on
+a temporary checkout disk, the guest installed all 18 native packages.
+A separate offline boot checked receipts, rebuilt a flex scanner, saved
+a file with Nano, used SQLite, linked Lua and MPC clients, and rebuilt
+a Muon project after changing a header. Host and guest filesystem checks
+passed. Some live HTTPS transfers required a restart. Only QEMU was used.
+
+A second generation booted that image, cloned SrvrOS `3c88f2c2b`
+and its dependencies from GitHub onto one empty 1.5 GiB volume, built
+the complete SDK and exported the same USB bytes. The host checked
+11,589 Git blobs and all 3,592 onboard inputs after shutdown. A separate
+network boot cloned the pinned cJSON into RAM, compared a curl download
+to its checked-out license and rejected an unrelated CA.
+
+The GitHub-built image passed the 12,065-file persistence probe and
+built all 30 developer packages on a separate 1 GiB volume. On some
+launches OVMF did not enumerate the USB boot entry. The same image booted
+on retry. One installed-tool check reported an I/O error on a temporary
+file. Two repeat runs on fresh copies passed, including a repeat of the
+SQLite read followed by GCC. The cause of that error remains unconfirmed.
+
+A distinct two-source test reproduced an existing temporary-name collision
+with both linkers. With the driver from SrvrPorts `a16ef2d78` rebuilt
+inside SrvrOS, both links succeeded before and after reboot. The combined
+shell checks and filesystem checks passed again on the updated disk.
+
 ### Onboard Git over HTTPS
 
 Work on `039829b8f` covers the source SDK, native build, live image and

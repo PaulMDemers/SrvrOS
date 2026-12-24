@@ -331,6 +331,7 @@ static void prepare_system(void)
     install("git/git","bin/git");
     install("git/COPYING","licenses/Git");
     install("git/sha1dc/LICENSE.txt","licenses/sha1dc");
+    install("curl/curl","bin/curl");
     install("curl/COPYING","licenses/curl");
     put("system/commands",commands.data);
     put("system/files",files.data);

@@ -335,7 +335,7 @@
          /* The destination already owns a checksummed name run. Reuse its
 --- a/kernel/kernel/src/main.c
 +++ b/kernel/kernel/src/main.c
-@@ -4720,4 +4720,5 @@
+@@ -4724,4 +4724,5 @@
          boot_set_framebuffer_quiet(false);
          console_clear();
 +        console_write("srvros: native TinyCC kernel\n");

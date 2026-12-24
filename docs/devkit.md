@@ -14,6 +14,10 @@ also provides the network client and development libraries.
 Its launcher enables networking and virtio entropy on a separate copy of
 the full toolchain. The original disk and launch commands below stay offline.
 
+For installing selected ports from the live system's Git checkouts,
+see [Building native packages](../tools/portkit/README.md). That workflow
+keeps the installed programs and their receipts under `/out/local`.
+
 ## Use the complete toolchain
 
 The `all` profile fits the 24 packages on one 1 GiB disk. All programs
@@ -55,10 +59,13 @@ The OS and its `/build` volume are volatile. Exit the desktop and run
 launches reuse the working copy. Keep a backup when the VM is stopped.
 The launcher disables networking.
 
-The December 22 build leaves about 461 MiB free. The current exFAT
-driver also limits the number of files to 8,192 per volume. With
-7,093 files installed, allow for roughly 1,100 more files, including
-compiler outputs, temporary files and Git objects.
+The December 22 build leaves about 461 MiB free. That kernel has
+an 8,192-file limit per exFAT volume and the kit installs 7,093 files.
+New kernels share a 32,768-node VFS pool across all mounted trees,
+including files, directories, boot files and transient sidecar nodes.
+Allow for source checkouts, Git objects, compiler output and space for
+the next metadata update. Larger workspaces may exceed the mount
+limits of older kernels. Back them up before changing boot images.
 
 ### Prepare a new working copy
 
@@ -155,7 +162,7 @@ port's manifest for its supported options and omissions.
 | --- | --- |
 | `all` | Combine the default tools, GDB and the C++ suite on one 1 GiB volume. |
 | `git nano` | Build the editor and local version control, edit a file through a PTY and merge local branches. |
-| `python3` | Compile the static CPython interpreter and run a file and JSON test. |
+| `python3` | Build CPython with static zlib and SQLite support, then check compression and database persistence. |
 | `byacc awk lua jq sqlite` | Generate the awk parser with the rebuilt byacc, run script samples and reopen a database. |
 | `dash m4 flex bison` | Exercise shell control flow, macros and generated scanner and parser code. |
 | `dash m4 perl autoconf automake` | Build miniperl and static extensions from C, then exercise the Autotools scripts. |
@@ -164,6 +171,24 @@ port's manifest for its supported options and omissions.
 | `ninja` | Build upstream Ninja with GCC and uClibc++ and exercise cleaning and rebuilding a C program. |
 | `cmake` | Build the CMake 2.8 bootstrap with GCC and use Unix Makefiles on a demo project. |
 | `gdb` | Inspect a C object's symbols, disassemble a function and evaluate an expression. Live process debugging is unavailable. |
+
+### Additional releases
+
+The `all` selection uses bundled sources only. Use
+`DEVKIT_TOOLS="all bash bsdtar binutils mpc"` to add six packages.
+MPC brings in MPFR and GMP. Each optional port expects its original
+release archive on the host when staging. Set the absolute paths in
+`SRVROS_BASH_ARCHIVE`, `SRVROS_BSDTAR_ARCHIVE`, `SRVROS_BINUTILS_ARCHIVE`,
+`SRVROS_GMP_ARCHIVE`, `SRVROS_MPFR_ARCHIVE` and `SRVROS_MPC_ARCHIVE`.
+The [catalog](../ports/srvros/portkit/catalog.h) lists filenames and digests.
+Use a new kernel with the larger VFS and shell argument limits.
+
+Bash runs scripts, and bsdtar creates and reads compressed archives.
+Selecting both GCC and Binutils enables `gcc -fuse-ld=bfd` and runs
+a debug line check using `addr2line`. See the [native module guide](native-modules.md)
+for the supported subset of shared linking.
+
+### Disk sizing
 
 GDB, GCC, Ninja and CMake are optional, large builds. For example, choose
 `DEVKIT_TOOLS="ninja cmake"` on a fresh volume. This includes the GCC
@@ -207,6 +232,39 @@ Use one such disk per session. Each image reserves the same range and
 stores absolute paths. Before shutdown, check `fsck /devkit` and `sync`.
 Confirm the next mount reports `mode=rw` before doing more work.
 
+## Optional GNU tools
+
+The default developer disk and `all` still use the bundled releases.
+Request [Bash](../ports/srvros/bash/PORT.md) and
+[Binutils](../ports/srvros/binutils/PORT.md) explicitly. These require
+additional sources. Use the pinned local archives for an offline run.
+
+```sh
+export SRVROS_BASH_ARCHIVE=/absolute/path/bash-5.3.tar.gz
+export SRVROS_BINUTILS_ARCHIVE=/absolute/path/binutils-2.24.tar.bz2
+tools/host-env.sh make smoke-devkit SELFHOST_KVM=1 DEVKIT_TOOLS='bash binutils meson' \
+  SELFHOST_USB_IMG=path/to/current/srvros.img DEVKIT_EVIDENCE=build/review/gnu-tools
+```
+
+Use a new evidence directory. Keep the archive paths absolute.
+The installed commands include `bash`, `gas`, `gld`, `c++filt` and
+`addr2line`. The system shell and SDK drivers retain their ordinary names.
+The Bash test requires the kernel character device described below.
+The compiler supports [single-object dependency files](../ports/srvros/tinycc/PORT.md#header-dependencies).
+Use `cc -MMD -MF foo.d -c -o foo.o foo.c` and `-include foo.d` in GNU Make.
+
+The optional numeric libraries form a dependency chain. Selecting `mpc`
+also selects `mpfr` and `gmp`. Supply the verified archives described in
+the [GMP](../ports/srvros/gmp/PORT.md), [MPFR](../ports/srvros/mpfr/PORT.md)
+and [MPC](../ports/srvros/mpc/PORT.md) manifests using `SRVROS_GMP_ARCHIVE`,
+`SRVROS_MPFR_ARCHIVE` and `SRVROS_MPC_ARCHIVE`. Headers and static archives
+install into the developer SDK. Link with `-lmpc -lmpfr -lgmp` in that order.
+
+The new system shell accepts up to 127 arguments after an external
+command, including when using `exec`. The 256-byte input line, expanded
+line and command environment limits still apply. Shell functions have
+a separate, smaller parameter limit.
+
 ## Developer library and compiler limits
 
 The developer libc uses free lists grouped by size. The small system heap
@@ -215,12 +273,22 @@ Byacc with the awk grammar exceed it. The host regression allocates 40,000
 live blocks, releases them out of order and checks that their space can be
 reused. Both allocators still depend on the process address space.
 
-For configure scripts that open `/dev/null`, the developer library supplies
-an empty input pipe or a new, unlinked output file on the developer volume.
-This gives redirected commands real descriptors. Output uses temporary
-disk space and is subject to file-size limits. The adapter only covers
-the exact path and the developer runtime.
+The kernel provides `/dev/null` as a character device with mode `0666`.
+Reads return EOF and writes discard their bytes without using disk space
+or consuming the regular-file size budget. Shell redirects and configure
+scripts can use it before mounting a developer volume. Descriptors survive
+`dup2` and inheritance, with the usual close-on-exec rules.
 
-The kernel's regular write buffer is limited to 16 MiB. The development
+For older boot images missing the device, the opt-in developer libc still
+handles the exact path `/dev/null` with an empty input pipe or an unlinked
+output file on the developer volume. That fallback uses temporary disk space
+and remains subject to file-size limits. Rebuild statically linked programs
+against the updated libc to pick up native device handling.
+
+Ordinary writes now buffer up to 128 MiB per file, subject to available
+contiguous memory. Growth can temporarily require both the old and new
+allocation. At the final growth step that can total 249.5 MiB.
+Large copies can delay interrupts. The heap can reuse freed blocks and
+retains its backing pages. Prefer streaming I/O for large sequential outputs. The development
 compiler uses append streams for large ELF links. The linker produces a
 private temporary file and only publishes it after a successful close.

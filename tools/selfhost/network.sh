@@ -19,6 +19,8 @@ cd ../system/mbedtls
 /fat/bin/sh build.sh
 cd ../curl
 /fat/bin/sh build.sh
+/fat/bin/sh cli.sh onboard
+echo SELFHOST_CURL_HTTPS
 cd ../git
 /fat/bin/sh build.sh
 echo SELFHOST_GIT_HTTPS

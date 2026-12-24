@@ -41,7 +41,7 @@ struct dirent *readdir(DIR *dir) {
     if(!result) return NULL;
     memset(&dir->entry,0,sizeof(dir->entry));
     dir->entry.d_ino=entry.inode;
-    dir->entry.d_type=entry.type==1?DT_DIR:entry.type==2?DT_LNK:DT_REG;
+    dir->entry.d_type=entry.type==1?DT_DIR:entry.type==2?DT_LNK:entry.type==3?DT_CHR:DT_REG;
     memcpy(dir->entry.d_name,entry.name,strlen(entry.name)+1);
     return &dir->entry;
 }

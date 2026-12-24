@@ -20,7 +20,18 @@ test sources `/devkit/sdk/env.sh`, uses the installed commands by name
 and passes a freshly compiled GCC object to GDB. The source build and
 the reboot each use one writable virtio drive. The test runs offline.
 Use `python3 tools/test_devkit_metadata.py --full` to check the FAT,
-bitmap and inode layout with a temporary 1 GiB disk.
+bitmap and inode layout on temporary 1 GiB developer and 1.5 GiB checkout volumes.
+
+Run `tools/host-env.sh make smoke-portkit SELFHOST_KVM=1` with a current
+`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test compiles and loads a self-contained module, checks a long
+compiler argument list, and installs
+12,000 empty files on a disposable exFAT workspace, exercises /dev/null,
+writes and truncates a 24 MiB file, and uses a generated dependency file
+to rebuild a C program after changing its header. Check both boots, the
+persisted executable and the full output bytes. Use `make test-native-modules` for the
+Linux x86-64 loader and cross-link checks. Use
+`make smoke-git-selfhost-single` for the one-volume version of the live
+GitHub test below. Its boot image needs the larger exFAT file capacity.
 
 For the [Git HTTPS client](git-https.md), run `python3 tools/test_git_https.py`
 on Linux and `tools/host-env.sh make smoke-git-https SELFHOST_KVM=1` with
@@ -34,13 +45,19 @@ The [live GitHub source build](git-https.md#building-srvros-from-github)
 is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
 with a self-hosted `SELFHOST_USB_IMG` containing `/fat/bin/git` and a
 new `GIT_SELFHOST_DIR`. Starting with two fresh exFAT volumes, the
-guest clones the published HEAD, six matched gitlinks and three
+guest clones the published HEAD, seven matched gitlinks and three
 pinned upstream dependencies. It hashes the GCC, GDB and Python
 archives, builds the source preparation tool and rebuilds the USB image.
 Check both filesystems, project and submodule blobs, system trust and
 onboard inputs. The offline UEFI boot checks CA service configuration,
-catalog controls, compiler, Git and desktop. A separate network boot
+catalog controls, compiler, Git, curl and desktop. A separate network boot
 clones the pinned cJSON revision into RAM without either data disk.
+It checks the curl download against the Git copy and tests CA rejection.
+
+Use [the live package checks](../tools/portkit/README.md#tests-from-the-srvros-checkout)
+after the single-volume run to exercise source verification, native compilation,
+installation and an offline reboot on a private copy. `--fetch` includes
+the seven external releases and enables networking during the first boot.
 
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 
