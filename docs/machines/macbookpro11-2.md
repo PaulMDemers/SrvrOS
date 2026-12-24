@@ -10,6 +10,44 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Takeover with a pending transfer · 23 December 2026
+
+**Cooperative takeover passed in Q35. Native BCM4360 attachment, DMA
+and reset remain blocked.** Main `a26ab96ac` is included through
+`a10591560`. The three companion pins are unchanged. Reviewed the
+Air6,1 and Pro12,1 work. The Pro11,2 changes cover the isolated
+controller, its tests and offline recovery audit. No native image,
+boot selection or recovery change.
+
+At `a12febd46` the [takeover test](macbookpro11-2-bcm4360-reset-trial.md#takeover-with-outstanding-work-in-q35)
+started with a working mapping and the next write in flight. The
+old owner completed the transfer and released the device after
+guest interrupt service. Revocation preserved the other device's
+DMA and vector 113. Cutting off bus mastering early left a completion
+flag without the expected bytes. Killing the controller allowed an
+old write and interrupt to arrive later. Restoring bus mastering after
+retirement still allowed compatibility MSI. Keep the fence and retain
+all resources through VM destruction.
+
+At `b85f816ea` the [archive audit](macbookpro11-2-bcm4360-reset-trial.md#limits-of-the-saved-pro-handoff)
+rechecked 62 samples from 31 held sessions and preserved the previous
+recovery results. The last read preceded fence entry by 5,804–6,019 µs.
+Neither the invalidation queue nor post-fence remapper state was
+observed. Firmware release and retirement of earlier work remain unknown.
+
+All 72 VM cases agreed across regular and ASan/UBSan builds. The new
+host tests interrupted 279 operations. The first audit run lost the
+specific GSTS error in two PMU tests. Restoring the bracket check
+kept that diagnosis. All 218 Pro Python tests, PCI, I/O APIC, owner,
+attachment, preservation, Wi-Fi and documentation checks passed.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Test a four-level mapping with delayed invalidation work and explicit
+visibility checks in disposable fixtures. The Mac still needs verified
+firmware and peer ownership, continuous DMA and interrupt containment
+including aliases and shared GSI 18, an independent stall exit and
+evidence of full reset or supply removal. No physical trial pending.
+
 ### Selective retirement and peer recovery · 23 December 2026
 
 **Selective retirement passed in Q35. Continuous native DMA and

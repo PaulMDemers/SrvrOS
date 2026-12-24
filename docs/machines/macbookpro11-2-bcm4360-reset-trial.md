@@ -10,7 +10,8 @@ device access stalls. No trial image or boot authorization is provided.
 ## Interrupt and remapper audit
 
 23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
-now checks the PCI interrupt state and both ends of both VT-d samples.
+checks the PCI interrupt state and independently decodes both twelve-word
+VT-d samples. Both must match the saved interpretation and unit profile.
 The archive contains 33 distinct attempts with matching snapshot hashes.
 Two refused before the Command write. Of the 31 held sessions, RP03
 Device Status was 0x11 in 24 and 0x10 in seven. All 31 entered with
@@ -19,7 +20,7 @@ MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
 masked INTx at the checks. Neither pin numbering nor a masked interrupt
 establishes exclusive ownership.
 
-All 62 sample pairs on the include-all unit bracketed the reads with
+All 62 passes on the include-all unit bracketed the reads with
 GSTS 0x41000000. Translation, queued invalidation and interrupt
 remapping were disabled at those samples. Table pointer status alone
 cannot establish effective isolation. No evidence covers earlier posted
@@ -245,7 +246,7 @@ SrvrOS cannot inherit Linux's ownership.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35` on Linux x86-64.
 The [freestanding controller](../../kernel/diagnostics/pro112_isolation.c)
-requires the cold Q35 register profile. It installs empty DMA and
+requires the cold Q35 register profile for installation. It installs empty DMA and
 interrupt tables, enables queued invalidation, verifies the latched queue
 address and submits global context, IOTLB (read/write drains) and
 interrupt cache invalidations followed by a fenced completion write.
@@ -400,8 +401,8 @@ fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
-suite runs 19 base cases, 12 No Op cases, 12 disk cases and ten
-selective retirement cases. It builds a ROM for interrupt service.
+suite runs 72 cases across five groups, with 19 base cases, 12 No Op
+cases, 12 disk cases, ten selective retirements and 19 takeovers. It builds a ROM for interrupt service.
 No assigned device or persistent disk is involved.
 
 #### Retire USB DMA and interrupt entries in Q35
@@ -514,6 +515,69 @@ publication. In all four cases the peer completed another transfer
 and interrupt with the exact partial or completed table image retained.
 This is a simulated late write and process failure. It cannot qualify
 a physical stall exit. No context, vector or data page was reused.
+
+#### Takeover with outstanding work in Q35
+
+The [takeover test](../../tools/test_pro112_takeover_q35.py) starts
+with a cooperative emulated owner. The cold installer must refuse both
+latched pointers alone and a working remapper. A separate retirement
+entry accepts only the exact active Q35 profile, both queue indexes at
+64, no faults and a byte comparison of all twelve pages. An advanced
+producer, an extra interrupt entry or an old completion in the second
+slot stops the handoff before any change. The first pointer test stopped
+on the root address because it equaled the interrupt pointer command.
+The corrected setup checks both register and value and verifies GSTS.
+
+1. The old owner transfers a first word through requester 0200 and
+   submits a second write before handoff. The supervisor checks the
+   busy engine, the first word and the empty second destination. Both
+   words identify this handoff. Only the old owner can finish its work.
+2. Require both words, the source flag and pending vector 97. The guest
+   services the interrupt and issues EOI. The old owner clears the source,
+   disables MSI and bus mastering and releases control. Missing EOI,
+   stale generation, missing release and a transient re-enable all fail.
+3. The controller rechecks the release and memory while clearing the old
+   interrupt entry, context and mapping. Its only remapper write advances
+   the prepared queue to 128. Check the device context, domain 1 IOTLB
+   and index 0 interrupt invalidations through a fresh wait at a separate
+   address. The root, peer domain and peer vector 113 stay in place.
+   Requester 0030 completes a transfer at the same I/O addresses backed
+   by different pages. All pages and vectors stay reserved until VM exit.
+
+**An idle device and a completion flag were insufficient.** Clearing bus
+mastering early left EDU status 0x100 with the second word missing.
+Stopping the controller process while the write was pending allowed the
+write and interrupt to arrive after it stopped. Separate stops after the
+first two clears and after tail submission left partial or completed
+state intact. The peer still worked in both cases. A lost acknowledgement
+and an injected late buffer change also prevented reuse or retry.
+
+In independent VMs after retirement, re-enabling the old requester
+produced fault 2 for DMA and 0x22 for remappable MSI. The guest still
+handled compatibility MSI with bus mastering restored. It saw no second
+delivery with bus mastering off. These are observations of Q35 under one
+supervised writer. They cannot exclude other hardware interrupt paths.
+The host tests interrupt 279 operations and alter 128 observation bits
+and 384 inherited register bits. The exact Pro capability profile fails
+before the first change.
+
+#### Limits of the saved Pro handoff
+
+Across all 31 held sessions the two include-all passes agreed within
+each boot. All 62 had the same nonzero page-aligned RTADDR value.
+The [decoder](../../tools/haswell_vtd_capability_audit.py) reports a
+39-bit maximum guest address width, a 48-bit adjusted walk and no
+page-walk coherency. The Q35 mapping uses a 39-bit adjusted walk.
+The Pro's GSTS 0x41000000 matches neither a cold install nor the
+active cooperative case. Repeated register values cannot identify
+the loaded tables or establish their ownership. No table was walked.
+
+The saved reads omit IRTA, IQA, IQH, IQT and FSTS. No sample covers
+the interval after fencing. There is no firmware release, record of
+pending jobs or proof of prior DMA and interrupt retirement. A four-level
+fixture must address table visibility and outstanding queue work before
+considering any native implementation. The shared interrupt, peer
+inventory and independent stall and reset requirements still apply.
 
 #### Ubuntu peer inventory and reset scope
 
