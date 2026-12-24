@@ -55,6 +55,27 @@ static void runtime_file(const char *path)
     prefix(dst,ends(path,".c")?"#include \"compat.h\"\n":"");
 }
 
+/* Build the small command-line runtime from the same sorted batches as
+ * libc. A mixed batch may contain package or desktop code. Recompile only
+ * its selected units rather than pulling their neighbours into init. */
+static const char *base_objects="../bootstrap/crt.o";
+
+static int base_unit(const char *path)
+{
+    const char *name=leaf(path);
+    return starts(name,"posix_") || !strcmp(name,"mem.c") || !strcmp(name,"sys.c") ||
+        !strcmp(name,"signal_runtime.c") || !strcmp(name,"newlib_syscalls.c") || !strcmp(name,"mouse.c");
+}
+
+static void base_group(const char *object,char **files,int n)
+{
+    int whole=1;
+    for (int i=0;i<n;i++) if (!base_unit(files[i])) whole=0;
+    if (whole) base_objects=fmt("%s ../bootstrap/%s",base_objects,object);
+    else for (int i=0;i<n;i++) if (base_unit(files[i]))
+        base_objects=fmt("%s ../%s",base_objects,files[i]);
+}
+
 #define SEED "\t$(CC_PREFIX)cc -I../include "
 static void bootstrap_group(struct list *mk, const char *target, const char *dir)
 {
@@ -63,8 +84,11 @@ static void bootstrap_group(struct list *mk, const char *target, const char *dir
     if (!n) fail("missing runtime",dir);
     add(mk,"build-%s:\n",target);
     for (int i=0;i<n;i+=7) {
-        add(mk,SEED "-I. -r -o %s%s.o",target,n>7?fmt("%d",i/7):"");
-        for (int j=i;j<i+7 && j<n;j++) add(mk," %s",files[j]+10);
+        const char *object=fmt("%s%s.o",target,n>7?fmt("%d",i/7):"");
+        int count=n-i<7?n-i:7;
+        if (!strcmp(target,"libc")) base_group(object,files+i,count);
+        add(mk,SEED "-I. -r -o %s",object);
+        for (int j=i;j<i+count;j++) add(mk," %s",files[j]+10);
         add(mk,"\n");
     }
     if (n>7) {

@@ -537,12 +537,12 @@
 +#define syscall4 srv_syscall4
  static size_t strlen(const char *text) {
      size_t length = 0;
-@@ -525,4 +498,5 @@
+@@ -546,4 +519,5 @@
  
  static int system_main(void) {
 +    write_text("init: guest-built system\n");
-     int log_fd = open_init_log();
-     uint64_t status = 0;
+     if (!recover_system_packages()) {
+         write_text("init: services stopped. Inspect the volume and run srvpkg system recover before reboot.\n");
 --- a/system/userspace/profile/memory.c
 +++ b/system/userspace/profile/memory.c
 @@ -1,3 +1,4 @@
@@ -557,6 +557,17 @@
 +#include "expr.h"
  #include <unistd.h>
  #include <errno.h>
+--- a/system/userspace/srvpkg/browser.c
++++ b/system/userspace/srvpkg/browser.c
+@@ -10,5 +10,7 @@
+ #include <srvros/sys.h>
+ #include <pthread.h>
+-#include <stdatomic.h>
++typedef volatile int atomic_int;
++#define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
++#define atomic_load_explicit(p,o) __atomic_load_n(p,o)
+ #include <stdio.h>
+ #include <stdlib.h>
 --- a/system/userspace/srvpkg/review.c
 +++ b/system/userspace/srvpkg/review.c
 @@ -8,5 +8,7 @@
