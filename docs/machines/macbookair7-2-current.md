@@ -3,6 +3,15 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 physical FAT16 and ext trial preparation
+
+On `device/macbookair7-2/usb-fat16-ext` after `2b5a99570`, test whether
+the Air can write, flush, remount and read back four clean partitions
+on one identified spare. Extend the opt-in USB diagnostic and its QEMU
+fixture. Keep the ordinary kernel unchanged. Require four distinct volume
+IDs and exact geometry before writing. Abort on any mismatch, preserve
+the workspace and recovery, then verify the result independently in Ubuntu.
+
 ## December 24 removable FAT16 and ext writes
 
 **QEMU and host evidence only.** Branch `device/macbookair7-2/usb-fat16-ext`
