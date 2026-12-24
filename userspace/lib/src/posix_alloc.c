@@ -835,7 +835,13 @@ int clearenv(void) {
     return 0;
 }
 
+#ifdef SRVROS_DEVKIT_HEAP
+/* Native C++ tools register static destructors across many translation
+ * units. GCC 14 alone exceeds the compact runtime's table during startup. */
+static void (*atexit_handlers[256])(void);
+#else
 static void (*atexit_handlers[16])(void);
+#endif
 static size_t atexit_count;
 
 int atexit(void (*function)(void)) {

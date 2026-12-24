@@ -116,6 +116,7 @@ static int usage(int error) {
           "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg clean\n"
           "       srvpkg remove PACKAGE-ID\n"
+          "       srvpkg publisher-policy FILE SHA256\n"
           "       srvpkg trust PUBLIC-KEY-FILE PUBLISHER\n", error ? stderr : stdout);
     return error;
 }
@@ -309,6 +310,13 @@ int main(int argc, char **argv) {
     int verify = argc == 3 && !strcmp(argv[1], "verify");
     int install = argc == 3 && !strcmp(argv[1], "install");
     int remove = argc == 3 && !strcmp(argv[1], "remove");
+    if (argc == 4 && !strcmp(argv[1], "publisher-policy")) {
+        if (!home) return fail("An active persistent profile is required.");
+        const char *error = package_policy(home, argv[2], argv[3]);
+        if (error) return fail(error);
+        puts("Applied publisher policy.");
+        return 0;
+    }
     int trust = argc == 4 && !strcmp(argv[1], "trust");
     int list = argc == 2 && !strcmp(argv[1], "list");
     int rollback = argc == 3 && !strcmp(argv[1], "rollback");
