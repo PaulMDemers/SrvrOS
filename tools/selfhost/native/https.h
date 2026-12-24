@@ -21,7 +21,11 @@ static void prepare_curl(void)
     extract("COPYING",CURL "COPYING");
     for (unsigned i=0;i<entries;i++) {
         struct member *m=&members[i];
-        if (ends(m->name,".h") && (starts(m->name,"include/curl/") || starts(m->name,"lib/")))
+        int library_header=ends(m->name,".h") &&
+            (starts(m->name,"include/curl/") || starts(m->name,"lib/"));
+        int command_input=starts(m->name,"src/") && (ends(m->name,".c") || ends(m->name,".h")) &&
+            strcmp(m->name,"src/curlinfo.c") && strcmp(m->name,"src/tool_hugehelp.c");
+        if (library_header || command_input)
             save(fmt(CURL "%s",m->name),m->data,m->size);
     }
     struct list script={0};
@@ -40,6 +44,8 @@ static void prepare_curl(void)
     put(CURL "build.sh",script.data);
     apply_patch(PORT "curl/srvros.patch",CURL);
     copy(PORT "curl/curl_config.h",CURL "lib/curl_config.h");
+    copy(PORT "curl/cli/main.c",CURL "main.c");
+    copy(PORT "curl/cli/build.sh",CURL "cli.sh");
 }
 
 static void git_zlib(const char *path)

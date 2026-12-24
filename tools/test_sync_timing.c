@@ -113,13 +113,13 @@ static void snapshot_tests(void) {
  assert(!observed.records[0].worst.content.worst.dirty_after);
  struct sync_content_prefix bad[13];for(unsigned i=0;i<13;i++)bad[i]=p;
  bad[0].valid=0;bad[1].valid=2;bad[2].end_generation=11;
- bad[3].live_size=65535;bad[4].live_size=16u*1024u*1024u+1;
+ bad[3].live_size=65535;bad[4].live_size=PROCESS_WRITE_BUFFER_MAX+1;
  bad[5].committed_size=65535;bad[6].committed_size=65537;
  bad[7].append_calls=1;bad[8].append_bytes=1;
  bad[9].end_generation=13;bad[9].append_calls=1; /* Missing appended byte. */
  bad[10].end_generation=13;bad[10].append_calls=1;bad[10].append_bytes=65537;bad[10].live_size=131073;
  bad[11].end_generation=14;bad[11].append_calls=1;bad[11].append_bytes=1;bad[11].live_size=65537;
- bad[12].committed_size=16u*1024u*1024u+1;
+ bad[12].committed_size=PROCESS_WRITE_BUFFER_MAX+1;
  for(unsigned i=0;i<13;i++)assert(!snapshot_observation(&bad[i],true,false));
  assert(!snapshot_observation(0,true,false));
  assert(!snapshot_observation(&p,true,true));

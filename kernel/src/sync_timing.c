@@ -1,3 +1,4 @@
+#include <srvros/file_buffer.h>
 #include <srvros/sync_timing.h>
 #include <srvros/commit_wait_timing.h>
 #include <srvros/timer.h>
@@ -105,8 +106,8 @@ void sync_timing_content_io(unsigned role,unsigned kind,uint64_t bytes,uint64_t 
 }
 static bool content_prefix_valid(const struct sync_content_prefix *p,bool ok,bool dirty_after) {
     if(!p || p->valid!=1 || p->end_generation<p->start_generation ||
-       p->live_size<content_current.size || p->live_size>16u*1024u*1024u ||
-       p->committed_size>16u*1024u*1024u ||
+       p->live_size<content_current.size || p->live_size>PROCESS_WRITE_BUFFER_MAX ||
+       p->committed_size>PROCESS_WRITE_BUFFER_MAX ||
        p->append_calls!=p->end_generation-p->start_generation ||
        p->append_bytes!=p->live_size-content_current.size ||
        ((!p->append_calls)!=(!p->append_bytes)) ||

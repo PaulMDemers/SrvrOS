@@ -33,7 +33,9 @@ def static_elf():
 class PackageTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.directory = tempfile.TemporaryDirectory(prefix="srvpkg-tests-")
+        # Native profile and app-store paths must fit the guest limits,
+        # even when the build uses a deeply nested TMPDIR for disk images.
+        cls.directory = tempfile.TemporaryDirectory(prefix="srvpkg-tests-", dir="/tmp")
         cls.addClassCleanup(cls.directory.cleanup)
         root = Path(cls.directory.name)
         cls.signing_key, cls.public_key = root / "private.pem", root / "public.pem"

@@ -287,6 +287,12 @@ static void initramfs(void) {
 #ifdef SRVROS_CA_POLICY
     member("./etc/ssl/ca-update.conf","initramfs/etc/ssl/ca-update.conf",0444);
 #endif
+#ifdef SRVROS_SYSTEM_PUBLISHER
+    member("./etc/srvpkg-system.pub","initramfs/etc/srvpkg-system.pub",0444);
+#endif
+#ifdef SRVROS_SYSTEM_REPOSITORY
+    member("./etc/srvpkg-system.conf","initramfs/etc/srvpkg-system.conf",0444);
+#endif
 #endif
     member("./init","bin/init",0755);
     member("./sh","bin/sh",0755);

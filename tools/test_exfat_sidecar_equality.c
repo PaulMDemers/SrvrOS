@@ -129,13 +129,13 @@ int main(void){
  oom=false;assert(reserve_metadata(&m,1));assert(m.metadata_node_capacity==EXFAT_NODE_BLOCK);
  const struct vfs_node **saved=m.metadata_nodes;uint64_t capacity=m.metadata_capacity;
  oom=true;assert(!reserve_metadata(&m,EXFAT_NODE_BLOCK+1));assert(m.metadata_nodes==saved && m.metadata_capacity==capacity);
- oom=false;assert(!reserve_metadata(&m,UINT64_MAX));assert(reserve_metadata(&m,EXFAT_MAX_FILES+EXFAT_MAX_DIRS));
+ oom=false;assert(!reserve_metadata(&m,UINT64_MAX));assert(reserve_metadata(&m,VFS_MAX_NODES));
  /* Reverse, equal and zero-length pointer sets exercise heap boundaries. */
  struct vfs_node nodes[3]={{.path="/vol/z"},{.path="/vol"},{.path="/vol/a"}};
  const struct vfs_node *order[]={nodes,nodes+1,nodes+2};metadata_sort(order,3);
  assert(order[0]==nodes+1 && order[1]==nodes+2 && order[2]==nodes);
  metadata_sort(order,3);metadata_sort(order,0);metadata_sort(order,1);
- unsigned count=EXFAT_MAX_FILES+EXFAT_MAX_DIRS;
+ unsigned count=VFS_MAX_NODES;
  struct vfs_node *many=calloc(count,sizeof(*many));char (*paths)[32]=calloc(count,sizeof(*paths));assert(many && paths);
  for(unsigned i=0;i<count;i++) {
   unsigned value=(i*7919u)%count;snprintf(paths[i],32,"/vol/%08u",value);
