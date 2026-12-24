@@ -6094,3 +6094,28 @@ passed after it. The synthetic host and Q35 timing fixtures passed
 and the Home kernel linked. The fixed recorder awaits physical
 verification. The original peak remains unattributed. No display
 limits, app defaults, scheduler or hardware policy changed.
+
+### 2026-12-24 · Air ownership audit
+
+On `device/macbookpro12-1/home-acceptance` at `9079c2a22`, compare
+the Air7,1 and Air7,2 Home prerequisites on main `cc7b0298d` with the
+Pro private pair in PR #672 at `38aeff887`. Trace the actual boot
+chain and the desktop separately. Check the host adapters against
+archived Pro observations. Stop before any native ownership change.
+This is a documentation and offline testing task only.
+
+The [audit and reproduction steps](macbookpro12-1-air-ownership.md)
+trace two different lifetimes. Both Air Home paths first require an
+early single-image round trip with peer VT-d active, ten downstream
+bus masters stopped and a reset-backed engine epoch. The later
+desktop rotates two driver-owned images after restoring peer state.
+The standard Pro has no equivalent takeover. Keep its native path
+closed. Do not extend the wake-only firmware agreement to writes.
+
+Both Air scanout and desktop host suites, peer controls, Pro private
+memory, mapping and pipeline fixtures and 32 Python tests passed.
+All 15 Pro archives replayed with zero grants. The Air host runs
+also kept the passive obligation mask at 255 after a successful
+reset. The next decision is whether an alternate early owner can
+prove submission and peer exclusion without the prohibited operations.
+No driver edits, VM trial, boot staging or native changes.
