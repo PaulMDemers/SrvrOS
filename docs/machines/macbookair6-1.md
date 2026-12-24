@@ -1,5 +1,31 @@
 # MacBookAir6,1 — local bring-up
 
+## Attended USB boot through Ubuntu GRUB
+
+On December 24 the operator reached GRUB and saw no USB entry. The
+Option-based launcher had verified the two drives but had never added
+one. Both existing SrvrOS entries select internal releases. Ubuntu
+returned with an empty next entry and unchanged recovery manifests.
+The launch and return records are under the local Air6,1 trial directory
+`usb-hub-20261224`. No SrvrOS boot or physical hub transfer was proved.
+
+Scope on `7ee349d83` is the two-drive launcher and its Ubuntu GRUB
+checks. Test a separate chainloader entry against the rehearsed USB
+image, preserve both internal entries and Ubuntu's default, and stop
+on ambiguous media or a pending selection. The next hardware checkpoint
+is the GRUB USB handoff and the SrvrOS monitor's two-drive listing.
+
+The [updated launcher](../tools/selfhost_pair_trial.py) was rehearsed
+with the installed Ubuntu GRUB EFI binary, the host's custom include and
+recovery menu snippets, a disposable environment block and an Ubuntu
+default marker in QEMU. Explicitly setting the GRUB root to the USB
+partition fixed a Limine missing-entry panic in this fixture. The
+one-shot boot reached the monitor with two virtual disks. The next boot
+selected the default marker. A missing disk produced a diagnostic.
+Manual selection with the guest-written second stick alone reached the
+monitor too. The live generated menu requires a privileged check from
+Ubuntu Terminal. No live one-shot was armed in this rehearsal.
+
 ## Self-hosted developer tools
 
 ### GitHub rebuild and complete package checks

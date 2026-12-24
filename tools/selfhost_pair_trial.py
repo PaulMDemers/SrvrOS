@@ -16,6 +16,8 @@ import tempfile
 
 from gi.repository import Gio, GLib
 
+import selfhost_pair_grub as grub
+
 # The writer places 33 sectors of backup metadata at the end of the medium.
 IMAGE_BYTES = 208 << 20
 HEADER = 34 * 512
@@ -81,6 +83,14 @@ def inventory(config):
         sysdir = Path("/sys/class/block")/disk["name"]
         disk["sequence"] = int((sysdir/"diskseq").read_text())
         result[serial] = disk
+
+    # GRUB searches all visible media by FAT UUID, including internal disks.
+    def matches(d):
+        same = (d.get("uuid") or "").upper() == config["esp_uuid"].upper()
+        return int(same) + sum(matches(child) for child in d.get("children", []))
+
+    require(sum(matches(d) for d in disks) <= 1,
+            "Duplicate EFI volume ID. Keep only the USB you intend to boot.")
     return result
 
 
@@ -177,26 +187,41 @@ def recovery(config):
     return entries
 
 
-def card(config):
+def launcher():
+    return "~/Desktop/" + Path(sys.argv[0]).name
+
+
+def card(config, option=False):
     count = config["sectors"]
+    first = ("Hold Option and choose external EFI Boot." if option else
+             "Leave Option released. GRUB selects SrvrOS USB trial once.")
+    second = ("Hold Option and choose external EFI Boot." if option else
+              "Select SrvrOS USB trial manually in GRUB within five seconds.")
+    checksum = ""
+    if config.get("cksum"):
+        checksum = f"""
+   run /fat/bin/cksum /build/sdk/system/srvros.img
+   STOP unless the result starts with {config['cksum']} {IMAGE_BYTES}."""
     return f"""
-PHOTOGRAPH THIS CARD. Use AC power. Keep both drives connected until off.
-1. Hold Option at startup. Choose the USB EFI Boot entry. At srv> type
-   block
+PHOTOGRAPH THIS CARD. Use AC. Boot {config['seed'][-4:]}, blank target {config['target'][-4:]}.
+1. {first}
+   Skip current and previous. At srv> type block
    Expect TWO usb disks with {count} blocks each and ONE usbNp1.
    The disk WITH p1 is the seed. STOP if unsure. Photograph the listing.
 2. Type
    run /fat/bin/sh /build/sdk/rebuild.sh usb
-   Wait for USB complete, SELFHOST_COMPLETE and status=0. Photograph it.
+   Wait for USB complete, SELFHOST_COMPLETE and status=0. Photograph it.{checksum}
 3. Type block again. Use ONLY the line for the disk WITHOUT a partition.
    If usb0p1 exists and usb1 is empty:  usbwrite usb1 {count} ERASE
    If usb1p1 exists and usb0 is empty:  usbwrite usb0 {count} ERASE
    Wait for usbwrite: verified and the prompt. Photograph it. Type poweroff
 4. Only when off, remove the FIRST stick ({config['seed'][-4:]}). Keep {config['target'][-4:]}.
-   Hold Option, boot EFI Boot. Type block, then fsck /build, then fsck /fat
-   Photograph the single USB disk and clean check. Type reboot for Ubuntu.
-5. Run ~/Desktop/test-srvros-usb again with only {config['target'][-4:]} to verify it.
+   {second}
+   Type block, then fsck /build, then fsck /fat
+   Photograph the single USB disk and clean checks. Type reboot for Ubuntu.
+5. With only {config['target'][-4:]} run {launcher()} to verify and finish.
 On error, photograph the last screen. Do not repeat a partial write.
+Return to Ubuntu and run {launcher()} --report
 If poweroff fails, reboot to Ubuntu and shut down before removing a drive.
 Ubuntu is the default. Never disconnect a disk during a write.
 """
@@ -215,9 +240,12 @@ def plan(config, devices):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="check devices without offering a reboot")
-    parser.add_argument("--card", action="store_true", help="display instructions only")
-    parser.add_argument("--report", action="store_true", help="record a failed or incomplete attempt")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cleanup", action="store_true", help="remove only this trial's GRUB selection and entry")
+    parser.add_argument("--option", action="store_true", help="use the Mac Option picker instead of GRUB")
+    mode.add_argument("--check", action="store_true", help="check devices without offering a reboot")
+    mode.add_argument("--card", action="store_true", help="display instructions only")
+    mode.add_argument("--report", action="store_true", help="record a failed or incomplete attempt")
     args = parser.parse_args()
     if not (STATE/"pair.json").is_file():
         parser.error("Run the installed copy beside the private pair.json for this machine.")
@@ -225,7 +253,7 @@ def main():
     if config["seed"] == config["target"] or config["sectors"] < IMAGE_BYTES//512:
         parser.error("Invalid disk pairing")
     if args.card:
-        print(card(config))
+        print(card(config, args.option))
         return
     os.umask(0o077)
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -233,25 +261,44 @@ def main():
     path = STATE/(when.strftime("%Y%m%d-%H%M%S-%f")+".json")
     record = dict(when=when.isoformat(), ubuntu_boot_id=boot, config=config, reboot_requested=False)
     print("Local trial record:", path)
+    record["boot_method"] = "option" if args.option else "grub"
+    lock = (STATE/".trial.lock").open("a")
     try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.cleanup:
+            grub.cleanup(config)
+            record["status"] = "GRUB cleanup complete"
+            return
+        for previous in sorted(STATE.glob("20*.json"), reverse=True):
+            entry = json.loads(previous.read_text())
+            if (entry.get("config") == config and entry.get("reboot_requested") and
+                    entry.get("ubuntu_boot_id") != boot and entry.get("action") == "start"):
+                record["prior_launch"] = previous.name
+                print("Last matching launch:", previous.name)
+                break
+        record["next_entry_before"] = grub.read_env().get("next_entry", "")
         if args.report:
             record["status"] = "operator reported incomplete"
             record["notes"] = input("Last completed step and error: ")
+            save(path, record)
+            grub.cleanup(config)
+            record["recovery"] = recovery(config)
             return
         record["recovery"] = recovery(config)
         devices = inventory(config)
         record["devices"] = devices
+        record["routes"] = {s: str((Path("/sys/class/block")/d["name"]).resolve())
+                            for s, d in devices.items()}
+        for s, route in record["routes"].items():
+            port = next((part for part in reversed(route.split("/"))
+                         if re.fullmatch(r"\d+-\d+(?:\.\d+)*", part)), "unknown")
+            print(f"USB {s[-4:]} is /dev/{devices[s]['name']} on {port}")
         seed, target = config["seed"], config["target"]
         action = plan(config, devices)
         record["action"] = action
         if action == "return":
-            for previous in sorted(STATE.glob("20*.json"), reverse=True):
-                entry = json.loads(previous.read_text())
-                if (entry.get("config") == config and entry.get("reboot_requested") and
-                        entry.get("ubuntu_boot_id") != boot and entry.get("action") == "start"):
-                    record["prior_launch"] = previous.name
-                    print("Last matching launch:", previous.name)
-                    break
+            if not args.check:
+                grub.cleanup(config)
             record["target"] = inspect(config, devices, target, "image")
             record["status"] = "target matches seed"
             print("All written bytes on the second drive match the verified seed.")
@@ -261,32 +308,49 @@ def main():
                     input("Did the second drive reach srv> with the first removed? Type YES if seen: ") == "YES")
             print("Native boot evidence requires your observations or photos.")
             return
+        require(not record["next_entry_before"], "GRUB has a pending one-shot selection")
+        require(Path("/sys/class/power_supply/ADP1/online").read_text().strip() == "1",
+                "Connect AC power")
+        if config.get("cksum") or (STATE/"VM_PASS").exists():
+            require((STATE/"VM_PASS").read_text().strip() == config["base"],
+                    "Missing exact image rehearsal record")
+        if not args.option:
+            record["grub"] = grub.check(config)
         record["seed"] = inspect(config, devices, seed, "image")
         record["target"] = inspect(config, devices, target, "blank")
         record["status"] = "ready, awaiting operator"
-        record["checklist"] = card(config)
+        record["checklist"] = card(config, args.option)
         save(path, record)
         print(record["checklist"])
         if args.check or not sys.stdin.isatty():
             return
         if input("Card photographed and work saved? Type REBOOT to start or Enter to stop: ") != "REBOOT":
             return
-        latest = inventory(config)
-        require(snapshot(latest) == snapshot(devices), "USB devices changed, run checks again")
-        require(not any(any(part["mountpoints"]) for d in latest.values() for part in d.get("children", [])),
-                "A USB disk was mounted again. Close Files and rerun checks.")
-        require(recovery(config) == record["recovery"], "Boot configuration changed")
-        record.update(status="attended trial requested", reboot_requested=True, checklist_captured=True)
-        save(path, record)
-        print("Hold Option and select EFI Boot.", flush=True)
-        subprocess.run(["systemctl", "reboot"], check=True)
+
+        def ready():
+            latest = inventory(config)
+            require(snapshot(latest) == snapshot(devices), "USB devices changed, run checks again")
+            require(not any(any(part["mountpoints"]) for d in latest.values()
+                            for part in d.get("children", [])), "A USB disk was mounted again")
+            require(recovery(config) == record["recovery"], "Boot configuration changed")
+            record.update(status="attended trial requested", reboot_requested=True, checklist_captured=True)
+            save(path, record)
+
+        if args.option:
+            require(not grub.read_env().get("next_entry"), "GRUB selection changed")
+            ready()
+            print("Hold Option and select EFI Boot.", flush=True)
+            subprocess.run(["systemctl", "reboot"], check=True)
+        else:
+            grub.reboot(config, record["grub"], ready)
     except (Exception, KeyboardInterrupt) as e:
-        record.update(status="incomplete", error=str(e) or "interrupted")
+        record.update(status="incomplete", reboot_requested=False, error=str(e) or "interrupted")
         print("STOP:", record["error"], file=sys.stderr)
-        print("If returning from a failed trial, run ~/Desktop/test-srvros-usb --report", file=sys.stderr)
+        print(f"If returning from a failed trial, run {launcher()} --report", file=sys.stderr)
         sys.exit(1)
     finally:
         save(path, record)
+        lock.close()
 
 
 if __name__ == "__main__":
