@@ -14038,3 +14038,15 @@ Translation was off at both samples and Wi-Fi stayed fenced. Neither
 buffer was bound. No GPU wake, reset, retirement, mapping writes or
 flips occurred in the probe. All six allocations returned. No desktop
 policy changed.
+
+### 2026-12-23 · Hybrid CPU update scope
+
+Starting at `2a8b8926c` with the same pins after checking origin/main
+`a26ab96ac` and work including #681, #672, #671 and #669. Compare
+tile-level masks for partial damage and whole-tile full repaints
+against the shared Broadwell CPU path. Check both slots independently
+through superseded damage, full catch-up and subsequent partial updates.
+Use a separate passive Pro diagnostic, host tests and disposable Q35
+guests before staging the one-shot trial. Leave the desktop, PSR, GPU
+mappings, wake, reset, retirement, VT-d, scheduling, USB timing, SSD
+and Wi-Fi fence unchanged.
