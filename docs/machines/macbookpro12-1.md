@@ -14419,3 +14419,28 @@ missing ring, timing and cleanup tests. The prior launch fixture
 passed 52,672 phases. No production scheduler, USB timing, PSR, GPU
 mapping, retirement, reset, VT-d, internal storage or radio policy
 changes. The physical Home path still requires native qualification.
+
+#### 2026-12-24 — Attended Home trial ready, native result pending
+
+Clean source `a9cd1f915` staged as `7b9305b9337b741b` on the Pro
+display branch. The 430 Python checks and five input regressions passed.
+The exact image booted through the Ubuntu EFI loaders and GRUB in
+Q35 with a disposable GPT workspace. It declined the Pro hardware
+profile. Monitor Home saved Text and unmounted. Hardware timing remains
+unverified on this image.
+
+Local handoff is `hardware-macbookpro12-1/home-scan-7b9305b9337b741b`.
+The launch dry run matched the payload, EFI backups, current
+`67797f99737744c2`, recovery `f9cbab44a38847a8` and USB baseline.
+Unprivileged grub-editenv printed device warnings. The direct environment
+read showed an empty next_entry. Root checks the full menu and pending
+selection before installing. Reuse only the archived `9c3c012beb99385f`
+trial slot. Leave Ubuntu as default. No boot selected during preparation.
+
+Capture the launcher's checklist before the one-shot reboot. Check
+diagonal drags, reversals, release, scrolling and keys. Home is untimed.
+Exit with Ctrl+Alt+Esc, wait for the USB unmount confirmation and type
+`reboot`. On return use `python3 -I collect.py` in the handoff directory.
+Check observations against admission, wait, fallback, overrun and
+cleanup counts. Synthetic return tests accepted a complete example
+and flagged an overrun with scheduling disabled for review.
