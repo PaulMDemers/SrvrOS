@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Terminal USB shutdown scope · 24 December 2026
+
+The [shutdown trial](macbookpro11-2-bcm4360-reset-trial.md#terminal-usb-shutdown-trial--24-december-2026)
+passed the host and Q35 checks. Physical shutdown is unverified.
+
+Can the logger be stopped and its pending primary interrupt retired
+after a verified save and clean unmount? Use a private Retina kernel,
+the existing PCI fence and pinned pages. Check ownership again, close
+all submissions, halt once, then acknowledge only xHCI event interrupt
+status and the primary pending bit. Verify the stopped state and CPU0
+interrupt banks repeatedly. Never restart or reclaim. Refuse any drift
+and keep all claims until reset. Keep the pre-stop record on USB and
+photograph the session-bound terminal result before automatic Ubuntu
+return. No authority for live remapping, WLAN access or attachment.
+
+Merge `fdc4e068c` includes main `c7dd9e5a2` with Ports `7e22ba4d2`,
+Apps `6815962d0` and UI `290014624`. Reviewed the open work and
+incoming hub changes. Limit shared edits to conditional diagnostic
+hooks, build, tests and return tools. No change to desktop hotplug,
+persistent storage, other hardware profiles or companion sources.
+
 ### xHCI handoff and ring readback passed · 24 December 2026
 
 Release `0bf976fdba94fdfb` from `e7c4411ae` passed all nine paired

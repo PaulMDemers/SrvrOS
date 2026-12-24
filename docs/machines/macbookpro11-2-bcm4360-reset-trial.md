@@ -1416,6 +1416,61 @@ halt, source retirement and hardware isolation through reset remain
 unverified. Preserve an independent record of any future terminal
 check since stopping this controller also stops the USB logger.
 
+#### Terminal USB shutdown trial · 24 December 2026
+
+The private `SRVROS_PRO112_USBSTOP=1` Retina image extends the
+controller readback trial. The previous readback image and normal
+driver do not run the terminal sequence. Require all nine pairs and
+the exact running state in the table below. A changed hub topology,
+another pending transfer or a changed hold must stop the trial.
+
+Save the plan in the exit snapshot. Finish logging, sync and unmount
+the workspace, then check that the same USB disk is parked with writes
+revoked. Require one completion per additional logger doorbell, no
+outstanding requests and an empty event ring. Check the 22 PCI claims,
+24 masked inputs, CPU0 interrupt state and pinned pool. Close admission
+permanently before the first store. Keep interrupt delivery disabled.
+
+| Step | Store | USBCMD | USBSTS | Primary IMAN |
+| --- | --- | ---: | ---: | ---: |
+| Before halt | None | 1 | 0x18 | 1 |
+| Halt | USBCMD = 0 | 0 | 0x19 | 1 |
+| Clear event status | USBSTS = 8 | 0 | 0x11 | 1 |
+| Clear primary pending | IMAN = 1 | 0 | 0x11 | 0 |
+
+Allow 20 ms and at most 100,000 polls for halt. Read back each step
+twice and preserve the port change flag. See the Linux xHCI definitions
+for [event status](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h#L152-L154)
+and [primary pending and enable](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h#L227-L230).
+Require six stable observations over 50 to 150 ms with timer progress,
+unchanged ring pointers and no unexpected dispatch. Recheck the PCI
+inventory at the end. On a mismatch, stop immediately and retain every
+page and claim until reset. No retry, restart, remapper write, further
+PCI change or WLAN access is part of shutdown.
+
+The archive ends before shutdown. A verified plan leaves
+`terminal_result=unobserved`. Photograph the full USB STOP screen
+during its 25-second hold before automatic return. Record refusals as
+well as passes. Verify the Ubuntu return and archive, then pass an
+exact transcription of the four PASS lines to the verifier. It checks
+the session, additional completions, store count, clock and verdict.
+A missing, incomplete or mismatched photo leaves shutdown unverified.
+
+```sh
+make test-pro112-usbstop test-pro112-isolation-q35
+python3 -B tools/pro112_usb_stop.py --payloads "$payloads" "$run"
+python3 -B tools/pro112_usb_stop.py --payloads "$payloads" "$run" --screen "$transcript"
+```
+
+The 27 host cases cover the successful sequence and refusals before
+and after stores. On disposable Q35, consuming the polled event and
+halting left IP set. Acknowledging EINT followed by IP cleared both
+for six checks. Q35 had no port change flag. Native shutdown still
+needs a witnessed run. Even a pass would leave prior DMA, firmware
+exclusion, the other 14 bus masters, continuous isolation, independent
+stall recovery and whole-module reset unresolved. Keep both translation
+images unpublished and all 128 pages reserved.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

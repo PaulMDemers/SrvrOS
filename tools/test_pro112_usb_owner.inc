@@ -10,7 +10,14 @@ static uint32_t xhci_test_read32(uint64_t at) {
     return regs[at/4] ^ (reads==flip_read);
 }
 
+#ifdef SRVROS_PRO112_USBSTOP
+static void stop_store(uint64_t at,uint32_t value);
+static bool inject(const char *name);
+#endif
 static void xhci_test_write32(uint64_t at,uint32_t value) {
+#ifdef SRVROS_PRO112_USBSTOP
+    if (terminal.attempted) { stop_store(at,value); return; }
+#endif
     assert(!(at&3) && at<sizeof regs);
     if (at==8) {
         assert(value==2 || value==3);
@@ -73,6 +80,9 @@ static void owner_fixture_boot(void) {
 static void owner_fixture_start(void) {
     program_rings();
     assert(start_controller());
+#ifdef SRVROS_PRO112_USBSTOP
+    regs[OP/4+1]=24;
+#endif
     xhci.operational=true;
 }
 

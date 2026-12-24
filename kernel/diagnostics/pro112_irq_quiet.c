@@ -125,3 +125,17 @@ bool pro112_irq_check(unsigned phase) {
                    (uint64_t)watch.tmr[3],(uint64_t)watch.tmr[4],(uint64_t)watch.tmr[5],(uint64_t)watch.tmr[6]);
     return true;
 }
+
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.h"
+/* Called with interrupts masked. Do not advance or replace the five
+ * archived checkpoints. Only the timer may be queued on the boot CPU. */
+bool pro112_stop_irq(void) {
+    uint32_t pending=0,bad=0;
+    uint64_t now=timer_ticks();
+    if (watch.phase!=FINAL+1 || !pro112_irq_intact() || now<watch.origin ||
+        now-watch.origin!=watch.ticks || !sample_irq(FINAL,&pending,&bad))
+        watch.failed=true;
+    return pro112_irq_intact();
+}
+#endif

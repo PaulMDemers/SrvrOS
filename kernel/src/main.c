@@ -1387,7 +1387,32 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #ifdef SRVROS_PRO112_BROKER
 #include "../diagnostics/pro112_broker.inc"
 #endif
+#ifdef SRVROS_PRO112_USBSTOP
+#include "../diagnostics/pro112_usb_stop.h"
+/* USB cannot record its own terminal stop. Keep the result on the
+ * internal screen long enough for a session-matched external photo. */
+static void pro112_stop_screen(bool saved) {
+    struct pro112_stop_result r={0};
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_write("Pro11,2   USB unmounted   Checking terminal shutdown...\n");
+    console_sync();
+    bool ok=pro112_stop_once(saved,&r);
+    const char *session=workspace_log_directory();
+    if (session) for (const char *p=session;*p;p++) if (*p=='/') session=p+1;
+    console_printf("USB STOP %s   %s\n",ok?"PASS":"REFUSED",session ? session : "missing");
+    console_printf("events=%u bells=%u writes=%u fault=%u\n",r.events,r.bells,(uint64_t)r.writes,(uint64_t)r.fault);
+    console_printf("samples=%u elapsed_us=%u ticks=%u\n",(uint64_t)r.samples,r.us,r.ticks);
+    if (ok) console_write("Halted   EINT=0   IP=0   IE=0   PCI and IRQ holds retained\n");
+    console_write("Photograph this screen. Returning to Ubuntu in 25 seconds.\n");
+    console_sync();
+    for (unsigned i=0;i<250;i++) if (!timer_delay_us(100000)) break;
+}
+#endif
 static void retina_desktop_trial(const char *cmdline) {
+#ifdef SRVROS_PRO112_USBSTOP
+    bool stop_trial=false;
+#endif
 #ifdef SRVROS_PRO112_BROKER
     broker112_report();
 #endif
@@ -1450,7 +1475,13 @@ static void retina_desktop_trial(const char *cmdline) {
             pro112_fence_exit();
 #endif
 #ifdef SRVROS_PRO112_PEERHOLD
+#ifdef SRVROS_PRO112_USBSTOP
+            stop_trial=true;
+            bool planned=pro112_census(3) && pro112_stop_prepare();
+            console_printf("pro112-usbstop: planned=%u after_unmount=1 witness=screen\n",(uint64_t)planned);
+#else
             (void)pro112_census(3);
+#endif
 #elif defined(SRVROS_PRO112_CENSUS)
             (void)pro112_census(2);
 #endif
@@ -1505,6 +1536,9 @@ static void retina_desktop_trial(const char *cmdline) {
     }
 #endif
     if (!workspace_active() || workspace_unmount()) {
+#ifdef SRVROS_PRO112_USBSTOP
+        if (stop_trial) pro112_stop_screen(saved);
+#endif
         console_printf("retina-trial: saved=%u USB unmounted=yes; returning to Ubuntu\n", (uint64_t)saved);
         console_sync();
         arch_reboot_unattended();

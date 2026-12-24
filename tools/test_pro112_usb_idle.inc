@@ -10,6 +10,13 @@ uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_delay_us(uint64_t delay) {
     assert(delay==10000 && logger_window.closed);
     clock_us+=delay;
+#ifdef SRVROS_PRO112_USBSTOP
+    if (terminal.attempted) {
+        if (!inject("stalled-clock")) tick+=inject("fast-clock") ? 2 : 1;
+        if (inject("reassert") && terminal.result.samples==3) regs[INTR/4]|=1;
+        return true;
+    }
+#endif
     if (strcmp(scenario,"stalled")) tick++;
     if (logger_window.samples==3) {
 #ifdef SRVROS_PRO112_USBOWNER

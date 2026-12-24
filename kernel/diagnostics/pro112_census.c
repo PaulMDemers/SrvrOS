@@ -228,3 +228,24 @@ bool pro112_census(unsigned phase) {
     next_phase = phase + 1;
     return true;
 }
+
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.h"
+/* Recheck the same admitted profile on each side of terminal shutdown.
+ * Failure keeps the whole set quarantined. Do not touch message tables. */
+bool pro112_stop_peers(void) {
+    if (next_phase!=PHASES || !inventory() || !timer_reference_ready() ||
+        !pro112_stop_guard()) return pro112_peer_fail();
+    uint64_t begin=timer_monotonic_us();
+    for (unsigned pass=0;pass<2;pass++) {
+        for (unsigned j=0;j<COUNT;j++) {
+            unsigned i=pass ? COUNT-1-j : j;
+            struct observation row;
+            if (!observe(i,&row) || !matches(i,3,&row) ||
+                timer_monotonic_us()-begin>10000) return pro112_peer_fail();
+        }
+    }
+    if (!inventory() || !pro112_stop_guard()) return pro112_peer_fail();
+    return true;
+}
+#endif

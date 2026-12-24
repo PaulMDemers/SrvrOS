@@ -145,11 +145,19 @@ static void faults(void) {
     }
 }
 
+#ifdef SRVROS_PRO112_USBSTOP
+#include "test_pro112_usb_stop.inc"
+#endif
 int main(int argc,char **argv) {
     assert(argc==2);
     fixture=!strcmp(argv[1],"--fixture");
 #ifdef SRVROS_PRO112_USBIDLE
+#ifdef SRVROS_PRO112_USBSTOP
+    stop_case=argv[1];
+    scenario="normal";
+#else
     scenario=argv[1];
+#endif
 #endif
     if (!strcmp(argv[1],"low")) offered=0xfff000;
     if (!strcmp(argv[1],"high")) offered=0x7af7a000-127*4096;
@@ -210,6 +218,10 @@ int main(int argc,char **argv) {
     if (!idle_fixture_end()) return 0;
 #endif
     assert(accepted==2 && !refused);
+#ifdef SRVROS_PRO112_USBSTOP
+    stop_fixture();
+    return 0;
+#endif
 #if defined(SRVROS_PRO112_USBEVENTS) && !defined(SRVROS_PRO112_USBIDLE)
     struct xhci_trb duplicate=reply(32,7,3,input->trackpad.trb,13,4);
     event_observe(&duplicate);

@@ -173,3 +173,11 @@ void pro112_usb_check(unsigned phase) {
     console_printf("pro112-usbplan: phase=%u rid=160 pinned=128 pages=%u retained=%u tables=%u levels=4 irq=0 published=0 grant=0\n",
                    (uint64_t)phase, (uint64_t)plan.pages, (uint64_t)plan.visited, (uint64_t)plan.tables);
 }
+
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.h"
+bool pro112_stop_pool(void) {
+    return !plan.failed && plan.next==2 && plan.visited==63 && plan.pages==63 &&
+        pmm_frames_have_tag(plan.base,CAPACITY,PMM_FRAME_DMA_PINNED) && exact_image();
+}
+#endif

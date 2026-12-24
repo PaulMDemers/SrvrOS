@@ -116,3 +116,13 @@ bool pro112_hold_take(const struct pci_device *card) {
     permit=0;
     return true;
 }
+
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.h"
+bool pro112_stop_guard(void) {
+    if (!active || !consumed || next!=4 || snapshots!=4 || !usb_checked || !usb_skipped ||
+        first_error || !intact() || !pro112_stop_irq() ||
+        !sample(held_port,held_card,3) || !intact()) return pro112_peer_fail();
+    return true;
+}
+#endif

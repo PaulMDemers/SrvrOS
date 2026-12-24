@@ -203,8 +203,16 @@ void pro112_fence_once(bool ready, const char *cmdline) {
 #endif
 }
 
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.h"
+static bool exit_fenced;
+bool pro112_stop_fence(void) { return exit_fenced && writes==1; }
+#endif
 void pro112_fence_exit(void) {
     bool held = passed && check(3,FENCED);
+#ifdef SRVROS_PRO112_USBSTOP
+    exit_fenced=held;
+#endif
 #ifdef SRVROS_PRO112_WINSWITCH
     uint32_t final=held ? pci_read_config32(card,PRIMARY) : 0;
     bool restored=held && sw.ok && final==sw.saved && window_set(sw.saved);

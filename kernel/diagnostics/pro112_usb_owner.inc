@@ -50,19 +50,7 @@ static bool owner_pointer(uint64_t offset,uint64_t *out) {
     return *out!=UINT32_MAX && mmio_read32(offset+4)==hi;
 }
 
-static bool owner_read(struct owner_row *r,bool live) {
-    r->legacy=mmio_read32(usb_owner.offset);
-    if ((r->legacy&0xffff)!=usb_owner.header || !(r->legacy&XHCI_LEGACY_OS_OWNED) ||
-        (r->legacy&XHCI_LEGACY_BIOS_OWNED)) return owner_refuse(3);
-    r->control=mmio_read32(usb_owner.offset+4);
-    if (r->control & (0xffffu & ~XHCI_LEGACY_PRESERVE)) return owner_refuse(4);
-    r->command=op_read32(XHCI_OP_USBCMD);
-    if ((r->command&(XHCI_USBCMD_HCRST|XHCI_USBCMD_INTE|XHCI_USBCMD_RUN))!=
-        (live ? XHCI_USBCMD_RUN : 0)) return owner_refuse(5);
-    r->status=op_read32(XHCI_OP_USBSTS);
-    if ((r->status&(XHCI_USBSTS_HCH|XHCI_USBSTS_CNR|(1u<<2)|(1u<<12)))!=
-        (live ? 0 : XHCI_USBSTS_HCH)) return owner_refuse(6);
-    if (!live) return true;
+static bool owner_runtime(struct owner_row *r) {
     uint64_t intr=xhci.rt_base+XHCI_INTR0;
     r->iman=mmio_read32(intr+XHCI_INTR_IMAN);
     if (r->iman&~1u) return owner_refuse(7);
@@ -76,6 +64,21 @@ static bool owner_read(struct owner_row *r,bool live) {
         r->erdp!=xhci.event_ring_phys+xhci.event_dequeue*sizeof(struct xhci_trb))
         return owner_refuse(11);
     return true;
+}
+
+static bool owner_read(struct owner_row *r,bool live) {
+    r->legacy=mmio_read32(usb_owner.offset);
+    if ((r->legacy&0xffff)!=usb_owner.header || !(r->legacy&XHCI_LEGACY_OS_OWNED) ||
+        (r->legacy&XHCI_LEGACY_BIOS_OWNED)) return owner_refuse(3);
+    r->control=mmio_read32(usb_owner.offset+4);
+    if (r->control & (0xffffu & ~XHCI_LEGACY_PRESERVE)) return owner_refuse(4);
+    r->command=op_read32(XHCI_OP_USBCMD);
+    if ((r->command&(XHCI_USBCMD_HCRST|XHCI_USBCMD_INTE|XHCI_USBCMD_RUN))!=
+        (live ? XHCI_USBCMD_RUN : 0)) return owner_refuse(5);
+    r->status=op_read32(XHCI_OP_USBSTS);
+    if ((r->status&(XHCI_USBSTS_HCH|XHCI_USBSTS_CNR|(1u<<2)|(1u<<12)))!=
+        (live ? 0 : XHCI_USBSTS_HCH)) return owner_refuse(6);
+    return !live || owner_runtime(r);
 }
 
 /* Halt before the ordinary boot reset, ready after reset, enumeration,
@@ -123,3 +126,7 @@ static void owner_report(unsigned phase,bool ok) {
             r->dcbaa,r->erst,r->erdp);
     }
 }
+
+#ifdef SRVROS_PRO112_USBSTOP
+#include "pro112_usb_stop.inc"
+#endif

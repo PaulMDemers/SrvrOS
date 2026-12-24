@@ -32,7 +32,8 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False):
+           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False):
+    require(not usbstop or usbowner, "USB stop requires controller readback")
     require(not usbowner or usbidle, "controller readback requires USB idle interval")
     require(not usbidle or usbevents, "USB idle interval requires event accounting")
     require(not usbevents or irqquiet, "USB events require interrupt checkpoints")
@@ -43,6 +44,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    require("pro112-usbstop:" not in boot and ("pro112-usbstop:" in final) == usbstop,
+            "unexpected USB shutdown profile")
     boundaries = pro112_aer.compare(boot, final)
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
@@ -122,6 +125,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbowner:
         from pro112_usb_owner import receipts as owner_receipts
         report["usb_owner"] = owner_receipts(boot, final, report)
+    if usbstop:
+        from pro112_usb_stop import plan
+        report["usb_stop"] = plan(boot, final, report)
     return report
 
 

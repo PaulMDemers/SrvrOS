@@ -8061,6 +8061,40 @@ test-pro112-usbowner: build/tests/pro112-usbowner$(HOST_EXE) test-pro112-usbidle
 	$< early
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_owner.py
 
+# One private terminal image. No terminal writer in the readback-only profile.
+.PHONY: pro112-usbstop test-pro112-usbstop
+PRO112_STOP := build/pro112-usbstop
+PRO112_STOP_FLAGS := -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -DSRVROS_PRO112_USBOWNER -DSRVROS_PRO112_USBSTOP
+PRO112_STOP_OBJ := $(addprefix $(PRO112_STOP)/,main.o xhci.o plan.o quiet.o hold.o census.o fence.o)
+$(PRO112_STOP)/main.o: kernel/src/main.c
+$(PRO112_STOP)/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_stop.inc
+$(PRO112_STOP)/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_STOP)/quiet.o: kernel/diagnostics/pro112_irq_quiet.c
+$(PRO112_STOP)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_STOP)/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_STOP)/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_STOP_OBJ): kernel/diagnostics/pro112_usb_stop.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_STOP_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_STOP_OBJ:.o=.d)
+pro112-usbstop: $(PRO112_STOP)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(PRO112_STOP)/srvros.elf: $(PRO112_STOP_OBJ) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbstop$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_stop.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_STOP_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_STOP_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-stop-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
+-include build/tests/pro112-usbstop$(HOST_EXE).d build/tests/pro112-stop-guard$(HOST_EXE).d
+test-pro112-usbstop: build/tests/pro112-usbstop$(HOST_EXE) build/tests/pro112-stop-guard$(HOST_EXE) test-pro112-usbowner
+	@set -e; for t in normal fence save mounted busy writable wrong-disk pending dequeue ie handoff root address slot no-exit claims timeout late irq eint ip reassert stalled-clock lost storage cap fast-clock; do $< $$t; done
+	build/tests/pro112-stop-guard$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_stop.py
+
 build/tests/pro112-irqquiet$(HOST_EXE): tools/test_pro112_peer_hold.c tools/test_pro112_irq_quiet.inc kernel/diagnostics/pro112_irq_quiet.c kernel/diagnostics/pro112_irq_quiet.h kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
@@ -8126,6 +8160,7 @@ build/tests/pro112-irq.bin: tools/test_pro112_irq.S $(ZIG)
 	$(CC) -target x86_64-freestanding-none -c $< -o $@.o
 	$(LD) -m elf_x86_64 -Ttext=0 --oformat=binary $@.o -o $@
 test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-irq.bin
+	$(PYTHON) tools/test_pro112_usbstop_q35.py $(QEMU) $<
 	$(PYTHON) tools/test_pro112_isolation_q35.py $(QEMU) $<
 	$(PYTHON) tools/test_pro112_takeover_q35.py $(QEMU) $<
 	$(PYTHON) tools/test_pro112_four_q35.py $(QEMU) $<

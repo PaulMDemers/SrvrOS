@@ -188,6 +188,15 @@ int main(int argc,char **argv) {
     now=2816000;
     assert(pro112_census(3));
     if (emit) return 0;
+#ifdef SRVROS_PRO112_USBSTOP
+    assert(pro112_stop_peers() && pro112_stop_guard());
+    banks[2].irr=1;
+    assert(!pro112_stop_guard() && lost && !pro112_stop_peers());
+    banks[2].irr=0;
+    assert(!pro112_stop_guard() && writes==1);
+    puts("PASS post-log PCI and IRQ guard, unexpected queued interrupt quarantined");
+    reset_irq(); /* Begin the independent dispatch tests with a fresh host fixture. */
+#endif
 #ifdef SRVROS_PRO112_IRQQUIET
     test_irq();
     ready();
