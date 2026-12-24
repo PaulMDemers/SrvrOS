@@ -3,6 +3,14 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 removable FAT16 and ext writes
+
+On `device/macbookair7-2/usb-fat16-ext` from `9fc3ef082`, extend the
+normal USB mount policy in the FAT and ext drivers to clean FAT16 and
+ext2/3/4 volumes. Keep journal recovery explicit. Verify writable mounts,
+ejection, reinsertion and offline integrity on disposable xHCI disks in
+QEMU. No companion repository changes or native staging are planned.
+
 ## December 24 merged Home return and delayed hub insertion
 
 Release `e2804b2c3ed13ee0` at `818cc193e` mounted all three spares
