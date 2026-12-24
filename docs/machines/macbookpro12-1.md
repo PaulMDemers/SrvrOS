@@ -5969,3 +5969,31 @@ then opened monitor Home, saved Text and unmounted a disposable GPT
 workspace. No physical run of this diagnostic yet. Keep the original
 peak under review until a native return captures a late update with
 a complete breakdown. A run without a recurrence cannot settle it.
+
+### 2026-12-24 · Native Home wait trace
+
+Release `72c3607c8f632acb` from `8039f664a`, session
+`00066368b1a39b4d-00`, completed 9,583 updates. The operator saw
+some tearing without lag. Of 10,992 rectangles, 8,078 used scanline
+scheduling, 1,111 hit timing or retry limits and 1,803 exceeded the
+size bounds. No scheduled copy exceeded its reserve. The log cannot
+locate a visible tear within the session.
+
+Three updates exceeded 10 ms. Peak update 9,006 charged 10,708 µs.
+Scanline probes accounted for 3 µs. One interval from hint to recheck
+lasted 10,705 µs against a 9,644 µs request. The recorder rejected
+the event sequence (`missing=1`) and omitted the retry breakdown.
+The 1,061 µs excess in that interval cannot be assigned to a yield,
+return or re-entry. The earlier 12,511 µs peak remains unexplained.
+
+A host replay reproduced those fields with omitted samples, an extra
+clock read under the same PID or an unfinished yield pair. A separate
+PID's clock read was ignored. For the next diagnostic, identify the
+issuing thread, count each event, record the rejection reason and
+preserve the timing boundaries even for an incomplete sequence.
+
+The desktop and its one child exited cleanly. Only workspace metadata
+and session logs changed. The one-shot entry cleared and the EFI and
+recovery files verified. The isolated collector needed an explicit
+local decoder import. The archived exit snapshot already contained
+the incomplete timing record. Keep both review findings open.
