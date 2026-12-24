@@ -86,6 +86,30 @@ class StallTrace(unittest.TestCase):
         with self.assertRaises(ValueError):
             trace(rows, **dict(settings, max_slew_uv_per_us=[70]*3))
 
+    def test_external_deadlines_include_uncertainty(self):
+        rows = samples()
+        for row in rows:
+            row[0] *= 1000
+            row[4:] = [v * 10 for v in row[4:]]
+        bounds = [34000, 16000, 44000, 124000]
+        settings = dict(limits_uv=[701]*3, error_uv=1, time_error_ns=2000, max_gap_ns=14000,
+                        required_dwell_ns=46000, max_slew_uv_per_us=[100]*3, recovery_limits_ns=bounds)
+        report = trace(rows, **settings)
+        self.assertEqual(report["recovery_timing"]["pulse_min_ns"], 16000)
+        self.assertFalse(report["independent_stall_exit_proven"])
+        for i, change in enumerate((-1, 1, -1, -1)):
+            tighter = bounds.copy()
+            tighter[i] += change
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                trace(rows, **dict(settings, recovery_limits_ns=tighter))
+        with self.assertRaisesRegex(ValueError, "low interval too short"):
+            trace(rows, **dict(settings, required_dwell_ns=46001))
+        with self.assertRaises(ValueError):
+            trace(rows, recovery_limits_ns=bounds)
+        rows[4][4:] = [0]*3
+        with self.assertRaisesRegex(ValueError, "overlaps trigger"):
+            trace(rows, **settings)
+
     def test_measurement_uncertainty(self):
         for options in (dict(max_slew_uv_per_us=[1]*3), dict(required_dwell_ns=10),
                         dict(max_slew_uv_per_us=[1, 2, 0], required_dwell_ns=10),

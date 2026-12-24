@@ -5050,6 +5050,16 @@ class InstallTests(unittest.TestCase):
     def test_pro112_peer_private_kernel(self):
         self.check_pro112_private_kernel("peer")
 
+    def test_pro112_eficlients_private_kernel(self):
+        helper = self.root / "build/pro112-eficlients/P112PCI.EFI"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_bytes(b"EFI PCI client observer")
+        release = self.stage / self.check_pro112_private_kernel("eficlients")
+        self.assertEqual((release / boot.PRO112_EFI).read_bytes(), helper.read_bytes())
+        cfg = boot.grub_config("1111-2222", release.name, None, pro112_releases={release.name})
+        self.assertEqual(cfg.count(boot.PRO112_EFI), 1)
+        self.assertLess(cfg.index(boot.PRO112_EFI), cfg.index("BOOTX64.EFI"))
+
     def test_pro112_fwmap_private_kernel(self):
         self.check_pro112_private_kernel("fwmap")
 
@@ -5158,6 +5168,7 @@ class InstallTests(unittest.TestCase):
             release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
         self.assertEqual((self.stage / release / "srvros.elf").read_text(), f"pro112-{profile}/srvros.elf")
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
+        return release
 
     def test_retina_trial_uses_firmware_default(self):
         version = "ram-usb-v1-retina-desktop-0e535900"

@@ -10,7 +10,7 @@ from pro112_binding import require
 FIELDS = (*pro112_handoff.FIELDS, "header", "ue", "ce")
 
 
-def parse(text, release, native=True):
+def parse(text, release, native=True, *, clients=False):
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith("pro112-efipci")]
     require(len(rows) == 1 and re.fullmatch("[0-9a-f]{16}", release), "missing or repeated EFI evidence")
@@ -23,8 +23,12 @@ def parse(text, release, native=True):
     if not native:
         require(not any(values.values()) and match[10] == "0", "unexpected VM sample")
         return
-    require(text.index("pro112-handoff: phase=0") < text.index(rows[0]) <
-            text.index("pro112-handoff: phase=1"), "EFI import order")
+    if clients:
+        require(0 <= text.find("pro112-eficlients: release=") < text.index(rows[0]) <
+                text.find("pro112-fwmap: phase=0 "), "EFI client import order")
+    else:
+        require(text.index("pro112-handoff: phase=0") < text.index(rows[0]) <
+                text.index("pro112-handoff: phase=1"), "EFI import order")
     require(values["link"] == 0x70110043, "wrong link")
     if match[10] == "0":
         require(not values["ue"] and not values["ce"], "partial AER")

@@ -7,10 +7,16 @@
 
 extern volatile struct limine_memmap_request memmap_request;
 extern volatile struct limine_hhdm_request hhdm_request;
+#ifdef SRVROS_PRO112_EFICLIENTS
+/* Use the firmware map observer's request. only one system table is needed. */
+extern volatile struct limine_efi_system_table_request pro112_system_request;
+#define system_request pro112_system_request
+#else
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_efi_system_table_request system_request = {
     .id=LIMINE_EFI_SYSTEM_TABLE_REQUEST_ID
 };
+#endif
 
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_executable_file_request file_request = {
@@ -36,14 +42,24 @@ static uint64_t loader_release(void) {
 
 #include "pro112_efi_read.h"
 struct config_entry { uint64_t guid_lo, guid_hi, address; };
+#ifdef SRVROS_PRO112_EFICLIENTS
+struct clients { uint32_t present,entries,opens,modes; };
+static const uint16_t sources[]={0x200,0xe2,0xfb,0xa0,0x400,0xe4};
+#endif
 struct record {
     uint64_t magic, address, release, valid;
     uint32_t rp, link, command, device, ep_link, final, header, ue, ce, extended;
-#ifdef SRVROS_PRO112_EFILOG
+#ifdef SRVROS_PRO112_EFICLIENTS
+    uint32_t checked,released,iommu,watchdog;
+    struct clients rows[6];
+#elif defined(SRVROS_PRO112_EFILOG)
     uint32_t selector[3], words[2][4], complete;
 #endif
 };
-#ifdef SRVROS_PRO112_EFILOG
+#ifdef SRVROS_PRO112_EFICLIENTS
+#define PCI_MAGIC 0x112bc43600000003ull
+_Static_assert(sizeof(struct record)==184 && offsetof(struct record,rows)==88, "EFI PCI client ABI");
+#elif defined(SRVROS_PRO112_EFILOG)
 #define PCI_MAGIC 0x112bc43600000002ull
 _Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
                offsetof(struct record,words)==84, "EFI log ABI");
@@ -84,7 +100,21 @@ static unsigned inspect(struct record *out) {
         !out->release || out->release!=loader_release() || out->valid>1 ||
         out->extended>1 || (out->extended && out->header!=0x13c10001) ||
         (!out->extended && (out->ue || out->ce))) return 8;
-#ifdef SRVROS_PRO112_EFILOG
+#ifdef SRVROS_PRO112_EFICLIENTS
+    if (!out->checked || out->checked>128 || out->checked!=out->released ||
+        out->iommu>128 || out->watchdog>128) return 9;
+    unsigned present=0,entries=0;
+    for (unsigned i=0;i<6;i++) {
+        const struct clients *c=&out->rows[i];
+        if (c->present>1 || (!c->present && c->entries) || c->entries>128 ||
+            c->opens<c->entries || (!c->entries && c->opens) ||
+            (!!c->entries!=!!c->modes) || (c->modes&~63u)) return 10;
+        present+=c->present;
+        entries+=c->entries;
+    }
+    if (present>out->checked || entries>512 ||
+        out->valid!=(out->rows[0].present && out->rows[1].present)) return 11;
+#elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
         if (out->selector[i]!=out->selector[0] || (out->selector[i]&4095) ||
@@ -126,6 +156,15 @@ void pro112_efipci_report(void) {
 #else
     observed=r;
 #endif
+#endif
+#ifdef SRVROS_PRO112_EFICLIENTS
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u authority=none\n",
+        r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
+    for (unsigned i=0;i<6;i++) {
+        const struct clients *c=&r.rows[i];
+        console_printf("pro112-eficlients: rid=%u present=%u entries=%u opens=%u modes=%u\n",
+            (uint64_t)sources[i],(uint64_t)c->present,(uint64_t)c->entries,(uint64_t)c->opens,(uint64_t)c->modes);
+    }
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,

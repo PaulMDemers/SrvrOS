@@ -15,7 +15,7 @@ HEADER = "time_ns progress trigger restart wlan_uv bt_uv reset_uv".split()
 
 
 def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
-            max_slew_uv_per_us=None, required_dwell_ns=None):
+            max_slew_uv_per_us=None, required_dwell_ns=None, recovery_limits_ns=None):
     require(len(limits_uv) == 3 and all(type(v) is int and v > 0 for v in limits_uv),
             "three positive comparison limits required")
     require(all(type(v) is int and v >= 0 for v in (error_uv, time_error_ns, max_gap_ns))
@@ -26,6 +26,11 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                 all(type(rate) is int and rate > 0 for rate in slew) and
                 type(required_dwell_ns) is int and required_dwell_ns > 0,
                 "provide all three physical slew bounds and the required dwell together")
+    if recovery_limits_ns is not None:
+        require(slew and isinstance(recovery_limits_ns, (list, tuple)) and len(recovery_limits_ns) == 4 and
+                all(type(t) is int and t > 0 for t in recovery_limits_ns),
+                "deadline checks require slew, dwell, trigger, minimum pulse, low and resume limits")
+        max_trigger, min_pulse, max_low, max_resume = recovery_limits_ns
     bounded_start = prior_volts = None
     rows = csv.reader(stream, strict=True)
     require(next(rows, None) == HEADER, "unexpected stall trace header")
@@ -110,12 +115,28 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
         span = 0 if bounded_start is None else max(0, last_low-bounded_start-2*time_error_ns)
         conditional = dict(max_slew_uv_per_us=slew, required_dwell_ns=required_dwell_ns,
                            final_bounded_span_ns=span, meets_dwell_if_bounds_valid=span >= required_dwell_ns)
+    # Do not credit an earlier plateau separated from restart by an
+    # uncertain excursion. Exclude samples with ambiguous edge ordering.
+    pulse = release[0] - trigger[1]
+    deadlines = None
+    if recovery_limits_ns is not None:
+        require(trigger[1]-last_progress[0] <= max_trigger, "late trigger")
+        require(pulse >= min_pulse, "trigger pulse too short")
+        require(bounded_start is not None and bounded_start-time_error_ns > trigger[1],
+                "low interval absent or overlaps trigger")
+        require(bounded_start+time_error_ns-last_progress[0] <= max_low, "late joint low")
+        require(conditional["meets_dwell_if_bounds_valid"], "low interval too short")
+        require(resumed[1]-last_progress[0] <= max_resume, "late progress after restart")
+        deadlines = dict(limits_ns=recovery_limits_ns, pulse_min_ns=pulse,
+                         progress_to_bounded_low_max_ns=bounded_start+time_error_ns-last_progress[0],
+                         conditional_only=True)
     return dict(last_progress_ns=last_progress, trigger_ns=trigger, release_ns=release,
                 restart_ns=restart, resumed_ns=resumed, max_gap_upper_ns=gap,
                 progress_to_trigger_max_ns=trigger[1]-last_progress[0],
                 progress_to_resume_max_ns=resumed[1]-last_progress[0],
                 limits_uv=limits_uv, error_uv=error_uv, time_error_ns=time_error_ns,
                 joint_low_runs=runs, final_joint_samples=joint, conditional_dwell=conditional,
+                recovery_timing=deadlines,
                 continuous_off_proven=False,
                 independent_stall_exit_proven=False, full_reset_proven=False)
 
@@ -129,6 +150,9 @@ if __name__ == "__main__":
     parser.add_argument("--max-slew-uv-per-us", type=int, nargs=3, metavar=("WLAN", "BT", "RESET"),
                         help="independently established absolute maximum rates, never estimated from this trace")
     parser.add_argument("--required-dwell-ns", type=int, help="independently established module requirement")
+    parser.add_argument("--recovery-limits-ns", type=int, nargs=4,
+                        metavar=("MAX_TRIGGER", "MIN_PULSE", "MAX_LOW", "MAX_RESUME"),
+                        help="require bounded external actuation and restart from last progress")
     options = vars(parser.parse_args())
     with options.pop("trace").open(newline="") as stream:
         try:

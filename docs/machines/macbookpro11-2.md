@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Firmware PCI clients before Limine · 24 December 2026
+
+The [private EFI client observer](macbookpro11-2-bcm4360-reset-trial.md#pci-clients-before-limine--24-december-2026)
+extends the fenced firmware map profile on main through #744. It compares
+firmware client records across the PCI sample and reports the WLAN path,
+SMBus, SATA, USB and IOMMU and watchdog provider counts. Physical results
+are pending. Require the release-bound records and the seven-line photo. No driver disconnect, exclusive
+open, remapper command, forced stall or new PCI write. Keep all pages
+pinned, Ubuntu default and the installed recovery release intact.
+
 ### EFI observations and terminal USB shutdown verified · 24 December 2026
 
 Release `867efefe1f697684` from `c5cd15a71` returned to Ubuntu.

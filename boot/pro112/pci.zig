@@ -190,7 +190,17 @@ fn sample(bs: *Services, comptime with_log: bool, result: *Pair) !Sample {
     return initial;
 }
 
-fn publish(comptime with_log: bool) !void {
+const Clients = @import("clients.zig");
+const ClientRecord = extern struct {
+    base: Record,
+    report: Clients.Report,
+};
+pub fn clients() Status {
+    publish(.clients) catch return .aborted;
+    return .success;
+}
+
+fn publish(comptime mode: enum { pci, log, clients }) !void {
     const st = efi.system_table;
     const bs = st.boot_services orelse return error.NoServices;
     if (st.number_of_table_entries > 1024) return error.TooMany;
@@ -207,23 +217,31 @@ fn publish(comptime with_log: bool) !void {
     @memset(@as([*]u8, @ptrCast(rec))[0..4096], 0);
     rec.* = .{ .address = @intFromPtr(rec), .release = release };
     var result: Pair = .{};
-    if (sample(bs, with_log, &result)) |s| {
+    if (mode == .clients) {
+        comptime {
+            std.debug.assert(@sizeOf(ClientRecord) == 184);
+        }
+        rec.magic = 0x112bc43600000003;
+        const extended: [*]ClientRecord = @ptrCast(pages.ptr);
+        extended[0].report = Clients.collect(bs, Pci, observe, rec) catch .{};
+        extended[1] = extended[0];
+    } else if (sample(bs, mode == .log, &result)) |s| {
         rec.data = s;
         rec.valid = 1;
     } else |_| {}
-    if (with_log) {
+    if (mode == .log) {
         rec.magic = 0x112bc43600000002;
         const extended: [*]Extended = @ptrCast(pages.ptr);
         extended[0].pair = result;
         extended[1] = extended[0];
-    } else {
+    } else if (mode == .pci) {
         const mirror: *Record = @ptrFromInt(@intFromPtr(rec) + @sizeOf(Record));
         mirror.* = rec.*;
     }
     try bs.installConfigurationTable(&tag, rec);
 }
 pub fn main() Status {
-    publish(false) catch return .aborted;
+    publish(.pci) catch return .aborted;
     return .success;
 }
 
@@ -268,7 +286,7 @@ test "bounded PCI reads and partial AER fail closed" {
 }
 
 pub fn paired() Status {
-    publish(true) catch return .aborted;
+    publish(.log) catch return .aborted;
     return .success;
 }
 

@@ -127,9 +127,9 @@ def witness(observation, text):
     return screen
 
 
-def session(folder):
+def session(folder, **options):
     return verify(folder, sample=True, peerhold=True, usbplan=True, usbspan=True, irqquiet=True,
-                  usbevents=True, usbidle=True, usbowner=True, usbstop=True, usbdma=True, draincheck=True, fwmap=True)
+                  usbevents=True, usbidle=True, usbowner=True, usbstop=True, usbdma=True, draincheck=True, fwmap=True, **options)
 
 
 def verify_return(root, archive):

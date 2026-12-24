@@ -15,7 +15,7 @@ extern volatile struct limine_hhdm_request hhdm_request;
 #include "pro112_efi_read.h"
 
 __attribute__((used, section(".limine_requests")))
-static volatile struct limine_efi_system_table_request system_request = {
+volatile struct limine_efi_system_table_request pro112_system_request = {
     .id=LIMINE_EFI_SYSTEM_TABLE_REQUEST_ID
 };
 __attribute__((used, section(".limine_requests")))
@@ -55,7 +55,7 @@ struct inventory {
 
 static unsigned inspect(struct inventory *result) {
     const struct limine_hhdm_response *h=hhdm_request.response;
-    const struct limine_efi_system_table_response *s=system_request.response;
+    const struct limine_efi_system_table_response *s=pro112_system_request.response;
     const struct limine_efi_memmap_response *r=map_request.response;
     if (!h || !h->offset || (h->offset&4095) || !s || s->revision ||
         (uint64_t)s->address<h->offset || !r) return 1;

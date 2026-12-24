@@ -33,7 +33,8 @@ def translation(rows):
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
            usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False, usbdma=False,
-           draincheck=False, fwmap=False):
+           draincheck=False, fwmap=False, eficlients=False):
+    require(not eficlients or fwmap, "EFI clients require the firmware map")
     require(not fwmap or draincheck, "firmware inventory requires register observations")
     require(not draincheck or usbdma, "drain inventory requires the fenced logger")
     require(not usbdma or usbstop, "DMA fence requires terminal USB stop")
@@ -48,6 +49,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    for log in (boot, final):
+        require(("pro112-eficlients:" in log) == eficlients and
+                (not fwmap or ("pro112-efipci:" in log) == eficlients), "wrong EFI client profile")
     require(("pro112-fwmap:" in boot) == fwmap == ("pro112-fwmap:" in final),
             "wrong firmware inventory profile")
     require(("pro112-draincheck:" in boot) == draincheck == ("pro112-draincheck:" in final),
@@ -149,6 +153,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if fwmap:
         from pro112_fwmap import receipts as firmware_receipts
         report["firmware_map"] = firmware_receipts(boot, final, report)
+    if eficlients:
+        from pro112_eficlients import receipts as client_receipts
+        report["efi_clients"] = client_receipts(boot, final, report)
     return report
 
 

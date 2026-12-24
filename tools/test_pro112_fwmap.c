@@ -40,7 +40,7 @@ int main(void) {
     struct limine_efi_memmap_response r={0,storage+8192-48,96,48,1};
     memmap_request.response=&map;
     hhdm_request.response=&h;
-    system_request.response=&s;
+    pro112_system_request.response=&s;
     map_request.response=&r;
     struct system_table *table=(void *)storage;
     table->signature=0x5453595320494249ull;

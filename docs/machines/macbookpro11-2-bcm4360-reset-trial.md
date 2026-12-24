@@ -2416,3 +2416,57 @@ trigger, synchronized progress and supply observations during a real
 stall, and verified recovery of both functions. No such equipment or
 qualified limits were available for this run. No stall or power change
 is requested by this diagnostic.
+
+## PCI clients before Limine · 24 December 2026
+
+The opt-in `SRVROS_PRO112_EFICLIENTS=1` profile extends the firmware
+map trial into the interval after GRUB and before Limine. The
+[EFI application](../../boot/pro112/clients.zig) uses
+[OpenProtocolInformation](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-openprotocolinformation)
+to record the PCI I/O clients before requesting interfaces. It takes
+GET_PROTOCOL references under its own image handle, checks locations,
+runs the existing read-only RP03 and BCM4360 configuration sample and
+closes its own references. Each original agent, controller, attribute
+and open count must match in order afterward. A changed handle list,
+duplicate PCI address, new client, missing close or incomplete sample
+invalidates the inventory. This deliberately rejects reordering too.
+
+The observer limits the inventory to 128 PCI handles, 128 records per
+handle and 512 records total. The mirrored release record contains
+counts and mode bits for the card, RP03, SMBus, xHCI, SATA and RP05.
+It distinguishes an absent interface from an interface reporting no
+clients. No agent or controller pointer leaves the EFI application.
+Ordinary opens, child controllers, drivers and exclusive opens are
+distinguished by their reported mode bits. The EFI command, link and
+error readings must match the later pre-fence kernel observations.
+A discrepancy requires review of the original evidence.
+
+The two lookups for the [EDK II IOMMU](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Protocol/IoMmu.h)
+and [watchdog timer](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/WatchdogTimer.h)
+protocols count providers only. No operation is submitted to either.
+A count of zero cannot exclude private firmware or SMM access. The
+[boot services watchdog](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-setwatchdogtimer)
+is disabled at successful boot services exit. Its presence cannot supply
+independent stall recovery for SrvrOS.
+
+Run `make pro112-eficlients test-pro112-eficlients`. Verify both exact
+Retina cases with the EFI helper before Limine and no native PCI fence.
+On the Mac require all 29 markers, the saved PCI and EFI records and
+the seven-line USB DMA and EFI photo. Replay with
+`python3 -B tools/pro112_eficlients.py RUN --payloads ARCHIVE --screen TRANSCRIPT`
+and the same arguments for `tools/pro112_peer_release.py`. The photo
+still covers the sixth SMI sample and post-unmount USB shutdown.
+
+A stable handle database covers two instants. The helper cannot release
+another driver's resources, establish exclusive control after EFI exit,
+retire posted DMA or enforce interrupt isolation. No driver disconnect,
+new remapper write or new device permission is part of the trial.
+
+For an independent external recorder, `tools/pro112_stall_trace.py`
+accepts `--recovery-limits-ns MAX_TRIGGER MIN_PULSE MAX_LOW MAX_RESUME`
+alongside the calibrated slew and dwell inputs. Except for the minimum
+pulse width, deadlines start at the earliest possible last progress
+edge. Use a single clock. The verifier rejects ambiguous low onset,
+a late trigger, a short pulse, delayed joint low voltage, insufficient
+dwell and late resumption. Bounds must come from the supervisor and
+module requirements. Synthetic checks do not qualify a physical reset.

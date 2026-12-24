@@ -8201,11 +8201,30 @@ test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
 	$<
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_fwmap.py
 
+# Record pre-Limine protocol users, reusing the fenced firmware-map kernel.
+.PHONY: pro112-eficlients test-pro112-eficlients
+PRO112_CLIENTS := build/pro112-eficlients
+PRO112_CLIENT_OBJ := $(addprefix $(PRO112_CLIENTS)/,main.o observer.o)
+$(PRO112_CLIENTS)/main.o: kernel/src/main.c
+$(PRO112_CLIENTS)/observer.o: kernel/diagnostics/pro112_efipci.c kernel/diagnostics/pro112_efi_read.h
+$(PRO112_CLIENT_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_EFICLIENTS -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_CLIENT_OBJ:.o=.d)
+$(PRO112_CLIENTS)/P112PCI.EFI: boot/pro112/eficlients.zig boot/pro112/clients.zig boot/pro112/pci.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+pro112-eficlients: $(PRO112_CLIENTS)/srvros.elf $(PRO112_CLIENTS)/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+test-pro112-eficlients: $(ZIG) test-pro112-fwmap test-pro112-efipci
+	$(ZIG) test boot/pro112/clients.zig
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_eficlients.py
+
 PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
         $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
 $(PRO112_FWMAP)/srvros.elf: $(PRO112_FWMAP_OBJ) $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
 $(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
-$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf:
+$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
+$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf:
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 
 build/tests/pro112-drain-window$(HOST_EXE): tools/test_pro112_drain_window.c kernel/diagnostics/pro112_drain_window.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
