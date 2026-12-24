@@ -1,5 +1,5 @@
 /* Q35 only. No physical device is assigned to the VM. The supervisor
- * terminates the guest after any refusal. No reset, root replacement,
+ * terminates the guest after any refusal. No reset, unowned root replacement,
  * retry, power transition or reclamation of remapper pages in this test. */
 #include "../src/arch/x86_64/msi_pci.h"
 #include <srvros/timer.h>
@@ -105,7 +105,10 @@ static bool equal(const uint64_t *image) {
     for (unsigned i=0;i<WORDS;i++) if (image[i]!=actual[i]) return false;
     return true;
 }
+#include "vtd_q35_handoff.inc"
+
 static bool stable(void) {
+    if (paired && (owner.state!=PUBLISHED || !old_pages())) return false;
     return rd(0x1c)==0xc7000000 && !rd(0x34) && rd(0x20)==root && !rd(0x24) &&
         rd(0xb8)==root+PAGE+7 && !rd(0xbc) && rd(0x90)==root+2*PAGE && !rd(0x94);
 }
@@ -118,6 +121,7 @@ static void make_image(uint64_t *image,bool remove) {
         for (unsigned j=0;j<8;j++) image[2*PAGE/8+i*8+j]=b.words[j];
     }
 }
+static void quarantine_transfer(void);
 static void install(void) {
     root=pmm_alloc_frames_tagged(PAGES,PMM_FRAME_DMA_PINNED);
     CHECK(root && root+PAGES*PAGE<0x20000000 && pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED));
@@ -128,12 +132,32 @@ static void install(void) {
     for (unsigned i=0;i<WORDS;i++) actual[i]=before[i];
     CHECK(equal(before));
     for (unsigned i=0;i<pci_device_count();i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
-    CHECK(cold());
-    wr(0x20,root);
-    wr(0x18,0x40000000);
-    CHECK(rd(0x1c)==0x40000000 && rd(0x20)==root);
-    wr(0xb8,root+PAGE+7);
-    wr(0x18,0x01000000);
+    if (owner.state==TAKEN) {
+        /* A second writer changes only the IRTA size after release.
+         * Status, bases, queue and both old pages still match. */
+        bool drift=scenario("srvros.vtd-test=storage-drift");
+        if (drift) wr(0xb8,owner.base+6);
+        if (!replace_tables()) {
+            CHECK((drift || scenario("srvros.vtd-test=storage-interrupted")) && owner.state==LOST);
+            quarantine_transfer();
+            CHECK(!take_tables() && !replace_tables() &&
+                  inactive_tables(drift ? owner.base+PAGE : root,owner.base+(drift ? 6 : 7)));
+            CHECK(equal(before) && pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED));
+            for (unsigned i=0;i<6;i++)
+                CHECK(pmm_frames_have_tag(ranges[i].mapping.physical,ranges[i].mapping.bytes/PAGE,
+                                           PMM_FRAME_DMA_PINNED));
+            console_write(drift ? "vtd-guest: changed IRTA size refused before root change, all four claims quarantined\n"
+                                : "vtd-guest: interrupted root change, both images pinned, no retry or DMA\n");
+            finish(true);
+        }
+    } else {
+        CHECK(owner.state==ABSENT && cold());
+        wr(0x20,root);
+        wr(0x18,0x40000000);
+        CHECK(rd(0x1c)==0x40000000 && rd(0x20)==root);
+        wr(0xb8,root+PAGE+7);
+        wr(0x18,0x01000000);
+    }
     CHECK(rd(0x1c)==0x41000000 && rd(0xb8)==root+PAGE+7);
     wr(0x90,root+2*PAGE);
     wr(0x18,0x04000000);
@@ -163,7 +187,7 @@ static bool grant_ok(void *ctx,uint16_t id) {
         (cmd==0x402 || cmd==0x406) && (p->switching || !!(cmd&4)==p->master) &&
         pci_read_config32(d,0x44)==0xfee00010+32*p->n && !pci_read_config32(d,0x48) &&
         !pci_read_config16(d,0x4c) && pci_read_config16(d,0x42)==(0x80u+p->enabled) &&
-        (active ? stable() : cold());
+        (active ? stable() : preparation_valid());
 }
 static bool attach(void *ctx,uint16_t id) { return !active && grant_ok(ctx,id) && idle(ctx); }
 static bool map(void *ctx,const struct dma_mapping *m) {
@@ -279,6 +303,17 @@ static void verify_copy(struct endpoint *p,unsigned count) {
 }
 #include "vtd_q35_storage.inc"
 
+static void quarantine_transfer(void) {
+    for (unsigned i=0;i<4;i++) {
+        struct dma_domain *domain=i<2 ? &dev[i].domain : &disks[i-2].domain;
+        struct pci_claim *claim=i<2 ? &dev[i].claim : &disks[i-2].claim;
+        CHECK(dma_domain_quarantine(domain) && dma_domain_state(domain)==DMA_QUARANTINED &&
+              pci_claim_state(claim)==PCI_QUARANTINED && !dma_domain_start(domain) &&
+              !dma_domain_close(domain) && !pci_claim_release(claim));
+    }
+    CHECK(sources_off());
+}
+
 static void run_domains(void) {
     CHECK(timer_reference_ready());
     deadline=timer_monotonic_us()+15000000;
@@ -290,11 +325,18 @@ static void run_domains(void) {
     }
     bool tables=scenario("srvros.vtd-test=loaded");
     uint64_t prior=(tables || scenario("srvros.vtd-test=inactive-queue")) ? predecessor(tables) : 0;
-    if (!cold()) {
+    if (paired) seed_tables(!scenario("srvros.vtd-test=storage-refused"));
+    if (paired && !take_tables()) {
+        CHECK(scenario("srvros.vtd-test=storage-refused") && !root && owner.state==PRIVATE);
+        CHECK(!take_tables() && !replace_tables() && inactive_tables(owner.base+PAGE,owner.base+7));
+        console_write("vtd-guest: absent release refused, no root change or DMA\n");
+        finish(true);
+    }
+    if (!paired && !cold()) {
         verify_refusal(prior,tables);
         return;
     }
-    CHECK(!prior);
+    CHECK(!prior && preparation_valid());
     setup_endpoint(0);
     setup_endpoint(1);
     if (storage) bind_storage();

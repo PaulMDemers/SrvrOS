@@ -8,7 +8,7 @@ import tempfile
 
 
 CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
-         "loaded", "inactive-queue")
+         "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released")
 
 
 def trial(qemu, kernel, case):
@@ -65,7 +65,22 @@ def trial(qemu, kernel, case):
             raise
         log = p.stdout.decode(errors="replace").replace("\r", "")
         markers = ["cold remapper verified twice"]
-        if case in ("loaded", "inactive-queue"):
+        refusal = {"storage-refused": "absent release refused",
+                   "storage-interrupted": "interrupted root change",
+                   "storage-drift": "changed IRTA size refused"}
+        blocked = case in refusal
+        if blocked or case == "storage-released":
+            markers.append("adjacent root and IRTA")
+            if blocked:
+                markers.append(refusal[case])
+                if any("vtd-guest: "+msg in log for msg in ("four-level translation", "released predecessor",
+                                                             "storage phase", "distinct DMA payloads")):
+                    raise RuntimeError("continued after failed handoff")
+            else:
+                markers += ["released predecessor replaced once", "four-level translation", "storage phase 0",
+                            "distinct DMA payloads", "storage phase 1", "selective invalidation confirmed",
+                            "peer DMA spanned retirement", "storage phase 2", "inherited pages unchanged"]
+        elif case in ("loaded", "inactive-queue"):
             markers.append("loaded root and IRTA refused" if case == "loaded" else "inactive IQA refused")
             if "vtd-guest: four-level translation" in log:
                 raise RuntimeError("replaced unowned tables")
@@ -86,13 +101,13 @@ def trial(qemu, kernel, case):
                 any(log.count("vtd-guest: "+marker) != 1 for marker in markers)):
             print(log[-2800:])
             raise RuntimeError(f"guest exit {p.returncode}")
-        if case == "storage-extra":
-            if log.count("ahci: refusing unprovisioned link on port 1 before DMA") != 1:
+        if case == "storage-extra" or blocked:
+            if not blocked and log.count("ahci: refusing unprovisioned link on port 1 before DMA") != 1:
                 raise RuntimeError("refusal did not identify the second link")
             empty = bytearray(16*1024*1024)
             empty[2048:2560] = bytes((i*17+23)&255 for i in range(512))
-            if any(path.read_bytes() != empty for path in (sata, other)):
-                raise RuntimeError("unexpected SATA write on second-port refusal")
+            if any(path.read_bytes() != empty for path in ((sata,) if blocked else (sata, other))):
+                raise RuntimeError("unexpected SATA write after refusal")
         elif case.startswith("storage"):
             with sata.open("rb") as stream:
                 stream.seek(4096)
