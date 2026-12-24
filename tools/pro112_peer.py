@@ -32,7 +32,8 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False):
+           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False, usbstop=False, usbdma=False):
+    require(not usbdma or usbstop, "DMA fence requires terminal USB stop")
     require(not usbstop or usbowner, "USB stop requires controller readback")
     require(not usbowner or usbidle, "controller readback requires USB idle interval")
     require(not usbidle or usbevents, "USB idle interval requires event accounting")
@@ -44,6 +45,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    require("pro112-usbdma:" not in boot and ("pro112-usbdma:" in final) == usbdma,
+            "unexpected USB DMA profile")
     require(usbstop or ("pro112-usbpf:" not in boot and "pro112-usbpf:" not in final),
             "unexpected USB pager observation")
     require("pro112-usbstop:" not in boot and ("pro112-usbstop:" in final) == usbstop,
@@ -130,6 +133,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbstop:
         from pro112_usb_stop import plan
         report["usb_stop"] = plan(boot, final, report)
+    if usbdma:
+        from pro112_usb_dma import plan as dma_plan
+        report["usb_dma"] = dma_plan(boot, final, report)
     return report
 
 

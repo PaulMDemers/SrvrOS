@@ -10,6 +10,23 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Outstanding USB DMA after halt · 24 December 2026
+
+Can the halted logger stop bus mastering without a change to the
+WLAN fence, SATA path, interrupt state or retained USB pages? Only
+after the verified stop sequence, attempt one ECAM Command halfword
+change on xHCI from 0x0006 to 0x0002. Recheck the 22 peers, 24 inputs,
+controller, interrupt banks and pinned memory. Record the plan before
+unmount and photograph the terminal result. Refuse any drift, no
+retry or re-enable. No page release, VT-d store, reset of a peer,
+WLAN attachment or claim that quiet samples prove a drain.
+
+Scope is the private Pro11,2 image, its conditional PCI primitive,
+USB and peer diagnostics, verifier, host and Q35 tests and handoff.
+Keep the readback and stop images separate. Main through #741 changes
+hub timing and exFAT. Keep the measured topology limits. Preserve the
+installed fallback and Ubuntu as default. Companion pins unchanged.
+
 ### Terminal USB shutdown verified · 24 December 2026
 
 Release `6d090ddce264e2e2` from `104b799f5` passed on this Mac.

@@ -127,6 +127,9 @@ static bool observe(unsigned i, struct observation *o) {
 
 #ifdef SRVROS_PRO112_PEERHOLD
 #include "pro112_route_hold.h"
+#ifdef SRVROS_PRO112_USBDMA
+#include "pro112_usb_dma.h"
+#endif
 /* Bound to the observed native profile. No substitutions from Linux. */
 static const struct observation expected[] = {
     {0x000000, 0x006,   0, 0, 0, 0}, /* 00:00.0 */
@@ -156,6 +159,9 @@ _Static_assert(sizeof expected / sizeof expected[0] == COUNT, "peer baseline");
 static bool matches(unsigned i, unsigned phase, const struct observation *o) {
     const struct observation *e = &expected[i];
     unsigned command = phase >= 2 && peers[i].rid == 0x200 ? 0x402 : e->command;
+#ifdef SRVROS_PRO112_USBDMA
+    if (phase==3 && peers[i].rid==0xa0 && pro112_dma_fenced()) command=2;
+#endif
     return o->buses == e->buses && o->line == e->line && o->command == command &&
            o->msi == e->msi && o->msix == e->msix && o->pending == e->pending;
 }

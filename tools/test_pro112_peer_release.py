@@ -142,3 +142,57 @@ class PeerRelease(unittest.TestCase):
                 paths["recovery_controllers_on_same_remapper"] = False
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 release.after_stop(report, paths, self.native, screen)
+
+    def test_post_halt_master_set(self):
+        from test_pro112_usb_dma import DMA_SCREEN
+
+        report, paths, old_screen = self.terminal()
+        self.native["usb_dma"] = dict(planned=True)
+        result = release.after_stop(report, paths, self.native, DMA_SCREEN)
+        self.assertTrue(report["requesters"][release.USB]["native_master"])
+        self.assertFalse(result["usb_bus_master_enabled"] or result["usb_dma_revocation_proven"])
+        self.assertEqual(result["masters_after_usb_fence"], report["enabled_without_model"])
+        self.assertIn(release.SATA, result["masters_after_usb_fence"])
+        self.assertEqual(len(result["masters_after_usb_fence"]), 14)
+        self.assertFalse(any(g["released"] for g in result["ubuntu_groups"]))
+        with self.assertRaises(ValueError):
+            release.after_stop(report, paths, self.native, old_screen)
+        report["enabled_without_model"].remove(release.SATA)
+        with self.assertRaises(ValueError):
+            release.after_stop(report, paths, self.native, DMA_SCREEN)
+
+    def test_retirement_scope(self):
+        report, paths, _ = self.terminal()
+        active = report["enabled_without_model"]
+        state = release.retirement(report, paths, active)
+        missing = state["active_without_pending_field"]
+        self.assertEqual(missing, ["0000:00:00.0", "0000:00:16.0", "0000:00:1f.0"])
+        self.assertEqual(sorted(missing + state["active_with_clear_pending_samples"]), active)
+        self.assertEqual(sorted(active + state["disabled_still_held"]), sorted(release.IDENTITY))
+        self.assertIn(release.USB, state["disabled_still_held"])
+        self.assertEqual(state["recovery_dependencies"], [release.USB, "0000:00:1c.4", release.SATA])
+        self.assertEqual(state["shared_interrupt_dependencies"],
+                         sorted([release.PORT, release.CARD, release.SMBUS, "0000:00:1f.0"]))
+        for key in ("outstanding_work_retired", "reset_authorized", "memory_reuse_authorized"):
+            self.assertIs(state[key], False)
+
+    def test_inconsistent_retirement(self):
+        for fault in ("sibling", "pending", "reset", "route", "recovery", "duplicate", "retired"):
+            report, paths, _ = self.terminal()
+            active = report["enabled_without_model"]
+            if fault == "sibling":
+                report["requesters"]["0000:00:1f.0"]["released"] = True
+            elif fault == "pending":
+                report["requesters"][release.SATA]["native_pending_field"] = False
+            elif fault == "reset":
+                report["requesters"][release.USB]["ubuntu"]["reset"] = ["flr"]
+            elif fault == "route":
+                report["shared_gsi18"].remove(release.SMBUS)
+            elif fault == "recovery":
+                paths["ubuntu_and_efi"].pop()
+            elif fault == "duplicate":
+                active.append(release.SATA)
+            else:
+                paths["outstanding_work_retired"] = True
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                release.retirement(report, paths, active)

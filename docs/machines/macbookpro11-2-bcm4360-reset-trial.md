@@ -1559,6 +1559,61 @@ requester. Outstanding DMA, firmware exclusion, continuous interrupt
 and DMA isolation, independent stall recovery and module reset remain
 open. No Wi-Fi attachment or page reuse is authorized.
 
+#### Fencing the halted USB logger
+
+Build the separate diagnostic with `make pro112-usbdma`. For a Retina
+qualification set `SRVROS_PRO112_USBDMA=1`. The ordinary kernel and
+the earlier shutdown diagnostic have no new PCI write path.
+
+Require the entire shutdown sequence above, including the parked disk,
+halted xHCI, quiet interrupter, matching transfers and retained peer
+holds. Copy the 63 issued pages to temporary CPU storage and compare
+them before spending a single permit for the original 8086:8c31 at
+00:14.0. Recheck identity and Command/Status before a 16-bit ECAM
+store of 0x0002 at offset 4. Require exactly 0x0006 before the store,
+no pending INTx or PCI errors and an unchanged Status half afterward.
+There is no retry or re-enable. Repeat the controller, interrupt, peer,
+PCI and byte comparisons six times over 50–150 ms and once at the final
+boundary. Wipe the temporary copy. Keep all 128 original pages pinned.
+
+The USB receipt adds only `pro112-usbdma: planned=1 after_halt=1 pages=63 release=0`
+immediately after the shutdown plan. Capture the entire 25-second
+screen. For a pass, transcribe the six lines from `USB DMA PASS` and
+the session ID through `USB Command=2   stable=63   pinned=128   released=0`.
+Include both sets of counters and the halted line verbatim. Replay with
+
+```sh
+python3 -B tools/pro112_usb_dma.py --payloads "$payloads" "$run" --screen "$transcript"
+python3 -B tools/pro112_peer_release.py --payloads "$payloads" "$run" --screen "$transcript"
+```
+
+A receipt alone leaves the terminal result unobserved. A refusal retains
+the earlier shutdown fault and a separate DMA fault. Zero in the latter
+can also mean the shutdown failed before the PCI step. DMA faults 1–6
+identify preflight, PCI write or readback, delay, lost holds, changed
+memory and final validation respectively. Preserve the refusal and the
+Ubuntu recovery evidence. Never infer success from the reboot.
+
+Run `make test-pro112-usbdma` for host fault injection and
+`make test-pro112-isolation-q35` for an emulated halt and Command
+transition with peer and disk checks. Q35 compares its two test pages.
+The physical test covers only the issued pool at its sample boundaries.
+Linux also treats [clearing bus mastering](https://github.com/torvalds/linux/blob/master/drivers/pci/pci.c#L4090-L4146)
+and [waiting for PCIe pending transactions](https://github.com/torvalds/linux/blob/master/drivers/pci/pci.c#L4286-L4299)
+as separate operations. This xHCI has no such pending counter in the
+observed inventory. Stable bytes cannot exclude intervening changes,
+reads or posted writes still in flight. Leave the other 14 bus masters
+in scope even on a witnessed pass. No device, interrupt route or page
+is released, and no translation is installed.
+
+For the matching profile the retirement report separates those 14
+functions into 11 with clear pending samples and three without the field
+(00:00.0, 00:16.0 and 00:1f.0). Keep the eight disabled functions in
+the inventory too. Trace both storage controllers and their upstream
+paths. Include the WLAN port, BCM4360, SMBus and its active LPC sibling
+when accounting for shared GSI 18. The sibling shares a group with
+SMBus. This does not imply it drives that interrupt.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

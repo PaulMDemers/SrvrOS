@@ -1,5 +1,9 @@
 /* Exercise the actual doorbell write path against mock MMIO. */
 static const char *scenario;
+#ifdef SRVROS_PRO112_USBDMA
+static bool fenced_dma;
+static unsigned dma_delays;
+#endif
 static uint64_t clock_us=2705000, tick=9;
 
 #ifdef SRVROS_PRO112_USBOWNER
@@ -12,6 +16,16 @@ bool timer_delay_us(uint64_t delay) {
     clock_us+=delay;
 #ifdef SRVROS_PRO112_USBSTOP
     if (terminal.attempted) {
+#ifdef SRVROS_PRO112_USBDMA
+        if (dma_watch.attempted) {
+            if (inject("dma-clock")) return true;
+            if (inject("dma-reenable")) fenced_dma=false;
+            if (inject("dma-event")) xhci.event_ring[xhci.event_dequeue].control=xhci.event_cycle;
+            if (inject("dma-interrupt")) regs[INTR/4]|=1;
+            if (inject("dma-bell")) db_write32(2,2);
+            if (inject("dma-last") && ++dma_delays==5) ram[62][4095]^=1;
+        }
+#endif
         if (!inject("stalled-clock")) tick+=inject("fast-clock") ? 2 : 1;
         if (inject("reassert") && terminal.result.samples==3) regs[INTR/4]|=1;
         return true;

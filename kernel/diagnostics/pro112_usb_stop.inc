@@ -142,3 +142,7 @@ bool pro112_stop_once(bool saved,struct pro112_stop_result *out) {
     event_irq_restore(f);
     return ok;
 }
+
+#ifdef SRVROS_PRO112_USBDMA
+#include "pro112_usb_dma.inc"
+#endif

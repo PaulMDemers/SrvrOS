@@ -8085,6 +8085,37 @@ $(PRO112_STOP)/srvros.elf: $(PRO112_STOP_OBJ) build/pro112-irqquiet/lapic.o \
         $(filter-out build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 
+# The post-halt Command store is absent even from the USB stop image.
+.PHONY: pro112-usbdma test-pro112-usbdma
+PRO112_DMA := build/pro112-usbdma
+PRO112_DMA_FLAGS := $(PRO112_STOP_FLAGS) -DSRVROS_PRO112_USBDMA
+PRO112_DMA_OBJ := $(addprefix $(PRO112_DMA)/,main.o xhci.o pci.o census.o)
+$(PRO112_DMA)/main.o: kernel/src/main.c
+$(PRO112_DMA)/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_dma.inc
+$(PRO112_DMA)/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+$(PRO112_DMA)/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_DMA_OBJ): kernel/diagnostics/pro112_usb_dma.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_DMA_OBJ:.o=.d)
+pro112-usbdma: $(PRO112_DMA)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(PRO112_DMA)/srvros.elf: $(PRO112_DMA_OBJ) $(addprefix $(PRO112_STOP)/,plan.o quiet.o hold.o fence.o) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbdma$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
+-include build/tests/pro112-usbdma$(HOST_EXE).d build/tests/pro112-dma-guard$(HOST_EXE).d
+test-pro112-usbdma: build/tests/pro112-usbdma$(HOST_EXE) build/tests/pro112-dma-guard$(HOST_EXE) test-pro112-usbstop
+	@set -e; for t in normal pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
+	build/tests/pro112-dma-guard$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_dma.py
+
 build/tests/pro112-usbstop$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_stop.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_STOP_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o

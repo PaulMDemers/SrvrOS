@@ -9,9 +9,10 @@ from pathlib import Path
 
 from pro112_binding import require
 from pro112_census import BRIDGES, PINS
-from pro112_peer_routes import CARD, IDENTITY, PORT, SATA, USB
+from pro112_peer_routes import CARD, IDENTITY, PARENTS, PORT, SATA, SMBUS, USB
 from pro112_recovery_paths import audit
 import pro112_irq_quiet
+import pro112_usb_dma
 import pro112_usb_events
 import pro112_usb_idle
 import pro112_usb_owner
@@ -130,24 +131,75 @@ def terminal_groups(report, paths):
     return result
 
 
+def retirement(report, paths, enabled):
+    """Keep dependencies even when a source or its sibling no longer masters."""
+    rows = report["requesters"]
+    require(rows.keys() == IDENTITY.keys() and not any(r["released"] for r in rows.values())
+            and not report["prior_work_retired"] and not paths["outstanding_work_retired"],
+            "unexpected DMA retirement claim")
+    active = set(enabled)
+    require(len(enabled) == len(active) == 14 and {SATA, PORT} <= active and
+            not active.intersection({USB, CARD, SMBUS}) and
+            active == {n for n, r in rows.items() if r["native_master"]} - {USB},
+            "changed post-halt masters")
+    # A clear Transactions Pending sample is still not a posted-write drain.
+    missing = {n for n, r in rows.items() if not r["native_pending_field"]}
+    require(sorted(missing & (active | {USB})) == report["enabled_without_pending_field"] and
+            USB in missing and not rows[USB]["ubuntu"]["reset"], "changed retirement evidence")
+    require(paths["evidence_workspace"] == [USB] and
+            paths["ubuntu_and_efi"] == [PARENTS[SATA[5:7]], SATA] and
+            sorted(report["shared_gsi18"]) == sorted([CARD, SMBUS]), "changed recovery dependencies")
+
+    def dependencies(sources):
+        needed = set(sources)
+        while True:
+            old = needed.copy()
+            for name in old:
+                needed.update(rows[name]["ubuntu"]["members"])
+                parent = PARENTS[name[5:7]]
+                if parent != "pci0000:00":
+                    needed.add(parent)
+            require(needed <= rows.keys(), "unknown parent or sibling")
+            if old == needed:
+                return sorted(needed)
+
+    return dict(active_without_pending_field=sorted(active & missing),
+                active_with_clear_pending_samples=sorted(active - missing),
+                disabled_still_held=sorted(rows.keys() - active),
+                recovery_dependencies=dependencies([USB, SATA]),
+                shared_interrupt_dependencies=dependencies(report["shared_gsi18"]),
+                outstanding_work_retired=False, reset_authorized=False, memory_reuse_authorized=False)
+
+
 def after_stop(report, paths, observation, text):
     from pro112_return_audit import timing
 
-    screen = pro112_usb_stop.witness(observation, text)
+    profile = pro112_usb_dma if "usb_dma" in observation else pro112_usb_stop
+    screen = profile.witness(observation, text)
     first, last = timing(observation)
     usb = report["requesters"][USB]
     require(usb["native_master"] and not usb["native_pending_field"] and not usb["released"] and
             not report["native_takeover_authorized"] and not observation["usb_plan"]["published"],
             "unexpected terminal USB ownership")
     groups = terminal_groups(report, paths)
-    return dict(witness=screen, init_misses=observation["usb_stop"]["init_misses"],
-                usb_bus_master_enabled=True, usb_pages_pinned=observation["usb_plan"]["pinned_pages"],
+    # Keep the four pre-unmount censuses immutable. Only the independent
+    # terminal evidence can change the later Command observation.
+    enabled = sorted(n for n, row in report["requesters"].items() if row["native_master"])
+    if "usb_dma" in screen:
+        enabled.remove(USB)
+        require(enabled == report["enabled_without_model"], "unmatched terminal master set")
+    result = dict(witness=screen, init_misses=observation["usb_stop"]["init_misses"],
+                usb_bus_master_enabled=USB in enabled, usb_pages_pinned=observation["usb_plan"]["pinned_pages"],
                 usb_dma_revocation_proven=False, dma_isolation=observation["dma_isolation"],
                 last_remapper_read_to_first_fence_check_us=first,
                 last_remapper_read_to_logged_exit_check_us=last,
                 ubuntu_groups=groups, continuous_irq_proven=False,
                 independent_recovery_proven=paths["independent_recovery_proven"],
                 native_takeover_authorized=False)
+    if "usb_dma" in screen:
+        result["masters_after_usb_fence"] = enabled
+        result["retirement"] = retirement(report, paths, enabled)
+    return result
 
 
 def verify(root, payloads, screen=None):
@@ -155,12 +207,13 @@ def verify(root, payloads, screen=None):
         return json.loads((root / (name + ".json")).read_text())
 
     run = read("run")
-    verifier = next((profile for profile in (pro112_usb_stop, pro112_usb_owner, pro112_usb_idle, pro112_usb_events,
+    verifier = next((profile for profile in (pro112_usb_dma, pro112_usb_stop, pro112_usb_owner,
+                                               pro112_usb_idle, pro112_usb_events,
                                                pro112_irq_quiet,
                                                pro112_usb_span, pro112_usb_plan)
                      if list(profile.MARKERS) == run["expected_receipts"]), None)
     require(verifier is not None, "unknown USB hold profile")
-    require(screen is None or verifier is pro112_usb_stop, "screen requires a terminal USB return")
+    require(screen is None or verifier in (pro112_usb_dma, pro112_usb_stop), "screen requires a terminal USB return")
     result = verifier.verify_return(root, payloads)
     after = read("peers-after")
     report = obligations(result["observation"], read("peers-before"), after,
@@ -175,6 +228,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--payloads", type=Path, required=True)
-    parser.add_argument("--screen", type=Path, help="four PASS lines from the matching USB stop photo")
+    parser.add_argument("--screen", type=Path, help="PASS lines from the matching USB stop or DMA photo")
     args = parser.parse_args()
     print(json.dumps(verify(args.folder, args.payloads, args.screen), indent=2))

@@ -1390,6 +1390,9 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #endif
 #ifdef SRVROS_PRO112_USBSTOP
 #include "../diagnostics/pro112_usb_stop.h"
+#ifdef SRVROS_PRO112_USBDMA
+#include "../diagnostics/pro112_usb_dma.h"
+#endif
 /* USB cannot record its own terminal stop. Keep the result on the
  * internal screen long enough for a session-matched external photo. */
 static void pro112_stop_screen(bool saved) {
@@ -1401,10 +1404,21 @@ static void pro112_stop_screen(bool saved) {
     bool ok=pro112_stop_once(saved,&r);
     const char *session=workspace_log_directory();
     if (session) for (const char *p=session;*p;p++) if (*p=='/') session=p+1;
+#ifdef SRVROS_PRO112_USBDMA
+    struct pro112_dma_result dma={0};
+    ok=ok && pro112_dma_once(&dma);
+    console_printf("USB DMA %s   %s\n",ok?"PASS":"REFUSED",session ? session : "missing");
+#else
     console_printf("USB STOP %s   %s\n",ok?"PASS":"REFUSED",session ? session : "missing");
+#endif
     console_printf("events=%u bells=%u writes=%u fault=%u\n",r.events,r.bells,(uint64_t)r.writes,(uint64_t)r.fault);
     console_printf("samples=%u elapsed_us=%u ticks=%u\n",(uint64_t)r.samples,r.us,r.ticks);
     if (ok) console_write("Halted   EINT=0   IP=0   IE=0   PCI and IRQ holds retained\n");
+#ifdef SRVROS_PRO112_USBDMA
+    console_printf("pci_writes=%u checks=%u us=%u ticks=%u fault=%u\n",
+        (uint64_t)dma.writes,(uint64_t)dma.samples,dma.us,dma.ticks,(uint64_t)dma.fault);
+    if (ok) console_write("USB Command=2   stable=63   pinned=128   released=0\n");
+#endif
     console_write("Photograph this screen. Returning to Ubuntu in 25 seconds.\n");
     console_sync();
     for (unsigned i=0;i<250;i++) if (!timer_delay_us(100000)) break;
@@ -1480,6 +1494,9 @@ static void retina_desktop_trial(const char *cmdline) {
             stop_trial=true;
             bool planned=pro112_census(3) && pro112_stop_prepare();
             console_printf("pro112-usbstop: planned=%u after_unmount=1 witness=screen\n",(uint64_t)planned);
+#ifdef SRVROS_PRO112_USBDMA
+            console_printf("pro112-usbdma: planned=%u after_halt=1 pages=63 release=0\n",(uint64_t)planned);
+#endif
 #else
             (void)pro112_census(3);
 #endif

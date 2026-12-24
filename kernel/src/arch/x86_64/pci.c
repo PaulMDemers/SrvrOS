@@ -602,3 +602,46 @@ bool pro112_census_read(const struct pci_device *d, unsigned offset, uint32_t *o
     return *out != UINT32_MAX;
 }
 #endif
+
+#ifdef SRVROS_PRO112_USBDMA
+#include "../../../diagnostics/pro112_usb_dma.h"
+/* The ordinary PCI writers stay blocked. Only the halted logger can
+ * spend this single halfword store on its original ECAM function. */
+static struct {
+    bool attempted, verified;
+    uint32_t after;
+} usb_command;
+
+bool pro112_dma_fenced(void) { return usb_command.verified; }
+
+bool pro112_dma_intact(const struct pci_device *d) {
+    uint32_t id,status;
+    return usb_command.verified && d && d==pci_device_at(4) && !d->bus &&
+        d->device==20 && !d->function &&
+        pro112_census_read(d,0,&id) && id==0x8c318086 &&
+        pro112_census_read(d,4,&status) && status==usb_command.after;
+}
+
+bool pro112_dma_disable(const struct pci_device *d, unsigned *writes) {
+    if (usb_command.attempted) return false;
+    usb_command.attempted=true;
+    /* Reject parity/abort/system errors, Interrupt Status and a missing
+     * capabilities list. Preserve every status bit, including DEVSEL. */
+    const uint32_t mask=0xf918ffffu;
+    uint32_t id,cmd,before;
+    if (!writes || *writes || !d || d!=pci_device_at(4) || d->bus || d->device!=20 ||
+        d->function || d->vendor_id!=0x8086 || d->device_id!=0x8c31 ||
+        !pro112_dma_take(d) || !pro112_census_read(d,0,&id) || id!=0x8c318086 ||
+        !pro112_census_read(d,4,&before) || (before&mask)!=0x00100006u)
+        return false;
+    volatile uint32_t *p=pci_ecam_config32(0,20,0,4);
+    if (!p || !pro112_census_read(d,0,&id) || id!=0x8c318086 || *p!=before) return false;
+    ++*writes;
+    *(volatile uint16_t *)p=2;
+    usb_command.after=before&~4u;
+    if (*p!=usb_command.after || !pro112_census_read(d,0,&id) || id!=0x8c318086 ||
+        !pro112_census_read(d,4,&cmd) || cmd!=usb_command.after) return false;
+    usb_command.verified=true;
+    return true;
+}
+#endif

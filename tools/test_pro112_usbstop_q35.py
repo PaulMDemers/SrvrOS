@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 
-from test_pro112_isolation_q35 import CMD, EVT, PAGE, VTD, XBAR, UsbMachine, run
+from test_pro112_isolation_q35 import CARD, CMD, EVT, PAGE, PORT, USB, VTD, XBAR, UsbMachine, run
 
 
 class PollingStop(UsbMachine):
@@ -12,6 +12,11 @@ class PollingStop(UsbMachine):
         self.setup()
         command, _ = self.prepare_usb(case)
         self.start_usb(CMD, EVT)
+        fence = case == "poll-fence"
+        if fence:
+            self.cfg(USB, 0x72, "w", 0x88)
+            self.cfg(USB, 4, "w", 6)
+            peers = [self.cfg(dev, 4) for dev in (PORT, CARD)]
         before = self.pending()
         assert 97 not in before
         # This VM has no ports changing, so USBSTS.PCD stays zero.
@@ -23,6 +28,8 @@ class PollingStop(UsbMachine):
             ("writel", XBAR+0x1020, 1),
         ]
         self.q.plan = list(stores)
+        if fence:
+            self.q.plan.append(("outw", 0xcfc, 2))
         self.q.sealed = True
 
         def check(run, status, iman, dequeue):
@@ -54,6 +61,19 @@ class PollingStop(UsbMachine):
                 time.sleep(.01)
             check(0, 1, 0, EVT+16)
             assert self.data() == expected
+        if fence:
+            command_status = self.cfg(USB, 4)
+            assert command_status & 0xffff == 6
+            self.cfg(USB, 4, "w", 2)
+            for i in range(6):
+                if i:
+                    time.sleep(.01)
+                assert self.cfg(USB, 4) == command_status & ~4
+                assert self.cfg(USB, 0x72, "w") == 0x88
+                assert [self.cfg(dev, 4) for dev in (PORT, CARD)] == peers
+                check(0, 1, 0, EVT+16)
+                assert self.data() == expected
+            print("PASS USB Command 6 to 2 after halt, peer commands, status and both DMA pages unchanged")
         assert not self.q.plan
         print("PASS polling left IP pending, halt preserved IP, EINT then IP cleared, six stable checks")
 
@@ -62,4 +82,6 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("assertions required")
     qemu, controller = sys.argv[1:]
-    run(qemu, controller, subprocess.check_output([controller, "--usb-pages"]), "poll-stop", PollingStop)
+    image = subprocess.check_output([controller, "--usb-pages"])
+    for case in ("poll-stop", "poll-fence"):
+        run(qemu, controller, image, case, PollingStop)

@@ -1,0 +1,69 @@
+"""Bind the post-halt xHCI Command check to an independently verified screen."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+import pro112_usb_stop as stop
+from pro112_binding import require
+from pro112_peer import verify
+from pro112_vtd_state import inventory_return
+
+PREFIX = "pro112-usbdma:"
+MARKERS = (*stop.MARKERS, PREFIX)
+PLAN = PREFIX + " planned=1 after_halt=1 pages=63 release=0"
+DETAIL = re.compile(r"pci_writes=1 checks=6 us=([1-9][0-9]{4,5}) ticks=([1-9][0-9]?) fault=0")
+RESULT = "USB Command=2   stable=63   pinned=128   released=0"
+
+
+def plan(boot, final, observation):
+    lines = final.splitlines()
+    require(PREFIX not in boot and [s for s in lines if PREFIX in s] == [PLAN] and
+            lines.index(PLAN) == lines.index(stop.PLAN)+1, "missing, mixed or refused DMA plan")
+    require(observation["usb_stop"]["planned"] is True and
+            observation["usb_plan"]["pinned_pages"] == 128 and
+            observation["usb_plan"]["retained_pages"] == 63 and
+            not observation["usb_plan"]["published"], "wrong retained USB pool")
+    return dict(planned=True, terminal_result="unobserved", memory_reuse_authorized=False,
+                native_takeover_authorized=False)
+
+
+def witness(observation, text):
+    lines = text.removesuffix("\n").split("\n")
+    require(observation["usb_dma"]["planned"] is True and len(lines) == 6 and
+            lines[0].startswith("USB DMA PASS   ") and lines[5] == RESULT, "incomplete USB DMA screen")
+    # Reuse the earlier halt checks, including the exact session and final transfer delta.
+    lines[0] = lines[0].replace("USB DMA PASS", "USB STOP PASS", 1)
+    report = stop.witness(observation, "\n".join(lines[:4]))
+    detail = DETAIL.fullmatch(lines[4])
+    require(detail, "invalid DMA checks")
+    elapsed, ticks = map(int, detail.groups())
+    require(50000 <= elapsed <= 150000 and ticks <= elapsed//10000+1, "inconsistent DMA clock")
+    report["usb_dma"] = dict(command_before=6, command_after=2, pci_writes=1, checks=6,
+                             elapsed_us=elapsed, ticks=ticks, stable_pages=63,
+                             bus_master_enabled=False, posted_writes_drained=False,
+                             independent_containment_proven=False)
+    return report
+
+
+def session(folder):
+    return verify(folder, sample=True, peerhold=True, usbplan=True, usbspan=True, irqquiet=True,
+                  usbevents=True, usbidle=True, usbowner=True, usbstop=True, usbdma=True)
+
+
+def verify_return(root, archive):
+    return inventory_return(root, archive, MARKERS, session)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--payloads", type=Path)
+    parser.add_argument("--screen", type=Path, help="six result lines transcribed from the matching photo")
+    args = parser.parse_args()
+    if args.screen and not args.payloads:
+        parser.error("--screen requires a complete verified return with --payloads")
+    result = verify_return(args.folder, args.payloads) if args.payloads else session(args.folder)
+    if args.screen:
+        result["terminal_witness"] = witness(result["observation"], args.screen.read_text())
+    print(json.dumps(result, indent=2))

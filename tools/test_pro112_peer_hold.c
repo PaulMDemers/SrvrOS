@@ -76,6 +76,9 @@ static void reset(void) {
 #ifdef SRVROS_PRO112_IRQQUIET
     reset_irq();
 #endif
+#ifdef SRVROS_PRO112_USBDMA
+    memset(&usb_command,0,sizeof usb_command);
+#endif
     maps=0;
     first_error=NULL;
     first_source=0;
@@ -130,6 +133,48 @@ static void reset(void) {
     space(0x200)[0x68/4]=0xb009;
 }
 
+#ifdef SRVROS_PRO112_USBDMA
+static bool approved;
+bool pro112_dma_take(const struct pci_device *d) { return d==host_usb && approved; }
+static void test_dma_store(void) {
+    uint32_t *usb=space(0xa0),original=usb[1];
+    struct pci_device copy=*host_usb;
+    unsigned count=0;
+    for (unsigned i=0;i<8;i++) {
+        memset(&usb_command,0,sizeof usb_command);
+        approved=i!=0;
+        if (i==1) usb[0]^=1;
+        if (i==2) usb[1]^=4;
+        if (i==3) usb[1]|=1u<<19;
+        if (i==4) ecam_available=false;
+        if (i==5) boot.invalidations=0;
+        if (i==6) usb[1]|=1u<<30;
+        uint32_t before=usb[1];
+        assert(!pro112_dma_disable(i==7 ? &copy : host_usb,&count));
+        assert(!count && !pro112_dma_fenced() && usb[1]==before);
+        usb[0]=0x8c318086;
+        usb[1]=original;
+        ecam_available=true;
+        boot.invalidations=ECAM_BOOT_GRANULES;
+        assert(!pro112_dma_disable(host_usb,&count) && !count);
+    }
+    memset(&usb_command,0,sizeof usb_command);
+    usb[1]|=1u<<25;
+    assert(pro112_dma_disable(host_usb,&count) && count==1 && pro112_dma_fenced());
+    assert(usb[1]==((original|1u<<25)&~4u) && pro112_stop_peers());
+    assert(pro112_dma_intact(host_usb) && !pro112_dma_intact(&copy));
+    for (unsigned bit=0;bit<32;bit++) {
+        usb[1]^=1u<<bit;
+        assert(!pro112_dma_intact(host_usb));
+        usb[1]^=1u<<bit;
+    }
+    count=0;
+    assert(!pro112_dma_disable(host_usb,&count) && !count && writes==1);
+    assert(space(0x200)[1]==0x08100402 && (uint16_t)space(0x400)[1]==6);
+    puts("PASS one USB Command halfword, PCI status and SATA unchanged, no retry or alias");
+}
+
+#endif
 static void ready(void) {
     reset();
     assert(pro112_census(0) && acquired && held_count==24 && pci_claims==4);
@@ -198,6 +243,9 @@ int main(int argc,char **argv) {
     if (emit) return 0;
 #ifdef SRVROS_PRO112_USBSTOP
     assert(pro112_stop_peers() && pro112_stop_guard());
+#ifdef SRVROS_PRO112_USBDMA
+    test_dma_store();
+#endif
     banks[2].irr=1;
     assert(!pro112_stop_guard() && lost && !pro112_stop_peers());
     banks[2].irr=0;
