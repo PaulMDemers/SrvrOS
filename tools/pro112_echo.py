@@ -141,6 +141,43 @@ def ht_trace(trace, fixed, word=0x20000):
     return result
 
 
+def resource_effects(loss):
+    """Predict which synthetic banks receive data, independently of the C model."""
+    require(0 <= loss < 128, "invalid PMU loss mask")
+    resource = 0 if loss & 1 else 6
+    timers = 0 if loss & 2 else 1 << resource
+    first = 0 if loss & 4 else 6
+    second = first if loss & 16 else 14
+    coefficients = (0 if loss & 8 else 1 << first) | (0 if loss & 32 else 1 << second)
+    return f"EFFECTS {resource:x} {timers:x} {second:x} {coefficients:x} {int((loss & 64) == 0)}"
+
+
+def check_resource_losses(command, rom, baseline, fixed, reply):
+    """Vary delivery, retaining the entire request trace and terminal verdict."""
+    ops = ["W4 620 6", "W4 628 200001", "W4 660 6", "W4 664 9048562",
+           "W4 660 e", "W4 664 9048562", f"R4 3600 {fixed:x}",
+           f"W4 3600 {fixed | 0x400:x}", f"R4 3600 {reply:x}", "R4 61c 0"]
+    rows = [f"BAR 2 {i} 62 18000000 18100000 {op}" for i, op in enumerate(ops, 338)]
+    start = baseline.index(rows[0])
+    require(baseline[start:start+len(rows)] == rows, "unexpected PMU sequence")
+    end = baseline[-1].split()
+    require(len(end) == 11 and end[0] == "END", "missing PMU outcome")
+    for loss in range(128):
+        expected = baseline.copy()
+        if loss & 64:
+            # No update reached the model. Only the shared model changes
+            # the returned word, and only at the final control read.
+            expected[start+8] = rows[8].rsplit(" ", 1)[0] + f" {fixed:x}"
+        counts = end.copy()
+        dropped = loss.bit_count()
+        counts[5] = str(int(end[5]) - dropped)
+        counts[6] = str(int(end[6]) + dropped)
+        expected[-1] = " ".join(counts)
+        expected.append(resource_effects(loss))
+        actual = run([*command, f"loss-{loss}"], rom)
+        require(actual == expected, f"PMU delivery drift at {command[5:]} mask={loss:#x}")
+
+
 def compare_pmu(command, rom, words, measured=None, status=None, clock_word=None):
     """Check both clock paths against independently predicted changes to the zero trace."""
     seeds = [0, 0xffffffff, 0xaaaaaaaa, 0x55555555]
@@ -193,8 +230,10 @@ def compare_pmu(command, rom, words, measured=None, status=None, clock_word=None
                         require(measured_trace == ht_trace(expected, fixed, clock_word),
                                 f"measured clock drift at {station} {policy} {mode}")
                         check_cuts([*base, "warm-clock"], rom, measured_trace)
+                        check_resource_losses(base, rom, measured_trace, fixed, reply)
         print(f"PASS {station} {policy} 4 PMU models x {label}, full traces matched")
     if status is not None:
         print("PASS 1888 probe interruptions matched the corresponding clock and PMU prefixes")
     if clock_word is not None:
         print(f"PASS {clock_word:#010x} matched 16 HAVEHT traces except the clock word and 944 interruptions")
+        print("PASS 2048 resource, timer, PLL and control delivery combinations matched full traces and bank effects")

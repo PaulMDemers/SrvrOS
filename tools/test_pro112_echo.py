@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import patch
 
-from pro112_echo import check_boundary, check_cuts, check_run, ht_trace
+from pro112_echo import (check_boundary, check_cuts, check_resource_losses,
+                         check_run, ht_trace, resource_effects)
 
 
 def fixture(empty=False, chip=0):
@@ -41,6 +43,39 @@ def fixture(empty=False, chip=0):
 
 
 class EchoTrace(unittest.TestCase):
+    def test_resource_targets(self):
+        # With the second PLL select missing both data writes target 6.
+        cases = {0: "6 40 e 4040 1", 1: "0 1 e 4040 1", 2: "6 0 e 4040 1",
+                 4: "6 40 e 4001 1", 8: "6 40 e 4000 1", 16: "6 40 6 40 1",
+                 32: "6 40 e 40 1", 64: "6 40 e 4040 0", 127: "0 0 0 0 0"}
+        for loss, effects in cases.items():
+            with self.subTest(loss=loss):
+                self.assertEqual(resource_effects(loss), "EFFECTS " + effects)
+        for invalid in (-1, 128):
+            with self.assertRaises(ValueError):
+                resource_effects(invalid)
+
+    def test_resource_trace_drift(self):
+        ops = ["W4 620 6", "W4 628 200001", "W4 660 6", "W4 664 9048562",
+               "W4 660 e", "W4 664 9048562", "R4 3600 1770381",
+               "W4 3600 1770781", "R4 3600 1770781", "R4 61c 0"]
+        rows = [f"BAR 2 {i} 62 18000000 18100000 {op}" for i, op in enumerate(ops, 338)]
+        rows.append("END 805 131 34 538 208 0 0 10 42 17")
+        args = (0x01770381, 0x01770781)
+        with patch("pro112_echo.run") as run:
+            for i in range(len(rows)):
+                bad = rows.copy()
+                bad[i] = "invalid"
+                with self.subTest(index=i), self.assertRaises(ValueError):
+                    check_resource_losses([], [], bad, *args)
+            run.assert_not_called()
+            for i in range(len(rows)+1):
+                bad = [*rows, "EFFECTS 6 40 e 4040 1"]
+                bad[i] += "0"
+                run.return_value = bad
+                with self.subTest(index=i), self.assertRaisesRegex(ValueError, "mask=0x0"):
+                    check_resource_losses([], [], rows, *args)
+
     def test_ht_omits_only_first_update(self):
         bank = "18000000 18100000"
         ops = ["R4 1e0 0", "R4 3660 0", "W4 3660 2", "R4 3660 0",

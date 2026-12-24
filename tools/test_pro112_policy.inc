@@ -115,6 +115,16 @@ static unsigned pmu_events;
 static bool warm_status,have_ht;
 static uint32_t cc_clock;
 
+#include "test_pro112_resources.h"
+/* Seven bits in issue order. The control read at 344 is never dropped. */
+static struct pmu_effects effects;
+static bool loss_trial;
+static unsigned loss_mask,loss_seen;
+static unsigned loss_bit(unsigned request) {
+    if(request>=338 && request<=343)return 1u<<(request-338);
+    return request==345?64u:0u;
+}
+
 /* With ChipCommon HAVEHT already set, the hosted trace omits the
  * first PLL access group. Do not skip any of its operations piecemeal. */
 enum { PLL_FIRST=6, RESOURCE_SELECT=21 };
@@ -135,7 +145,8 @@ static void pmu_step(unsigned index,struct policy_op *op) {
     op->value=pmu_value;
     if(op->write) {
         op->value|=fixed?0x400u:0x200u;
-        if(pmu_view==PMU_SHARED || pmu_view==PMU_CLEAR_UPDATE) {
+        bool dropped=fixed && loss_trial && (loss_mask&64);
+        if(!dropped && (pmu_view==PMU_SHARED || pmu_view==PMU_CLEAR_UPDATE)) {
             pmu_value=op->value;
             if(fixed && pmu_view==PMU_CLEAR_UPDATE)pmu_value&=~0x400u;
         }

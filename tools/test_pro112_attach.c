@@ -525,6 +525,20 @@ void osl_writel(uint32_t value,volatile uint32_t *p) {
         return;
     }
     unsigned before=result->writes;
+    unsigned bit=loss_trial?loss_bit(bar_events):0;
+    if(bit) {
+        assert(compare_echo && query && have_ht && result->step==2 && pci_events==62);
+        assert(cfg[32]==CC && cfg[28]==WRAP && !bus->master && !result->map_count);
+        assert(loss_seen==bit-1);
+        loss_seen|=bit;
+        if(loss_mask&bit) {
+            /* Preserve the original budget, address, width, selector and
+             * value checks. Skip just the assignment in this RAM model. */
+            assert(reg_ok((uintptr_t)p,4,true,value) && result->writes==before);
+            suppressed++;
+            return;
+        }
+    }
 #endif
     if(pi_model && pi_word==0x3801 && cfg[0x80/4]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
         unsigned reads=ctl_model?ctl_reads:denied_reads;
@@ -555,6 +569,10 @@ void osl_writel(uint32_t value,volatile uint32_t *p) {
     }
     checked_writel(value,p);
 #ifdef PRO112_PRIVATE
+    if(bit) {
+        assert(result->writes==before+1);
+        pmu_deliver(&effects,(unsigned)((uintptr_t)p-(uintptr_t)regs),value);
+    }
     if(result->writes!=before) {
         assert(result->writes==before+1 && *p==value);
         verified_stores++;
@@ -1701,7 +1719,12 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<4;i++)
             if(!strcmp(argv[8],names[i]))pmu_view=(enum pmu_view)(i+1);
         assert(pmu_view);
-        if(!strcmp(argv[9],"warm-ht"))cc_clock=0x20000;
+        if(!strncmp(argv[9],"loss-",5)) {
+            char extra;
+            assert(argc==10 && sscanf(argv[9]+5,"%3u%c",&loss_mask,&extra)==1 && loss_mask<128);
+            cc_clock=0x01030000;
+            loss_trial=true;
+        } else if(!strcmp(argv[9],"warm-ht"))cc_clock=0x20000;
         else if(!strcmp(argv[9],"warm-clock"))cc_clock=0x01030000;
         have_ht=(cc_clock&0x20000)!=0;
         warm_status=have_ht || !strcmp(argv[9],"warm-status");
@@ -1716,6 +1739,11 @@ int main(int argc,char **argv) {
         assert(argc==10 || warm_status);
         echo_case(argv,argc==11?argv[10]:NULL);
         assert(pmu_events==(have_ht?5u:8u));
+        if(loss_trial) {
+            assert(loss_seen==127);
+            printf("EFFECTS %x %x %x %x %u\n",effects.resource,effects.timers,
+                   effects.pll,effects.coefficients,effects.updates);
+        }
         return 0;
     }
     if((argc==8 || argc==9) && !strcmp(argv[1],"--echo")) {

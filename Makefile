@@ -13105,14 +13105,14 @@ build/tests/pro112-pciepi$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro11
 test-pro112-preserve: build/tests/pro112-preserve$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_inherited.py
-build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_completion.inc tools/test_pro112_omit.inc tools/test_pro112_reset_timing.inc tools/test_pro112_hold.inc tools/test_pro112_containment.inc tools/test_pro112_propagation.inc tools/test_pro112_reassert.inc
+build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_resources.h tools/test_pro112_resource_recovery.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_completion.inc tools/test_pro112_omit.inc tools/test_pro112_reset_timing.inc tools/test_pro112_hold.inc tools/test_pro112_containment.inc tools/test_pro112_propagation.inc tools/test_pro112_reassert.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
-PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_echo.inc tools/pro112_query.h tools/test_pro112_query.inc tools/test_pro112_policy.inc tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_echo.inc tools/pro112_query.h tools/test_pro112_query.inc tools/test_pro112_policy.inc tools/test_pro112_resources.h tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
 PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
 test-pro112-attach: build/tests/pro112-attach$(HOST_EXE) build/tests/pro112-air-access$(HOST_EXE)
 	$<

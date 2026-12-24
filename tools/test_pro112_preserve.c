@@ -228,6 +228,7 @@ static void refused(struct trial t,struct fault fault,unsigned issued) {
 #include "test_pro112_hold.inc"
 #include "test_pro112_containment.inc"
 #include "test_pro112_reassert.inc"
+#include "test_pro112_resource_recovery.inc"
 
 int main(void) {
     completion_tests();
@@ -236,6 +237,7 @@ int main(void) {
     hold_tests();
     last_reset_tests();
     containment_tests();
+    resource_recovery_tests();
     propagation_tests();
     d11_guard_tests();
     recovery_tests();

@@ -66,8 +66,8 @@ static const struct post_step following[]={
     {{LOAD,0x1e0,4,0},CC_BASE,CC_WRAP}
 };
 static const struct post_step crystal={{STORE,0x66c,4,0x80000000},CC_BASE,CC_WRAP};
-/* Trial-only clock replies. Neither branch supplies a PLL reply or
- * accepts the resource selector store. */
+/* The synthetic clock sweep stops before either request. Only the
+ * complete measured profile can reach the suppressed writes below. */
 static const struct post_step pll_address={{LOAD,0x3660,4,0},CC_BASE,CC_WRAP};
 static const struct post_step ht_available[]={
     {{SELECT,0x80,4,D11_BASE},CC_BASE,CC_WRAP},
@@ -76,10 +76,26 @@ static const struct post_step ht_available[]={
     {{SELECT,0x70,4,CC_WRAP},CC_BASE,D11_WRAP},
     {{STORE,0x620,4,6},CC_BASE,CC_WRAP}
 };
+/* The first store, +620 = 6, terminates ht_available. Keep both
+ * identical PLL data requests tied to their positions and selectors. */
+static const struct post_step resource_tail[]={
+    {{STORE,0x628,4,0x200001},CC_BASE,CC_WRAP},
+    {{STORE,0x660,4,6},CC_BASE,CC_WRAP},
+    {{STORE,0x664,4,0x09048562},CC_BASE,CC_WRAP},
+    {{STORE,0x660,4,14},CC_BASE,CC_WRAP},
+    {{STORE,0x664,4,0x09048562},CC_BASE,CC_WRAP},
+    {{LOAD,0x3600,4,0},CC_BASE,CC_WRAP},
+    {{STORE,0x3600,4,0},CC_BASE,CC_WRAP}, /* value depends on first read */
+    {{LOAD,0x3600,4,0},CC_BASE,CC_WRAP},
+    {{LOAD,0x61c,4,0},CC_BASE,CC_WRAP}
+};
 enum { PMU_READ=12, PMU_WRITE=13, STATUS_READ=28, POST_STEPS=sizeof following/sizeof *following,
        CLOCK_READ=POST_STEPS-1, HT_STEPS=sizeof ht_available/sizeof *ht_available,
+       RESOURCE_SEL=CLOCK_READ+HT_STEPS, FIXED_CTL=RESOURCE_SEL+6,
+       PLL_UPDATE=FIXED_CTL+1, UPDATE_READ=PLL_UPDATE+1, MAX_MASK=UPDATE_READ+1,
        REG_BYTES=32768, RAM_BYTES=2097152 };
-static uint32_t pmu_sample,status_reply,clock_reply;
+_Static_assert(MAX_MASK-RESOURCE_SEL==sizeof resource_tail/sizeof *resource_tail,"PMU tail length");
+static uint32_t pmu_sample,status_reply,clock_reply,fixed_ctl,update_reply;
 static bool replay_pmu,replay_status,replay_clock;
 
 static const struct post_step *step_at(unsigned index) {
@@ -88,8 +104,9 @@ static const struct post_step *step_at(unsigned index) {
     if(index<POST_STEPS)return &following[index];
     if(!replay_status)return NULL;
     unsigned i=index-POST_STEPS;
-    if(clock_reply&0x20000)return i<HT_STEPS?&ht_available[i]:NULL;
-    return !i?&pll_address:NULL;
+    if(!(clock_reply&0x20000))return !i?&pll_address:NULL;
+    if(i<HT_STEPS)return &ht_available[i];
+    return replay_clock && index<=MAX_MASK?&resource_tail[i-HT_STEPS]:NULL;
 }
 static const struct sta_bus *host_bus;
 static struct sta_result *host_result;
@@ -97,6 +114,7 @@ static unsigned selectors,config_reads,cut;
 static bool guarded,released;
 struct post_state {
     unsigned index,primary,wrapper,omitted,subsystem;
+    unsigned resource,pll,fixed_reads;
     bool stopped,answered,status_answered,clock_answered;
 };
 static struct post_state model={.primary=CC_BASE,.wrapper=CC_WRAP};
@@ -141,9 +159,13 @@ static bool matches(const struct post_state *s,struct post_request actual) {
     const struct post_step *step=step_at(s->index);
     if(s->stopped || !step)return false;
     const struct post_request *expected=&step->request;
+    if(s->index==RESOURCE_SEL+1 && s->resource!=6)return false;
+    if(s->index==RESOURCE_SEL+3 && s->pll!=6)return false;
+    if(s->index==RESOURCE_SEL+5 && s->pll!=14)return false;
+    unsigned value=s->index==PLL_UPDATE?(fixed_ctl|0x400):expected->value;
     return step->primary==s->primary && step->wrapper==s->wrapper &&
         actual.op==expected->op && actual.width==expected->width &&
-        actual.offset==expected->offset && actual.value==expected->value;
+        actual.offset==expected->offset && actual.value==value;
 }
 
 /* Check every bit independently on copies, retaining the real callback. */
@@ -166,6 +188,14 @@ static void check_changes(struct post_request request) {
         changed=request;
         changed.width^=1u<<i;
         assert(!matches(&model,changed));
+    }
+    if(model.index==RESOURCE_SEL+1 || model.index==RESOURCE_SEL+3 || model.index==RESOURCE_SEL+5) {
+        for(unsigned i=0;i<32;i++) {
+            struct post_state wrong=model;
+            if(model.index==RESOURCE_SEL+1)wrong.resource^=1u<<i;
+            else wrong.pll^=1u<<i;
+            assert(!matches(&wrong,request));
+        }
     }
     for(unsigned op=STORE;op<=LOAD;op++) {
         struct post_request changed=request;
@@ -192,8 +222,11 @@ static bool consume(struct post_request actual) {
         assert(!model.subsystem);
         model.subsystem=actual.value;
     } else if(actual.op==LOAD) {
-        assert(replay_pmu && !model.clock_answered);
-        if(model.index==PMU_READ) {
+        assert(replay_pmu);
+        if(model.clock_answered) {
+            assert(replay_clock && model.index==(model.fixed_reads?UPDATE_READ:FIXED_CTL));
+            model.fixed_reads++;
+        } else if(model.index==PMU_READ) {
             assert(!model.answered);
             model.answered=true;
         } else if(model.index==STATUS_READ) {
@@ -205,6 +238,8 @@ static bool consume(struct post_request actual) {
         }
     } else {
         assert(actual.op==STORE);
+        if(actual.offset==0x620)model.resource=actual.value;
+        if(actual.offset==0x660)model.pll=actual.value;
         model.omitted++;
     }
     model.index++;
@@ -270,6 +305,7 @@ uint32_t __wrap_osl_readl(volatile uint32_t *p) {
     uintptr_t off=(uintptr_t)p-(uintptr_t)host_bus->regs;
     /* The fixed-page sample is a hypothesis for the banked view only. */
     if(consume((struct post_request){LOAD,off,4,0})) {
+        if(model.fixed_reads)return model.fixed_reads==1?fixed_ctl:update_reply;
         if(model.clock_answered)return clock_reply;
         return model.status_answered?status_reply:pmu_sample;
     }
@@ -283,7 +319,11 @@ static void after_echo_case(const struct limine_memmap_response *map) {
     const struct post_request *last=&step_at(cut)->request;
     bool pci=last->op==SUBSYSTEM || last->op==SELECT;
     assert(released && !guarded && model.index==cut && model.stopped==!fail_at);
-    assert(model.omitted==(unsigned)(cut>0)+(cut>6)+(cut>7)+(cut>PMU_WRITE));
+    unsigned stores=cut<=RESOURCE_SEL?0:cut<=FIXED_CTL?cut-RESOURCE_SEL:6u+(cut>PLL_UPDATE);
+    assert(model.omitted==(unsigned)(cut>0)+(cut>6)+(cut>7)+(cut>PMU_WRITE)+stores);
+    assert(model.resource==(cut>RESOURCE_SEL?6u:0u));
+    assert(model.pll==(cut>RESOURCE_SEL+4?14u:cut>RESOURCE_SEL+2?6u:0u));
+    assert(model.fixed_reads==(unsigned)(cut>FIXED_CTL)+(cut>UPDATE_READ));
     assert(model.answered==(cut>PMU_READ));
     assert(model.status_answered==(cut>STATUS_READ));
     assert(model.clock_answered==(cut>CLOCK_READ));
@@ -371,6 +411,26 @@ static void clock_cases(const struct limine_memmap_response *map) {
     puts("PASS 68 synthetic +1e0 inputs, 34 +620 stores and 34 +3660 reads refused");
 }
 
+static void resource_cases(const struct limine_memmap_response *map) {
+    assert(replay_clock && clock_reply==0x01030000 && status_reply==0x2e);
+    fixed_ctl=pmu_sample;
+    update_reply=fixed_ctl|0x400;
+    /* Stop after each suppressed store, then at the two control reads,
+     * the update store and the next unanswered resource mask read. */
+    for(cut=RESOURCE_SEL+1;cut<=MAX_MASK;cut++)check_exits(map,12);
+    for(unsigned i=0;i<68;i++) {
+        fixed_ctl=input_pattern(i);
+        cut=PLL_UPDATE;
+        check_exits(map,1);
+        fixed_ctl=pmu_sample;
+        update_reply=input_pattern(i);
+        cut=MAX_MASK;
+        check_exits(map,1);
+    }
+    printf("PASS %s resource 6 timer, PLL 6/14, 68 control and 68 readback inputs, +61c refused\n",
+           empty_mac?"empty":"synthetic");
+}
+
 static void after_echo_cases(const struct limine_memmap_response *map) {
     if(replay_clock) {
         /* The synthetic sweep already covers stops through the clock load.
@@ -378,6 +438,7 @@ static void after_echo_cases(const struct limine_memmap_response *map) {
         for(cut=CLOCK_READ+1;cut<=CLOCK_READ+HT_STEPS;cut++)check_exits(map,12);
         printf("PASS RP03=%x %s +1e0=%08x, selectors 59-62, +620 store of 6 refused\n",
                rp[18],empty_mac?"empty":"synthetic",clock_reply);
+        resource_cases(map);
         return;
     }
     if(replay_status) {

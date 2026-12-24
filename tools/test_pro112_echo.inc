@@ -25,7 +25,7 @@ static void echo_case(char **argv,const char *cut) {
     access_test=NULL;
     phy_test=NULL;
     assert(!query_cut && query_complete(query) && !intercepting && !ops.master && !echo_guard);
-    assert(ctl_reads==1 && ctl_matches==1 && cc_writes==1 && echoes==1 && suppressed==suppress_echo);
+    assert(ctl_reads==1 && ctl_matches==1 && cc_writes==1 && echoes==1 && suppressed==suppress_echo+(unsigned)__builtin_popcount(loss_mask));
     assert(!report.refusals && !report.mastered && !report.attempted && !report.published);
     assert(!report.map_count && !report.active && !report.up && !report.powered);
     assert(retirement.restored && retirement.scrubbed && retirement.quarantined && !attach_and_retire());
