@@ -69,6 +69,9 @@ uint64_t vfs_view_write_begin(void) { view_depth++;return 0; }
 void vfs_view_write_end(uint64_t flags) { (void)flags;assert(view_depth);view_depth--; }
 
 static struct vfs_node fixture_node={.path="/test/output",.type=VFS_NODE_FILE};
+static struct vfs_node dev_node={.used=true,.path="/dev",.type=VFS_NODE_DIRECTORY};
+static struct vfs_node null_node={.used=true,.path="/dev/null",.type=VFS_NODE_NULL,.immutable=true,
+    .metadata={.inode=9,.mode=VFS_MODE_IFCHR|0666,.nlink=1}};
 static unsigned saves;
 static struct process_pipe *legacy_retirement_watch;
 static struct process *reentrant_close_process;
@@ -150,6 +153,7 @@ __attribute__((noinline)) bool scheduler_wait(struct scheduler_wait_queue *queue
     pipe_wait_mode=0;return ready(arg);
 }
 void vfs_release_data(const struct vfs_node *node, const uint8_t *data) {
+    if(node==&null_node) { assert(!data);return; }
     if(namespace_fixture) { assert(node==&namespace_nodes[5] && data==saved);return; }
     if(rename_fixture) { assert((node==&rename_source || node==&rename_target) && data);return; }
     assert(opening && node==&fixture_node && data==saved);
@@ -199,6 +203,8 @@ const struct vfs_node *vfs_lookup(const char *path) {
         return NULL;
     }
     if(path_fixture) {
+        if(!strcmp(path,dev_node.path)) return &dev_node;
+        if(!strcmp(path,null_node.path)) return &null_node;
         for(unsigned i=0;i<7;i++) if(!strcmp(path,path_nodes[i].path)) return &path_nodes[i];
         if(!strcmp(path,"/test/output")) return &fixture_node;
         return NULL;
@@ -437,7 +443,32 @@ static void large_file_regression(void) {
     opening=false;
     puts("process-large-file: PASS promotion, zero fill, short write at RLIMIT_FSIZE and failed growth");
 }
+static void large_write_regression(void) {
+    setup(1);opening=fixture_exists=true;
+    const uint64_t boundary=16u*1024*1024;
+    const uint8_t marker[]="ELF";
+    uint8_t data[5]={0};
+    assert(process_file_pwrite(&subject,3,marker,3,boundary)==3);
+    assert(process_file_pread(&subject,1,data,5,boundary-2)==5);
+    assert(!memcmp(data,"\0\0ELF",5));
+    /* Old data and uninitialized slack must never appear as a sparse gap. */
+    assert(process_file_truncate(&subject,3,27u*1024*1024)==0);
+    assert(process_file_pread(&subject,1,data,5,27u*1024*1024-5)==5);
+    assert(!memcmp(data,"\0\0\0\0\0",5));
+    fail_alloc=true;
+    assert(process_file_pwrite(&subject,1,marker,3,32u*1024*1024)==SRV_ERR_NOMEM);
+    fail_alloc=false;
+    assert(write_files[0].content->size==27u*1024*1024);
+    assert(process_file_pread(&subject,1,data,5,boundary-2)==5 && !memcmp(data,"\0\0ELF",5));
+    assert(process_file_truncate(&subject,3,1)==0);
+    assert(process_file_pwrite(&subject,3,marker,3,boundary+3)==3);
+    assert(process_file_pread(&subject,1,data,5,boundary)==5 && !memcmp(data,"\0\0\0EL",5));
+    assert(process_file_truncate(&subject,3,1)==0);
+    assert(process_file_close(&subject,3)==0 && process_file_close(&subject,1)==0);
+    opening=false;clear_process(&subject);
+}
 static void positional_regression(void) {
+    large_write_regression();
     setup(2);
     write_files[0].open_flags=SRV_OPEN_READ|SRV_OPEN_WRITE|SRV_OPEN_APPEND;
     subject.files[4]=subject.files[3];
@@ -668,6 +699,51 @@ static void writeback_retry_regression(void) {
     assert(finish_process_files(&subject,0)==1 && !content_find("/test/output"));
     fail_save=clean_refusal=false;
     puts("process-writeback: PASS clean refusal preserves shared data/offsets and permits retry; uncertain failure sticks; exit still reports errors");
+}
+static void null_device_regression(void) {
+    static struct process child;
+    clear_process(&subject);clear_process(&child);
+    path_fixture=true;saves=0;
+    uint8_t byte=42;
+    assert(process_file_open_flags(&subject,"/dev/null/",SRV_OPEN_READ)==SRV_ERR_NOTDIR);
+    assert(process_file_open_flags(&subject,"/dev/null",SRV_OPEN_READ|SRV_OPEN_DIRECTORY)==SRV_ERR_NOTDIR);
+    assert(process_file_open_flags(&subject,"/dev/null",SRV_OPEN_CREATE|SRV_OPEN_WRITE|SRV_OPEN_EXCL)==SRV_ERR_EXIST);
+    assert(process_file_open_flags(&subject,"/dev/missing",SRV_OPEN_READ)==SRV_ERR_NOENT);
+    assert(process_file_open_flags(&subject,"/dev/null",SRV_OPEN_READ|SRV_OPEN_TRUNC)==SRV_ERR_INVAL);
+    int input=process_file_open_flags(&subject,"/dev/./null",SRV_OPEN_READ);
+    assert(input==3 && process_file_write(&subject,input,&byte,1)==SRV_ERR_BADF);
+    assert(process_file_dup2(&subject,input,0)==0 && !process_file_close(&subject,input));
+    assert(!process_stdin_read(&subject,&byte,1) && byte==42);
+    assert(process_set_stdout_redirect(&subject,"/dev/null",false));
+    assert(process_set_stdout_redirect(&subject,"/dev/null",true));
+    assert(process_file_get_flags(&subject,1)==(SRV_FD_WRITE|SRV_FD_APPEND));
+    assert(process_file_read(&subject,1,&byte,1)==SRV_ERR_BADF);
+    int fd=process_file_open_flags(&subject,"/dev/null",SRV_OPEN_READ|SRV_OPEN_WRITE|SRV_OPEN_CLOEXEC);
+    assert(fd==3 && process_file_dup2(&subject,fd,2)==2);
+    assert(!process_file_get_fd_flags(&subject,2) && process_file_get_fd_flags(&subject,3)==SRV_FD_CLOEXEC);
+    assert(!process_inherit_files(&child,&subject));
+    close_cloexec_files(&child);
+    assert(!child.files[3].used && subject.files[3].used);
+    assert(!process_file_set_flags(&child,2,SRV_FD_NONBLOCK));
+    assert(process_file_get_flags(&subject,3)==(SRV_FD_READ|SRV_FD_WRITE|SRV_FD_NONBLOCK));
+    assert(process_file_get_flags(&subject,1)==(SRV_FD_WRITE|SRV_FD_APPEND));
+    assert(!finish_process_files(&subject,0));
+    child.fsize_limit.current=0;
+    assert(!process_stdin_read(&child,&byte,1) && byte==42);
+    assert(process_output_write(&child,1,&byte,1)==1);
+    assert(process_file_pwrite(&child,2,&byte,1,INT64_MAX)==1);
+    assert(!process_file_pread(&child,2,&byte,1,123) && byte==42);
+    assert(!process_file_seek(&child,2,123,0) && process_file_seek(&child,2,0,3)==SRV_ERR_INVAL);
+    assert(!process_file_write(&child,2,NULL,0) && process_file_write(&child,2,NULL,1)==SRV_ERR_FAULT);
+    assert(process_file_poll(&child,2,SRV_POLLIN|SRV_POLLOUT)==(SRV_POLLIN|SRV_POLLOUT));
+    assert(process_file_truncate(&child,2,5)<0);
+    struct vfs_metadata metadata;uint64_t size,type;
+    assert(!process_file_stat(&child,2,&metadata,&size,&type));
+    assert(!size && metadata.inode==9 && metadata.mode==(VFS_MODE_IFCHR|0666) && type==VFS_NODE_NULL);
+    assert(!content_find("/dev/null") && !finish_process_files(&child,0) && !saves);
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) assert(!read_files[i].used);
+    path_fixture=false;
+    puts("process-null: PASS EOF, redirects, access, dup2, inheritance, CLOEXEC, stat and no storage");
 }
 static void inheritance_exit_regression(void) {
     static struct process child;
@@ -1745,32 +1821,6 @@ static void capture_write_identity_regression(void) {
     current_subject=NULL;capture_writes=(struct capture_write_snapshot){0};clear_process(&subject);
     puts("capture-write-identity: PASS opt-in once, exact immutable executable, active/allocated identity, copied per-PID accounting; no admission change");
 }
-static void null_device_regression(void) {
-    clear_process(&subject);
-    static const struct vfs_node device = {
-        .used = true, .type = VFS_NODE_FILE, .path = "/dev/null",
-        .metadata = {.mode = VFS_MODE_IFCHR | 0666, .nlink = 1},
-    };
-    assert(open_null_device(&subject, &device, SRV_OPEN_READ | SRV_OPEN_DIRECTORY) == SRV_ERR_NOTDIR);
-    assert(open_null_device(&subject, &device, SRV_OPEN_WRITE | SRV_OPEN_CREATE | SRV_OPEN_EXCL) == SRV_ERR_EXIST);
-    long input = open_null_device(&subject, &device, SRV_OPEN_READ | SRV_OPEN_CLOEXEC);
-    long output = open_null_device(&subject, &device, SRV_OPEN_WRITE);
-    assert(input >= 0 && output >= 0 && input != output);
-    uint8_t data[] = "discard";
-    assert(process_file_read(&subject, input, data, sizeof(data)) == 0);
-    assert(process_file_write(&subject, input, data, sizeof(data)) == SRV_ERR_BADF);
-    assert(process_file_read(&subject, output, data, sizeof(data)) == SRV_ERR_BADF);
-    assert(process_file_get_fd_flags(&subject, input) == SRV_FD_CLOEXEC);
-    assert(process_file_poll(&subject, input, SRV_POLLIN) == SRV_POLLIN);
-    assert(process_file_dup2(&subject, output, input) == input);
-    assert(!process_file_close(&subject, output));
-    assert(!process_file_get_fd_flags(&subject, input));
-    assert(process_file_get_flags(&subject, input) == SRV_FD_WRITE);
-    assert(process_file_poll(&subject, input, SRV_POLLOUT) == SRV_POLLOUT);
-    assert(process_file_write(&subject, input, data, sizeof(data)) == (long)sizeof(data));
-    assert(!process_file_close(&subject, input));
-}
-
 int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"teardown")) { teardown_regression();return 0; }
     pipe_mapping_commit_regression();
@@ -1779,8 +1829,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "unknown process-output cycle case\n");
         return 2;
     }
-    null_device_regression();
     capture_write_identity_regression();
+    null_device_regression();
     watch_regression();
     rename_failure_regression();
     orphan_io_failure_regression();

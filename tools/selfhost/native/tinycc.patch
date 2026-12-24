@@ -1,0 +1,557 @@
+--- a/bootstrap/lib/gui2.c
++++ b/bootstrap/lib/gui2.c
+@@ -1715,7 +1715,5 @@
+     gui2_textbox_draw(window, &dialog->path_box);
+ 
+-    struct gui2_button buttons[] = {
+-        dialog->up, dialog->primary, dialog->cancel
+-    };
++    struct gui2_button buttons[3]; buttons[0]=dialog->up; buttons[1]=dialog->primary; buttons[2]=dialog->cancel;
+     gui2_layout_button_row(buttons, 3, x + (int64_t)pad,
+         dialog->path_box.y + (int64_t)theme->control_h + (int64_t)gap,
+--- a/bootstrap/lib/posix_errno.c
++++ b/bootstrap/lib/posix_errno.c
+@@ -4,5 +4,5 @@
+ /* The ELF loader creates a separate TLS block for the main thread and every
+  * user thread. No allocation or pthread-key bootstrap is needed here. */
+-static _Thread_local int srvros_errno;
++#define srvros_errno (boot_tls()->error)
+ 
+ int *__errno_location(void) {
+--- a/bootstrap/lib/posix_math.c
++++ b/bootstrap/lib/posix_math.c
+@@ -48,7 +48,5 @@
+     uint64_t carry = 0;
+     for (int i = 0; i < limbs; i++) {
+-        __uint128_t partial = (__uint128_t)two_over_pi[i] * significand + carry;
+-        product[i] = (uint64_t)partial;
+-        carry = (uint64_t)(partial >> 64);
++        carry = boot_mul_add(two_over_pi[i], significand, carry, &product[i]);
+     }
+     product[limbs] = carry;
+--- a/bootstrap/lib/posix_pthread.c
++++ b/bootstrap/lib/posix_pthread.c
+@@ -66,7 +66,8 @@
+ static struct pthread_key_slot pthread_keys[PTHREAD_KEYS_MAX];
+ static struct pthread_record pthread_records[PTHREAD_MAX_RECORDS];
+-static _Thread_local struct pthread_key_value key_values[PTHREAD_KEYS_MAX];
++_Static_assert(sizeof(struct pthread_key_value)*PTHREAD_KEYS_MAX <= sizeof(boot_tls()->keys), "TLS key storage");
++#define key_values ((struct pthread_key_value *)boot_tls()->keys)
+ /* Owned by this live worker until kernel exit/join permits record cleanup. */
+-static _Thread_local struct pthread_start_record *self_start;
++#define self_start (boot_tls()->start)
+ /* Stack-owned frames stay live until initialization returns or pthread_exit
+  * abandons this thread's nested initializers. No allocation or public ABI. */
+@@ -75,5 +76,5 @@
+     struct pthread_once_frame *previous;
+ };
+-static _Thread_local struct pthread_once_frame *once_frames;
++#define once_frames (boot_tls()->frames)
+ /* Protects table publication and cleanup claims, never held across OS calls. */
+ /* The initial stack/TLS belong to process teardown, not the pthread allocator.
+--- a/bootstrap/lib/posix_signal.c
++++ b/bootstrap/lib/posix_signal.c
+@@ -9,6 +9,6 @@
+ extern int __posix_signal_dispatch_pending(void);
+ static struct sigaction signal_actions[64];
+-static _Thread_local volatile sig_atomic_t signal_dispatching;
+-static _Thread_local uintptr_t signal_dispatch_anchor;
++#define signal_dispatching (boot_tls()->dispatching)
++#define signal_dispatch_anchor (boot_tls()->anchor)
+ extern void __posix_signal_info_trampoline(void);
+ static unsigned actions_lock;
+--- a/bootstrap/lib/posix_signal_context.c
++++ b/bootstrap/lib/posix_signal_context.c
+@@ -10,5 +10,5 @@
+ #define INFO_SIGNO 1u
+ #define INFO_TARGET_TID 2u
+-static _Thread_local volatile sig_atomic_t info_depth;
++#define info_depth (boot_tls()->depth)
+ 
+ static __attribute__((noreturn)) void invalid_context(void) {
+--- a/bootstrap/lib/posix_socket.c
++++ b/bootstrap/lib/posix_socket.c
+@@ -2465,5 +2465,5 @@
+ }
+ 
+-static _Thread_local int resolver_error;
++#define resolver_error (boot_tls()->resolver)
+ 
+ int *__srvros_h_errno_location(void) {
+--- a/bootstrap/lib/sys.c
++++ b/bootstrap/lib/sys.c
+@@ -19,5 +19,5 @@
+ /* Host fixtures supply strong raw-call models and execute the actual SDK
+  * wrappers below. Ordinary SDK builds retain these assembly entry points. */
+-#ifndef SRVROS_SYS_HOST_TEST
++#if 0 /* see abi.S for the syscall entry points */
+ long srv_syscall0(long number) {
+     __asm__ volatile ("int $0x80" : "+a"(number) : : "memory");
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -1,4 +1,4 @@
+-# Run from /fat/sdk/kernel after building /fat/sdk/bootstrap/cc.
+-CC = /fat/sdk/bootstrap/cc
++# Run from /fat/sdk/kernel after building /build/sdk/bootstrap/workcc.
++CC = /build/sdk/bootstrap/workcc
+ all: builder
+ 	./kbuild
+--- a/kernel/kbuild.c
++++ b/kernel/kbuild.c
+@@ -2,5 +2,5 @@
+  * Statically link the subset emitted by the matched SrvrOS x86-64 compiler.
+  * No user startup, libraries, dynamic loader or host linker are involved. */
+-#define CC "/fat/sdk/bootstrap/cc"
++#define CC "/build/sdk/bootstrap/workcc"
+ #define BASE 0xffffffff80000000ULL
+ #define SRVROS_KERNEL_LINK
+@@ -28,5 +28,5 @@
+ 
+ static void compile(struct object *o) {
+-    char *args[] = {CC, "-mno-sse", "-I.", "-Ishared/include", "-Ikernel/include",
++    char *args[] = {CC, "-DSRVROS_SELFHOST", "-mno-sse", "-I.", "-Ishared/include", "-Ikernel/include",
+         "-Iports/upstream/uacpi/include", "-c", "-o", o->path, o->source, NULL};
+     int status;
+--- a/kernel/kernel/src/arch/x86_64/fpu.c
++++ b/kernel/kernel/src/arch/x86_64/fpu.c
+@@ -54,9 +54,9 @@
+ 
+ static void fxsave(uint8_t *area) {
+-    __asm__ volatile ("fxsave64 (%0)" : : "r"(area) : "memory");
++    k_fxsave(area);
+ }
+ 
+ static void fxrstor(const uint8_t *area) {
+-    __asm__ volatile ("fxrstor64 (%0)" : : "r"(area) : "memory");
++    k_fxrstor(area);
+ }
+ 
+@@ -117,5 +117,5 @@
+     __asm__ volatile ("fninit" : : : "memory");
+     uint32_t mxcsr = 0x1f80;
+-    __asm__ volatile ("ldmxcsr %0" : : "m"(mxcsr) : "memory");
++    k_ldmxcsr(&mxcsr);
+     fxsave(initial_fxsave_area);
+ #endif
+--- a/kernel/kernel/src/arch/x86_64/fpu_probe.S
++++ b/kernel/kernel/src/arch/x86_64/fpu_probe.S
+@@ -9,6 +9,8 @@
+     cli
+     subq $512, %rsp
+-    fxsave64 (%rsp)
+-    fxrstor64 (%rdi)
++    .byte 0x48
++    fxsave (%rsp)
++    .byte 0x48
++    fxrstor (%rdi)
+     movq $0x46505554, %rax
+     int3
+@@ -31,6 +33,8 @@
+     movl $1, %eax
+ 3:
+-    fxsave64 (%rsi)
+-    fxrstor64 (%rsp)
++    .byte 0x48
++    fxsave (%rsi)
++    .byte 0x48
++    fxrstor (%rsp)
+     addq $512, %rsp
+     popfq
+--- a/kernel/kernel/src/arch/x86_64/fpu_selftest.c
++++ b/kernel/kernel/src/arch/x86_64/fpu_selftest.c
+@@ -15,5 +15,5 @@
+     uint8_t corrupt[512] __attribute__((aligned(16)));
+     fpu_test_pattern(corrupt, 0xee);
+-    __asm__ volatile ("fxrstor64 (%0)" : : "r"(corrupt) : "memory");
++    k_fxrstor(corrupt);
+     traps++;
+     if (++depth == 1) {
+@@ -27,5 +27,5 @@
+     }
+     depth--;
+-    __asm__ volatile ("fxrstor64 (%0)" : : "r"(corrupt) : "memory");
++    k_fxrstor(corrupt);
+     return true;
+ }
+--- a/kernel/kernel/src/arch/x86_64/gdt.S
++++ b/kernel/kernel/src/arch/x86_64/gdt.S
+@@ -16,5 +16,5 @@
+     leaq 1f(%rip), %rax
+     pushq %rax
+-    lretq
++    .byte 0x48,0xcb
+ 1:
+     ret
+--- a/kernel/kernel/src/arch/x86_64/syscall.c
++++ b/kernel/kernel/src/arch/x86_64/syscall.c
+@@ -337,7 +337,5 @@
+     }
+     for (uint64_t attempt = 0; attempt < 10; attempt++) {
+-        __asm__ volatile (
+-            "rdrand %0; setc %1"
+-            : "=r"(*value), "=qm"(ok));
++        ok = k_rdrand(value);
+         if (ok != 0) {
+             return true;
+--- a/kernel/kernel/src/arch/x86_64/usermode.S
++++ b/kernel/kernel/src/arch/x86_64/usermode.S
+@@ -48,5 +48,5 @@
+     mov %r12, %rsi
+     mov %r13, %rdx
+-    iretq
++    .byte 0x48,0xcf
+ 
+ 1:
+@@ -93,4 +93,4 @@
+     popq %rax
+     addq $16, %rsp
+-    iretq
++    .byte 0x48,0xcf
+ .size usermode_resume, .-usermode_resume
+--- a/kernel/kernel/src/drivers/pro81_sdxc.c
++++ b/kernel/kernel/src/drivers/pro81_sdxc.c
+@@ -32,5 +32,5 @@
+ };
+ 
+-static const uint64_t window = 0xffffc001f9000000ull;
++#define window 0xffffc001f9000000ull
+ 
+ #include "pro81_sdxc_pio.inc"
+--- a/kernel/kernel/src/drivers/xhci.c
++++ b/kernel/kernel/src/drivers/xhci.c
+@@ -4378,10 +4378,14 @@
+ 
+     uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+-    *child=(struct xhci_device){
+-        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
+-        .hub_port_id=port,.hub_port_status=status,.speed=speed,
+-        .ep0_max_packet=default_ep0_packet_for_speed(speed),
+-        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
+-    };
++    memset(child, 0, sizeof(*child));
++child->present = true;
++child->port_id = hub->port_id;
++child->parent_slot_id = hub->slot_id;
++child->hub_port_id = port;
++child->hub_port_status = status;
++child->speed = speed;
++child->ep0_max_packet = default_ep0_packet_for_speed(speed);
++child->route_string = route;
++child->slot_type = root_port_slot_type(hub->port_id);
+     xhci.routed_devices++;
+     return enumerate_device(child);
+@@ -4861,12 +4865,11 @@
+     }
+     uint8_t speed = (uint8_t)port_speed(portsc);
+-    *device = (struct xhci_device) {
+-        .present = true,
+-        .port_id = (uint8_t)(port_index + 1),
+-        .speed = speed,
+-        .ep0_max_packet = default_ep0_packet_for_speed(speed),
+-        .route_string = 0,
+-        .slot_type = root_port_slot_type((uint8_t)(port_index + 1)),
+-    };
++    memset(device, 0, sizeof(*device));
++device->present = true;
++device->port_id = (uint8_t)(port_index + 1);
++device->speed = speed;
++device->ep0_max_packet = default_ep0_packet_for_speed(speed);
++device->route_string = 0;
++device->slot_type = root_port_slot_type((uint8_t)(port_index + 1));
+     return enumerate_device(device);
+ }
+@@ -4913,6 +4916,10 @@
+     struct xhci_device *device=allocate_device_record();
+     if(!device)return "record-unavailable";
+-    *device=(struct xhci_device){.present=true,.port_id=old->port_id,.speed=old->speed,
+-        .ep0_max_packet=default_ep0_packet_for_speed(old->speed),.slot_type=root_port_slot_type(old->port_id)};
++    memset(device, 0, sizeof(*device));
++device->present = true;
++device->port_id = old->port_id;
++device->speed = old->speed;
++device->ep0_max_packet = default_ep0_packet_for_speed(old->speed);
++device->slot_type = root_port_slot_type(old->port_id);
+     trial->replacement=device;
+     uint16_t length=0;
+@@ -5082,5 +5089,5 @@
+     if(xhci_init_attempted)return;
+     xhci_init_attempted=true;
+-    xhci = (struct xhci_state) { .stage = "find-controller", .handoff = "not-attempted" };
++    memset(&xhci,0,sizeof xhci); xhci.stage="find-controller"; xhci.handoff="not-attempted";
+     xhci.pci = find_xhci_controller();
+     if (xhci.pci == 0) {
+--- a/kernel/kernel/src/drivers/xhci_rtl8822bu_desktop.inc
++++ b/kernel/kernel/src/drivers/xhci_rtl8822bu_desktop.inc
+@@ -443,7 +443,14 @@
+     struct xhci_device *next=allocate_device_record();
+     if(!next)return "record";
+-    *next=(struct xhci_device){.present=true,.port_id=old->port_id,.parent_slot_id=old->parent_slot_id,
+-        .hub_port_id=port,.speed=old->speed,.route_string=old->route_string,.slot_type=old->slot_type,
+-        .hub_port_status=status,.ep0_max_packet=default_ep0_packet_for_speed(old->speed)};
++    memset(next, 0, sizeof(*next));
++next->present = true;
++next->port_id = old->port_id;
++next->parent_slot_id = old->parent_slot_id;
++next->hub_port_id = port;
++next->speed = old->speed;
++next->route_string = old->route_string;
++next->slot_type = old->slot_type;
++next->hub_port_status = status;
++next->ep0_max_packet = default_ep0_packet_for_speed(old->speed);
+     bu_desktop.replacement=next;
+     uint16_t length;
+--- a/kernel/kernel/src/fs/fat_write.inc
++++ b/kernel/kernel/src/fs/fat_write.inc
+@@ -200,5 +200,5 @@
+     /* Keep the source on disk until the replacement is durable. Interrupted
+      * moves can leave two references and require offline reconciliation. */
+-    struct entry old=*e;
++    struct entry old; memcpy(&old,e,sizeof old);
+     if(target) {
+         /* The destination already owns a checksummed name run. Reuse its
+--- a/kernel/kernel/src/main.c
++++ b/kernel/kernel/src/main.c
+@@ -4724,4 +4724,5 @@
+         boot_set_framebuffer_quiet(false);
+         console_clear();
++        console_write("srvros: native TinyCC kernel\n");
+         console_write("srvros: boot complete\n");
+         if (a1466_capture) {
+--- a/kernel/kernel/src/memory/vmm_reserved_guard.inc
++++ b/kernel/kernel/src/memory/vmm_reserved_guard.inc
+@@ -390,5 +390,5 @@
+ static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_alias_span first,
+                         struct vmm_alias_span second,const void *owner) {
+- const struct vmm_alias_span spans[]={first,second};
++ struct vmm_alias_span spans[2]; spans[0]=first; spans[1]=second;
+  return vmm_reserved_guard_pin_writers(g,root,spans,second.pages?2:1,owner);
+ }
+--- a/kernel/kernel/src/scheduler.c
++++ b/kernel/kernel/src/scheduler.c
+@@ -1952,5 +1952,5 @@
+     scheduler_test_monitor((void *)mwait_line);
+ #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
+-    __asm__ volatile("monitor"::"a"(mwait_line),"c"(0),"d"(0):"memory");
++    __asm__ volatile(".byte 0x0f,0x01,0xc8"::"a"(mwait_line),"c"(0),"d"(0):"memory");
+ #endif
+     /* Recheck after MONITOR with IRQs still masked. Pending interrupts break
+@@ -1975,5 +1975,5 @@
+     scheduler_test_mwait((uint32_t)mwait_test.hint);
+ #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
+-    __asm__ volatile("mwait"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Gated C1 or C3 hint. */
++    __asm__ volatile(".byte 0x0f,0x01,0xc9"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Gated C1 or C3 hint. */
+ #endif
+     uint64_t after=timer_monotonic_us();mwait_test.returns++;
+--- a/kernel/kernel/src/wpa2_nonce.c
++++ b/kernel/kernel/src/wpa2_nonce.c
+@@ -58,5 +58,5 @@
+  (void)unused;
+ #if defined(__x86_64__)
+- uint8_t ok;__asm__ volatile("rdrand %0; setc %1":"=r"(*v),"=qm"(ok)::"cc");return !!ok;
++ uint8_t ok;ok=k_rdrand(v);return !!ok;
+ #else
+  (void)v;return false;
+--- a/system/Makefile
++++ b/system/Makefile
+@@ -1,3 +1,3 @@
+-CC = /fat/sdk/bootstrap/cc
++CC = /build/sdk/bootstrap/workcc
+ 
+ all: userbuild image
+@@ -8,6 +8,9 @@
+ 
+ writer:
+-	$(CC) -I. -o mkiso mkiso.c
++	$(CC) -DSRVROS_SELFHOST -I. -o mkiso mkiso.c
+ 
+ image: writer
+ 	./mkiso
++
++usb: userbuild writer
++	./mkiso usb
+--- a/system/build.c
++++ b/system/build.c
+@@ -6,5 +6,5 @@
+ 
+ extern char **environ;
+-#define CC "/fat/sdk/bootstrap/cc"
++#define CC "/build/sdk/bootstrap/workcc"
+ 
+ int main(void) {
+--- a/system/limine.conf
++++ b/system/limine.conf
+@@ -6,5 +6,5 @@
+     protocol: limine
+     path: boot():/boot/srvros.elf
+-    cmdline: srvros.log=quiet srvros.storage=ram srvros.ram-writable=on
++    cmdline: srvros.log=quiet srvros.storage=ram srvros.ram-writable=on srvros.build=ram srvros.virtio=on
+     module_path: boot():/boot/initramfs.tar
+     module_string: initramfs
+--- a/system/mkiso.c
++++ b/system/mkiso.c
+@@ -239,5 +239,5 @@
+ }
+ 
+-#define IMAGE_DIR "/fat/sdk/system/"
++#define IMAGE_DIR "/build/sdk/system/"
+ #define CD_NAME "srvros.iso"
+ #define USB_NAME "srvros.img"
+--- a/system/userspace/apps/desktools/text_runtime.c
++++ b/system/userspace/apps/desktools/text_runtime.c
+@@ -7,7 +7,16 @@
+ #include <string.h>
+ /* Creator-only opt-in; the helper's TLS starts with tracing disabled. */
+-static _Thread_local int pthread_trace_role;
+-static _Thread_local uint64_t pthread_trace_at;
+-static _Thread_local struct tool_phase_trace pthread_trace_phase;
++struct trace_tls {
++    int role;
++    uint64_t at;
++    struct tool_phase_trace phase;
++    uint64_t surface_at;
++    struct tool_phase_trace surface_phase;
++};
++typedef char check_trace_tls[sizeof(struct trace_tls)+sizeof(struct boot_tls_block)<=4096 ? 1 : -1];
++#define TRACE_TLS ((struct trace_tls *)(boot_tls()+1))
++#define pthread_trace_role TRACE_TLS->role
++#define pthread_trace_at TRACE_TLS->at
++#define pthread_trace_phase TRACE_TLS->phase
+ void __posix_pthread_create_trace(const char *stage,int begin) {
+     if(!pthread_trace_role)return;
+@@ -21,6 +30,6 @@
+ }
+ static int surface_trace_role;
+-static _Thread_local uint64_t surface_trace_at;
+-static _Thread_local struct tool_phase_trace surface_trace_phase;
++#define surface_trace_at TRACE_TLS->surface_at
++#define surface_trace_phase TRACE_TLS->surface_phase
+ void __desk_app_surface_trace(struct desk_app *window,const char *stage,int begin) {
+     if(!surface_trace_role)return;
+--- a/system/userspace/apps/desktools/timing.h
++++ b/system/userspace/apps/desktools/timing.h
+@@ -4,5 +4,5 @@
+ /* One dispatcher lane and one file-service lane. Timestamps from independent
+  * threads can be captured before their log writes reach the common sink. */
+-static _Thread_local unsigned tool_timing_lane;
++#define tool_timing_lane (boot_tls()->timing_lane)
+ 
+ /* Sparse lifecycle checkpoints, never per-frame/poll logging. Times are wall
+--- a/system/userspace/deskfs/deskfs.c
++++ b/system/userspace/deskfs/deskfs.c
+@@ -14,5 +14,5 @@
+ _Static_assert(DESK_FILE_COPY_BYTES==SRV_FILE_DUPLICATE_MAX,"worker/kernel duplicate limit");
+ static unsigned char input[DESK_FILE_BYTES];
+-static _Alignas(struct desk_file_entry) unsigned char output[DESK_FILE_BYTES];
++static _Alignas(_Alignof(struct desk_file_entry)) unsigned char output[DESK_FILE_BYTES];
+ static int transfer(int fd,void *buffer,size_t length,int writing) {
+     char *p=buffer;
+--- a/system/userspace/expr/expr.c
++++ b/system/userspace/expr/expr.c
+@@ -1,3 +1,4 @@
+ #include "compat.h"
++#include "expr.h"
+ #include <srvros/cli.h>
+ 
+--- a/system/userspace/imageworker/decode.c
++++ b/system/userspace/imageworker/decode.c
+@@ -1,3 +1,4 @@
+ #include "compat.h"
++typedef struct { long pad[2]; } __attribute__((aligned(16))) max_align_t;
+ #include "decode.h"
+ #include <stdlib.h>
+--- a/system/userspace/init/init.c
++++ b/system/userspace/init/init.c
+@@ -26,41 +26,14 @@
+ };
+ 
+-static long syscall0(long number) {
+-    __asm__ volatile ("int $0x80" : "+a"(number) : : "memory");
+-    return number;
+-}
+-
+-static long syscall1(long number, long arg0) {
+-    __asm__ volatile ("int $0x80" : "+a"(number) : "D"(arg0) : "memory");
+-    return number;
+-}
+-
+-static long syscall2(long number, long arg0, long arg1) {
+-    __asm__ volatile (
+-        "int $0x80"
+-        : "+a"(number)
+-        : "D"(arg0), "S"(arg1)
+-        : "memory");
+-    return number;
+-}
+-
+-static long syscall3(long number, long arg0, long arg1, long arg2) {
+-    __asm__ volatile (
+-        "int $0x80"
+-        : "+a"(number)
+-        : "D"(arg0), "S"(arg1), "d"(arg2)
+-        : "memory");
+-    return number;
+-}
+-
+-static long syscall4(long number, long arg0, long arg1, long arg2, long arg3) {
+-    __asm__ volatile (
+-        "int $0x80"
+-        : "+a"(number)
+-        : "D"(arg0), "S"(arg1), "d"(arg2), "c"(arg3)
+-        : "memory");
+-    return number;
+-}
+-
++long srv_syscall0(long);
++#define syscall0 srv_syscall0
++long srv_syscall1(long, long);
++#define syscall1 srv_syscall1
++long srv_syscall2(long, long, long);
++#define syscall2 srv_syscall2
++long srv_syscall3(long, long, long, long);
++#define syscall3 srv_syscall3
++long srv_syscall4(long, long, long, long, long);
++#define syscall4 srv_syscall4
+ static size_t strlen(const char *text) {
+     size_t length = 0;
+@@ -546,4 +519,5 @@
+ 
+ static int system_main(void) {
++    write_text("init: guest-built system\n");
+     if (!recover_system_packages()) {
+         write_text("init: services stopped. Inspect the volume and run srvpkg system recover before reboot.\n");
+--- a/system/userspace/profile/memory.c
++++ b/system/userspace/profile/memory.c
+@@ -1,3 +1,4 @@
+ #include "compat.h"
++typedef struct { long pad[2]; } __attribute__((aligned(16))) max_align_t;
+ #include <stdio.h>
+ #include <stdlib.h>
+--- a/system/userspace/sh/sh.c
++++ b/system/userspace/sh/sh.c
+@@ -1,3 +1,4 @@
+ #include "compat.h"
++#include "expr.h"
+ #include <unistd.h>
+ #include <errno.h>
+--- a/system/userspace/srvpkg/browser.c
++++ b/system/userspace/srvpkg/browser.c
+@@ -10,5 +10,7 @@
+ #include <srvros/sys.h>
+ #include <pthread.h>
+-#include <stdatomic.h>
++typedef volatile int atomic_int;
++#define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
++#define atomic_load_explicit(p,o) __atomic_load_n(p,o)
+ #include <stdio.h>
+ #include <stdlib.h>
+--- a/system/userspace/srvpkg/review.c
++++ b/system/userspace/srvpkg/review.c
+@@ -8,5 +8,7 @@
+ #include <srvros/sys.h>
+ #include <pthread.h>
+-#include <stdatomic.h>
++typedef volatile int atomic_int;
++#define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
++#define atomic_load_explicit(p,o) __atomic_load_n(p,o)
+ #include <stdio.h>
+ #include <stdlib.h>

@@ -1,6 +1,9 @@
+#include <dirent.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include "power_trial.h"
 #include "trial_wait.h"
+#include "pro121_keys.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
 #include "battery_dim.h"
@@ -58,6 +61,8 @@ struct retina_drag_sample {
     uint64_t seq,input,compose,upload,present,kib;
 };
 
+#include "pro121_launch.h"
+_Static_assert(DESK_DAMAGE_MAX==16,"Pro update declaration must cover every clip");
 struct present_frame {
     struct desk_canvas *canvas;
     const struct desktop_scene *scene;
@@ -68,6 +73,7 @@ struct present_frame {
     uint32_t *fractional_band;
     uint64_t *first_upload;
     int translate,reused;
+    struct launch_wait wait;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -92,7 +98,11 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
             desktop_fractional_band(c,band,f->scale,f->fractional_band);
             if(blitrect(band.x,band.y,band.w,band.h,f->fractional_band,band.w))result=-1;
         }
-    } else result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+    } else {
+        const uint32_t *pixels=c->pixels+(size_t)p.y*c->stride+p.x;
+        result=f->wait.left ? launch_rect(&f->wait,p,pixels,c->stride) :
+                             blitrect(p.x,p.y,p.w,p.h,pixels,c->stride);
+    }
     if(f->timing)render_record_rect(f->timing,1,begin,(uint64_t)srv_monotonic_us(),(uint64_t)p.w*p.h);
     return result;
 }
@@ -3188,6 +3198,45 @@ static bool usb_documents_ready(void) {
     return (mkdir(path,0755)==0 || errno==EEXIST) && !stat(path,&info) && S_ISDIR(info.st_mode);
 }
 
+/* The worker polls the read end during scheduled waits. Closing the only
+ * writer wakes it even if deskd exits before normal session teardown. */
+static int start_catalog_refresh(const struct srv_profile_session *profile, long *child) {
+    if (!srv_profile_has_store(profile)) return -1;
+    int dir = srv_package_repository_directory(profile->home, 0);
+    if (dir < 0) return -1;
+    struct stat st;
+    int enabled = !fstatat(dir, "auto-refresh", &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
+    if (!enabled) {
+        DIR *sources = fdopendir(dir);
+        if (!sources) { close(dir); return -1; }
+        struct dirent *entry;
+        while ((entry = readdir(sources))) {
+            if (strncmp(entry->d_name, "auto-refresh-", 13)) continue;
+            if (!fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode)) {
+                enabled = 1;
+                break;
+            }
+        }
+        closedir(sources);
+    } else close(dir);
+    if (!enabled) return -1;
+    struct srv_profile_environment env;
+    int stop[2];
+    if (!srv_profile_environment_init(&env, profile, "/fat/bin:/bin") || pipe(stop)) return -1;
+    char *args[] = {"/fat/bin/srvpkg", "--catalog-worker", NULL};
+    struct srv_exec_request request = {.path=args[0], .argv=args, .envp=env.envp,
+        .flags=SRV_EXEC_BACKGROUND, .stdin_fd=stop[0], .stdout_fd=1, .stderr_fd=2};
+    long pid = srv_exec(&request);
+    close(stop[0]);
+    desk_log("deskd: catalog worker result=%ld\n", pid);
+    if (pid > 0) {
+        *child = pid;
+        return stop[1];
+    }
+    close(stop[1]);
+    return -1;
+}
+
 int main(int argc,char **argv) {
     const char *account_home=NULL;
     if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
@@ -3484,6 +3533,9 @@ int main(int argc,char **argv) {
         s.profile=selected_profile;s.home=s.profile.home;
         desk_log("deskd: profile id=%s home=%s credentials=unchanged\n",s.profile.id,s.home);
     } else if(!srv_profile_session_init(&s.profile,s.home,NULL))return 1;
+    long catalog_pid = 0;
+    int catalog_stop = session_child && (profile_home || account_home) ?
+        start_catalog_refresh(&s.profile, &catalog_pid) : -1;
     s.profile_transfer_stop=profile_transfer_stop;
     s.scale=scale;s.display.canvas=&canvas;s.display.info=&info;s.display.explicit_scale=explicit_scale;
     /* A temporary capture scale does not apply or update the user's saved scale. */
@@ -3502,6 +3554,9 @@ int main(int argc,char **argv) {
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
+    bool pro_home_keys=ordinary_home && pro121_keys;
+    bool pro_audio=pro121_audio_keys(pro_home_keys,s.scene.sound_visible,
+        bar_audio.codec_vendor,bar_audio.codec_subsystem);
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
@@ -3533,7 +3588,7 @@ int main(int argc,char **argv) {
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
-    s.light_keys=pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.light_keys=pro_home_keys || pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3791,6 +3846,8 @@ int main(int argc,char **argv) {
     uint64_t air62_start=air62_present?(uint64_t)srv_monotonic_us():0;
     uint64_t air62_last_frame=air62_start;
     bool air62_sustained=false;
+    bool scan_home=pro121_scanline_desktop(ordinary_home,&info);
+    if(scan_home)desk_log("deskd: Pro Home scanline hints v2, shared wait 10000 us\n");
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -4402,7 +4459,7 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air71_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air71_keys || air72_keys || pro_audio || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
@@ -4418,11 +4475,11 @@ int main(int argc,char **argv) {
                 else if(audio.pending || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY))
                     strcpy(s.scene.notice,"Audio busy    Try again");
                 else {
-                    unsigned limit=air61_keys || air72_keys?100:25;
+                    unsigned limit=air61_keys || air72_keys || pro_audio?100:25;
                     unsigned level=air71_keys?air71_volume_key(fn,audio.volume,&s.sound_last_volume):
                         desk_volume_key(fn,audio.volume,limit,&s.sound_last_volume);
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air71_keys?"air71-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",pro_audio?"pro121-audio":air61_keys?"air61-audio":air71_keys?"air71-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -4468,8 +4525,8 @@ int main(int argc,char **argv) {
                     continue;
                 }
                 bool dim=key.usage==SRV_KEY_F1;
-                int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air71_keys?"air71-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
+                int percent=pro_home_keys?pro121_panel_step(gui_brightness,dim):gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
+                desk_log("%s: key=%s percent=%d\n",pro_home_keys?"pro121-light":air61_keys?"air61-light":air71_keys?"air71-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -5059,8 +5116,18 @@ int main(int argc,char **argv) {
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,retina_broker && window_moved,0};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,retina_broker && window_moved,0,{0}};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
+        if(scan_home && !fenced_present && !desk_scale_fractional(output_scale) && s.damage.count) {
+            /* Freeze the same damage list through composition and all retries.
+             * A refused declaration leaves the ordinary blit path intact. */
+            unsigned count=0;
+            for(unsigned i=0;i<s.damage.count;i++) {
+                struct desk_rect p=desktop_output_rect(s.damage.rects[i],output_scale,info.width,info.height);
+                if(p.w && p.h)count++;
+            }
+            if(launch_begin(&frame.wait,count))scan_home=false;
+        }
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         uint64_t before_bytes=bytes;
 #ifdef SRVROS_PRO121_AUTO
@@ -5608,6 +5675,21 @@ int main(int argc,char **argv) {
         failed=1;
     }
 #endif
+    if (catalog_stop >= 0) {
+        close(catalog_stop);
+        /* A slow HTTPS request must not hold logout until its timeout. */
+        uint64_t status;
+        for (unsigned i = 0; ; i++) {
+            long result = srv_wait(catalog_pid, &status, SRV_WAIT_NOHANG);
+            if (result && result != SRV_ERR_INTR) break;
+            if (i == 10) {
+                srv_kill(catalog_pid);
+                while (srv_wait(catalog_pid, &status, 0) == SRV_ERR_INTR) {}
+                break;
+            }
+            srv_sleep_ticks(1);
+        }
+    }
     if(s.reconnect.pid) {
         uint64_t status;
         srv_kill(s.reconnect.pid);

@@ -22,7 +22,14 @@ extern "C" {
 #endif
 
 size_t wcslen(const wchar_t *s);
+wchar_t *wcscpy(wchar_t *__restrict dest, const wchar_t *__restrict src);
+wchar_t *wcsncpy(wchar_t *__restrict dest, const wchar_t *__restrict src, size_t n);
+wchar_t *wcscat(wchar_t *__restrict dest, const wchar_t *__restrict src);
+wchar_t *wcsncat(wchar_t *__restrict dest, const wchar_t *__restrict src, size_t n);
 int wcscmp(const wchar_t *left, const wchar_t *right);
+int wcsncmp(const wchar_t *left, const wchar_t *right, size_t n);
+wchar_t *wcstok(wchar_t *__restrict s, const wchar_t *__restrict delim,
+                wchar_t **__restrict state);
 wchar_t *wcschr(const wchar_t *s, wchar_t c);
 wchar_t *wcspbrk(const wchar_t *s, const wchar_t *accept);
 wchar_t *wcsrchr(const wchar_t *s, wchar_t c);

@@ -14,6 +14,9 @@ struct removable {
 };
 static struct removable media[SRV_USB_VOLUMES];
 static uint32_t sequence, safe_removals;
+static bool requested;
+
+bool usb_media_requested(void) { return requested; }
 
 uint32_t usb_media_safe_removals(void) { return safe_removals; }
 
@@ -105,6 +108,7 @@ bool usb_media_finish(void) {
 
 int64_t usb_media_control(uint64_t index,uint64_t generation) {
     if(index>=SRV_USB_VOLUMES)return SRV_ERR_INVAL;
+    if(!generation)requested=true;
     struct removable *m=&media[index];
     if(!m->state || !block_device_online(m->root))return generation?SRV_ERR_INVAL:0;
     if(generation) {
@@ -128,6 +132,7 @@ bool usb_media_eject(const char *path) {
 }
 
 void usb_media_print(void) {
+    requested=true;
     for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
         if(media[i].root)console_printf("usb-media: %s path=%s state=%u\n",
             media[i].root->name,media[i].path,(uint64_t)media[i].state);

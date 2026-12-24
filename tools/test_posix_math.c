@@ -22,6 +22,11 @@ int main(void) {
     assert(hypotf(-3, 4) == 5 && hypotf(FLT_MAX, 0) == FLT_MAX);
     assert(hypotf(FLT_TRUE_MIN, 0) == FLT_TRUE_MIN);
     assert(isinf(hypotf(NAN, INFINITY)) && isnan(hypotf(NAN, 1)));
+    assert(copysign(-3.5, 0.0) == 3.5 && signbit(copysign(0.0, -0.0)));
+    assert(hypot(-3.0, 4.0) == 5.0 && !signbit(hypot(-0.0, 0.0)));
+    assert(isinf(hypot(NAN, -INFINITY)) && isnan(hypot(NAN, 2.0)));
+    close_to(hypot(3e250, 4e250), 5e250);
+    close_to(hypot(3e-250, 4e-250), 5e-250);
     close_to(sqrt(1e100), 1e50);
     close_to(sqrt(1e-300), 1e-150);
     close_to(sqrt(DBL_TRUE_MIN), 0x1p-537);

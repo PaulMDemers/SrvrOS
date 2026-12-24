@@ -1,15 +1,16 @@
 # Ubuntu setup for an on-device SrvrOS agent
 
-Current workflow, 2026-10-28. Each Mac runs Ubuntu as its development/recovery
-OS, has its own repository checkout and agent, and uses a plugged-in exFAT USB
-drive for SrvrOS documents and diagnostics. Build and run disposable VMs on
-that Mac; reboot it into SrvrOS for physical acceptance. Ubuntu is the normal
-boot default. The boot filesystem stays in RAM; persistent work goes to USB.
+Use the [device bringup standard](device-bringup.md) to choose the next test.
+This guide supplies commands for the Ubuntu recovery host. Use the exact
+[unit record](machines/README.md) to select a supported recipe. Many examples
+below are private diagnostics for one board or an earlier release.
 
-Read this guide before the dated development journals. Those journals preserve
-what was true at each checkpoint, including failed candidates. The
-[hardware plan](apple-hardware-expansion-plan.md) describes model differences;
-[machine records](machines/README.md) distinguish tested support from plans.
+1. [Checkout](#1-one-checkout-and-agent-per-machine), [host tools](#2-install-ubuntu-build-and-diagnostic-tools) and [inventory](#3-identify-this-machine-and-capture-linux-evidence)
+2. [Workspace](#4-select-the-mounted-exfat-flash-drive) and [exact candidate](#5-stage-and-validate-the-exact-candidate)
+3. [One-shot boot](#6-install-alongside-ubuntu-and-select-one-boot), [return and collection](#7-test-return-and-collect) and [handoff](#9-agent-handoff-and-integration-contract)
+
+Keep Ubuntu the boot default. Standard RAM trials use a separate exFAT
+workspace for persistence. Installed USB trials have their own procedures.
 
 For the focused owned-dialog, Close/Quit and file-open round, see the
 [application lifecycle contract and in-guest checklist](desktop-application-lifecycle.md#attended-hardware-trial).
@@ -32,18 +33,12 @@ recovery, workspace and actual user-manager startup configuration.
 
 ## 1. One checkout and agent per machine
 
-Use `main`, the shared integration baseline. The completed work from
-`codex/linux-development-baseline` has been promoted into it. Use a
-coordinator-selected commit from `main`, record that commit, and create a
-machine branch. For example, on the Pro11,2:
-
-If Git is not installed yet, install the packages in section 2 first; run its
-repository commands after cloning.
+Follow the [fresh clone or update instructions](development.md#ubuntu--debian)
+to obtain the matched submodules. Install the [host tools](#2-install-ubuntu-build-and-diagnostic-tools)
+first if Git is missing. Record the chosen `main` commit and create a branch
+for the actual unit, for example on a new Pro11,2 checkout.
 
 ```sh
-git clone --branch main --recurse-submodules \
-  https://github.com/PaulMDemers/SrvrOS.git
-cd SrvrOS
 git rev-parse HEAD
 git switch -c device/macbookpro11-2/bringup
 ```
@@ -53,8 +48,9 @@ Use the slug in the [machine records](machines/README.md), such as
 local label. Do not run concurrent builds/staging from two agents in one checkout:
 `build/hardware-boot/latest`, generated images and many VM logs are shared paths.
 
-Give the local agent the repository directory and the handoff prompt at the end
-of this guide. Its machine-specific status belongs in `docs/machines/<slug>.md`.
+Give the local agent the repository directory and the
+[handoff prompt](#9-agent-handoff-and-integration-contract).
+Its machine-specific status belongs in `docs/machines/<slug>.md`.
 Keep raw captures, run manifests and images local; publish small source changes,
 replay fixtures and factual summaries. Push device branches and integrate shared
 fixes through review; do not have every agent push to the shared baseline branch.
@@ -364,10 +360,11 @@ See [window capacity](window-capacity.md#unattended-native-mixed-app-capture).
 
 ### Workspace log capacity and verified archival
 
-Free disk bytes and clean fsck are insufficient for creating new files: the
-current driver has 8192 file slots and 2048 directory slots per mounted volume,
-allocated on demand, with a shared 32768-node VFS budget. Older installed releases
-retain their old limits; use matching source and payload. See the
+Creating files requires free disk space and available VFS nodes. The current
+kernel shares 32,768 nodes among all mounts. For compatibility with earlier
+installed kernels, the host archival tool continues to budget 8,192 files
+and 2,048 directories per mounted volume. Check the installed release's
+limits and use matching source and payload. See the
 [capacity contract](filesystem-capacity.md) for memory admission and lifetime rules.
 Metadata replacement also needs a temporary file slot. Check the entire mounted
 USB before staging, using this host's UUID:
@@ -1223,18 +1220,11 @@ the new unit's bounded scope and dependencies before shared implementation.
 
 Use this starting prompt, filling in the machine and the scope:
 
-> Work on SrvrOS locally on this Ubuntu Mac. Read
-> `docs/ubuntu-device-agent-setup.md`, `docs/machines/README.md`, this model's
-> record, and `docs/apple-hardware-expansion-plan.md`. Confirm model, branch,
-> source commit and attached USB UUID before making host changes. Develop on
-> this device's branch and keep its record current. Preserve Ubuntu and the
-> last accepted local recovery release. Reuse shared drivers and add only
-> evidence-backed device profiles. Validate in disposable VMs, then perform
-> authorized physical tests. Record each exact release and intended checks
-> before reboot; collect logs/screenshots after return, including failures.
-> Honor the user's existing sudo/reboot authorization and availability; do not
-> assume another machine's permission, passwords, UUIDs or test results apply.
-> Publish small reviewable changes with tests, device IDs and remaining limits.
+> Use `$srvros-device-bringup` on this Ubuntu Mac. Read AGENTS.md and
+> docs/device-bringup.md. Identify the unit and any outstanding trial.
+> Plan the first missing check with its fallback, exact evidence and stop
+> condition. Follow the unit recipe and existing authorization. Update the
+> unit record with the result and the next question.
 
 The local agent owns its machine's inventory, boot/recovery state, diagnostics
 and hardware acceptance. Shared input, filesystem, scheduler, UI and protocol

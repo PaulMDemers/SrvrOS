@@ -136,7 +136,8 @@ desktop checks cover different paths; neither proves physical hardware support.
 See [testing](docs/testing.md), [contributing](CONTRIBUTING.md) and the
 [architecture](docs/architecture.md).
 
-For real hardware, follow the [Ubuntu device setup guide](docs/ubuntu-device-agent-setup.md).
+For new hardware, start with the [device bringup standard](docs/device-bringup.md).
+Use the [Ubuntu device setup guide](docs/ubuntu-device-agent-setup.md) for commands.
 It covers model inventory, an exFAT flash drive, a recoverable GRUB one-shot boot,
 exact-image rehearsal and result collection. Keep Ubuntu and a known-good payload
 available; the filesystem has no power-loss journal. Hardware agents maintain

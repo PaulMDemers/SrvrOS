@@ -155,7 +155,8 @@ static void test_pipe_retry_admission(void) {
         {PROCESS_FILE_PIPE_READ,true,false},{PROCESS_FILE_PIPE_WRITE,false,true},
         {PROCESS_FILE_PIPE_DUPLEX,true,true},{PROCESS_FILE_PTY_MASTER,true,true},
         {PROCESS_FILE_PTY_SLAVE,true,true},{PROCESS_FILE_VFS,false,false},
-        {PROCESS_FILE_VFS_WRITE,false,false},{PROCESS_FILE_NET_CONNECTION,false,false}
+        {PROCESS_FILE_VFS_WRITE,false,false},{PROCESS_FILE_NULL,false,false},
+        {PROCESS_FILE_NET_CONNECTION,false,false}
     };
     for(unsigned i=0;i<sizeof(cases)/sizeof(*cases);i++) {
         pipe_file.type=cases[i].type;
@@ -549,6 +550,7 @@ int main(void) {
     frame.rdx=16385;assert(!syscall_io_safe(&frame));frame.rdx=UINT64_MAX;assert(!syscall_io_safe(&frame));
     frame.rdx=0;assert(syscall_io_safe(&frame));
     assert(!io_snapshot_read(0,16) && !io_snapshot_read(1,16) && !io_snapshot_read(2,16));
+    pipe_file.type=PROCESS_FILE_NULL;assert(!syscall_io_safe(&frame));
     pipe_file.type=PROCESS_FILE_VFS_WRITE;assert(!syscall_io_safe(&frame));
     pipe_file.type=PROCESS_FILE_NET_CONNECTION; assert(!syscall_io_safe(&frame));
     frame.rax=SYS_WRITE;pipe_file.type=PROCESS_FILE_PIPE_WRITE;pipe_file.flags=0;
@@ -557,6 +559,7 @@ int main(void) {
     busy=false;assert(!io_defer_pipe_write(10,4096) && !user_safe);
     pipe_file.type=PROCESS_FILE_PIPE_READ;assert(!syscall_io_safe(&frame));
     pipe_file.type=PROCESS_FILE_PIPE_DUPLEX;assert(syscall_io_safe(&frame));
+    pipe_file.type=PROCESS_FILE_NULL;assert(!syscall_io_safe(&frame));
     pipe_file.type=PROCESS_FILE_VFS_WRITE;assert(!syscall_io_safe(&frame));
     pipe_file.type=PROCESS_FILE_PTY_MASTER;assert(syscall_io_safe(&frame));
     frame.rax=SYS_READ;assert(syscall_io_safe(&frame));

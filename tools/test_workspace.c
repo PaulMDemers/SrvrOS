@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #define SRVROS_WORKSPACE_HOST_TEST
+#define SRVROS_SELFHOST
 #include "../kernel/src/workspace.c"
 
 static unsigned hold_notifications;
@@ -62,18 +63,27 @@ const struct fs_driver *fs_driver_named(const char *name) {
     assert(!strcmp(name,"exfat"));
     return &fixture_driver;
 }
+static const char *expected_path="/work", *expected_dir="/work/srvros-work",
+    *expected_marker="/work/srvros-work/.workspace";
+static unsigned deployments;
+bool usb_storage_deploy(struct block_device *d,uint32_t serial,unsigned slot,bool commit) {
+    assert(depth && d==disks && !active && !mounted && !d->write && !d->flush);
+    assert(serial==0x37d8c5d0 && slot==2 && commit);
+    deployments++;
+    return true;
+}
 bool fs_mount_block(const struct fs_driver *driver,const char *p,struct block_device *d,enum fs_admission policy) {
     assert(driver==&fixture_driver && policy==FS_NORMAL);
 
-    assert(!strcmp(p,"/work") && d==disks && !mounted);mounted=true;return true;
+    assert(!strcmp(p,expected_path) && d==disks && !mounted);mounted=true;return true;
 }
-bool fs_unmount(const char *p) { assert(!strcmp(p,"/work") && mounted);mounted=false;return true; }
-bool fs_is_writable(const char *p) { assert(!strcmp(p,"/work"));return mounted && !dirty && disks[0].write; }
+bool fs_unmount(const char *p) { assert(!strcmp(p,expected_path) && mounted);mounted=false;return true; }
+bool fs_is_writable(const char *p) { assert(!strcmp(p,expected_path));return mounted && !dirty && disks[0].write; }
 const struct vfs_node *vfs_lookup(const char *p) {
     if(!mounted)return NULL;
     if(strstr(p,"battery-io-")&&scratch_file)return &marker;
-    if(!strcmp(p,"/work") || !strcmp(p,"/work/srvros-work"))return &dir;
-    if(!strcmp(p,"/work/srvros-work/.workspace") && !missing)return &marker;
+    if(!strcmp(p,expected_path) || !strcmp(p,expected_dir))return &dir;
+    if(!strcmp(p,expected_marker) && !missing)return &marker;
     return NULL;
 }
 bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size) {
@@ -81,7 +91,7 @@ bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size) 
     *size=sizeof(marker_text)-1;return true;
 }
 void vfs_release_data(const struct vfs_node *n,const uint8_t *d) { (void)n;(void)d; }
-bool process_has_open_vfs_prefix(const char *p) { assert(!strcmp(p,"/work"));return busy_files; }
+bool process_has_open_vfs_prefix(const char *p) { assert(!strcmp(p,expected_path));return busy_files; }
 int64_t process_file_sync_all(void) { assert(depth);file_syncs++;return file_sync_ok?0:-1; }
 static void reset(void) {
     if(scratch.claim)block_claim_release(scratch.claim);
@@ -96,6 +106,24 @@ static void reset(void) {
     marker=(struct vfs_node){.type=VFS_NODE_FILE,.size=sizeof(marker_text)-1};
 }
 int main(void) {
+    reset();
+    expected_path="/out"; expected_dir="/out/srvros-work"; expected_marker="/out/srvros-work/.workspace";
+    workspace_boot("srvros.developer-volume=37d8c5d0 srvros.workspace-volume=37d8c5d0");
+    workspace_boot("srvros.developer-volume=37d8c5d0 srvros.slot=3");
+    workspace_boot("srvros.developer-volume=37d8c5d0 srvros.slot=1 srvros.slot=2");
+    assert(!active && !enables && !workspace_deploy(true));
+    bad_marker=true;
+    workspace_boot("srvros.slot=2 srvros.developer-volume=37d8c5d0");
+    assert(!mounted && !enables);
+    bad_marker=false;
+    workspace_boot("srvros.slot=2 srvros.developer-volume=37d8c5d0");
+    assert(mounted && !strcmp(workspace_mountpoint(),"/out") && !workspace_scratch_prepare());
+    busy_files=true;
+    assert(!workspace_deploy(true) && !deployments && mounted);
+    busy_files=false;
+    assert(workspace_deploy(true) && deployments==1 && !workspace_deploy(true));
+    assert(!strcmp(workspace_mountpoint(),"/work"));
+    expected_path="/work"; expected_dir="/work/srvros-work"; expected_marker="/work/srvros-work/.workspace";
     reset();assert(!workspace_mount_hold_acquire()&&!workspace_mount_held());
     assert(workspace_suspend_ready());
     assert(!workspace_mount_hold_valid(0)&&!workspace_mount_hold_release(0));

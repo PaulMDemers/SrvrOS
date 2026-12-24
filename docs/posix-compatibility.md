@@ -47,6 +47,13 @@ rejected and removal/revocation invalidates old waits even after address reuse.
 
 ## Implementation progress after the audit
 
+[Native modules](native-modules.md) now support eager `dlopen` of trusted
+sibling libraries in static x86-64 applications. The profile includes
+function and data imports, `RTLD_LOCAL`, explicit `RTLD_GLOBAL`, `dlsym`,
+`dlclose` and per-thread `dlerror`. An ELF interpreter, host executable
+exports and lazy binding remain outside this profile. `dladdr` remains
+a placeholder.
+
 A measured idle-poll fixture found a real early timeout: 150 ms returned after
 146,427 us when the call began partway through a timer tick. Poll now retains an
 absolute monotonic deadline and reblocks after an early scheduler wake. The

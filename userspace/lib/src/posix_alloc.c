@@ -18,6 +18,151 @@
 
 #define ALIGNMENT 16
 #define HEAP_CHUNK_SIZE (64 * 1024)
+#ifdef SRVROS_DEVKIT_HEAP
+static int heap_lock_word;
+
+struct aligned_allocation {
+    void *aligned;
+    void *raw;
+};
+
+static struct aligned_allocation aligned_allocations[32];
+
+static size_t align_size(size_t size) {
+    return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+}
+
+
+
+#include "devkit_lock.h"
+static void heap_lock(void) { devkit_lock(&heap_lock_word); }
+static void heap_unlock(void) { devkit_unlock(&heap_lock_word); }
+
+
+#include "devkit_heap.inc"
+
+
+void free(void *ptr) {
+    if (ptr == 0) {
+        return;
+    }
+    heap_lock();
+    for (size_t i = 0; i < sizeof(aligned_allocations) / sizeof(aligned_allocations[0]); i++) {
+        if (aligned_allocations[i].aligned == ptr) {
+            ptr = aligned_allocations[i].raw;
+            aligned_allocations[i].aligned = 0;
+            aligned_allocations[i].raw = 0;
+            break;
+        }
+    }
+    struct block_header *block = find_heap_block(ptr);
+    if (block == 0) {
+        heap_unlock();
+        return;
+    }
+    release_block(block);
+    heap_unlock();
+}
+
+size_t malloc_usable_size(void *ptr) {
+    if (ptr == 0) {
+        return 0;
+    }
+    heap_lock();
+    struct block_header *block = find_heap_block(ptr);
+    size_t size = block == 0 ? 0 : block->size;
+    heap_unlock();
+    return size;
+}
+
+void *calloc(size_t count, size_t size) {
+    if (size != 0 && count > ((size_t)-1) / size) {
+        errno = ENOMEM;
+        return 0;
+    }
+    size_t total = count * size;
+    void *ptr = malloc(total);
+    if (ptr != 0) {
+        memset(ptr, 0, total);
+    }
+    return ptr;
+}
+
+void *realloc(void *ptr, size_t size) {
+    if (ptr == 0) {
+        return malloc(size);
+    }
+    if (size == 0) {
+        free(ptr);
+        return 0;
+    }
+
+    heap_lock();
+    struct block_header *block = find_heap_block(ptr);
+    if (block == 0) {
+        heap_unlock();
+        errno = EINVAL;
+        return 0;
+    }
+    size_t old_size = block->size;
+    if (block->size >= size) {
+        heap_unlock();
+        return ptr;
+    }
+    heap_unlock();
+
+    void *next = malloc(size);
+    if (next == 0) {
+        return 0;
+    }
+    memcpy(next, ptr, old_size);
+    free(ptr);
+    return next;
+}
+
+int posix_memalign(void **memptr, size_t alignment, size_t size) {
+    if (memptr == 0 ||
+        alignment < sizeof(void *) ||
+        (alignment & (alignment - 1)) != 0) {
+        errno = EINVAL;
+        return EINVAL;
+    }
+    if (alignment - 1 > SIZE_MAX - sizeof(void *) ||
+        size > SIZE_MAX - (alignment - 1) - sizeof(void *)) {
+        return ENOMEM;
+    }
+    size_t total = size + alignment - 1 + sizeof(void *);
+    void *raw = malloc(total);
+    if (raw == 0) {
+        return ENOMEM;
+    }
+    uintptr_t start = (uintptr_t)raw + sizeof(void *);
+    uintptr_t aligned = (start + alignment - 1) & ~(uintptr_t)(alignment - 1);
+    heap_lock();
+    for (size_t i = 0; i < sizeof(aligned_allocations) / sizeof(aligned_allocations[0]); i++) {
+        if (aligned_allocations[i].aligned == 0) {
+            aligned_allocations[i].aligned = (void *)aligned;
+            aligned_allocations[i].raw = raw;
+            *memptr = (void *)aligned;
+            heap_unlock();
+            return 0;
+        }
+    }
+    heap_unlock();
+    free(raw);
+    errno = ENOMEM;
+    return ENOMEM;
+}
+
+void *aligned_alloc(size_t alignment, size_t size) {
+    void *ptr = 0;
+    if (posix_memalign(&ptr, alignment, size) != 0) {
+        return 0;
+    }
+    return ptr;
+}
+
+#else
 #define DIRECT_MAP_THRESHOLD (8u << 20)
 
 struct block_header {
@@ -362,6 +507,7 @@ void *aligned_alloc(size_t alignment, size_t size) {
     return ptr;
 }
 
+#endif
 #ifndef SRVROS_ALLOC_HOST_TEST
 int atoi(const char *text) {
     return (int)atol(text);

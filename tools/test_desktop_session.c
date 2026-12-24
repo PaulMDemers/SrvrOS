@@ -118,6 +118,10 @@ static void test_registry_free(void *p,size_t bytes) {
     assert(registry_live && registry_live_bytes>=bytes);registry_live--;registry_live_bytes-=bytes;free(p);
 }
 static struct srv_wifi_snapshot wifi_mock;
+long srv_net_status_info(struct srv_net_status_info *out) {
+    *out=(struct srv_net_status_info){.abi_version=SRV_NET_ABI_VERSION,.struct_size=sizeof(*out)};
+    return 0;
+}
 long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out) {
     assert(!owner);
     *out=wifi_mock;

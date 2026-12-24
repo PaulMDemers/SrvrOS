@@ -98,6 +98,46 @@ int __posix_translate_open_flags(int flags, uint64_t *srv_flags) {
     return 0;
 }
 
+#ifdef SRVROS_DEVKIT_NULL_FALLBACK
+/* Older boot images lack a null device. Keep this limited to the opt-in
+ * developer libc. Real descriptors survive dup2, fork and exec, including
+ * when the child is an unmodified command from the boot volume. */
+static int devkit_open_null(int flags) {
+    if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) {
+        errno = EEXIST;
+        return -1;
+    }
+    if (flags & O_DIRECTORY) {
+        errno = ENOTDIR;
+        return -1;
+    }
+    if ((flags & O_ACCMODE) == O_RDONLY) {
+        int fds[2];
+        if (pipe2(fds, flags & (O_CLOEXEC | O_NONBLOCK)) < 0) {
+            return -1;
+        }
+        close(fds[1]);
+        return fds[0];
+    }
+
+    /* The backing file is always new, private and unlinked before the
+     * descriptor is returned. Only the disposable developer volume is
+     * used. This redirect sink is bounded by normal file limits. */
+    char name[] = "/devkit/.null-XXXXXX";
+    int fd = mkostemp(name, flags & (O_CLOEXEC | O_NONBLOCK | O_APPEND));
+    if (fd < 0) {
+        return -1;
+    }
+    if (unlink(name) < 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    return fd;
+}
+#endif
+
 int open(const char *path, int flags, ...) {
     if (__posix_signal_info_depth()) { errno=EOPNOTSUPP; return -1; }
     char full[POSIX_PATH_MAX];
@@ -109,13 +149,24 @@ int open(const char *path, int flags, ...) {
         create_mode = (mode_t)va_arg(args, int);
         va_end(args);
     }
-    if (__posix_make_path(path, full, sizeof(full)) < 0 ||
-        __posix_translate_open_flags(flags, &srv_flags) < 0) {
+    if (__posix_make_path(path, full, sizeof(full)) < 0) {
+#ifdef SRVROS_DEVKIT_NULL_FALLBACK
+        /* On older kernels even the /dev parent is absent. Never mask
+         * admission, resource or device errors on a current kernel. */
+        if (errno == ENOENT && path && strcmp(path, "/dev/null") == 0) {
+            if (__posix_translate_open_flags(flags, &srv_flags) < 0) return -1;
+            return devkit_open_null(flags);
+        }
+#endif
         return -1;
     }
+    if (__posix_translate_open_flags(flags, &srv_flags) < 0) return -1;
 
     if(flags&O_CREAT) srv_flags|=SRV_OPEN_PERMISSIONS|((uint64_t)(create_mode&07777)<<SRV_OPEN_MODE_SHIFT);
     long fd = srv_open_mode(full, srv_flags);
+#ifdef SRVROS_DEVKIT_NULL_FALLBACK
+    if (fd == SRV_ERR_NOENT && strcmp(path, "/dev/null") == 0) return devkit_open_null(flags);
+#endif
     if (fd < 0) {
         errno = fd < -1 ? (int)-fd : EIO;
         return -1;

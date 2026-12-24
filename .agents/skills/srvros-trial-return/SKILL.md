@@ -27,6 +27,10 @@ ID and receipts before attempting another launch.
 The [device guide](../../../docs/ubuntu-device-agent-setup.md#7-test-return-and-collect)
 describes these routes and the exit codes.
 
+For a recorded pointer or display timing experiment, select the
+[latency decoder](../../../docs/device-latency.md#choose-the-decoder) by log
+marker after collection. Keep timing coverage separate from recovery evidence.
+
 Read each finding against the intended test. A verified exit snapshot shows
 that the final bytes were captured. For Wi-Fi, use the recipe's verifier to
 distinguish association, data transfer and teardown. For display scaling,

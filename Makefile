@@ -125,6 +125,9 @@ USER_PTYPROBE := build/userspace/ptyprobe.elf
 USER_DESKSKETCH := build/userspace/desksketch.elf
 USER_SRVAPP := build/userspace/srvapp.elf
 USER_SRVPKG := build/userspace/srvpkg.elf
+USER_CA_REFRESH := build/userspace/ca-refresh.elf
+USER_SYSTEM_UPDATE := build/userspace/system-update.elf
+CA_REFRESH_ENABLED := $(if $(wildcard initramfs/etc/ssl/ca-update.conf),1,0)
 USER_SHOTWORKER := build/userspace/shotworker.elf
 USER_DESKFS := build/userspace/deskfs.elf
 USER_IMAGEWORKER := build/userspace/imageworker.elf
@@ -1823,8 +1826,8 @@ $(USER_SRVAPP): $(ZIG) $(USER_CRT0_OBJ) build/userspace/srvapp/srvapp.c.o $(USER
 
 APP_BUNDLE_SRC := userspace/lib/src/app_bundle.c
 APP_BUNDLE_HEADER := userspace/lib/include/srvros/app_bundle.h
-APP_STORE_SRC := userspace/lib/src/app_store.c
-APP_STORE_HEADER := userspace/lib/include/srvros/app_store.h
+APP_STORE_SRC := userspace/lib/src/app_store.c userspace/lib/src/package_history.c
+APP_STORE_HEADER := userspace/lib/include/srvros/app_store.h userspace/lib/include/srvros/package_history.h
 build/tools/srvapp-host$(HOST_EXE): userspace/srvapp/srvapp.c $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -DSRVAPP_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@
@@ -1834,22 +1837,57 @@ test-app-bundle: build/tools/srvapp-host$(HOST_EXE)
 	$(PYTHON) tools/test_app_bundle.py $<
 test-desktop: test-app-bundle
 
+# Cross-build the SDK example for package publishers without a guest compiler.
+build/examples/hello-bundle/hello.c.o: examples/hello-bundle/hello.c $(ZIG) $(USER_SYSROOT_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -c $< -o $@
+build/examples/hello-bundle/hello.elf: $(ZIG) $(USER_CRT0_OBJ) build/examples/hello-bundle/hello.c.o $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include build/examples/hello-bundle/hello.c.d
+
+# Static TLS for the package client. Keep the host and target ABIs separate.
+SRVPKG_TLS := build/srvpkg-tls
+SRVPKG_TLS_SRC := $(SRVPKG_TLS)/src
+SRVPKG_TLS_HOST := $(SRVPKG_TLS)/host/libtls.a
+SRVPKG_TLS_GUEST := $(SRVPKG_TLS)/guest/libtls.a
+$(SRVPKG_TLS_SRC)/.ready: ports/srvros/mbedtls/stage.py ports/srvros/mbedtls/profile.h \
+		ports/srvros/mbedtls/srvr_platform.c $(wildcard ports/upstream/mbedtls/*.tar.bz2)
+	$(PYTHON) ports/srvros/mbedtls/stage.py $(@D)
+	@touch $@
+
+$(SRVPKG_TLS_HOST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk
+	$(MAKE) -f tools/srvpkg_tls.mk src=$(SRVPKG_TLS_SRC) out=$(@D) \
+		CC="$(HOST_CC)" AR="$(HOST_AR)" CFLAGS="-Os"
+
+$(SRVPKG_TLS_GUEST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk $(ZIG) $(USER_SYSROOT_HEADERS)
+	$(MAKE) -f tools/srvpkg_tls.mk src=$(SRVPKG_TLS_SRC) out=$(@D) \
+		CC="$(CC)" AR="$(AR)" CFLAGS="$(USER_CFLAGS) -Os -Wno-error" sdk="$(ZIG) $(USER_SYSROOT_HEADERS)"
+
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
+SRVPKG_CORE := userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+	userspace/srvpkg/main.c userspace/srvpkg/live.c userspace/srvpkg/live_repo.c userspace/srvpkg/installed.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
 SRVPKG_HOST_ZLIB := $(addprefix ports/upstream/zlib/,$(addsuffix .c,adler32 crc32 inffast inflate inftrees zutil))
-SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/vendor/monocypher-ed25519.h \
+SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/repository.h userspace/srvpkg/vendor/monocypher-ed25519.h \
 	$(APP_BUNDLE_HEADER) $(APP_STORE_HEADER) kernel/include/srvros/sha256.h \
 	userspace/localauth/vendor/monocypher.h
-build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h)
+build/tools/srvpkg-host$(HOST_EXE): userspace/srvpkg/main.c
+build/tests/package-browser-host$(HOST_EXE): tools/test_package_browser.c
+build/tools/srvpkg-host$(HOST_EXE) build/tests/package-browser-host$(HOST_EXE): $(filter-out userspace/srvpkg/main.c,$(SRVPKG_CORE)) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h) $(SRVPKG_TLS_HOST)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -DSRVPKG_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror \
 		-idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/localauth/vendor \
-		-I ports/upstream/zlib $(filter %.c,$^) -o $@
+		-DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include -I ports/upstream/zlib $(filter %.c %.a,$^) -o $@
 
-test-srvpkg: build/tools/srvapp-host$(HOST_EXE) build/tools/srvpkg-host$(HOST_EXE)
+build/tests/ca-refresh-host$(HOST_EXE): tools/test_ca_refresh.c userspace/ca-refresh/main.c userspace/system-update/main.c userspace/srvpkg/refresh_schedule.h $(SRVPKG_HEADERS) $(USER_SYSROOT_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< -o $@
+
+test-srvpkg: build/tools/srvapp-host$(HOST_EXE) build/tools/srvpkg-host$(HOST_EXE) build/tests/ca-refresh-host$(HOST_EXE)
+	build/tests/ca-refresh-host$(HOST_EXE)
 	SRVPKG_NATIVE=$(word 2,$^) $(PYTHON) tools/test_srvpkg.py
+	$(PYTHON) tools/test_system_pins.py
 
 # $(1) bundle basename, $(2) entry ELF, $(3) entry filename, $(4) manifest source.
 define release_app_bundle
@@ -1883,6 +1921,12 @@ $(eval $(call release_app_bundle,Find,$(USER_DESKFIND),find,userspace/apps/deskf
 $(eval $(call release_app_bundle,Profiles,$(USER_DESKPROFILES),profiles,userspace/apps/deskprofiles/bundle/manifest.json))
 $(eval $(call release_app_bundle,Packages,$(USER_SRVPKG),packages,userspace/srvpkg/bundle/manifest.json))
 
+build/app-bundles/Packages.app/Contents/resources/mbedtls-LICENSE.txt: $(SRVPKG_TLS_SRC)/.ready
+	@mkdir -p $(@D)
+	cp $(SRVPKG_TLS_SRC)/LICENSE $@
+
+build/app-bundles/Packages.valid: build/app-bundles/Packages.app/Contents/resources/mbedtls-LICENSE.txt
+
 build/app-bundles/Sketch.app/Contents/resources/welcome.txt: userspace/apps/desksketch/bundle/welcome.txt
 	@mkdir -p $(@D)
 	cp $< $@
@@ -1898,9 +1942,15 @@ ifeq ($(HOST_EXE),)
 endif
 	touch $@
 
-$(EXFAT_IMAGE): $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
+# A separate, opt-in image never replaces the normal development disk.
+.PHONY: system-package-image FORCE_SYSTEM_PACKAGES
+system-package-image: build/srvros-addons.exfat
+build/srvros-addons.exfat: FORCE_SYSTEM_PACKAGES build/tools/srvapp-host$(HOST_EXE) tools/srvpkg_system.py tools/srvpkg.py
+build/srvros-addons.exfat: DEV_ARGS += --system-store="$(SYSTEM_PACKAGE_STORE)" $(foreach key,$(SYSTEM_PACKAGE_KEYS),--system-key="$(key)")
+
+build/srvros-addons.exfat $(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE) initramfs/etc/ssl $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
 	mkdir -p $(dir $@)
-	$(PYTHON) tools/mk_exfat_image.py $@ --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
+	$(PYTHON) tools/mk_exfat_image.py $@ $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) ca-refresh=$(USER_CA_REFRESH) system-update=$(USER_SYSTEM_UPDATE) $(if $(filter 1,$(CA_REFRESH_ENABLED)),--schedule-ca) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
 # The pointer study uses the compositor and one client, without app bundles.
 build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
@@ -1961,11 +2011,16 @@ $(NODE_RUNTIME_EXFAT): tools/mk_exfat_image.py $(NODE_RUNTIME_STRIPPED)
 .PHONY: node-runtime-image
 node-runtime-image: $(NODE_RUNTIME_EXFAT)
 
+$(INITRAMFS): initramfs/etc $(wildcard initramfs/etc/srvpkg-system.pub initramfs/etc/srvpkg-system.conf)
+$(INITRAMFS): tools/check_system_ca.py initramfs/etc/ssl initramfs/etc/ssl/certs/ca-certificates.crt initramfs/etc/ssl/NOTICE initramfs/etc/ssl/MPL-2.0.txt
 $(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_MORE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(EXFAT_IMAGE) $(shell find initramfs -type f 2>/dev/null | LC_ALL=C sort) $(USER_PLAYWAV)
 	mkdir -p build
 	rm -rf $(INITRAMFS_ROOT)
 	mkdir -p $(INITRAMFS_ROOT)
 	cp -R initramfs/. $(INITRAMFS_ROOT)/
+	for pin in $(INITRAMFS_ROOT)/etc/srvpkg-system.pub $(INITRAMFS_ROOT)/etc/srvpkg-system.conf; do if test -f "$$pin"; then chmod 0444 "$$pin"; fi; done
+	$(PYTHON) tools/check_system_ca.py $(INITRAMFS_ROOT)/etc/ssl
+	chmod 0444 $(INITRAMFS_ROOT)/etc/ssl/certs/ca-certificates.crt
 	cp $(USER_INIT) $(INITRAMFS_ROOT)/init
 	cp $(USER_SH) $(INITRAMFS_ROOT)/sh
 	cp $(USER_LS) $(INITRAMFS_ROOT)/ls
@@ -2216,6 +2271,7 @@ build/tests/pro112-ring$(HOST_EXE): tools/test_pro112_ring.c kernel/diagnostics/
 build/tests/air71-ring$(HOST_EXE) build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(RING_FLAGS) $(if $(or $(findstring air62-ring,$@),$(findstring air71-ring,$@)),tools/test_air62_ring.c,$(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<)) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
+build/tests/air71-ring$(HOST_EXE) build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci_usb_tree.inc
 
 # Same actual xHCI translation unit with an explicit modeled RF-parent fixture.
 .PHONY: test-xhci-cal5-mcu
@@ -3420,6 +3476,26 @@ build/tests/tabs-host$(HOST_EXE): tools/test_tabs.c $(HOST_DESK_WIDGETS_A) $(DES
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_tabs.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
+.PHONY: test-devkit-libc
+test-devkit-libc: test-posix-math
+	$(PYTHON) tools/test_devkit_metadata.py
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_devkit_heap.c -o build/tests/devkit-heap
+	build/tests/devkit-heap
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Ishared/include -idirafter userspace/lib/include tools/test_devkit_elf.c -o build/tests/devkit-elf
+	@echo "Testing ELF short writes. Expect one rejected short append."
+	build/tests/devkit-elf
+ifeq ($(shell uname -s),Linux)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/test_devkit_lock.c -o build/tests/devkit-lock
+	build/tests/devkit-lock
+	$(PYTHON) tools/test_devkit_null.py
+	$(PYTHON) tools/test_configure_commands.py
+endif
+	$(HOST_CC) -std=c11 -ffreestanding -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include userspace/lib/src/posix_wchar.c tools/test_wchar_strings.c -o build/tests/wchar-strings
+	build/tests/wchar-strings
+	$(HOST_CC) -std=c11 -ffreestanding -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include userspace/lib/src/posix_string.c tools/test_string_tokens.c -o build/tests/string-tokens
+	build/tests/string-tokens
+
 .PHONY: test-posix-math
 test-core: test-posix-math
 test-posix-math: build/tests/posix-math-host$(HOST_EXE)
@@ -3503,14 +3579,24 @@ build/tests/document-view-host$(HOST_EXE): tools/test_document_view.c $(HOST_DES
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include $< $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-document-view
 
-SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/sha256.c.o
+SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/browser.c.o build/userspace/srvpkg/sha256.c.o
+build/userspace/srvpkg/repo_http.c.o: $(SRVPKG_TLS_SRC)/.ready
+build/userspace/srvpkg/repo_http.c.o: private USER_CFLAGS += -DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include
 $(SRVPKG_OBJ): USER_CFLAGS += -I kernel/include -I userspace/localauth/vendor -I ports/upstream/zlib -I $(DESK_WIDGETS_INCLUDE)
 build/userspace/srvpkg/sha256.c.o: kernel/src/sha256.c $(ZIG) $(USER_SYSROOT_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
-$(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(ZLIB_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+$(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(SRVPKG_TLS_GUEST) $(ZLIB_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
--include $(SRVPKG_OBJ:.o=.d)
+# A distinct process lets svscan restart or stop the worker without touching srvpkg.
+CA_REFRESH_OBJ := build/userspace/ca-refresh/main.c.o
+SYSTEM_UPDATE_OBJ := build/userspace/system-update/main.c.o
+SRVPKG_WORKER_OBJ := $(filter-out build/userspace/srvpkg/main.c.o build/userspace/srvpkg/review.c.o build/userspace/srvpkg/browser.c.o,$(SRVPKG_OBJ))
+$(USER_CA_REFRESH): $(CA_REFRESH_OBJ)
+$(USER_SYSTEM_UPDATE): $(SYSTEM_UPDATE_OBJ) $(ZLIB_OBJ)
+$(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_WORKER_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(SRVPKG_TLS_GUEST) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include $(SRVPKG_OBJ:.o=.d) $(CA_REFRESH_OBJ:.o=.d) $(SYSTEM_UPDATE_OBJ:.o=.d)
 
 DESKHELP_OBJ := build/userspace/apps/deskhelp/deskhelp.c.o build/userspace/apps/deskhelp/content.c.o
 $(DESKHELP_OBJ): USER_CFLAGS += -I $(DESK_WIDGETS_INCLUDE)
@@ -4997,6 +5083,14 @@ build/tests/battery-startup-timing$(HOST_EXE): tools/test_battery_startup_timing
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
 
+.PHONY: test-stdio-fgets
+test-core: test-stdio-fgets
+test-stdio-fgets: build/tests/stdio-fgets-host$(HOST_EXE)
+	$<
+build/tests/stdio-fgets-host$(HOST_EXE): tools/test_stdio_fgets.c userspace/lib/src/posix_stdio.c userspace/lib/src/stdio_float.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -ffreestanding -fvisibility=hidden -O2 -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include $< -o $@
+
 .PHONY: test-stdio-float
 test-core: test-stdio-float
 test-stdio-float: build/tests/stdio-float-host$(HOST_EXE)
@@ -6164,6 +6258,12 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 # Third-party source preparation and target compilation belong to SrvrPorts.
 include tools/dl/build.mk
 include ports/srvros/node/build.mk
+# The Node addon compiler and the native development kit pin separate
+# TinyCC trees. Keep deferred recipe expansion paired with its prerequisites.
+NODE_TCC_TARGETS := $(TCC_BUILD)/tcc node-gyp-image node-cxx-image node-registry-image \
+                    node-sqlite-image node-better-sqlite3-image
+$(NODE_TCC_TARGETS): private TCC_BUILD := $(TCC_BUILD)
+$(NODE_TCC_TARGETS): private TCC_PORT := $(TCC_PORT)
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk
@@ -6320,6 +6420,14 @@ test-core: test-sh-arithmetic
 test-sh-arithmetic: build/tests/sh-arithmetic-host$(HOST_EXE)
 	$<
 build/tests/sh-arithmetic-host$(HOST_EXE): tools/test_sh_arithmetic.c userspace/sh/sh.c userspace/lib/include/srvros/cli.h shared/include/srvros/syscall_numbers.h ports/upstream/linenoise/linenoise.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I ports/upstream/linenoise $< -Wl,--gc-sections -o $@
+
+.PHONY: test-sh-path
+test-core: test-sh-path
+test-sh-path: build/tests/sh-path-host$(HOST_EXE)
+	$<
+build/tests/sh-path-host$(HOST_EXE): tools/test_sh_path.c userspace/sh/sh.c userspace/lib/include/srvros/cli.h shared/include/srvros/syscall_numbers.h ports/upstream/linenoise/linenoise.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I ports/upstream/linenoise $< -Wl,--gc-sections -o $@
 
@@ -9800,6 +9908,11 @@ build/tests/intel-bdw-tlb$(HOST_EXE): tools/test_intel_bdw_tlb.c kernel/diagnost
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include tools/test_intel_bdw_tlb.c kernel/diagnostics/intel_bdw_tlb.c -o $@
 test-intel-bdw-tlb: build/tests/intel-bdw-tlb$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_bdw_tlb
+.PHONY: test-device-latency
+test-core: test-device-latency
+test-device-latency:
+	HOST_CC="$(HOST_CC)" PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_latency test_pro112_pointer test_pro112_ring test_pro112_daily
+
 .PHONY: test-device-workflow test-fixture-tools test-intel-source-audit-fast
 test-device-workflow:
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_workflow
@@ -12161,13 +12274,62 @@ build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat t
 	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
+P121_HOME_FIXTURE := tools/test_pro121_home_scan.c kernel/src/drivers/pro121_home_scan.inc \
+    kernel/src/drivers/pro121_home_scan.h kernel/src/drivers/pro121_home_clock.h \
+    kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h userspace/lib/include/srvros/gfx.h kernel/src/drivers/bcm43602_probe.h
+.PHONY: test-pro121-home-scan vm-pro121-home-scan
+test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)
+	$<
+	build/tests/pro121-cache-vmm$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p 'test_pro121_home.py'
+build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+build/tests/pro121-home-scan$(HOST_EXE): $(P121_HOME_FIXTURE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+build/pro121-home-vm/test.o: $(P121_HOME_FIXTURE) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DHOME_SCAN_VM -c $< -o $@
+build/pro121-home-vm/srvros.elf: build/pro121-home-vm/test.o build/kernel/src/limine_requests.c.o build/kernel/src/memory/mem.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=home_scan_start $(filter %.o,$^) -o $@
+vm-pro121-home-scan: build/pro121-home-vm/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_home_vm.sh
+
+# Offline Home uses the ordinary console, apps and scheduler. The Pro
+# observer has no forcewake or GPU submission adapter.
+P121_HOME := build/pro121-home
+$(P121_HOME)/main.o: kernel/src/main.c
+$(P121_HOME)/syscall.o: kernel/src/arch/x86_64/syscall.c
+$(P121_HOME)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_HOME)/capture.o: kernel/src/drivers/intel_display_capture.c
+$(P121_HOME)/capture.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_AUTO
+$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_UPLOAD
+$(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_HOME_SCAN $(P121_HOME_FLAGS) -c $(filter %.c,$^) -o $@
+-include $(P121_HOME)/capture.d $(P121_HOME)/probe.d $(P121_HOME)/main.d $(P121_HOME)/syscall.d
+$(P121_HOME)/srvros.elf: $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o build/kernel/src/arch/x86_64/syscall.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+# Current Home bundles exceed the 40 MiB Pro8,1 image. Preserve the other
+# profiles' volume contracts and use the same complete app list on the Pro.
+$(P121_HOME)/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --pro121-home $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: pro121-home
+pro121-home: $(P121_HOME)/srvros.elf $(P121_HOME)/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
+
 .PHONY: test-pro121-events
-test-core: test-pro121-events
+test-core: test-pro121-events test-pro121-home-scan
 test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
 	$<
 	build/tests/gui-host$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_illumination.py
-build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h userspace/deskd/pro121_keys.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
@@ -12737,3 +12899,252 @@ test-posix-heap: build/tests/posix-heap-host$(HOST_EXE)
 build/tests/posix-heap-host$(HOST_EXE): tools/test_posix_heap.c userspace/lib/src/posix_alloc.c
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+include ports/srvros/tinycc/build.mk
+
+# Ship a source-only project next to the developer SDK's Hello example.
+SKETCH_PROJECT := userspace/apps/desksketch
+SKETCH_INPUTS := $(addprefix $(SKETCH_PROJECT)/,Makefile desksketch.c bundle/manifest.json bundle/welcome.txt)
+$(TCC_BUILD)/.sketch-source: $(TCC_BUILD)/.sdk $(SKETCH_INPUTS)
+	mkdir -p $(TCC_SDK)/desksketch/bundle
+	cp $(SKETCH_PROJECT)/Makefile $(SKETCH_PROJECT)/desksketch.c $(TCC_SDK)/desksketch/
+	cp $(SKETCH_PROJECT)/bundle/manifest.json $(SKETCH_PROJECT)/bundle/welcome.txt $(TCC_SDK)/desksketch/bundle/
+	touch $@
+build/srvros-dev.exfat: $(TCC_BUILD)/.sketch-source
+
+.PHONY: run-dev smoke-native-cc
+run-dev: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/qemu_run.py --qemu "$(QEMU)" --display-device std -- -M q35 -m 512M -boot d -serial stdio \
+		-drive if=none,id=devdisk,file=build/srvros-dev.exfat,format=raw,snapshot=on \
+		-device ich9-ahci,id=ahci -device ide-hd,drive=devdisk,bus=ahci.0 -no-reboot
+
+smoke-native-cc: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_cc_smoke.py
+
+.PHONY: smoke-native-sketch
+smoke-native-sketch: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_sketch_smoke.py
+
+.PHONY: smoke-native-bootstrap
+smoke-native-bootstrap: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_sketch_smoke.py --bootstrap
+
+# Isolate the additional kernel sources and build products from the app SDK.
+NATIVE_KERNEL_DIR := build/native-kernel
+NATIVE_KERNEL_SOURCES := $(KERNEL_C) $(KERNEL_S) $(UACPI_KERNEL_SRC)
+NATIVE_KERNEL_INPUTS := $(shell find kernel shared/include ports/upstream/uacpi/include ports/srvros/uacpi -type f \( -name '*.h' -o -name '*.inc' \))
+$(NATIVE_KERNEL_DIR)/.ready: $(TCC_BUILD)/.bootstrap-source $(TCC_BUILD)/.sketch-source $(LIMINE_PROTOCOL_DIR)/.ready \
+    $(NATIVE_KERNEL_SOURCES) $(NATIVE_KERNEL_INPUTS) ports/upstream/uacpi/LICENSE $(wildcard tools/native_kernel/*) Makefile
+	$(PYTHON) tools/native_kernel/stage.py $(NATIVE_KERNEL_SOURCES)
+	touch $@
+
+.PHONY: kernel-dev-image smoke-native-kernel
+kernel-dev-image: build/srvros-kernel.exfat
+build/srvros-kernel.exfat: $(TCC_ELF) $(NATIVE_KERNEL_DIR)/.ready
+build/srvros-kernel.exfat: private DEV_ARGS := --sdk=$(TCC_SDK) --kernel-src=$(NATIVE_KERNEL_DIR)/src cc=$(TCC_ELF)
+smoke-native-kernel: $(IMAGE) build/srvros-kernel.exfat
+	$(PYTHON) tools/native_kernel_smoke.py --qemu "$(QEMU)"
+
+NATIVE_KERNEL_DISK ?= build/review/native-kernel/guest.exfat
+.PHONY: run-native-kernel
+run-native-kernel: $(IMAGE)
+	$(PYTHON) tools/native_kernel_smoke.py --qemu "$(QEMU)" --run "$(NATIVE_KERNEL_DISK)"
+
+.PHONY: test-command-runtime
+test-core: test-command-runtime
+test-command-runtime:
+	$(PYTHON) tools/test_command_runtime.py
+
+# Fresh source staging keeps previous guest products out of the developer disk.
+.PHONY: system-dev-image native-system-sources smoke-native-system run-native-system
+native-system-sources: $(NATIVE_KERNEL_DIR)/.ready $(LIMINE_DIR)/.ready
+	$(PYTHON) tools/native_system/stage.py
+
+system-dev-image: build/srvros-system.exfat
+build/srvros-system.exfat: $(TCC_ELF) native-system-sources
+build/srvros-system.exfat: private DEV_ARGS := --sdk=$(TCC_SDK) --kernel-src=$(NATIVE_KERNEL_DIR)/src --system-src=build/native-system/src cc=$(TCC_ELF)
+smoke-native-system: $(IMAGE) build/srvros-system.exfat
+	$(PYTHON) tools/native_system_smoke.py --qemu "$(QEMU)"
+
+NATIVE_SYSTEM_ISO ?= build/review/native-system/srvros.iso
+run-native-system:
+	$(QEMU) -M q35 -smp 1 -m 1024M -cdrom "$(NATIVE_SYSTEM_ISO)" -boot d -serial stdio -no-reboot -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# Transition from the previous live CD using the source-only build workspace.
+.PHONY: selfhost-sources
+selfhost-sources: $(NATIVE_KERNEL_DIR)/.ready
+	$(PYTHON) tools/native_system/stage.py --source-boot
+	$(PYTHON) tools/selfhost/stage.py
+
+SELFHOST_ISO ?= build/review/selfhost/srvros.iso
+.PHONY: smoke-selfhost smoke-selfhost-offline run-selfhost
+smoke-selfhost: selfhost-sources
+	$(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-offline:
+	$(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_ISO)"
+
+# Even the offline build runs curl --version and needs an entropy device.
+SELFHOST_RNG = -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on
+run-selfhost:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_ISO)" -boot d -serial stdio -no-reboot -nic none $(SELFHOST_RNG) -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# UEFI switches only the firmware for the resulting dual-boot live CD.
+SELFHOST_UEFI_ISO ?= build/review/selfhost-uefi/srvros.iso
+OVMF_CODE ?= /usr/share/OVMF/OVMF_CODE_4M.fd
+OVMF_VARS ?= /usr/share/OVMF/OVMF_VARS_4M.fd
+.PHONY: smoke-selfhost-uefi smoke-selfhost-uefi-offline run-selfhost-uefi
+smoke-selfhost-uefi: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --uefi --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-uefi-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --uefi --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_UEFI_ISO)"
+
+run-selfhost-uefi:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_UEFI_ISO)" -boot d -serial stdio -no-reboot -nic none $(SELFHOST_RNG) \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# The USB image is a whole GPT disk. Expose it through xHCI as removable media.
+SELFHOST_USB_IMG ?= build/review/selfhost-usb/srvros.img
+SELFHOST_USB_EXPORT ?=
+DEVKIT_VOLUME ?= build/devkit.exfat
+DEVKIT_EVIDENCE ?= build/review/devkit
+DEVKIT_TOOLS ?=
+.PHONY: devkit-sources run-devkit run-devkit-all smoke-devkit
+devkit-sources: selfhost-sources
+	$(PYTHON) tools/devkit/stage.py "$(DEVKIT_VOLUME)" $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
+
+run-devkit: SELFHOST_USB_EXPORT = $(DEVKIT_VOLUME)
+run-devkit: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(DEVKIT_VOLUME)" -device virtio-blk-pci,drive=kit,disable-legacy=on $(HTTPS_AUTH_DEVICE)
+run-devkit: run-selfhost-usb
+
+# The working copy lives outside build/ so distclean leaves projects intact.
+# Never regenerate or reseed the volume on launch.
+run-devkit-all: SELFHOST_USB_IMG = .local/devkit/srvros.img
+run-devkit-all: DEVKIT_VOLUME = .local/devkit/work.exfat
+run-devkit-all: run-devkit
+
+# Explicitly opt into QEMU user networking. Keep all offline targets unchanged.
+HTTPS_VOLUME ?= .local/devkit/https.exfat
+HTTPS_CA ?= /etc/ssl/certs/ca-certificates.crt
+HTTPS_EVIDENCE ?= build/review/git-https
+.PHONY: run-devkit-https smoke-git-https
+run-devkit-https: SELFHOST_USB_IMG = .local/devkit/srvros.img
+run-devkit-https: DEVKIT_VOLUME = $(HTTPS_VOLUME)
+run-devkit-https run-devkit-sources run-devkit-sources-single: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on
+run-devkit-https: run-devkit
+
+smoke-git-https: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_https_smoke.py "$(SELFHOST_USB_IMG)" "$(HTTPS_EVIDENCE)" --qemu "$(QEMU)" --ca "$(HTTPS_CA)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+# Opt-in public GitHub build. Reopen the resulting persistent checkouts
+# with the new USB image, without reseeding either source volume.
+GIT_SELFHOST_DIR ?= build/review/git-selfhost
+.PHONY: smoke-git-selfhost run-devkit-sources smoke-git-selfhost-single
+smoke-git-selfhost-single: GIT_SELFHOST_FLAGS = --single-disk
+smoke-git-selfhost-single: smoke-git-selfhost
+smoke-git-selfhost:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" $(GIT_SELFHOST_FLAGS) $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+run-devkit-sources run-devkit-sources-single: SELFHOST_USB_IMG = $(GIT_SELFHOST_DIR)/srvros.img
+run-devkit-sources run-devkit-sources-single: SELFHOST_MEMORY = 3072M
+run-devkit-sources: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on \
+    -drive "if=none,id=ports,format=raw,file=$(GIT_SELFHOST_DIR)/ports.exfat" -device virtio-blk-pci,drive=ports,disable-legacy=on
+run-devkit-sources-single: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on
+run-devkit-sources run-devkit-sources-single: run-selfhost-usb
+
+.PHONY: run-devkit-sources-single smoke-portkit test-native-modules test-portkit smoke-portkit-packages
+test-native-modules: test-native-cc
+	$(PYTHON) tools/test_dlfcn.py --cc build/ports/tinycc/host-cc
+
+PORTKIT_DEPS ?= build/native-prep
+test-portkit:
+	$(PYTHON) -B tools/test_portkit_reopen.py
+	$(PYTHON) -B tools/test_native_usb_boot.py
+	$(PYTHON) -B tools/srvrdbg/test_host.py
+	$(PYTHON) -B tools/portkit/unpack/test_unpack.py --deps "$(PORTKIT_DEPS)"
+	$(PYTHON) -B tools/portkit/test_ports.py --deps "$(PORTKIT_DEPS)"
+
+PORTKIT_SUITES ?= base
+PORTKIT_SOURCES ?= $(GIT_SELFHOST_DIR)/work.exfat
+PORTKIT_PACKAGES_EVIDENCE ?= build/review/portkit-packages
+smoke-portkit-packages:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_packages_smoke.py \
+	    "$(SELFHOST_USB_IMG)" "$(PORTKIT_SOURCES)" "$(PORTKIT_PACKAGES_EVIDENCE)" --qemu "$(QEMU)" \
+	    $(foreach suite,$(PORTKIT_SUITES),--suite $(suite)) $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+PORTKIT_EVIDENCE ?= build/review/portkit
+smoke-portkit:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(PORTKIT_GNU_DISK),--gnu "$(PORTKIT_GNU_DISK)")
+
+smoke-devkit: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/devkit_smoke.py "$(SELFHOST_USB_IMG)" "$(DEVKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
+
+.PHONY: smoke-selfhost-usb smoke-selfhost-usb-offline run-selfhost-usb
+smoke-selfhost-usb: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-usb-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "$(SELFHOST_USB_IMG)"
+
+SELFHOST_NETWORK = -nic none
+SELFHOST_MEMORY ?= 1536M
+run-selfhost-usb:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m $(SELFHOST_MEMORY) -serial stdio -no-reboot $(SELFHOST_NETWORK) $(SELFHOST_RNG) \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_IMG)" \
+	    -device usb-storage,drive=stick,bus=xhci.0,removable=on,bootindex=1 \
+	    $(SELFHOST_USB_OUTPUT_DEVICE)
+
+ifneq ($(strip $(SELFHOST_USB_EXPORT)),)
+SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=out,format=raw,file=$(SELFHOST_USB_EXPORT)" -device virtio-blk-pci,drive=out,disable-legacy=on
+endif
+
+# Two independent removable disks, no CD, network, VirtIO storage or shared filesystem.
+SELFHOST_USB_WRITE_IMG ?= build/review/selfhost-usb-write/srvros.img
+SELFHOST_USB_BLANK ?= build/review/selfhost-usb-write/next.img
+.PHONY: smoke-selfhost-usb-write smoke-selfhost-usb-write-offline run-selfhost-usb-write
+smoke-selfhost-usb-write: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --write-usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-usb-write-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --write-usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "build/review/selfhost-usb-write/first.img"
+
+run-selfhost-usb-write:
+	$(PYTHON) tools/selfhost_usb.py "$(SELFHOST_USB_WRITE_IMG)" "$(SELFHOST_USB_BLANK)"
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -serial stdio -no-reboot -nic none $(SELFHOST_RNG) \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_WRITE_IMG)" \
+	    -device usb-storage,drive=stick,bus=xhci.0,removable=on,bootindex=1 \
+	    -drive "if=none,id=dest,format=raw,file=$(SELFHOST_USB_BLANK)" \
+	    -device usb-storage,drive=dest,bus=xhci.0,removable=on
+
+.PHONY: test-developer-cache
+test-developer-cache: build/tests/developer-cache
+	$(PYTHON) -B tools/test_developer_cache.py
+build/tests/developer-cache: tools/developer/incremental.c kernel/src/sha256.c kernel/include/srvros/sha256.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -D_DEFAULT_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include -DHOME_DIR='"work"' -DCOMPILER='"./cc"' tools/developer/incremental.c kernel/src/sha256.c -o $@
+
+.PHONY: test-usb-install
+test-usb-install: build/tests/usb-install-host$(HOST_EXE) build/tests/developer-slots$(HOST_EXE) build/tests/developer-install$(HOST_EXE)
+	$<
+	build/tests/developer-slots$(HOST_EXE)
+	build/tests/developer-install$(HOST_EXE)
+build/tests/developer-install$(HOST_EXE): tools/test_developer_install.c kernel/src/drivers/usb_install.inc kernel/src/drivers/usb_developer.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
+build/tests/developer-slots$(HOST_EXE): tools/test_developer_slots.c kernel/include/srvros/developer_slots.h
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+build/tests/usb-install-host$(HOST_EXE): tools/test_usb_install.c kernel/src/drivers/usb_install.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
+test-core: test-usb-install
+
+# Size rehearsal only. The guest sees a newly allocated sparse file as USB.
+.PHONY: smoke-selfhost-usb-size
+smoke-selfhost-usb-size:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "$(SELFHOST_USB_WRITE_IMG)" --usb-sectors "$(SELFHOST_USB_SECTORS)"

@@ -389,6 +389,7 @@ static void rebase(struct volume *v,struct entry *root,const char *to) {
         for(unsigned i=0;i<b;i++) e->path[i]=to[i];
     }
     copy(root->path,to);
+    vfs_reindex_borrowed_paths();
 }
 
 static bool change_parent(struct volume *v,struct inode *dir,struct slot up,unsigned parent,uint8_t *buf) {

@@ -1,5 +1,78 @@
 # Testing srvros
 
+For physical acceptance, follow the [device bringup standard](device-bringup.md).
+Run `make test-device-latency` for the [input and display timing](device-latency.md)
+recorder and replay tests. Host fixtures exercise synthetic observations.
+
+For [self-hosted development](devkit.md), run `make test-native-cc test-devkit-libc`
+through `tools/host-env.sh`. The compiler tests cover archive selection,
+failed links and x86-64 SSE encoding. The library tests cover math, wide
+characters, tokenization, memory reuse, locking and file handling.
+They also exercise the initial workspace metadata. Run `make test-vfs-time`
+for the pathname index and timestamp checks. `make smoke-selfhost-usb` exercises the onboard
+SDK, image rebuilds and offline boot. `make smoke-devkit` then needs that
+archive-capable USB image. Set `DEVKIT_TOOLS` and a new `DEVKIT_EVIDENCE`
+directory for each suite. Require successful builds and tests, writable
+exFAT checks and a successful reboot with the installed tools.
+
+For the combined disk, select `DEVKIT_TOOLS=all`. After reboot the
+test sources `/devkit/sdk/env.sh`, uses the installed commands by name
+and passes a freshly compiled GCC object to GDB. The source build and
+the reboot each use one writable virtio drive. The test runs offline.
+Use `python3 tools/test_devkit_metadata.py --full` to check the FAT,
+bitmap and inode layout on temporary 1 GiB developer and 1.5 GiB checkout volumes.
+
+Run `tools/host-env.sh make smoke-portkit SELFHOST_KVM=1` with a current
+`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test checks a standalone
+module, sibling imports and explicit global exports. It drives the
+[interactive C debugger](../tools/srvrdbg/README.md) on both boots, checks a long
+compiler argument list, and installs
+12,000 empty files on a disposable exFAT workspace, exercises /dev/null,
+writes and truncates a 24 MiB file, and uses a generated dependency file
+to rebuild a C program after changing its header. Check both boots, the
+persisted executable and the full output bytes. Use `make test-native-modules` for the
+Linux x86-64 loader and cross-link checks. Set `PORTKIT_GNU_DISK` to a
+guest-built developer volume with GCC and Binutils for a second module
+test. It copies only cc1, gas and gld from that file into the test
+volume, builds the GCC driver in the guest and repeats the GNU module
+load after reboot. The debugger host suite
+is `python3 tools/srvrdbg/test_host.py`. The firmware diagnostic test
+is `python3 tools/test_native_usb_boot.py`. For USB boot only, an explicit
+OVMF missing USB entry and no boot device before the loader can trigger
+one new launch. The first evidence is kept in `firmware-attempt-1`.
+Data-disk errors, loader failures, guest timeouts, private serial tests
+and USB destination trials do not qualify for automatic retries. Use
+`make smoke-git-selfhost-single` for the one-volume version of the live
+GitHub test below. Its boot image needs the larger exFAT file capacity.
+The [live package tests](../tools/portkit/README.md#tests-from-the-srvros-checkout)
+cover the package catalog, installation and offline use on one volume.
+
+For the [Git HTTPS client](git-https.md), run `python3 tools/test_git_https.py`
+on Linux and `tools/host-env.sh make smoke-git-https SELFHOST_KVM=1` with
+the correct `SELFHOST_USB_IMG`. Use a new `HTTPS_EVIDENCE` directory.
+The test creates a disposable loopback server with a generated credential.
+Check both certificate failures, anonymous denial, URL matching,
+the pushed commit on the server, stale push refusal,
+reboot and both guest and host filesystem checks.
+
+The [live GitHub source build](git-https.md#building-srvros-from-github)
+is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
+with a self-hosted `SELFHOST_USB_IMG` containing `/fat/bin/git` and a
+new `GIT_SELFHOST_DIR`. Starting with two fresh exFAT volumes, the
+guest clones the published HEAD, eight matched gitlinks and three
+pinned upstream dependencies. It hashes the GCC, GDB and Python
+archives, builds the source preparation tool and rebuilds the USB image.
+Check both filesystems, project and submodule blobs, system trust and
+onboard inputs. The offline UEFI boot checks CA service configuration,
+catalog controls, compiler, Git, curl and desktop. A separate network boot
+clones the pinned cJSON revision into RAM without either data disk.
+It checks the curl download against the Git copy and tests CA rejection.
+
+Use [the live package checks](../tools/portkit/README.md#tests-from-the-srvros-checkout)
+after the single-volume run to exercise source verification, native compilation,
+installation and an offline reboot on a private copy. `--fetch` includes
+the seven external releases and enables networking during the first boot.
+
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 
 For ARM64 macOS image builds and interactive QEMU, use the
@@ -3854,6 +3927,13 @@ to the pool. Each must stop before authentication.
 
 ### USB hot-plug and Files
 
+Run `make test-xhci` to replay the Air7,2 hub tree and the Air6,1
+dual-drive layout with modeled control transfers and controller events.
+Both startup and runtime insertion reach the SCSI transport boundary.
+The Air6,1 fixture checks separate routes for two identical SuperSpeed
+disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
+for Ubuntu launcher tests without attaching drives or modifying GRUB.
+
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
@@ -3942,6 +4022,16 @@ buffers, safe saved callbacks, retained claim release, healthy cache preservatio
 and continued global flush refusal for a retired writable disk. Removing the
 write tombstone is an explicit failing control. `test-usb-storage` also checks
 initializer/request/diagnostic ownership and closed diagnostic admission.
+
+`make test-usb-install` uses a simulated USB disk and file stream to check
+admission, late detection of nonzero bytes, write ordering, disconnects,
+short reads, failed writes, both flush barriers, mismatched readback and
+close failure. No raw device is opened. The [two-drive self-hosting test](selfhost.md#write-a-second-usb-drive-directly-in-srvros)
+uses `make smoke-selfhost-usb-write` to exercise the guest's actual xHCI,
+USB storage and filesystem code. Check `build/review/selfhost-usb-write/`
+for the two destination images and serial logs. Each write must reach
+`usbwrite: verified`. The negative controls deliberately try an invalid
+sector count, a partitioned boot drive, a missing image and a repeat write.
 
 `test-xhci` allocates 513 scratchpads plus two metadata pages and endpoint/controller
 backing for reclamation. Every free is poisoned and checked against halt/PCI/

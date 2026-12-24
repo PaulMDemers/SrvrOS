@@ -29,14 +29,14 @@ static bool metadata_audit_next(struct metadata_audit_state *s) {
     if(s->next==s->size)return true;
     if(!metadata_record_decode(s->expected,s->size,&s->next,&s->current) ||
        (prior_valid && metadata_path_compare(prior.path,s->current.path)>=0))return false;
-    s->have_current=true;s->result.new_rows++;return s->result.new_rows<=EXFAT_MAX_FILES+EXFAT_MAX_DIRS;
+    s->have_current=true;s->result.new_rows++;return s->result.new_rows<=VFS_MAX_NODES;
 }
 static bool metadata_audit_row(struct metadata_audit_state *s,const char *subject,const char *marker) {
     struct metadata_audit_record old;uint64_t at=0;
     if(!metadata_record_decode(s->line,s->line_size,&at,&old) || at!=s->line_size ||
        (s->have_previous && metadata_path_compare(s->previous.path,old.path)>=0))return false;
     s->previous=old;s->have_previous=true;
-    if(++s->result.old_rows>EXFAT_MAX_FILES+EXFAT_MAX_DIRS)return false;
+    if(++s->result.old_rows>VFS_MAX_NODES)return false;
     while(s->have_current && metadata_path_compare(s->current.path,old.path)<0) {
         s->result.added++;if(!metadata_audit_next(s))return false;
     }

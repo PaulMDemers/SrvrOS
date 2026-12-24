@@ -4,10 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Shared across mounts, including the boot and workspace filesystems. */
+#define VFS_MAX_NODES 32768
+
 enum vfs_node_type {
     VFS_NODE_FILE,
     VFS_NODE_DIRECTORY,
     VFS_NODE_SYMLINK,
+    VFS_NODE_NULL,
 };
 
 #define VFS_MODE_IFMT 0170000u
@@ -55,6 +59,9 @@ void vfs_set_retire_callback(vfs_retire_fn callback);
  * these do not acquire/release storage ownership or authorize callbacks. */
 uint64_t vfs_view_write_begin(void);
 void vfs_view_write_end(uint64_t flags);
+/* Filesystem backends rewriting borrowed names in place must refresh the
+ * exact-path index before any lookup or releasing the VFS write view. */
+void vfs_reindex_borrowed_paths(void);
 bool vfs_view_snapshot_ready(void);
 void vfs_init(void);
 bool vfs_register_null_device(void);
@@ -96,6 +103,8 @@ uint64_t vfs_count(void);
 /* Budget headroom; allocation may still fail. Reserve under filesystem exclusion
  * before publishing nodes or mutating disk. Existing node addresses never move. */
 uint64_t vfs_free_nodes(void);
+/* Compare registered names only, ignoring the exact old spelling during rename. */
+bool vfs_ascii_name_conflicts(const char *path, const char *ignore);
 bool vfs_reserve_nodes(uint64_t additional);
 const struct vfs_node *vfs_node_at(uint64_t index);
 #define VFS_MAX_NODES 32768

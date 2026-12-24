@@ -31,6 +31,9 @@ struct usb_storage {
     void (*diagnose)(void *);
     void (*transfer_timing)(void *, struct usb_bulk_timing *);
     bool failed, busy, services, retiring, retired, initializing;
+#ifdef SRVROS_SELFHOST
+    bool removable;
+#endif
     unsigned diagnostic_users;
     char name[12];
     uint8_t data[USB_STORAGE_COMMAND_BYTES];
@@ -106,6 +109,11 @@ void usb_storage_timing_aux_end(struct usb_storage_timing *out);
  * Geometry/name/claims remain as an offline tombstone. The storage record/name
  * stays boot-lifetime; true permits transport DMA release, not record free. */
 bool usb_storage_retire(struct usb_storage *storage);
+#ifdef SRVROS_SELFHOST
+/* Monitor only. Caller holds the storage owner for the entire installation. */
+void usb_storage_install(struct block_device *device, uint32_t sectors);
+bool usb_storage_deploy(struct block_device *work,uint32_t serial,unsigned running,bool commit);
+#endif
 bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
 bool usb_storage_enable_volume_writes(struct block_device *device);

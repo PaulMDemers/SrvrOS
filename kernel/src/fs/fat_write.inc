@@ -230,6 +230,7 @@ static void republish_tree(struct volume *v,struct entry *root,const char *to) {
         }
         for(unsigned i=0;i<b;i++) e->path[i]=to[i];
     }
+    vfs_reindex_borrowed_paths();
     vfs_view_write_end(flags);
 }
 

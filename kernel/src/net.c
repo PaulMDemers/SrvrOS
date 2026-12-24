@@ -2666,7 +2666,12 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
     if (ip[9] == IP_PROTO_ICMP) {
         handle_icmp(frame, length, ip, header_length, payload_length, src_ip);
     } else if (ip[9] == IP_PROTO_TCP) {
+        /* The ordinary RX worker is preemptible. Match the socket reader's
+         * IRQ exclusion across compaction, wakeup and sequence publication.
+         * Cover one TCP segment, leaving the driver poll outside this scope. */
+        uint64_t flags = bounded_connection_lock();
         handle_tcp(frame, length, ip, header_length, payload_length, src_ip);
+        bounded_connection_unlock(flags);
     } else if (ip[9] == IP_PROTO_UDP) {
         handle_udp(ip, header_length, payload_length);
     }
@@ -3209,14 +3214,18 @@ bool net_bounded_probe_init(struct net_bounded_probe *p,const struct net_bounded
 }
 
 static uint64_t bounded_connection_lock(void) {
-#if defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
+#ifdef SRVROS_NET_IRQ_HOST_TEST
+    return net_test_irq_save();
+#elif defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
     return 0;
 #else
     uint64_t flags;__asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");return flags;
 #endif
 }
 static void bounded_connection_unlock(uint64_t flags) {
-#if defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
+#ifdef SRVROS_NET_IRQ_HOST_TEST
+    net_test_irq_restore(flags);
+#elif defined(SRVROS_NET_DEVICE_HOST_TEST) || defined(SRVROS_NET_PREPARED_WORKER_HOST_TEST)
     (void)flags;
 #else
     if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");

@@ -50,6 +50,9 @@
 #include <srvros/workspace.h>
 #include <srvros/xhci.h>
 #include <srvros/usb_media.h>
+#ifdef SRVROS_SELFHOST
+#include <srvros/usb_storage.h>
+#endif
 #include <srvros/virtio_input.h>
 #include <srvros/virtio_rng.h>
 #include <srvros/virtio_block.h>
@@ -613,6 +616,10 @@ static void render_stress(void) {
 }
 
 static void print_help(void) {
+#ifdef SRVROS_SELFHOST
+    console_write("developer workspace: workspace install | workspace commit (both unmount)\n");
+    console_write("usbwrite <usbN> <512-byte sector count> ERASE  (blank removable drive only, see block)\n");
+#endif
     console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
     console_write("storage: mount [[type|auto] device /path] | mount -w type device /path | unmount /path | df [path] | fsck [/path] | sync\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
@@ -957,7 +964,7 @@ static void command_unmount(const char *mountpoint) {
         console_write(usb_media_eject(mountpoint)?"eject: queued\n":"eject: device unavailable\n");
         return;
     }
-    if (streq(mountpoint, "/work") && workspace_active()) {
+    if (streq(mountpoint, workspace_mountpoint()) && workspace_active()) {
         workspace_unmount();
         return;
     }
@@ -978,10 +985,20 @@ static void command_workspace(char *args) {
     char *uuid = action ? next_token(&cursor) : NULL;
     if (!action || (streq(action, "status") && !uuid)) workspace_status();
     else if (streq(action, "mount") && uuid && !next_token(&cursor)) workspace_mount(uuid);
+#ifdef SRVROS_SELFHOST
+    else if (streq(action, "install") && !uuid) {
+        console_write(workspace_deploy(false) ? "developer: trial ready, reboot to test\n" :
+            "developer: installation failed or refused, check workspace status\n");
+    } else if (streq(action, "commit") && !uuid) {
+        console_write(workspace_deploy(true) ? "developer: trial committed\n" :
+            "developer: commit failed or refused, check workspace status\n");
+    }
+#endif
     else if (streq(action, "shell") && !uuid) {
-        if (!workspace_active() || !fs_is_writable("/work"))
+        if (!workspace_active() || !fs_is_writable(workspace_mountpoint()))
             console_write("workspace: mount a writable workspace first\n");
-        else process_run_elf_args("/fat/bin/sh", "--workspace /work/srvros-work");
+        else process_run_elf_args("/fat/bin/sh", streq(workspace_mountpoint(), "/out") ?
+            "--workspace /out/srvros-work" : "--workspace /work/srvros-work");
     }
     else if (streq(action, "sync") && !uuid) {
         if (!workspace_sync()) console_write("workspace: sync failed\n");
@@ -1212,6 +1229,18 @@ static void command_mount(char *args) {
 static void storage_command(const char *command,char *args) {
     struct monitor_fs_scope scope=monitor_fs_begin();
     if(!scope.held) console_write("filesystem: storage admission failed\n");
+#ifdef SRVROS_SELFHOST
+    else if(streq(command,"usbwrite")) {
+        char *name=next_token(&args);
+        const char *size=next_token(&args);
+        char *confirm=next_token(&args);
+        unsigned sectors;
+        if(!name || !size || !read_number(&size,UINT32_MAX,&sectors) || *size ||
+           !confirm || !streq(confirm,"ERASE") || next_token(&args))
+            console_write("usage: usbwrite <usbN> <512-byte sector count> ERASE\n");
+        else usb_storage_install(block_find(name),sectors);
+    }
+#endif
     else if(streq(command,"mount")) command_mount(args);
     else {
         char *path=next_token(&args);
@@ -1856,6 +1885,10 @@ static void run_command(char *line) {
             sdhci_qemu_read(lba);
     } else if (streq(command, "camera")) {
         command_camera(args);
+#ifdef SRVROS_SELFHOST
+    } else if (streq(command,"usbwrite")) {
+        storage_command(command,args);
+#endif
     } else if (streq(command,"usbmedia")) {
         usb_media_print();
     } else if (streq(command,"eject")) {
