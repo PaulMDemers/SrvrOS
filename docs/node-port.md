@@ -2837,6 +2837,86 @@ of Oxlint matched the SDK and Node exports.
   passed, including the null device registration, access mode,
   polling, descriptor replacement and close tests.
 
+## Editor extensions (M36)
+
+Run the following on Linux with a writable guest workspace and access
+to the public npm registry.
+
+```sh
+make -j1 test-node-editor NODE_APP_FLAGS="--kvm --workspace build/node-linux/editor.ext2"
+```
+
+The [runner](../tools/node_react.py) creates the M34 vanilla TypeScript
+and React projects and installs their dependencies. Editor clients run
+in the guest. They exchange framed messages over pipes, make unsaved
+changes and check server exit statuses. The host compares original
+template files with create-vite and installed native binaries with the
+SDK outputs. This suite tests editor protocols without a graphical IDE.
+Use M35 separately for watch, browser and production build checks.
+
+### Connecting an editor
+
+- Launch the installed `node_modules/.bin/tsc --lsp --stdio` from
+  the project. Put the SDK npm launcher on `PATH` and set `HOME` or
+  `XDG_CACHE_HOME` to a writable location. The TypeScript installer
+  uses a versioned cache under `typescript` and invokes npm with
+  `--ignore-scripts`. A JavaScript project with type acquisition enabled
+  can acquire declarations without modifying application dependencies.
+- For trusted TypeScript 7 content mappers only, set the LSP
+  initialization options `runExternalCode` and `nodeExecutablePath`.
+  The [client](../ports/srvros/node/linux/runtime/npm/react/plugin.mjs)
+  contributes an extension and uses a project-configured Node mapper to
+  expose a TypeScript code fence. The mapper returns UTF-16 offsets.
+  Enabling this option allows commands from the workspace to execute.
+- Plugins written for the JavaScript language service use a separate
+  `tsserver.js`. Install the [editor manifest](../ports/srvros/node/linux/runtime/npm/react/editor-host.json)
+  in its own directory and use the [client's launch arguments](../ports/srvros/node/linux/runtime/npm/react/styled.mjs).
+  This keeps the workspace's native `tsc` and its version unchanged.
+- Launch `node_modules/.bin/oxlint --lsp` from the React project.
+  Advertise pull diagnostics and workspace diagnostic refresh support.
+  The [React check](../ports/srvros/node/linux/runtime/npm/react/oxserver.mjs)
+  requests a quick fix, applies the returned range and checks that the
+  unrelated Hooks diagnostic survives until its own correction.
+
+### M36 verification
+
+Linux used SrvrOS `c7dd9e5a2dc66b77359d99f032b362d4e7833f37` and
+SrvrPorts `7e22ba4d261ad2f941a1dd08875ba7250dc0e86b` plus the M36
+changes. The native TypeScript 7.1.2 executable had SHA-256
+`5cecff30785d6b5536b09f3267653116d8ff5bc90977f85cab320c5c95ae1148`.
+The repeat link was byte-identical. The shared process overlay also
+compiled with Go 1.24.6 for esbuild. The test used a newly staged
+registry image with TypeScript 7.1.2 and
+the existing Oxlint 1.99.0 binding. Q35/KVM used 2 GiB RAM and a
+512 MiB ext2 volume.
+
+- create-vite 9.4.2 generated vanilla-ts and react-ts. A fresh install
+  fetched 24 distinct public archives, including React 19.3.1 and Vite
+  8.4.6. A separate npm install added 15 editor packages. The original
+  harness expected a partial npm status line as a complete line. After
+  correcting that check, the editor phase resumed on a checked copy of
+  the fresh disk.
+- Native stdio hover, definition, completion and incremental diagnostics
+  passed. A Node content mapper exposed a fenced declaration and mapped
+  TS2322 back to its source line. The upstream five-second handshake
+  deadline expired on cold startup. The SDK build allows 60 seconds.
+- In a checked JavaScript companion project, the initial TS2307 for
+  lodash triggered the upstream installer. The server downloaded
+  types-registry 0.1.799 and @types/lodash 4.17.28, reported TS2345 for
+  a string chunk size and inferred `number[][]`. An unsaved correction
+  cleared the diagnostic. Concurrent project snapshots initially launched
+  multiple npm writers. The command adapter now coalesces matching
+  requests and allows one npm writer per server at a time.
+- Oxlint reported both an invalid React hook and a debugger statement.
+  The client applied the server's debugger fix and confirmed the hook
+  error remained until it restored the buffer.
+- The JavaScript tsserver loaded @styled/typescript-styled-plugin 1.1.1
+  and returned a CSS `display` completion inside an unsaved styled
+  component in App.tsx. All five editor checks exited successfully.
+  The host verified the 24 application archives and installed versions,
+  30 template files, four native binaries and both acquired archive
+  hashes. The final read-only ext2 check passed.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
