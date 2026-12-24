@@ -13801,3 +13801,28 @@ PAT diagnostic slot, preserving Ubuntu, current 67797f99737744c2 and
 recovery f9cbab44a38847a8. Use the matching collect.py after return.
 No binding, display programming, reset, retirement, VT-d activation,
 SSD controller changes, Wi-Fi activation, USB or scheduler changes.
+
+### 2026-12-23 · Native CPU pixel publication passed
+
+Collected `20b7a3f05bfc12c0` from `5f7d4294b`, USB session
+`00066358113397a5-00`. The [native timings](macbookpro12-1-flip-evidence.md#native-cpu-publication-result)
+cover all twelve band passes. Both patterns passed CPU readback for
+both private buffers, including all padding. Fill plus flush summed
+to 13,487–13,825 µs per slot and pattern across three interleaved
+bands. The primary low flag field was 0x001 on all 4,000 image pages.
+No GPU wake, hardware binding, reader retirement or flip occurred.
+Both CPU cache checks passed, all 8,320 RAM shadow entries were
+restored, the 64 KiB ring remained sealed and all six allocations returned.
+
+Wi-Fi remained fenced. Both VT-d samples showed translation off. Both
+AHCI samples showed command and receive engines running with no active
+commands. The prior missing svscan warning recurred. Timed Help, exit
+and cleanup passed. Ubuntu returned with a new boot ID. The collector
+verified the EFI copies, menu and workspace. Only metadata changed among
+existing USB files. Unprivileged grub-editenv warned about disk access.
+Direct inspection confirmed empty next_entry.
+
+Independent replay matched the receipt. The nine-boot review and 25
+host tests passed with zero grants. CPU readback cannot establish
+visibility to the display engine or continuous exclusive ownership.
+No changes to hardware permissions, production scheduling or USB timing.

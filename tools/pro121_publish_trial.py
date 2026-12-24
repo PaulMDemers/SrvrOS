@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from pro121_cache_trial import boot, replay_logs, require, stage
+from pro121_cache_trial import boot, replay_logs as cache_replay, require, stage
 from pro121_efi_report import FILES
 
 VERSION = boot.PRO121_PUBLISH_VERSION
@@ -47,10 +47,13 @@ def publication(text):
                 gpu_visibility_verified=False, grants=0, flip_allowed=False)
 
 
-def replay(folder, release):
-    logs = {name: (folder/name).read_bytes() for name in FILES}
-    cache = replay_logs(folder.name, logs, release, publish=True)
+def replay_logs(session, logs, release):
+    cache = cache_replay(session, logs, release, publish=True)
     return dict(publication(logs['exit.log'].decode()), cache=cache)
+
+
+def replay(folder, release):
+    return replay_logs(folder.name, {name: (folder/name).read_bytes() for name in FILES}, release)
 
 
 if __name__ == '__main__':

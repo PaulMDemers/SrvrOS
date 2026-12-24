@@ -1,5 +1,7 @@
 """Exercise the offline CPU publication receipt without physical hardware."""
 import unittest
+from unittest.mock import patch
+import pro121_flip_evidence as report
 from pro121_publish_trial import publication, boot, VERSION
 from test_pro121_cache_trial import example
 
@@ -30,6 +32,30 @@ class Publish(unittest.TestCase):
                 rows = [t for t in result['tests'] if t['slot'] == slot and t['generation'] == gen]
                 self.assertEqual([sum(t[k] for t in rows) for k in ('pixels','padding_words','lines')],
                                  [4096000, 163840, 266240])
+
+    def test_pinned_review(self):
+        observed = publication(self.log)
+        observed['cache'] = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7],
+                                 gpu_visibility_verified=False, grants=0, flip_allowed=False)
+        args = ('boot', {}, 'release', {'publish': observed})
+        with patch.object(report, 'publish_replay', return_value=observed):
+            result = report.publish_evidence(*args)
+            self.assertFalse(result['continuous_exclusion_proven'])
+            totals = result['pattern_totals']
+            self.assertEqual([(t['slot'], t['generation']) for t in totals], [(0, 0), (0, 1), (1, 0), (1, 1)])
+            self.assertTrue(all(t['lines'] == 266240 and t['flush_us'] == 3 for t in totals))
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.publish_evidence(*args[:3], {})
+            for key, value in [('primary_flags_and', 0), ('primary_flags_or', 9), ('cpu_readback', False),
+                               ('device_readbacks', 1), ('display_policy_verified', True),
+                               ('gpu_visibility_verified', True), ('grants', 1), ('flip_allowed', True)]:
+                with self.subTest(key=key), patch.dict(observed, {key: value}), self.assertRaisesRegex(
+                        ValueError, 'publication contract'):
+                    report.publish_evidence(*args)
+            for key in ('slot', 'generation', 'lines', 'pixels', 'padding_words'):
+                with self.subTest(key=key), patch.dict(observed['tests'][-1], {key: 0}), self.assertRaises(
+                        ValueError):
+                    report.publish_evidence(*args)
 
     def test_refusal(self):
         for line in self.rows:

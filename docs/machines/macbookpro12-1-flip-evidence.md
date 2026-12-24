@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The eight-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The nine-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `publish-20b7a3f05bfc12c0`, session `00066358113397a5-00` | [Two patterns per private buffer](#native-cpu-publication-result). All 4,000 primary entries carried low bits 0x001. | CPU readback only. No GPU binding or display readback. |
 | `pat-eb7f90cfdd1a7c34`, session `0006635713f0e927-00` | [Eight graphics PAT reads](#broadwell-graphics-pat-observation) matched both documented default words across the held reader survey. | Disabled blitter. No proof of active scanout policy or cache visibility. |
 | `held-93420046c87e5a28`, session `000663566f7d8317-00` | Three CPU cache observations and six private GGTT walks. Both reader samples preceded release of all six allocations. | Disabled blitter. No private image fetch or reader retirement proved. |
 | `fourth-5867ae203e463aa4`, session `000663519677c4da-00` | Two unbound write-back surfaces, 8,192,000 pixels checked by CPU, 320 tail pages, four table passes and 8,320 shadow entries restored. All six releases precede `pro121-gt: enter`. | No hardware binding, GPU readback, flip or common protected lifetime. The pair's `retired=1` applies to the RAM model only. |
@@ -765,3 +766,42 @@ The ordinary timed Help desktop follows the early probe. Only the
 private buffers receive the test patterns. No cache policy change,
 flip permission, pixel visibility claim or reader retirement follows
 from any of these checks.
+
+### Native CPU publication result
+
+Release `20b7a3f05bfc12c0` passed all twelve band checks with both
+private buffers unbound. Four walks of 1,048,576 GGTT entries showed
+no drift or references to these pages. Across the 4,000 active primary
+entries the bitwise AND and OR of the low twelve bits were both 0x001.
+Only the present bit was set in that field on each page. This agrees
+with the Gen8 system RAM encoding described above without establishing
+a display fetch cache policy. The primary still used stolen memory.
+
+| Slot | Pattern | Fill (µs) | Flush (µs) | CPU verification (µs) |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Inverted | 4,488 | 9,227 | 13,670 |
+| 0 | Normal | 4,458 | 9,367 | 13,667 |
+| 1 | Inverted | 4,468 | 9,019 | 13,671 |
+| 1 | Normal | 4,453 | 9,340 | 13,669 |
+
+Each row sums three bands covering 4,096,000 pixels, 163,840 padding
+words and 266,240 cache lines. The two patterns were interleaved by
+band. The 13.487–13.825 ms fill plus flush totals exclude diagnostic
+verification. These sums cannot predict frame rate or flip deadlines.
+The entire twelve-pass interval spanned 109,587 µs, including verification
+and gaps. A full CPU flush alone cost 9.019–9.367 ms per image here.
+A useful next test is to track just the cache lines that actually changed
+in each buffer and verify retained pixels across successive updates.
+
+Replay from SrvrOS with the same local archive.
+
+```sh
+python3 tools/pro121_publish_trial.py --replay \
+  ../hardware-macbookpro12-1/publish-20b7a3f05bfc12c0/session-00066358113397a5-00 \
+  20b7a3f05bfc12c0
+```
+
+Both DMA samples preceded allocation. The CPU cache checkpoints were
+958,908 µs apart from the end of the first to the start of the second.
+No peer exclusion, independent device read, hardware reader retirement
+or flip permission follows from this observation.
