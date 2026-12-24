@@ -4360,9 +4360,25 @@ static bool reset_connected_hub_port(struct xhci_device *hub,uint8_t port,
 
 static bool enumerate_device(struct xhci_device *device);
 
-/* Startup and delayed insertions use the same reset and address path.
- * Do not allocate a slot until the reset recovery interval has elapsed
- * and a fresh status confirms the same connection. */
+/* A timed-out first descriptor still owns its TD. Only an unpublished
+ * high-speed child (no transaction translator) may be retired here.
+ * Disable Slot must drain the old transfers before any DMA is reused. */
+static bool retire_unanswered_prefix(struct xhci_device *child) {
+    if(hotplug_enumerating || child->speed!=3 || !child->addressed ||
+       child->control_success || !child->control_failed || !child->control_pending ||
+       child->control_completion || child->control_short || child->ep0_quarantined ||
+       device_removed(child) || !xhci_retire_slot(child->slot_id))return false;
+    unsigned budget=4; /* input, output, EP0 and descriptor */
+    if(reclaim_device_pages(child,&budget))return false;
+    xhci.addressed_devices--;
+    xhci.routed_devices--;
+    zero_bytes(child,sizeof *child);
+    return true;
+}
+
+/* Startup and delayed insertions share the first reset and address path.
+ * After an unanswered prefix at boot allow one longer reset recovery.
+ * Reject a changed connection before resetting or addressing it again. */
 static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
     uint32_t route=child_route_string(hub->route_string,port),status;
     if(route==UINT32_MAX || !hub_get_port_status(hub,port,&status))return false;
@@ -4371,19 +4387,29 @@ static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
         return false;
     }
     struct xhci_device *child=allocate_device_record();
-    if(!child || !reset_connected_hub_port(hub,port,status,&status,0) ||
-       !wait_microframes(80) || !hub_get_port_status(hub,port,&status) ||
-       !hub_port_live(hub,status))return false;
+    if(!child)return false;
+    for(unsigned attempt=0;attempt<2;attempt++) {
+        if(!reset_connected_hub_port(hub,port,status,&status,0) ||
+           !wait_microframes(attempt?800:80) || !hub_get_port_status(hub,port,&status) ||
+           !hub_port_live(hub,status))return false;
 
-    uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
-    *child=(struct xhci_device){
-        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
-        .hub_port_id=port,.hub_port_status=status,.speed=speed,
-        .ep0_max_packet=default_ep0_packet_for_speed(speed),
-        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
-    };
-    xhci.routed_devices++;
-    return enumerate_device(child);
+        uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+        if(attempt && (speed!=3 || !(status&USB_HUB_PORT_POWER)))return false;
+        *child=(struct xhci_device){
+            .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
+            .hub_port_id=port,.hub_port_status=status,.speed=speed,
+            .ep0_max_packet=default_ep0_packet_for_speed(speed),
+            .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
+        };
+        xhci.routed_devices++;
+        bool ok=enumerate_device(child);
+        if(attempt || ok || !retire_unanswered_prefix(child))return ok;
+        if(!hub_get_port_status(hub,port,&status) || !hub_port_live(hub,status) ||
+           !(status&USB_HUB_PORT_POWER) || hub_status_speed(status)!=3)return false;
+        console_printf("xhci: retry descriptor root=%u hub=%u port=%u route=%x status=%x\n",
+            (uint64_t)hub->port_id,(uint64_t)hub->slot_id,(uint64_t)port,(uint64_t)route,(uint64_t)status);
+    }
+    return false;
 }
 
 static bool setup_hub(struct xhci_device *hub,uint8_t configuration,uint32_t *settle_ms) {
@@ -4724,7 +4750,13 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
 
     device->stage = "device-descriptor-prefix";
     zero_bytes(device->descriptor_buffer, 18);
-    if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 8)) return false;
+    if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 8)) {
+        console_printf("xhci: descriptor prefix failed slot=%u root=%u hub=%u port=%u route=%x speed=%u pending=%u removed=%u\n",
+            (uint64_t)device->slot_id,(uint64_t)device->port_id,(uint64_t)device->parent_slot_id,
+            (uint64_t)device->hub_port_id,(uint64_t)device->route_string,(uint64_t)device->speed,
+            (uint64_t)device->control_pending,(uint64_t)device->removed);
+        return false;
+    }
     device->stage = "ep0-packet";
     if (!update_ep0_packet(device)) return false;
     device->stage = "device-descriptor";

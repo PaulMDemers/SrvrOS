@@ -66,6 +66,8 @@ static const struct {
 };
 static unsigned tree_slots,tree_depths;
 static bool tree_nested_ss;
+static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, DISABLE_LOST, FULL_TIMEOUT, PREFIX_RUNTIME } tree_fault;
+static unsigned tree_prefixes,tree_disables,tree_resets;
 static uint32_t tree_status[16][5];
 
 static const uint8_t *tree_find(unsigned root,uint32_t route) {
@@ -87,7 +89,13 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
         unsigned op=(cmd->control>>10)&63;
         slot=cmd->control>>24;
         if(op==XHCI_TRB_TYPE_ENABLE_SLOT)slot=++tree_slots;
-        else {
+        else if(op==XHCI_TRB_TYPE_DISABLE_SLOT) {
+            struct xhci_device *d=device_by_slot(slot);
+            assert(d && d->route_string==0x24 && d->removed && d->control_pending && !d->control_success);
+            assert(!tree_disables++ && !freed && xhci.dcbaa[slot]);
+            if(tree_fault==DISABLE_LOST)return;
+            if(tree_fault==PORT_CHANGE)tree_status[d->parent_slot_id][d->hub_port_id]|=1u<<16;
+        } else {
             struct xhci_device *d=device_by_slot(slot);
             assert(d && (op==XHCI_TRB_TYPE_ADDRESS_DEVICE || op==XHCI_TRB_TYPE_CONFIGURE_ENDPOINT));
             uint32_t slot0=context_read32(d->input_context,1,0);
@@ -113,6 +121,12 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
         case USB_REQ_GET_DESCRIPTOR:
             if(feature==0x100) {
                 assert(len==8 || len==18);
+                if(tree_fault && dev==tree_abcd_1234) {
+                    if(len==8) {
+                        tree_prefixes++;
+                        if(tree_fault!=FULL_TIMEOUT && (tree_prefixes==1 || tree_fault==PREFIX_ALWAYS))return;
+                    } else if(tree_fault==FULL_TIMEOUT)return;
+                }
                 memcpy(d->descriptor_buffer,dev,len);
             } else if(feature==0x200) {
                 assert(len==9 || len==dev[20]);
@@ -137,6 +151,9 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
                     *status|=0x10001|(d->speed==4?USB_SS_CHANGE_LINK_STATE:0);
             } else {
                 assert(feature==USB_FEATURE_PORT_RESET && !(*status>>16));
+                if(tree_fault && d->route_string==4 && port==2) {
+                    if(tree_resets++)assert(tree_disables==1 && freed==4 && !xhci.dcbaa[3]);
+                }
                 *status|=0x100002|(d->speed==3?0x400:0);
             }
             break;
@@ -157,7 +174,44 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
         .status=1u<<24,.control=type|(slot<<24)|xhci.event_cycle};
 }
 
+/* Drop the first descriptor behind two high-speed hubs. Model both
+ * successful retirement and cases where touching the port is unsafe. */
+static void test_usb_tree_retry(void) {
+    for(tree_fault=PREFIX_ONCE;tree_fault<=PREFIX_RUNTIME;tree_fault++) {
+        stop_fixture();
+        static uint64_t dcbaa[16];
+        memset(dcbaa,0,sizeof dcbaa);
+        xhci.dcbaa=dcbaa;xhci.max_slots=15;xhci.port_count=1;
+        tree_slots=tree_prefixes=tree_disables=tree_resets=0;
+        usb_tree_model=true;native_boundary_mmio_hook=tree_doorbell;
+        uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|(3u<<10);
+        *(uint32_t *)(registers+xhci.op_base+port_offset(0))=xhci.ports[0].portsc=state;
+        hotplug_enumerating=tree_fault==PREFIX_RUNTIME;
+        assert(enumerate_port(0));
+        if(hotplug_enumerating) {
+            for(unsigned i=0;i<4;i++)assert(hotplug_hub(&xhci.devices[0],UINT64_MAX));
+            for(unsigned i=0;i<4;i++)assert(hotplug_hub(&xhci.devices[1],UINT64_MAX));
+        }
+        hotplug_enumerating=false;
+        bool retried=tree_fault==PREFIX_ONCE || tree_fault==PREFIX_ALWAYS;
+        bool disabled=retried || tree_fault==PORT_CHANGE;
+        assert(tree_prefixes==1u+retried && tree_resets==tree_prefixes && tree_slots==2+tree_prefixes);
+        assert(tree_disables==(unsigned)(disabled || tree_fault==DISABLE_LOST) && freed==(disabled?4u:0u));
+        assert(xhci.addressed_devices==(tree_fault==PORT_CHANGE?2u:3u) && xhci.routed_devices==xhci.addressed_devices-1);
+        assert(xhci.hubs_seen==2 && xhci.configured_devices==(tree_fault==PREFIX_ONCE?3u:2u));
+        struct xhci_device *d=&xhci.devices[2];
+        if(tree_fault==PREFIX_ONCE)assert(d->boot_media && d->slot_id==4 && d->product_id==0x1234);
+        else if(tree_fault==PORT_CHANGE)assert(!d->present && !dcbaa[3]);
+        else assert(d->control_pending && d->control_failed && dcbaa[d->slot_id] && !d->boot_media);
+        if(tree_fault==DISABLE_LOST)assert(xhci.command_failed && d->removed && !d->slot_disabled);
+        usb_tree_model=false;native_boundary_mmio_hook=NULL;
+    }
+    tree_fault=TREE_OK;
+    puts("xhci-usb-tree: PASS bounded prefix retry, repeated timeout, port change, lost disable, late descriptor and runtime exclusion");
+}
+
 static void test_usb_tree(void) {
+    test_usb_tree_retry();
     for(unsigned test=0;test<3;test++) {
         bool runtime=test!=0;
         tree_nested_ss=test==2;

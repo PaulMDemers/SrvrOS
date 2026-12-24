@@ -3691,7 +3691,11 @@ a host block device. Run the following variants individually after `make all`.
 
 * `make test-xhci` replays the Air7,2 external device and configuration
   descriptors through modeled hub controls and xHCI completions at boot
-  and on delayed insertion. It stops at the SCSI transport boundary.
+  and on delayed insertion. It drops the first device descriptor behind
+  two high-speed hubs to check a single startup retry after Disable Slot.
+  A repeated timeout, connection change, missing disable completion,
+  failure on the full descriptor and runtime insertion exercise the
+  limits of that retry. It stops at the SCSI transport boundary.
 * `python3 tools/usb_hotplug_smoke.py --tree` boots four disks including
   a prepared workspace, FAT12, FAT32 and an exFAT volume with a multi-cluster
   allocation bitmap. It checks nested hub replacement, sibling reads,
