@@ -13826,3 +13826,15 @@ Independent replay matched the receipt. The nine-boot review and 25
 host tests passed with zero grants. CPU readback cannot establish
 visibility to the display engine or continuous exclusive ownership.
 No changes to hardware permissions, production scheduling or USB timing.
+
+### 2026-12-23 · Selective CPU publication scope
+
+Start from ed076a2c1 after reviewing origin/main a26ab96ac and work
+including #681, #672, #671 and #669. Keep the matched gitlinks.
+Use an isolated passive Pro profile to test 64-byte dirty line coverage,
+independent damage on both unbound X-tiled images, alternating updates,
+retained pixels and padding. Compare against the existing whole-tile
+Broadwell strategy and full publication. Scope includes host and Q35
+fault tests, evidence replay and an exact staged boot. Leave shared
+desktop behavior, scheduling, USB timing, GPU wake, display programming,
+GGTT, GPU reset and retirement, VT-d, SSD and Wi-Fi state unchanged.
