@@ -14106,3 +14106,15 @@ sessions with zero grants. Both SSD observations showed running
 engines with no active commands. Wi-Fi stayed fenced and translation
 was off in both samples. The buffers remained unbound. All six
 allocations returned. No production or hardware policy changed.
+
+### 2026-12-24 · Recorded damage replay scope
+
+Starting at `dc9ac735c` with unchanged pins after checking origin/main
+`7ee349d83` and #681, #672, #671 and #669. Replay the fourth-tier
+desktop's ordered physical rectangles and update boundaries through
+the two private slots. Separate derived near-full stress cases from
+the recorded trace. Compare hybrid and whole tiles in the passive
+CPU diagnostic, check the independent consumer in Q35 and stage one
+automatic trial. Keep both buffers unbound and the existing display,
+PSR, GPU wake, reset, retirement, mappings, VT-d, USB timing, production
+scheduler, SSD and Wi-Fi fencing unchanged.
