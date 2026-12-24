@@ -20,8 +20,8 @@ SECTIONS
         *(.text*)
     } :text
 
-    /* An empty .rodata is omitted for tiny programs such as true and
-       false. Keep the first unwind section off the executable page too. */
+    /* Empty .rodata is discarded in tiny apps like true. Keep unwind
+     * records on a separate page from the executable segment too. */
     . = ALIGN(0x1000);
     .rodata : ALIGN(0x1000)
     {

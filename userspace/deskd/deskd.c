@@ -3496,7 +3496,10 @@ int main(int argc,char **argv) {
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
     struct ssd_trial ssd={.files=ssd_files,.places=ssd_places,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
     int ssd_auto=ssd.files || ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
-    int apps=ssd_auto || retina_broker || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
+    /* An explicit startup bundle uses the same validation, launch owner and
+     * window admission as an application selected from the desktop. */
+    const char *startup_bundle=argc==3 && !strcmp(argv[1],"--bundle") && argv[2][0]=='/' ? argv[2] : NULL;
+    int apps=startup_bundle || ssd_auto || retina_broker || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
@@ -3710,6 +3713,7 @@ int main(int argc,char **argv) {
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
+    else if(startup_bundle) spawn_app_request(&s,0,"",startup_bundle);
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(air71_keys && !daily_home && !s.scene.notice[0])
