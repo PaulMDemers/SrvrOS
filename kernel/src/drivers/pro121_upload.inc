@@ -1,4 +1,4 @@
-/* Sole CPU, automatic Pro desktop only. Kernel-private supervisor views
+/* Sole CPU, Pro desktop observer only. Kernel-private supervisor views
  * are never registered in the mappings copied to user address spaces. */
 #include "pro121_upload.h"
 enum { UP_WELL=0, UP_PIPE=5, UP_LIMIT=80 };
@@ -150,6 +150,10 @@ bool pro121_upload_close(void) {
             (!upload.stage?"exit-fence":!clean?"cleanup":"sample"),
             (uint64_t)upload.field,(uint64_t)upload.value,(uint64_t)clean);
     }
+#ifdef SRVROS_PRO121_HOME_SCAN
+    console_printf("pro121-scan-check: active=%u valid=%u clean=%u\n",
+        (uint64_t)active,(uint64_t)valid,(uint64_t)clean);
+#else
     console_printf("pro121-blit: v=1 active=%u valid=%u clean=%u count=%u dropped=%u writes=0 schedule=0\n",
         (uint64_t)active,(uint64_t)valid,(uint64_t)clean,(uint64_t)upload.count,(uint64_t)upload.dropped);
     for(unsigned i=0;i<upload.count;i++) {
@@ -160,5 +164,6 @@ bool pro121_upload_close(void) {
             a->begin,a->end,(uint64_t)a->line,(uint64_t)a->frame,(uint64_t)a->after,
             b->begin,b->end,(uint64_t)b->line,(uint64_t)b->frame,(uint64_t)b->after);
     }
+#endif
     return clean;
 }

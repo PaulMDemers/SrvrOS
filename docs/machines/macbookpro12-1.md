@@ -5853,3 +5853,39 @@ Keep the other GPU experiments, VMM and scheduler work on #672.
 Preserve other models' staging, hotkeys, presentation and storage
 paths. Validate with the matched build, host checks and disposable
 VMs. Native acceptance refers to the original releases only.
+
+### Offline Home on the integrated desktop
+
+Use `make pro121-home` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-home`
+on this unit. The RAM kernel uses the inherited panel and a separate
+USB workspace. The exact command line and board, BCM43602 fences,
+SSD reservation, unbound memory census and protected firmware ring
+are prerequisites for scanline timing. No GT wake adapter is linked.
+Home still works with ordinary copies when observation is unavailable.
+This profile provides no native GPU submission, reset, retirement,
+page flipping, VT-d activation, internal SSD mounting or wireless access.
+
+The desktop declares up to 16 regions per update. Only the first
+strip can request a retry, before writing any pixels. The kernel
+restores the caller address space and releases the service window
+before a userspace yield. A fresh line check precedes each retry.
+Regions share a 10 ms wait allowance, with up to eight retries per
+region. Oversized updates and exhausted waits fall back to ordinary
+copies. A missed copy reserve disables subsequent timing hints.
+The Home kernel and desktop use bit 8 (v2). Fresh staging rejects
+the older experimental pairing with bit 7, which main already uses
+for the Pro11,2 desktop. Archived releases retain their own recipes.
+
+The original physical run of source `a9cd1f915`, release
+`7b9305b9337b741b`, session `0006635c3c8aca46-00` recorded 1,583
+frames and 1,772 rectangles. Of 1,584 size-eligible rectangles,
+1,475 used scanline scheduling, including 215 taller than 1,056
+rows. Another 109 hit timing or retry limits and 188 exceeded the
+size bounds. Peak charged wait was 9,996 µs. No scheduled copy
+overran its reserve. The operator found dragging smooth with
+occasional visible tears. The counters cannot attribute individual
+tears. Help scrolled and exited normally. The desktop reaped both
+children, one with status 143 during shutdown. Home returned cleanly.
+The trial, recovery and Ubuntu EFI files verified on return.
+Only the logs and workspace metadata changed.

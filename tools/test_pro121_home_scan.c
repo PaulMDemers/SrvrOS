@@ -1,0 +1,152 @@
+/* Same scheduler and user retry loop. Synthetic clock and scanline reads.
+ * Runs as a host test and as a freestanding Q35 guest without physical MMIO. */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#ifdef HOME_SCAN_VM
+static _Noreturn void finish(unsigned code,const char *s) {
+    while(*s)__asm__ volatile("outb %0,$0xe9"::"a"(*s++));
+    __asm__ volatile("outl %0,$0xf4"::"a"(code));
+    for(;;)__asm__ volatile("cli; hlt");
+}
+#define assert(x) do { if(!(x))finish(17,"FAIL " #x "\n"); } while(0)
+#else
+#include <assert.h>
+#include <stdio.h>
+#endif
+#include "../kernel/src/drivers/pro121_home_clock.h"
+struct upload_stamp { uint64_t begin,end; uint32_t line,frame,after; };
+static struct {struct { uint64_t cr3; } a; bool active,failed;} upload;
+static bool valid,held,torn,clock_ok;
+static unsigned line,writes,polls,calls,late;
+static long tick;
+static uint64_t timer_monotonic_us(void){return tick;}
+static uint64_t vmm_current_address_space(void){return 7;}
+static bool upload_mode(void){return valid;}
+static bool p121_ring_held(void){return held;}
+bool pro121_home_clock(void){return clock_ok;}
+bool bcm43602_exit_fenced(void){return true;}
+static void pro121_upload_open(void){upload.active=true;}
+static bool pro121_upload_close(void){upload.active=false;return true;}
+static void console_printf(const char *s,...){(void)s;}
+static bool upload_stamp(struct upload_stamp *s) {
+    ++calls;
+    unsigned pos=line+(unsigned)((tick-100000)*537/5440);
+    *s=(struct upload_stamp){tick,tick+1,pos%1646,pos/1646,pos/1646+torn};
+    tick+=2;
+    return true;
+}
+#include "../kernel/src/drivers/pro121_home_scan.inc"
+struct desk_rect {int x,y,w,h;};
+static long srv_monotonic_us(void){return tick;}
+static void srv_yield(void){tick+=5+late;polls++;}
+#include "../userspace/lib/include/srvros/gfx.h"
+int blitrect(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *p,uint64_t stride) {
+    if(!p)return pro121_home_begin(3,x-0x44534c40);
+    assert(stride==2560);
+    int hint=pro121_home_try(3,x,y,w,h);
+    if(!hint){++writes;tick+=100;pro121_home_done(3);}
+    return hint;
+}
+#include "../userspace/deskd/pro121_launch.h"
+static void reset(unsigned start) {
+    home_scan=(__typeof__(home_scan)){0};
+    upload.a.cr3=7;
+    upload.failed=upload.active=torn=false;
+    valid=clock_ok=held=true;
+    tick=100000;line=start;
+    polls=calls=writes=late=0;
+    assert(pro121_home_open());
+}
+static void exercise(void) {
+    _Static_assert(GFX_FLAG_PRO112_DESKTOP==0x80 && GFX_FLAG_SCANLINE_HINT==0x100,"graphics ABI");
+    struct gfx_info info={.width=2560,.height=1600,.pitch=10240,.bpp=32};
+    for(unsigned flags=0;flags<512;flags++) {
+        info.flags=flags;
+        assert(pro121_scanline_desktop(true,&info)==((flags&0x1f0)==0x100));
+        assert(!pro121_scanline_desktop(false,&info));
+    }
+    info.flags=GFX_FLAG_SCANLINE_HINT;
+    info.pitch++;
+    assert(!pro121_scanline_desktop(true,&info));
+    assert(home_clock_span(1974,19991,19994));
+    assert(!home_clock_span(1900,19991,19994) && !home_clock_span(1974,0,0));
+    reset(0);clock_ok=false;upload.active=false;
+    assert(pro121_home_open() && !pro121_home_hints() && pro121_home_begin(3,1)<0);
+    static const uint32_t pixel=0;
+    struct desk_rect r={0,160,1400,1120};
+    for(unsigned i=0;i<1646;i++) {
+        reset(i);
+        struct launch_wait wait={0};
+        assert(!launch_begin(&wait,1) && pro121_home_begin(3,1)<0);
+        assert(!launch_rect(&wait,r,&pixel,2560));
+        assert(!wait.left && !home_scan.left && writes==1 && calls<=9 && home_scan.peak<=10000);
+        assert(home_scan.tall+home_scan.limits==1 && pro121_home_close());
+    }
+    reset(160);
+    assert(pro121_home_begin(0,1)<0 && pro121_home_begin(3,17)<0 && pro121_home_begin(3,0)<0);
+    assert(!pro121_home_begin(3,2));
+    assert(!pro121_home_try(4,0,160,1200,600) && !calls && home_scan.left==2);
+    int delay=pro121_home_try(3,0,160,1200,600);
+    assert(delay>6000 && delay<6500);
+    tick+=delay;
+    assert(!pro121_home_try(3,0,160,1200,600));
+    pro121_home_done(3);
+    assert(!pro121_home_try(3,0,785,1200,600));
+    assert(home_scan.limits==1 && home_scan.delays==1 && !home_scan.left);
+    reset(1200);
+    assert(!pro121_home_begin(3,2));
+    assert(!pro121_home_try(3,0,0,1652,1120) && !pro121_home_try(3,0,0,1200,1121));
+    assert(!calls && home_scan.sizes==2);
+    reset(160);torn=true;
+    struct launch_wait wait={0};
+    assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+    assert(calls==9 && writes==1 && home_scan.limits==1 && !home_scan.admitted);
+    reset(650);late=12000;
+    assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+    assert(calls==2 && writes==1 && polls==1 && home_scan.peak>10000);
+    for(unsigned i=0;i<5;i++) {
+        reset(600);assert(!pro121_home_begin(3,1));
+        assert(pro121_home_try(3,0,160,1400,1120)>0);
+        if(i==0)held=false;
+        if(i==1)valid=false;
+        if(i==2)upload.a.cr3++;
+        if(i==3)tick-=2;
+        assert(!pro121_home_try(3,i==4,160,1400,1120));
+        assert(!pro121_home_hints() && !home_scan.left && pro121_home_begin(3,1)<0);
+    }
+    reset(1300);assert(!pro121_home_begin(3,1));
+    assert(!pro121_home_try(3,0,0,1400,1120) && home_scan.copying);
+    tick+=3000;pro121_home_done(3);
+    assert(home_scan.overruns==1 && !pro121_home_hints() && pro121_home_close());
+    reset(600);assert(!pro121_home_begin(3,1) && !pro121_home_close());
+}
+#define MESSAGE "PASS Pro Home 1646 phases, shared wait, retries, faults and cleanup\n"
+#ifdef HOME_SCAN_VM
+static uint32_t fw(unsigned selector,unsigned bytes) {
+    __asm__ volatile("outw %w0,%w1"::"a"(selector),"d"(0x510));
+    uint32_t value=0;
+    for(unsigned i=0;i<bytes;i++) {
+        uint8_t b;
+        __asm__ volatile("inb %w1,%0":"=a"(b):"d"(0x511));
+        value|=(uint32_t)b<<(8*i);
+    }
+    return value;
+}
+
+_Noreturn void home_scan_start(void) {
+    uint32_t a,b,c,d;
+    __asm__ volatile("cli; cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1));
+    if(!(c>>31))for(;;)__asm__ volatile("hlt");
+    assert(fw(0,4)==0x554d4551 && fw(5,2)==1);
+    uint64_t mode;
+    __asm__ volatile("mov %%cr4,%0":"=r"(mode));
+    __asm__ volatile("mov %0,%%cr4"::"r"(mode|0x600):"memory");
+    __asm__ volatile("mov %%cr0,%0":"=r"(mode));
+    __asm__ volatile("mov %0,%%cr0"::"r"((mode&~12ull)|65538):"memory");
+    exercise();
+    finish(16,MESSAGE);
+}
+#else
+int main(void){exercise();printf(MESSAGE);return 0;}
+#endif

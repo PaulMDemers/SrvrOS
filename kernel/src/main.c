@@ -8,6 +8,9 @@
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
 #include "drivers/pro121_home.h"
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "drivers/pro121_home_scan.h"
+#endif
 #ifdef SRVROS_PRO121_AUTO
 #include "arch/x86_64/pro121_tick.h"
 #endif
@@ -2773,6 +2776,9 @@ void kmain(void) {
     const char *cmdline = kernel_cmdline();
     const bool pro_home=cmdline_has_token(cmdline,"srvros.desktop=pro121-home");
     bool pro_native=false;
+#ifdef SRVROS_PRO121_HOME_SCAN
+    if(!pro_home)halt_forever();
+#endif
     if(pro_home && !pro121_home_recipe(cmdline)) {
         console_write("pro121-home: refused conflicting boot options\n");
         halt_forever();
@@ -3429,6 +3435,9 @@ void kmain(void) {
     const bool cycle_pro=laptop_pro121_identity();
 #endif
     bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
+#ifdef SRVROS_PRO121_HOME_SCAN
+    pro121_panel=pro_native;
+#endif
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
@@ -3461,9 +3470,13 @@ void kmain(void) {
            r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
             console_write("pro121-display: observing inherited scanout\n");
             pro121_display_observe(r->framebuffers[0],laptop_pro121_identity,
+#ifdef SRVROS_PRO121_HOME_SCAN
+                bcm43602_engine_fenced,true,true);
+#else
                 cmdline_has_token(cmdline,"srvros.pro121-ggtt=read-only")?bcm43602_engine_fenced:NULL,
                 cmdline_has_token(cmdline,"srvros.pro121-fences=read-only"),
                 cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
+#endif
         } else console_write("pro121-display: refused prerequisites\n");
     }
 #ifdef SRVROS_PRO112_DISPLAY
@@ -5760,7 +5773,16 @@ void kmain(void) {
             console_write("pro121-home: refused identity or DMA fence\n");
         } else {
             console_write("pro121-home: offline, inherited display, Ctrl+Alt+Esc exits Home\n");
+#ifdef SRVROS_PRO121_HOME_SCAN
+            static const struct desktop_display scan_display={
+                .open=pro121_home_open,.close=pro121_home_close
+            };
+            desktop_session_set_display(&scan_display,false);
+#endif
             bool returned=desktop_home_session_run();
+#ifdef SRVROS_PRO121_HOME_SCAN
+            desktop_session_set_display(NULL,false);
+#endif
             console_printf("pro121-home: returned=%u\n",(uint64_t)returned);
         }
         if(pro121_brightness) {
@@ -5777,9 +5799,9 @@ void kmain(void) {
             (uint64_t)audio_home_finish(),(uint64_t)bcm43602_exit_fenced());
         if(workspace_active() && workspace_unmount())
             console_write("pro121-home: USB unmounted, type reboot for Ubuntu\n");
-    /* The SSD mount spans desktop exits and reopens. The monitor owns
-     * retirement and the USB report for every power transition. */
     } else if (home62) {
+        /* The SSD mount spans desktop exits and reopens. The monitor owns
+         * retirement and the USB report for every power transition. */
         boot_set_framebuffer_quiet(false);
         if ((!scoped_init62 && !init_ready) || !timer_running) {
             console_write("Air6,2 Home requires init and timer. Restart manually.\n");

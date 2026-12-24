@@ -61,6 +61,8 @@ struct retina_drag_sample {
     uint64_t seq,input,compose,upload,present,kib;
 };
 
+#include "pro121_launch.h"
+_Static_assert(DESK_DAMAGE_MAX==16,"Pro update declaration must cover every clip");
 struct present_frame {
     struct desk_canvas *canvas;
     const struct desktop_scene *scene;
@@ -71,6 +73,7 @@ struct present_frame {
     uint32_t *fractional_band;
     uint64_t *first_upload;
     int translate,reused;
+    struct launch_wait wait;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -95,7 +98,11 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
             desktop_fractional_band(c,band,f->scale,f->fractional_band);
             if(blitrect(band.x,band.y,band.w,band.h,f->fractional_band,band.w))result=-1;
         }
-    } else result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
+    } else {
+        const uint32_t *pixels=c->pixels+(size_t)p.y*c->stride+p.x;
+        result=f->wait.left ? launch_rect(&f->wait,p,pixels,c->stride) :
+                             blitrect(p.x,p.y,p.w,p.h,pixels,c->stride);
+    }
     if(f->timing)render_record_rect(f->timing,1,begin,(uint64_t)srv_monotonic_us(),(uint64_t)p.w*p.h);
     return result;
 }
@@ -3839,6 +3846,8 @@ int main(int argc,char **argv) {
     uint64_t air62_start=air62_present?(uint64_t)srv_monotonic_us():0;
     uint64_t air62_last_frame=air62_start;
     bool air62_sustained=false;
+    bool scan_home=pro121_scanline_desktop(ordinary_home,&info);
+    if(scan_home)desk_log("deskd: Pro Home scanline hints v2, shared wait 10000 us\n");
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -5107,8 +5116,18 @@ int main(int argc,char **argv) {
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,retina_broker && window_moved,0};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,retina_broker && window_moved,0,{0}};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
+        if(scan_home && !fenced_present && !desk_scale_fractional(output_scale) && s.damage.count) {
+            /* Freeze the same damage list through composition and all retries.
+             * A refused declaration leaves the ordinary blit path intact. */
+            unsigned count=0;
+            for(unsigned i=0;i<s.damage.count;i++) {
+                struct desk_rect p=desktop_output_rect(s.damage.rects[i],output_scale,info.width,info.height);
+                if(p.w && p.h)count++;
+            }
+            if(launch_begin(&frame.wait,count))scan_home=false;
+        }
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         uint64_t before_bytes=bytes;
 #ifdef SRVROS_PRO121_AUTO
