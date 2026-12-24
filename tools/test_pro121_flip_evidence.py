@@ -148,13 +148,16 @@ class ArchiveTests(unittest.TestCase):
             with self.subTest(profile=profile), self.assertRaises(ValueError):
                 report.slot_evidence('\n'.join(bad), profile)
 
-    def test_held_observation_never_grants_ownership(self):
-        data = dict(cache=dict(wb_pages=8320, elapsed_us=[1, 2, 3], strict_uc_indices=[3, 6, 7],
+    def held_sample(self):
+        return dict(cache=dict(wb_pages=8320, elapsed_us=[1, 2, 3], strict_uc_indices=[3, 6, 7],
                                grants=0, gpu_visibility_verified=False, flip_allowed=False),
                     queue_policy=dict(state='preserve_disabled', mapping_allowed=False,
                                       retirement_allowed=False, firmware_excluded=False, peers_excluded=False),
                     private_walks=6, open_obligations=255, readers_retired=False,
                     continuous_exclusion_proven=False, gpu_visibility_verified=False, flip_allowed=False)
+
+    def test_held_observation_never_grants_ownership(self):
+        data = self.held_sample()
         with patch.object(report, 'held_replay', return_value=data):
             result = report.held_evidence(self.session, self.logs, 'test', {'held': data})
             self.assertTrue(result['same_allocation_generation'])
@@ -166,6 +169,32 @@ class ArchiveTests(unittest.TestCase):
                                        (data['queue_policy'], 'mapping_allowed', True)]:
                 with patch.dict(target, {key: value}), self.assertRaisesRegex(ValueError, 'contract'):
                     report.held_evidence(self.session, self.logs, 'test', {'held': data})
+
+    def test_default_table_cannot_prove_scanout_policy(self):
+        windows = [dict(begin=t, end=t+5, low=0x03030303, high=0x03030303) for t in (10, 100)]
+        entries = [dict(index=i, raw=3, type='WB', target_bits=0, age_bits=0) for i in range(8)]
+        table = dict(entries=entries, windows=windows, cpu_index=3, reads=8, writes=0, grants=0,
+                     atomic=False, ggtt_selection_verified=False, visibility_proven=False)
+        data = dict(self.held_sample(), pat=table)
+        args = (self.session, self.logs, 'test', {'pat': data})
+        with patch.object(report, 'held_replay', return_value=data) as replay:
+            evidence = report.held_evidence(*args, pat=True)
+            replay.assert_called_once_with(*args[:3], pat=True)
+            self.assertEqual(evidence['burst_us'], [5, 5])
+            self.assertEqual(evidence['unobserved_us'], 85)
+            self.assertFalse(evidence['flip_allowed'])
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.held_evidence(*args)
+            for key, value in [('entries', entries[:-1]), ('windows', windows[:1]), ('cpu_index', 2),
+                               ('reads', 4), ('writes', 1), ('grants', 1), ('atomic', True),
+                               ('visibility_proven', True), ('ggtt_selection_verified', True)]:
+                with self.subTest(key=key), patch.dict(table, {key: value}), self.assertRaisesRegex(
+                        ValueError, 'graphics PAT'):
+                    report.held_evidence(*args, pat=True)
+            for w in windows:
+                for half in ('low', 'high'):
+                    with patch.dict(w, {half: 0}), self.assertRaisesRegex(ValueError, 'graphics PAT'):
+                        report.held_evidence(*args, pat=True)
 
     def test_duplicate_boot_or_session(self):
         first = (self.session, 'a', self.logs, {})

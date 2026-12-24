@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The seven-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The eight-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `pat-eb7f90cfdd1a7c34`, session `0006635713f0e927-00` | [Eight graphics PAT reads](#broadwell-graphics-pat-observation) matched both documented default words across the held reader survey. | Disabled blitter. No proof of active scanout policy or cache visibility. |
 | `held-93420046c87e5a28`, session `000663566f7d8317-00` | Three CPU cache observations and six private GGTT walks. Both reader samples preceded release of all six allocations. | Disabled blitter. No private image fetch or reader retirement proved. |
 | `fourth-5867ae203e463aa4`, session `000663519677c4da-00` | Two unbound write-back surfaces, 8,192,000 pixels checked by CPU, 320 tail pages, four table passes and 8,320 shadow entries restored. All six releases precede `pro121-gt: enter`. | No hardware binding, GPU readback, flip or common protected lifetime. The pair's `retired=1` applies to the RAM model only. |
 | Same desktop boot | Two samples, 92 reads, five engines with no pending translation requests or flip waits. Primary active. No invalidations issued. | All eight [completion obligations](../../kernel/include/srvros/intel_completion_audit.h) open (`0xff`). Quiet samples give no completion fence. |
@@ -49,7 +50,7 @@ python3 tools/pro121_cache_trial.py --replay ../hardware-macbookpro12-1/cache-a5
 | Control pages without a CPU mapping | 2 | 2 |
 | Strict UC candidates across all 37 pages | 3, 6, 7 | 3, 6, 7 |
 
-The recorded PAT was `0x0000010500070406`. The strict mask was
+The recorded x86 PAT was `0x0000010500070406`. The strict mask was
 `0xc8` and the effective UC mask was `0xdf`. Index 2 selects UC−.
 It gave effective UC on the sampled ranges but failed the strict
 rule. No writer leaf was created or tested. No index has been
@@ -104,9 +105,9 @@ image omits GT wake entirely.
   explicitly handles dirty CPU data. Its [display pinning path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gem/i915_gem_domain.c#L395-L426)
   chooses a cache level with device-specific support. CPU write-back
   alias checks alone leave display visibility unmeasured.
-* **GT policy and translations.** Linux's [Gen8 GGTT encoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L261-L269)
+* **GT policy and translations.** Linux's [Gen8 GGTT encoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L277-L287)
   does not encode the supplied PAT index in a Broadwell system-RAM
-  entry. The [private PAT setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.c#L563-L609)
+  entry. The [private PAT setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.c#L604-L631)
   is separate. The recorded x86 PAT cannot identify the inherited GT
   state. A translation invalidation can succeed while a pixel cache
   still contains old data. Keep the five-engine flush and retirement
@@ -611,6 +612,29 @@ reset, reader retirement, PSR change, translation activation or flip.
 The observations cannot establish continuous firmware or DMA exclusion.
 
 ### Broadwell graphics PAT observation
+
+The physical trial of `eb7f90cfdd1a7c34` passed with the blitter disabled.
+Both words read `0x03030303` in both bursts. Each of the eight entries
+had write-back type and zero target and age bits. All echoes agreed.
+The first burst took 135 µs and the second 178 µs. The 40,444 µs
+between them included the reader survey and control observations.
+Changes within this gap could go undetected. Matching the documented
+defaults gives no history of who programmed the table.
+
+The CPU accessed this register page through strict UC index 3. Both
+private surfaces stayed unbound. The CPU cache type of the register
+page, the contents of the graphics PAT and the effective policy for
+display fetches are separate questions. Only the first two have
+measurements here. The 116,399 µs wake lease closed with three protocol
+writes. All 16 temporary mappings closed, all six RAM runs returned and
+the 64 KiB firmware ring remained sealed. All eight retirement
+obligations remain open.
+
+```sh
+python3 tools/pro121_pat_trial.py --replay \
+  ../hardware-macbookpro12-1/pat-eb7f90cfdd1a7c34/session-0006635713f0e927-00 \
+  eb7f90cfdd1a7c34
+```
 
 [Intel Broadwell PRM volume 2c, printed pages 1170–1171](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=1212)
 describes PAT_INDEX_L at 0x40e0 and PAT_INDEX_H at 0x40e4 as 32-bit

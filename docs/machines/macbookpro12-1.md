@@ -13728,3 +13728,29 @@ the inherited register values and wake cleanup on this machine still
 need a receipt. GPU reset, retirement, binding, PSR changes, flips and
 VT-d activation remain blocked. No changes to scheduling, USB timing,
 SSD operation or the Wi-Fi fence.
+
+### 2026-12-23 · Native graphics PAT observation passed
+
+Collected release `eb7f90cfdd1a7c34` from `028993f02`, USB session
+`0006635713f0e927-00`. [Both graphics PAT words](macbookpro12-1-flip-evidence.md#broadwell-graphics-pat-observation)
+matched the documented default 0x03030303 across eight reads, with
+no PAT writes or grants. The strict UC register mapping passed both
+checks. Samples lasted 135 and 178 µs with a 40,444 µs observation gap.
+The disabled blitter retained its sealed ring. Both 4,160-page buffers
+stayed allocated and unbound through the reader checks. Wake released
+cleanly, all 16 temporary mappings closed, all 8,320 RAM shadow entries
+were restored and all six allocations returned.
+
+Both AHCI samples showed running command and receive engines with no
+commands active. Translation was off in both DMA observations and
+Wi-Fi stayed fenced. Timed Help, exit and cleanup passed. The return
+collector verified the new Ubuntu boot ID, Ubuntu loader, diagnostic,
+current and recovery releases. Only workspace metadata changed among
+existing files. Unprivileged grub-editenv produced disk access warnings.
+Direct inspection confirmed empty next_entry.
+
+Independent replay reproduced the receipt. All twelve evidence tests
+and the PAT, held and cache suites passed. The eight-boot review still
+denies all grants. Effective display cache policy, actual pixel
+visibility, reader retirement and exclusive ownership remain unproved.
+No change to hardware permissions, scheduling or USB timing.
