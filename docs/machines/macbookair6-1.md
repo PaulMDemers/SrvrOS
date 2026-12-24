@@ -30,13 +30,29 @@ The launcher now identifies the two roles by serial and reports hub
 ports. Both sticks may be attached for collection. Only one matching
 EFI volume is allowed when starting a new trial.
 
+### Integrating the tested sources
+
+On base `7ee349d83`, commit `c107f1353` included the five driver inputs
+from Air7,2 and the matching TinyCC patch. The six file hashes matched
+the trial. Regenerating the SDK from that checkout produced the same
+3,601 input files byte for byte as the physically tested image. Pins were
+SrvrPorts `63d048a28`, SrvrApps `6815962d0` and SrvrUI `290014624`.
+The integration includes the controller model for each hub layout.
+The Air7,2 mount capacity and removable filesystem write work remains
+separate.
+
+The BIOS and UEFI image builds and the xHCI, storage and retirement
+host tests passed. The first QEMU hotplug run reached guest removal
+while QEMU still held its block node. After the harness waited for
+release, the unplug, hub, desktop and persistence checks passed.
+
 ### Earlier attempt and rehearsal
 
 The December 24 Option-based launcher verified both drives but did not
 create a GRUB USB entry. The operator saw only the internal choices and
 returned to Ubuntu without confirming an external boot.
 
-The [updated launcher](../tools/selfhost_pair_trial.py) was rehearsed
+The [updated launcher](../../tools/selfhost_pair_trial.py) was rehearsed
 with the installed Ubuntu GRUB EFI binary, the host's custom include and
 recovery menu snippets, a disposable environment block and an Ubuntu
 default marker in QEMU. Explicitly setting the GRUB root to the USB
