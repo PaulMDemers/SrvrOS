@@ -227,6 +227,9 @@ bool pro112_usb_submissions(unsigned phase) {
     if (!matched) event_refuse(8,0,0,0);
     ok=ok && matched;
 #ifdef SRVROS_PRO112_USBIDLE
+#ifdef SRVROS_PRO112_USBOWNER
+    if (!phase && ok) (void)owner_check(2);
+#endif
     ok=ok && idle_ok && logger_window.logger && !logger_window.fault &&
         !xhci_poll_worker_started && !totals.hub && !totals.keyboard && !totals.pad &&
         !totals.input && (phase || !logger_window.bells);
@@ -241,6 +244,9 @@ bool pro112_usb_submissions(unsigned phase) {
     event_irq_restore(flags);
 #ifdef SRVROS_PRO112_USBEVENTS
 #ifdef SRVROS_PRO112_USBIDLE
+#ifdef SRVROS_PRO112_USBOWNER
+    owner_report(phase,ok);
+#endif
     idle_report(phase,ok);
 #endif
     event_report(phase,&totals,ok);

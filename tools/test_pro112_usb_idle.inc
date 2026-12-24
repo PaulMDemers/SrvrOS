@@ -2,6 +2,9 @@
 static const char *scenario;
 static uint64_t clock_us=2705000, tick=9;
 
+#ifdef SRVROS_PRO112_USBOWNER
+#include "test_pro112_usb_owner.inc"
+#endif
 uint64_t timer_ticks(void) { return tick; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_delay_us(uint64_t delay) {
@@ -9,6 +12,10 @@ bool timer_delay_us(uint64_t delay) {
     clock_us+=delay;
     if (strcmp(scenario,"stalled")) tick++;
     if (logger_window.samples==3) {
+#ifdef SRVROS_PRO112_USBOWNER
+        if (!strcmp(scenario,"drift")) regs[(INTR+XHCI_INTR_ERDP)/4]^=16;
+        if (!strcmp(scenario,"enabled")) regs[INTR/4]|=2;
+#endif
         if (!strcmp(scenario,"timer")) return false;
         if (!strcmp(scenario,"head")) xhci.event_ring[xhci.event_dequeue].control=xhci.event_cycle;
         if (!strcmp(scenario,"blocked")) {
@@ -98,6 +105,18 @@ static void idle_fixture_submit(struct xhci_device *d,unsigned in,uint64_t ptr) 
 static bool idle_fixture_end(void) {
     assert(!logger_window.closed && !pro112_usb_revocation_model());
     assert(bell_writes==150 && logger_window.bells==150);
+#ifdef SRVROS_PRO112_USBOWNER
+    if (!strcmp(scenario,"early") || !strcmp(scenario,"drift") || !strcmp(scenario,"enabled")) {
+        bool early=!strcmp(scenario,"early");
+        assert(owner_refusals==(early ? 2u : 1u) && usb_owner.next==(early ? 0u : 6u));
+        assert(usb_owner.fault==(early ? 4u : !strcmp(scenario,"drift") ? 11u : 7u));
+        assert(accepted==2 && !refused && logger_window.samples==6 && !logger_window.fault);
+        puts("PASS refused controller evidence, all 150 logger requests preserved");
+        return false;
+    }
+    if (fixture || !strcmp(scenario,"normal"))
+        assert(!owner_refusals && !usb_owner.fault && usb_owner.next==9);
+#endif
     if (strcmp(scenario,"normal") && !fixture) {
         assert(accepted==1 && refused==1 && logger_window.fault);
         puts("PASS retained on failed idle check");

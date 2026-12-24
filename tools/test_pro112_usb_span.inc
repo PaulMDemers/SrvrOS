@@ -166,14 +166,24 @@ int main(int argc,char **argv) {
         assert(!accepted && refused==1);
         return 0;
     }
+#ifdef SRVROS_PRO112_USBOWNER
+    owner_fixture_boot();
+#endif
     assert(allocate_runtime_structures());
+#ifdef SRVROS_PRO112_USBOWNER
+    owner_fixture_start();
+#else
     span_program();
+#endif
     assert(!usb_trace.failure);
     populate();
     assert(usb_trace.count==14 && usb_trace.slots==8);
     if (!fixture) faults();
 #ifdef SRVROS_PRO112_USBIDLE
     idle_fixture_begin();
+#ifdef SRVROS_PRO112_USBOWNER
+    if (!fixture) owner_fixture_faults();
+#endif
 #elif defined(SRVROS_PRO112_USBEVENTS)
     struct xhci_device *input=&xhci.devices[6],*hub=&xhci.devices[2];
     input_request(input,true);
@@ -185,6 +195,7 @@ int main(int argc,char **argv) {
     assert(accepted==1 && !refused);
 #ifdef SRVROS_PRO112_USBIDLE
     idle_fixture_hotplug();
+    clock_us=2705000;
 #endif
     for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
     assert(usb_trace.wraps==2);

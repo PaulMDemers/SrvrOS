@@ -1327,6 +1327,59 @@ a change in the original logger, timing and recovery requirements.
 Use the same private target and idle verifier. This introduces no
 additional controller operation or change in release authority.
 
+#### Logger-only idle return and controller readback · 24 December 2026
+
+Release `94f71f45d27a72dd` from `9e5af2811` passed the corrected
+reservation. Hotplug stayed off. The initial and final counts matched
+all 8107 events with no pending requests. Between checks the logger
+completed 5596 IN and 1528 OUT requests with 112 additional ring
+wraps. The command count stayed at 23. Six empty samples spanned
+3298489–3364756 µs and six ticks. The separate four-level revoked
+image omitted the USB context. Neither image was published. All 63
+issued pages remained in the pinned 128-page pool.
+
+The BCM4360 Command fence held at 3364978 µs. Five CPU0 checkpoints
+covered 134 timer entries, 320 vector 128 entries and zero other
+dispatches. All 24 inputs were held masked. Both 12-read remapper
+samples preceded the fence. The latest PCI pair still had 15 masters,
+including xHCI. No enabled message or set pending bit was seen.
+All four log hashes, 468 prior files, release pair, peer bindings and
+Ubuntu return verified. The same two hub children failed enumeration.
+The experiment checked the driver's work. It established no controller
+halt during the pause, posted-write drain or firmware exclusion.
+
+**Next private experiment.** Build `make pro112-usbowner` and run
+`make test-pro112-usbowner`. Select only `SRVROS_PRO112_USBOWNER=1`
+for the dedicated Retina VM rehearsal. The [observer](../../kernel/diagnostics/pro112_usb_owner.inc)
+uses the existing 64 KiB xHCI mapping and the legacy capability found
+by normal handoff. It adds no device writes. Require two equal reads
+of each selected field at nine ordered checkpoints.
+
+| Stage | Evidence required |
+| --- | --- |
+| 0 | Halted after ordinary boot halt, before the driver requests reset |
+| 1 | Still halted, reset and controller-not-ready clear before DMA allocation |
+| 2 | Running at enumeration completion with the primary interrupt disabled |
+| 3–8 | Same running profile and expected event dequeue during closed admission |
+
+Each pair checks the legacy OS and BIOS flags, low control enables,
+command and status. At live checkpoints verify the primary interrupter,
+one segment, DCBAAP at the pool base, ERSTBA at page 20 and ERDP at
+page 19 plus 16 times the event count modulo 64. Count page zero as
+the first page. Compare both high halves to zero. Never follow a
+register address. The two halted pairs leave live fields unsampled.
+See the [legacy register definitions](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci-ext-caps.h)
+and [interrupter layout](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h).
+
+Stop observation at the first mismatch and preserve logger admission
+for recovery. Time limits cannot interrupt a stalled MMIO read. Use
+the [return verifier](../../tools/pro112_usb_owner.py) with
+`--payloads ARCHIVE RUN` and recheck the peer obligations. A missing,
+refused or mixed profile fails. These samples cannot attest command
+ring fetches, exclude other firmware activity or retire every peer.
+The original fence and recovery limits remain in effect. No new WLAN
+access, DMA grant or live remapper change. Native verification pending.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Logger-only idle interval passed · 24 December 2026
+
+Release `94f71f45d27a72dd` from `9e5af2811` blocked both background
+workers. All 7124 logger requests completed. Six empty observations
+spanned 66267 µs with six ticks. The separate revoked image had no
+USB context. All pages stayed pinned. Four logs, 468 prior files,
+both releases and Ubuntu recovery verified. Fourteen other masters
+remain enabled. No hardware drain or takeover was established.
+
+Next question is whether the evidence controller reports the expected
+handoff, boot halt, reset and active DMA and interrupt configuration.
+Add a private readback profile to the xHCI diagnostic, host tests and
+return verifier. Preserve logging on refusal and the same automatic
+Ubuntu return. Keep the existing PCI fence. No additional stores to
+devices, remapper publication, WLAN access or memory release. Same
+device branch and companion pins. Reviewed open work and main
+`c36849b3f`. Leave parallel hub, hotplug and storage changes separate.
+
 ### USB idle check refused · 24 December 2026
 
 Release `7405aeb111b916d6` from `41f03b429` failed before the first

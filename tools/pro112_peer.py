@@ -32,7 +32,8 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False, usbevents=False, usbidle=False):
+           usbspan=False, irqquiet=False, usbevents=False, usbidle=False, usbowner=False):
+    require(not usbowner or usbidle, "controller readback requires USB idle interval")
     require(not usbidle or usbevents, "USB idle interval requires event accounting")
     require(not usbevents or irqquiet, "USB events require interrupt checkpoints")
     require(not irqquiet or usbspan, "interrupt checkpoints require USB submissions")
@@ -46,6 +47,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-usbowner:" in log) == usbowner and "pro112-usbowner: refused" not in log,
+                "unexpected or refused USB controller check")
         # Report a late worker startup before its downstream USB plan refusal.
         require(not usbidle or "usb-hotplug:" not in log, "unexpected hotplug during USB idle trial")
         require(usbidle or "pro112-logger:" not in log, "unexpected USB logger profile")
@@ -116,6 +119,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbidle:
         from pro112_usb_idle import receipts as idle_receipts
         report["usb_idle"] = idle_receipts(boot, final, report)
+    if usbowner:
+        from pro112_usb_owner import receipts as owner_receipts
+        report["usb_owner"] = owner_receipts(boot, final, report)
     return report
 
 

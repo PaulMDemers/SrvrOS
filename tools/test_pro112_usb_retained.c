@@ -1,4 +1,4 @@
-/* Run the actual xHCI allocator and retained-field walker. No MMIO. */
+/* Run the xHCI allocator and retained-field walker. All MMIO is mocked. */
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +9,11 @@
 #define SRVROS_XHCI_TEST_MMIO
 #define SRVROS_PRO112_USBPLAN
 struct xhci_device;
+#ifdef SRVROS_PRO112_USBOWNER
+static uint32_t xhci_test_read32(uint64_t offset);
+#else
 static uint32_t xhci_test_read32(uint64_t offset) { (void)offset; abort(); }
+#endif
 #ifdef SRVROS_PRO112_USBIDLE
 #include <srvros/scheduler.h>
 /* Count the actual startup requests without running a kernel thread. */
@@ -17,10 +21,15 @@ static unsigned hid_spawns, hotplug_spawns;
 #define scheduler_spawn_io_service(name,fn,arg,ready) ((void)(fn),(void)(ready),++hid_spawns,true)
 #define scheduler_spawn(name,fn,arg) ((void)(fn),++hotplug_spawns,true)
 static unsigned bell_writes;
+#ifdef SRVROS_PRO112_USBOWNER
+static unsigned owner_refusals;
+static void xhci_test_write32(uint64_t offset,uint32_t value);
+#else
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
     assert(offset==8 && (value==2 || value==3));
     bell_writes++;
 }
+#endif
 #else
 static void xhci_test_write32(uint64_t offset, uint32_t value) { (void)offset; (void)value; abort(); }
 #endif
@@ -55,7 +64,7 @@ void pmm_free_frame_range(uint64_t address, uint64_t count) { (void)address; (vo
 void console_write(const char *s) { (void)s; abort(); }
 void console_printf(const char *fmt, ...) {
 #ifdef SRVROS_PRO112_USBSPAN
-    if (fixture && (strstr(fmt,"pro112-usbspan:") || strstr(fmt,"pro112-usbevents:") || strstr(fmt,"pro112-usbidle:") || strstr(fmt,"pro112-logger:"))) {
+    if (fixture && (strstr(fmt,"pro112-usbspan:") || strstr(fmt,"pro112-usbevents:") || strstr(fmt,"pro112-usbidle:") || strstr(fmt,"pro112-logger:") || strstr(fmt,"pro112-usbowner:"))) {
         va_list ap;
         va_start(ap,fmt);
         for (;*fmt;fmt++) {
@@ -68,6 +77,9 @@ void console_printf(const char *fmt, ...) {
         }
         va_end(ap);
     }
+#endif
+#ifdef SRVROS_PRO112_USBOWNER
+    if (strstr(fmt,"pro112-usbowner: refused")) owner_refusals++;
 #endif
     if (strstr(fmt,"pro112-usbplan: phase=")) accepted++;
     if (strstr(fmt,"pro112-usbplan: refused")) refused++;

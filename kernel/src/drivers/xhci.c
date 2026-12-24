@@ -1148,6 +1148,9 @@ static bool claim_firmware_ownership(void) {
             return false;
         }
         if ((header & 0xffu) == XHCI_EXT_CAP_LEGACY) {
+#ifdef SRVROS_PRO112_USBOWNER
+            owner_legacy(offset,header);
+#endif
             mmio_write32(offset, header | XHCI_LEGACY_OS_OWNED);
             uint64_t attempts = XHCI_RESET_TIMEOUT;
             while ((mmio_read32(offset) & XHCI_LEGACY_BIOS_OWNED) != 0 && attempts-- != 0) {
@@ -1266,6 +1269,9 @@ static bool reset_controller(void) {
         return false;
     }
 
+#ifdef SRVROS_PRO112_USBOWNER
+    (void)owner_check(0);
+#endif
     op_write32(XHCI_OP_USBCMD, op_read32(XHCI_OP_USBCMD) | XHCI_USBCMD_HCRST);
     for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
         if ((op_read32(XHCI_OP_USBCMD) & XHCI_USBCMD_HCRST) == 0) {
@@ -1280,6 +1286,9 @@ static bool reset_controller(void) {
         console_write("xhci: controller not ready timeout\n");
         return false;
     }
+#ifdef SRVROS_PRO112_USBOWNER
+    (void)owner_check(1);
+#endif
     return true;
 }
 

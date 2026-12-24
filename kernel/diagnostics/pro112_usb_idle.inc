@@ -9,6 +9,9 @@ static struct {
     uint64_t next[2];
 } logger_window;
 
+#ifdef SRVROS_PRO112_USBOWNER
+#include "pro112_usb_owner.inc"
+#endif
 static bool idle_refuse(unsigned cause) {
     if (!logger_window.fault) logger_window.fault=cause;
     return false;
@@ -101,6 +104,9 @@ static bool idle_sample(void) {
         return idle_refuse(6);
     const volatile struct xhci_trb *head=xhci.event_ring+xhci.event_dequeue;
     if ((head->control&1)==xhci.event_cycle) return idle_refuse(7);
+#ifdef SRVROS_PRO112_USBOWNER
+    (void)owner_check(3+logger_window.samples);
+#endif
     logger_window.samples++;
     return true;
 }

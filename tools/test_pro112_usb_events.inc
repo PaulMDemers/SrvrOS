@@ -11,6 +11,9 @@ static void deliver(struct xhci_trb t) {
         xhci.event_dequeue=0;
         xhci.event_cycle=!xhci.event_cycle;
     }
+#ifdef SRVROS_PRO112_USBOWNER
+    rt_write64(XHCI_INTR0+XHCI_INTR_ERDP,(xhci.event_ring_phys+xhci.event_dequeue*16)|8);
+#endif
 }
 
 static void transfer_reply(unsigned slot,unsigned dci,uint64_t p,unsigned cc,unsigned left) {
