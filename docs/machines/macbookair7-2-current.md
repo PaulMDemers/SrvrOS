@@ -3,6 +3,24 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 simultaneous removable partitions
+
+**Host and QEMU only.** Commit `505deaa49` on
+`device/macbookair7-2/usb-partitions` used base `7c6200c96`, Ports
+`6dceca0e9`, Apps `6815962d0` and UI `290014624`. Seven partitions
+mounted together on two disposable USB drives. Six accepted writes,
+journal-free ext4 stayed read-only and discovery skipped an unformatted
+GPT partition. The workspace and both untouched regions kept their contents.
+Eject from one partition closed its siblings and left the other drive usable.
+
+All nine hotplug scenarios passed. Files opened all four MBR volumes with
+**Next** and created a folder on the fourth. It survived eject and replug.
+The four-partition diagnostic verified separate paths, flushes and remounts.
+A mismatched final ID prevented all writes. Both three-drive diagnostics,
+the syscall ABI checks, host USB retirement, claims, streams, Files and
+xHCI lifecycle tests passed. See `evidence/usb-hotplug/multi-20261224`
+in the parent workspace. The earlier physical test below rotated one mount.
+
 ## December 24 physical USB regression after integration
 
 Release `46036055a8525b25` from `c2a077f08` passed on the MacBookAir7,2

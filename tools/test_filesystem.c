@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <srvros/block.h>
+#include <srvros/mount_snapshot.h>
 #include <srvros/fs_driver.h>
 #include <srvros/vfs.h>
 #include <srvros/syscall_numbers.h>
@@ -33,7 +34,10 @@ static struct fs_volume volumes[]={
     {"/vol","one",true,true,0,0}, {"/volume","two",true,true,0,0},
     {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
-static bool spare,full;
+static bool spare;
+static unsigned extra;
+static const char *const paths[]={"/six","/seven","/eight","/nine","/ten"};
+_Static_assert(5+sizeof paths/sizeof paths[0]==SRV_MOUNT_VOLUME_MAX,"exercise the full volume table");
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
     if(spare && (i==1 || i==3)) return false;
@@ -41,10 +45,10 @@ static bool volume(unsigned i,struct fs_volume *out) {
     return true;
 }
 static bool other_volume(unsigned i,struct fs_volume *out) {
-    assert(i<2);
+    assert(i<SRV_MOUNT_VOLUME_MAX-4);
     if(i) {
-        if(!full)return false;
-        *out=(struct fs_volume){"/last","six",true,true,0,0};
+        if(i>extra)return false;
+        *out=(struct fs_volume){paths[i-1],"extra",true,true,0,0};
         return true;
     }
     *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
@@ -94,7 +98,7 @@ static const struct fs_driver alpha={
     .write=write_fixture,.rename=rename_fixture,.replace=replace_fixture
 };
 static const struct fs_driver beta={
-    .name="beta",.slots=2,.volume=other_volume,.probe=second,.mount=mount_fixture,
+    .name="beta",.slots=SRV_MOUNT_VOLUME_MAX-4,.volume=other_volume,.probe=second,.mount=mount_fixture,
     .recognize_backup=backup,.streams=&streams
 };
 const struct fs_driver *const fs_drivers[]={&alpha,&beta,NULL};
@@ -115,9 +119,11 @@ int main(void) {
     b=FS_NO_MATCH;assert(fs_probe(&device)==&alpha);
     assert(!mounts && !writes);
     assert(fs_mountpoint_free("/new")); /* Five live or pending volumes. */
-    full=true;
+    extra=SRV_MOUNT_VOLUME_MAX-6;
+    assert(fs_mountpoint_free("/new"));
+    extra++;
     assert(!fs_mount_block(&alpha,"/new",&device,FS_CLEAN) && !mounts);
-    full=false;
+    extra=0;
     spare=true;
     const char *bad[]={NULL,"","/","rel","/a/","/a/./x","/a//x","/a/..","/vol",
                        "/vol/nested","/pending","/other","/other/fs/nested"};

@@ -116,6 +116,7 @@ static int usage(int error) {
           "       srvpkg rollback --group PACKAGE-ID PACKAGE-ID ...\n"
           "       srvpkg clean\n"
           "       srvpkg remove PACKAGE-ID\n"
+          "       srvpkg revoked\n"
           "       srvpkg publisher-policy FILE SHA256\n"
           "       srvpkg trust PUBLIC-KEY-FILE PUBLISHER\n", error ? stderr : stdout);
     return error;
@@ -318,6 +319,27 @@ int main(int argc, char **argv) {
         return 0;
     }
     int trust = argc == 4 && !strcmp(argv[1], "trust");
+    if (argc == 2 && !strcmp(argv[1], "revoked")) {
+        if (!home) return fail("An active persistent profile is required.");
+        struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+        if (!inventory) return fail("Not enough memory to check releases.");
+        const char *error = srv_package_store_error(srv_package_list(home, inventory));
+        unsigned count = 0;
+        if (!error) for (unsigned i = 0; i < inventory->count; ++i) {
+            const struct srv_package_listing *item = inventory->items + i;
+            int status = repo_revoked(home, item, NULL);
+            if (status < 0) { error = "Cannot read publisher policy."; break; }
+            if (status) {
+                printf("Revoked %s %s-%u. Replace or remove.\n", item->package.id,
+                       item->package.version, item->package.revision);
+                ++count;
+            }
+        }
+        free(inventory);
+        if (error) return fail(error);
+        if (!count) puts("No revoked profile packages.");
+        return 0;
+    }
     int list = argc == 2 && !strcmp(argv[1], "list");
     int rollback = argc == 3 && !strcmp(argv[1], "rollback");
     int clean = argc == 2 && !strcmp(argv[1], "clean");

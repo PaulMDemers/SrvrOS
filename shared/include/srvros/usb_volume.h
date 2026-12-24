@@ -1,7 +1,7 @@
 #ifndef SRVROS_USB_VOLUME_H
 #define SRVROS_USB_VOLUME_H
-/* A generation names an insertion, never the reusable table index. */
-#define SRV_USB_VOLUMES 4u
+/* A generation names one volume on one insertion, never the reusable table index. */
+#define SRV_USB_VOLUMES 8u
 #define SRV_USB_RW 1u
 #define SRV_USB_RO 2u
 #define SRV_USB_BUSY 3u

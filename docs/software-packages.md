@@ -174,7 +174,7 @@ is outside the package manager's control.
 For host verification pass the pin as the only trusted key for its scope.
 A system policy can also replace the raw boot key at
 `initramfs/etc/srvpkg-system.pub`. Rebuild and deploy the trusted boot
-image after each change. Run `srvpkg system check` and replace or remove
+image after each manual pin change. Run `srvpkg system check` and replace or remove
 affected packages before returning to service. The live installer rejects
 revoked packages in proposed selections, including rollback. It can read
 old signed archives for repair and crash recovery. Include every installed
@@ -187,6 +187,53 @@ Each `rotate KEY` selects a previously unused key in the same encoding.
 Immediately preceding `keep SHA256` lines retain those exact archive bytes
 under the outgoing key. Each `revoke ID VERSION REVISION` bans that
 release under every signer in this publisher's history.
+
+### Follow a signed publisher feed
+
+For a publisher using SrvrAppRepo's signed distribution, obtain its
+`publisher.feed` and verify the initial SHA-256 independently. The original
+owner, repository root and HTTPS CA must also be trusted independently.
+For a configured HTTPS source, enroll a profile with the signed file
+instead of the manual policy.
+
+```sh
+srvpkg publisher-policy publisher.feed SHA256
+srvpkg update
+srvpkg revoked
+```
+
+For a live system, provision the signed system feed as
+`initramfs/etc/srvpkg-system.pub` with a matching `srvpkg-system.conf`.
+Run `srvpkg system update` and `srvpkg system list`. The newest accepted
+signed feed remains in the system repository store across boots. Protect
+the store, trusted boot image and profile keys against rollback.
+
+Manual and scheduled refreshes fetch `/publisher.feed` over HTTPS before
+catalog metadata. The package manager saves a verified decision even if
+the subsequent catalog download fails. A publisher cannot silently change
+authority or origin, drop existing decisions or reuse a sequence with
+different bytes. Do not delete the saved state. After authority recovery
+provision the newer, independently confirmed signed feed again. A raw
+manual pin cannot replace an enrolled feed.
+
+Automatic update checks try a newer release for an enrolled revoked
+package under normal source, dependency, hold and consent rules. Catalog
+refresh alone never grants permission to install software. Check
+`srvpkg revoked` or the Revoked entries in `srvpkg system list` after a
+failure. Repair manually or remove packages that remain affected.
+An expired feed blocks new installations. Refresh it before proceeding.
+Existing bans remain effective offline. Installed system commands and
+already running programs require separate containment by the operator.
+
+The envelope adds two LF-terminated ASCII lines to the policy above.
+`srvpkg-feed-v1 SIGNATURE` carries the lowercase hex Ed25519 signature
+over all subsequent bytes, starting with
+`srvpkg-update-v1 AUTHORITY SEQUENCE ISSUED EXPIRES ORIGIN`. The authority
+is a lowercase hex public key, the sequence is a positive 31-bit decimal
+integer, times use UTC `YYYY-MM-DDTHH:MM:SSZ` and the validity window is
+at most seven days. The origin is an HTTPS origin without a path.
+Refresh accepts the same signed bytes or a higher sequence with a
+nondecreasing issue time and an exact extension of the saved policy.
 
 ## Installing into a profile
 

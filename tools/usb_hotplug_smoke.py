@@ -178,6 +178,131 @@ def verify_fat16_ext(folder, originals):
     print("PASS four clean filesystems, persisted contents, unchanged workspace and journal-free disk")
 
 
+def partition_devices(folder, exfat):
+    """Four clean MBR volumes and a GPT with a hole and a read-only sibling."""
+    import binascii
+    from uuid import uuid4
+    from mk_usb_image import BASIC_DATA_TYPE, gpt_entry, gpt_header
+    from test_fat import create
+    from usb_four_trial import prepare, PREFIX
+    uuid, work = tree_workspace(folder)
+    proof = prepare(folder, PREFIX//512)
+    card, plain = folder/"card.img", folder/"plain.img"
+    create(card, 32)
+    subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-O", "^has_journal",
+                    "-b", "4096", plain, "32M"], check=True)
+    disk = folder/"gpt.img"
+    entries = bytearray(128*128)
+    first = 2048
+    regions = []
+    with disk.open("wb") as out:
+        for i, image in enumerate((card, None, plain, exfat)):
+            length = image.stat().st_size//512 if image else 2048
+            entries[128*i:128*(i+1)] = gpt_entry(BASIC_DATA_TYPE, uuid4(), first,
+                                                  first+length-1, "Test"+str(i))
+            if image:
+                out.seek(first*512)
+                with image.open("rb") as src:
+                    shutil.copyfileobj(src, out)
+            regions.append((first*512, length*512))
+            first += length
+        last = first+32
+        mbr = bytearray(512)
+        mbr[450] = 0xee
+        struct.pack_into("<II", mbr, 454, 1, last)
+        mbr[510:] = b"\x55\xaa"
+        out.seek(0)
+        out.write(mbr)
+        params = (128, binascii.crc32(entries), uuid4())
+        out.write(gpt_header(1, last, 34, last-33, 2, *params))
+        out.write(entries)
+        out.seek(first*512)
+        out.write(entries)
+        out.write(gpt_header(last, 1, 34, last-33, first, *params))
+    options = hub_options([("work", work, "1.3"), ("four", folder/"four.img", "1.4.2"),
+                           ("mixed", disk, "2")])
+    return uuid, options, (proof, regions, digest(work))
+
+
+def check_partitions(command, wait, remove, add, boot, proof):
+    def paths():
+        rows = command("usbmedia")
+        return dict(re.findall(r"path=(/usb[0-9]+) state=([0-9]+)", rows))
+
+    def mounts():
+        result = {}
+        for path, state in paths().items():
+            assert state in ("1", "2"), (path, state)
+            info = command("df "+path)
+            kind = re.search(r"type=(\w+)", info)[1]
+            if state=="2":
+                assert kind=="ext4" and "mode=ro" in info, info
+                kind = "plain"
+            else:
+                assert "mode=rw" in info, info
+            assert kind not in result, info
+            result[kind] = path
+        assert result.keys()==set(FAT16_EXT_PORTS)|{"plain","exfat","fat32"}, result
+        return result
+
+    assert "workspace: ready" in boot and "usb-trial:" not in boot
+    if "path=/usb7 state=" not in boot:
+        wait("path=/usb7 state=", 60)
+    found = mounts()
+    assert "mount snapshot entries=14 legacy=overflow" in command("run /sysabi --mounts")
+    assert "write: failed" in command("write "+found["plain"]+"/refused no")
+    name = proof[:12].decode()
+    command("run /fat/bin/sh", " $ ")
+    for kind, path in found.items():
+        if kind!="plain":
+            command(f"echo SrvrOS USB write check {kind} {name} > {path}/{name}", " $ ")
+    command("exit")
+    eject(command, found["ext3"])
+    states = paths()
+    for kind, path in found.items():
+        assert states[path]==("5" if kind in FAT16_EXT_PORTS else "2" if kind=="plain" else "1"), states
+    for kind in ("fat32","exfat"):
+        assert f"check {kind} {name}" in command(f"cat {found[kind]}/{name}")
+    remove("fourstick")
+    add("usb-storage", "again", "1.4.2", drive="four")
+    wait("path=/usb11 state=1", 60)
+    second = mounts()
+    for kind in FAT16_EXT_PORTS:
+        assert second[kind]!=found[kind]
+        assert "unknown USB volume" in command("eject "+found[kind])
+        assert f"check {kind} {name}" in command(f"cat {second[kind]}/{name}")
+    remove("again")
+    assert set(paths())=={found[k] for k in ("exfat","fat32","plain")}
+    eject(command, found["plain"])
+    assert list(paths().values())==["5"]*3
+    assert "state=ready" in command("workspace status")
+    assert "unmounted" in command("workspace unmount")
+    print("PASS seven simultaneous partitions, group eject, reinsertion, stale paths and surprise removal")
+
+
+def verify_partitions(folder, proof, regions, workspace_hash):
+    from usb_four_trial import verify
+    assert digest(folder/"work.img")==workspace_hash
+    verify(folder/"four.img", proof, written=True)
+    name = proof[:12].decode()
+    with (folder/"gpt.img").open("rb") as src:
+        for kind, (offset, size) in zip(("fat32","unused","plain","exfat"), regions):
+            src.seek(offset)
+            image = folder/(kind+"-after.img")
+            image.write_bytes(src.read(size))
+            if kind=="unused":
+                assert not any(image.read_bytes())
+            elif kind=="plain":
+                assert digest(image)==digest(folder/"plain.img")
+            elif kind=="fat32":
+                subprocess.run(["fsck.fat","-n",image], check=True)
+                assert subprocess.check_output(["mtype","-i",image,"::"+name])==f"SrvrOS USB write check fat32 {name}\n".encode()
+            else:
+                print(check_clean_image(image), end="")
+                assert ExfatFixture(image.read_bytes()).read(name)==f"SrvrOS USB write check exfat {name}\n".encode()
+    print("PASS GPT proof files, unchanged unsupported and read-only partitions and workspace")
+
+
 def eject(command, path):
     # The worker can finish just after the prompt, even in the same
     # serial packet. Match the complete response in a single receive loop.
@@ -373,12 +498,12 @@ def release_disk(qmp, drive, timeout=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","fat16-ext","late-writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing","trial-four","trial-four-mismatch"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","fat16-ext","partitions","late-writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing","trial-four","trial-four-mismatch"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
     parser.add_argument("--desktop", action="store_true")
-    parser.add_argument("--desktop-fs", choices=FAT16_EXT_PORTS, help="exercise Files with a clean FAT16 or ext disk")
+    parser.add_argument("--desktop-fs", choices=[*FAT16_EXT_PORTS, "partitions"], help="exercise Files with one volume or four partitions")
     parser.add_argument("--desktop-checked", action="store_true", help="exercise Files with the no-sync FAT12 fixture")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     args = parser.parse_args()
@@ -405,6 +530,10 @@ def main():
                 stream.truncate(1440*1024)
             subprocess.run(["mkfs.fat","-F","12","-s","1",disk],check=True)
             expand_fat12(disk)
+        elif args.desktop_fs=="partitions":
+            from usb_four_trial import prepare, PREFIX, LENGTH, MIB
+            prepare(folder, PREFIX//512)
+            disk = folder/"four.img"
         elif args.desktop_fs:
             format_fat16_ext(disk, args.desktop_fs)
         elif args.tree not in ("fat16-ext","trial-four","trial-four-mismatch"):
@@ -430,6 +559,8 @@ def main():
                 if args.tree=="trial-four-mismatch":
                     request = request[:-1] + bytes([request[-1]^1])
                     originals[disk] = digest(disk)
+            elif args.tree=="partitions":
+                uuid, devices, multi = partition_devices(folder, volume)
             elif args.tree=="fat16-ext":
                 uuid, devices, originals = fat16_ext_devices(folder)
             else:
@@ -534,6 +665,8 @@ def main():
                 boot = wait("srv> ",120)
                 if args.tree=="monitor":
                     check_monitor_tree(boot, command, wait)
+                elif args.tree=="partitions":
+                    check_partitions(command, wait, remove, add, boot, multi[0])
                 elif args.tree=="fat16-ext":
                     write_fat16_ext(command, wait, remove, add, boot)
                 elif args.tree in ("trial-four","trial-four-mismatch"):
@@ -542,7 +675,7 @@ def main():
                     marker = "usb-write: "+result
                     receipt = boot if marker in boot else wait(marker,90,prefix=boot)
                     assert receipt.count("usb-write: verified ")==(5 if success else 0), receipt[-900:]
-                    assert "verified="+str(4 if success else 0)+" inserted=1" in command("usbmedia")
+                    assert "verified="+str(4 if success else 0)+" inserted=4" in command("usbmedia")
                     eject(command, "/usb1")
                     assert "unmounted" in command("workspace unmount")
                 elif args.tree and args.tree.startswith("trial"):
@@ -573,27 +706,35 @@ def main():
                     qmp.call("blockdev-add",{"driver":"raw","node-name":"media",
                         "file":{"driver":"file","filename":str(disk)}})
                     add("usb-storage","stick",3,drive="media")
-                    inserted = wait("desktools: usb slot=0 generation=1 state=1",30)
+                    count = 4 if args.desktop_fs=="partitions" else 1
+                    inserted = wait(f"desktools: usb slot={count-1} generation={count} state=1",30)
                     if args.desktop_checked:
                         assert "usb-checked: mounted /usb1 " in inserted
                     shot("inserted")
-                    click(308,235)
-                    wait("files-location path=/usb1 ")
+                    for index in range(count):
+                        if index:
+                            click(571,235)  # Next volume
+                            time.sleep(.35)
+                        click(308,235)
+                        wait(f"files-location path=/usb{index+1} ")
+                        time.sleep(.3)
                     shot("opened")
                     click(700,553)
                     wait("file-result role=files op=4 status=0")
                     shot("created")
                     click(477,235)
-                    wait("desktools: usb slot=0 generation=1 state=5")
+                    closed = wait(f"desktools: usb slot={count-1} generation={count} state=5")
+                    for index in range(count):
+                        assert f"usb slot={index} generation={index+1} state=5" in closed, closed
                     shot("ejected")
                     remove("stick","desktools: usb slot=0 generation=0 state=0")
                     shot("removed")
                     add("usb-storage","stick",3,drive="media")
-                    wait("desktools: usb slot=0 generation=2 state=1",30)
+                    wait(f"desktools: usb slot={count-1} generation={2*count} state=1",30)
                     click(308,245)
                     # mke2fs includes lost+found in addition to the new folder.
-                    size = 256 if args.desktop_fs in ("ext2","ext3","ext4") else 128
-                    assert f"op=3 status=0 bytes={size}" in wait("files-location path=/usb2 ")
+                    size = 256 if args.desktop_fs in ("ext2","ext3","ext4","partitions") else 128
+                    assert f"op=3 status=0 bytes={size}" in wait(f"files-location path=/usb{2*count} ")
                     shot("reopened")
                     qmp.call("device_del",{"id":"stick"})
                     wait("files-location path=/fat/home ",after="desktools: usb slot=0 generation=0 state=0")
@@ -739,6 +880,9 @@ def main():
                 verify(disk, request, written=True)
             print("PASS", args.tree)
             return
+        if args.tree=="partitions":
+            verify_partitions(folder, *multi)
+            return
         if args.tree=="fat16-ext":
             verify_fat16_ext(folder, originals)
             return
@@ -748,6 +892,11 @@ def main():
             for path, original in originals.items():
                 assert digest(path)==original, path
             print("PASS all four disposable disks unchanged")
+        if args.desktop_fs=="partitions":
+            with disk.open("rb") as f:
+                f.seek(MIB+3*LENGTH)
+                disk = folder/"last.img"
+                disk.write_bytes(f.read(LENGTH))
         if args.desktop_fs and args.desktop_fs!="fat16":
             subprocess.run(["e2fsck", "-fn", disk], check=True)
             listing = subprocess.check_output(["debugfs", "-R", "ls -p /", disk])

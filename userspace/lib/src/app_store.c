@@ -321,8 +321,22 @@ static enum srv_bundle_result find_profile(const char *home, const char *id, str
 
 /* The policy is a local trust pin. A keep line binds precisely one archive
  * to the signer that was current immediately before a rotation. */
+/* Only srvpkg writes enrolled pins. Keep enforced revocations on launch
+ * even if a signed feed has since expired or the host is offline. */
+const char *srv_package_policy_body(const char *text) {
+    if (!strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) {
+        const char *sig = strchr(text, '\n');
+        const char *header = sig ? strchr(sig + 1, '\n') : NULL;
+        if (!header || header - text >= 640) return NULL;
+        text = header + 1;
+    }
+    return strlen(text) <= SRV_PUBLISHER_LIMIT ? text : NULL;
+}
+
 int srv_package_policy_select(const char *text, int system, const struct srv_package_receipt *receipt,
                               struct srv_publisher_selection *out) {
+    text = srv_package_policy_body(text);
+    if (!text) return 0;
     const char *prefix = system ? "srvpkg-policy-v1 system " : "srvpkg-policy-v1 profile ";
     size_t length = strlen(prefix);
     if (strncmp(text, prefix, length)) return 0;
@@ -373,18 +387,27 @@ int srv_package_policy_select(const char *text, int system, const struct srv_pac
     return !pending;
 }
 
+/* Losing the signed record must never silently re-enable a raw key. */
+int srv_package_feed_required(int keys, const char *owner) {
+    char marker[80];
+    struct stat st;
+    snprintf(marker, sizeof(marker), "%.64s.signed", owner);
+    return !fstatat(keys, marker, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT;
+}
+
 static int policy_allowed(const char *home, const struct srv_package_receipt *receipt) {
     int keys = srv_package_key_directory(home, 0);
     if (keys < 0) return errno == ENOENT;
     char name[80];
     snprintf(name, sizeof(name), "%s.policy", receipt->signer);
     int fd = openat(keys, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
-    int missing = errno == ENOENT;
+    int missing = fd < 0 && errno == ENOENT;
+    int required = srv_package_feed_required(keys, receipt->signer);
     close(keys);
-    if (fd < 0) return missing;
+    if (fd < 0) return missing && !required;
     struct stat st;
     int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
-        st.st_size <= SRV_PUBLISHER_LIMIT;
+        st.st_size <= SRV_FEED_LIMIT;
     char *text = ok ? malloc(st.st_size + 1) : NULL;
     size_t used = 0;
     while (text && used < (size_t)st.st_size) {
@@ -396,6 +419,7 @@ static int policy_allowed(const char *home, const struct srv_package_receipt *re
     struct srv_publisher_selection selection;
     if (text) text[used] = 0;
     ok = text && used == (size_t)st.st_size && !memchr(text, 0, used) &&
+        (!required || !strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) &&
         srv_package_policy_select(text, 0, receipt, &selection) && !selection.revoked;
     free(text);
     return ok;

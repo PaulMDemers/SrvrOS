@@ -154,6 +154,10 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
         const char *error = repo_load_ca(&src->ca, CA_READ);
         if (error) return error;
         docs->ca = src->ca;
+        if (update && src->feed) {
+            error = repo_system_feed(dir, docs, src->feed);
+            if (error) return error;
+        }
     }
 
     /* A saved step immediately revokes the previous root for installations,
