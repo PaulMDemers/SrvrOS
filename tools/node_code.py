@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Launch Srvr Code against real create-vite workspaces on a disposable disk."""
 import argparse
+import json
 from contextlib import contextmanager, nullcontext
 from http.client import RemoteDisconnected
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,6 +23,7 @@ from node_runtime_smoke import read_for
 
 MAIN = 'typed/src/main.ts'
 REACT = 'react-app/src/App.tsx'
+COUNTER = 'typed/src/counter.ts'
 
 
 def stage(args, tmp, volume, image):
@@ -40,8 +43,12 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs']:
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs']:
         files[name] = Path('userspace/code') / name
+    if args.silver:
+        config = tmp / 'project.json'
+        config.write_text(json.dumps({'files': [MAIN, REACT], 'trace': True}))
+        files['workspace.json'] = config
     commands = ['mkdir /code']
     for name, source in files.items():
         shutil.copyfile(source, tmp / name)
@@ -85,8 +92,20 @@ def live(app, qmp, name, chromium):
             'command-line': f'hostfwd_remove lan tcp:{LOCAL}:{port}'})
 
 
-def exercise(app, qmp, captures, chromium):
+def finish_editor(app, qmp, silver, timeout):
+    if silver:
+        app.wait(b'Code window closed', timeout=timeout)
+        launch = re.search(rb'desktop-launch: app=0 pid=(\d+)', app.data)
+        if not launch or b'desktop-bundle: launched id=srvros.code ' not in app.data:
+            raise RuntimeError('Silver did not launch Code.app')
+        app.wait(b'deskd: child-exit pid=' + launch[1] + b' status=0 ', timeout=60)
+        qmp.call('human-monitor-command', {'command-line': 'sendkey ctrl-alt-esc'})
+    app.finish(0, 'Code closed', timeout=timeout)
+
+
+def exercise(app, qmp, captures, chromium, silver):
     def shot(name):
+        time.sleep(.4)
         path = captures / (name + '.png')
         qmp.call('screendump', {'filename': str(path.resolve()), 'format': 'png'})
         if path.stat().st_size < 4096:
@@ -113,11 +132,53 @@ def exercise(app, qmp, captures, chromium):
 
     wait('Code main.ts 1 Checked')
     shot('start')
+    if silver:
+        # First Silver window starts at (32,64), with a 44px title bar.
+        px, py = 24, 56
+
+        def click(x, y):
+            nonlocal px, py
+            qmp.mouse(x - px, y - py)
+            qmp.mouse(0, 0, 1)
+            qmp.mouse(0, 0, 0)
+            px, py = x, y
+
+        click(108, 210)
+        wait('Browse typed')
+        click(108, 314)
+        wait('Browse src')
+        click(133, 366)
+        wait('Code counter.ts 1 Checked')
+        typein('x')
+        wait('Code counter.ts 2 Checked')
+        ctrl('w')
+        wait('Save or undo changes')
+        click(340, 177)
+        # The broken export in the unsaved tab must affect its importer.
+        wait('Code main.ts 1 Checked TS2459')
+        click(740, 177)
+        wait('Code counter.ts 2 Switched')
+        shot('tabs')
+        ctrl('z')
+        wait('Code counter.ts 3 Checked')
+        ctrl('w')
+        wait('Closed counter.ts')
+        before = len(app.data)
+        ctrl('tab')
+        deadline = time.monotonic() + 60
+        while b'Code main.ts 1 Checked' not in app.data[before:].splitlines():
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Ctrl Tab did not return to a clean main.ts')
+            app.data += read_for(app.serial, .4)
+        shot('project')
     typein('export const title: string = 1\n')
     wait('Checked TS2322')
     shot('typescript')
     qmp.key('f8')
-    qmp.key('f1')
+    if silver:
+        ctrl('i')  # F1 belongs to Silver Help.
+    else:
+        qmp.key('f1')
     wait('Hover const title: string')
     shot('hover')
     qmp.key('end')
@@ -149,18 +210,28 @@ def exercise(app, qmp, captures, chromium):
         ctrl('s')
         wait('Code App.tsx 19 Saved')
         shot('react')
-    # The default pointer starts in the middle of the 1280x800 framebuffer.
-    for down in (True, False):
-        qmp.call('input-send-event', {'events': [
-            {'type': 'btn', 'data': {'button': 'left', 'down': down}}]})
-        time.sleep(.1)
+    if silver:
+        # The heading can scroll the shorter Silver window. Fix the viewport
+        # origin before targeting the 14th visible row.
+        ctrl('home')
+        click(640, 510)
+    else:
+        # The full-screen pointer starts in the middle of the framebuffer.
+        for down in (True, False):
+            qmp.call('input-send-event', {'events': [
+                {'type': 'btn', 'data': {'button': 'left', 'down': down}}]})
+            time.sleep(.1)
     wait('Cursor 14:')
     ctrl('z')
     wait('Code App.tsx 20 Checked')
     ctrl('y')
     wait('Code App.tsx 21 Checked')
+    if silver:
+        click(1158, 84)  # Silver maximize control
+        time.sleep(1)
+        shot('maximized')
     ctrl('q')
-    app.finish(0, 'Code closed', timeout=180)
+    finish_editor(app, qmp, silver, 180)
     for name, version in [('main.ts', 83), ('App.tsx', 19)]:
         if f'Code {name} {version} Checked' not in app.data.decode().splitlines():
             raise RuntimeError(f'unresolved diagnostics for {name}')
@@ -177,8 +248,8 @@ def applications(serial, qmp, chromium):
 
 
 def test(args):
-    image = args.build / 'frontend-registry.exfat'
-    captures = args.build / 'code-captures'
+    image = args.build / ('silver.exfat' if args.silver else 'frontend-registry.exfat')
+    captures = args.build / ('silver-captures' if args.silver else 'code-captures')
     captures.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.build) as tmp:
         tmp = Path(tmp)
@@ -186,27 +257,32 @@ def test(args):
         if args.reopen:
             subprocess.run(['e2fsck', '-fn', volume], check=True)
             read(volume, '/code/code.mjs')
+            if args.silver:
+                read(volume, '/code/workspace.json')
         else:
             stage(args, tmp, volume, image)
-        original = {name: read(volume, '/' + name) for name in (MAIN, REACT)}
+        original = {name: read(volume, '/' + name) for name in (MAIN, REACT, COUNTER)}
         args.display = 'gtk' if args.interactive else 'none'
         with mounted(args, tmp, image, volume) as (serial, qmp):
             # The QEMU trace mode enables guest networking for the local
             # forward. A direct guest invocation defaults to loopback.
-            app = App(serial, f'/vol/code/code.mjs --trace /vol {MAIN} {REACT}')
+            app = (App(serial, '--bundle /fat/apps/Code.app', program='deskd') if args.silver else
+                   App(serial, f'/vol/code/code.mjs --trace /vol {MAIN} {REACT}'))
             if args.interactive:
                 port = expose_port(qmp, 5173)
                 print(f'Press F5 to serve the active project at http://{LOCAL}:{port}/', flush=True)
-                app.finish(0, 'Code closed', timeout=86400)
+                finish_editor(app, qmp, args.silver, 86400)
                 return
-            exercise(app, qmp, captures, args.chromium)
+            exercise(app, qmp, captures, args.chromium, args.silver)
 
         prefix = b"export const title: string = 'SrvrOS'\nexport const label = title.toUpperCase()\n"
         for name, first in [(MAIN, prefix), (REACT, b'\n')]:
             expected = first + original[name].replace(b'Get started', b'SrvrOS Get started', 1)
             if read(volume, '/' + name) != expected:
                 raise RuntimeError(f'unexpected saved contents of {name}')
-        print('Verified both source files after unmount', flush=True)
+        if read(volume, '/' + COUNTER) != original[COUNTER]:
+            raise RuntimeError('unintended edit to counter.ts')
+        print('Verified both source files and unchanged counter.ts after unmount', flush=True)
         with mounted(args, tmp, image, volume) as (serial, qmp):
             applications(serial, qmp, args.chromium)
         print('Graphical editor, development servers, builds and previews passed')
@@ -218,6 +294,7 @@ if __name__ == '__main__':
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--workspace', type=Path, help='retain the edited disk at a new path')
     parser.add_argument('--from-workspace', type=Path, help='copy a fresh M34 or M36 workspace')
+    parser.add_argument('--silver', action='store_true')
     parser.add_argument('--interactive', action='store_true', help='drive the editor in a QEMU GTK window')
     parser.add_argument('--reopen', action='store_true', help='open an existing editor disk in place')
     parser.add_argument('--chromium', type=Path)

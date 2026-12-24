@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, realpathSync } from 'node:fs'
-import { basename, dirname, relative, join } from 'node:path'
+import { basename, dirname, extname, relative, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
+import { Project } from './project.mjs'
 import { hit, view } from './view.mjs'
 
 function projectRoot (file) {
@@ -21,8 +22,11 @@ class Document {
     this.base = basename(this.path)
     this.folder = dirname(this.name)
     this.uri = pathToFileURL(this.path).href
-    this.react = this.name.endsWith('.tsx')
+    const info = statSync(this.path)
+    if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
+    this.language = ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' })[extname(this.path)]
     this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
+    if (this.saved.includes('\0')) throw new Error('Binary file')
     this.text = this.saved
     this.newline = this.text.includes('\r\n') ? '\r\n' : '\n'
     this.cursor = this.top = this.left = 0
@@ -81,16 +85,19 @@ class Document {
   }
 }
 
-const trace = process.argv[2] === '--trace'
-const [root, ...files] = process.argv.slice(trace ? 3 : 2)
+const silver = process.argv[2] === '--silver'
+const workspace = silver ? JSON.parse(readFileSync(join(process.argv[3], 'code/workspace.json'), 'utf8')) : null
+const trace = silver ? workspace.trace === true : process.argv[2] === '--trace'
+const [root, ...files] = silver ? [process.argv[3], ...workspace.files] : process.argv.slice(trace ? 3 : 2)
 if (!root || !files.length) throw new Error('Usage: node code.mjs WORKSPACE FILE.ts [FILE.tsx ...]')
 process.chdir(root)
 const docs = files.map(name => new Document(name))
-const folders = [...new Set(docs.map(doc => doc.project))].map(path =>
+const project = new Project([...new Set(docs.map(doc => doc.project))])
+const folders = project.entries.map(({ path }) =>
   ({ name: basename(path), uri: pathToFileURL(path).href }))
-const ui = { docs, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
-const screen = spawn(import.meta.dirname + '/screen', [], { stdio: ['pipe', 'pipe', 'inherit'] })
-const closed = once(screen, 'close')
+const ui = { docs, project, silver, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
+const screen = silver ? { stdin: process.stdout, stdout: process.stdin } : spawn(import.meta.dirname + '/screen', [], { stdio: ['pipe', 'pipe', 'inherit'] })
+const closed = silver ? [0] : once(screen, 'close')
 const events = createInterface({ input: screen.stdout })
 let painting = false
 let changed = false
@@ -140,7 +147,7 @@ async function toggle (doc) {
   const listening = new Promise(resolve => {
     lines.on('line', line => {
       if (line === 'SRVR_CODE_LISTENING') resolve(true)
-      else if (trace) console.log(line)
+      else if (trace) console.error(line)
     })
   })
   if (!await Promise.race([listening, session.closed.then(() => false)])) {
@@ -159,19 +166,19 @@ async function toggle (doc) {
 
 function schedule () {
   clearTimeout(timer)
-  if (!ui.online || stopping) return
+  if (!ui.online || stopping || !ui.active.language) return
   timer = setTimeout(() => check(ui.active).catch(report), 420)
 }
 
 async function check (doc) {
   const version = doc.version
   const results = await Promise.all(servers.map(s => s.request('textDocument/diagnostic', { textDocument: doc.id })))
-  if (version !== doc.version || stopping) return
+  if (version !== doc.version || stopping || !docs.includes(doc)) return
   doc.issues = results.flatMap(({ items }, index) => items.map(d => ({
     ...d, index, tag: (index ? 'Oxlint ' : 'TS') + d.code
   })))
   doc.checked = true
-  if (doc === ui.active && !ui.popup && ui.search === null) paint('Checked')
+  if (doc === ui.active && !project.focus && !ui.popup && ui.search === null) paint('Checked')
 }
 
 async function start () {
@@ -183,16 +190,47 @@ async function start () {
     servers = []
     throw failed.reason
   }
-  for (const doc of docs) {
-    for (const server of servers) {
-      server.notify('didOpen', { textDocument: {
-        ...doc.id, version: doc.version, languageId: doc.react ? 'typescriptreact' : 'typescript', text: doc.text
-      } })
-    }
-  }
+  for (const doc of docs) opened(doc)
   ui.online = true
   paint('Language servers ready')
   schedule()
+}
+
+function opened (doc) {
+  if (!doc.language) return
+  for (const server of servers) server.notify('didOpen', { textDocument: {
+    ...doc.id, version: doc.version, languageId: doc.language, text: doc.text
+  } })
+}
+
+function activate (doc, status = 'Switched') {
+  ui.active = doc
+  ui.search = ui.popup = null
+  project.focus = false
+  schedule()
+  paint(status)
+}
+
+function browse (usage) {
+  const file = project.navigate(usage)
+  if (!file) return paint('Browse ' + project.current.name)
+  let doc = docs.find(d => d.path === file)
+  if (!doc) {
+    doc = new Document(file)
+    if (doc.path !== file) throw new Error('Path changed. Refresh the folder.')
+    if (ui.online) opened(doc)
+    docs.push(doc)
+  }
+  activate(doc, 'Opened ' + doc.name)
+}
+
+function closeTab (doc) {
+  if (doc.dirty) return paint('Save or undo changes before closing this tab')
+  if (docs.length === 1) return paint('Use Ctrl Q to close the last tab')
+  if (ui.online && doc.language) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
+  const index = docs.indexOf(doc)
+  docs.splice(index, 1)
+  activate(doc === ui.active ? docs[Math.min(index, docs.length - 1)] : ui.active, 'Closed ' + doc.base)
 }
 
 function edit (doc, start, end, text, direction) {
@@ -204,18 +242,19 @@ function edit (doc, start, end, text, direction) {
     doc.redo.length = 0
     doc.replace(start, end, text)
   }
-  if (ui.online) {
+  if (ui.online && doc.language) {
     for (const server of servers) server.notify('didChange', {
       textDocument: { ...doc.id, version: doc.version }, contentChanges: [{ text: doc.text }]
     })
     schedule()
   }
-  paint(ui.online ? 'Checking...' : 'Starting...')
+  paint(!doc.language ? 'Edited' : ui.online ? 'Checking...' : 'Starting...')
 }
 
 async function command (doc, action) {
   const current = generation
   const params = { textDocument: doc.id, position: doc.position() }
+  if (!doc.language) return paint('Text file')
   if (!ui.online) return paint('Servers are starting')
   if (action === 'fix') {
     const lint = doc.issues.filter(d => d.index === 1)
@@ -267,10 +306,24 @@ function key (usage, code, modifiers) {
     }
     stopping = true
     clearTimeout(timer)
-    screen.stdin.end()
+    if (silver) screen.stdin.write('Q\n')
+    else screen.stdin.end()
     return
   }
   confirmExit = false
+  if (ctrl && usage === 26) return closeTab(doc)
+  if ((ctrl && usage === 43) || usage === 63) {
+    return activate(docs[(docs.indexOf(doc) + 1) % docs.length])
+  }
+  if (ctrl && usage === 5) {
+    ui.search = ui.popup = null
+    project.focus = !project.focus
+    return project.focus ? browse(0) : activate(doc)
+  }
+  if (project.focus) {
+    if (usage === 41) return activate(doc)
+    return browse(usage)
+  }
   if (ui.search !== null) {
     if (usage === 41 || usage === 40) { ui.search = null; return paint('Ready') }
     if (usage === 42) ui.search = ui.search.slice(0, -1)
@@ -292,10 +345,11 @@ function key (usage, code, modifiers) {
   const pos = doc.position()
   const at = doc.cursor
   if (ctrl) {
+    if (usage === 12) return command(doc, 'hover').catch(report)
     if (usage === 22) {
       if (!doc.dirty) return paint('Saved')
       doc.save()
-      if (ui.online) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
+      if (ui.online && doc.language) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
       return paint('Saved')
     }
     if (usage === 29 || usage === 28) return edit(doc, 0, 0, '', usage === 29 ? 'undo' : 'redo')
@@ -307,10 +361,6 @@ function key (usage, code, modifiers) {
   } else if (usage === 62) {
     if (!changingServer) changingServer = toggle(doc).catch(report).finally(() => { changingServer = null })
     return
-  } else if (usage === 63) {
-    ui.active = docs[(docs.indexOf(doc) + 1) % docs.length]
-    schedule()
-    return paint('Switched')
   } else if (usage === 65 && doc.issues.length) {
     const offsets = doc.issues.map(d => doc.offset(d.range.start)).sort((a, b) => a - b)
     doc.cursor = offsets.find(o => o > at) ?? offsets[0]
@@ -334,17 +384,35 @@ for await (const line of events) {
   const [type, a, b, c] = line.split(' ')
   if (type === 'S') { ui.width = +a; ui.height = +b; paint() }
   if (type === 'P') {
-    if (trace) console.log(stamp)
+    if (trace) console.error(stamp)
     painting = false
     if (changed) { changed = false; paint() }
   }
+  if (type === 'W' && !stopping) {
+    if (project.focus) browse(+a > 0 ? 81 : 82)
+    else key(+a > 0 ? 81 : 82, 0, 0)
+  }
   if (type === 'M' && !stopping) {
-    ui.pointer = { x: +a, y: +b }
+    if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++
       ui.search = ui.popup = null
       confirmExit = false
-      hit(ui, +a, +b)
+      const target = hit(ui, +a, +b)
+      try {
+        if (target?.tab) {
+          if (target.close) closeTab(target.tab)
+          else activate(target.tab)
+          continue
+        }
+        if (target?.entry !== undefined) {
+          project.select(target.entry)
+          project.focus = true
+          browse(40)
+          continue
+        }
+      } catch (error) { report(error); continue }
+      project.focus = false
       const { line, character } = ui.active.position()
       ui.status = 'Cursor ' + (line + 1) + ':' + (character + 1)
       if (!ui.active.checked) schedule()
@@ -361,9 +429,9 @@ await starting
 await changingServer
 if (vite) await stopVite()
 if (servers) {
-  for (const doc of docs) for (const s of servers) s.notify('didClose', { textDocument: doc.id })
+  for (const doc of docs) if (doc.language) for (const s of servers) s.notify('didClose', { textDocument: doc.id })
   await Promise.all(servers.map(s => s.close()))
 }
 const [exit] = await closed
 if (exit !== 0) throw new Error('Screen exited ' + exit)
-console.log('Code closed')
+console.error('Code closed')

@@ -32,6 +32,10 @@ def image(args):
             config.write('prefix=/vol/global\ncache=/vol/cache\n')
         extras = []
         disk = 'frontend-registry.exfat' if args.native_build else 'cli.exfat'
+        if args.silver:
+            disk = 'silver.exfat'
+            extras = [f'{name}={args.native_build}/userspace/{name}.elf' for name in ('deskd', 'deskclient', 'desktools', 'deskterm', 'deskfs', 'deskhelp', 'deskview', 'imageworker')]
+            extras.append(f'--bundle={args.build}/Code.app')
         if args.esbuild:
             disk = 'vite.exfat'
             notices = root / 'esbuild.app'
@@ -134,6 +138,7 @@ def main():
     services = build.add_mutually_exclusive_group()
     services.add_argument('--esbuild', type=Path)
     services.add_argument('--native-build', type=Path)
+    build.add_argument('--silver', action='store_true')
     build.set_defaults(run=image)
     check = commands.add_parser('test')
     check.add_argument('--build', type=Path, required=True)

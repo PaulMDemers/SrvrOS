@@ -2924,7 +2924,7 @@ the existing Oxlint 1.99.0 binding. Q35/KVM used 2 GiB RAM and a
 font atlases and canvas, blits changed bands to the framebuffer and
 forwards mouse and keyboard events. It owns the display for the session.
 Launch it from the monitor on a system without a running compositor.
-It does not open a Silver desktop window.
+For a window on the Silver desktop use the [M38 launch](#silver-desktop-and-project-tabs-m38).
 
 ### Running it on Linux
 
@@ -2989,8 +2989,8 @@ The [language client](../userspace/code/language.mjs) opens both servers
 over stdio and sends versioned buffer changes. It ignores stale diagnostic
 responses. The editor supports UTF-8 source with US keyboard input, a
 fixed-width font and simple token coloring. Completion inserts the selected
-label. Snippets, multi-file refactors and project browsing are outside
-this version. Saving replaces a file using a sibling temporary file.
+label. M38 adds project browsing and tabs to both modes. Snippets and
+multi-file refactors remain unsupported. Saving replaces a file using a sibling temporary file.
 Save refuses a file changed on disk or with multiple hard links.
 
 ### M37 verification
@@ -3027,6 +3027,107 @@ with 2 GiB RAM. QMP injected keyboard and mouse input and captured
 - A GTK session reopened a disposable copy of the saved disk, launched
   Vite from the editor and served the edited TypeScript module over the
   loopback forward. Ctrl Q and the final filesystem check passed.
+
+## Silver desktop and project tabs (M38)
+
+[Code.app](../userspace/code/manifest.json) opens a resizable Silver
+window. The [native client](../userspace/code/silver.c) publishes File,
+Edit and Project menus, receives the focused window's input and draws to
+a compositor surface. The Node editor owns the buffers, project tree,
+language clients and Vite sessions. Only the older full-screen launch
+takes over the framebuffer.
+
+### Launch
+
+From the repository root on Linux, choose a fresh workspace path.
+
+```sh
+make -j1 test-node-silver NODE_APP_FLAGS="--kvm --interactive --workspace build/node-linux/work38.ext2"
+```
+
+Add `--reopen` inside the flags to edit that same disk in place.
+For the automated test, omit `--interactive`, choose another disk and
+add `--chromium /path/to/chrome` for browser checks. As in M37,
+`--from-workspace` copies a pristine M34 or M36 installation instead
+of fetching dependencies again. The harness checks the template sources
+before staging the editor. Use trusted projects and a private network.
+Trace mode makes guest Vite reachable through a host loopback forward.
+
+With the Silver SDK image mounted at `/fat` and a staged workspace at
+`/vol`, start a desktop session from the monitor with
+
+```text
+run /fat/bin/deskd --bundle /fat/apps/Code.app
+```
+
+The explicit startup bundle goes through Silver's launch owner and
+manifest validation. This development image contains Node, npm, the
+Code bundle and a subset of desktop programs. The editor expects
+`/vol/code/code.mjs` and reads `/vol/code/workspace.json`. The
+`files` array lists initial paths relative to `/vol`. Each file's
+nearest package directory becomes a project root. The TypeScript and
+Oxlint executables come from `/vol/node_modules/.bin`. Set `trace`
+to false for ordinary guest loopback use.
+
+### Editing
+
+- Click folders to expand or collapse them. Click a file to open it
+  or select its existing tab. Ctrl B focuses the project tree. Use
+  arrows to navigate, Enter to open and Esc to return to the editor.
+- Click a tab, press F6 or use Ctrl Tab to switch. Each tab keeps
+  its own undo history, caret, scroll position and diagnostics. A star
+  marks unsaved edits. Ctrl W or the tab's close button closes a clean
+  tab. Save or undo edits before closing a dirty tab.
+- Ctrl I shows type information in Silver. F1 opens desktop Help.
+  Ctrl Space requests completion, F2 applies a quick fix and F8 moves
+  to the next problem. F5 starts or stops Vite. Stop the running
+  server before starting another project.
+- Ctrl Q closes Code. Repeat to discard unsaved edits. The QEMU runner
+  returns to the monitor and unmounts the disk after the editor quits.
+
+The [tree](../userspace/code/project.mjs) reads directories on expansion.
+Collapse and reopen to refresh. Links, .git, node_modules and dist are
+excluded. The editor accepts UTF-8 files up to 2 MiB. It opens TS, TSX,
+JS and JSX with the language servers and other files as plain text.
+Use a window of at least 650 by 400 logical pixels.
+
+### M38 verification
+
+The Linux run used SrvrOS `70c224c932be721f8063791d8fe078c1c3969602`
+plus the M38 changes with the same three companion pins as M37.
+Code.app's executable SHA-256 was
+`d7f7f8c773ce0f6f90e9fa88d76b48bd2df6556594b6e56133493cc03f2d3fe4`.
+The [QEMU runner](../tools/node_code.py) used Q35, KVM, 2 GiB RAM, a
+1280 by 800 display and a copy of the M36 public-registry workspace.
+It verified 30 original template files. Run
+`node --test tools/test_node_code.mjs` for the host tree and layout tests.
+
+- Silver admitted the validated bundle. The native client presented its
+  initial canvas before waiting for the JavaScript editor. Waiting for
+  Node to finish loading first had triggered Silver's client timeout.
+- QMP mouse events expanded typed/src and opened counter.ts in a third
+  tab. Breaking its export produced TS2459 in main.ts without saving.
+  Ctrl W refused the dirty tab. Switching back, undoing, closing and
+  returning to main.ts with Ctrl Tab cleared the import diagnostic.
+- TypeScript reported TS2322, returned the declared type on Ctrl I and
+  completed toUpperCase. Oxlint reported no-debugger in App.tsx and
+  F2 applied its fix. F5 started and stopped both Vite servers. Linux
+  Chromium verified a TypeScript reload and React Fast Refresh with
+  both counter clicks preserved.
+- After Ctrl Home, a mouse click reached line 14, column 31. Undo,
+  redo and window maximization retained the edited React document.
+  Both language servers exited successfully despite an EOF message
+  on TypeScript exit. Code and Silver returned zero. The unmounted
+  disk held both expected edits and the original counter.ts.
+- After reboot both projects passed their generated npm build scripts.
+  Vite reported 24.52 seconds for TypeScript and 23.59 seconds for React.
+  Chromium checked the edited headings and both counter clicks on each
+  production preview. Both read-only ext2 checks passed. The runner
+  retained guest screenshots in `build/node-linux/silver-captures/`.
+- A separate GTK session reopened a copy of the verified workspace.
+  Ctrl B and the arrows expanded react-app/src. F6 selected App.tsx.
+  The Silver Project menu displayed all five actions. Ctrl Q and the
+  final filesystem check passed.
 
 ## Historical runtime notes
 

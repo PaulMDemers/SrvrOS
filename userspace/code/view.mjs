@@ -11,8 +11,18 @@ const violet = 0xc3a2ff
 const danger = issue => issue.severity === 1 ? red : gold
 const tokens = /\/\/.*|['"][^'"]*['"]|<\/?[\w.-]+|\b(?:import|export|from|const|let|var|return|function|default|if|else|async|await|interface|type|class|new|true|false|null)\b|\b(?:number|boolean|string|void|[A-Z]\w*)\b|\b\d+\b|[\w$]+(?=\()|[{}()[\]]/g
 
-export function view ({ width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev }) {
-  const side = w >= 1060 ? 218 : 0
+function layout ({ width, height, docs, active, project }) {
+  const side = width >= 850 || project.focus ? 228 : 0
+  const count = Math.max(1, Math.floor((width - side) / 164))
+  const start = Math.max(0, docs.indexOf(active) - count + 1)
+  const tabs = docs.slice(start, start + count)
+  const tabWidth = Math.min(204, Math.floor((width - side) / tabs.length))
+  return { side, tabs, tabWidth, visible: Math.floor((height - 186) / 26) }
+}
+
+export function view (ui) {
+  const { width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev, project, silver } = ui
+  const { side, tabs, tabWidth, visible } = layout(ui)
   const x = side + 74
   const bottom = h - 158
   const rows = Math.floor((bottom - 100) / 23)
@@ -25,6 +35,12 @@ export function view ({ width: w, height: h, docs, active: doc, status, popup, o
     if (clean) commands.push(['T', color, x, y, font, clean].join(' '))
   }
   const label = (x, y, value, color = ink) => text(x, y, value, color, 1)
+  if (w < 650 || h < 400) {
+    rect(0, 0, w, h, panel)
+    label(14, 14, 'Enlarge to 650 x 400 to edit', teal)
+    label(14, 48, status)
+    return commands.join('\n') + '\nP\n'
+  }
   const lines = doc.text.split('\n')
   const { line: row, character: col } = doc.position()
   const top = doc.top = Math.max(0, Math.min(row, Math.max(doc.top, row - rows + 1)))
@@ -34,7 +50,7 @@ export function view ({ width: w, height: h, docs, active: doc, status, popup, o
   rect(18, 10, 30, 28, teal)
   text(23, 13, '<>', 0x0d2330)
   text(60, 10, 'Srvr Code', ink, 2)
-  label(238, 13, search === null ? doc.name : 'Find   ' + search + '|', search === null ? dim : teal)
+  label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - 470) / 10)), search === null ? dim : teal)
   for (const [i, name] of ['TypeScript', 'Oxlint'].entries()) {
     const sx = w - 230 + 131 * i
     rect(sx, 21, 7, 7, online ? teal : gold)
@@ -43,27 +59,40 @@ export function view ({ width: w, height: h, docs, active: doc, status, popup, o
   if (side) {
     rect(0, 48, side, h - 48, panel)
     rect(side - 1, 48, 1, h - 48, line)
-    label(20, 68, 'OPEN FILES', dim)
-    docs.forEach((d, i) => {
-      const y = 106 + i * 63
-      if (y + 62 > bottom - 84) return
-      if (d === doc) {
-        rect(0, y, side - 1, 58, 0x21334b)
-        rect(0, y, 3, 58, teal)
+    label(15, 59, 'PROJECTS', project.focus ? teal : dim)
+    label(157, 59, 'Ctrl B', dim)
+    project.top = Math.max(0, Math.min(project.index, Math.max(project.top, project.index - visible + 1)))
+    project.entries.slice(project.top, project.top + visible).forEach((entry, i) => {
+      const y = 92 + i * 26
+      const selected = project.focus && entry === project.current
+      const active = doc.path === entry.path
+      const indent = 12 + Math.min(5, entry.depth) * 13
+      if (selected || active) {
+        rect(0, y - 2, side - 1, 26, selected ? 0x27506a : 0x21334b)
+        rect(0, y - 2, 3, 26, teal)
       }
-      label(20, y + 5, (d.dirty ? '* ' : '') + d.base.slice(0, 19), d === doc ? teal : ink)
-      label(20, y + 29, d.folder.slice(0, 20), dim)
+      const dirty = docs.some(d => d.path === entry.path && d.dirty)
+      text(indent, y, entry.directory ? (entry.open ? '-' : '>') : dirty ? '*' : '', dirty ? gold : blue)
+      label(indent + 17, y, entry.name.slice(0, Math.floor((side - indent - 20) / 10)),
+        active ? teal : entry.directory ? blue : ink)
     })
-    for (const [i, hint] of [dev ? 'F5   Stop Vite' : 'F5   Start Vite', 'F6   Next file', 'F8   Next problem', 'Ctrl F   Find', 'Ctrl Q   Quit'].entries()) {
-      label(20, h - 199 + 30 * i, hint, dim)
-    }
+    rect(12, h - 95, side - 24, 1, line)
+    label(15, h - 86, dev || 'F5   Start Vite', dev ? teal : dim)
+    label(15, h - 61, 'F6   Next tab', dim)
   }
   rect(side, 48, w - side, 42, panel)
   rect(side, 88, w - side, 2, line)
-  text(side + 20, 59, doc.react ? 'TSX' : 'TS', doc.react ? teal : blue)
-  label(side + 68, 59, doc.base + (doc.dirty ? '   *' : ''))
-  label(w - 412, 59, dev || 'F5   Start Vite', dev ? teal : dim)
-  label(w - 185, 59, doc.dirty ? 'Unsaved changes' : 'Saved', doc.dirty ? gold : dim)
+  tabs.forEach((d, i) => {
+    const tx = side + i * tabWidth
+    const selected = doc === d
+    if (selected) {
+      rect(tx, 48, tabWidth, 42, 0x0e1625)
+      rect(tx, 48, tabWidth, 3, teal)
+    }
+    rect(tx + tabWidth - 1, 51, 1, 37, line)
+    text(tx + 12, 59, d.base.slice(0, Math.floor((tabWidth - 50) / 10)), selected ? ink : dim)
+    text(tx + tabWidth - 26, 59, d.dirty ? '*' : 'x', d.dirty ? gold : dim)
+  })
   for (let i = top; i < top + rows && i < lines.length; ++i) {
     const y = 99 + (i - top) * 23
     if (row === i) rect(side, y, w - side, 23, 0x1a2a41)
@@ -104,9 +133,10 @@ export function view ({ width: w, height: h, docs, active: doc, status, popup, o
     label(side + 96, y, tag.length > 24 ? tag.slice(0, 21) + '...' : tag, danger(issue))
     label(side + 346, y, issue.message.split('\n')[0])
   }
-  if (!doc.issues.length) label(side + 20, bottom + 44, doc.checked ? 'No issues found' : 'Checking document...', dim)
+  if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
   rect(0, h - 34, w, 34, 0x184a50)
-  label(16, h - 28, 'Ctrl S   Save      Ctrl Z   Undo      Ctrl Space   Complete      F1   Hover      F2   Fix', 0xd6fff7)
+  label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
+    'Ctrl S   Save      Ctrl W   Close tab      Ctrl Space   Complete      ' + (silver ? 'Ctrl I' : 'F1') + '   Hover      F2   Fix', 0xd6fff7)
   text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
   if (popup) {
     const items = popup.items.slice(0, 6)
@@ -132,12 +162,17 @@ export function view ({ width: w, height: h, docs, active: doc, status, popup, o
 }
 
 export function hit (ui, x, y) {
-  const side = ui.width >= 1060 ? 218 : 0
+  if (ui.width < 650 || ui.height < 400) return
+  const { side, tabs, tabWidth, visible } = layout(ui)
   const doc = ui.active
   const bottom = ui.height - 158
   if (x < side) {
-    const index = Math.floor((y - 106) / 63)
-    if (ui.docs[index] && 106 + index * 63 + 62 <= bottom - 84) ui.active = ui.docs[index]
+    const row = Math.floor((y - 90) / 26)
+    const entry = ui.project.top + row
+    if (row >= 0 && row < visible && ui.project.entries[entry]) return { entry }
+  } else if (y >= 48 && y < 90) {
+    const tab = tabs[Math.floor((x - side) / tabWidth)]
+    if (tab) return { tab, close: (x - side) % tabWidth >= tabWidth - 36 }
   } else if (y >= 99 && y < bottom) {
     const line = doc.top + Math.floor((y - 99) / 23)
     const character = doc.left + Math.max(0, Math.round((x - side - 74) / 10))
