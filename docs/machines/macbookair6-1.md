@@ -2,6 +2,16 @@
 
 ## Self-hosted developer tools
 
+### Native development follow-up
+
+Starting with the December 23 integration of SrvrOS `3a551e0d8` and
+SrvrPorts `8ff22f6`, extend native package builds, C debugging and ELF
+library loading. Investigate intermittent USB firmware and temporary
+file errors. Use isolated host tests and one Q35/KVM guest at a time
+with disposable data disks. No external USB storage is attached.
+The next checkpoint is a GitHub source rebuild and an offline reboot
+with the resulting tools. No physical acceptance is implied.
+
 ### Native development foundation
 
 Base SrvrOS `703cf65de` and SrvrPorts `88f7a4c4`. Expand development
