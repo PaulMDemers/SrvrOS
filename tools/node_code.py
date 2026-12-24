@@ -42,8 +42,8 @@ def stage(args, tmp, volume, image):
     check_cache(volume, generator(args))
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
-    files = {'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs']:
+    files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs']:
         files[name] = Path('userspace/code') / name
     if args.silver:
         config = tmp / 'project.json'
@@ -53,6 +53,7 @@ def stage(args, tmp, volume, image):
     for name, source in files.items():
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
+    commands.append('set_inode_field /code/pty mode 0100755')
     commands.append('set_inode_field /code/screen mode 0100755')
     subprocess.run(['debugfs', '-w', '-f', '-', volume.resolve()], cwd=tmp,
                    text=True, input='\n'.join(commands) + '\n', check=True)
@@ -118,7 +119,7 @@ def exercise(app, qmp, captures, chromium, silver):
     def typein(text):
         for ch in text:
             key = {' ': 'spc', '\n': 'ret', ':': 'semicolon', '=': 'equal', "'": 'apostrophe',
-                   '.': 'dot', '(': '9', ')': '0', ';': 'semicolon'}.get(ch, ch.lower())
+                   '.': 'dot', '-': 'minus', '(': '9', ')': '0', ';': 'semicolon'}.get(ch, ch.lower())
             qmp.key(key, ch.isupper() or ch in ':()')
 
     def wait(text):
@@ -129,6 +130,20 @@ def exercise(app, qmp, captures, chromium, silver):
         typein('Get')
         qmp.key('ret')
         typein('SrvrOS ')
+
+    def run_script(project, name, index):
+        qmp.key('f7')
+        wait('Scripts ' + project)
+        for _ in range(index):
+            qmp.key('down')
+        shot(project + '-scripts-' + name)
+        qmp.key('ret')
+        marker = f'npm run {name} {project} exit '
+        app.wait(marker.encode(), timeout=1200)
+        shot(project + '-' + name)
+        if (marker + '0').encode() not in app.data:
+            raise RuntimeError(f'{project} {name} failed')
+        qmp.key('f7')
 
     wait('Code main.ts 1 Checked')
     shot('start')
@@ -143,6 +158,23 @@ def exercise(app, qmp, captures, chromium, silver):
             qmp.mouse(0, 0, 0)
             px, py = x, y
 
+        qmp.key('f4')
+        wait('Terminal prompt typed')
+        typein('pwd\nnode -v\n')
+        wait('Terminal Node v')
+        shot('terminal')
+        typein('exit\n')
+        wait('Terminal typed exit 0')
+        qmp.key('f4')
+        ctrl('p')
+        typein('setupCounter')
+        wait('Search setupCounter ')
+        shot('search')
+        qmp.key('ret')
+        wait('Match typed/src/counter.ts:')
+        ctrl('w')
+        wait('Closed counter.ts')
+        click(340, 177)
         click(108, 210)
         wait('Browse typed')
         click(108, 314)
@@ -162,7 +194,7 @@ def exercise(app, qmp, captures, chromium, silver):
         ctrl('z')
         wait('Code counter.ts 3 Checked')
         ctrl('w')
-        wait('Closed counter.ts')
+        wait('Code App.tsx 1 Closed counter.ts')
         before = len(app.data)
         ctrl('tab')
         deadline = time.monotonic() + 60
@@ -196,6 +228,8 @@ def exercise(app, qmp, captures, chromium, silver):
         ctrl('s')
         wait('Code main.ts 83 Saved')
         shot('typescript-saved')
+    if silver:
+        run_script('typed', 'build', 1)
     qmp.key('f6')
     wait('Code App.tsx 1 Checked')
     typein('debugger;\n')
@@ -227,6 +261,8 @@ def exercise(app, qmp, captures, chromium, silver):
     ctrl('y')
     wait('Code App.tsx 21 Checked')
     if silver:
+        run_script('react-app', 'lint', 2)
+        run_script('react-app', 'build', 1)
         click(1158, 84)  # Silver maximize control
         time.sleep(1)
         shot('maximized')
@@ -237,13 +273,14 @@ def exercise(app, qmp, captures, chromium, silver):
             raise RuntimeError(f'unresolved diagnostics for {name}')
 
 
-def applications(serial, qmp, chromium):
+def applications(serial, qmp, chromium, built):
     for name in ['typed', 'react-app']:
         title = 'SrvrOS Get started'
-        build = npm(serial, name, 'build')
-        build.finish(0, timeout=1200)
-        if b'dist/index.html' not in build.data:
-            raise RuntimeError(f'missing build output for {name}')
+        if not built:
+            build = npm(serial, name, 'build')
+            build.finish(0, timeout=1200)
+            if b'dist/index.html' not in build.data:
+                raise RuntimeError(f'missing build output for {name}')
         serve(serial, qmp, name, 'preview', chromium, title=title)
 
 
@@ -284,7 +321,7 @@ def test(args):
             raise RuntimeError('unintended edit to counter.ts')
         print('Verified both source files and unchanged counter.ts after unmount', flush=True)
         with mounted(args, tmp, image, volume) as (serial, qmp):
-            applications(serial, qmp, args.chromium)
+            applications(serial, qmp, args.chromium, args.silver)
         print('Graphical editor, development servers, builds and previews passed')
 
 

@@ -1,3 +1,4 @@
+import { geometry } from './tools.mjs'
 // SrvrUI mono atlas has a 10px advance. Offsets from both servers are UTF-16.
 const ink = 0xe2e9f3
 const dim = 0x94a6bf
@@ -21,10 +22,10 @@ function layout ({ width, height, docs, active, project }) {
 }
 
 export function view (ui) {
-  const { width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev, project, silver } = ui
+  const { width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev, project } = ui
   const { side, tabs, tabWidth, visible } = layout(ui)
   const x = side + 74
-  const bottom = h - 158
+  const bottom = ui.panel ? geometry(w, h).top : h - 158
   const rows = Math.floor((bottom - 100) / 23)
   const cols = Math.floor((w - x - 26) / 10)
   const commands = []
@@ -119,25 +120,63 @@ export function view (ui) {
   }
   const cx = x + (col - left) * 10
   const cy = 99 + (row - top) * 23
-  rect(cx, cy + 1, 2, 20, teal)
+  if (!ui.panel) rect(cx, cy + 1, 2, 20, teal)
   rect(w - 8, 98 + Math.floor((bottom - 142) * top / lines.length), 4, 32, dim)
-  rect(side, bottom, w - side, 126, panel)
-  rect(side, bottom, w - side, 1, line)
-  label(side + 20, bottom + 8, 'PROBLEMS   ' + doc.issues.length, doc.issues.length ? gold : teal)
-  label(side + 172, bottom + 8, status, ink)
-  for (const [i, issue] of doc.issues.slice(0, 3).entries()) {
-    const y = bottom + 38 + i * 26
-    const start = issue.range.start
-    text(side + 20, y, (start.line + 1) + ':' + (start.character + 1), dim)
-    const tag = issue.tag.replace(/^Oxlint eslint\((.*)\)$/, 'Oxlint $1')
-    label(side + 96, y, tag.length > 24 ? tag.slice(0, 21) + '...' : tag, danger(issue))
-    label(side + 346, y, issue.message.split('\n')[0])
+  if (!ui.panel) {
+    rect(side, bottom, w - side, 126, panel)
+    rect(side, bottom, w - side, 1, line)
+    label(side + 20, bottom + 8, 'PROBLEMS   ' + doc.issues.length, doc.issues.length ? gold : teal)
+    label(side + 172, bottom + 8, status, ink)
+    for (const [i, issue] of doc.issues.slice(0, 3).entries()) {
+      const y = bottom + 38 + i * 26
+      const start = issue.range.start
+      text(side + 20, y, (start.line + 1) + ':' + (start.character + 1), dim)
+      const tag = issue.tag.replace(/^Oxlint eslint\((.*)\)$/, 'Oxlint $1')
+      label(side + 96, y, tag.length > 24 ? tag.slice(0, 21) + '...' : tag, danger(issue))
+      label(side + 346, y, issue.message.split('\n')[0])
+    }
+    if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
+    rect(0, h - 34, w, 34, 0x184a50)
+    label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
+      'Ctrl S   Save      Ctrl P   Search      F4   Terminal      F7   npm scripts      Ctrl Space   Complete', 0xd6fff7)
+    text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
+  } else {
+    const pane = ui.panel
+    const { columns, rows, top } = geometry(w, h)
+    const title = pane.kind === 'search' ? 'SEARCH' : pane.kind === 'scripts' ? 'NPM SCRIPTS' : pane.title
+    rect(0, top, w, h - top - 34, 0x0a111d)
+    rect(0, top, w, 36, 0x1c2940)
+    rect(0, top, 4, 36, teal)
+    label(18, top + 7, title.slice(0, 25), teal)
+    if (pane.kind === 'search') {
+      text(115, top + 7, pane.query.slice(-Math.floor((w - 435) / 10)) + '|')
+      label(w - 280, top + 7, pane.info, dim)
+    } else {
+      label(270, top + 7, pane.project, dim)
+      const state = pane.items ? 'Enter   Run' : pane.scroll ? 'History  +' + pane.scroll : pane.result || 'Running'
+      label(w - 194, top + 7, state, pane.result && pane.result !== 'exit 0' ? red : teal)
+    }
+    text(w - 34, top + 7, 'x', dim)
+    if (pane.items) {
+      const first = Math.max(0, pane.index - rows + 1)
+      if (!pane.items.length && pane.kind === 'scripts') label(18, top + 45, 'No scripts in package.json', dim)
+      pane.items.slice(first, first + rows).forEach((item, i) => {
+        const y = top + 42 + 22 * i
+        const selected = first + i === pane.index
+        const split = Math.min(45, Math.floor(columns * .48))
+        const name = pane.kind === 'scripts' ? item.name : item.name + ':' + item.line + ':' + item.column
+        if (selected) rect(0, y, w, 22, 0x254363)
+        text(18, y, name.slice(-split), selected ? teal : blue)
+        text(30 + split * 10, y, (item.snippet ?? item.command).slice(0, columns - split - 2), selected ? ink : dim)
+      })
+    } else {
+      pane.lines.slice(0, rows).forEach((line, i) => text(18, top + 42 + i * 22, line.slice(0, columns)))
+      if (pane.running && pane.y < rows && pane.x < columns) rect(18 + pane.x * 10, top + 43 + pane.y * 22, 2, 19, teal)
+    }
+    rect(0, h - 34, w, 34, 0x184a50)
+    label(16, h - 28, pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
+      (pane.kind === 'shell' ? 'F4' : 'F7') + '   Hide      Ctrl C   Interrupt      Shift Page Up / Down   History', 0xd6fff7)
   }
-  if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
-  rect(0, h - 34, w, 34, 0x184a50)
-  label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
-    'Ctrl S   Save      Ctrl W   Close tab      Ctrl Space   Complete      ' + (silver ? 'Ctrl I' : 'F1') + '   Hover      F2   Fix', 0xd6fff7)
-  text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
   if (popup) {
     const items = popup.items.slice(0, 6)
     const width = Math.min(w - x - 20, 540)
@@ -165,7 +204,15 @@ export function hit (ui, x, y) {
   if (ui.width < 650 || ui.height < 400) return
   const { side, tabs, tabWidth, visible } = layout(ui)
   const doc = ui.active
-  const bottom = ui.height - 158
+  const { top, rows } = geometry(ui.width, ui.height)
+  const bottom = ui.panel ? top : ui.height - 158
+  if (ui.panel && y >= top) {
+    if (y < top + 36 && x >= ui.width - 50) return { panel: true, close: true }
+    const row = Math.floor((y - top - 42) / 22)
+    const index = Math.max(0, ui.panel.index - rows + 1) + row
+    if (row >= 0 && row < rows && ui.panel.items?.[index]) return { panel: true, index }
+    return { panel: true }
+  }
   if (x < side) {
     const row = Math.floor((y - 90) / 26)
     const entry = ui.project.top + row

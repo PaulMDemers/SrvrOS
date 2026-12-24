@@ -4,7 +4,7 @@ $(NODE_RUNTIME_BUILD)/code-screen: userspace/code/screen.c userspace/code/drawin
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
 
 .PHONY: test-node-code
-test-node-code: node-frontend-registry-image $(NODE_RUNTIME_ISO) $(NODE_RUNTIME_BUILD)/code-screen
+test-node-code: node-frontend-registry-image $(NODE_RUNTIME_ISO) $(NODE_RUNTIME_BUILD)/code-screen $(NODE_RUNTIME_BUILD)/code-pty
 	$(PYTHON) tools/node_code.py --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
 
@@ -19,6 +19,11 @@ node-silver-image: node-esbuild node-tsgolint node-oxlint $(NODE_RUNTIME_BUILD)/
 	$(PYTHON) tools/node_npm_exec.py image --build $(NODE_RUNTIME_BUILD) --npm $(V8_SRC)/deps/npm \
 	    --sh $(USER_SH) --env $(USER_ENV) --app $(NODE_RUNTIME_PORT)/npm/cli --native-build build --silver
 
-test-node-silver: node-silver-image $(NODE_RUNTIME_ISO) $(NODE_RUNTIME_BUILD)/code-screen
+test-node-silver: node-silver-image $(NODE_RUNTIME_ISO) $(NODE_RUNTIME_BUILD)/code-screen $(NODE_RUNTIME_BUILD)/code-pty
 	$(PYTHON) tools/node_code.py --silver --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+$(NODE_RUNTIME_BUILD)/code-pty: userspace/code/pty.c $(DESK_WIDGETS_A) $(USER_LIB_A) $(USER_CRT0_OBJ) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -c $< -o $@.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(DESK_WIDGETS_A) $(USER_LIB_A) -o $@

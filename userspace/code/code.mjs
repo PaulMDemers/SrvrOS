@@ -5,7 +5,8 @@ import { basename, dirname, extname, relative, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
-import { Project } from './project.mjs'
+import { terminal, scripts } from './tools.mjs'
+import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
 
 function projectRoot (file) {
@@ -92,7 +93,8 @@ const [root, ...files] = silver ? [process.argv[3], ...workspace.files] : proces
 if (!root || !files.length) throw new Error('Usage: node code.mjs WORKSPACE FILE.ts [FILE.tsx ...]')
 process.chdir(root)
 const docs = files.map(name => new Document(name))
-const project = new Project([...new Set(docs.map(doc => doc.project))])
+const roots = [...new Set(docs.map(doc => doc.project))]
+const project = new Project(roots)
 const folders = project.entries.map(({ path }) =>
   ({ name: basename(path), uri: pathToFileURL(path).href }))
 const ui = { docs, project, silver, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
@@ -178,7 +180,7 @@ async function check (doc) {
     ...d, index, tag: (index ? 'Oxlint ' : 'TS') + d.code
   })))
   doc.checked = true
-  if (doc === ui.active && !project.focus && !ui.popup && ui.search === null) paint('Checked')
+  if (doc === ui.active && !ui.panel && !project.focus && !ui.popup && ui.search === null) paint('Checked')
 }
 
 async function start () {
@@ -204,6 +206,7 @@ function opened (doc) {
 }
 
 function activate (doc, status = 'Switched') {
+  ui.panel = null
   ui.active = doc
   ui.search = ui.popup = null
   project.focus = false
@@ -214,6 +217,11 @@ function activate (doc, status = 'Switched') {
 function browse (usage) {
   const file = project.navigate(usage)
   if (!file) return paint('Browse ' + project.current.name)
+  const doc = openFile(file)
+  activate(doc, 'Opened ' + doc.name)
+}
+
+function openFile (file) {
   let doc = docs.find(d => d.path === file)
   if (!doc) {
     doc = new Document(file)
@@ -221,7 +229,7 @@ function browse (usage) {
     if (ui.online) opened(doc)
     docs.push(doc)
   }
-  activate(doc, 'Opened ' + doc.name)
+  return doc
 }
 
 function closeTab (doc) {
@@ -293,6 +301,92 @@ function find (doc, next) {
   paint(match >= 0 ? 'Found ' + query : 'No match')
 }
 
+let shell, task
+let searchTimer
+
+function panelUpdate (panel, status) {
+  if (stopping) return
+  if (trace && panel.kind === 'shell' && panel.lines.length) {
+    // Only trace readiness and version output, never shell commands or history.
+    if (!panel.prompt && panel.lines.some(line => line.endsWith(' $'))) {
+      panel.prompt = true
+      console.error('Terminal prompt ' + panel.project)
+    }
+    const version = panel.lines.find(line => /^v\d+\.\d+\.\d+$/.test(line))
+    if (version && !panel.version) {
+      panel.version = version
+      console.error('Terminal Node ' + version)
+    }
+  }
+  if (ui.panel === panel) paint(status)
+  else if (status) paint(status)
+}
+
+function showPanel (panel, message) {
+  clearTimeout(searchTimer)
+  ui.popup = ui.search = null
+  project.focus = false
+  ui.panel = panel
+  paint(message)
+}
+
+function queryProjects (panel) {
+  const query = panel.query
+  clearTimeout(searchTimer)
+  panel.index = 0
+  panel.items = []
+  panel.info = query ? 'Searching...' : 'Type to search all projects'
+  paint(panel.info)
+  if (!query) return
+  const cancelled = () => stopping || panel !== ui.panel || panel.query !== query
+  search(roots, docs, query, cancelled).then(({ matches, skipped, capped }) => {
+    if (cancelled()) return
+    panel.items = matches
+    panel.info = matches.length + (capped ? '+' : '') + ' matches' + (skipped ? '    ' + skipped + ' skipped' : '')
+    paint('Search ' + query + ' ' + panel.info)
+  }).catch(error => {
+    if (!cancelled()) { panel.info = error.message; report(error) }
+  })
+}
+
+function selectItem (panel) {
+  const item = panel.items[panel.index]
+  if (!item) return
+  if (panel.kind === 'scripts') {
+    if (task?.running) return showPanel(task, 'A script is running')
+    task = terminal(ui, panel.cwd, item.name, panelUpdate)
+    return showPanel(task, 'Running ' + task.title + ' ' + task.project)
+  }
+  const doc = openFile(item.file)
+  if (!doc.text.startsWith(panel.query, item.at)) return queryProjects(panel)
+  doc.cursor = item.at
+  activate(doc, 'Match ' + item.name + ':' + item.line + ':' + item.column)
+}
+
+function panelKey (panel, usage, code, modifiers, char) {
+  if (!panel.items) {
+    if (usage === 41 && !panel.running) return showPanel(null, 'Ready')
+    if ((modifiers & 0x22) && (usage === 75 || usage === 78)) panel.page(usage === 75)
+    else panel.send(usage, code, modifiers)
+    return
+  }
+  if (usage === 41) return showPanel(null, 'Ready')
+  if (usage === 40) return selectItem(panel)
+  if (usage === 81 || usage === 82) {
+    const count = panel.items.length
+    if (count) panel.index = (panel.index + (usage === 81 ? 1 : -1) + count) % count
+    return paint()
+  }
+  if (panel.kind === 'search' && (usage === 42 || char)) {
+    panel.query = usage === 42 ? panel.query.slice(0, -1) : panel.query + char
+    panel.items = []
+    panel.info = 'Searching...'
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => queryProjects(panel), 200)
+    paint()
+  }
+}
+
 // SrvrOS key events use USB HID usages, including on PS/2.
 function key (usage, code, modifiers) {
   const doc = ui.active
@@ -300,9 +394,9 @@ function key (usage, code, modifiers) {
   const char = code >= 32 ? String.fromCodePoint(code) : ''
   generation++
   if (ctrl && usage === 20) {
-    if (!confirmExit && docs.some(d => d.dirty)) {
+    if (!confirmExit && (docs.some(d => d.dirty) || task?.running || shell?.running)) {
       confirmExit = true
-      return paint('Unsaved edits. Ctrl Q again to discard.')
+      return showPanel(null, 'Ctrl Q again to discard edits and stop sessions')
     }
     stopping = true
     clearTimeout(timer)
@@ -311,6 +405,22 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (usage === 61 || (ctrl && usage === 53)) {
+    if (ui.panel === shell && shell) return showPanel(null, 'Ready')
+    if (!shell?.running) shell = terminal(ui, doc.project, null, panelUpdate)
+    return showPanel(shell, 'Terminal ' + shell.project)
+  }
+  if (usage === 64) {
+    if (ui.panel?.kind === 'npm' || ui.panel?.kind === 'scripts') return showPanel(null, 'Ready')
+    if (task && (task.running || (modifiers & 0x22))) return showPanel(task, task.title)
+    const items = scripts(doc.project)
+    return showPanel({ kind: 'scripts', cwd: doc.project, items, index: 0, project: basename(doc.project) },
+      'Scripts ' + basename(doc.project) + ' ' + items.map(i => i.name).join(' '))
+  }
+  if (ctrl && (usage === 19 || (usage === 9 && (modifiers & 0x22)))) {
+    return showPanel({ kind: 'search', query: '', items: [], index: 0, info: 'Type to search all projects' }, 'Project search')
+  }
+  if (ui.panel) return panelKey(ui.panel, usage, code, modifiers, char)
   if (ctrl && usage === 26) return closeTab(doc)
   if ((ctrl && usage === 43) || usage === 63) {
     return activate(docs[(docs.indexOf(doc) + 1) % docs.length])
@@ -382,14 +492,16 @@ function key (usage, code, modifiers) {
 const starting = start().catch(report)
 for await (const line of events) {
   const [type, a, b, c] = line.split(' ')
-  if (type === 'S') { ui.width = +a; ui.height = +b; paint() }
+  if (type === 'S') { ui.width = +a; ui.height = +b; shell?.resize(); task?.resize(); paint() }
   if (type === 'P') {
     if (trace) console.error(stamp)
     painting = false
     if (changed) { changed = false; paint() }
   }
   if (type === 'W' && !stopping) {
-    if (project.focus) browse(+a > 0 ? 81 : 82)
+    if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
+    else if (ui.panel) ui.panel.page(+a < 0)
+    else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
   if (type === 'M' && !stopping) {
@@ -400,6 +512,15 @@ for await (const line of events) {
       confirmExit = false
       const target = hit(ui, +a, +b)
       try {
+        if (target?.panel) {
+          if (target.close) showPanel(null, 'Ready')
+          else if (target.index !== undefined) {
+            ui.panel.index = target.index
+            selectItem(ui.panel)
+          }
+          continue
+        }
+        ui.panel = null
         if (target?.tab) {
           if (target.close) closeTab(target.tab)
           else activate(target.tab)
@@ -425,6 +546,8 @@ for await (const line of events) {
 }
 stopping = true
 clearTimeout(timer)
+clearTimeout(searchTimer)
+await Promise.all([shell?.close(), task?.close()])
 await starting
 await changingServer
 if (vite) await stopVite()

@@ -19,7 +19,9 @@ static const struct desk_menu_item menu[] = {
     {29, 0, "Undo", "Ctrl Z"}, {28, 0, "Redo", "Ctrl Y"}, {9, 0, "Find", "Ctrl F"},
     {0, DESK_MENU_HEADING, "Project", ""},
     {58, 0, "Show Type", "Ctrl I"}, {59, 0, "Quick Fix", "F2"},
-    {62, 0, "Toggle Vite", "F5"}, {63, 0, "Next Tab", "F6"}, {65, 0, "Next Problem", "F8"}
+    {62, 0, "Toggle Vite", "F5"}, {63, 0, "Next Tab", "F6"}, {65, 0, "Next Problem", "F8"},
+    {61, 0, "Terminal", "F4"}, {64, 0, "Run npm Script", "F7"},
+    {19, 0, "Search Projects", "Ctrl P"}
 };
 
 static int dispatch(int fd, struct desk_packet *p) {

@@ -3129,6 +3129,97 @@ It verified 30 original template files. Run
   The Silver Project menu displayed all five actions. Ctrl Q and the
   final filesystem check passed.
 
+## Integrated terminal, npm and workspace search (M39)
+
+The Silver editor now opens tools in a panel below the active document.
+Use a trusted project. Both the shell and npm scripts run as your guest
+user. Use the same [Silver launch](#silver-desktop-and-project-tabs-m38)
+with a new workspace to stage the updated editor and PTY helper. Reopening
+an older disk preserves the version of the editor installed on that disk.
+
+| Shortcut | Action |
+| --- | --- |
+| F4 or Ctrl + backtick | Open or hide the shell |
+| F7 | List the active package's npm scripts, show a running task or hide the panel |
+| Shift F7 | Recall the most recent task from the editor |
+| Ctrl C | Interrupt a foreground command in the focused terminal |
+| Shift Page Up / Down | Review terminal or task output |
+| Ctrl P or Ctrl Shift F | Search across all workspace projects |
+| Up / Down, Enter | Choose a match or script, then open or run it |
+| Esc | Dismiss search, the script picker or a completed task |
+
+Clicking a result or script selects and activates it. Clicking the editor
+or the panel close control hides the panel. A hidden shell keeps its
+working directory, even across editor tab changes. Type `exit` to end it.
+A new shell starts in the active file's package. Ctrl Q asks for confirmation
+when a shell, task or dirty buffer is present. Confirming hangs up the PTYs.
+
+The [PTY helper](../userspace/code/pty.c) starts the real SrvrOS shell or
+npm launcher in a foreground process group. It uses SrvrUI's VT parser and
+keyboard encoder, updates the PTY dimensions with the editor and sends
+Unicode cells to [Node](../userspace/code/tools.mjs). The display uses
+monochrome fixed-width cells with up to 576 rows including scrollback.
+One shell and one npm task can run independently. Script names are passed
+as individual arguments to `npm run --` from the package directory.
+The picker reads package.json on disk. Save edits before building. F5
+continues to control the dedicated Vite server and its QEMU port forward.
+
+[Search](../userspace/code/project.mjs) matches case-sensitive literal text
+and uses open buffers in preference to disk, including unsaved edits.
+Results show the path, one-based line, UTF-16 column and a snippet.
+The first 200 matches are shown. Directory traversal skips links, .git,
+node_modules and dist. Binary files, invalid UTF-8 and files over 2 MiB
+are skipped. Searches are debounced and superseded results are ignored.
+
+### M39 verification
+
+Linux used SrvrOS `b0b76908cbfaf117e0463be13e2dbb37b70418cf`
+plus the M39 changes and the M37 companion revisions. The end-to-end
+run used Q35/KVM with 2 GiB RAM and a fresh copy of the verified M36
+installation. It checked 30 unmodified template files before editing.
+To repeat with the SDK image and guest binaries already built, use
+
+```sh
+python3 tools/node_code.py --silver --kvm --build build/node-linux \
+  --app ports/srvros/node/linux/runtime/npm/react --iso build/node-linux/virtio.iso \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new39.ext2 \
+  --chromium /path/to/chrome
+```
+
+- Through QMP input the shell ran `pwd` and `node -v` in /vol/typed,
+  reported v24.16.0 and exited zero. Project search found three
+  setupCounter matches and opened counter.ts at line 1, column 17.
+- TypeScript flagged an unsaved broken export in its importer and
+  supplied hover and completion. Oxlint detected and fixed no-debugger.
+  Linux Chromium verified a Vite reload and React Fast Refresh with
+  the same window and counter state.
+- The F7 picker ran the TypeScript build and the React lint and build
+  scripts in their package directories. All three returned zero.
+  Code and Silver exited zero. The TypeScript server logged its known
+  EOF message on exit. Both edits and the unchanged counter.ts matched
+  after unmount. After reboot the runner served those builds directly
+  with npm preview and Chromium checked both headings and counters.
+  Both read-only ext2 checks passed.
+
+- A separate GTK run used a copy of that disk with the final terminal
+  history changes. It located a unique unsaved match, undid all ten
+  inserted characters and checked clean diagnostics. The shell returned
+  status 7 on request. Shift Page Up displayed earlier output after exit.
+  React lint completed with status zero after hiding the task and
+  switching to main.ts. The source files and production HTML matched
+  the earlier disk after unmount. All seven host tests passed.
+  The final PTY executable's SHA-256 was
+  `498b3d9f6122996b29820483999224a9e82e3f2964526d0ce4068ff218623031`.
+
+To resume a retained Silver workspace, substitute its path for the
+local verification disk below. This edits the disk in place.
+
+```sh
+python3 tools/node_code.py --silver --kvm --interactive --reopen \
+  --build build/node-linux --app ports/srvros/node/linux/runtime/npm/react \
+  --iso build/node-linux/virtio.iso --workspace build/node-linux/m39/editor.ext2
+```
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
