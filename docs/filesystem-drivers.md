@@ -12,6 +12,21 @@ original nine-entry buffer and returns a version 1 snapshot when it fits.
 If the visible list is larger it returns `SRV_ERR_OVERFLOW` and leaves the
 old buffer unchanged. Entry layout, syscall number and paths are unchanged.
 
+## Automatic USB writes
+
+At startup and on insertion, Files and the shell can write to clean FAT12,
+FAT16, FAT32, portable exFAT, ext2, ext3 and ext4 volumes. The removable
+media service checks the transport and asks the driver to validate the
+volume. Readable volumes that fail the additional write checks stay
+read-only. Use `df /usbN` to check the mode and eject before unplugging.
+See [USB storage](usb-storage-2026-10-17.md) for device limits and the
+specific FAT12 exception for a device without cache synchronization.
+
+Discovery never performs journal recovery or orphan cleanup. A validated
+pending FAT or ext2 transaction can expose its committed view read-only.
+Ext3 and ext4 volumes that need recovery are refused. Explicit writable
+mounts can perform recovery and may change the device during mount.
+
 ## Storage commands at the `srv>` monitor
 
 Run `block` to find a device and `filesystems` to see registered driver names,
@@ -178,9 +193,9 @@ cat /vol/README
 unmount /vol
 ```
 
-Both normal and removable mounts are read-only, including on write-enabled
-devices. The driver provides no repair, boot-image or workspace
-hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
+Manual mounts default to read-only. Removable ext2 mounts can be
+writable after transport and ownership checks. The driver provides no
+repair, boot-image or workspace hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
 `SRV_MOUNT_READONLY` for read-only mounts. Free blocks come from the volume.
 Available blocks are zero unless the mount accepts writes.
 
@@ -205,7 +220,7 @@ directory data and 1,048,576 mapped logical blocks including holes. The mountpoi
 in 1,023 bytes. The ext3 and ext4 mount limit remains 4,096 nodes.
 The four-volume budget is shared across all drivers.
 
-### Opt-in ext2 writes
+### Ext2 writes and explicit recovery
 
 Use a disposable volume on a device with writes enabled and reliable parent
 flushes. A writable mount replays a pending SrvrOS transaction before use.
@@ -316,12 +331,12 @@ cat /vol/README
 unmount /vol
 ```
 
-Normal and removable mounts always report `type=ext3 mode=ro`.
-They never replay or clear a journal. If the volume needs recovery,
-they refuse the mount. The mount snapshot uses `SRV_MOUNT_EXT3` and
+Manual mounts default to read-only. Removable ext3 mounts can be
+writable with a clean internal journal. Neither discovery nor an ordinary
+manual mount replays or clears an existing journal. The mount snapshot uses `SRV_MOUNT_EXT3` and
 sets `SRV_MOUNT_READONLY` for read-only mounts.
 
-### Opt-in writes and recovery
+### Ext3 writes and explicit recovery
 
 On a write-enabled device use an explicit writable mount to allow
 recovery and mutation. This may change the disk during the mount.
@@ -468,7 +483,7 @@ checks read-only disk hashes, recovery, writes and remounts in QEMU.
 
 ## Ext4 media
 
-SrvrOS mounts clean ext4 volumes read-only by default. Select the driver with
+Manual ext4 mounts default to read-only. Select the driver with
 `mount ext4 usb0 /vol` or use automatic detection with `mount usb0 /vol`.
 
 ```text
@@ -479,8 +494,9 @@ cat /vol/README
 unmount /vol
 ```
 
-Normal and removable mounts stay read-only on write-enabled devices.
-These mounts report zero available blocks and refuse media requiring
+Automatic USB writes require a clean internal journal and successful
+validation. Supported ext4 volumes without a journal stay read-only.
+Read-only mounts report zero available blocks and refuse media requiring
 recovery. Boot image and authenticated workspace admission remain unsupported.
 
 ### Writable ext4 and recovery
@@ -785,9 +801,9 @@ managed workspace selection remain exFAT-specific.
 ### FAT writes
 
 At startup and after insertion, USB discovery requests write access to
-clean FAT12 and FAT32 volumes. A readable volume that fails the stricter
-write checks stays read-only. Automatic FAT16 and ordinary manual FAT
-mounts stay read-only. Check the resulting mode with `df /usbN`.
+clean FAT12, FAT16 and FAT32 volumes. A readable volume that fails the
+stricter write checks stays read-only. Manual FAT mounts default to
+read-only. Check the resulting mode with `df /usbN`.
 
 For an explicit writable mount on a device already enabled for writes,
 use the matching type. A disposable FAT16 session might begin with

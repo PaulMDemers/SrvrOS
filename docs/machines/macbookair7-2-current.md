@@ -3,6 +3,98 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 physical USB regression after integration
+
+Release `46036055a8525b25` from `c2a077f08` passed on the MacBookAir7,2
+in session `000663687edf7bc1-00` with the integration pins below.
+SrvrOS wrote `SR798C37.TXT` to each existing FAT16, ext2, ext3 and
+ext4 partition on one spare. Every flush, unmount, cache drop, remount
+and readback passed. All three drives ejected cleanly.
+
+Ubuntu verified both sets of proof files, the four filesystems, the
+FAT12 and exFAT controls, workspace, EFI trace and saved snapshots.
+The default remained Ubuntu with no one-shot pending. This trial used
+the automated write diagnostic with all hubs attached throughout.
+See `evidence/usb-hotplug/four-merged-20261224` in the parent workspace.
+
+## December 24 USB branch integration
+
+Merge `83c530391` brought `main` at `f2174866f` into
+`device/macbookair7-2/usb-fat16-ext` with Ports `6dceca0e9`,
+Apps `6815962d0` and UI `290014624`. The kernel sources match
+the physical run below. This build was tested on the host and in QEMU only.
+
+* Host filesystem, USB storage, xHCI lifecycle, Files, workspace,
+  package, system pin and boot-tool checks passed. FAT and ext recovery
+  tests passed 13,404 interruption and replay cases.
+* All 21 QEMU USB runs passed. These included the seven cases in
+  `make usb-hotplug-smoke`, Files edits on all four formats, checked
+  FAT12 writes and removal, both write trials and their refusal cases.
+  The exFAT drive reappeared after a 45-second insertion delay behind
+  nested hubs, retained its first file and accepted a second write.
+* The first run used a restrictive umask that made the Air6,2 ext4
+  fixture's public directory private. The full build and host checks
+  passed with the workspace's usual `0002` umask.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-merge-20261224` in the parent workspace.
+
+## December 24 physical FAT16 and ext readback
+
+**All four formats passed on the MacBookAir7,2.** Release
+`4627a0348de5fc02` from `91460f172` ran session
+`000663679b2ed3c2-00` using the pins below. The opt-in diagnostic
+tested one 29.3 GiB spare with four 32 MiB primary partitions. It
+rotated the same `/usb2` mount through each partition using the normal
+removable admission checks. Each write was flushed, unmounted and
+read back after dropping the block cache and remounting.
+
+| Partition | File | Bytes | Ubuntu check after reboot |
+| --- | --- | ---: | --- |
+| FAT16 | `SRA1A681.TXT` | 42 | Clean, contents matched |
+| ext2 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext3 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext4 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+
+All three removable drives ejected safely at shutdown. Ubuntu verified
+the saved snapshots, EFI trace, installed release, recovery image and
+default boot selection. No one-shot remains pending. The FAT12 and
+exFAT control drives retained their marker hashes and empty folders.
+Their offline checks and the workspace check passed.
+
+The stick retains the trial layout. The original 129 MiB prefix backup
+matched its recorded hash. See `evidence/usb-hotplug/four-native-20261224`
+in the parent workspace. Ordinary Files still exposes the first mountable
+partition on each drive. Separate-drive hotplug and Files edits for these
+four formats have QEMU coverage. This physical run tested clean writes
+and remounts on a single device.
+
+## December 24 removable FAT16 and ext writes
+
+**QEMU and host evidence only.** Branch `device/macbookair7-2/usb-fat16-ext`
+from `9fc3ef082` passed the four-format QEMU test at `c215e28b0` with
+Ports `51ae0ce1b`, Apps `6815962d0` and UI `290014624`. No physical
+drive was formatted or written and no new boot payload was installed.
+
+* `tools/usb_hotplug_smoke.py --tree fat16-ext` tested writable automatic
+  mounts of FAT16 and ext4 partitions alongside whole-disk ext2 and ext3.
+  The guest wrote, renamed, ejected, reconnected, read back and wrote again.
+  Independent filesystem checks and content comparisons passed. The exFAT
+  workspace and a journal-free ext4 control disk retained their hashes.
+  The control mounted read-only and rejected a write.
+* `--desktop-fs` passed separately for all four formats. Files created
+  a folder, ejected, reopened and handled removal. Host tools confirmed
+  the new directory and checked each filesystem.
+* `make usb-hotplug-smoke` passed all seven QEMU cases, including the
+  original FAT12, FAT32 and exFAT drives, hub replacement, keyboard and
+  pointer input, surprise removal and Files. The kernel and initramfs
+  hashes matched after the run.
+* The host FAT and ext write, recovery and orphan tests passed. Pending
+  journal cases verified that USB discovery leaves repair to explicit recovery.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-20261224` in the parent workspace. See the physical readback results above.
+
 ## December 24 merged Home return and delayed hub insertion
 
 Release `e2804b2c3ed13ee0` at `818cc193e` mounted all three spares

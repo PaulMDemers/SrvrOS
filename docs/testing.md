@@ -3942,7 +3942,7 @@ The Air6,1 fixture checks separate routes for two identical SuperSpeed
 disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
 for Ubuntu launcher tests without attaching drives or modifying GRUB.
 
-Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools and mtools installed.
+Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools, mtools and e2fsprogs installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
 
@@ -3978,6 +3978,16 @@ a host block device. Run the following variants individually after `make all`.
   without selecting a workspace. It checks that the monitor can still
   start with only the system mounted before `usbmedia` requests all four volumes,
   then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree fat16-ext` boots with a workspace
+  and four removable disks. FAT16 and ext4 use MBR partitions, ext2 and ext3
+  use whole disks. The guest checks automatic writable mounts, creates and
+  replaces files, renames them, ejects, reconnects, reads back and writes
+  again. A journal-free ext4 disk must mount read-only and reject a write.
+  The host checks that this disk and the workspace are unchanged and uses
+  fsck.fat, mtools, e2fsck and debugfs to verify the four writable disks.
+* `python3 tools/usb_hotplug_smoke.py --desktop-fs ext4` exercises New folder
+  and Eject in Files, reopens the disk after insertion and checks the
+  directory offline. Repeat with `fat16`, `ext2` and `ext3`.
 * `python3 tools/usb_hotplug_smoke.py --tree writes` creates and replaces a
   file on each spare. It safely ejects and reconnects each device, reads
   the contents under new mount numbers and creates a second file. It
@@ -4257,7 +4267,26 @@ FAT12 disk and two partitions starting at sector 2048, all with 512-byte
 sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
 Verify the staged request and both exact-stage VM paths before installing.
 
-Booting the trial with the matching media creates one file per drive.
+An alternative request tests four primary partitions on one disposable
+disk. Run `python3 tools/usb_hotplug_smoke.py --tree trial-four` and
+`--tree trial-four-mismatch` after building the write trial. The second
+case changes the final UUID and requires an unchanged disk. The helper
+`usb_four_trial.prepare` builds a regular file in an empty directory and
+returns a 72-byte request. It uses a 1 MiB MBR area followed by four
+32 MiB volumes in FAT16, ext2, ext3 and ext4 order. Keep the prepared
+image, request and verified backup local. Writing the image replaces
+the partition table and existing filesystem data. Use only a verified,
+unmounted spare with 512-byte sectors, separate from the workspace.
+
+Stage the request in the same targets file. Only the trial kernel rotates
+the single removable mount through sibling partitions. It checks every
+ID, geometry, writable mount, filename and flush before creating files.
+Each write is flushed and verified after unmount, cache invalidation and
+remount. The worker returns to the first partition on success. Check for
+four individual receipts and `usb-write: verified all four partitions`.
+Independently check each volume and proof file after return.
+
+The three-drive trial creates one file per matching drive.
 The worker checks all three matches, filename availability and supported
 flushes before writing. It stops on failure. Earlier writes may remain.
 
