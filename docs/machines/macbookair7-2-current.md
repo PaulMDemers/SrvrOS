@@ -3,14 +3,35 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## December 24 physical FAT16 and ext trial preparation
+## December 24 physical FAT16 and ext readback
 
-On `device/macbookair7-2/usb-fat16-ext` after `2b5a99570`, test whether
-the Air can write, flush, remount and read back four clean partitions
-on one identified spare. Extend the opt-in USB diagnostic and its QEMU
-fixture. Keep the ordinary kernel unchanged. Require four distinct volume
-IDs and exact geometry before writing. Abort on any mismatch, preserve
-the workspace and recovery, then verify the result independently in Ubuntu.
+**All four formats passed on the MacBookAir7,2.** Release
+`4627a0348de5fc02` from `91460f172` ran session
+`000663679b2ed3c2-00` using the pins below. The opt-in diagnostic
+tested one 29.3 GiB spare with four 32 MiB primary partitions. It
+rotated the same `/usb2` mount through each partition using the normal
+removable admission checks. Each write was flushed, unmounted and
+read back after dropping the block cache and remounting.
+
+| Partition | File | Bytes | Ubuntu check after reboot |
+| --- | --- | ---: | --- |
+| FAT16 | `SRA1A681.TXT` | 42 | Clean, contents matched |
+| ext2 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext3 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext4 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+
+All three removable drives ejected safely at shutdown. Ubuntu verified
+the saved snapshots, EFI trace, installed release, recovery image and
+default boot selection. No one-shot remains pending. The FAT12 and
+exFAT control drives retained their marker hashes and empty folders.
+Their offline checks and the workspace check passed.
+
+The stick retains the trial layout. The original 129 MiB prefix backup
+matched its recorded hash. See `evidence/usb-hotplug/four-native-20261224`
+in the parent workspace. Ordinary Files still exposes the first mountable
+partition on each drive. Separate-drive hotplug and Files edits for these
+four formats have QEMU coverage. This physical run tested clean writes
+and remounts on a single device.
 
 ## December 24 removable FAT16 and ext writes
 
@@ -36,8 +57,7 @@ drive was formatted or written and no new boot payload was installed.
   journal cases verified that USB discovery leaves repair to explicit recovery.
 
 Local logs and image checksums are in
-`evidence/usb-hotplug/fat16-ext-20261224` in the parent workspace. A
-physical test of these four formats remains a separate checkpoint.
+`evidence/usb-hotplug/fat16-ext-20261224` in the parent workspace. See the physical readback results above.
 
 ## December 24 merged Home return and delayed hub insertion
 
