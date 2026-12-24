@@ -2539,6 +2539,44 @@ disconnect is authorized. Continue to require an independent reset
 path, exclusion of other owners, continuous DMA and interrupt
 protection and completion of outstanding work.
 
+### EFI agent result and variable hub enumeration · 24 December 2026
+
+The unique session from `d69a1d1f7a7c6439` matched all four USB
+logs on replay. The EFI helper closed 25 references. Both records
+agreed with the pre-fence PCI sample. One WLAN driver entry matched
+the agent on the sole child entry. That child was outside the PCI
+I/O handle list. The same agent held no management open on any of
+the other 24 PCI functions. This establishes a dependency on the
+child before Limine. It cannot establish exclusive ownership after
+boot services exit. CPU 0 reported 13 SMIs at all six observations
+over 3,770,375 µs.
+
+The photograph confirmed **USB DMA REFUSED**. Slot 4 failed the
+descriptor read. Slot 5 on root port 8, hub slot 3, port 2 completed
+enumeration as a mouse. Configuring its interrupt endpoint allocated
+one ring and one buffer. The first plan visited all 65 issued pages.
+The fixed 63-page condition then short-circuited submission checking.
+The second plan visited zero pages. Hotplug ran and the submission,
+event, idle, logger and controller ownership reports were absent.
+Both terminal plans were zero. Stop preparation latched fault 2.
+The screen's zero event and doorbell fields are initial zero
+counts. No terminal MMIO or USB PCI write ran. The earlier WLAN
+Command fence still ran. Preserve this incomplete return and the
+original verifier failure. Ubuntu verified the boot default, fallback,
+PCI recovery and all 504 prior workspace files.
+
+For the private DMA trial only, after the native allocation is active,
+leave recognized HID children of the internal `0a5c:4500` hub on
+ports 1 and 2 (slots 4 and 5) addressed on endpoint zero. Do this
+before Set Configuration and interrupt endpoint allocation. Record
+each deferral in both logs. Keep the descriptor transfers, contexts,
+control ring and buffer under the ordinary accounting checks. A
+descriptor failure remains a failure. A boot with no responding HID
+child cannot confirm the new branch on hardware. Require the unchanged
+63 pages, 14 rings, quiet logger and independent terminal photograph.
+The normal driver, VM input and directly connected topcase retain their
+existing paths.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

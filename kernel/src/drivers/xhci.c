@@ -5078,6 +5078,9 @@ static bool enumerate_device(struct xhci_device *device) {
             hub_like ? " hub" : "");
         return true;
     }
+#ifdef SRVROS_PRO112_USBDMA
+    if (dma_defer_hid(device)) return true;
+#endif
     if (device->hid_keyboard) parse_trackpad_config(device,total_length);
     device->stage = "set-config";
     if (!set_configuration(device, configuration)) {

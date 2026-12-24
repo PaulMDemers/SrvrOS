@@ -17,6 +17,23 @@ ROW = re.compile(r"pro112-usbspan: phase=([01]) slots=8 rings=14 covered=63 comm
                  r"wraps=(0|[1-9][0-9]{0,9})")
 
 
+def check_initial_extent(boot, final):
+    # A refused extent short-circuits all five dependent USB reports.
+    # Surface that earlier failure instead of blaming a missing owner row.
+    pattern = r"pro112-usbplan: refused phase=0 pages=([0-9]{1,3}) visited=([0-9]{1,3}) tables=([0-9]{1,2})"
+    rows = [line for line in boot.splitlines() if line.startswith("pro112-usbplan:")]
+    if len(rows) != 1:
+        return
+    match = re.fullmatch(pattern, rows[0])
+    if match:
+        require([line for line in final.splitlines() if line.startswith("pro112-usbplan:")][:1] == rows,
+                "changed initial USB refusal")
+        pages, visited, tables = map(int, match.groups())
+        if pages != 63 and pages == visited and 9 <= tables <= 11:
+            raise ValueError(f"USB plan refused before logging: {pages} retained pages, expected 63")
+        raise ValueError("initial USB plan refused")
+
+
 def submissions(boot, final, plan):
     require(plan["retained_pages"] == 63 and plan["pinned_pages"] == 128 and
             not plan["published"] and not plan["dma_granted"], "wrong controller image")

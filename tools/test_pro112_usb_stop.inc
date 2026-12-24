@@ -118,7 +118,11 @@ static void stop_fixture(void) {
         assert(bell_writes==bells && stores==expected);
     }
     if (ok) {
-        assert(r.samples==6 && r.us==50000 && r.ticks==5 && r.events==188 && r.bells==152);
+        unsigned expected_events=188;
+#ifdef SRVROS_PRO112_USBDMA
+        expected_events-=(unsigned)__builtin_popcount(hub_inputs);
+#endif
+        assert(r.samples==6 && r.us==50000 && r.ticks==5 && r.events==expected_events && r.bells==152);
 #ifndef SRVROS_PRO112_USBDMA
         assert(peer_checks==2 && regs[OP/4+1]==17 && !regs[INTR/4]);
 #endif

@@ -1,4 +1,24 @@
 #include "pro112_usb_dma.h"
+/* The internal hub's first two ports can answer the descriptor
+ * request on some boots only. Keep their addressed EP0s in the trace,
+ * but do not configure input that the private logger cannot service. */
+static bool dma_defer_hid(struct xhci_device *d) {
+    if (!usb_trace.base || hotplug_enumerating || usb_trace.next ||
+        !d->present || !d->addressed || d->removed || d->configured ||
+        d->interrupt_ready || d->interrupt_ring || d->interrupt_buffer ||
+        d->port_id!=8 || d->parent_slot_id!=3 || d->route_string!=d->hub_port_id ||
+        !((d->slot_id==4 && d->hub_port_id==1) || (d->slot_id==5 && d->hub_port_id==2)) ||
+        device_by_slot(d->slot_id)!=d || (!d->hid_keyboard && !d->hid_mouse)) return false;
+    const struct xhci_device *hub=device_by_slot(3);
+    if (!hub || hub->removed || !hub->configured || hub->parent_slot_id || hub->route_string ||
+        hub->port_id!=8 || hub->hub_ports!=3 || hub->vendor_id!=0x0a5c || hub->product_id!=0x4500)
+        return false;
+    d->stage="pro112-hid-ep0-only";
+    console_printf("pro112-usbhid: slot=%u hub_port=%u keyboard=%u mouse=%u ep0_only=1\n",
+        (uint64_t)d->slot_id,(uint64_t)d->hub_port_id,(uint64_t)d->hid_keyboard,(uint64_t)d->hid_mouse);
+    return true;
+}
+
 /* A successful controller stop is required before touching Command.
  * Compare only the 63 driver-issued pages. Never follow a DMA pointer
  * from a register, copy bytes to the log, publish a map or free a page. */

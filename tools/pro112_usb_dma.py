@@ -16,6 +16,38 @@ DETAIL = re.compile(r"pci_writes=1 checks=6 us=([1-9][0-9]{4,5}) ticks=([1-9][0-
 RESULT = "USB Command=2   stable=63   pinned=128   released=0"
 
 
+HID = "pro112-usbhid:"
+HID_ROW = re.compile(HID + r" slot=([45]) hub_port=([12]) keyboard=([01]) mouse=([01]) ep0_only=1")
+HUB = "xhci: hub slot=3 root_port=8 ports=3 route=0x0000000000000000 speed=1"
+
+
+def deferred_inputs(boot, final):
+    """Optional children can fail descriptor reads or stay on endpoint zero."""
+    rows = [s for s in boot.splitlines() if HID in s]
+    require(rows == [s for s in final.splitlines() if HID in s], "changed HID deferral")
+    slots = {}
+    for row in rows:
+        m = HID_ROW.fullmatch(row)
+        require(m, "malformed HID deferral")
+        slot, port, keyboard, mouse = map(int, m.groups())
+        require(slot == port+3 and slot not in slots and keyboard+mouse == 1, "unexpected HID deferral")
+        slots[slot] = "keyboard" if keyboard else "mouse"
+    if slots:
+        for log in (boot, final):
+            lines = log.splitlines()
+            anchors = [HUB, *rows, "xhci: hid keyboard slot=7 ", "pro112-usbplan: phase=0 "]
+            previous = -1
+            for anchor in anchors:
+                hits = [i for i, line in enumerate(lines) if line.startswith(anchor)]
+                require(len(hits) == 1 and hits[0] > previous, "misplaced HID deferral")
+                previous = hits[0]
+            for slot in slots:
+                require(not any(line.startswith(f"xhci: slot={slot} ") or
+                                (line.startswith("xhci: hid ") and f" slot={slot} " in line)
+                                for line in lines), "conflicting HID outcome")
+    return slots
+
+
 def plan(boot, final, observation):
     lines = final.splitlines()
     require(PREFIX not in boot and [s for s in lines if PREFIX in s] == [PLAN] and
@@ -24,8 +56,12 @@ def plan(boot, final, observation):
             observation["usb_plan"]["pinned_pages"] == 128 and
             observation["usb_plan"]["retained_pages"] == 63 and
             not observation["usb_plan"]["published"], "wrong retained USB pool")
-    return dict(planned=True, terminal_result="unobserved", memory_reuse_authorized=False,
-                native_takeover_authorized=False)
+    result = dict(planned=True, terminal_result="unobserved", memory_reuse_authorized=False,
+                  native_takeover_authorized=False)
+    deferred = deferred_inputs(boot, final)
+    if deferred:
+        result["ep0_only"] = deferred
+    return result
 
 
 def witness(observation, text):

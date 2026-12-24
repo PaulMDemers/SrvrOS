@@ -32,6 +32,18 @@ class UsbSpanTests(unittest.TestCase):
         self.assertEqual(result["delta"], dict(commands=0, transfers=150, logger_in=75, logger_out=75, wraps=2))
         self.assertFalse(result["hardware_fetches_proven"] or result["takeover_authorized"])
 
+    def test_refused_before_submission_check(self):
+        first = "pro112-usbplan: refused phase=0 pages=65 visited=65 tables=9"
+        last = first+"\npro112-usbplan: refused phase=1 pages=65 visited=0 tables=9"
+        with self.assertRaisesRegex(ValueError, "65 retained pages, expected 63"):
+            span.check_initial_extent(first, last)
+        with self.assertRaisesRegex(ValueError, "changed initial"):
+            span.check_initial_extent(first, last.replace("visited=65", "visited=64"))
+        incomplete = first.replace("visited=65", "visited=64")
+        with self.assertRaisesRegex(ValueError, "initial USB plan refused"):
+            span.check_initial_extent(incomplete, incomplete)
+        span.check_initial_extent(self.boot, self.final)
+
     def test_rejections(self):
         for before, after in [
                 (self.last, ""), (self.first, ""), (self.first, self.first+"\n"+self.first),

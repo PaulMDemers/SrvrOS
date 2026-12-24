@@ -45,6 +45,50 @@ static void push_bulk(struct xhci_device *d,unsigned in) {
     assert(!usb_trace.failure);
 }
 
+#ifdef SRVROS_PRO112_USBDMA
+/* Model a complete descriptor on either hub port. The production HID
+ * parser chooses an interrupt endpoint, but its pages must never issue. */
+static unsigned hub_inputs;
+static void hub_input(struct xhci_device *d) {
+    struct xhci_device *hub=device_by_slot(3);
+    hub->port_id=8;
+    hub->configured=true;
+    hub->hub_ports=3;
+    hub->vendor_id=0x0a5c;
+    hub->product_id=0x4500;
+    d->addressed=true;
+    d->port_id=8;
+    d->parent_slot_id=3;
+    d->route_string=d->hub_port_id=d->slot_id-3;
+    uint8_t config[]={9,2,25,0,1,1,0,128,50, 9,4,0,0,1,3,1,d->hub_port_id,0,
+                      7,5,0x81,3,d->slot_id==5?4:8,0,10};
+    memcpy(d->descriptor_buffer,config,sizeof config);
+    uint8_t value;
+    assert(parse_hid_input_config(d,sizeof config,&value) && value==1 && d->interrupt_dci==3);
+    assert(d->hid_keyboard==(d->slot_id==4) && d->hid_mouse==(d->slot_id==5));
+    uint64_t pages,after,base=pro112_usb_issued(&pages);
+    assert(base && base==usb_trace.base);
+    usb_trace.base=0;
+    assert(!dma_defer_hid(d));
+    usb_trace.base=base;
+    hotplug_enumerating=true;
+    assert(!dma_defer_hid(d));
+    hotplug_enumerating=false;
+    hub->product_id++;
+    assert(!dma_defer_hid(d));
+    hub->product_id--;
+    d->route_string++;
+    assert(!dma_defer_hid(d));
+    d->route_string--;
+    d->configured=true;
+    assert(!dma_defer_hid(d));
+    d->configured=false;
+    assert(dma_defer_hid(d) && !d->configured && !d->interrupt_ready);
+    assert(!d->interrupt_ring && !d->interrupt_buffer && d->ep0_ring && d->descriptor_buffer);
+    assert(pro112_usb_issued(&after)==base && after==pages);
+}
+#endif
+
 static void populate(void) {
     xhci.port_count=21;
 #ifdef SRVROS_PRO112_USBEVENTS
@@ -70,10 +114,19 @@ static void populate(void) {
 #ifdef SRVROS_PRO112_USBEVENTS
         struct xhci_trb status={.control=4u<<10|XHCI_TRB_IOC};
         uint64_t end=ring_push(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&status);
-        if (slot==4 || slot==5) transfer_reply(slot,1,ptr,13,10);
+        if (slot==4 || slot==5) {
+#ifdef SRVROS_PRO112_USBDMA
+            if (!(hub_inputs & (1u<<slot)))
+#endif
+                transfer_reply(slot,1,ptr,13,10);
+        }
         transfer_reply(slot,1,end,1,0);
 #else
         (void)ptr;
+#endif
+#ifdef SRVROS_PRO112_USBDMA
+        if (hub_inputs & (1u<<slot)) hub_input(d);
+        if (slot==7) assert(!dma_defer_hid(d));
 #endif
         if (slot==2 || slot==8) {
             d->vendor_id=slot==2 ? 0x13fe : 0x05ac;
@@ -154,6 +207,11 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO112_USBIDLE
 #ifdef SRVROS_PRO112_USBSTOP
     stop_case=argv[1];
+#ifdef SRVROS_PRO112_USBDMA
+    if (!strcmp(stop_case,"hub-mouse")) hub_inputs=1u<<5;
+    if (!strcmp(stop_case,"hub-both")) hub_inputs=(1u<<5)|(1u<<4);
+    if (hub_inputs) stop_case="normal";
+#endif
     scenario="normal";
 #else
     scenario=argv[1];
@@ -186,6 +244,20 @@ int main(int argc,char **argv) {
     assert(!usb_trace.failure);
     populate();
     assert(usb_trace.count==14 && usb_trace.slots==8);
+#ifdef SRVROS_PRO112_USBDMA
+    if (inject("extra-pages")) {
+        struct xhci_device *mouse=device_by_slot(5);
+        mouse->interrupt_ring=new_ring(&mouse->interrupt_ring_phys);
+        mouse->interrupt_buffer=new_page(&mouse->interrupt_buffer_phys);
+        uint64_t pages;
+        assert(pro112_usb_issued(&pages) && pages==65);
+        pro112_usb_check(0);
+        assert(refused==1 && !accepted && !pro112_stop_prepare());
+        struct pro112_stop_result r={0};
+        assert(!pro112_stop_once(true,&r) && r.fault==2 && !r.writes && !stores && !pci_stores);
+        return 0;
+    }
+#endif
     if (!fixture) faults();
 #ifdef SRVROS_PRO112_USBIDLE
     idle_fixture_begin();

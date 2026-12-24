@@ -44,6 +44,25 @@ class DmaTest(unittest.TestCase):
             with self.subTest(field=key), self.assertRaises(ValueError):
                 dma.plan("", self.log, dict(self.record, usb_plan={**self.record["usb_plan"], key: value}))
 
+    def test_optional_hub_hid_stays_unconfigured(self):
+        mouse = "pro112-usbhid: slot=5 hub_port=2 keyboard=0 mouse=1 ep0_only=1"
+        keyboard = "pro112-usbhid: slot=4 hub_port=1 keyboard=1 mouse=0 ep0_only=1"
+        topcase = "xhci: hid keyboard slot=7 port=12"
+        full = "\n".join([dma.HUB, keyboard, mouse, topcase, "pro112-usbplan: phase=0 rid=160"])
+        for log, expected in [(full, {4: "keyboard", 5: "mouse"}),
+                              (full.replace(keyboard, ""), {5: "mouse"})]:
+            result = dma.plan(log, log+"\n"+self.log, self.record)
+            self.assertEqual(result["ep0_only"], expected)
+        for old, new in [(mouse, mouse+"\n"+mouse), ("slot=5", "slot=7"), ("hub_port=2", "hub_port=1"),
+                         ("keyboard=0", "keyboard=1"), ("ep0_only=1", "ep0_only=0"),
+                         (dma.HUB, ""), (topcase, ""), (mouse, mouse+"\nxhci: hid mouse slot=5 port=8"),
+                         (mouse, mouse+"\nxhci: slot=5 device descriptor failed")]:
+            bad = full.replace(old, new)
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                dma.deferred_inputs(bad, bad)
+        with self.assertRaises(ValueError):
+            dma.deferred_inputs(full, full.replace(mouse, ""))
+
     def test_bad_screen(self):
         for a, b in (("PASS", "REFUSED"), ("-00", "-01"), ("188", "187"),
                      ("pci_writes=1", "pci_writes=2"), ("checks=6", "checks=5"),

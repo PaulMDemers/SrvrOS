@@ -8120,7 +8120,7 @@ build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLA
 	$(HOST_CC) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
 -include build/tests/pro112-usbdma$(HOST_EXE).d build/tests/pro112-dma-guard$(HOST_EXE).d
 test-pro112-usbdma: build/tests/pro112-usbdma$(HOST_EXE) build/tests/pro112-dma-guard$(HOST_EXE) test-pro112-usbstop
-	@set -e; for t in normal pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
+	@set -e; for t in normal hub-mouse hub-both extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
 	build/tests/pro112-dma-guard$(HOST_EXE)
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_dma.py
 

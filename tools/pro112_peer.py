@@ -64,6 +64,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
             "unexpected USB shutdown profile")
     boundaries = pro112_aer.compare(boot, final)
     baseline = pro112_wlan.verify(boot, final)
+    if usbspan:
+        from pro112_usb_span import check_initial_extent
+        check_initial_extent(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
         require(("pro112-usbowner:" in log) == usbowner and "pro112-usbowner: refused" not in log,
