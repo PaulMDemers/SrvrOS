@@ -5892,3 +5892,34 @@ tears. Help scrolled and exited normally. The desktop reaped both
 children, one with status 143 during shutdown. Home returned cleanly.
 The trial, recovery and Ubuntu EFI files verified on return.
 Only the logs and workspace metadata changed.
+
+### 2026-12-24 · Merged Home acceptance
+
+The operator confirmed the full MacBookPro12,1 checklist on release
+`c975495ba4b2080d`, session `0006635d1ecf91bb-00`. Staged source
+`4fdfd9bea` and merge `245ff1baa` (#671) have the same tree.
+This acceptance covers that tree and the offline Home profile.
+
+The 2× desktop, Text, Help scrolling, app switching, dragging through
+reversals and release, System readings and all seven hotkeys worked.
+An extra F5 at zero returned the expected lower limit (`-4`). F6 then
+raised the level to 96 and F5 brought it back to 32. All four apps
+exited with status zero. The desktop completed 2,332 updates and
+returned cleanly. The operator confirmed the exit checklist, including
+panel and keyboard light cleanup and USB unmount after the last snapshot.
+Only session logs and workspace metadata changed. Ubuntu returned with
+no pending one-shot boot. The trial, recovery and Ubuntu EFI files verified.
+
+Of 2,584 rectangles, 1,690 used scanline scheduling, 75 reached a
+timing or retry limit and 819 exceeded size bounds. The desktop received
+354 wait hints. Timing remained enabled and no scheduled copy exceeded
+its reserve. These counters cannot establish tear-free output.
+
+**Timing review remains open.** Peak charged wait reached 12,511 µs
+against the shared 10,000 µs allowance, up from 9,996 µs on a different
+workload. The charge includes elapsed time through the next scanline
+check. A host replay delayed a yield after a 6,487 µs hint and reproduced
+that peak. The next unsafe region fell back without a further wait.
+The native totals lack the individual request and return timestamps
+needed to identify the cause or frequency. Keep the existing limit
+and capture those timestamps before closing the timing review.
