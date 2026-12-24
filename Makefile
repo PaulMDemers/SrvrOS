@@ -4009,6 +4009,17 @@ build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) 
 
 DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
+VTD_LEGACY := kernel/src/arch/x86_64/vtd_legacy.c
+.PHONY: test-vtd-legacy test-vtd-legacy-q35
+test-core: test-vtd-legacy
+test-vtd-legacy: build/tests/vtd-legacy$(HOST_EXE)
+	$<
+build/tests/vtd-legacy$(HOST_EXE): tools/test_vtd_legacy.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c $(VTD_LEGACY) -Wl,--gc-sections -o $@
+test-vtd-legacy-q35: build/tests/vtd-legacy$(HOST_EXE)
+	$(PYTHON) -B tools/test_vtd_legacy_q35.py $(QEMU) $<
+
 .PHONY: test-dma-domain
 test-core: test-dma-domain
 test-dma-domain: build/tests/dma-domain$(HOST_EXE)
