@@ -77,14 +77,18 @@ def check_policy(data):
 
 def read_pins(directory):
     require(not directory.is_symlink(), f"unexpected link to {directory}")
-    key = read_optional(directory / PUBLISHER, srvpkg_policy.LIMIT)
+    key = read_optional(directory / PUBLISHER, srvpkg_policy.FEED_LIMIT)
     policy = read_optional(directory / POLICY, 272 + 4096 + 16)
     if key is None:
         require(policy is None, f"{POLICY} requires {PUBLISHER}")
         return {}
-    if key.startswith(srvpkg_policy.PREFIX):
+    feed = None
+    if key.startswith((srvpkg_policy.PREFIX, srvpkg_policy.FEED)):
         try:
-            srvpkg_policy.Policy(key, "system")
+            if key.startswith(srvpkg_policy.FEED):
+                feed = srvpkg_policy.Feed(key, "system").fresh()
+            else:
+                srvpkg_policy.Policy(key, "system")
         except ValueError as error:
             raise ValueError(f"invalid {PUBLISHER}: {error}") from error
     else:
@@ -93,6 +97,7 @@ def read_pins(directory):
         return {PUBLISHER: key}
     try:
         check_policy(policy)
+        require(not feed or policy.startswith(feed.origin.encode() + b"\n"), "publisher feed origin mismatch")
     except ValueError as error:
         raise ValueError(f"invalid {POLICY}: {error}") from error
     return {PUBLISHER: key, POLICY: policy}

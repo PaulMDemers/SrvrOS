@@ -35,6 +35,11 @@ struct repo_documents {
     int clock_required;
 };
 
+int repo_revoked(const char *home, const struct srv_package_listing *item, const char *origin);
+int repo_feed_valid(const char *text, int system, int fresh);
+int repo_feed_follows(const char *old, const char *next, int system, int manual, int fresh);
+const char *repo_profile_feeds(const char *home, const struct repo_documents *docs);
+const char *repo_system_feed(int dir, const struct repo_documents *docs, char *pin);
 uint32_t repo_version_number(const char *value);
 uint32_t repo_root_version(const char *document);
 int repo_root_step(const char *trusted, const char *candidate);
@@ -100,6 +105,7 @@ const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *
 const char *repo_verify_system(const struct repo_documents *docs, struct repo_catalog *catalog, const char *now);
 
 struct live_source {
+    char *feed;
     enum clock_action clock_action;
     struct repo_documents docs;
     struct repo_catalog catalog;
