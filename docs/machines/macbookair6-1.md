@@ -4,13 +4,71 @@
 
 ### Native development follow-up
 
-Starting with the December 23 integration of SrvrOS `3a551e0d8` and
-SrvrPorts `8ff22f6`, extend native package builds, C debugging and ELF
-library loading. Investigate intermittent USB firmware and temporary
-file errors. Use isolated host tests and one Q35/KVM guest at a time
-with disposable data disks. No external USB storage is attached.
-The next checkpoint is a GitHub source rebuild and an offline reboot
-with the resulting tools. No physical acceptance is implied.
+On December 23, [SrvrPorts #30](https://github.com/PaulMDemers/SrvrPorts/pull/30)
+merged at `8ff22f690`. [SrvrOS #732](https://github.com/PaulMDemers/SrvrOS/pull/732)
+merged at `a26ab96ac` with that pin, Apps `6815962d0` and widgets
+`290014624`. It includes the runtime and package browser fixes from
+SrvrOS #733. Tests used Q35/KVM with one guest per isolated staging
+directory and disposable disks. No physical device trial was run.
+
+Starting with a host-staged snapshot of those merged sources, SrvrOS
+compiled both compiler passes, the HTTPS clients, both Limine targets,
+253 kernel inputs and 134 userspace commands. The 208 MiB USB export
+had SHA-256 `84803cdfb2ec0540a428c85b166627302cfe5ee308c85d399a73b443dbd36ca7`.
+All 3,601 SDK inputs matched the independent source reference. The image
+booted offline through Terminal and Sketch. A boot without a data disk
+cloned cJSON, matched the license using curl and rejected an unrelated CA.
+
+The one-volume GitHub run started at `1d7e108ab` before the merge.
+After the dependencies finished, a fresh session fetched the eight
+changed files from GitHub at `a26ab96ac` with curl and checked their
+Git blob IDs. Its detached HEAD still identifies the original revision.
+The guest prepared all 3,601 SDK inputs. After shutdown all 11,603 files
+across the OS and matched submodules agreed with the merged trees, and
+the 117 additional protocol, bzip2 and XZ files matched their pins.
+The reassembled checkout passed guest and host exFAT checks. The
+complete image above came from the separate snapshot run.
+
+A separate guest build with the development ELF loader and TinyCC
+changes exported SHA-256
+`d8b7a46332fa685fc781099c8450e231271f8a7de5cb55f8170eb16c9c41276b`.
+OVMF missed the boot USB once before the loader started. The harness
+preserved the failed attempt and booted the same bytes on its single
+retry. The underlying enumeration problem remains open. New and
+reopened sessions loaded shared objects with function and data imports
+from TinyCC and GNU GCC/Binutils. The GNU probe reused the guest-built
+front end, assembler and linker from the earlier developer disk. The
+interactive C checkpoint demo and the 12,083-file persistence test
+passed on both boots. These programs use a statically linked loader.
+
+The live package catalog grew to 33 recipes. All source digests were
+checked on the host. Separate guest tests on selected source fixtures
+built Byacc, Awk, jq, M4 and Bison, then generated a parser after
+reboot. Python with SQLite and zlib, Samurai, Meson and Git with HTTPS
+shared one volume. On reboot the debugger stepped through Python code
+and Meson and Samurai rebuilt the demo. With a historical cJSON checkout
+as the tracking reference, the guest fetched 52,694 bytes from GitHub
+after a 2,742,567-byte clone and fast-forwarded to the remote tip.
+The Linux HTTPS fixture also passed with a pack over 128 MiB.
+
+The guest compiled GCC, G++, uClibc++ and Ninja. Unchanged copies of
+the volume taken after uClibc++ and again after Ninja passed fresh-boot
+receipt checks, a two-input C link and a C++ vector test. The latter
+also built and ran Ninja's example. The original intermittent
+temporary-file I/O error has no
+confirmed cause. The driver now identifies the operation and filename.
+
+The Python build exposed an off-by-one error for empty old ranges in
+unified diffs. The patch command has a host regression test. The recipe
+anchors the insertion on a context line for older images. Nested shells
+also ignored inherited PATH for command lookup. With the recipe search
+path refreshed on the existing image, Perl regenerated all four static
+extensions and passed its smoke test. Autoconf froze its macros and
+generated a working configure script. The shell startup change passed
+208 host checks and a TinyCC cross-link. These follow-up tests used
+separate package fixtures during development through SrvrOS
+`3613da445` and SrvrPorts `96d317d`. The two main branches still
+select the merged versions above.
 
 ### Native development foundation
 
