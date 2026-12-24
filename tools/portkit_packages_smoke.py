@@ -34,7 +34,7 @@ PACKAGES = {"awk": ("20260426", [b"BYACC_LIVE_OK", b"AWK_LIVE_OK"]),
             "automake": ("1.17", [b"PERL_LIVE_OK", b"AUTOCONF_FROZEN", b"AUTOCONF_GENERATED",
                                   b"AUTOCONF_LIVE_OK", b"AUTOMAKE_GENERATED", b"AUTOMAKE_HELLO_OK",
                                   b"AUTOMAKE_LIVE_OK"]),
-            "gcc": ("4.2.4", [b"GCC_NATIVE_42", b"CXX_NATIVE_42", b"CXX_VECTOR_42", b"GCC_LIVE_OK"]),
+            "gcc": ("4.2.4", [b"GCC_NATIVE_42", b"CXX_NATIVE_42", b"CXX_VECTOR_42", b"GCC_GENERATORS_OK", b"GCC_LIVE_OK"]),
             "ninja": ("1.7.2", [b"UCLIBCXX_LIVE_OK", b"NINJA_LIVE_OK"]),
             "cmake": ("2.8.12.2", [b"CMAKE_LIVE_OK"])}
 EXTERNAL = {"bash": ("5.3", [b"BASH_SMOKE_OK"]),
@@ -50,6 +50,7 @@ SUITES = {
     "network": "git",
     "autotools": "automake",
     "compiler": "gcc",
+    "bootstrap": "binutils gcc",
     "cpp": "gcc ninja cmake",
 }
 VERSIONS = {"byacc": "20260126", "zlib": "1.3.2", "m4": "1.4.6", "python3": "3.10.19",
@@ -58,7 +59,7 @@ VERSIONS = {"byacc": "20260126", "zlib": "1.3.2", "m4": "1.4.6", "python3": "3.1
 VERSIONS.update({n: v for n, (v, _) in {**PACKAGES, **EXTERNAL}.items()})
 REQUIRES = {
     "awk": "byacc", "bison": "m4", "minigzip": "zlib", "flex": "m4", "git": "zlib",
-    "meson": "python3 samurai", "python3": "sqlite zlib", "gcc": "python3", "uclibcxx": "gcc",
+    "meson": "python3 samurai", "python3": "sqlite zlib", "gcc": "python3 awk", "uclibcxx": "gcc",
     "cmake": "uclibcxx", "ninja": "uclibcxx", "automake": "autoconf", "autoconf": "perl m4 awk",
     "perl": "dash sed", "bsdtar": "zlib", "mpc": "mpfr", "mpfr": "gmp", "muon": "samurai",
 }
@@ -172,6 +173,14 @@ def check_debugger(run, packages):
         raise RuntimeError("incomplete GDB symbol or disassembly check")
 
 
+def bootstrap_path(report):
+    roots = re.findall(rb"^built gcc in (/build/ports-[0-9]{6}/gcc)$",
+                       report.replace(b"\r", b""), re.M)
+    if len(roots) != 1:
+        raise RuntimeError("expected exactly one fresh GCC build")
+    return roots[0].decode() + "/build"
+
+
 def exercise(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True)
@@ -211,7 +220,7 @@ def exercise(args):
                     [b"minigzip 1.3.2 requires zlib", b"flex 2.6.4 requires m4"])
             if network:
                 program("/fat/bin/sh -c dhcp", [b"dhcp: 10.0.2.15"])
-                for name in EXTERNAL:
+                for name in (["binutils"] if suite == "bootstrap" else EXTERNAL):
                     program("/build/srvrports fetch " + name, [f"verified {name} {EXTERNAL[name][0]}".encode()])
                     print("Fetched", name, flush=True)
             # A single invocation shares the work tree of common prerequisites.
@@ -223,7 +232,21 @@ def exercise(args):
                         expected.append(f"checked {name} {version}".encode())
                     else:
                         expected.extend([*markers, f"installed {name} {version}".encode()])
+                start = len(output)
                 program("/build/srvrports install " + " ".join(names), expected)
+                if suite == "bootstrap" and names == ["gcc"]:
+                    folder = bootstrap_path(bytes(output[start:]))
+                    run = shell(wait, serial, output)
+                    run("cd " + folder)
+                    lines = run("sh stage2.sh", "GCC_STAGE2_OK", timeout=10800)
+                    for marker in (b"GCC_STAGE2_START", b"GCC_LINKED_cc1", b"GCC_LINKED_cc1plus",
+                                   b"GCC_NATIVE_42", b"CXX_NATIVE_42", b"CXX_VECTOR_42"):
+                        if marker not in lines:
+                            raise RuntimeError(f"missing stage two result {marker!r}")
+                    if lines.count(b"GCC_NATIVE_42") != 2:
+                        raise RuntimeError("expected stage two C probes with both linkers")
+                    serial.sendall(b"exit\n")
+                    wait(b"srv> ", 60)
                 print("Verified", *names, flush=True)
                 existing.update(closure(names))
             # Save this run's manager for verification with an empty /build.
@@ -347,12 +370,14 @@ def exercise(args):
         sessions.append("github")
     for suite in sessions:
         session = "reopen"
-        network = suite == "github" or (suite == "base" and args.fetch)
+        network = suite == "github" or (suite in ("base", "bootstrap") and args.fetch)
         if suite in ("readback", "github"):
             session = suite
         elif suite is not None:
             session = "install" if len(groups) == 1 else "install-" + suite
             existing = installed_roots(disk, packages)
+            if suite == "bootstrap" and existing:
+                raise RuntimeError("bootstrap requires a source volume without installed GCC or Binutils")
         logs = base / session
         logs.mkdir()
         with tempfile.TemporaryDirectory() as tmp:
@@ -390,7 +415,12 @@ if __name__ == "__main__":
     parser.add_argument("--github", action="store_true",
                         help="after the offline checks, test the installed Git on public cJSON over HTTPS")
     options = parser.parse_args()
-    if options.suite and "base" not in options.suite and (options.fetch or options.cached):
+    if options.suite and "bootstrap" in options.suite:
+        if options.suite != ["bootstrap"] or options.installed:
+            parser.error("use --suite bootstrap alone with a fresh source volume")
+        if not (options.fetch or options.cached):
+            parser.error("bootstrap needs --cached or --fetch for Binutils")
+    elif options.suite and "base" not in options.suite and (options.fetch or options.cached):
         parser.error("optional external releases belong to the base suite")
     if options.installed and options.fetch:
         parser.error("--installed only runs offline checks")

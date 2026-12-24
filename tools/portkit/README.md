@@ -123,7 +123,7 @@ jq -M -n '6*7'
 | `srvrports install automake` | Dash, sed, Perl, M4, Byacc, Awk, Autoconf and Automake |
 | `srvrports install git` | An independent build of Git with HTTPS |
 | `srvrports install gdb` | GDB for ELF, symbol and disassembly inspection |
-| `srvrports install gcc` | Python prerequisites and the C and C++ compilers |
+| `srvrports install gcc` | Python, Awk, native GCC generators and both C and C++ compilers |
 | `srvrports install ninja cmake` | The GCC prerequisites, uClibc++, Ninja and CMake |
 
 The live `/build` filesystem holds 512 MiB including the onboard SDK.
@@ -184,6 +184,23 @@ fetches the current public master branch and fast-forwards. The test
 compares the two pack sizes. It does not push or use credentials.
 The Python and compiler groups include a scripted Python debugging
 session after reboot. The C++ group includes the compiler checks.
+
+Use the standalone `bootstrap` suite to rebuild GCC with itself. Start
+with a fresh source volume containing the pinned Binutils 2.24 archive
+in `/out/distfiles`. The following run works offline.
+
+```sh
+tools/host-env.sh python3 -B tools/portkit_packages_smoke.py \
+  --kvm --suite bootstrap --cached build/review/git-selfhost/srvros.img \
+  build/review/git-selfhost/work.exfat build/review/gnu-bootstrap
+```
+
+Use `--fetch` in place of `--cached` to download Binutils in the guest.
+The suite requires fresh Binutils and GCC builds. It checks native table generation,
+both front ends and the [second pass](../../ports/srvros/gcc/PORT.md#rebuild-gcc-with-gcc)
+in the same boot. The second compiler stays in RAM. The next boots
+verify the installed first compiler, build applications and run them
+again from the persistent volume.
 
 Repeat `--suite` to retain the same private source volume between
 builds. Each group gets a fresh boot. A final offline session checks
