@@ -40,7 +40,7 @@ remained connected in the first run.
 
 ### December 24 second hub and exFAT startup
 
-**The second hub disconnected in Home. Its live return is still open.**
+**The second hub disconnected in Home. The next run confirmed its return.**
 The workspace moved to the first hub in Ubuntu before session
 `session-0006635a9ce63b21-00` on the same release. The operator reported
 that exFAT appeared only after moving it to another hub.
@@ -63,14 +63,35 @@ Home log before shutdown. Ubuntu detected the second parent about
 All six archive hashes, normal Home exit, radio services, four offline
 filesystem checks and three unchanged markers were verified.
 
-Repeat on the installed image with exFAT in its current socket
-(`1-1.2.3`, previously `1-1.2.4` in Ubuntu). Check startup before
-moving anything. Only cycle the FAT32 parent with its children attached,
-then browse and eject FAT32 again before leaving Home. Keep the entire
-workspace branch connected. Ubuntu remains the default and
-`ae7b5048c0683033` remains the fallback.
 See `evidence/usb-hotplug/home-cycles-20261223/return-b.md` and
 `evidence/automatic/20261224-003727-ff9e010eff2c915d`.
+
+### December 24 second hub return and repeated startup miss
+
+**Both populated external hubs have now returned in Home on separate
+runs. The spare exFAT drive still missed startup behind the USB 2 hub.**
+Session `session-0006635b3394d838-00` on `ff9e010eff2c915d` confirmed
+the operator's FAT32 observation. Files listed writable `/usb2` before
+safe removal. The hub on ports 2 and 13 and its downstream hub
+returned as slots 18–20. FAT32 reappeared on slot 21, mounted writable
+as `/usb3`, was listed again and ejected at shutdown. The workspace
+stayed connected. All four offline checks passed and the three spare
+markers matched.
+
+Initial discovery repeated the previous descriptor failure with the
+spare in a different downstream socket. Ubuntu found it at `1-1.2.3`.
+The missing drive keeps the combined check incomplete. No current or
+voltage was measured. See `evidence/usb-hotplug/home-cycles-20261223`
+and `evidence/automatic/20261224-011936-ff9e010eff2c915d`.
+
+The next question is whether a single fresh reset and address after
+an unanswered first descriptor can recover a high-speed hub child at
+boot. Scope on `device/macbookair7-2/usb-writes` is xHCI startup and
+the host USB tree fixture, using the existing pins (integration tip
+`7ee349d83` inspected). Require confirmed slot retirement before reuse.
+Check all three Files listings with the same wiring and no edits.
+Leave all cables connected on failure. Return to Ubuntu with
+`ae7b5048c0683033` retained as recovery.
 
 ## December 23 ordinary FAT12 writes
 
