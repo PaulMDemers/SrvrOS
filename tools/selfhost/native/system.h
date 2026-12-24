@@ -138,11 +138,17 @@ static void trust(void)
     save(fmt("system/%s",bundle),buf,n);
     system_file("initramfs/etc/ssl/NOTICE");
     system_file("initramfs/etc/ssl/MPL-2.0.txt");
-    if (!access(source("initramfs/etc/ssl/ca-update.conf"),F_OK))
-        fail("policy-enabled build requires explicit review","ca-update.conf");
+    WORDS(pin,"initramfs/etc/ssl/ca-update.conf initramfs/etc/srvpkg-system.pub initramfs/etc/srvpkg-system.conf") {
+        struct stat st;
+        if (!lstat(source(pin),&st) || errno != ENOENT)
+            fail("policy-enabled build requires explicit review",pin);
+    }
     put("system/ca-refresh.svc","command=/fat/bin/ca-refresh\nprocess=ca-refresh\n"
         "log=/fat/var/log/ca-refresh.log\nenabled=false\nrestart=always\nmax_log=16384\n");
     install("ca-refresh.svc","etc/services/ca-refresh.svc");
+    put("system/system-update.svc","command=/fat/bin/system-update\nprocess=system-update\n"
+        "log=/fat/var/log/system-update.log\nenabled=false\nrestart=always\nmax_log=16384\n");
+    install("system-update.svc","etc/services/system-update.svc");
 }
 
 static const char *package_objects(const char **paths, int n)
@@ -159,6 +165,9 @@ static const char *package_objects(const char **paths, int n)
     system_file("userspace/ca-refresh/main.c");
     command(REPO_FLAGS,"bin/ca-refresh",fmt("userspace/ca-refresh/main.c %s",extra));
     install("bin/ca-refresh","bin/ca-refresh");
+    system_file("userspace/system-update/main.c");
+    command(REPO_FLAGS,"bin/system-update",fmt("userspace/system-update/main.c %s",extra));
+    install("bin/system-update","bin/system-update");
     return extra;
 }
 

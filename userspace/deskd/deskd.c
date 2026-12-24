@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include "power_trial.h"
@@ -3197,7 +3198,19 @@ static int start_catalog_refresh(const struct srv_profile_session *profile, long
     if (dir < 0) return -1;
     struct stat st;
     int enabled = !fstatat(dir, "auto-refresh", &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
-    close(dir);
+    if (!enabled) {
+        DIR *sources = fdopendir(dir);
+        if (!sources) { close(dir); return -1; }
+        struct dirent *entry;
+        while ((entry = readdir(sources))) {
+            if (strncmp(entry->d_name, "auto-refresh-", 13)) continue;
+            if (!fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode)) {
+                enabled = 1;
+                break;
+            }
+        }
+        closedir(sources);
+    } else close(dir);
     if (!enabled) return -1;
     struct srv_profile_environment env;
     int stop[2];

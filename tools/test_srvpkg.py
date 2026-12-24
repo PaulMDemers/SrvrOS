@@ -123,7 +123,7 @@ class PackageTest(unittest.TestCase):
             self.skipTest("native package executable was not built")
         home = self.root / "home"
         home.mkdir(exist_ok=True)
-        env = {**os.environ,
+        env = {**os.environ, "SRVPKG_SYSTEM_ROOT": str(self.root),
             "HOME": str(home), "SRVROS_DESKTOP_HOME": str(home),
             "SRVROS_PROFILE_ID": "12345678-1234-4234-8234-123456789abc",
             "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
@@ -182,6 +182,7 @@ class PackageTest(unittest.TestCase):
 
     def test_native_inventory_rollback_and_cleanup(self):
         self.assertIn("No installed profile packages", self.native("list"))
+        self.assertIn("No matching package history", self.native("history"))
         self.trust_native()
         package = self.metadata["id"]
         app = self.metadata["applications"][0]["id"]
@@ -232,6 +233,19 @@ class PackageTest(unittest.TestCase):
         self.assertIn("Removed 2 generation(s)", self.native("clean"))
         self.assertIn("Removed 0 generation(s)", self.native("clean"))
         self.assertFalse(store.exists())
+        history = self.native("history", package)
+        rows = [line.split("\t")[1:5] for line in history.splitlines()[1:]]
+        self.assertEqual(rows, [
+            ["ok", "remove", package, "-"],
+            ["ok", "rollback", package, "1.2.0-3"],
+            ["ok", "rollback", package, "1.2.0-2"],
+            ["ok", "upgrade", package, "1.2.0-3"],
+            ["ok", "upgrade", package, "1.2.0-2"],
+            ["failed", "rollback", package, "-"],
+            ["ok", "install", package, "1.2.0-1"],
+        ])
+        self.assertIn("No rollback release", self.native("history", "--failed"))
+        self.assertEqual(self.native("history").count("\tok\tclean\t"), 2)
 
     def test_native_legacy_receipts_support_rollback(self):
         self.trust_native()
@@ -259,6 +273,27 @@ class PackageTest(unittest.TestCase):
         self.assertIn("1.2.0-1", self.native("rollback", package))
         self.assertEqual(marker.read_text().splitlines(), ["g-1-1.app", "g-2-1.app"])
 
+    def test_dependency_range_validation(self):
+        pin = dict(id="org.example.library", version="1.2.0", revision=3,
+                   before_version="1.10.0", before_revision=2)
+        self.metadata["requires"] = [pin]
+        self.pack()
+        for version, revision, expected in (("1.2.0", 2, False), ("1.2.0", 3, True),
+                                            ("1.9.0", 11, True), ("1.10.0", 1, True),
+                                            ("1.10.0", 2, False), ("2.0.0", 1, False)):
+            item = dict(id=pin["id"], version=version, revision=revision)
+            self.assertEqual(srvpkg.satisfies(pin, item), expected)
+        for fields in ({"before_version": "1.2.0", "before_revision": 3},
+                       {"before_version": "1.1.0"}, {"before_revision": True},
+                       {"before_revision": 0}, {"before_version": "x"}):
+            self.metadata["requires"] = [dict(pin, **fields)]
+            with self.assertRaisesRegex(ValueError, "invalid dependency range"):
+                srvpkg.validate_metadata(self.metadata)
+        for key in ("before_version", "before_revision"):
+            self.metadata["requires"] = [{k: v for k, v in pin.items() if k != key}]
+            with self.assertRaisesRegex(ValueError, "invalid dependency fields"):
+                srvpkg.validate_metadata(self.metadata)
+
     def test_native_exact_dependencies_and_ownership(self):
         self.pack()
         self.trust_native()
@@ -275,6 +310,20 @@ class PackageTest(unittest.TestCase):
         self.native("install", dependent, failure="dependency")
         self.native("install", self.output)
         self.native("install", dependent)
+        self.assertIn("Checked 2 package(s) and 1 active dependency pin", self.native("check"))
+        shown = self.native("show", self.metadata["id"])
+        self.assertIn("Requires: org.example.sketch-tools 1.2.0-1", shown)
+        self.assertIn(hashlib.sha256(dependent.read_bytes()).hexdigest(), shown)
+        self.assertIn("Active org.example.tools-package 1.2.0-1 requires org.example.sketch-tools 1.2.0-1",
+                      self.native("why", required["id"]))
+        self.native("mark", "auto", required["id"])
+        self.assertIn("Dependency mark: automatic", self.native("show", required["id"]))
+        self.native("mark", "manual", required["id"])
+        self.assertIn("Dependency mark: none", self.native("show", required["id"]))
+        self.native("hold", required["id"])
+        self.assertEqual(self.native("holds").strip(), required["id"])
+        self.native("unhold", required["id"])
+        self.assertIn("No package holds", self.native("holds"))
         self.native("remove", required["id"], failure="dependency")
         self.bundle_manifest.write_bytes(srvpkg.json_bytes(app))
         self.metadata = {**base, "revision": 2}
@@ -299,6 +348,131 @@ class PackageTest(unittest.TestCase):
         self.native("remove", "org.example.tools-package")
         self.native("rollback", required["id"])
         self.native("remove", required["id"])
+
+    def test_system_addons_image_and_recovery(self):
+        from exfat_test_image import ExfatFixture
+        import srvpkg_system as system
+
+        keys = [self.public_key]
+        store = self.root / "store"
+        with self.assertRaisesRegex(ValueError, "system package"):
+            self.pack()
+            system.transaction(store, keys, "install", [self.output])
+        self.metadata["scope"] = "system"
+        files = {"bin/sketch-convert": static_elf(), "lib/libsketch.a": b"!<arch>\n",
+                 "include/sketch.h": b"int sketch(void);\n", "share/sketch/manual": b"manual\n"}
+        for name, data in files.items():
+            path = self.payload / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(0o755 if name.startswith("bin/") else 0o644)
+        first = self.root / "first.srvpkg"
+        self.pack(first)
+        with self.assertRaisesRegex(ValueError, "trusted key"):
+            system.transaction(store, [self.untrusted], "install", [first])
+        original = system.transaction(store, keys, "install", [first])
+        self.assertEqual(system.transaction(store, keys, "install", [first]), original)
+        image = self.root / "addons.exfat"
+        command = [sys.executable, TOOL.with_name("mk_exfat_image.py"), image, "--probe-userspace",
+                   f"--system-store={store}", f"--system-key={self.public_key}"]
+        subprocess.run(command, check=True)
+        filesystem = ExfatFixture(image.read_bytes())
+        for name, data in files.items():
+            self.assertEqual(filesystem.read(name), data)
+        self.assertEqual(filesystem.read("apps/Sketch.app/Contents/bin/sketch"), static_elf())
+        receipt = json.loads(filesystem.read("share/srvpkg-system.json"))
+        self.assertEqual(receipt["packages"], original["active"])
+        before = hashlib.sha256(image.read_bytes()).digest()
+        collision = subprocess.run([*command, f"SKETCH-CONVERT={self.bundle_entry}"], capture_output=True)
+        self.assertNotEqual(collision.returncode, 0)
+        self.assertIn(b"conflicts with image", collision.stderr)
+        self.assertEqual(hashlib.sha256(image.read_bytes()).digest(), before)
+        self.metadata["revision"] = 2
+        second = self.root / "second.srvpkg"
+        self.pack(second)
+        upgrade = system.transaction(store, keys, "install", [second])
+        self.assertEqual(upgrade["previous"], original["active"])
+        with self.assertRaisesRegex(ValueError, "downgrade"):
+            system.transaction(store, keys, "install", [first])
+        restored = system.transaction(store, keys, "rollback", [])
+        self.assertEqual(restored["active"], original["active"])
+        self.assertEqual(restored["highest"], upgrade["highest"])
+        record = restored["active"][self.metadata["id"]]
+        (store / (record["archive"] + ".srvpkg")).write_bytes(b"truncated")
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual(hashlib.sha256(image.read_bytes()).digest(), before)
+
+    def test_system_addons_graph_and_ownership(self):
+        import srvpkg_system as system
+
+        self.metadata.update(scope="system", requires=[dict(id="srvros.lib", version="1.0.0",
+                                                            revision=1, before_version="1.1.0", before_revision=1)])
+        parent = self.root / "parent.srvpkg"
+        self.pack(parent)
+        store = self.root / "store"
+        keys = [self.public_key]
+        with self.assertRaisesRegex(ValueError, "needs a compatible"):
+            system.transaction(store, keys, "install", [parent])
+        shutil.rmtree(self.payload / "apps")
+        self.metadata.update(id="srvros.lib", version="1.0.0", revision=2, requires=[], applications=[])
+        lib = self.payload / "lib/libsketch.a"
+        lib.parent.mkdir()
+        lib.write_bytes(b"!<arch>\n")
+        dep = self.root / "lib.srvpkg"
+        self.pack(dep)
+        pair = system.transaction(store, keys, "install", [parent, dep])
+        with self.assertRaisesRegex(ValueError, "needs a compatible"):
+            system.transaction(store, keys, "remove", ["srvros.lib"])
+        self.metadata["id"] = "srvros.duplicate"
+        self.pack()
+        with self.assertRaisesRegex(ValueError, "ownership conflict"):
+            system.transaction(store, keys, "install", [self.output])
+        self.assertEqual(system.read_catalog(store), pair)
+        removed = system.transaction(store, keys, "remove", list(pair["active"]))
+        self.assertFalse(removed["active"])
+        self.assertEqual(system.transaction(store, keys, "rollback", [])["active"], pair["active"])
+
+    def test_live_system_trust_modes_and_history(self):
+        self.metadata["scope"] = "system"
+        command = self.payload / "bin/sketch-convert"
+        command.parent.mkdir()
+        command.write_bytes(static_elf())
+        command.chmod(0o755)
+        self.pack()
+        self.trust_native()
+        self.native("verify", self.output, failure="separate installer")
+        self.native("system", "install", self.output, failure="publisher key")
+        volume = self.root / "fat"
+        volume.mkdir(mode=0o755)
+        key = self.root / "etc/srvpkg-system.pub"
+        key.parent.mkdir(mode=0o755)
+        shutil.copyfile(self.root / "publisher.hex", key)
+        key.chmod(0o666)
+        self.native("system", "install", self.output, failure="publisher key")
+        key.chmod(0o644)
+        self.native("system", "plan", self.output)
+        self.assertFalse((volume / "bin").exists())
+        self.native("system", "install", self.output)
+        installed = volume / "bin/sketch-convert"
+        self.assertEqual(installed.read_bytes(), command.read_bytes())
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
+        installed.chmod(0o644)
+        self.native("system", "check", failure="modified")
+        installed.chmod(0o755)
+        self.metadata["name"] = "Changed"
+        self.output.unlink()
+        self.pack()
+        self.native("system", "install", self.output, failure="changed release")
+        for revision in (2, 3):
+            self.output.unlink()
+            self.metadata["revision"] = revision
+            self.pack()
+            self.native("system", "install", self.output)
+        self.assertIn("Removed 1", self.native("system", "clean"))
+        self.native("system", "rollback")
+        self.assertIn("1.2.0-2", self.native("system", "check"))
+        self.native("system", "remove", self.metadata["id"])
+        self.assertFalse(installed.exists())
 
     def test_system_payload_and_scope_trust(self):
         self.metadata["scope"] = "system"

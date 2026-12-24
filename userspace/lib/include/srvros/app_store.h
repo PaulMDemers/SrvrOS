@@ -19,11 +19,17 @@ struct srv_package_identity {
     char id[SRV_BUNDLE_ID], version[32];
     uint32_t revision;
 };
+struct srv_package_bound {
+    char version[32];
+    uint32_t revision;
+};
 struct srv_package_receipt {
     struct srv_package_identity package;
     char archive[65], signer[65];
     unsigned dependencies;
     struct srv_package_identity requires[SRV_PACKAGE_DEPENDENCIES];
+    /* Empty for an exact pin. Otherwise requires is inclusive, before exclusive. */
+    struct srv_package_bound before[SRV_PACKAGE_DEPENDENCIES];
 };
 enum srv_package_store_result {
     SRV_PACKAGE_STORED, SRV_PACKAGE_MISSING, SRV_PACKAGE_CONFLICT,
@@ -46,6 +52,9 @@ struct srv_package_listing {
     char application[SRV_BUNDLE_ID], signer[65];
     char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
 };
+int srv_package_range_valid(const struct srv_package_identity *from, const struct srv_package_bound *before);
+int srv_package_satisfies(const struct srv_package_receipt *parent, unsigned index,
+                          const struct srv_package_identity *release);
 int srv_package_compare_release(const struct srv_package_identity *a, const struct srv_package_identity *b);
 /* Upgrade only the observed installation. On success return its new activation. */
 enum srv_package_store_result srv_package_upgrade(const char *home, const char *application,
@@ -57,6 +66,9 @@ struct srv_package_change {
     const struct srv_package_receipt *receipt;
     void *context;
 };
+/* Validate installed members and the proposed dependency graph under a read lock. */
+enum srv_package_store_result srv_package_upgrade_plan(const char *home, struct srv_package_change *changes,
+    unsigned count);
 enum srv_package_store_result srv_package_upgrade_group(const char *home, struct srv_package_change *changes,
     unsigned count, srv_package_populate populate);
 enum srv_package_store_result srv_package_rollback_group(const char *home, struct srv_package_listing **items,
@@ -66,12 +78,27 @@ struct srv_package_inventory {
     unsigned count;
     struct srv_package_listing items[SRV_BUNDLE_LOOKUP_MAX];
 };
+/* Aligned with inventory.items. An empty rollback ID means no retained release.
+ * Keep this out of srv_package_listing, which is also an on-disk policy record. */
+struct srv_package_detail {
+    struct srv_package_receipt active, rollback;
+    int dependency;
+};
+struct srv_package_snapshot {
+    struct srv_package_inventory inventory;
+    struct srv_package_detail details[SRV_BUNDLE_LOOKUP_MAX];
+};
+enum srv_package_store_result srv_package_snapshot(const char *home, struct srv_package_snapshot *out);
 struct srv_package_cleanup {
     unsigned generations, pending_markers, in_use;
 };
 /* Shared maintenance checks for srvpkg and managed launch recovery.
  * The retention context points to the locked profile repository fd. */
 int srv_package_generation_in_use(const char *root);
+/* A profile hold covers automated changes to the package ID only. */
+int srv_package_held(int repo, const char *id);
+enum srv_package_store_result srv_package_mark(const char *home, const char *id, int automatic,
+                                                struct srv_package_identity *release);
 int srv_package_retain_dependency(void *context, const char *id, const char *root);
 typedef int (*srv_package_generation_busy)(const char *root);
 enum srv_package_store_result srv_package_list(const char *home, struct srv_package_inventory *out);

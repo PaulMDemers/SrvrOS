@@ -7,6 +7,9 @@ import sys
 import libraries
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import system_pins
+
 sdk = Path("build/selfhost/sdk")
 if sdk.exists():
     shutil.rmtree(sdk)
@@ -41,6 +44,7 @@ for file in ("kernel/kbuild.c", "kernel/Makefile", "system/Makefile", "system/bu
 change("kernel/kbuild.c", '"-mno-sse"', '"-DSRVROS_SELFHOST", "-mno-sse"')
 policy = (sdk/"system/initramfs/etc/ssl/ca-update.conf").is_file()
 flags = "-DSRVROS_SELFHOST" + (" -DSRVROS_CA_POLICY" if policy else "")
+flags += system_pins.writer_flags(Path("initramfs/etc"), sdk/"system/initramfs/etc")
 change("system/Makefile", "-I. -o mkiso", flags+" -I. -o mkiso")
 with (sdk/"system/Makefile").open("a") as makefile:
     makefile.write("\nusb: userbuild writer\n\t./mkiso usb\n")

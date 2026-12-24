@@ -94,7 +94,7 @@ static void draw(struct review *review, struct desk_canvas *canvas) {
         line(canvas, 135, theme.body, pkg->receipt.signer, theme.muted);
         snprintf(text, sizeof(text), "Install to this profile: %s", review->home);
         line(canvas, 163, theme.body, text, theme.text);
-        snprintf(text, sizeof(text), "Payload: %u bytes  ·  Exact dependencies: %u",
+        snprintf(text, sizeof(text), "Payload: %u bytes  ·  Dependencies: %u",
             pkg->unpacked_size, pkg->receipt.dependencies);
         line(canvas, 190, theme.body, text, theme.muted);
     }

@@ -159,11 +159,11 @@ static int trusted_key(int directory, const char *id, unsigned char raw[32], cha
 static const char *authenticate(struct package *pkg, const char *home, const unsigned char *manifest,
                                 size_t length) {
     const char *error = "No valid signature from a trusted publisher.";
-    int fd = srv_package_key_directory(home, 0);
-    if (fd < 0) return error;
+    int fd = pkg->system_key ? -1 : srv_package_key_directory(home, 0);
+    if (!pkg->system_key && fd < 0) return error;
     unsigned char *message = malloc(sizeof(domain) + length);
     if (!message) {
-        close(fd);
+        if (fd >= 0) close(fd);
         return "Not enough memory to verify the signature.";
     }
     memcpy(message, domain, sizeof(domain));
@@ -172,8 +172,14 @@ static const char *authenticate(struct package *pkg, const char *home, const uns
         const struct package_signature *signature = pkg->signatures_by_key + i;
         unsigned char public_key[32], signed_value[64];
         char publisher[64];
-        if (!trusted_key(fd, signature->key, public_key, publisher) ||
-            !package_unhex(signature->value, signed_value, sizeof(signed_value))) continue;
+        if (pkg->system_key) {
+            char fingerprint[65];
+            memcpy(public_key, pkg->system_key, sizeof(public_key));
+            key_id(public_key, fingerprint);
+            if (strcmp(fingerprint, signature->key)) continue;
+            strcpy(publisher, "System publisher");
+        } else if (!trusted_key(fd, signature->key, public_key, publisher)) continue;
+        if (!package_unhex(signature->value, signed_value, sizeof(signed_value))) continue;
         if (crypto_ed25519_check(signed_value, public_key, message, sizeof(domain) + length)) continue;
         strcpy(pkg->publisher, publisher);
         strcpy(pkg->receipt.signer, signature->key);
@@ -181,7 +187,7 @@ static const char *authenticate(struct package *pkg, const char *home, const uns
         break;
     }
     free(message);
-    close(fd);
+    if (fd >= 0) close(fd);
     return error;
 }
 
@@ -258,6 +264,7 @@ static int memory_file(void *context, const char *name, size_t offset, void *dat
     size_t prefix = strlen(pkg->app_path);
     for (unsigned i = 2; i < pkg->count; i++) {
         const struct package_file *item = pkg->files + i;
+        if (strncmp(item->path, pkg->app_path, prefix)) continue;
         const char *path = item->path + prefix;
         if (item->directory || strncmp(path, "/Contents/", 10) || strcmp(path + 10, name)) continue;
         if (offset > item->size || length > item->size - offset) return 0;
@@ -294,6 +301,7 @@ static const char *extract(struct package *pkg, const unsigned char *compressed)
         }
     }
     if (!end(&archive)) return "Invalid payload archive terminator.";
+    if (pkg->system_key && !*pkg->application) return NULL;
     struct srv_bundle bundle;
     const char *root = "/Package.app";
     if (!srv_bundle_validate(root, memory_file, pkg, &bundle) || strcmp(bundle.id, pkg->application))
@@ -301,7 +309,7 @@ static const char *extract(struct package *pkg, const unsigned char *compressed)
     size_t prefix = strlen(pkg->app_path);
     for (unsigned i = 2; i < pkg->count; i++) {
         const struct package_file *item = pkg->files + i;
-        if (!strcmp(item->path + prefix, bundle.executable + strlen(root)))
+        if (!strncmp(item->path, pkg->app_path, prefix) && !strcmp(item->path + prefix, bundle.executable + strlen(root)))
             return item->mode == 0755 ? NULL : "The application entry is not executable.";
     }
     return "Application entry is missing.";
@@ -337,7 +345,7 @@ const char *package_envelope(struct package *pkg, const unsigned char *snapshot,
     if (!valid) return "Invalid package signature list.";
     const unsigned char *payload = member(&archive, "payload.tar.gz", 0644, 0, &size, pkg->compressed_size);
     if (!payload || size != pkg->compressed_size || !end(&archive)) return "Invalid compressed payload member.";
-    if (!home) return NULL;
+    if (!home && !pkg->system_key) return NULL;
     error = authenticate(pkg, home, manifest, manifest_size);
     if (error) return error;
     error = extract(pkg, payload);
@@ -349,8 +357,14 @@ const char *package_envelope(struct package *pkg, const unsigned char *snapshot,
 const char *package_read(struct package *pkg, const char *path, const char *home) {
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return "Could not open the package file.";
+    return package_read_fd(pkg, fd, 0, home);
+}
+
+/* Consume the descriptor so the length and envelope always belong to one snapshot. */
+const char *package_read_fd(struct package *pkg, int fd, size_t expected, const char *home) {
     struct stat st;
-    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= PACKAGE_LIMIT;
+    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= PACKAGE_LIMIT &&
+        (!expected || (size_t)st.st_size == expected);
     unsigned char *snapshot = valid ? package_archive_buffer((size_t)st.st_size) : NULL;
     int ok = snapshot && read_all(fd, snapshot, (size_t)st.st_size);
     if (close(fd)) ok = 0;
@@ -416,11 +430,12 @@ const char *package_upgrade(struct package *pkg, const char *home, struct srv_pa
         srv_package_upgrade(home, pkg->application, &pkg->receipt, populate, pkg, expected));
 }
 
-const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count) {
-    if (count == 1) return package_upgrade(changes->context, home, changes->active);
+const char *package_upgrade_set(const char *home, struct srv_package_change *changes, unsigned count, int preview) {
+    if (!preview && count == 1) return package_upgrade(changes->context, home, changes->active);
     for (unsigned i = 0; i < count; i++) {
         const char *error = file_size_limit(changes[i].context);
         if (error) return error;
     }
+    if (preview) return srv_package_store_error(srv_package_upgrade_plan(home, changes, count));
     return srv_package_store_error(srv_package_upgrade_group(home, changes, count, populate));
 }
