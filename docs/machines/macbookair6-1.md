@@ -2,6 +2,140 @@
 
 ## Self-hosted developer tools
 
+### GitHub rebuild and complete package checks
+
+SrvrOS `aa65de743` pins SrvrPorts `96d317dd7`, Apps `6815962d0` and
+widgets `290014624`. The December 23–24 Q35/KVM run used the two native
+development test branches. No physical disks were attached.
+
+A fresh GitHub transfer encountered interrupted streams. For the
+completed run, SrvrOS used a private copy of an earlier guest checkout
+and guest-built Git 2.56.1 from a read-only package disk. It fetched
+892,072 bytes for SrvrOS and 204,411 bytes for SrvrPorts, checked out
+the branch tips and cloned the new awk submodule. Both indexes matched
+HEAD. The host independently compared 12,105 files against Git blobs
+before and after the build and checked 117 protocol, bzip2 and XZ files.
+The TCP receive regression test reproduces a preemption race without
+the guard. Its connection to the interrupted transfers is unconfirmed.
+
+A separate offline boot used only the seed USB and checkout disk.
+The guest prepared the 3,601 SDK inputs, rebuilt TinyCC twice, compiled
+Git, curl, both Limine loaders, 253 kernel inputs and 134 userspace
+commands, and packaged the initramfs and USB image. The exported
+218,103,808 bytes have SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The first offline attempt lacked entropy for curl startup. The QEMU
+launchers now supply virtio-rng even with networking disabled. All SDK
+files still match the reference after these launcher changes.
+
+That USB booted by itself, rebuilt an image with the same length and
+POSIX checksum (`1473644556`), and passed Terminal and Sketch checks.
+A separate boot without a data disk cloned cJSON, compared curl's
+download with the checkout and rejected an unrelated CA. One OVMF USB
+miss before Limine needed a retry. In 16 additional firmware trials
+alternating USB device order, 15 reached Limine. Enumeration remains
+intermittent. The harness saves the first failure and retries only the
+specific pre-loader miss once.
+
+The exported image passed the interactive C checkpoint, 12,083-file
+persistence and shared module probes across boots. The GNU module
+probe reused a previously guest-built compiler, assembler and linker.
+The TinyCC probe used the onboard compiler.
+
+The guest built GDB, Perl, Autoconf, Automake and CMake on separate
+test volumes. CMake compiled 85 units, generated Makefiles and ran the
+demo. For the combined check the host collected prior and new guest
+builds onto one test disk, verifying all 1,582 product hashes across
+33 receipts. The seven external source archives came from the existing
+cache. This run tested the installed set across boots. It did not
+compile every package from scratch in the same session.
+
+On the GitHub-built image the installed tools passed the
+[combined checks](../../tools/portkit/README.md). Ninja, CMake, Meson
+with Samurai, and Autotools generated or built working programs.
+GCC and G++ wrote executables to exFAT that ran again after reboot.
+GDB inspected local ELF symbols and disassembly, and addr2line resolved
+`probe.c:2`. The earlier intermittent compiler I/O error did not recur.
+The installed Git client cloned 2,742,567 bytes from GitHub, fetched
+a 52,694-byte update and fast-forwarded to the public cJSON tip.
+
+Finally, on a copy of the GitHub checkout, SrvrOS rebuilt the package
+manager and imported the verified products, receipts and seven archives
+from the read-only test disk. The guest checked all 33 receipts and
+verified all 33 sets of source inputs. The checkout and exported USB
+image remained unchanged. With just the USB and a private copy of
+that 14,003-file workspace, the complete installed suite passed again,
+including the C and C++ reboot checks, public GitHub update and guest
+and host exFAT checks.
+
+### Native development follow-up
+
+On December 23, [SrvrPorts #30](https://github.com/PaulMDemers/SrvrPorts/pull/30)
+merged at `8ff22f690`. [SrvrOS #732](https://github.com/PaulMDemers/SrvrOS/pull/732)
+merged at `a26ab96ac` with that pin, Apps `6815962d0` and widgets
+`290014624`. It includes the runtime and package browser fixes from
+SrvrOS #733. Tests used Q35/KVM with one guest per isolated staging
+directory and disposable disks. No physical device trial was run.
+
+Starting with a host-staged snapshot of those merged sources, SrvrOS
+compiled both compiler passes, the HTTPS clients, both Limine targets,
+253 kernel inputs and 134 userspace commands. The 208 MiB USB export
+had SHA-256 `84803cdfb2ec0540a428c85b166627302cfe5ee308c85d399a73b443dbd36ca7`.
+All 3,601 SDK inputs matched the independent source reference. The image
+booted offline through Terminal and Sketch. A boot without a data disk
+cloned cJSON, matched the license using curl and rejected an unrelated CA.
+
+The one-volume GitHub run started at `1d7e108ab` before the merge.
+After the dependencies finished, a fresh session fetched the eight
+changed files from GitHub at `a26ab96ac` with curl and checked their
+Git blob IDs. Its detached HEAD still identifies the original revision.
+The guest prepared all 3,601 SDK inputs. After shutdown all 11,603 files
+across the OS and matched submodules agreed with the merged trees, and
+the 117 additional protocol, bzip2 and XZ files matched their pins.
+The reassembled checkout passed guest and host exFAT checks. The
+complete image above came from the separate snapshot run.
+
+A separate guest build with the development ELF loader and TinyCC
+changes exported SHA-256
+`d8b7a46332fa685fc781099c8450e231271f8a7de5cb55f8170eb16c9c41276b`.
+OVMF missed the boot USB once before the loader started. The harness
+preserved the failed attempt and booted the same bytes on its single
+retry. The underlying enumeration problem remains open. New and
+reopened sessions loaded shared objects with function and data imports
+from TinyCC and GNU GCC/Binutils. The GNU probe reused the guest-built
+front end, assembler and linker from the earlier developer disk. The
+interactive C checkpoint demo and the 12,083-file persistence test
+passed on both boots. These programs use a statically linked loader.
+
+The live package catalog grew to 33 recipes. All source digests were
+checked on the host. Separate guest tests on selected source fixtures
+built Byacc, Awk, jq, M4 and Bison, then generated a parser after
+reboot. Python with SQLite and zlib, Samurai, Meson and Git with HTTPS
+shared one volume. On reboot the debugger stepped through Python code
+and Meson and Samurai rebuilt the demo. With a historical cJSON checkout
+as the tracking reference, the guest fetched 52,694 bytes from GitHub
+after a 2,742,567-byte clone and fast-forwarded to the remote tip.
+The Linux HTTPS fixture also passed with a pack over 128 MiB.
+
+The guest compiled GCC, G++, uClibc++ and Ninja. Unchanged copies of
+the volume taken after uClibc++ and again after Ninja passed fresh-boot
+receipt checks, a two-input C link and a C++ vector test. The latter
+also built and ran Ninja's example. The original intermittent
+temporary-file I/O error has no
+confirmed cause. The driver now identifies the operation and filename.
+
+The Python build exposed an off-by-one error for empty old ranges in
+unified diffs. The patch command has a host regression test. The recipe
+anchors the insertion on a context line for older images. Nested shells
+also ignored inherited PATH for command lookup. With the recipe search
+path refreshed on the existing image, Perl regenerated all four static
+extensions and passed its smoke test. Autoconf froze its macros and
+generated a working configure script. The shell startup change passed
+208 host checks and a TinyCC cross-link. These follow-up tests used
+separate package fixtures during development through SrvrOS
+`3613da445` and SrvrPorts `96d317d`. The two main branches still
+select the merged versions above.
+
 ### Native development foundation
 
 Base SrvrOS `703cf65de` and SrvrPorts `88f7a4c4`. Expand development

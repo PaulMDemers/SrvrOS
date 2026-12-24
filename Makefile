@@ -12920,8 +12920,10 @@ smoke-selfhost: selfhost-sources
 smoke-selfhost-offline:
 	$(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_ISO)"
 
+# Even the offline build runs curl --version and needs an entropy device.
+SELFHOST_RNG = -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on
 run-selfhost:
-	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_ISO)" -boot d -serial stdio -no-reboot -nic none -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_ISO)" -boot d -serial stdio -no-reboot -nic none $(SELFHOST_RNG) -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
 
 # UEFI switches only the firmware for the resulting dual-boot live CD.
 SELFHOST_UEFI_ISO ?= build/review/selfhost-uefi/srvros.iso
@@ -12935,7 +12937,7 @@ smoke-selfhost-uefi-offline:
 	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --uefi --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_UEFI_ISO)"
 
 run-selfhost-uefi:
-	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_UEFI_ISO)" -boot d -serial stdio -no-reboot -nic none \
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_UEFI_ISO)" -boot d -serial stdio -no-reboot -nic none $(SELFHOST_RNG) \
 	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
 	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
 
@@ -12966,8 +12968,7 @@ HTTPS_EVIDENCE ?= build/review/git-https
 .PHONY: run-devkit-https smoke-git-https
 run-devkit-https: SELFHOST_USB_IMG = .local/devkit/srvros.img
 run-devkit-https: DEVKIT_VOLUME = $(HTTPS_VOLUME)
-run-devkit-https run-devkit-sources run-devkit-sources-single: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
-    -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on
+run-devkit-https run-devkit-sources run-devkit-sources-single: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on
 run-devkit-https: run-devkit
 
 smoke-git-https: selfhost-sources
@@ -12989,13 +12990,29 @@ run-devkit-sources: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=r
 run-devkit-sources-single: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on
 run-devkit-sources run-devkit-sources-single: run-selfhost-usb
 
-.PHONY: run-devkit-sources-single smoke-portkit test-native-modules
+.PHONY: run-devkit-sources-single smoke-portkit test-native-modules test-portkit smoke-portkit-packages
 test-native-modules: test-native-cc
 	$(PYTHON) tools/test_dlfcn.py --cc build/ports/tinycc/host-cc
 
+PORTKIT_DEPS ?= build/native-prep
+test-portkit:
+	$(PYTHON) -B tools/test_portkit_reopen.py
+	$(PYTHON) -B tools/test_native_usb_boot.py
+	$(PYTHON) -B tools/srvrdbg/test_host.py
+	$(PYTHON) -B tools/portkit/unpack/test_unpack.py --deps "$(PORTKIT_DEPS)"
+	$(PYTHON) -B tools/portkit/test_ports.py --deps "$(PORTKIT_DEPS)"
+
+PORTKIT_SUITES ?= base
+PORTKIT_SOURCES ?= $(GIT_SELFHOST_DIR)/work.exfat
+PORTKIT_PACKAGES_EVIDENCE ?= build/review/portkit-packages
+smoke-portkit-packages:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_packages_smoke.py \
+	    "$(SELFHOST_USB_IMG)" "$(PORTKIT_SOURCES)" "$(PORTKIT_PACKAGES_EVIDENCE)" --qemu "$(QEMU)" \
+	    $(foreach suite,$(PORTKIT_SUITES),--suite $(suite)) $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
 PORTKIT_EVIDENCE ?= build/review/portkit
 smoke-portkit:
-	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/portkit_smoke.py "$(SELFHOST_USB_IMG)" "$(PORTKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(PORTKIT_GNU_DISK),--gnu "$(PORTKIT_GNU_DISK)")
 
 smoke-devkit: selfhost-sources
 	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/devkit_smoke.py "$(SELFHOST_USB_IMG)" "$(DEVKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
@@ -13010,7 +13027,7 @@ smoke-selfhost-usb-offline:
 SELFHOST_NETWORK = -nic none
 SELFHOST_MEMORY ?= 1536M
 run-selfhost-usb:
-	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m $(SELFHOST_MEMORY) -serial stdio -no-reboot $(SELFHOST_NETWORK) \
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m $(SELFHOST_MEMORY) -serial stdio -no-reboot $(SELFHOST_NETWORK) $(SELFHOST_RNG) \
 	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
 	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
 	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_IMG)" \
@@ -13021,7 +13038,7 @@ ifneq ($(strip $(SELFHOST_USB_EXPORT)),)
 SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=out,format=raw,file=$(SELFHOST_USB_EXPORT)" -device virtio-blk-pci,drive=out,disable-legacy=on
 endif
 
-# Two independent removable disks, no CD, network, VirtIO or shared filesystem.
+# Two independent removable disks, no CD, network, VirtIO storage or shared filesystem.
 SELFHOST_USB_WRITE_IMG ?= build/review/selfhost-usb-write/srvros.img
 SELFHOST_USB_BLANK ?= build/review/selfhost-usb-write/next.img
 .PHONY: smoke-selfhost-usb-write smoke-selfhost-usb-write-offline run-selfhost-usb-write
@@ -13033,7 +13050,7 @@ smoke-selfhost-usb-write-offline:
 
 run-selfhost-usb-write:
 	$(PYTHON) tools/selfhost_usb.py "$(SELFHOST_USB_WRITE_IMG)" "$(SELFHOST_USB_BLANK)"
-	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -serial stdio -no-reboot -nic none \
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -serial stdio -no-reboot -nic none $(SELFHOST_RNG) \
 	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
 	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
 	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_WRITE_IMG)" \

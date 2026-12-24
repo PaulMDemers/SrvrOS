@@ -30,7 +30,7 @@ def pins():
     commits = {"": git("", "rev-parse", "HEAD").decode().strip()}
     for path in ("userspace/apps", "userspace/widgets", "ports",
                  "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib",
-                 "ports/upstream/lua"):
+                 "ports/upstream/lua", "ports/upstream/awk"):
         parent = "ports" if path.startswith("ports/") else ""
         name = path.removeprefix(parent+"/")
         commits[path] = git(parent, "rev-parse", commits[parent]+":"+name).decode().strip()

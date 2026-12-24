@@ -23,15 +23,29 @@ Use `python3 tools/test_devkit_metadata.py --full` to check the FAT,
 bitmap and inode layout on temporary 1 GiB developer and 1.5 GiB checkout volumes.
 
 Run `tools/host-env.sh make smoke-portkit SELFHOST_KVM=1` with a current
-`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test compiles and loads a self-contained module, checks a long
+`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test checks a standalone
+module, sibling imports and explicit global exports. It drives the
+[interactive C debugger](../tools/srvrdbg/README.md) on both boots, checks a long
 compiler argument list, and installs
 12,000 empty files on a disposable exFAT workspace, exercises /dev/null,
 writes and truncates a 24 MiB file, and uses a generated dependency file
 to rebuild a C program after changing its header. Check both boots, the
 persisted executable and the full output bytes. Use `make test-native-modules` for the
-Linux x86-64 loader and cross-link checks. Use
+Linux x86-64 loader and cross-link checks. Set `PORTKIT_GNU_DISK` to a
+guest-built developer volume with GCC and Binutils for a second module
+test. It copies only cc1, gas and gld from that file into the test
+volume, builds the GCC driver in the guest and repeats the GNU module
+load after reboot. The debugger host suite
+is `python3 tools/srvrdbg/test_host.py`. The firmware diagnostic test
+is `python3 tools/test_native_usb_boot.py`. For USB boot only, an explicit
+OVMF missing USB entry and no boot device before the loader can trigger
+one new launch. The first evidence is kept in `firmware-attempt-1`.
+Data-disk errors, loader failures, guest timeouts, private serial tests
+and USB destination trials do not qualify for automatic retries. Use
 `make smoke-git-selfhost-single` for the one-volume version of the live
 GitHub test below. Its boot image needs the larger exFAT file capacity.
+The [live package tests](../tools/portkit/README.md#tests-from-the-srvros-checkout)
+cover the package catalog, installation and offline use on one volume.
 
 For the [Git HTTPS client](git-https.md), run `python3 tools/test_git_https.py`
 on Linux and `tools/host-env.sh make smoke-git-https SELFHOST_KVM=1` with
@@ -45,7 +59,7 @@ The [live GitHub source build](git-https.md#building-srvros-from-github)
 is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
 with a self-hosted `SELFHOST_USB_IMG` containing `/fat/bin/git` and a
 new `GIT_SELFHOST_DIR`. Starting with two fresh exFAT volumes, the
-guest clones the published HEAD, seven matched gitlinks and three
+guest clones the published HEAD, eight matched gitlinks and three
 pinned upstream dependencies. It hashes the GCC, GDB and Python
 archives, builds the source preparation tool and rebuilds the USB image.
 Check both filesystems, project and submodule blobs, system trust and

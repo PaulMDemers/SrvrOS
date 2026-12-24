@@ -234,6 +234,16 @@ static void argument_limit(void) {
 }
 
 int main(void) {
+    setenv("PATH", "/build/portkit-bin:/fat/bin:/", 1);
+    initialize_path();
+    check(path_count == 3 && !strcmp(path_entries[0], "/build/portkit-bin") &&
+          !strcmp(path_entries[1], "/fat/bin") && !strcmp(path_entries[2], "/"),
+          "inherited PATH controls initial command lookup");
+    unsetenv("PATH");
+    initialize_path();
+    check(path_count == 3 && !strcmp(path_entries[0], "/fat/bin") &&
+          !strcmp(path_entries[2], "/fat") && !strcmp(getenv("PATH"), "/fat/bin:/:/fat"),
+          "missing PATH supplies the shell default");
     argument_limit();
     words(); scans(); expansions(); command_words();
     printf("shell-quoting: %s %u checks, %u failures\n",failures?"FAIL":"PASS",checks,failures);

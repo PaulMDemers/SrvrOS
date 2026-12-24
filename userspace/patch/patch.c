@@ -224,8 +224,9 @@ static int parse_decimal_arg(const char *text, int *value) {
     return 1;
 }
 
-static int parse_hunk_header(const struct text_line *line, int *old_start) {
+static int parse_hunk_header(const struct text_line *line, size_t *hunk_index) {
     const char *cursor = line->data;
+    int old_start = 0;
     int old_count = 1;
     int new_start = 0;
     int new_count = 1;
@@ -233,7 +234,7 @@ static int parse_hunk_header(const struct text_line *line, int *old_start) {
         return 0;
     }
     cursor += 4;
-    if (!parse_uint(&cursor, old_start)) {
+    if (!parse_uint(&cursor, &old_start)) {
         return 0;
     }
     if (*cursor == ',') {
@@ -256,7 +257,9 @@ static int parse_hunk_header(const struct text_line *line, int *old_start) {
             return 0;
         }
     }
-    (void)old_count;
+    /* A zero-length range inserts after old_start lines. A nonempty
+     * range starts at the given one-based line number. */
+    *hunk_index = old_start > 0 && old_count ? (size_t)(old_start - 1) : (size_t)old_start;
     (void)new_start;
     (void)new_count;
     return 1;
@@ -324,15 +327,14 @@ static int apply_file_patch(const char *target, const struct line_vec *patch, si
             continue;
         }
 
-        int old_start = 0;
-        if (!parse_hunk_header(header, &old_start)) {
+        size_t hunk_index;
+        if (!parse_hunk_header(header, &hunk_index)) {
             cli_puts("patch: bad hunk header\n");
             free_lines(&original);
             free_lines(&output);
             return 0;
         }
         saw_hunk = 1;
-        size_t hunk_index = old_start > 0 ? (size_t)(old_start - 1) : 0;
         if (hunk_index < original_index || !append_original_range(&output, &original, &original_index, hunk_index)) {
             cli_puts("patch: hunk out of order\n");
             free_lines(&original);
