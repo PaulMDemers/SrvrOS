@@ -4007,6 +4007,16 @@ build/tests/hda-host$(HOST_EXE): tools/test_hda.c kernel/src/drivers/hda_core.c 
 PCI_CLAIM_HEADERS := kernel/include/srvros/pci_claim.h kernel/src/arch/x86_64/pci_claim.inc kernel/src/pci_claim_internal.h
 build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/ecam-pci$(HOST_EXE) build/tests/hsw-alias-ecam$(HOST_EXE) build/pro112-ecam/pci.o build/pro112-wlan/pci.o: $(PCI_CLAIM_HEADERS)
 
+DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
+.PHONY: test-dma-domain
+test-core: test-dma-domain
+test-dma-domain: build/tests/dma-domain$(HOST_EXE)
+	$<
+build/tests/dma-domain$(HOST_EXE): tools/test_dma.c $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@
+
 .PHONY: test-pci-claim
 test-core: test-pci-claim
 test-pci-claim: build/tests/pci-claim$(HOST_EXE)

@@ -1,0 +1,287 @@
+#include <srvros/dma.h>
+#include "memory/pmm_dma.h"
+#include "pci_claim_internal.h"
+
+enum { DOMAIN_COUNT=32, BUFFER_COUNT=64 };
+struct allocation {
+    const struct dma_buffer *key;
+    uint64_t generation;
+    struct dma_mapping map;
+    bool device_owned;
+};
+
+struct domain {
+    const struct dma_domain *key;
+    uint64_t generation, mask;
+    struct pci_claim *claim;
+    uint16_t requester;
+    enum dma_state state;
+    struct dma_provider io;
+    struct allocation buffers[BUFFER_COUNT];
+};
+
+static struct domain domains[DOMAIN_COUNT];
+static uint64_t serial;
+
+/* CPU0 like the PMM. Only metadata transitions disable interrupts. A
+ * callback can service another domain but cannot reenter its own. */
+static uint64_t save_irqs(void) {
+    uint64_t flags=0;
+#ifndef SRVROS_DMA_HOST_TEST
+    __asm__ volatile("pushfq;popq %0;cli":"=r"(flags)::"memory");
+#endif
+    return flags;
+}
+static void restore_irqs(uint64_t flags) {
+#ifndef SRVROS_DMA_HOST_TEST
+    if (flags & (1u<<9)) __asm__ volatile("sti":::"memory");
+#else
+    (void)flags;
+#endif
+}
+
+static struct domain *lookup(const struct dma_domain *key) {
+    if (!key || !key->generation) return 0;
+    for (unsigned i=0; i<DOMAIN_COUNT; ++i)
+        if (domains[i].key==key && domains[i].generation==key->generation) return &domains[i];
+    return 0;
+}
+
+static bool bound(const struct domain *d) {
+    return d->key->generation==d->generation && pci_claim_bound(d->claim,d->key);
+}
+
+static bool guard(const struct domain *d) {
+    return bound(d) && d->io.guard(d->io.ctx,d->requester) && bound(d);
+}
+
+static bool quarantine(struct domain *d) {
+    uint64_t flags=save_irqs();
+    pci_claim_quarantine(d->claim);
+    d->state=DMA_QUARANTINED;
+    restore_irqs(flags);
+    return false;
+}
+
+bool dma_domain_quarantine(struct dma_domain *key) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    if (d) quarantine(d);
+    restore_irqs(flags);
+    return d!=0;
+}
+
+enum dma_state dma_domain_state(const struct dma_domain *key) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    if (d && !bound(d)) quarantine(d);
+    enum dma_state state=d ? d->state : DMA_CLOSED;
+    restore_irqs(flags);
+    return state;
+}
+
+static struct domain *enter(struct dma_domain *key, enum dma_state *prior) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    if (d && d->state!=DMA_BUSY && d->state!=DMA_QUARANTINED) {
+        *prior=d->state;
+        d->state=DMA_BUSY;
+    } else d=0;
+    restore_irqs(flags);
+    if (d && !guard(d)) {
+        quarantine(d);
+        return 0;
+    }
+    return d;
+}
+
+static bool leave(struct domain *d, enum dma_state next, bool success) {
+    if (!guard(d)) return quarantine(d);
+    uint64_t flags=save_irqs();
+    if (d->state==DMA_BUSY && bound(d)) d->state=next;
+    else success=quarantine(d);
+    restore_irqs(flags);
+    return success;
+}
+
+bool dma_domain_open(struct dma_domain *key, struct pci_claim *claim,
+                     const struct dma_provider *io, unsigned bits) {
+    if (!key || !claim || !io || !io->ctx || !io->guard || !io->attach || !io->start ||
+        !io->map || !io->sync || !io->drain || !io->unmap || !io->detach ||
+        bits<13 || bits>64) return false;
+    uint64_t flags=save_irqs();
+    struct domain *d=0;
+    uint16_t id;
+    for (unsigned i=0; i<DOMAIN_COUNT; ++i) {
+        if (domains[i].key==key || domains[i].io.ctx==io->ctx) goto refuse;
+        if (!d && !domains[i].key) d=&domains[i];
+    }
+    if (key->generation || !d || serial==UINT64_MAX || !pci_claim_requester(claim,&id) ||
+        !pci_claim_attach(claim,key)) goto refuse;
+    key->generation=++serial;
+    d->generation=key->generation;
+    d->key=key;
+    d->mask=UINT64_MAX>>(64-bits);
+    d->claim=claim;
+    d->requester=id;
+    d->state=DMA_BUSY;
+    d->io=*io;
+    restore_irqs(flags);
+    if (!guard(d) || !d->io.attach(d->io.ctx,id)) return quarantine(d);
+    return leave(d,DMA_SETUP,true);
+refuse:
+    restore_irqs(flags);
+    return false;
+}
+
+static struct allocation *find_buffer(struct domain *d, const struct dma_buffer *key) {
+    if (!key || !key->generation) return 0;
+    for (unsigned i=0; i<BUFFER_COUNT; ++i) {
+        struct allocation *b=&d->buffers[i];
+        if (b->key==key && b->generation==key->generation) return b;
+    }
+    return 0;
+}
+
+static bool pinned(const struct allocation *b) {
+    return pmm_frames_have_tag(b->map.physical,b->map.bytes/PMM_FRAME_SIZE,PMM_FRAME_DMA_PINNED);
+}
+
+bool dma_alloc_buffer(struct dma_domain *key, struct dma_buffer *buffer, uint64_t iova,
+                      uint64_t bytes, enum dma_direction direction) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    struct allocation *b=0;
+    if (prior!=DMA_SETUP || !buffer || buffer->generation || !iova || !bytes ||
+        (iova|bytes) % PMM_FRAME_SIZE || bytes/PMM_FRAME_SIZE>4096 ||
+        iova>d->mask || bytes-1>d->mask-iova || direction<DMA_TO_DEVICE ||
+        direction>DMA_BIDIRECTIONAL ||
+        (iova<0xfef00000ull && iova+bytes-1>=0xfee00000ull)) goto refuse;
+    for (unsigned i=0; i<BUFFER_COUNT; ++i) {
+        struct allocation *a=&d->buffers[i];
+        if (!a->key) { if (!b) b=a; continue; }
+        if (iova<=a->map.iova+a->map.bytes-1 && a->map.iova<=iova+bytes-1) goto refuse;
+    }
+    if (!b) goto refuse;
+    uint64_t flags=save_irqs();
+    for (unsigned i=0; i<DOMAIN_COUNT; ++i)
+        for (unsigned j=0; domains[i].key && j<BUFFER_COUNT; ++j)
+            if (domains[i].buffers[j].key==buffer) {
+                restore_irqs(flags);
+                goto refuse;
+            }
+    if (serial==UINT64_MAX || !bound(d)) {
+        restore_irqs(flags);
+        goto refuse;
+    }
+    b->key=buffer;
+    buffer->generation=b->generation=++serial;
+    restore_irqs(flags);
+    uint64_t pa=pmm_alloc_frames_tagged(bytes/PMM_FRAME_SIZE,PMM_FRAME_DMA_PINNED);
+    if (!pa) {
+        *b=(struct allocation){0};
+        buffer->generation=0;
+        goto refuse;
+    }
+    b->map=(struct dma_mapping){pa,iova,bytes,direction};
+    uint8_t *cpu=pmm_phys_to_virt(pa);
+    if (!cpu || !pinned(b)) return quarantine(d);
+    for (uint64_t i=0; i<bytes; ++i) cpu[i]=0;
+    if (!guard(d) || !d->io.map(d->io.ctx,&b->map) || !pinned(b)) return quarantine(d);
+    return leave(d,prior,true);
+refuse:
+    return leave(d,prior,false);
+}
+
+void *dma_cpu_address(struct dma_domain *key, const struct dma_buffer *buffer) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return 0;
+    struct allocation *b=find_buffer(d,buffer);
+    if (b && !pinned(b)) { quarantine(d); return 0; }
+    void *cpu=b && !b->device_owned ? pmm_phys_to_virt(b->map.physical) : 0;
+    return leave(d,prior,true) ? cpu : 0;
+}
+
+static bool sync_buffer(struct dma_domain *key, const struct dma_buffer *buffer, bool to_device) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    struct allocation *b=find_buffer(d,buffer);
+    if (!b || b->device_owned==to_device || (to_device && prior==DMA_DRAINED))
+        return leave(d,prior,false);
+    if (!pinned(b) || !d->io.sync(d->io.ctx,&b->map,to_device) || !pinned(b)) return quarantine(d);
+    b->device_owned=to_device;
+    return leave(d,prior,true);
+}
+
+bool dma_sync_for_device(struct dma_domain *key, const struct dma_buffer *buffer) {
+    return sync_buffer(key,buffer,true);
+}
+
+bool dma_sync_for_cpu(struct dma_domain *key, const struct dma_buffer *buffer) {
+    return sync_buffer(key,buffer,false);
+}
+
+static bool transition(struct dma_domain *key, bool start) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    if (start ? prior!=DMA_SETUP : (prior!=DMA_RUNNING && prior!=DMA_SETUP))
+        return leave(d,prior,false);
+    bool mapped=false;
+    for (unsigned i=0; i<BUFFER_COUNT; ++i) {
+        struct allocation *b=&d->buffers[i];
+        if (!b->key) continue;
+        if (!pinned(b) || b->key->generation!=b->generation) return quarantine(d);
+        if (start && !b->device_owned) return leave(d,prior,false);
+        mapped=true;
+    }
+    if (start && !mapped) return leave(d,prior,false);
+    bool ok=start ? d->io.start(d->io.ctx) : d->io.drain(d->io.ctx);
+    if (!ok) return quarantine(d);
+    return leave(d,start ? DMA_RUNNING : DMA_DRAINED,true);
+}
+
+bool dma_domain_start(struct dma_domain *key) { return transition(key,true); }
+bool dma_domain_drain(struct dma_domain *key) { return transition(key,false); }
+
+bool dma_unmap_buffer(struct dma_domain *key, struct dma_buffer *buffer) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    struct allocation *b=find_buffer(d,buffer);
+    if (!b || b->device_owned || prior!=DMA_DRAINED) return leave(d,prior,false);
+    if (!pinned(b) || !d->io.unmap(d->io.ctx,&b->map) || !guard(d)) return quarantine(d);
+    uint64_t flags=save_irqs();
+    bool ok=bound(d) && d->state==DMA_BUSY &&
+        pmm_dma_retire(b->map.physical,b->map.bytes/PMM_FRAME_SIZE);
+    if (ok) {
+        *b=(struct allocation){0};
+        buffer->generation=0;
+        d->state=prior;
+    } else quarantine(d);
+    restore_irqs(flags);
+    return ok;
+}
+
+bool dma_domain_close(struct dma_domain *key) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    if (prior!=DMA_DRAINED) return leave(d,prior,false);
+    for (unsigned i=0; i<BUFFER_COUNT; ++i)
+        if (d->buffers[i].key) return leave(d,prior,false);
+    if (!d->io.detach(d->io.ctx) || !guard(d)) return quarantine(d);
+    uint64_t flags=save_irqs();
+    bool ok=d->state==DMA_BUSY && bound(d) && pci_claim_detach(d->claim,key);
+    if (ok) {
+        key->generation=0;
+        d->key=0;
+        d->io.ctx=0;
+        d->state=DMA_CLOSED;
+    } else quarantine(d);
+    restore_irqs(flags);
+    return ok;
+}
