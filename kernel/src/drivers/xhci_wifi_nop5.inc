@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Explicit controller-only child. No USB payload,MAC enable,key or data page.
  * Retain every object on uncertainty;backend command tombstones survive until
  * checked controller stop. Historical v126 owner has already finished. */
@@ -20,7 +21,7 @@ static bool wifi_nop5_owned(void *c,uint64_t epoch,unsigned slot){
  struct xhci_device *d=wifi_nop5.d;
  if(c!=&wifi_nop5 || !wifi_nop5.active || wifi_nop5.failed || !d || d!=wifi_cal5.d || epoch!=wifi_nop5.epoch || epoch!=wifi_peer5.binding.generation || slot!=wifi_nop5.slot || d->slot_id!=wifi_nop5.slot || !xhci.operational || !xhci.controller_owned || xhci.stopping || xhci.reclaiming || xhci.reclaimed || xhci.command_failed || firmware_command_failed || !d->present || d->removed || d->retiring || d->slot_disabled || d->ep0_quarantined || d->vendor_id!=0x7392 || d->product_id!=0xa711 || d->device_bcd!=0x100 || d->control_failed || d->control_pending || strict_control.device || d->firmware.pending || d->firmware.mcu.pending ||
  d->input_context!=wifi_nop5.input_pointer || d->output_context!=wifi_nop5.output_pointer || d->input_context_phys!=wifi_nop5.input_phys || d->output_context_phys!=wifi_nop5.output_phys ||
- !wifi_nop5.physical || wifi_nop5.physical!=wifi_nop5.pin || (uintptr_t)wifi_nop5.ring!=wifi_nop5.pointer || wifi_nop5.ring!=pmm_phys_to_virt(wifi_nop5.physical) ||
+ !wifi_nop5.physical || wifi_nop5.physical!=wifi_nop5.pin || (uintptr_t)wifi_nop5.ring!=wifi_nop5.pointer || wifi_nop5.ring!=controller_cpu(wifi_nop5.physical) ||
  !wifi_handoff5_equal(d->input_context,wifi_nop5.expected,4096) || !wifi_handoff5_equal(wifi_nop5.ring,wifi_nop5.shadow,sizeof wifi_nop5.shadow) ||
  !wifi_cal5_cleanup_held() || !wifi_handoff5_equal(&wifi_cal5,wifi_nop5.cal,sizeof wifi_cal5) || !wifi_handoff5_equal(&wifi_power5,wifi_nop5.power,sizeof wifi_power5) ||
  !wifi_handoff5_equal(&wifi_handoff5,wifi_nop5.handoff,sizeof wifi_handoff5) || !wifi_handoff5_equal(&wifi_peer5,wifi_nop5.peer,sizeof wifi_peer5) || !wifi_handoff5_equal(&wifi_tx5,wifi_nop5.tx,sizeof wifi_tx5))return false;
@@ -30,8 +31,8 @@ static bool wifi_nop5_owned(void *c,uint64_t epoch,unsigned slot){
  if(context_read32(d->output_context,8,0)!=state || context_read32(d->output_context,8,1)!=((3u<<1)|(2u<<3)|(512u<<16)) || context_read32(d->output_context,8,4)!=124 || (deq&14) || (deq&~15ull)<wifi_nop5.physical || (deq&~15ull)>wifi_nop5.physical+63*16)return false;
  for(unsigned i=5;i<8;i++)if(context_read32(d->output_context,8,i))return false;}
  const unsigned indices[]={0,9,11,16};for(unsigned i=0;i<4;i++)for(unsigned j=0;j<8;j++)if(context_read32(d->output_context,indices[i],j)!=wifi_nop5.unrelated[i][j])return false;
- for(unsigned i=0;i<3;i++)if(!wifi_handoff5_equal(pmm_phys_to_virt(wifi_nop5.old_physical[i]),wifi_nop5.old_ring[i],4096))return false;
- for(unsigned i=0;i<8;i++)if(!wifi_handoff5_equal(pmm_phys_to_virt(wifi_cal5.plan.physical[i]),wifi_nop5.old_pages[i],4096))return false;
+ for(unsigned i=0;i<3;i++)if(!wifi_handoff5_equal(controller_cpu(wifi_nop5.old_physical[i]),wifi_nop5.old_ring[i],4096))return false;
+ for(unsigned i=0;i<8;i++)if(!wifi_handoff5_equal(controller_cpu(wifi_cal5.plan.physical[i]),wifi_nop5.old_pages[i],4096))return false;
  return true;
 }
 static bool wifi_nop5_event(struct xhci_device *d,const struct xhci_trb *e){
@@ -143,8 +144,8 @@ static bool wifi_nop5_run(void){
  copy_bytes(wifi_nop5.input,d->input_context,4096);copy_bytes(wifi_nop5.expected,d->input_context,4096);wifi_nop5.input_pointer=d->input_context;wifi_nop5.output_pointer=d->output_context;wifi_nop5.input_phys=d->input_context_phys;wifi_nop5.output_phys=d->output_context_phys;
  copy_bytes(wifi_nop5.cal,(const uint8_t *)&wifi_cal5,sizeof wifi_cal5);copy_bytes(wifi_nop5.power,(const uint8_t *)&wifi_power5,sizeof wifi_power5);copy_bytes(wifi_nop5.handoff,(const uint8_t *)&wifi_handoff5,sizeof wifi_handoff5);copy_bytes(wifi_nop5.peer,(const uint8_t *)&wifi_peer5,sizeof wifi_peer5);copy_bytes(wifi_nop5.tx,(const uint8_t *)&wifi_tx5,sizeof wifi_tx5);
  wifi_nop5.old_physical[0]=wifi_cal5.plan.ring;wifi_nop5.old_physical[1]=wifi_handoff5.plan.new_ring;wifi_nop5.old_physical[2]=wifi_tx5.ring_phys;
- for(unsigned i=0;i<3;i++)copy_bytes(wifi_nop5.old_ring[i],pmm_phys_to_virt(wifi_nop5.old_physical[i]),4096);
- for(unsigned i=0;i<8;i++)copy_bytes(wifi_nop5.old_pages[i],pmm_phys_to_virt(wifi_cal5.plan.physical[i]),4096);
+ for(unsigned i=0;i<3;i++)copy_bytes(wifi_nop5.old_ring[i],controller_cpu(wifi_nop5.old_physical[i]),4096);
+ for(unsigned i=0;i<8;i++)copy_bytes(wifi_nop5.old_pages[i],controller_cpu(wifi_cal5.plan.physical[i]),4096);
  const unsigned indices[]={0,9,11,16};for(unsigned i=0;i<4;i++)for(unsigned j=0;j<8;j++)wifi_nop5.unrelated[i][j]=context_read32(d->output_context,indices[i],j);
  console_write("wifi-nop5-progress: controller-only63+1 bufferless descriptors;MAC disabled;exact events;asynchronous stop/drain/rebase;no keys/payload/RF\n");
  wifi_nop5.active=true;

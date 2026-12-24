@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-CASES = ("inventory", "domains", "retire", "lost-ack", "hidden")
+CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost")
 
 
 def trial(qemu, kernel, case):
@@ -36,6 +36,22 @@ def trial(qemu, kernel, case):
                 "-device", "virtio-blk-pci,drive=boot,addr=5",
                 "-device", "intel-iommu,intremap=on,aw-bits=48",
                 "-device", "edu,addr=6,dma_mask=0xffffffff", "-device", "edu,addr=7,dma_mask=0xffffffff"]
+        if case.startswith("storage"):
+            sata, usb = folder/"sata.raw", folder/"usb.raw"
+            for n, path in enumerate((sata, usb)):
+                with path.open("wb") as stream:
+                    stream.truncate((16 if not n else 8)*1024*1024)
+                    stream.seek(2048)
+                    stream.write(bytes((n*51+i*17+23)&255 for i in range(512)))
+                    if n:
+                        stream.seek(4096)
+                        for phase in range(2):
+                            stream.write(bytes((i*31+phase+113)&255 for i in range(512)))
+            args.extend(["-drive", f"if=none,id=sata,file={sata},format=raw",
+                         "-device", "ide-hd,drive=sata,bus=ide.0",
+                         "-device", "qemu-xhci,addr=14,msi=off,msix=off",
+                         "-drive", f"if=none,id=usb,file={usb},format=raw,readonly=on",
+                         "-device", "usb-storage,drive=usb"])
         try:
             p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
         except subprocess.TimeoutExpired as exc:
@@ -45,15 +61,24 @@ def trial(qemu, kernel, case):
         markers = ["cold remapper verified twice"]
         if case != "inventory":
             markers += ["four-level translation", "distinct DMA payloads"]
-        if case in ("retire", "lost-ack", "hidden"):
-            markers += ["selective invalidation confirmed" if case == "retire" else "uncertain invalidation",
+        if case in ("retire", "lost-ack", "hidden", "storage", "storage-lost"):
+            markers += ["selective invalidation confirmed" if case in ("retire", "storage") else "uncertain invalidation",
                         "peer DMA spanned retirement"]
+        if case.startswith("storage"):
+            markers.insert(2, "storage phase 0")
+            markers.append("storage phase 1")
         markers.append("result=pass")
         indices = [log.find("vtd-guest: "+marker) for marker in markers]
         if (p.returncode != 33 or indices != sorted(indices) or "vtd-guest: refused" in log or
                 any(log.count("vtd-guest: "+marker) != 1 for marker in markers)):
             print(log[-2800:])
             raise RuntimeError(f"guest exit {p.returncode}")
+        if case.startswith("storage"):
+            with sata.open("rb") as stream:
+                stream.seek(4096)
+                for phase in range(2):
+                    if stream.read(512) != bytes((i*73+phase+17)&255 for i in range(512)):
+                        raise RuntimeError("SATA backing image mismatch")
         print("\n".join(row for row in log.splitlines() if "vtd-guest:" in row))
         print("PASS SrvrOS VT-d guest", case)
 

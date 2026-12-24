@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 /* One-shot fixed161 management transport. No key/data provider authority.
  * Independent owner replaces,never weakens,the historical stopped-RX gates.
@@ -40,7 +41,7 @@ static bool wifi_join5_cleanup_held(void){
  if(!wifi_join5.cleanup_frozen || wifi_join5.rx_pending || wifi_join5.posts>WIFI_JOIN5_RX || wifi_join5.rx_copied>wifi_join5.posts || wifi_join5.rx_copied!=wifi_join5.posts || wifi_join5.cleanup_posts>8 || wifi_join5.cleanup_first>wifi_join5.posts || wifi_join5.failed)return false;
  for(unsigned i=0;i<wifi_join5.posts;i++){
   uint64_t p=wifi_join5.pages[i];
-  if(!p || (p&4095) || wifi_join5.pins[i+2]!=p || !wifi_join5.buffer[i] || wifi_join5.pointers[i+2]!=(uintptr_t)wifi_join5.buffer[i] || wifi_join5.buffer[i]!=pmm_phys_to_virt(p))return false;
+  if(!p || (p&4095) || wifi_join5.pins[i+2]!=p || !wifi_join5.buffer[i] || wifi_join5.pointers[i+2]!=(uintptr_t)wifi_join5.buffer[i] || wifi_join5.buffer[i]!=controller_cpu(p))return false;
  }
  for(unsigned i=0;i<wifi_join5.rx_copied;i++)if(!wifi_handoff5_equal(wifi_join5.buffer[i],wifi_join5.rx_snapshot[i],4096))return false;
  return true;
@@ -63,7 +64,7 @@ static bool wifi_join5_frozen(void){
  for(unsigned i=0;i<WIFI_JOIN5_RX+5;i++){
   uint64_t p=i<2?(i?wifi_join5.tx_phys:wifi_join5.rx_phys):wifi_join5.pages[i-2];
   uintptr_t v=(uintptr_t)(i<2?(void *)(i?wifi_join5.tx:wifi_join5.rx):(void *)wifi_join5.buffer[i-2]);
-  if(p!=wifi_join5.pins[i] || v!=wifi_join5.pointers[i] || (void *)v!=pmm_phys_to_virt(p))return false;
+  if(p!=wifi_join5.pins[i] || v!=wifi_join5.pointers[i] || (void *)v!=controller_cpu(p))return false;
  }
  if(wifi_join5.rx_copied>wifi_join5.posts)return false;
  for(unsigned i=0;i<wifi_join5.rx_copied;i++)if(!wifi_handoff5_equal(wifi_join5.buffer[i],wifi_join5.rx_snapshot[i],4096))return false;

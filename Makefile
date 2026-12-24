@@ -367,7 +367,7 @@ USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type 
 FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c kernel/src/fs/ext2.c
 # Host recipes compile the registry and its built-in drivers together.
 FS_HEADERS := kernel/src/fs/ext4_browse.inc kernel/src/fs/ext4_fc_ops.inc kernel/src/fs/ext4_fast_commit.inc kernel/src/fs/ext_orphans.inc kernel/src/fs/ext_dx.inc kernel/src/fs/iso9660.inc kernel/src/fs/read_stream.inc kernel/src/fs/ext4_write.inc kernel/src/fs/ext4_read.inc kernel/src/fs/ext3_jbd.inc kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
-KERNEL_HEADERS := kernel/src/memory/pmm_dma.h kernel/src/arch/x86_64/pci_claim.inc kernel/src/pci_claim_internal.h kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
+KERNEL_HEADERS := kernel/src/drivers/controller_dma.h kernel/src/drivers/storage_binding.h kernel/src/memory/pmm_dma.h kernel/src/arch/x86_64/pci_claim.inc kernel/src/pci_claim_internal.h kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_C += kernel/diagnostics/package_audit_core.c
@@ -4013,7 +4013,12 @@ DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffu
 .PHONY: test-vtd-kernel-q35
 test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
-build/vtd-q35/srvros.elf: build/vtd-q35/guest.o $(KERNEL_OBJ) kernel/linker.ld
+VTD_STORAGE := build/vtd-q35/ahci.o build/vtd-q35/xhci.o
+$(VTD_STORAGE): build/vtd-q35/%.o: kernel/src/drivers/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_TRANSLATED_STORAGE -c $< -o $@
+-include $(VTD_STORAGE:.o=.d)
+build/vtd-q35/srvros.elf: build/vtd-q35/guest.o $(VTD_STORAGE) $(filter-out build/kernel/src/drivers/ahci.c.o build/kernel/src/drivers/xhci.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=pci_init $(filter %.o,$^) -o $@
 build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

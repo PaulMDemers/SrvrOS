@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 /* Runs only after the first calibration/receive MAC has closed. Later windows
  * repeat receive, not calibration. Inspection and all copies follow exact Stop. */
@@ -22,7 +23,7 @@ static bool wifi_survey5_frame(uint64_t *physical,void **pointer){
   d->output_context_phys,d->firmware.buffer_phys,d->firmware.ep.ring_phys,
   d->firmware.mcu.buffer_phys,d->firmware.mcu.response.ring_phys,
   xhci.command_ring_phys,xhci.event_ring_phys,wifi_survey5_next.plan.ring};
- if(!q || (q&4095) || *pointer!=pmm_phys_to_virt(q) || wifi_prime5_alias(q))return false;
+ if(!q || (q&4095) || *pointer!=controller_cpu(q) || wifi_prime5_alias(q))return false;
  for(unsigned i=0;i<sizeof used/sizeof used[0];i++)if(q==used[i])return false;
  for(unsigned i=0;i<8;i++)if(q==wifi_survey5_next.plan.physical[i] || q==wifi_survey5_next.cleanup_physical[i])return false;
  return true;

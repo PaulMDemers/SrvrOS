@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 /* Explicit connection discovery continuation. Legacy eight-page profiles stay
  * unchanged. Every previous DMA allocation survives; only a proved stopped
@@ -48,14 +49,14 @@ static bool wifi_survey5_held(void){
      !s->discovery.complete || s->discovery.failed || s->choice.selected ||
      s->discovery_status!=MT76_DISC5_UNAVAILABLE ||
      s->ep.ring_phys!=s->plan.ring || s->pin_ring!=s->plan.ring ||
-     s->ep.ring!=pmm_phys_to_virt(s->plan.ring) || (uintptr_t)s->ep.ring!=s->pin_rptr ||
+     s->ep.ring!=controller_cpu(s->plan.ring) || (uintptr_t)s->ep.ring!=s->pin_rptr ||
      !wifi_prime5_equal(s->ep.ring,wifi_survey5.prior[n].ring,4096))return wifi_survey5_fail(10);
   for(unsigned i=0;i<8;i++){
    if(s->plan.physical[i]!=s->pin_pages[i] ||
-      s->plan.buffer[i]!=pmm_phys_to_virt(s->plan.physical[i]) ||
+      s->plan.buffer[i]!=controller_cpu(s->plan.physical[i]) ||
       (uintptr_t)s->plan.buffer[i]!=s->pin_v[i] ||
       !wifi_prime5_equal(s->plan.buffer[i],wifi_survey5.prior[n].pages[i],4096) ||
-      s->cleanup_buffer[i]!=pmm_phys_to_virt(s->cleanup_physical[i]) ||
+      s->cleanup_buffer[i]!=controller_cpu(s->cleanup_physical[i]) ||
       (uintptr_t)s->cleanup_buffer[i]!=s->cleanup_pin[i] ||
       !wifi_prime5_equal(s->cleanup_buffer[i],s->cleanup_snapshot[i],4096))return wifi_survey5_fail(10);
   }

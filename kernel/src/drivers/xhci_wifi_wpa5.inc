@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Independent child of the fully retired v128 owner. All DMA retained.
  * Keys are software-only;the credential initramfs store is separate from
  * ephemeral key erasure. Only the explicit data recipe enables the disposable
@@ -69,7 +70,7 @@ static bool wifi_wpa5_frozen(void){
  for(unsigned i=0;i<WIFI_WPA5_RX+wifi_wpa5_tx_limit()+2;i++){
   uint64_t p=i<2?(i?wifi_wpa5.tx_phys:wifi_wpa5.rx_phys):wifi_wpa5.pages[i-2];
   uintptr_t v=(uintptr_t)(i<2?(void *)(i?wifi_wpa5.tx:wifi_wpa5.rx):(void *)wifi_wpa5.buffer[i-2]);
-  if(p!=wifi_wpa5.pins[i] || v!=wifi_wpa5.pointers[i] || (void *)v!=pmm_phys_to_virt(p))return false;
+  if(p!=wifi_wpa5.pins[i] || v!=wifi_wpa5.pointers[i] || (void *)v!=controller_cpu(p))return false;
  }
  if(!wifi_handoff5_equal(&wifi_join5,wifi_wpa5.parent,sizeof wifi_join5) ||
  !wifi_handoff5_equal(wifi_join5.rx,wifi_wpa5.parent_rings[0],4096) || !wifi_handoff5_equal(wifi_join5.tx,wifi_wpa5.parent_rings[1],4096))return false;

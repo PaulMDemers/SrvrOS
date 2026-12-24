@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* v97 only: reversible frequency-field preview with main RX already stopped.
  * Independent request ordering/value gate; cleanup survives forward metadata or
  * reply loss, but never quarantined/changed transport or lost stopped context. */
@@ -36,11 +37,11 @@ static bool wifi_channel_owned(void *context,bool cleanup) {
     uint64_t now[18];wifi_channel_identity(d,now);
     for(unsigned i=0;i<18;i++)if(!now[i] || now[i]!=c->identity[i])return false;
     if(d->firmware.buffer==m->buffer ||
-       pmm_phys_to_virt(d->descriptor_buffer_phys)!=d->descriptor_buffer ||
-       pmm_phys_to_virt(d->firmware.buffer_phys)!=d->firmware.buffer ||
-       pmm_phys_to_virt(m->buffer_phys)!=m->buffer ||
-       pmm_phys_to_virt(d->firmware.ep.ring_phys)!=d->firmware.ep.ring ||
-       pmm_phys_to_virt(m->response.ring_phys)!=m->response.ring)return false;
+       controller_cpu(d->descriptor_buffer_phys)!=d->descriptor_buffer ||
+       controller_cpu(d->firmware.buffer_phys)!=d->firmware.buffer ||
+       controller_cpu(m->buffer_phys)!=m->buffer ||
+       controller_cpu(d->firmware.ep.ring_phys)!=d->firmware.ep.ring ||
+       controller_cpu(m->response.ring_phys)!=m->response.ring)return false;
     const struct mt76_channel_preview_plan *p=&c->state.plan;
     if(p->country[0]!='U' || p->country[1]!='S' || p->bandwidth!=20 || p->count!=11)return false;
     for(unsigned i=0;i<11;i++)if(p->channel[i]!=i+1)return false;

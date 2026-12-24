@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 /* Explicit connection-profile prime. The first ring and all 32 payload pages
  * remain retained and uninspected. Only a proved stopped endpoint is retargeted;
@@ -49,10 +50,10 @@ static bool wifi_prime5_held(void){
     !wifi_cal5.cal.complete || !wifi_cal5.probe.complete || wifi_cal5.commands!=5 ||
     wifi_prime5.old_dequeue!=wifi_early5.ring+16*wifi_early5.completed+1 ||
     !wifi_prime5_equal(&wifi_early5,wifi_prime5.early,sizeof wifi_early5) ||
-    (uintptr_t)pmm_phys_to_virt(wifi_early5.ring)!=wifi_early5.ring_pointer ||
-    !wifi_prime5_equal(pmm_phys_to_virt(wifi_early5.ring),wifi_prime5.ring,4096))return false;
+    (uintptr_t)controller_cpu(wifi_early5.ring)!=wifi_early5.ring_pointer ||
+    !wifi_prime5_equal(controller_cpu(wifi_early5.ring),wifi_prime5.ring,4096))return false;
  for(unsigned i=0;i<WIFI_EARLY5_SLOTS;i++)
-  if((uintptr_t)pmm_phys_to_virt(wifi_early5.physical[i])!=wifi_early5.pointers[i])return false;
+  if((uintptr_t)controller_cpu(wifi_early5.physical[i])!=wifi_early5.pointers[i])return false;
  return true;
 }
 static bool wifi_prime5_forward_state(unsigned state){
@@ -71,7 +72,7 @@ static bool wifi_prime5_new_frame(uint64_t *physical,void **p){
   d->output_context_phys,d->firmware.buffer_phys,d->firmware.ep.ring_phys,
   d->firmware.mcu.buffer_phys,d->firmware.mcu.response.ring_phys,
   xhci.command_ring_phys,xhci.event_ring_phys,wifi_cal5.plan.ring};
- if(!q || (q&4095) || *p!=pmm_phys_to_virt(q) || wifi_prime5_alias(q))return false;
+ if(!q || (q&4095) || *p!=controller_cpu(q) || wifi_prime5_alias(q))return false;
  for(unsigned i=0;i<sizeof used/sizeof used[0];i++)if(q==used[i])return false;
  for(unsigned i=0;i<8;i++)if(q==wifi_cal5.plan.physical[i] || q==wifi_cal5.cleanup_physical[i])return false;
  return true;

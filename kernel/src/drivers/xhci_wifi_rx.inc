@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Opt-in retained main-RX endpoint trial. v89 keeps MAC disabled; v90 runs
  * the explicit bounded MAC cycle before endpoint stop. All endpoint
  * resources survive completion, Stop Endpoint and failures until host reset.
@@ -21,7 +22,7 @@ static bool wifi_window_layout(struct xhci_device *d) {
     if(!m->window_mode || !m->window.prepared || !r->posts || r->posts>8 ||
        p->budget_us!=(m->window_long_mode?MT76_RX_WINDOW_LONG_US:0) ||
        p->slot!=d->slot_id || p->dci!=9 || !p->ring || p->ring>UINT64_MAX-4095 || p->ring!=r->ep.ring_phys ||
-       r->ep.ring!=pmm_phys_to_virt(p->ring) ||
+       r->ep.ring!=controller_cpu(p->ring) ||
        !r->ep.ring || (p->ring&4095) || r->ep.dci!=9 || r->ep.packet!=512 ||
        r->ep.enqueue!=r->posts || !r->ep.cycle || r->trb!=p->ring+16*(r->posts-1) ||
        r->buffer!=p->buffer[r->posts-1] || r->buffer_phys!=p->physical[r->posts-1] ||
@@ -29,7 +30,7 @@ static bool wifi_window_layout(struct xhci_device *d) {
     for(unsigned i=0;i<8;i++) {
         if(!p->buffer[i] || ((uintptr_t)p->buffer[i]&4095) || !p->physical[i] ||
            (p->physical[i]&4095) || p->physical[i]>UINT64_MAX-4095 ||
-           p->buffer[i]!=pmm_phys_to_virt(p->physical[i]) || p->physical[i]==p->ring)return false;
+           p->buffer[i]!=controller_cpu(p->physical[i]) || p->physical[i]==p->ring)return false;
         for(unsigned j=0;j<i;j++)if(p->physical[i]==p->physical[j] || p->buffer[i]==p->buffer[j])return false;
         const struct xhci_trb *td=&r->ep.ring[i];
         if(i<r->posts) {

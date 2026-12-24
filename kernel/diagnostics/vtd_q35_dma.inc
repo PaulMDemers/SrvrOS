@@ -5,7 +5,7 @@
 #include <srvros/timer.h>
 #include "../src/arch/x86_64/lapic.h"
 
-enum { PAGE=4096, PAGES=13, WORDS=PAGES*PAGE/8,
+enum { PAGE=4096, PAGES=21, WORDS=PAGES*PAGE/8,
        INPUT=0x400000, OUTPUT=INPUT+PAGE, DATA=0x40000, TOKEN=0x51494452 };
 static struct endpoint {
     struct pci_claim claim;
@@ -19,8 +19,9 @@ static struct endpoint {
     unsigned n,maps;
     bool master,switching,enabled;
 } dev[2];
-static const struct vtd_requester targets[]={{0x30,1,97,0},{0x38,2,98,1}};
-static struct vtd_range ranges[4];
+static const struct vtd_requester targets[]={{0x30,1,97,0},{0x38,2,98,1},
+                                               {0xfa,3,0,0},{0xa0,4,0,0}};
+static struct vtd_range ranges[6];
 static uint64_t root;
 static volatile uint64_t *actual;
 static uint64_t before[WORDS] __attribute__((aligned(PAGE)));
@@ -44,8 +45,8 @@ static bool stable(void) {
         rd(0xb8)==root+PAGE+7 && !rd(0xbc) && rd(0x90)==root+2*PAGE && !rd(0x94);
 }
 static void make_image(uint64_t *image,bool remove) {
-    struct vtd_layout l={image,root,PAGES,48,targets,2,ranges,4};
-    CHECK((remove ? vtd_legacy_revoked(&l,targets[0].source) : vtd_legacy_build(&l))==PAGES);
+    struct vtd_layout l={image,root,PAGES,48,targets,storage?4:2,ranges,storage?6:4};
+    CHECK((remove ? vtd_legacy_revoked(&l,targets[0].source) : vtd_legacy_build(&l))==(storage?21:13));
     for (unsigned i=0;i<2;i++) {
         struct vtd_batch b;
         CHECK(vtd_legacy_batch(&b,i ? targets : NULL,root+3*PAGE+i*64,i ? TOKEN : 0x5149444e));
@@ -61,7 +62,7 @@ static void install(void) {
     make_image(after,true);
     for (unsigned i=0;i<WORDS;i++) actual[i]=before[i];
     CHECK(equal(before));
-    for (unsigned i=0;i<8;i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
+    for (unsigned i=0;i<pci_device_count();i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
     CHECK(!rd(0x1c) && !rd(0x34) && !rd(0x20) && !rd(0xb8) && !rd(0x90) && !rd(0x80) && !rd(0x88));
     wr(0x20,root);
     wr(0x18,0x40000000);
@@ -211,18 +212,22 @@ static void verify_copy(struct endpoint *p,unsigned count) {
     if (dma_domain_state(&p->domain)==DMA_RUNNING)
         CHECK(dma_sync_for_device(&p->domain,&p->output));
 }
+#include "vtd_q35_storage.inc"
+
 static void run_domains(void) {
     CHECK(timer_reference_ready());
     deadline=timer_monotonic_us()+15000000;
-    for (unsigned i=0;i<8;i++) {
+    for (unsigned i=0;i<pci_device_count();i++) {
         const struct pci_device *d=pci_device_at(i);
-        uint16_t cmd=d==edu[0] || d==edu[1] ? 0x402 : 0x403;
+        uint16_t cmd=d==edu[0] || d==edu[1] || (storage && (d==controller[0] || d==controller[1])) ? 0x402 : 0x403;
         pci_write_config16(d,4,cmd);
         CHECK(pci_read_config16(d,4)==cmd);
     }
     setup_endpoint(0);
     setup_endpoint(1);
+    if (storage) bind_storage();
     install();
+    if (storage) start_storage();
     CHECK(dma_domain_start(&dev[0].domain));
     CHECK(dma_domain_start(&dev[1].domain));
     for (unsigned i=0;i<2;i++) issue(&dev[i],0,false);
@@ -237,7 +242,7 @@ static void run_domains(void) {
 static bool dropped,hidden;
 static uint64_t lease(void *ctx) {
     struct endpoint *p=ctx;
-    if (!stopped(p) || !dev[1].master || !grant_ok(&dev[1],targets[1].source) ||
+    if ((storage && !storage_live()) || !stopped(p) || !dev[1].master || !grant_ok(&dev[1],targets[1].source) ||
         !msi_live(&dev[1].route) || !pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED))
         return 0;
     return timer_monotonic_us();

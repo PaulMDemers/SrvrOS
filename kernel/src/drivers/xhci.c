@@ -41,6 +41,9 @@ static struct usb_counts *worker_pass;
 #include "air61_delivery.h"
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#define CONTROLLER_BIND xhci_bind_dma
+#include "controller_dma.h"
+#undef CONTROLLER_BIND
 #include <srvros/scheduler.h>
 #include <srvros/sha256.h>
 #include <srvros/timer.h>
@@ -996,6 +999,12 @@ static void rt_write64(uint64_t offset, uint64_t value) {
 }
 
 static void db_write32(uint64_t index, uint32_t value) {
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(xhci.pci,DMA_RUNNING)) {
+        dma_domain_quarantine(binding.domain);
+        return;
+    }
+#endif
     __atomic_thread_fence(__ATOMIC_RELEASE);
     mmio_write32(xhci.db_base + index * 4, value);
 }
@@ -1428,11 +1437,12 @@ static void reset_connected_ports(void) {
 }
 
 static bool alloc_frame_zero(uint64_t *phys_out, void **virt_out) {
-    uint64_t physical = pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    uint64_t physical = controller_page();
     if (physical == 0) {
         return false;
     }
-    void *virt = pmm_phys_to_virt(physical);
+    void *virt = controller_cpu(physical);
+    if (!virt) return false;
     zero_bytes(virt, PMM_FRAME_SIZE);
     *phys_out = physical;
     *virt_out = virt;
@@ -1453,19 +1463,20 @@ static bool allocate_scratchpads(void) {
         return true;
     }
     uint64_t pages = ((uint64_t)xhci.scratchpad_count * sizeof(uint64_t) + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
-    uint64_t array_phys = pmm_alloc_frames_tagged(pages, PMM_FRAME_DMA);
+    uint64_t array_phys = controller_pages(pages);
     if (array_phys == 0) {
         return false;
     }
-    uint64_t *array = pmm_phys_to_virt(array_phys);
+    uint64_t *array = controller_cpu(array_phys);
+    if (!array) return false;
     zero_bytes(array, pages * PMM_FRAME_SIZE);
     for (uint16_t i = 0; i < xhci.scratchpad_count; i++) {
         void *buffer;
         if (!alloc_frame_zero(&array[i], &buffer)) {
             for (uint16_t j = 0; j < i; j++) {
-                pmm_free_frame(array[j]);
+                controller_drop(array[j]);
             }
-            pmm_free_frame_range(array_phys, pages);
+            controller_drop_range(array_phys, pages);
             xhci.scratchpads_allocated = 0;
             return false;
         }
@@ -2695,7 +2706,7 @@ static bool configure_trackpad_endpoint(struct xhci_device *device) {
     t->ring=virt; t->cycle=true;
     write_link_trb(t->ring,t->ring_phys,true);
     if (!alloc_frame_zero(&t->buffer_phys,&virt)) {
-        pmm_free_frame(t->ring_phys); t->ring_phys=0; t->ring=0; return false;
+        controller_drop(t->ring_phys); t->ring_phys=0; t->ring=0; return false;
     }
     t->buffer=virt;
     setup_trackpad_input_context(device);
@@ -3801,7 +3812,7 @@ bool xhci_stop(void) {
 
 static bool reclaim_page(uint64_t *physical,unsigned *budget) {
     if(*physical && *budget) {
-        pmm_free_frame(*physical);*physical=0;(*budget)--;xhci.reclaimed_frames++;
+        controller_drop(*physical);*physical=0;(*budget)--;xhci.reclaimed_frames++;
     }
     return *physical!=0;
 }
@@ -3830,6 +3841,10 @@ static bool reclaim_device_pages(struct xhci_device *d,unsigned *budget) {
 }
 
 bool xhci_reclaim(void) {
+#ifdef SRVROS_TRANSLATED_STORAGE
+    /* Legacy reclaim cannot prove whole-pool retirement. */
+    return false;
+#endif
     uint64_t flags=event_irq_save();
     if(!xhci_stop()) {event_irq_restore(flags);return false;}
     if(xhci.reclaimed) {event_irq_restore(flags);return true;}
@@ -3871,13 +3886,13 @@ bool xhci_reclaim(void) {
         }
     }
     if(xhci.scratchpad_array_phys) {
-        uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+        uint64_t *array=controller_cpu(xhci.scratchpad_array_phys);
         while(budget && xhci.scratchpads_allocated) {
             uint64_t index=--xhci.scratchpads_allocated;
             (void)reclaim_page(&array[index],&budget);
         }
         if(!xhci.scratchpads_allocated && budget>=xhci.scratchpad_array_pages) {
-            pmm_free_frame_range(xhci.scratchpad_array_phys,xhci.scratchpad_array_pages);
+            controller_drop_range(xhci.scratchpad_array_phys,xhci.scratchpad_array_pages);
             budget-=xhci.scratchpad_array_pages;xhci.reclaimed_frames+=xhci.scratchpad_array_pages;
             xhci.scratchpad_array_phys=xhci.scratchpad_array_pages=0;
         }
@@ -5016,6 +5031,15 @@ static bool bringup_command_path(void) {
         return false;
     }
     xhci.stage = "start";
+#ifdef SRVROS_TRANSLATED_STORAGE
+    /* ERSTBA publication may fetch the segment table immediately.
+     * Require the reset controller to be halted and the isolated DMA
+     * pool active before publishing even the first ring address. */
+    uint32_t state=op_read32(XHCI_OP_USBSTS),command=op_read32(XHCI_OP_USBCMD);
+    if (!(state&XHCI_USBSTS_HCH) || (state&XHCI_USBSTS_CNR) ||
+        (command&(XHCI_USBCMD_RUN|XHCI_USBCMD_INTE|XHCI_USBCMD_HCRST)) ||
+        !controller_start()) return false;
+#endif
     program_rings();
     if (!start_controller()) {
         console_write("xhci: run timeout\n");
@@ -5043,9 +5067,13 @@ void xhci_init(void) {
         return;
     }
 
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(xhci.pci,DMA_SETUP)) return;
+#else
     uint16_t command = pci_read_config16(xhci.pci, 0x04);
     command |= 0x0006;
     pci_write_config16(xhci.pci, 0x04, command);
+#endif
 
     xhci.stage = "map-mmio";
     xhci.mmio_phys = bar_mmio_base(xhci.pci);
@@ -5502,7 +5530,7 @@ bool pro121_xhci_pages(pro121_dma_visit visit) {
         visit(xhci.dcbaa_phys,1) && visit(xhci.command_ring_phys,1) &&
         visit(xhci.event_ring_phys,1) && visit(xhci.erst_phys,1) && visit(xhci.scratchpad_array_phys,1);
     if(ok) {
-        const volatile uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+        const volatile uint64_t *array=controller_cpu(xhci.scratchpad_array_phys);
         ok=array!=NULL;
         for(unsigned i=0;ok && i<16;i++) ok=visit(array[i],1);
     }
