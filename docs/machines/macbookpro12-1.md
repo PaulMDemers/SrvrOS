@@ -14476,3 +14476,10 @@ writes or grants. Only session logs and filesystem metadata changed.
 Ubuntu returned with a new boot ID, an empty GRUB next_entry and
 verified trial, current, recovery and Ubuntu EFI files. The exit
 snapshot precedes panel restoration and USB unmount. No boot armed.
+
+The operator reported smooth dragging with occasional visible tears
+and found the experience generally satisfactory. Treat this release
+as the baseline for responsive dragging in standard Pro Home. Visible
+tearing remains an open issue. The session totals cannot identify
+whether a particular tear coincided with a timing fallback, an
+oversized rectangle or a scheduled copy.
