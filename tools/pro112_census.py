@@ -11,7 +11,7 @@ from pro112_vtd_state import MARKERS as STATE_MARKERS, verify_return
 
 PREFIX = "pro112-census:"
 MARKERS = STATE_MARKERS + (PREFIX,)
-HEADER = re.compile(r"pro112-census: phase=([012]) begin=([0-9]+) end=([0-9]+) passes=2 peers=22 writes=0")
+HEADER = re.compile(r"pro112-census: phase=([0123]) begin=([0-9]+) end=([0-9]+) passes=2 peers=22 writes=0")
 ROW = re.compile(r"pro112-census: rid=([0-9]+) id=([0-9]+) buses=([0-9]+) pin=([0-4]) "
                  r"line=([0-9]+) command=([0-9]+) msi=([012]) msix=([012]) pending=([012]),([012])")
 BRIDGES = {n for n in IDENTITY if n.startswith(("0000:00:1c.", "0000:06:"))} | {
@@ -46,16 +46,20 @@ def devices(lines):
 
 
 def sections(log, count):
-    lines = log.splitlines()
-    indices = [i for i, line in enumerate(lines) if PREFIX in line]
-    width = 1 + len(IDENTITY)
-    require(len(indices) == count * width, "incomplete or extra census")
     anchors = ["pci: devices=23 config=ecam", "pro112-wlan: baseline=complete attach=0 BAR_access=0",
                None, STATE, SAMPLED, None, "xhci: firmware handoff=OS-owned", "irq: enabling interrupts",
                "workspace-log: snapshot=boot.log "]
     if count == 3:
         anchors += ["hsw-sample-ref:", None, "pro112-wlan: saving baseline and returning to Ubuntu",
                     "workspace-log: snapshot=exit.log "]
+    return ordered_groups(log, count, anchors)
+
+
+def ordered_groups(log, count, anchors):
+    lines = log.splitlines()
+    indices = [i for i, line in enumerate(lines) if PREFIX in line]
+    width = 1 + len(IDENTITY)
+    require(len(indices) == count * width, "incomplete or extra census")
     last = -1
     groups = []
     for anchor in anchors:
@@ -82,17 +86,7 @@ def decode(boot, final, passes, baseline):
     require(groups[:2] == sections(boot, 2), "boot and exit census differ")
     saved = snapshot_time(boot, "boot.log")
     require(saved == snapshot_time(final, "boot.log"), "changed boot timestamp")
-    phases = []
-    for index, group in enumerate(groups):
-        match = HEADER.fullmatch(group[0])
-        require(match and int(match[1]) == index, "census order")
-        begin, end = map(int, match.groups()[1:])
-        require(0 < begin < end <= begin + 100000, "census time bound")
-        rows = devices(group[1:])
-        phases.append(dict(begin=begin, end=end, devices=rows,
-                           masters=[n for n, row in rows.items() if row["master"]],
-                           message_enabled=[n for n, row in rows.items() if 2 in (row["msi"], row["msix"])],
-                           pending_seen=[n for n, row in rows.items() if 2 in row["pending"]]))
+    phases = observations(groups)
     require(len(passes) == 2 and all(p["retirement_verified"] and p["claim_released"] and
                                     p["target_reads"] == 27 for p in passes) and
             phases[0]["end"] <= passes[0]["begin"] < passes[0]["end"] <= passes[1]["begin"] <
@@ -112,6 +106,21 @@ def decode(boot, final, passes, baseline):
         phase["changed_since_first"] = [n for n in first if first[n] != phase["devices"][n]]
     return dict(phases=phases, continuous_isolation_proven=False, prior_work_drained=False,
                 firmware_release_proven=False, writes_authorized=False)
+
+
+def observations(groups):
+    phases = []
+    for index, group in enumerate(groups):
+        match = HEADER.fullmatch(group[0])
+        require(match and int(match[1]) == index, "census order")
+        begin, end = map(int, match.groups()[1:])
+        require(0 < begin < end <= begin + 100000, "census time bound")
+        rows = devices(group[1:])
+        phases.append(dict(begin=begin, end=end, devices=rows,
+                           masters=[n for n, row in rows.items() if row["master"]],
+                           message_enabled=[n for n, row in rows.items() if 2 in (row["msi"], row["msix"])],
+                           pending_seen=[n for n, row in rows.items() if 2 in row["pending"]]))
+    return phases
 
 
 if __name__ == "__main__":

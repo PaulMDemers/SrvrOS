@@ -7939,6 +7939,25 @@ $(PRO112_HOLD)/srvros.elf: $(PRO112_HOLD_OBJ) build/pro112-fence/main.o $(filter
         $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+# Reserve the returned Pro PCI set and I/O APIC inputs around the existing
+# command-only fence. Keep the extended read-only inventory separate.
+.PHONY: pro112-peerhold test-pro112-peerhold
+PRO112_PEERHOLD_OBJ := $(addprefix build/pro112-peerhold/,main.o pci.o hold.o census.o)
+build/pro112-peerhold/main.o: kernel/src/main.c
+build/pro112-peerhold/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+build/pro112-peerhold/hold.o: kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_peer_hold.inc
+build/pro112-peerhold/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_PEERHOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERHOLD -DSRVROS_PRO112_CENSUS -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_PEERHOLD_OBJ:.o=.d)
+pro112-peerhold: build/pro112-peerhold/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-peerhold/srvros.elf: $(PRO112_PEERHOLD_OBJ) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 # Link the same freestanding object to a test transport. Never part of a boot image.
 .PHONY: test-pro112-isolation test-pro112-isolation-q35
 build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/diagnostics/pro112_isolation.h
@@ -7946,6 +7965,12 @@ build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/dia
 	$(CC) $(CFLAGS) -c $< -o $@
 build/tests/pro112-isolation$(HOST_EXE): tools/test_pro112_isolation.c build/tests/pro112-isolation.o
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -no-pie $^ -o $@
+build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+test-pro112-peerhold: build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_peer_hold.py
 build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@

@@ -11,4 +11,11 @@ bool pro112_hold_pci_blocked(const struct pci_device *);
 bool pro112_hold_irq_blocked(uint32_t gsi);
 bool pro112_hold_take(const struct pci_device *);
 bool pro112_hold_command(const struct pci_device *,unsigned *writes);
+#ifdef SRVROS_PRO112_PEERHOLD
+bool pro112_peer_fail(void);
+bool pro112_peer_start(const struct pci_device *const *, unsigned);
+bool pro112_peer_snapshot(unsigned);
+bool pro112_peer_skip(const struct pci_device *, uint8_t, uint16_t);
+bool pro112_census_read(const struct pci_device *, unsigned, uint32_t *);
+#endif
 #endif

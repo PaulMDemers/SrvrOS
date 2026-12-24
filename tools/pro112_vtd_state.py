@@ -80,11 +80,15 @@ MARKERS = ("boot.log", "exit.log", "pro112-ecam:", "pro112-aer-end:", "pro112-pe
 
 
 def verify_return(root, archive, *, census=False):
-    from pro112_binding import require
     from pro112_peer import verify
-    from pro112_return_audit import PayloadAudit, return_evidence
-
     markers = MARKERS + (("pro112-census:",) if census else ())
+    return inventory_return(root, archive, markers,
+                            lambda folder: verify(folder, sample=True, vtd_state=True, census=census))
+
+
+def inventory_return(root, archive, markers, verify_session):
+    from pro112_binding import require
+    from pro112_return_audit import PayloadAudit, return_evidence
 
     class InventoryAudit(PayloadAudit):
         required = frozenset(markers)
@@ -94,7 +98,7 @@ def verify_return(root, archive, *, census=False):
     require(tuple(run["expected_receipts"]) == markers, "wrong inventory receipt set")
     pair = Path(__file__).with_name("fixtures") / "pro112-ubuntu-pci-pair.txt"
     require((root / "ubuntu-pair.txt").read_bytes() == pair.read_bytes(), "changed PCI pair")
-    result = verify(folder, sample=True, vtd_state=True, census=census)
+    result = verify_session(folder)
     require(result["sample"]["session"] == live["session"], "wrong native session")
     payloads = InventoryAudit(archive)
     payloads.record(run, after["boot_id"], logs, live["observed_receipts"], replay["observed_receipts"])

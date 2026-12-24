@@ -15,12 +15,23 @@ static bool consumed;
 static unsigned next;
 
 static bool reject(void) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    pro112_peer_fail();
+#else
     lost=true;
     pci_claim_quarantine(&route_claim);
+#endif
     return true;
 }
 
+#ifdef SRVROS_PRO112_PEERHOLD
+#include "pro112_peer_hold.inc"
+#endif
+
 bool pro112_hold_pci_blocked(const struct pci_device *d) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (started) return reject();
+#endif
     if(!active)return false;
     /* Cover the whole secondary bus, RP03, LPC/PIRQ and SMBus functions.
      * Reject malformed BDFs before they can alias these through ECAM. */
@@ -31,6 +42,9 @@ bool pro112_hold_pci_blocked(const struct pci_device *d) {
 }
 
 bool pro112_hold_irq_blocked(uint32_t gsi) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (started) return reject();
+#endif
     return active && (gsi==SHARED || gsi==UINT32_MAX) && reject();
 }
 
@@ -51,6 +65,9 @@ static bool sample(const struct pci_device *port,const struct pci_device *card,u
 }
 
 bool pro112_hold_check(const struct pci_device *port,const struct pci_device *card,unsigned phase) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (port != held_port || card != held_card || !intact()) return pro112_peer_fail();
+#endif
     if(!active || lost || pci_claim_state(&route_claim)!=PCI_CLAIMED || (phase && !consumed) || phase!=next || phase>3 || !sample(port,card,phase) || lost) {
         reject();
         return false;
@@ -65,11 +82,15 @@ bool pro112_hold_begin(const struct pci_device *port,const struct pci_device *ca
         reject();
         return false;
     }
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (snapshots != 2 || !intact()) return pro112_peer_fail();
+#else
     const struct pci_device *members[]={card,port};
     if(!pci_claim_open(&route_claim,members,2)) {
         active=lost=true;
         return false;
     }
+#endif
     active=true;
     if(!pro112_hold_check(port,card,0))return false;
     permit=card;
@@ -77,6 +98,10 @@ bool pro112_hold_begin(const struct pci_device *port,const struct pci_device *ca
 }
 
 bool pro112_hold_take(const struct pci_device *card) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (snapshots != 2 || !intact() || !card || card != permit || !active || consumed || next != 1)
+        return pro112_peer_fail();
+#endif
     if(!card || !active || lost || pci_claim_state(&route_claim)!=PCI_CLAIMED || consumed || card!=permit || next!=1) {
         reject();
         return false;

@@ -31,7 +31,8 @@ def translation(rows):
     return status, ("requester_context_unverified" if enabled else "translation_disabled_at_samples")
 
 
-def verify(folder, *, sample=False, vtd_state=False, census=False):
+def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False):
+    require(not peerhold or (sample and not vtd_state and not census), "wrong peer hold profile")
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
@@ -39,7 +40,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False):
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
-        require(("pro112-census:" in log) == census, "unexpected PCI census profile")
+        require(("pro112-census:" in log) == (census or peerhold) and
+                ("pro112-peerhold:" in log) == peerhold, "unexpected PCI census profile")
         require([line for line in log.splitlines() if line.startswith("pro112-vtdstate:")] ==
                 ([STATE] if vtd_state else []), "unexpected register inventory")
         require([line for line in log.splitlines() if line.startswith("pro112-peer:")] == [done]
@@ -81,6 +83,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False):
     if census:
         from pro112_census import decode
         report["census"] = decode(boot, final, result["passes"], baseline)
+    if peerhold:
+        from pro112_peer_hold import check
+        check(boot, final, report)
     return report
 
 

@@ -99,17 +99,27 @@ class ReturnAudit(unittest.TestCase):
                 audit.audit([d])
 
     def test_inventory_return(self):
-        for census in (False, True):
-            with self.subTest(census=census):
-                self.check_inventory_return(census)
+        for profile in ("vtdstate", "census", "peerhold"):
+            with self.subTest(profile=profile):
+                self.check_inventory_return(profile)
 
-    @patch("pro112_peer.verify")
-    def check_inventory_return(self, census, peer):
+    def check_inventory_return(self, profile):
+        from functools import partial
         from pro112_vtd_state import MARKERS, verify_return
+        import pro112_peer_hold
+        census = profile == "census"
+        other = partial(verify_return, census=not census)
+        check = partial(verify_return, census=census)
+        expected = dict(sample=True, vtd_state=True, census=census)
+        target = "pro112_peer.verify"
         if census:
             from pro112_census import MARKERS
+        elif profile == "peerhold":
+            MARKERS = pro112_peer_hold.MARKERS
+            check = pro112_peer_hold.verify_return
+            target = "pro112_peer_hold.verify"
+            expected = dict(sample=True, peerhold=True)
         session = native()["sample"]["session"]
-        peer.return_value = dict(sample=dict(session=session))
         run = dict(self.run, phase="verified_installed_unarmed", ubuntu_default_verified=True,
                    firmware_order="BootOrder: 0000,0080", next_entry=None, boot_next=None,
                    recovery_release="e"*16, qualification_manifest_sha256="a"*64, transition="reboot",
@@ -117,7 +127,8 @@ class ReturnAudit(unittest.TestCase):
                    expected_receipts=list(MARKERS))
         manifest = dict(git_dirty=False, git_head=run["source"],
                         config_version="ram-usb-v1-retina-desktop-12345678")
-        with tempfile.TemporaryDirectory() as tmp, patch("hardware_boot.verify_files", return_value=manifest), \
+        with tempfile.TemporaryDirectory() as tmp, patch(target, return_value=dict(sample=dict(session=session))) as peer, \
+                patch("hardware_boot.verify_files", return_value=manifest), \
                 patch("hardware_boot.digest", side_effect=lambda p: p.parent.name * 4):
             d = Path(tmp)
             logs = d / "return-evidence" / "sessions" / session
@@ -139,21 +150,21 @@ class ReturnAudit(unittest.TestCase):
                                ("ubuntu-before", self.before), ("ubuntu-after", self.after),
                                ("linux-before", self.baseline), ("host-return", self.service)):
                 (d / (name + ".json")).write_text(json.dumps(data))
-            result = verify_return(d, d, census=census)
-            peer.assert_called_once_with(logs, sample=True, vtd_state=True, census=census)
+            result = check(d, d)
+            peer.assert_called_once_with(logs, **expected)
             with self.assertRaisesRegex(ValueError, "wrong inventory receipt set"):
-                verify_return(d, d, census=not census)
+                other(d, d)
             self.assertEqual(result["payloads"]["complete_marker_sets"], 1)
             self.assertEqual(result["ubuntu_service"], "matched")
             for key, value in (("transition", "cold"), ("expected_receipts", [*MARKERS, "pro112-fence:"]),
                                ("expected_receipts", MARKERS[:-1])):
                 (d / "run.json").write_text(json.dumps(dict(run, **{key: value})))
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    verify_return(d, d, census=census)
+                    check(d, d)
             (d / "run.json").write_text(json.dumps(run))
             (d / "host-return.json").unlink()
             with self.assertRaisesRegex(ValueError, "unverified warm return"):
-                verify_return(d, d, census=census)
+                check(d, d)
 
     def test_archive_payloads_and_missing_markers(self):
         history = audit.PayloadAudit(Path("fixtures"))

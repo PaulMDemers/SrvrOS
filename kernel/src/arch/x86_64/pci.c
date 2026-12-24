@@ -514,6 +514,9 @@ void pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_
 }
 
 void pci_write_config16(const struct pci_device *device, uint8_t offset, uint16_t value) {
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (pro112_peer_skip(device, offset, value)) return;
+#endif
 #ifdef SRVROS_PRO112_HOLD
     if (device && pro112_hold_pci_blocked(device)) return;
 #endif

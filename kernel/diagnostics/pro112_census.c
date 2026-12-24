@@ -125,9 +125,54 @@ static bool observe(unsigned i, struct observation *o) {
     return pro112_census_read(d, 0, &id) && id == p->id;
 }
 
+#ifdef SRVROS_PRO112_PEERHOLD
+#include "pro112_route_hold.h"
+/* Bound to the observed native profile. No substitutions from Linux. */
+static const struct observation expected[] = {
+    {0x000000, 0x006,   0, 0, 0, 0}, /* 00:00.0 */
+    {0x9b0500, 0x007, 255, 1, 0, 1}, /* 00:01.0 */
+    {0x000000, 0x006,   0, 1, 0, 1}, /* 00:03.0 */
+    {0x000000, 0x006,   0, 1, 0, 0}, /* 00:14.0 */
+    {0x000000, 0x006,   0, 1, 0, 0}, /* 00:16.0 */
+    {0x000000, 0x006,   0, 1, 0, 1}, /* 00:1b.0 */
+    {0x010100, 0x000, 255, 1, 0, 1}, /* 00:1c.0 */
+    {0x020200, 0x007, 255, 1, 0, 1}, /* 00:1c.2 */
+    {0x030300, 0x007, 255, 1, 0, 1}, /* 00:1c.3 */
+    {0x040400, 0x007, 255, 1, 0, 1}, /* 00:1c.4 */
+    {0x000000, 0x007,   0, 0, 0, 0}, /* 00:1f.0 */
+    {0x000000, 0x003,   0, 0, 0, 0}, /* 00:1f.3 */
+    {0x000000, 0x006,   0, 1, 0, 1}, /* 02:00.0 */
+    {0x000000, 0x006,   0, 1, 0, 1}, /* 03:00.0 */
+    {0x000000, 0x006,   0, 1, 0, 1}, /* 04:00.0 */
+    {0x6b0605, 0x007, 255, 1, 0, 1}, /* 05:00.0 */
+    {0x070706, 0x007, 255, 1, 0, 1}, /* 06:00.0 */
+    {0x380806, 0x000, 255, 1, 0, 1}, /* 06:03.0 */
+    {0x393906, 0x000, 255, 1, 0, 1}, /* 06:04.0 */
+    {0x6a3a06, 0x000, 255, 1, 0, 1}, /* 06:05.0 */
+    {0x6b6b06, 0x000, 255, 1, 0, 1}, /* 06:06.0 */
+    {0x000000, 0x006,   0, 1, 1, 1}, /* 07:00.0 */
+};
+_Static_assert(sizeof expected / sizeof expected[0] == COUNT, "peer baseline");
+static bool matches(unsigned i, unsigned phase, const struct observation *o) {
+    const struct observation *e = &expected[i];
+    unsigned command = phase >= 2 && peers[i].rid == 0x200 ? 0x402 : e->command;
+    return o->buses == e->buses && o->line == e->line && o->command == command &&
+           o->msi == e->msi && o->msix == e->msix && o->pending == e->pending;
+}
+enum { PHASES = 4 };
+#else
+enum { PHASES = 3 };
+#endif
 static unsigned next_phase;
 static bool capture(unsigned phase) {
     if (!inventory() || !timer_reference_ready()) return false;
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (!phase) {
+        const struct pci_device *list[COUNT];
+        for (unsigned i=0; i<COUNT; ++i) list[i] = member(i);
+        if (!pro112_peer_start(list, COUNT)) return false;
+    }
+#endif
     struct observation rows[2][COUNT];
     uint64_t begin = timer_monotonic_us();
     for (unsigned pass = 0; pass < 2; ++pass) {
@@ -139,6 +184,13 @@ static bool capture(unsigned phase) {
                 return false;
             }
             const struct observation *a = &rows[0][i], *b = &rows[pass][i];
+#ifdef SRVROS_PRO112_PEERHOLD
+            if (!matches(i, phase, b)) {
+                console_printf("pro112-census: drift pass=%u rid=%u\n",
+                               (uint64_t)pass, (uint64_t)peers[i].rid);
+                return false;
+            }
+#endif
             if (a->buses != b->buses || a->line != b->line || a->command != b->command ||
                 a->msi != b->msi || a->msix != b->msix) return false;
             if (timer_monotonic_us() - begin > 100000) return false;
@@ -146,6 +198,9 @@ static bool capture(unsigned phase) {
     }
     uint64_t end = timer_monotonic_us();
     if (end <= begin || end - begin > 100000 || !inventory()) return false;
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (!pro112_peer_snapshot(phase)) return false;
+#endif
     console_printf("pro112-census: phase=%u begin=%u end=%u passes=2 peers=22 writes=0\n",
                    (uint64_t)phase, begin, end);
     for (unsigned i = 0; i < COUNT; ++i) {
@@ -160,9 +215,12 @@ static bool capture(unsigned phase) {
 }
 
 bool pro112_census(unsigned phase) {
-    bool allowed = phase < 3 && phase == next_phase;
-    next_phase = 3;
+    bool allowed = phase < PHASES && phase == next_phase;
+    next_phase = PHASES;
     if (!allowed || !capture(phase)) {
+#ifdef SRVROS_PRO112_PEERHOLD
+        pro112_peer_fail();
+#endif
         console_printf("pro112-census: refused phase=%u\n", (uint64_t)phase);
         return false;
     }

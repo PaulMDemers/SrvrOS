@@ -28,19 +28,17 @@ files were unchanged. Three Linux interrupt numbers moved. Two hub
 children again failed native enumeration. No trial is pending.
 
 Same base and companion pins as below. Main `7ee349d83` was fetched
-and checked for overlap. Next scope is a private Pro peer hold using
-the existing PCI registry, I/O APIC holds, census, one-shot BCM4360
-Command fence and VT-d sample. Cover all 22 peers and 24 inputs
-across USB startup, preserve the serial route and verify the single
-expected Command change. Limit shared changes to gated kernel entry
-points, build, staging and receipt checks. Refuse drift, keep claims
-until reboot and preserve the fallback. Firmware handoff, old work,
-hardware isolation and independent recovery remain open.
+and checked for overlap. All 17 Q35 guests passed. Three changed
+bus mastering, INTx or MSI separately after a simulated release.
+Each observed change invalidated the release even after restoration.
 
-In the standalone Q35 guest and runner, vary bus mastering, INTx and
-MSI individually after a cooperative release. Require permanent refusal
-even when the source returns to its former state. Use only disposable
-guest storage and the inactive second test endpoint.
+The [private peer hold](macbookpro11-2-bcm4360-reset-trial.md#native-peer-observations-and-the-command-hold--24-december)
+uses existing PCI and I/O APIC claims around the 12-load VT-d samples
+and one-shot BCM4360 Command fence. Host checks cover all 22 peers
+and all 24 inputs. A native run still needs to verify that the
+other 21 peers and the serial route stay unchanged through USB
+startup and Ubuntu recovers. Firmware handoff, outstanding work,
+hardware isolation and independent recovery remain open.
 
 ### Physical VT-d inventory returned · 24 December 2026
 

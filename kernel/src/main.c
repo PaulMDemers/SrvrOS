@@ -1433,7 +1433,9 @@ static void retina_desktop_trial(const char *cmdline) {
             extern void pro112_fence_exit(void);
             pro112_fence_exit();
 #endif
-#ifdef SRVROS_PRO112_CENSUS
+#ifdef SRVROS_PRO112_PEERHOLD
+            (void)pro112_census(3);
+#elif defined(SRVROS_PRO112_CENSUS)
             (void)pro112_census(2);
 #endif
             boot_status("pro112-wlan: saving baseline and returning to Ubuntu\n");
@@ -3436,11 +3438,11 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_PEER
 #ifdef SRVROS_PRO112_SAMPLE
         extern bool haswell_air61_register_sample(void);
-#ifdef SRVROS_PRO112_VTD_STATE
 #ifdef SRVROS_PRO112_CENSUS
         boot_status("Pro11,2: sampling shared PCI devices before USB startup\n");
         clean = clean && r->invalidations == 39936 && cmdline_tokens_unique(cmdline) && pro112_census(0);
 #endif
+#ifdef SRVROS_PRO112_VTD_STATE
         boot_status("Pro11,2: reading VT-d fault, queue and interrupt state twice\n");
         console_write("pro112-vtdstate: unit=1 passes=2 slots=27 writes=0 fence=0 attach=0\n");
 #else
@@ -3459,7 +3461,8 @@ void kmain(void) {
         console_printf("pro112-peer: unit=1 attempted=%u retired=%u sample=1 writes=0 attach=0\n",
             (uint64_t)captured,(uint64_t)retired);
 #ifdef SRVROS_PRO112_CENSUS
-        if (retired) (void)pro112_census(1);
+        bool peers_checked = retired && pro112_census(1);
+        (void)peers_checked;
 #endif
 #ifdef SRVROS_PRO112_FENCE
         extern void pro112_fence_once(bool, const char *);
@@ -3472,7 +3475,12 @@ void kmain(void) {
 #else
         boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
 #endif
+#ifdef SRVROS_PRO112_PEERHOLD
+        pro112_fence_once(peers_checked, cmdline);
+        if (peers_checked) (void)pro112_census(2);
+#else
         pro112_fence_once(retired, cmdline);
+#endif
 #ifdef SRVROS_PRO112_BARMAP
         extern void pro112_barmap_once(const struct limine_memmap_response *);
 #ifdef SRVROS_PRO112_PCIEPI

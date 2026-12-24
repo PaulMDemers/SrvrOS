@@ -791,7 +791,7 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in ten
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in seventeen
 single-CPU guests. The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
@@ -917,6 +917,66 @@ in both snapshots. Inspect every change between phases. A line byte does
 not identify an interrupt route. Clear pending samples cannot establish
 drain, and either enabled or disabled masters still require a real
 ownership transfer and independent recovery before takeover.
+
+#### Native peer observations and the command hold · 24 December
+
+Release `963854d190ffb5e2` from `e4c1a160f` returned all three PCI
+pairs. The captures lasted 471, 519 and 522 µs. Both passes in each
+pair and all three phases agreed. All 54 VT-d register reads completed
+and both mappings retired. The same two programmed pages, clear queue,
+zero fault status and disabled translation and interrupt remapping were
+observed. No WLAN or RP03 error boundary changed.
+
+* Sixteen of 22 functions had bus mastering enabled. Wi-Fi, SATA and
+  xHCI each had Command `0x0006`. No function had MSI or MSI-X enabled.
+* Of the 17 functions exposing PCIe Transactions Pending, none reported
+  it set. The host bridge, xHCI, management engine, LPC and SMBus functions
+  supplied no such field. These observations cannot establish a drain.
+* Ubuntu returned with 21 bus masters enabled. All headers and storage
+  paths matched. The management engine and two audio devices changed
+  Linux IRQ numbers while retaining remapped source identities. All
+  436 existing workspace files survived. Two USB hub children again
+  failed native enumeration.
+
+Three new cases in `make test-vtd-kernel-q35` change one bit on the
+second idle test device after release, separately exercising bus
+mastering, INTx and MSI. The check consumes the release on an observed
+change. Even after the simulated predecessor restores that word, the
+consumer refuses the root switch. No storage operation is submitted.
+The guest checks the old pages and the runner compares the entire
+disposable SATA image. This does not detect a change between checks.
+
+Build `make pro112-peerhold` and qualify only with
+`SRVROS_PRO112_PEERHOLD=1` for the dedicated Retina recipe. This uses
+the original two 12-load translation samples and the one-shot command
+fence. The 27-load inventory remains read-only and separate. The
+[private guard](../../kernel/diagnostics/pro112_peer_hold.inc)
+uses the existing PCI claim registry for the Wi-Fi pair and the other
+20 functions in groups of eight, eight and four. It retains all
+acquired keys on partial failure. Before the first observation it
+holds the 23 masked I/O APIC inputs and the existing serial route
+on GSI 4, vector 36. GSI 18 also retains its own fence guard. The
+serial delivery bit may vary while the live route remains unchanged.
+
+Require the returned PCI profile on forward and reverse passes at
+four boundaries. Check before the alias census, after both mapping
+retirements, after the delayed fence check and after the final fence
+check following USB startup. Only Wi-Fi Command may change, once from
+`0x0006` to `0x0402`, leaving 15 masters enabled. The USB driver
+requests its existing Command value once. Verify the original device
+pointer, live identity, value and phase, then skip that redundant
+store. Unexpected writes through the guarded APIs or lost holds
+invalidate the receipt. The probe programs no remapping tables,
+acknowledges no PCI error and accesses no WLAN BAR.
+
+Run `make test-pro112-peerhold test-pro112-isolation test-pro112-census`.
+After a supervised return verify the four saved files, unmodified
+workspace, release pair and Ubuntu binding with
+`python3 -B tools/pro112_peer_hold.py --payloads ARCHIVE RUN`.
+A physical pass would show exclusion through these software interfaces.
+It cannot exclude firmware, other hardware paths, earlier transactions
+or a stall that prevents a later check. The [recovery requirements](#recovery-during-a-stalled-mmio-access)
+and the prohibition on native takeover and STA attachment still apply.
 
 #### Ubuntu peer inventory and reset scope
 
