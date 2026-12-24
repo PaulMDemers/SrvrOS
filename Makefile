@@ -11465,7 +11465,7 @@ test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test
 	$<
 	build/tests/gui-host$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_illumination.py
-build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h userspace/deskd/pro121_keys.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 

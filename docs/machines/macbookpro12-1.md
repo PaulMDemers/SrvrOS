@@ -5755,6 +5755,93 @@ EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
 changed, next_entry cleared and installed and recovery hashes matched.
 Operator confirmed automatic return to Ubuntu.
 
+## 2026-12-19 · Unified Home integration
+
+Branch `device/macbookpro12-1/unified-home` starts at integrated main
+`2b3ce19bacb8d4f4b01c71b0bb1fe43b8b719952`. Scope covers opt-in stage
+selection and verification, kernel desktop startup and cleanup, host tests
+and a disposable exact-stage VM check. Reuse ordinary deskd Home with the
+compact app image, a writable USB workspace and the existing Pro providers.
+Preserve the inherited display, Wi-Fi fence, SSD reservations, USB timing,
+production scheduler and blocked GPU retirement and VT-d activation.
+Native acceptance is pending.
+
+### Offline Home rehearsal
+
+Source `5e44690dda4293c90960afa3a7904738e32fc96e` uses the integrated
+pins for apps `0f24b0aac`, widgets `4c05fc09c` and ports `d1868d112`.
+Build `build/kernel/srvros.elf` and `build/pro121-keys/initramfs.tar`.
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-home`.
+The ordinary Home session uses the existing event wait and scale hint. The
+Pro path checks the firmware, GPU and PCH identity, early Wi-Fi fence,
+inherited buffer audit and live fence before starting the desktop. No
+Air display provider or automatic diagnostic cycle is requested.
+
+Nine host tests passed across test_pro121_home, test_pro121_illumination
+and test_pro121_parked. The test-pro121-events target also passed.
+Exact release `b4654e0e4c669125` passed hardware_boot_smoke.py with
+`--desktop-check --workspace-table gpt --ubuntu-efi /boot/efi/EFI/ubuntu`
+under KVM. Q35 advertised the model for scaling and correctly refused the
+native providers. The VM remounted its disposable workspace, ran
+`desktop home` at 2560 × 1600 with a 1280 × 800 logical desktop, saved
+Text, exited and unmounted. The recovered bytes matched and exFAT checked
+clean. This verifies the monitor session only.
+
+On hardware check automatic Home startup, file save and reopen, input after
+idle, two-finger scrolling, panel and keyboard lighting, speaker volume,
+telemetry and a preference change. Exit with Ctrl+Alt+Esc, verify the panel
+and keyboard light cleanup, wait for USB unmount and type `reboot`.
+Verify persistence in a subsequent session. Keep Ubuntu as default.
+
+### Native Unified Home return and keyboard follow-up
+
+The operator reported generally good results on b4654e0e4c669125 and
+requested hotkeys and tear-free output. Session 000663030d46f916-00
+recorded 2560 × 1600, the SSD reservation held, Pro Home startup,
+F5/F6 responses, successful desktop return and the exit snapshot.
+Ubuntu boot ID changed. No pending GRUB entry was reported. Both EFI
+payloads matched recovery copies. ProHome1.txt persisted. No prior files
+disappeared. desktop.conf was unchanged. Post-snapshot cleanup and a
+second-boot preference check remain unverified.
+
+On the same Home branch, scope the shortcut follow-up to deskd and host
+tests. Reuse the admitted panel percentage interface and CS4208 speaker
+controls. Keep modified shortcuts and legacy trials. Recheck the existing
+display backend and ownership replay before any presentation changes.
+
+Release `6dbd8ebcbad333ff` from `733fdc834` uses F1/F2 for five-point
+panel steps and F10/F11/F12 for mute, volume down and volume up on the
+confirmed CS4208 subsystem 106b:7b00. F5/F6 retain their prior behavior.
+Host event, GUI, backlight and profile tests passed. Exact-stage Q35/KVM
+repeated the 2× Home refusal and monitor save/unmount rehearsal. Q35 lacks
+the hardware for these key effects. Verify them on the Pro and reopen
+ProHome1.txt before acceptance.
+
+The Air scanout profiles target 8086:1626 with strides 5632 or 6144.
+Home recorded 8086:162b and stride 10240. The original-plus-one flip
+simulation and ownership tests passed, including rejection at the 4096
+page transfer limit (4128 required, 4160 reserved). Replaying the prior
+EFI observation still returned zero grants. Keep inherited presentation
+until the spare and its complete lifetime are protected.
+
+### Native Home hotkey return · 2026-12-19
+
+The operator confirmed all seven hotkeys on release `6dbd8ebcbad333ff`.
+Session `00066303588f1205-00` recorded a 2560 × 1600 inherited display
+at 2×, the SSD reservation held and a complete Home return with an exit
+snapshot. F2 raised panel brightness to 25% and 30%, then F1 lowered it
+to 25%. F5/F6 returned keyboard levels from 0 through 96. All 14 audio
+requests succeeded, including F10 mute and F11/F12 volume changes.
+A second F10 press to restore the previous level was not recorded.
+
+Ubuntu boot ID changed and GRUB reported no pending entry. Installed
+and recovery manifests matched verified local copies. Archived all four
+session logs and checked their hashes. Only log files and filesystem
+metadata changed. ProHome1.txt remained byte-identical. Text opened an
+11-byte file successfully, consistent with its size. The log omits the
+filename. Preference changes, post-snapshot cleanup and tear-free output
+remain outside this result.
+
 ### 2026-12-19 · Full Pro transfer simulation
 
 Branch `device/macbookpro12-1/scanout-transfer` starts from main

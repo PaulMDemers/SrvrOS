@@ -7,6 +7,7 @@
 #endif
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
+#include "drivers/pro121_home.h"
 #ifdef SRVROS_PRO121_AUTO
 #include "arch/x86_64/pro121_tick.h"
 #endif
@@ -2537,6 +2538,12 @@ void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
     const char *cmdline = kernel_cmdline();
+    const bool pro_home=cmdline_has_token(cmdline,"srvros.desktop=pro121-home");
+    bool pro_native=false;
+    if(pro_home && !pro121_home_recipe(cmdline)) {
+        console_write("pro121-home: refused conflicting boot options\n");
+        halt_forever();
+    }
 #ifdef SRVROS_PRO121_AUTO
     if(!p121_recipe(cmdline)) {
         console_write("pro121-cycle: invalid recipe, stopped\n");
@@ -3050,7 +3057,9 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
     pci_init();
-    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
+    pro_native=pro_home && laptop_pro121_identity();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") &&
+       (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial"))) {
         bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
         bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
         bool rings=cmdline_has_token(cmdline,"srvros.bcm43602-fw=rings");
@@ -4076,17 +4085,21 @@ void kmain(void) {
     }
 #endif
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
-    if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
+    if(pro_native && !bcm43602_engine_fenced())pro_native=false;
+    if(cmdline_has_token(cmdline,"srvros.audio=pro121") &&
+       (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial")))
         audio_init_pro121();
     else if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
-    if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
-       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
+    if((!pro_home || pro_native) && (cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
+       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines"))) bcm43602_requesters_after_drivers();
+    if(pro_native && !bcm43602_exit_fenced())pro_native=false;
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
     bool pro121_keys=cmdline_has_token(cmdline,"srvros.smc=pro121-keys") &&
         !cmdline_has_token(cmdline,"srvros.smc=read-only") &&
         cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only");
     bool pro121_power=(pro121_keys || cmdline_has_token(cmdline,"srvros.smc=read-only")) &&
-        cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
+        (pro_native || cmdline_has_token(cmdline,"srvros.desktop=trial")) &&
+        cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
     bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
         !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
     if(pro121_brightness) laptop_pro121_brightness_init();
@@ -4995,7 +5008,29 @@ void kmain(void) {
         __asm__ volatile ("cli" : : : "memory");
         desktop_lid_finish(passed, retired);
     }
-    if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
+    if(pro_home) {
+        if(!pro_native || !bcm43602_exit_fenced()) {
+            console_write("pro121-home: refused identity or DMA fence\n");
+        } else {
+            console_write("pro121-home: offline, inherited display, Ctrl+Alt+Esc exits Home\n");
+            bool returned=desktop_home_session_run();
+            console_printf("pro121-home: returned=%u\n",(uint64_t)returned);
+        }
+        if(pro121_brightness) {
+            struct backlight_trial light=backlight_pro121_finish();
+            console_printf("pro121-home: panel writes=%u restored=%u\n",
+                (uint64_t)light.writes,(uint64_t)light.restored);
+        }
+        if(pro121_power) {
+            bool quiet=smc_quiesce();
+            if(pro121_controls)gui_light_stop();
+            console_printf("pro121-home: SMC quiet=%u\n",(uint64_t)quiet);
+        }
+        if(pro_native)console_printf("pro121-home: audio idle=%u fenced=%u\n",
+            (uint64_t)audio_home_finish(),(uint64_t)bcm43602_exit_fenced());
+        if(workspace_active() && workspace_unmount())
+            console_write("pro121-home: USB unmounted, type reboot for Ubuntu\n");
+    } else if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
         console_printf("desktop-session: providers brightness=%u audio=%u thermal=%u smc=%u ethernet=%u; kernel services persist across desktop exit\n",
             (uint64_t)cmdline_has_token(cmdline,"srvros.laptop-services=brightness"),
             (uint64_t)cmdline_has_token(cmdline,"srvros.audio=hda"),
