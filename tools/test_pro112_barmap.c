@@ -6,7 +6,11 @@
 #define BAR_HOST_TEST
 #include "../kernel/diagnostics/pro112_barmap.c"
 
-#ifdef SRVROS_PRO112_PMUSTAT
+#ifdef SRVROS_PRO112_CCCLOCK
+enum { PASS_LOADS=10, VALUE_INDEX=7 };
+#define SAMPLE_TAG "pro112-ccclock: pass=%u bar0=31e0 width=4 cap=58680001 ext=3 pmucap=10a22b11 ctl=01770381 status=0000002e "
+#define SAMPLE_TIME " begin_us=%u end_us=%u"
+#elif defined(SRVROS_PRO112_PMUSTAT)
 enum { PASS_LOADS=9, VALUE_INDEX=6 };
 #define SAMPLE_TAG "pro112-pmustat: pass=%u bar0=3608 width=4 cap=58680001 ext=3 pmucap=10a22b11 ctl=01770381 "
 #elif defined(SRVROS_PRO112_PMUCTL)
@@ -17,11 +21,18 @@ enum { PASS_LOADS=5, VALUE_INDEX=2 };
 #define SAMPLE_TAG "pro112-chipword: pass=%u bar0=3028 width=4 "
 #endif
 
+#ifndef SAMPLE_TIME
+#define SAMPLE_TIME ""
+#endif
+
 enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
              LOST, BAD_LEAF, FOREIGN, LOST_TAG,
 #ifdef SRVROS_PRO112_SELECTOR
              BAD_ID, BAD_ROM, MID_LOSS, LATE_LOSS,
 #ifdef PRO112_FIXED_WORD
+#ifdef SRVROS_PRO112_CCCLOCK
+             ZERO_START, STUCK_FIRST, BACKWARD, STUCK_SECOND,
+#endif
              NONZERO, ONES, DEAD_WORD, CHANGED_WORD, BAD_READ, BAD_LAST=BAD_READ+2*PASS_LOADS-1,
              LOST_AT, LOST_END=LOST_AT+2*PASS_LOADS,
 #endif
@@ -47,6 +58,17 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 static enum fault fault;
 #ifdef PRO112_FIXED_WORD
 static unsigned samples;
+#ifdef SRVROS_PRO112_CCCLOCK
+static unsigned ticks;
+uint64_t timer_monotonic_us(void) {
+    unsigned n=ticks++;
+    assert(n<4 && trial.loads==((n+1)/2)*PASS_LOADS);
+    if (fault==ZERO_START && n==0) return 0;
+    if (fault==BACKWARD && n==2) return 100;
+    if ((fault==STUCK_FIRST && n==1) || (fault==STUCK_SECOND && n==3)) return 100+n-1;
+    return 100+n;
+}
+#endif
 #endif
 #ifdef SRVROS_PRO112_D11STATE
 static unsigned rows, headers, stops, partial;
@@ -119,7 +141,11 @@ static uint32_t fixed_read(uint64_t va) {
 static uint32_t fixed_read(uint64_t va) {
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
 #ifdef PRO112_FIXED_WORD
-#ifdef SRVROS_PRO112_PMUSTAT
+#ifdef SRVROS_PRO112_CCCLOCK
+    static const unsigned order[]={0,0xfc,4,0xac,0x604,0x600,0x608,0x1e0,0xfc,0};
+    static const uint32_t replies[]={0x15034360,0x1810a000,0x58680001,3,0x10a22b11,
+                                     0x01770381,0x2e,0,0x1810a000,0x15034360};
+#elif defined(SRVROS_PRO112_PMUSTAT)
     static const unsigned order[]={0,0xfc,4,0xac,0x604,0x600,0x608,0xfc,0};
     static const uint32_t replies[]={0x15034360,0x1810a000,0x58680001,3,0x10a22b11,0x01770381,0,0x1810a000,0x15034360};
 #elif defined(SRVROS_PRO112_PMUCTL)
@@ -236,12 +262,15 @@ static void invalidate(uint64_t va) {
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
 #ifdef PRO112_FIXED_WORD
-    if (!strcmp(fmt,SAMPLE_TAG "value=%x writes=0 attach=0\n")) {
+    if (!strcmp(fmt,SAMPLE_TAG "value=%x" SAMPLE_TIME " writes=0 attach=0\n")) {
         assert((fault==GOOD || fault==NONZERO) && freed==3 && !ram[1][7] && trial.loads==2*PASS_LOADS);
         va_list args;
         va_start(args,fmt);
         assert(va_arg(args,uint64_t)==samples++);
         assert(va_arg(args,uint64_t)==(fault==NONZERO?0x12340100:0));
+#ifdef SRVROS_PRO112_CCCLOCK
+        assert(ticks==4 && va_arg(args,uint64_t)==98+2*samples && va_arg(args,uint64_t)==99+2*samples);
+#endif
         va_end(args);
         return;
     }
@@ -487,6 +516,9 @@ int main(void) {
         allocated=freed=flushes=calls=reports=0;
 #ifdef PRO112_FIXED_WORD
         samples=0;
+#ifdef SRVROS_PRO112_CCCLOCK
+        ticks=0;
+#endif
 #endif
         pass.evidence.retired=true;
         pass.window.pdpt=base+4096;
@@ -562,6 +594,10 @@ int main(void) {
 #endif
         else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);
 #elif defined(PRO112_FIXED_WORD)
+#ifdef SRVROS_PRO112_CCCLOCK
+        else if (fault==STUCK_FIRST || fault==BACKWARD) assert(trial.loads==PASS_LOADS);
+        else if (fault==STUCK_SECOND) assert(trial.loads==2*PASS_LOADS);
+#endif
         else if (fault>=LOST_AT && fault<=LOST_END) assert(trial.loads==fault-LOST_AT);
         else if (fault>=BAD_READ && fault<=BAD_LAST) {
             unsigned i=fault-BAD_READ;

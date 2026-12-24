@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### ChipCommon clock status · 23 December 2026
+
+Draft PR #681 includes the PMU results through merge `23715d03b`
+with main `894b2c67f`. All recursive pins match. Merged Pro, Air,
+Wi-Fi, hardware boot, trial and documentation checks passed.
+
+**Question.** Does fixed ChipCommon +0x1e0 report HT availability
+consistently before attachment with the measured warm PMU pair?
+Scope is a separate Pro BAR diagnostic, trial selection, host tests,
+decoder and offline isolation and return checks. Require two equal
+words, exact identity and PMU guards, timing inside the PCI fence,
+complete cleanup and verified Ubuntu recovery. Stop on discrepancy.
+No selector or MMIO write, PLL change, native STA attachment or DMA.
+Keep Ubuntu first and preserve recovery `b9104e58fb899f42`.
+
+
 ### PMU status return and driver replay · 23 December 2026
 
 **Fixed +0x3608 returned 0x0000002e twice** on the supervised warm

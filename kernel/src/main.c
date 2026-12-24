@@ -3465,6 +3465,8 @@ void kmain(void) {
         boot_status("Pro11,2: verifying two 234-word Wi-Fi shadow reads with bus mastering off\n");
 #elif defined(SRVROS_PRO112_BOARDID)
         boot_status("Pro11,2: checking five Wi-Fi board words twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_CCCLOCK)
+        boot_status("Pro11,2: reading Wi-Fi ChipCommon clock status twice with bus mastering off\n");
 #elif defined(SRVROS_PRO112_PMUSTAT)
         boot_status("Pro11,2: reading Wi-Fi PMU status twice with bus mastering off\n");
 #elif defined(SRVROS_PRO112_PMUCTL)

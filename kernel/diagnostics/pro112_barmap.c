@@ -185,24 +185,37 @@ static bool identify(uint64_t link) {
     trial.loads++;
     return controls() && parents(link) && exact() && trial.erom==0x1810a000;
 }
-#if defined(SRVROS_PRO112_CHIPWORD) + defined(SRVROS_PRO112_PMUCTL) + defined(SRVROS_PRO112_PMUSTAT) > 1
+#if defined(SRVROS_PRO112_CHIPWORD) + defined(SRVROS_PRO112_PMUCTL) + defined(SRVROS_PRO112_PMUSTAT) + defined(SRVROS_PRO112_CCCLOCK) > 1
 #error Select only one fixed-page probe
 #endif
-#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL) || defined(SRVROS_PRO112_PMUSTAT)
+#if defined(SRVROS_PRO112_CHIPWORD) || defined(SRVROS_PRO112_PMUCTL) || defined(SRVROS_PRO112_PMUSTAT) || defined(SRVROS_PRO112_CCCLOCK)
 #define PRO112_FIXED_WORD
 /* Dedicated fixed-page sample. Recheck the ID and EROM pointer in
  * reverse order after each word. Zero is a valid guarded reply. */
 static uint32_t chipword[2];
+#ifdef SRVROS_PRO112_CCCLOCK
+#include <srvros/timer.h>
+static uint64_t pass_begin[2],pass_end[2];
+#endif
 static bool sample_chipword(uint64_t link) {
     for (unsigned i=0;i<2;i++) {
+#ifdef SRVROS_PRO112_CCCLOCK
+        /* Bracket the entire guarded pass on the fence timer. This
+         * measures a returning path only and cannot interrupt MMIO. */
+        pass_begin[i]=timer_monotonic_us();
+        if (!pass_begin[i] || (i && pass_begin[i]<pass_end[0])) return false;
+#endif
         if (!identify(link)) return false;
-#if defined(SRVROS_PRO112_PMUCTL) || defined(SRVROS_PRO112_PMUSTAT)
+#if defined(SRVROS_PRO112_PMUCTL) || defined(SRVROS_PRO112_PMUSTAT) || defined(SRVROS_PRO112_CCCLOCK)
         /* Confirm the exact local PMU profile on each pass. Never use
          * capabilities as a control reply or follow a device pointer. */
         static const struct { unsigned offset; uint32_t value; } profile[]={
             {0x3004,0x58680001},{0x30ac,3},{0x3604,0x10a22b11},
-#ifdef SRVROS_PRO112_PMUSTAT
+#if defined(SRVROS_PRO112_PMUSTAT) || defined(SRVROS_PRO112_CCCLOCK)
             {0x3600,0x01770381},
+#endif
+#ifdef SRVROS_PRO112_CCCLOCK
+            {0x3608,0x0000002e},
 #endif
         };
         for (unsigned j=0;j<sizeof profile/sizeof *profile;j++) {
@@ -210,7 +223,10 @@ static bool sample_chipword(uint64_t link) {
             trial.loads++;
             if (v!=profile[j].value || !controls() || !parents(link) || !exact()) return false;
         }
-#ifdef SRVROS_PRO112_PMUSTAT
+#ifdef SRVROS_PRO112_CCCLOCK
+        /* Fixed ChipCommon, independent of the selected D11 window. */
+        chipword[i]=fixed_read(SLOT_BASE+0x31e0);
+#elif defined(SRVROS_PRO112_PMUSTAT)
         chipword[i]=fixed_read(SLOT_BASE+0x3608);
 #else
         chipword[i]=fixed_read(SLOT_BASE+0x3600);
@@ -229,8 +245,14 @@ static bool sample_chipword(uint64_t link) {
         if (id!=trial.chip) return false;
         if (!controls() || !parents(link) || !exact() || chipword[i]==UINT32_MAX ||
             chipword[i]==0xdeadbeef || (i && chipword[i]!=chipword[0])) return false;
+#ifdef SRVROS_PRO112_CCCLOCK
+        pass_end[i]=timer_monotonic_us();
+        if (pass_end[i]<=pass_begin[i]) return false;
+#endif
     }
-#ifdef SRVROS_PRO112_PMUSTAT
+#ifdef SRVROS_PRO112_CCCLOCK
+    return trial.loads==20;
+#elif defined(SRVROS_PRO112_PMUSTAT)
     return trial.loads==18;
 #elif defined(SRVROS_PRO112_PMUCTL)
     return trial.loads==16;
@@ -358,6 +380,11 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #endif
 #ifdef PRO112_FIXED_WORD
     if (ok) for (unsigned i=0;i<2;i++)
+#ifdef SRVROS_PRO112_CCCLOCK
+        console_printf("pro112-ccclock: pass=%u bar0=31e0 width=4 cap=58680001 ext=3 pmucap=10a22b11 "
+                       "ctl=01770381 status=0000002e value=%x begin_us=%u end_us=%u writes=0 attach=0\n",
+            (uint64_t)i,(uint64_t)chipword[i],pass_begin[i],pass_end[i]);
+#else
 #ifdef SRVROS_PRO112_PMUSTAT
         console_printf("pro112-pmustat: pass=%u bar0=3608 width=4 cap=58680001 ext=3 pmucap=10a22b11 ctl=01770381 value=%x writes=0 attach=0\n",
 #elif defined(SRVROS_PRO112_PMUCTL)
@@ -366,6 +393,7 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
         console_printf("pro112-chipword: pass=%u bar0=3028 width=4 value=%x writes=0 attach=0\n",
 #endif
             (uint64_t)i,(uint64_t)chipword[i]);
+#endif
 #endif
     unsigned total=trial.loads;
 #ifdef SRVROS_PRO112_D11STATE
