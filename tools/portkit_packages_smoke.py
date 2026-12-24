@@ -3,10 +3,11 @@ import argparse
 import hashlib
 from pathlib import Path
 import re
+import secrets
 import shutil
 import tempfile
 
-from devkit_smoke import check_pdb, check_program
+from devkit_smoke import CHECKS, check_pdb, check_program
 from exfat_test_image import check_clean_image
 from git_https_smoke import devices, shell
 from git_selfhost_smoke import sync_disks
@@ -127,6 +128,50 @@ def check_incremental_git(run):
     print(f"Guest GitHub clone {before} bytes, incremental fetch {after} bytes, pull passed", flush=True)
 
 
+def check_build_generators(run):
+    """Use installed generators from clean directories without their build trees."""
+    run("mkdir ninja-demo")
+    run("cd ninja-demo")
+    run("export r=/out/ports/srvros/ninja")
+    run("cp $r/hello.c hello.c")
+    run("sed 's|/devkit/sdk/bin/cc|/fat/bin/cc|' $r/build.ninja > build.ninja")
+    run("ninja -j 1")
+    run("./hello", "NINJA_HELLO_OK")
+    run("cd /build")
+    run("mkdir cmake-demo")
+    run("cd cmake-demo")
+    run("export r=/out/ports/srvros/cmake")
+    run("export CMAKE_ROOT=/out/local/share/cmake-2.8")
+    run("cmake -P $r/smoke.cmake", "-- CMAKE_SCRIPT_OK 2.8.12.2")
+    # Expand the long configuration flags in the guest to fit its serial line.
+    run("export cc=-DCMAKE_C_COMPILER:FILEPATH=/fat/bin/cc")
+    run("export makeflag=-DCMAKE_MAKE_PROGRAM=/fat/bin/gmake")
+    run("cmake -DCMAKE_SYSTEM_NAME=Generic $cc $makeflag $r/demo", timeout=900)
+    run("/fat/bin/gmake", timeout=900)
+    run("./hello", "CMAKE_SMOKE_OK")
+    run("cd /build")
+
+
+def check_debugger(run, packages):
+    """Inspect an object built on this boot, including GNU debug info when available."""
+    run("cp /out/ports/srvros/gdb/probe.c probe.c")
+    if {"gcc", "binutils"} <= packages.keys():
+        run("gcc -fuse-ld=bfd -g -MMD -MF probe.d -c -o probe.o probe.c")
+        run("grep probe.c probe.d")
+        run("gcc -fuse-ld=bfd -o probe probe.o")
+        run("./probe")
+        report = run("addr2line -f -s -j .text -e probe.o 0", "srvr_square")
+        if not any(re.fullmatch(rb"probe\.c:[1-9][0-9]*", line) for line in report):
+            raise RuntimeError("addr2line did not resolve the GCC source line")
+    elif "gcc" in packages:
+        run("gcc -O2 -c -o probe.o probe.c")
+    else:
+        run("cc -c -o probe.o probe.c")
+    report = run("gdb -nx -batch -x /out/ports/srvros/gdb/smoke.gdb probe.o")
+    if not all(line in report for line in CHECKS["gdb"]):
+        raise RuntimeError("incomplete GDB symbol or disassembly check")
+
+
 def exercise(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True)
@@ -136,6 +181,9 @@ def exercise(args):
     recipes = {**PACKAGES, **EXTERNAL}
     packages = {n: recipes[n] for batch in groups.values() for names in batch for n in names}
     versions = closure(packages)
+    # Force GCC to create its temporary assembly file next to a persistent
+    # output. Never overwrite a project in the copied checkout.
+    project = "/out/gcc-check-" + secrets.token_hex(4)
     flags = ["-accel", "kvm"] if args.kvm else []
     flags += [*ovmf_args(), "-drive", f"if=none,id=ports,file={disk},format=raw",
               "-device", "virtio-blk-pci,drive=ports,disable-legacy=on", "-nic", "none"]
@@ -148,7 +196,10 @@ def exercise(args):
         if UEFI_LOADER not in output:
             raise RuntimeError("expected source-built UEFI loader")
         command(serial, wait, "mount exfat virtio0 /out", b"type=exfat mode=rw", 240)
-        if suite == "github":
+        if suite == "readback":
+            program(project + "/probe", [b"GCC_NATIVE_42"])
+            program(project + "/vector", [b"CXX_VECTOR_42"])
+        elif suite == "github":
             run = shell(wait, serial, output)
             run("export PATH=/out/local/bin:/fat/bin:/")
             run("cd /build")
@@ -227,22 +278,26 @@ def exercise(args):
                 run("export CONFIG_SHELL=/out/local/bin/dash")
                 run("export SHELL=$CONFIG_SHELL")
                 run("export MAKE=/fat/bin/gmake")
-                run("aclocal")
-                run("automake --add-missing --copy")
-                run("autoconf")
-                run("dash ./configure")
+                run("aclocal", timeout=1800)
+                run("automake --add-missing --copy", timeout=1800)
+                run("autoconf", timeout=1800)
+                run("dash ./configure", timeout=1800)
                 run("gmake check-local", "AUTOMAKE_HELLO_OK")
                 run("cd /build")
             if "gcc" in packages:
                 run("export r=/out/ports/srvros/gcc")
                 run("gcc -O2 -DEXTERNAL -o multi $r/probe.c $r/multiply.c")
                 run("./multi", "GCC_NATIVE_42")
-                run("g++ -O2 -o vector-test $r/container.cpp")
-                run("./vector-test", "CXX_VECTOR_42")
+                run("mkdir " + project)
+                run("cd " + project)
+                run("gcc -O2 -o probe $r/probe.c")
+                run("./probe", "GCC_NATIVE_42")
+                run("g++ -O2 -o vector $r/container.cpp")
+                run("./vector", "CXX_VECTOR_42")
+                run("cd /build")
             if "cmake" in packages:
                 run("ninja --version", "1.7.2")
-                run("export CMAKE_ROOT=/out/local/share/cmake-2.8")
-                run("cmake -P /out/ports/srvros/cmake/smoke.cmake", "-- CMAKE_SCRIPT_OK 2.8.12.2")
+                check_build_generators(run)
             if "meson" in packages:
                 run("python3 -B -S /out/ports/srvros/python3/smoke.py", "CPYTHON_SMOKE_OK")
                 run("python3 -B -S /out/ports/srvros/python3/sqlite_smoke.py write data.db", "CPYTHON_SQLITE_WRITE_OK")
@@ -251,8 +306,7 @@ def exercise(args):
                 run("samu -C out -j 1")
                 run("./out/hello", "MESON_SMOKE_OK")
             if "gdb" in packages:
-                run("cc -c -o probe.o /out/ports/srvros/gdb/probe.c")
-                run("gdb -nx -batch -x /out/ports/srvros/gdb/smoke.gdb probe.o", "GDB_SCRIPT_OK 42")
+                check_debugger(run, packages)
             if "sqlite" in packages:
                 run("sqlite3 -batch -noheader sample.db 'select 6*7;'", "42")
             if "nano" in packages:
@@ -286,10 +340,15 @@ def exercise(args):
         sync_disks(serial, wait, ["/out"])
 
     sessions = [] if args.installed else list(groups)
-    for suite in sessions + [None] + (["github"] if args.github else []):
+    sessions.append(None)  # Reopen all installed packages together.
+    if "gcc" in packages:
+        sessions.append("readback")
+    if args.github:
+        sessions.append("github")
+    for suite in sessions:
         session = "reopen"
         network = suite == "github" or (suite == "base" and args.fetch)
-        if suite == "github":
+        if suite in ("readback", "github"):
             session = suite
         elif suite is not None:
             session = "install" if len(groups) == 1 else "install-" + suite

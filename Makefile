@@ -12995,6 +12995,7 @@ test-native-modules: test-native-cc
 
 PORTKIT_DEPS ?= build/native-prep
 test-portkit:
+	$(PYTHON) -B tools/test_portkit_reopen.py
 	$(PYTHON) -B tools/test_native_usb_boot.py
 	$(PYTHON) -B tools/srvrdbg/test_host.py
 	$(PYTHON) -B tools/portkit/unpack/test_unpack.py --deps "$(PORTKIT_DEPS)"

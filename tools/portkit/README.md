@@ -202,3 +202,17 @@ and either `--fetch` or `--cached`. Only the base install uses networking
 with `--fetch`. The other groups use the source checkout. You can continue
 from a completed run by supplying its `work.exfat` as the new source
 volume. Use `make test-portkit` for the host checks.
+
+The compiler check creates a dedicated directory under `/out` on the
+private test copy. GCC and G++ create their temporary files there and
+link a C probe and a C++ vector example. A further offline boot must
+run both executables from that directory. The C++ suite also builds
+and runs the Ninja and CMake examples in new project directories.
+
+When the debugger, GCC and Binutils are installed together the reboot
+test uses the GNU assembler and linker, writes dependency and debug
+information, executes the result and asks addr2line for the source
+line. GDB must identify and disassemble the same function. Alone, the
+debugger suite reads a TinyCC object. These checks cover offline ELF
+inspection. For a live source session use the C checkpoint debugger
+or Python's pdb.
