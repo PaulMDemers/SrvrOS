@@ -24,7 +24,8 @@ def command(port, path, body=None):
 
 
 @contextmanager
-def browser(binary, port, vue, *, update=True, title=None, react=False):
+def browser(binary, port, vue, *, update=True, title=None, react=False,
+            updated_title='Edited on SrvrOS', low_memory=False):
     driver = binary.with_name('chromedriver')
     if not driver.is_file():
         driver = shutil.which('chromedriver')
@@ -43,6 +44,8 @@ def browser(binary, port, vue, *, update=True, title=None, react=False):
                 raise RuntimeError('ChromeDriver failed to start')
             options = {'binary': str(binary.absolute()), 'args': [
                 '--headless', '--disable-background-networking', '--disable-gpu']}
+            if low_memory:
+                options['args'].extend(['--renderer-process-limit=1', '--disable-extensions'])
             session = command(driver_port, '/session', {
                 'capabilities': {'alwaysMatch': {'goog:chromeOptions': options}}})
             path = '/session/' + session['sessionId']
@@ -78,7 +81,7 @@ def browser(binary, port, vue, *, update=True, title=None, react=False):
                 yield
                 if not update:
                     return
-                heading('Edited on SrvrOS')
+                heading(updated_title)
                 if evaluate('return window.beforeEdit === true') != (vue or react):
                     raise RuntimeError('Unexpected page lifetime after the edit')
                 if react:

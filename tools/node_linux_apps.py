@@ -113,7 +113,7 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
     serial, console = socket.socketpair()
     with serial, console:
         cmd = [args.qemu, "-M", "q35", "-m", memory, "-cdrom", args.iso,
-               "-boot", "d", "-display", "none", "-monitor", "none", "-no-reboot",
+               "-boot", "d", "-display", getattr(args, "display", "none"), "-monitor", "none", "-no-reboot",
                "-chardev", f"socket,id=console,fd={console.fileno()}",
                "-serial", "chardev:console",
                "-qmp", f"unix:{monitor},server=on,wait=off",

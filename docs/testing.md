@@ -476,6 +476,7 @@ make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
 make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-code # GUI editing, LSP, live Vite updates and production builds
 make -j1 test-node-editor # Type acquisition, TS plugins and Oxlint LSP
 make -j1 test-node-incremental # TypeScript watch, stdio LSP, type-aware Oxlint and Vite edits
 make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
@@ -723,6 +724,11 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-code NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs the [M37 graphical editor](node-port.md#graphical-code-editor-m37).
+  QEMU drives the native GUI, checks TypeScript completion and an Oxlint
+  fix, saves two source files and tests Vite. Use `--interactive` with
+  a new `--workspace` path for a GTK session instead of scripted input.
 - `make -j1 test-node-editor NODE_APP_FLAGS=--kvm` runs the
   [M36 editor suite](node-port.md#editor-extensions-m36). It requires
   public npm access and exercises both TypeScript plugin protocols,
