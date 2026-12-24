@@ -5,14 +5,36 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## December 24 USB integration
 
-Merge `origin/main` at `982163034` into `device/macbookair7-2/usb-writes`
-from `4928cc77b`. Keep the tested nested hub order and three writable
-filesystems alongside the shared VFS node budget, Air6,1 dual-disk
-fixture and QEMU backend release check. The merge uses Ports `63d048a28`,
-Apps `6815962d0` and UI `290014624`. Check host drivers and filesystems,
-then disposable guest disks and the exact Air boot image. Stop on any
-data mismatch or recovery change. Preserve the accepted build and
-Ubuntu default for the next attended check.
+**Host and QEMU checks passed. Native acceptance remains on the previous
+release.** Merge `823e40ed6` combined `4928cc77b` with main `982163034`.
+After the exFAT fix, `2305ca94b` brought in main `245ff1baa` with the Pro
+Home changes. The matched pins are Ports `63d048a28`, Apps `6815962d0`
+and UI `290014624`.
+
+The first stream test reported no space on a 32 MiB removable fixture
+with 128 KiB clusters. The shared VFS limit allowed a larger metadata
+file than the entire disk. Fix `272718059` uses the mount's reserved
+metadata buffer for the pending write. Portable mounts reserve none.
+The test now verifies the data after remount and checks that no
+`.srvros` directory appeared.
+
+* Host checks passed for both Air hub layouts, USB storage and retirement,
+  FAT recovery, exFAT streams, crash handling and 12,000-file import,
+  Files, boot tooling and Pro Home. An interrupted exFAT replacement can
+  still leave the source intact and a duplicate target that repair truncates.
+* All 13 disposable QEMU hotplug cases passed, including three-drive write
+  persistence, checked FAT12 removal, trial refusals, hub replacement and
+  Files reinsertion. USB reload, timeout and the Text guide passed separately.
+* The exact Air Home stage `56e13aa5acf9be76` from `2305ca94b` reached
+  the expected BCM4360 profile stop and saved logs through AIRBOOT and
+  direct Limine on Q35. Local evidence is under
+  `evidence/usb-hotplug/integration-20261224` in the parent workspace.
+
+No installation or physical boot took place. Keep Ubuntu as default,
+installed `aba746f3f80d9857` and recovery `ae7b5048c0683033`. The next
+attended check is automatic discovery of all three writable drives on
+the chained hubs, then write, safe eject, reconnect and read back each
+test file. Stop on a mismatch or a change to the recovery image.
 
 ## December 24 ordinary Home hotplug
 
