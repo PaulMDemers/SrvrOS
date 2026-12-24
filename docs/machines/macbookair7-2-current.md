@@ -158,13 +158,28 @@ Ubuntu found the drive at `1-1.2.3`. Power remains unmeasured.
 See `evidence/usb-hotplug/descriptor-window-20261224` and
 `evidence/automatic/20261224-022036-4018ce034b9c15fe`.
 
-Next on `device/macbookair7-2/usb-writes`, test a descriptor read at
-address zero on the one deferred high-speed hub retry. Compare identity
-after reset and address assignment. Stop on changed connection, invalid
-reply or timeout. Keep hotplug and hub power unchanged. Scope covers
-xHCI and its USB tree fixture on the current pins. Integration tip
-`982163034` inspected separately. Check one fixed-layout startup and
-return to Ubuntu with fallback `ae7b5048c0683033`.
+### December 24 address-zero retry
+
+**The spare exFAT device never registered.** Session
+`session-0006635c34eb918d-00` on `9f588d688d011950` at `5c9b94e6a`
+recorded the initial eight-byte timeout after 1,037,687 µs. Hub 2
+port 3 still reported `0x0503`. The deferred address-zero probe on
+slot 18 reported zero usable bytes after 190,484 µs. That log does
+not distinguish a command failure from an incomplete transfer. No
+removal or later attachment was logged. FAT12 and FAT32 mounted
+writable, were listed in Files and ejected safely. The workspace
+stayed available. Ubuntu found the stick on `1-1.2.3`. All four
+offline checks passed and all six file hashes matched. See
+`evidence/usb-hotplug/default-address-20261224` and
+`evidence/automatic/20261224-023132-9f588d688d011950`.
+
+Next on `device/macbookair7-2/usb-writes`, test leaving nested
+high-speed hub children untouched until the first scan of all root
+ports finishes. Revalidate the parent path and record the first probe
+order before boot media selection. Leave power and runtime hotplug
+unchanged. Scope is xHCI and its USB tree fixture on the existing pins.
+Integration tip `982163034` checked. Verify one fixed-layout boot, Files
+and Ubuntu return with fallback `ae7b5048c0683033`.
 
 ## December 23 ordinary FAT12 writes
 
