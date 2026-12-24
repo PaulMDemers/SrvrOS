@@ -326,6 +326,7 @@ static void run_domains(void) {
     bool tables=scenario("srvros.vtd-test=loaded");
     uint64_t prior=(tables || scenario("srvros.vtd-test=inactive-queue")) ? predecessor(tables) : 0;
     if (paired) seed_tables(!scenario("srvros.vtd-test=storage-refused"));
+    if (paired) test_source_change();
     if (paired && !take_tables()) {
         CHECK(scenario("srvros.vtd-test=storage-refused") && !root && owner.state==PRIVATE);
         CHECK(!take_tables() && !replace_tables() && inactive_tables(owner.base+PAGE,owner.base+7));

@@ -31,11 +31,15 @@ static bool old_pages(void) {
 }
 
 static bool inactive_tables(uint64_t rt,uint64_t ir) {
-    return sources_off() && old_pages() && rd(0x1c)==0x41000000 &&
+    bool ok=sources_off() && old_pages() && rd(0x1c)==0x41000000 &&
         !rd(0x34) && !rd(0x24) && rd(0x20)==rt && !rd(0x24) &&
         !rd(0x80) && !rd(0x84) && !rd(0x88) && !rd(0x8c) &&
         !rd(0x90) && !rd(0x94) && !rd(0xbc) && rd(0xb8)==ir && !rd(0xbc) &&
         !rd(0x34) && rd(0x1c)==0x41000000 && sources_off();
+    /* A later matching read cannot repair an observed breach of the
+     * release. A failure during replacement already has state LOST. */
+    if (!ok && (owner.state==RELEASED || owner.state==TAKEN)) owner.state=LOST;
+    return ok;
 }
 
 static void seed_tables(bool release) {
@@ -90,4 +94,31 @@ static bool replace_tables(void) {
     owner.state=PUBLISHED;
     console_write("vtd-guest: released predecessor replaced once, old pages pinned\n");
     return true;
+}
+
+/* An idle EDU is the only changed source. The simulated predecessor
+ * restores its own word. The consumer must still refuse both handoffs.
+ * No DMA request, interrupt or storage command is issued in this path. */
+static void test_source_change(void) {
+    bool master=scenario("srvros.vtd-test=storage-master");
+    bool legacy=scenario("srvros.vtd-test=storage-intx");
+    bool msi=scenario("srvros.vtd-test=storage-msi");
+    if (!master && !legacy && !msi) return;
+    CHECK(owner.state==RELEASED && !root && sources_off());
+    const struct pci_device *d=edu[1];
+    uint8_t offset=msi ? 0x42 : 4;
+    uint16_t before_word=msi ? 0x80 : 0x402;
+    uint16_t changed=before_word ^ (master ? 4 : legacy ? 0x400 : 1);
+    CHECK(pci_read_config16(d,offset)==before_word);
+    pci_write_config16(d,offset,changed);
+    CHECK(pci_read_config16(d,offset)==changed && !sources_off());
+    CHECK(!inactive_tables(owner.base+PAGE,owner.base+7) && owner.state==LOST);
+    pci_write_config16(d,offset,before_word);
+    CHECK(pci_read_config16(d,offset)==before_word && inactive_tables(owner.base+PAGE,owner.base+7));
+    CHECK(!take_tables() && !preparation_valid() && !replace_tables() && owner.state==LOST &&
+          !root && !active && old_pages());
+    console_write(master ? "vtd-guest: master change invalidated release after restoration\n" :
+                  legacy ? "vtd-guest: INTx change invalidated release after restoration\n" :
+                           "vtd-guest: MSI change invalidated release after restoration\n");
+    finish(true);
 }

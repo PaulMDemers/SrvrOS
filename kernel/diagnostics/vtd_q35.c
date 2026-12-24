@@ -95,7 +95,8 @@ void __wrap_pci_init(void) {
     __real_pci_init();
     __asm__ volatile("cli":::"memory");
     extra_port=scenario("srvros.vtd-test=storage-extra");
-    paired=scenario("srvros.vtd-test=storage-refused") || scenario("srvros.vtd-test=storage-released") ||
+    paired=scenario("srvros.vtd-test=storage-master") || scenario("srvros.vtd-test=storage-intx") ||
+           scenario("srvros.vtd-test=storage-msi") || scenario("srvros.vtd-test=storage-refused") || scenario("srvros.vtd-test=storage-released") ||
            scenario("srvros.vtd-test=storage-interrupted") || scenario("srvros.vtd-test=storage-drift");
     storage=paired || extra_port || scenario("srvros.vtd-test=storage") || scenario("srvros.vtd-test=storage-lost");
     dropped=scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");

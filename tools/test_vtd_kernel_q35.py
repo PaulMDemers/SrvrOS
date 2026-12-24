@@ -8,7 +8,8 @@ import tempfile
 
 
 CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
-         "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released")
+         "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
+         "storage-master", "storage-intx", "storage-msi")
 
 
 def trial(qemu, kernel, case):
@@ -67,6 +68,9 @@ def trial(qemu, kernel, case):
         markers = ["cold remapper verified twice"]
         refusal = {"storage-refused": "absent release refused",
                    "storage-interrupted": "interrupted root change",
+                   "storage-master": "master change invalidated release after restoration",
+                   "storage-intx": "INTx change invalidated release after restoration",
+                   "storage-msi": "MSI change invalidated release after restoration",
                    "storage-drift": "changed IRTA size refused"}
         blocked = case in refusal
         if blocked or case == "storage-released":
