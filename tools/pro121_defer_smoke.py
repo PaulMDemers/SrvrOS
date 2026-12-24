@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 cache=sys.argv[2:]==['--cache']
-controls=cache or sys.argv[2:]==['--controls']
+held=sys.argv[2:]==['--held']
+controls=held or cache or sys.argv[2:]==['--controls']
 launch=sys.argv[2:]==['--launch']
 wide=launch or sys.argv[2:]==['--wide']
 coop=wide or sys.argv[2:]==['--coop']
@@ -49,9 +50,9 @@ else:
 manifest=b.verify(stage,r)
 if controls or burst:
  assert not scan_vm and not manifest['git_dirty']
- token=b'pro121-cache: result=' if cache else b'pro121-scan-check:' if burst else b'pro121-controls: batches='
+ token=b'pro121-held: result=' if held else b'pro121-cache: result=' if cache else b'pro121-scan-check:' if burst else b'pro121-controls: batches='
  assert token in (stage/'srvros.elf').read_bytes()
-assert manifest['config_version']==(b.PRO121_CACHE_VERSION if cache else 'ram-usb-v1-pro121-auto-desktop-8adf57e0')
+assert manifest['config_version']==(b.PRO121_HELD_VERSION if held else b.PRO121_CACHE_VERSION if cache else 'ram-usb-v1-pro121-auto-desktop-8adf57e0')
 logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
 logs.mkdir(parents=True)
 print(logs,flush=True)
@@ -158,6 +159,9 @@ with tempfile.TemporaryDirectory() as tmp:
    assert 'pro121-backlight: provider=unavailable identity mismatch' in text
    assert 'srvros.bcm43602=inventory srvros.bcm43602-dma=engines' in text
    option='srvros.pro121-cache=inventory' if cache else 'srvros.pro121-wake=cooperative-efi'
+   if held:
+    option+=' srvros.pro121-held=readers'
+    assert not re.search(r'^pro121-(held|cache|private|gt|wake|retire):',text,re.M)
    assert 'srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only srvros.pro121-private=ram '+option in text
    if cache:
     assert 'srvros.pro121-wake=' not in text and 'pro121-cache:' not in text
@@ -217,6 +221,9 @@ with tempfile.TemporaryDirectory() as tmp:
     proof=dict(status='PASS',release=r,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),
                exit_sha256=b.digest(end),serial_sha256=b.digest(serial),pro121_refused=True,
                saved=True,unmounted=True,automatic_reset=True)
+    if held:
+     assert not re.search(rb'^pro121-(held|cache|private|gt|wake|retire|controls):',end.read_bytes(),re.M)
+     proof['held_refused']=True
     if cache:
      assert b'pro121-cache:' not in end.read_bytes()
      proof['cache_refused']=True

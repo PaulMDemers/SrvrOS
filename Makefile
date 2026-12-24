@@ -5745,6 +5745,17 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 .PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
 P121_EFI := build/pro121-efi
 .PHONY: vm-pro121-window
+P121_HELD_VM := build/pro121-held-vm
+$(P121_HELD_VM)/test.o: kernel/diagnostics/pro121_held_vm.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wno-unused-function -c $< -o $@
+-include $(P121_HELD_VM)/test.d
+$(P121_HELD_VM)/srvros.elf: $(P121_HELD_VM)/test.o $(addprefix build/kernel/src/,limine_requests.c.o memory/mem.c.o scanout_memory.c.o scanout_space.c.o scanout_publish.c.o x86_cache.c.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_held_vm_start $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-held
+vm-pro121-held: $(P121_HELD_VM)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --held
+
 P121_WINDOW := build/pro121-window
 $(P121_WINDOW)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
@@ -11290,7 +11301,13 @@ build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$
 build/tests/pro121-stream-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := $(P121_STREAM_FLAGS)
 build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE): kernel/src/drivers/pro121_stream.h kernel/src/drivers/pro121_classes.h tools/pro121_observation_ram.inc kernel/diagnostics/pro121_efi_fixture.h kernel/diagnostics/pro121_efi_snapshot.h kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h
 build/tests/pro121-init-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST -DPRO121_INIT_AUDIT
-build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro121-held-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DSRVROS_PRO121_HELD -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_CONTROLS
+build/tests/pro121-held-adapter$(HOST_EXE): kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/pro121_controls.inc
+.PHONY: test-pro121-held
+test-pro121-held: build/tests/pro121-held-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_held_trial.py
+
+build/tests/pro121-held-adapter$(HOST_EXE) build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(P121_ADAPTER_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
@@ -11910,6 +11927,20 @@ $(P121_CACHE)/srvros.elf: $(P121_CACHE)/main.o $(P121_CACHE)/probe.o build/pro12
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 .PHONY: pro121-cache
 pro121-cache: $(P121_CACHE)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
+# Keep the private pair unbound through the cooperative reader survey.
+P121_HELD := build/pro121-held
+$(P121_HELD)/main.o: kernel/src/main.c
+$(P121_HELD)/probe.o: private P121_CA_FLAGS += -DSRVROS_PRO121_WAKE
+$(P121_HELD)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_HELD)/main.o $(P121_HELD)/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_CA_FLAGS) -DSRVROS_PRO121_HELD -c $(filter %.c,$^) -o $@
+-include $(P121_HELD)/probe.d $(P121_HELD)/main.d
+$(P121_HELD)/srvros.elf: $(P121_HELD)/main.o $(P121_HELD)/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro121-held
+pro121-held: $(P121_HELD)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
 
 
 # Disposable Q35 only. The normal kernel does not link the HPET test or wrappers.

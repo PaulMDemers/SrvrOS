@@ -1,7 +1,8 @@
 /* Two observations of the same unbound six allocations. No alias creation,
  * target dereference, address logging, cache flush or GPU permission. */
-#if defined(SRVROS_PRO121_WAKE) || defined(PRO121_STREAMLINED)
-#error The cache inventory requires the passive private-pair image
+#if defined(PRO121_STREAMLINED) || (defined(SRVROS_PRO121_CACHE_INVENTORY) && \
+    (defined(SRVROS_PRO121_WAKE) || defined(SRVROS_PRO121_HELD)))
+#error Incompatible private-pair profiles
 #endif
 #include "pro121_cache_targets.h"
 _Static_assert(PAIR_FIRST==65536 && PAIR_FIRST+PAIR_STEP==69760 && P121_SPAN==4160,
@@ -17,11 +18,19 @@ struct cache_sample {
     unsigned done,group,pages,strict,effective,reason,span,alias_pat,alias_rw,alias_user;
     bool complete;
 };
+#ifdef SRVROS_PRO121_HELD
+static struct cache_sample census[3];
+#else
 static struct cache_sample census[2];
+#endif
 
 static bool cache_holds(const struct private_trial *t,unsigned n) {
+    unsigned checkpoint=n;
+#ifdef SRVROS_PRO121_HELD
+    if(n==2)n=1; /* Recheck the very same holds after wake. */
+#endif
     if(n>1 || t->phase!=2+n || t->created!=6 || t->returned || t->watch.hits ||
-       t->watch.drift || t->scanned!=n || t->verified!=6*n)return false;
+       t->watch.drift || t->scanned!=checkpoint || t->verified!=6*n)return false;
     for(unsigned i=0;i<6;i++) {
         const struct private_band *b=&t->band[i];
         const struct scanout_memory_hold *h=&b->hold[n];

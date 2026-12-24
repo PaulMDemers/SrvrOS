@@ -256,6 +256,9 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
 #ifdef PRO121_FIRST
     if(!pro121_first_ready())goto out;
 #endif
+#ifdef SRVROS_PRO121_HELD
+    if(!survey_point(1))goto out;
+#endif
     if(!p121_held(w) || !intel_gt_access_open(&w->lease,&g->token,w->grants,
         (struct intel_gt_io){w,p121_held,p121_read_wake,p121_store,now,p121_pause,NULL}))goto out;
     w->phase=6;
@@ -316,6 +319,19 @@ out:
     if(g->uncertain)console_printf("pro121-wake: STOP phase=%u reason=%u writes=%u\n",
         (uint64_t)w->phase,(uint64_t)w->lease.reason,(uint64_t)w->lease.writes);
 }
+#ifdef SRVROS_PRO121_HELD
+/* An enabled empty inherited BCS is explicitly non-quiescent. It can be
+ * recorded only with the exact firmware ring and no control activity. */
+static bool p121_held_receipt(const struct p121_wake *w) {
+    enum p121_entry state=p121_initialize(w);
+    const struct intel_takeover_result *r=&w->controls;
+    return state!=P121_BLOCKED && w->g->retired==6 && w->completion.reads==92 &&
+        r->complete && r->blocked && r->returned && r->stable && r->reads==12 &&
+        !r->reason && !r->busy && !r->reserved && !r->words[0][5] &&
+        ((state==P121_DISABLED && r->geometry==31 && r->quiescent) ||
+         (state==P121_FIRMWARE && r->geometry==15 && !r->quiescent));
+}
+#endif
 #ifdef SRVROS_PRO121_UPLOAD
 static bool upload_boot_ok;
 #endif

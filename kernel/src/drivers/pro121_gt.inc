@@ -160,6 +160,9 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
     return true;
 }
 #ifdef SRVROS_PRO121_WAKE
+#ifdef SRVROS_PRO121_HELD
+static bool survey_point(unsigned);
+#endif
 #include "pro121_wake.inc"
 #ifdef SRVROS_PRO121_AUTO
 #include "pro121_hdau.inc"
@@ -198,6 +201,9 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         console_write("pro121-gt: retained, stopped\n");
         for(;;)__asm__ volatile("cli; hlt":::"memory");
     }
+#ifdef SRVROS_PRO121_HELD
+    if(p121_held_receipt(&trial))(void)survey_point(4);
+#endif
     if(flags&512)__asm__ volatile("sti":::"memory");
     unsigned nonzero=0;
     if(fw.status==IFW_OBSERVED)for(unsigned i=7;i<INTEL_FW_WORDS;i++)

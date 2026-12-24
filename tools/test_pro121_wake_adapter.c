@@ -126,6 +126,13 @@ bool pro121_first_ready(void){
     return fault_case!=REJECTED_BINDING;
 }
 #endif
+#ifdef SRVROS_PRO121_HELD
+static unsigned point,cut;
+static bool survey_point(unsigned n) {
+    assert(n==++point && n<=3 && p121_irq_off());
+    return cut!=n;
+}
+#endif
 #define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
 _Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
@@ -210,6 +217,11 @@ int main(int argc,char **argv) {
     if(!strcmp(argv[1],"--classes"))return consolidation_test();
 #endif
     fault_case=atoi(argv[1]);
+#ifdef SRVROS_PRO121_HELD
+    cut=fault_case/100;
+    fault_case%=100;
+    assert(cut<=3 && (fault_case==16 || fault_case==17));
+#endif
 #endif
 #ifdef PRO121_INIT_AUDIT
 #if defined(PRO121_LINEAR) && !defined(PRO121_STREAM_VM)
@@ -296,6 +308,30 @@ int main(int argc,char **argv) {
     if(fault_case==MISSING_BACKING)p121_ring_verified=false;
 #endif
     p121_run_wake(&w,&gt);
+#ifdef SRVROS_PRO121_HELD
+    assert(!g.uncertain && w.maps==16 && w.retired==16 && p121_ring_held());
+    if(cut) {
+        assert(point==cut && !p121_held_receipt(&w));
+        if(cut==1)assert(!w.lease.write_attempts && !w.released);
+        else assert(w.lease.writes==3 && w.released && w.readers.samples==cut-2);
+        assert(display_access_release(&g.token,true));
+        return 0;
+    }
+    assert(point==3 && p121_held_receipt(&w));
+    w.controls.busy=1;
+    assert(!p121_held_receipt(&w));
+    w.controls.busy=0;
+    w.controls.words[0][5]=1;
+    assert(!p121_held_receipt(&w));
+    w.controls.words[0][5]=0;
+    w.controls.geometry^=16;
+    assert(!p121_held_receipt(&w));
+    w.controls.geometry^=16;
+    w.controls.returned=false;
+    assert(!p121_held_receipt(&w));
+    w.controls.returned=true;
+    assert(p121_held_receipt(&w));
+#endif
 #ifdef PRO121_FIRST
     if(!p121_ring_verified || fault_case==REJECTED_BINDING) {
         bool late=fault_case==REJECTED_BINDING;

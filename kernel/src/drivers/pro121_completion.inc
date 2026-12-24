@@ -26,6 +26,9 @@ static bool p121_context(void *ctx,uint32_t *out) {
 static bool p121_readers(struct p121_wake *w,unsigned n) {
     struct p121_readers *r=&w->readers;
     if(n!=r->samples || n>=2 || !intel_gt_access_check(&w->lease))return false;
+#ifdef SRVROS_PRO121_HELD
+    if(!survey_point(2+n))return false;
+#endif
     /* Same fixed GPU capability chain verified in private_requester. */
     if(pci_read_config32(w->g->a->common.gpu,0xa4)!=0x03060013)return false;
     r->tp[n]=pci_read_config32(w->g->a->common.gpu,0xa8);

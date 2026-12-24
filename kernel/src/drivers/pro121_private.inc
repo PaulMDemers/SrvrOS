@@ -1,6 +1,9 @@
 /* Driver-owned system RAM only. The immutable GPU observer claim stays
  * unchanged. No encoders, GPU bindings, hardware grants or MMIO stores. */
 #include <srvros/scanout_memory.h>
+#if defined(SRVROS_PRO121_CACHE_INVENTORY) || defined(SRVROS_PRO121_HELD)
+#define P121_WITH_CENSUS
+#endif
 #include "pro121_tile.h"
 #include <srvros/intel_bdw_surface.h>
 
@@ -126,6 +129,9 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
     if(n)p121_ring_verified=true;
 #endif
     ++t->scanned;
+#ifdef SRVROS_PRO121_HELD
+    if(n)return views && pair_begin(t,base,end);
+#endif
     if(!views || (n && !pair_rehearse(t,base,end)))return false;
     for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
         if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
@@ -141,10 +147,10 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
 #include "pro121_classes.h"
 #endif
 
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
 #include "pro121_cache_inventory.inc"
 #endif
-#if !defined(PRO121_PRIVATE_TEST) || defined(SRVROS_PRO121_CACHE_INVENTORY)
+#if !defined(PRO121_PRIVATE_TEST) || defined(P121_WITH_CENSUS)
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {
     struct x86_cache_snapshot fresh;
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
@@ -153,7 +159,7 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
 #ifdef PRO121_STREAMLINED
     (void)t;
 #else
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
     if(!cache_holds(t,t->scanned) || !p121_ring_held())return false;
     struct cache_sample *r=&census[t->scanned];
     if(r->begin || fresh.begin_us<cpu->after.end_us)return false;
@@ -174,19 +180,22 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
            !leaf.writable || leaf.user || leaf.pages!=b->pages ||
            !x86_cache_range(&fresh,b->base,b->pages,leaf.pat_index,&m,&p,&e,&checks) ||
            !checks || m!=6 || p!=6 || e!=6)return false;
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
         if(inventory.pages[0]!=b->pages || !inventory.matches[0])return false;
-        r->run[n]=(struct cache_run){b->base,b->token.epoch,b->hold[t->scanned].serial,leaf,checks};
+        r->run[n]=(struct cache_run){b->base,b->token.epoch,b->hold[t->scanned?1:0].serial,leaf,checks};
         ++r->done;
 #endif
     }
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
     return cache_finish(t,cpu,&fresh,&io);
 #endif
 #endif
     return true;
 }
 
+#endif
+#ifdef SRVROS_PRO121_HELD
+#include "pro121_held.inc"
 #endif
 #ifndef PRO121_PRIVATE_TEST
 /* The Pro has a separate identity from the Air. Validate each pointer
@@ -235,7 +244,7 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
     bool views=a->panel->mmio_base==0xc0000000 && !a->mapped &&
                private_cpu_views(t,cpu,a->common.cr3);
 #else
@@ -243,7 +252,7 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
 #endif
     ok=private_finish_scan(t,n,views,pro->audit.stolen_base,pro->audit.stolen_end);
     if(flags&512)__asm__ volatile("sti":::"memory");
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
     cache_report(n,&cpu->before);
 #endif
     console_printf("pro121-scan-end: checkpoint=%u views=%u completed=%u phase=%u ok=%u\n",
@@ -267,6 +276,9 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=3;
+#ifdef SRVROS_PRO121_HELD
+    else if(!private_survey(&t,cpu,a,pro,work,io))t.reason=4;
+#endif
     pair_report(&t);
     const struct pro121_watch *w=&t.watch;
     console_printf("pro121-page: slot=%u samples=%u changed=%u zero=%u,%u,%u,%u client=%u writes=0\n",
@@ -303,12 +315,18 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",
         (uint64_t)t.phase,(uint64_t)t.reason,(uint64_t)t.created,(uint64_t)t.scanned,
         (uint64_t)t.verified,(uint64_t)t.returned,(uint64_t)a->fenced());
-#ifdef SRVROS_PRO121_CACHE_INVENTORY
+#ifdef P121_WITH_CENSUS
     bool ok=t.phase==6 && !t.reason && shared.valid && t.samples==4 && census[1].complete &&
             p121_ring_verified && p121_ring_held() && a->fenced() &&
             intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu);
+#ifdef SRVROS_PRO121_HELD
+    console_printf("pro121-held: result=%u points=%u returned=%u ring=%u sealed=%u bound=0 retire=0 grants=0\n",
+        (uint64_t)(ok && survey.closed),(uint64_t)survey.points,(uint64_t)t.returned,
+        (uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
+#else
     console_printf("pro121-cache: result=%u ring=%u sealed=%u wake=0 writes=0 grants=0\n",
         (uint64_t)ok,(uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
+#endif
 #else
     if(t.phase==6 && !t.reason && shared.valid && t.samples==4)
         pro121_gt_audit(a,cpu,t.pci[9],t.pci[10]);

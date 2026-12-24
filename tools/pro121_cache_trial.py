@@ -21,14 +21,17 @@ def require(ok, what):
         raise ValueError(what)
 
 
-def stage():
+def stage(version=VERSION):
+    require(version in (VERSION, boot.PRO121_HELD_VERSION), 'unexpected pair profile')
+    profile = 'pro121-cache' if version == VERSION else 'pro121-held'
+
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=boot.ROOT, text=True).strip()
 
     head = git('rev-parse', 'HEAD')
     require(not git('status', '--porcelain'), 'dirty checkout')
     sources = {'loader/BOOTX64.EFI': 'limine-binary/BOOTX64.EFI',
-               'srvros.elf': 'pro121-cache/srvros.elf',
+               'srvros.elf': f'{profile}/srvros.elf',
                'initramfs.tar': 'pro121-controls-auto/initramfs.tar'}
     boot.STAGE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=boot.STAGE) as tmp:
@@ -37,11 +40,11 @@ def stage():
         for name, source in sources.items():
             shutil.copyfile(boot.ROOT/'build'/source, image/name)
         hashes = {name: boot.digest(image/name) for name in sources}
-        release = boot.release_id(hashes, VERSION)
+        release = boot.release_id(hashes, version)
         for name in ('limine.conf', 'loader/limine.conf'):
-            (image/name).write_text(boot.limine_config(release, VERSION))
+            (image/name).write_text(boot.limine_config(release, version))
             hashes[name] = boot.digest(image/name)
-        manifest = dict(release=release, sha256=hashes, config_version=VERSION,
+        manifest = dict(release=release, sha256=hashes, config_version=version,
                         git_head=head, git_dirty=False)
         (image/'manifest.json').write_text(json.dumps(manifest, indent=2))
         require(boot.verify(image, release) == manifest, 'stage did not verify')
@@ -52,15 +55,16 @@ def stage():
         return release
 
 
-def checkpoints(text):
+def checkpoints(text, *, held=False):
     rows = [line for line in text.splitlines() if line.startswith(
             ('pro121-cache:', 'pro121-private: checkpoint=', 'pro121-scan-end:', 'pro121-private: phase='))]
-    require(len(rows) == 22, 'missing or duplicate cache observations')
+    require(len(rows) == (29 if held else 22), 'missing or duplicate cache observations')
     runs, elapsed = [], []
     last = 0
-    for n in range(2):
-        i = n*10
-        require(rows[i].startswith(f'pro121-private: checkpoint={n} ') and
+    for n in range(3 if held else 2):
+        i = 19 if n == 2 else n*10
+        if n < 2:
+            require(rows[i].startswith(f'pro121-private: checkpoint={n} ') and
                 rows[i+9].startswith(f'pro121-scan-end: checkpoint={n} views=1 '), 'unbracketed RAM census')
         header = re.fullmatch(rf'pro121-cache: checkpoint={n} signature=198356 bits=39 '
                               r'pat=(\d+) mtrrs=(\d+) begin=(\d+) end=(\d+)', rows[i+1])
@@ -87,7 +91,10 @@ def checkpoints(text):
         if n:
             require((pat, count, current) == runs[0], 'CPU or RAM alias drift')
         runs.append((pat, count, current))
-    require(rows[20].startswith('pro121-private: phase=6 reason=0 ') and
+    if held:
+        require(rows[28].startswith('pro121-private: phase=6 reason=0 '), 'missing held return')
+    else:
+        require(rows[20].startswith('pro121-private: phase=6 reason=0 ') and
             rows[21] == 'pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0',
             'missing release or ring protection')
     return dict(wb_pages=8320, absent_table_pages=35, absent_controls=2,

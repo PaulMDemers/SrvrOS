@@ -2,6 +2,7 @@
 set -euo pipefail
 dir=build/pro121-window
 machine=q35
+if [[ ${1:-} == --held ]]; then dir=build/pro121-held-vm; fi
 memory=512M
 pair=0
 if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
@@ -171,6 +172,19 @@ trial() {
         grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi
 }
+if [[ $dir == build/pro121-held-vm ]]; then
+    for cut in 0 1 2 3 4 5 6 7 8 9; do
+        sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
+        mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
+        echo "held survey case $cut"
+        if [[ $cut == 0 ]]; then
+            trial 1 33 'PASS five held points, three cache samples, 8320 shadow restores, six returns'
+        else
+            trial 1 37 'REFUSED incomplete reader evidence, both buffers retained'
+        fi
+    done
+    exit 0
+fi
 cpus=1
 refuse=2
 if [[ $multi == 1 || $dir == build/pro121-combined ]]; then cpus=2; refuse=1; fi

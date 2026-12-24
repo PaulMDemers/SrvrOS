@@ -26,6 +26,9 @@ static bool p121_recipe(const char *s) {
         "srvros.pro121-cache=inventory"
 #else
         "srvros.pro121-wake=cooperative-efi"
+#ifdef SRVROS_PRO121_HELD
+        " srvros.pro121-held=readers"
+#endif
 #endif
 #ifdef SRVROS_PRO121_AUTO
         " srvros.pro121-cycle=auto"

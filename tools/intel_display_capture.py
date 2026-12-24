@@ -433,7 +433,7 @@ def pro121_cpu(text, scan, psr):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_private(text, cpu, require_pair=False):
+def pro121_private(text, cpu, require_pair=False, *, held=False):
     rows=[line for line in text.splitlines() if line.startswith(('pro121-private:', 'pro121-pair:', 'pro121-scan-end:'))]
     paired=require_pair or 'pro121-pair:' in text
     expected=['pro121-private: begin unbound RAM',
@@ -446,7 +446,7 @@ def pro121_private(text, cpu, require_pair=False):
         expected.insert(3,'pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
                         'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
         expected.insert(2,'pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1')
-        expected.insert(4,'pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1')
+        expected.insert(4,f'pro121-scan-end: checkpoint=1 views=1 completed=2 phase={3 if held else 6} ok=1')
     if (rows!=expected or not cpu['temporary_exclusion_closed'] or
             not 0<=text.find('pro121-cpu: result=0 ')<text.find(expected[0])):
         raise ValueError('incomplete private RAM lifecycle, alias conflict or uncertain teardown')
@@ -551,12 +551,13 @@ def pro121_shared(text,census,scan,psr):
                 total_references=interior+total+guard,reuse_allowed=False)
 
 
-def pro121_gt(text,page):
-    lines=[line for line in text.splitlines() if line.startswith(('pro121-gt:', 'pro121-private: phase='))]
+def pro121_gt(text,page,*,held=False):
+    anchor='pro121-held: begin ' if held else 'pro121-private: phase='
+    lines=[line for line in text.splitlines() if line.startswith(('pro121-gt:', anchor))]
     for line in lines:
         if line.startswith(('pro121-gt: refused ', 'pro121-gt: retained')):
             raise ValueError(line)
-    if len(lines) not in (4,5) or not lines[0].startswith('pro121-private: phase=6 '):
+    if len(lines) not in (4,5) or not lines[0].startswith(anchor if held else 'pro121-private: phase=6 '):
         raise ValueError('missing or misplaced passive GT audit')
     entry=re.fullmatch(r'pro121-gt: enter quiet=([01])',lines[1])
     if not entry:
@@ -923,7 +924,7 @@ def pro121_controls(text, wake, completion, timeline):
 
 
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False, require_controls=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False, require_controls=False, *, held=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -942,6 +943,12 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
+    if held:
+        from pro121_held_trial import evidence
+        result['held_survey']=evidence(text,release)
+        require_controls=True
+    elif 'pro121-held:' in text or 'srvros.pro121-held=' in text:
+        raise ValueError('use the held survey replay')
     controls=require_controls or 'pro121-controls:' in text
     if controls:
         if auto:
@@ -957,7 +964,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
     if wake:
         from hardware_boot import limine_config
-        profile='auto' if auto else 'wake'
+        profile='held' if held else 'auto' if auto else 'wake'
         expected=limine_config(release,f'ram-usb-v1-pro121-{profile}-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
         if cmd!=['cmdline:']+expected.split():
             raise ValueError('unexpected wake recipe')
@@ -985,7 +992,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     if cpu:
         result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
     if private:
-        result['private_ram']=pro121_private(text,result['cpu_observation'],pair)
+        result['private_ram']=pro121_private(text,result['cpu_observation'],pair,held=held)
     if page:
         result['page_observation']=pro121_page(text)
     if classify:
@@ -993,7 +1000,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     if shared:
         result['shared_page']=pro121_shared(text,result['classification'],result['fence_observation'],result['psr_observation'])
     if gt:
-        result['gt_observation']=pro121_gt(text,result['page_observation'])
+        result['gt_observation']=pro121_gt(text,result['page_observation'],held=held)
     if wake:
         result['wake']=pro121_wake(text)
     if retirement:
