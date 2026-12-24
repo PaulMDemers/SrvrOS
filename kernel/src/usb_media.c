@@ -138,8 +138,23 @@ bool usb_media_eject(const char *path) {
     return false;
 }
 
+/* A stop screen must not request discovery or dereference a retired root. */
+static void report_trial(void) {
+#ifdef SRVROS_USB_WRITE_TRIAL
+    console_printf("usb-trial: step=%s format=%s verified=%u inserted=%u\n",
+        trial_step,trial_format,(uint64_t)trial_verified,(uint64_t)sequence);
+#endif
+}
+
+void usb_media_report(void) {
+    report_trial();
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
+        if(media[i].root)console_printf("usb-state: path=%s state=%u\n",media[i].path,(uint64_t)media[i].state);
+}
+
 void usb_media_print(void) {
     requested=true;
+    report_trial();
     for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
         if(media[i].root)console_printf("usb-media: %s path=%s state=%u\n",
             media[i].root->name,media[i].path,(uint64_t)media[i].state);

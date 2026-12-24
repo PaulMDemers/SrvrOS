@@ -3968,3 +3968,11 @@ three distinct `usb-write: verified` file receipts, the completion line,
 safe ejections and clean Home shutdown in the returned session. Keep
 the files for independent read-only checks after reboot. Do not reuse
 this trial image as ordinary Home.
+
+If Home stops before saving the exit log, photograph the complete
+`Home shutdown`, `usb-trial` and `usb-state` lines. The trial reports its
+last step, format and number of verified files. The volume states use
+`shared/include/srvros/usb_volume.h`. The report performs no device I/O.
+An absent exit log leaves the trial incomplete even if Ubuntu can read
+the new files. Check all unmounted filesystems without repair before
+another trial.

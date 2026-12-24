@@ -43,17 +43,33 @@ The strict allocation check failed after offline repair on both the
 candidate and baseline. Treat these images as unsafe for writes.
 Always eject before removing a drive.
 
-The pending [attended write trial](../testing.md#air72-removable-write-trial)
-asks whether each physical spare persists a new file through a flush,
-cache discard and remount. Only the separate trial kernel and its local
-target list permit the check. Stop on a mismatched drive, existing test
-name, read-only mount, failed barrier or readback mismatch. Keep AC and
-all four drives connected. Collect exit logs and check the files after
-returning to Ubuntu.
+The first physical [write trial](../testing.md#air72-removable-write-trial)
+failed. Release `5a0578528be7412a` from `a066aeac0` passed both exact-stage
+VM paths. On the Air it found the three spares and the separate workspace.
+The only new session saved boot and clean attach checkpoints. The operator
+photo shows `phase=home-complete retired=1 ready=1` and then
+`saved=0 unmounted=0`. No exit log survived. The last screen does not
+identify which shutdown check failed. The saved checkpoints precede
+the write test and cannot establish whether any writes were attempted.
 
-Native writes remain untested. The installed discovery release and Ubuntu
-recovery are unchanged. The read-only acceptance below applies only to
-the earlier release.
+After returning to Ubuntu, read-only checks found the test file absent
+on all three spares. Ubuntu UDisks filesystem checks passed on all four volumes.
+The FAT32 disk returned on the USB 2 companion port at 480 Mb/s. Verified
+the changed boot ID, all five archived hashes, installed pair, Ubuntu
+default, empty one-shot selection and recovery `ae7b5048c0683033`.
+Local evidence is in `evidence/automatic/20261223-215604-5a0578528be7412a`
+and `evidence/usb-hotplug/usb-writes-20261223` beside the checkout.
+
+The updated shutdown report retained the trial step and count in QEMU.
+The three-drive rehearsal reported three verified files. Mismatched
+identity and existing-file cases reported their distinct refusal steps
+and kept all four image hashes unchanged. Host storage and media
+retirement checks passed. The new report has no physical result yet.
+
+Do not repeat the installed trial. Check whether each spare accepts
+SYNCHRONIZE CACHE before a new run. Preserve the flush requirement,
+the separate workspace and the existing-file refusal. Physical writes
+and clean shutdown with writable spares remain unverified.
 
 ## December 23 USB hub and media discovery
 

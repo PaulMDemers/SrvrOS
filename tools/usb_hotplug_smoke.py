@@ -134,6 +134,9 @@ def trial_request(folder, disk, mode):
 def check_trial(boot, command, wait, mode):
     expected = "usb-write: verified all three" if mode=="trial" else "usb-write: refused before mutation"
     log = boot if expected in boot else wait(expected,60,prefix=boot)
+    step = {"trial":"complete", "trial-mismatch":"identity", "trial-existing":"existing"}[mode]
+    summary = command("usbmedia")
+    assert f"usb-trial: step={step} " in summary and f"verified={3 if mode=='trial' else 0} inserted=3" in summary, summary
     if mode=="trial":
         for kind in ("fat12","fat32","exfat"):
             match = re.search(rf"usb-write: verified {kind} (/usb[0-9]+/SR123456.TXT) bytes=.+ flush=1 remount=1",log)

@@ -10,6 +10,11 @@ struct trial_target {
     char file[32];
 };
 
+/* Only retain scalar progress and static names. On a failed shutdown
+ * the device may already be offline and the workspace log unavailable. */
+static const char *trial_step="waiting",*trial_format="none";
+static unsigned trial_verified;
+
 static uint32_t trial_u32(const uint8_t *p) {
     return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }
@@ -28,15 +33,20 @@ static bool trial_select(struct trial_target targets[3],const uint8_t *request) 
     uint8_t boot[512];
     for(unsigned i=0;i<3;i++) {
         struct removable *m=&media[i];
+        trial_format="unknown";
+        trial_step="mount";
         if(!m->view || !m->root || m->state!=SRV_USB_RW || m->generation!=i+1 ||
            workspace_references_disk(m->root) || block_parent(m->view)!=m->root ||
            m->root->block_size!=512 || m->view->block_size!=512 ||
            !m->root->flush || !fs_is_writable(m->path) ||
            process_has_open_vfs_prefix(m->path) || !block_read(m->view,0,boot,sizeof boot))return false;
+        trial_step="filesystem";
         const struct fs_driver *driver=fs_probe(m->view);
         unsigned k=0;
         while(k<3 && driver!=fs_driver_named(formats[k]))k++;
         if(!driver || k==3 || targets[k].media)return false;
+        trial_format=formats[k];
+        trial_step="identity";
         const uint8_t *spec=request+12+12*k;
         if(trial_u32(boot+offsets[k])!=trial_u32(spec) ||
            m->root->block_count!=trial_u32(spec+4) || m->view->block_count!=trial_u32(spec+8) ||
@@ -47,6 +57,7 @@ static bool trial_select(struct trial_target targets[3],const uint8_t *request) 
         *p++='/';
         for(unsigned j=0;j<12;j++)*p++=request[j];
         *p=0;
+        trial_step="existing";
         if(vfs_lookup(t->file))return false;
     }
     return true;
@@ -62,10 +73,16 @@ static bool trial_one(struct trial_target *t) {
     p=trial_copy(p,t->file+6); /* /usb1/ through /usb3/ */
     *p++='\n';
     uint64_t length=p-payload;
+    trial_format=t->driver->name;
+    trial_step="write";
     console_printf("usb-write: start %s %s\n",t->driver->name,t->file);
     if(!block_device_online(d) || !fs_is_writable(m->path) || vfs_lookup(t->file) ||
-       !fs_write_file(t->file,(const uint8_t *)payload,length) ||
-       !m->root->flush(m->root) || !fs_unmount(m->path))return false;
+       !fs_write_file(t->file,(const uint8_t *)payload,length))return false;
+    trial_step="flush";
+    if(!m->root->flush(m->root))return false;
+    trial_step="unmount";
+    if(!fs_unmount(m->path))return false;
+    trial_step="remount";
     block_forget(m->root);
     if(!fs_mount_block(t->driver,m->path,d,FS_REMOVABLE)) {
         m->view=NULL;
@@ -74,6 +91,7 @@ static bool trial_one(struct trial_target *t) {
         return false;
     }
     if(!fs_is_writable(m->path)) {m->state=SRV_USB_RO;return false;}
+    trial_step="readback";
     const struct vfs_node *node=vfs_lookup(t->file);
     const uint8_t *data;
     uint64_t bytes;
@@ -88,6 +106,7 @@ static bool trial_one(struct trial_target *t) {
 
 static void usb_write_trial(void) {
     if(sequence!=3 || !workspace_active())return;
+    trial_step="request";
     const struct initramfs_file *file=initramfs_find("/cfg/usb-write-trial.bin");
     if(!file || file->size!=48)return;
     const uint8_t *request=file->data;
@@ -102,12 +121,18 @@ static void usb_write_trial(void) {
         return;
     }
     for(unsigned i=0;i<3;i++) {
+        trial_format=targets[i].driver->name;
+        trial_step="preflight-flush";
         struct block_device *root=targets[i].media->root;
         if(!root->flush(root)) {console_write("usb-write: flush preflight failed\n");return;}
     }
-    for(unsigned i=0;i<3;i++)if(!trial_one(&targets[i])) {
-        console_printf("usb-write: failed %s\n",targets[i].driver->name);
-        return;
+    for(unsigned i=0;i<3;i++) {
+        if(!trial_one(&targets[i])) {
+            console_printf("usb-write: failed %s\n",targets[i].driver->name);
+            return;
+        }
+        trial_verified++;
     }
+    trial_step="complete";
     console_write("usb-write: verified all three\n");
 }

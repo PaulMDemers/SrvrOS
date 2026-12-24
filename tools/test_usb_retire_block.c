@@ -69,6 +69,8 @@ static void test_eject(void) {
     memcpy(entry->data+3,"EXFAT   ",8);
     d->read=read_blocks;
     usb_media_insert(d);
+    usb_media_report();
+    assert(!usb_media_requested() && !flushes && media_claim);
     assert(usb_media_control(0,0)==(1<<8|SRV_USB_RW));
     assert(usb_media_control(SRV_USB_VOLUMES,0)<0 && usb_media_control(0,2)<0);
     d->flush=media_flush;
@@ -79,6 +81,7 @@ static void test_eject(void) {
     open_file=false;
     assert(usb_media_eject("/usb1"));
     usb_media_service();
+    usb_media_report();
     assert(usb_media_control(0,0)==(1<<8|SRV_USB_ERROR) && media_claim && flushes==1);
     flush_ok=true;
     assert(usb_media_eject("/usb1"));
