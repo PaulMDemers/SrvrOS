@@ -24,6 +24,26 @@ static volatile uint32_t *ioapic;
 static uint32_t gsi_base;
 static uint32_t max_redirection_entry;
 
+enum { HOLD_LIMIT=32, DELIVERY=1u<<12, REMOTE_IRR=1u<<14 };
+struct held_route {
+    const struct ioapic_hold *owner;
+    uint64_t generation;
+    uint32_t gsi, low, high;
+    bool changed;
+};
+static struct held_route held_routes[HOLD_LIMIT];
+static uint64_t hold_generation;
+static unsigned held_count;
+static bool initializing;
+
+static bool route_held(uint32_t gsi) {
+    if (initializing) return true;
+    if (held_count)
+        for (unsigned i=0;i<HOLD_LIMIT;++i)
+            if (held_routes[i].owner && held_routes[i].gsi==gsi) return true;
+    return false;
+}
+
 static uint64_t lock(void) {
 #ifdef SRVROS_IOAPIC_HOST_TEST
     return 0;
@@ -96,6 +116,7 @@ static bool route_gsi(uint8_t irq, uint32_t gsi, uint8_t vector, uint16_t acpi_f
     uint32_t high = 0;
 
     uint64_t saved=lock();
+    if (route_held(gsi)) { unlock(saved); return false; }
     uint8_t reg=IOAPIC_REDTBL_BASE+index*2;
     write_reg(reg,read_reg(reg)|IOAPIC_REDIR_MASKED);
     write_reg(reg+1,high);
@@ -116,10 +137,7 @@ static bool route_gsi(uint8_t irq, uint32_t gsi, uint8_t vector, uint16_t acpi_f
 bool pro121_map_ioapic(void) {
     if (ioapic) return true;
 #else
-bool ioapic_init(void) {
-#ifdef SRVROS_PRO112_HOLD
-    if (pro112_hold_irq_blocked(UINT32_MAX)) return false;
-#endif
+static bool map_and_initialize(void) {
 #endif
     const struct acpi_ioapic_info *info = acpi_ioapic();
     uint32_t physical = IOAPIC_DEFAULT_PHYS;
@@ -155,7 +173,7 @@ bool ioapic_init(void) {
     return true;
 }
 
-bool ioapic_init(void) {
+static bool map_and_initialize(void) {
     if (!pro121_map_ioapic()) return false;
 #endif
     for (uint32_t i = 0; i <= max_redirection_entry; i++) {
@@ -164,6 +182,21 @@ bool ioapic_init(void) {
     }
 
     return true;
+}
+
+bool ioapic_init(void) {
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_irq_blocked(UINT32_MAX)) return false;
+#endif
+    uint64_t flags=lock();
+    if (held_count || initializing) { unlock(flags); return false; }
+    initializing=true;
+    unlock(flags);
+    bool ok=map_and_initialize();
+    flags=lock();
+    initializing=false;
+    unlock(flags);
+    return ok;
 }
 
 bool ioapic_route_isa_irq(uint8_t irq, uint8_t vector) {
@@ -191,16 +224,91 @@ static bool gsi_register(uint32_t gsi,uint8_t *reg) {
     if(!ioapic || gsi<gsi_base || gsi-gsi_base>max_redirection_entry || gsi-gsi_base>119)return false;
     *reg=IOAPIC_REDTBL_BASE+2*(gsi-gsi_base);return true;
 }
+/* Any stable-field change observed by any reader poisons all holders
+ * of this input, even if the next observation matches the old route. */
+static void observe_route(uint32_t gsi, uint32_t low, uint32_t high) {
+    if (!held_count) return;
+    for (unsigned i=0;i<HOLD_LIMIT;++i) {
+        struct held_route *h=&held_routes[i];
+        if (!h->owner || h->gsi!=gsi) continue;
+        uint32_t varying=(h->low&IOAPIC_REDIR_MASKED) ? 0 : DELIVERY;
+        if (varying && (h->low&IOAPIC_REDIR_TRIGGER_LEVEL)) varying|=REMOTE_IRR;
+        if (((low^h->low)&~varying) || high!=h->high) h->changed=true;
+    }
+}
+
+bool ioapic_hold_gsi(struct ioapic_hold *key,uint32_t gsi,uint32_t low,uint32_t high) {
+    if (!key || (low&(DELIVERY|REMOTE_IRR))) return false;
+    uint64_t flags=lock();
+    struct held_route *slot=0;
+    uint8_t reg;
+    bool ok=false;
+    if (initializing || key->generation || hold_generation==UINT64_MAX || !gsi_register(gsi,&reg))
+        goto out;
+    uint32_t a=read_reg(reg), b=read_reg(reg+1);
+    observe_route(gsi,a,b);
+    if (low!=a || high!=b) goto out;
+    for (unsigned i=0;i<HOLD_LIMIT;++i) {
+        struct held_route *h=&held_routes[i];
+        if (h->owner==key || (h->owner && h->gsi==gsi && h->changed)) goto out;
+        if (!h->owner) slot=h;
+    }
+    if (!slot) goto out;
+    key->generation=++hold_generation;
+    *slot=(struct held_route){key,key->generation,gsi,low,high,false};
+    ++held_count;
+    ok=true;
+out:
+    unlock(flags);
+    return ok;
+}
+
+static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *release) {
+    if (!key) return false;
+    uint64_t flags=lock();
+    bool ok=false;
+    for (unsigned i=0;i<HOLD_LIMIT;++i) {
+        struct held_route *h=&held_routes[i];
+        if (h->owner!=key || h->generation!=key->generation) continue;
+        uint8_t reg;
+        if (!gsi_register(h->gsi,&reg)) h->changed=true;
+        if (h->changed) break;
+        uint32_t low=read_reg(reg), high=read_reg(reg+1);
+        observe_route(h->gsi,low,high);
+        if (h->changed) break;
+        if (release) {
+            if (low&(DELIVERY|REMOTE_IRR)) break;
+            *h=(struct held_route){0};
+            release->generation=0;
+            --held_count;
+        }
+        ok=true;
+        break;
+    }
+    unlock(flags);
+    return ok;
+}
+
+bool ioapic_hold_check(const struct ioapic_hold *key) { return verify_hold(key,0); }
+bool ioapic_hold_release(struct ioapic_hold *key) { return verify_hold(key,key); }
+
 bool ioapic_read_gsi(uint32_t gsi,uint32_t *low,uint32_t *high) {
     uint8_t reg;if(!low || !high || !gsi_register(gsi,&reg))return false;
-    uint64_t f=lock();*low=read_reg(reg);*high=read_reg(reg+1);unlock(f);return true;
+    uint64_t f=lock();
+    *low=read_reg(reg);
+    *high=read_reg(reg+1);
+    observe_route(gsi,*low,*high);
+    unlock(f);
+    return true;
 }
 bool ioapic_prepare_gsi(uint32_t gsi,uint8_t vector,bool active_low,bool level) {
 #ifdef SRVROS_PRO112_HOLD
     if (pro112_hold_irq_blocked(gsi)) return false;
 #endif
     uint8_t reg;if(vector<IRQ_VECTOR_BASE || vector>=IRQ_VECTOR_BASE+IRQ_COUNT || !gsi_register(gsi,&reg))return false;
-    uint64_t f=lock();uint32_t old=read_reg(reg);
+    uint64_t f=lock();
+    if (route_held(gsi)) { unlock(f); return false; }
+    uint32_t old=read_reg(reg);
     if(!(old&IOAPIC_REDIR_MASKED) || (old&((1u<<12)|(1u<<14)))) { unlock(f);return false; }
     uint32_t low=vector|IOAPIC_REDIR_MASKED|(active_low?IOAPIC_REDIR_ACTIVE_LOW:0)|(level?IOAPIC_REDIR_TRIGGER_LEVEL:0);
     write_reg(reg,old|IOAPIC_REDIR_MASKED);write_reg(reg+1,0);write_reg(reg,low);
@@ -212,7 +320,9 @@ bool ioapic_mask_gsi(uint32_t gsi,bool masked) {
     if (pro112_hold_irq_blocked(gsi)) return false;
 #endif
     uint8_t reg;if(!gsi_register(gsi,&reg))return false;
-    uint64_t f=lock();uint32_t low=read_reg(reg);
+    uint64_t f=lock();
+    if (route_held(gsi)) { unlock(f); return false; }
+    uint32_t low=read_reg(reg);
     if(!masked && ((low&0xff)<IRQ_VECTOR_BASE || (low&0xff)>=IRQ_VECTOR_BASE+IRQ_COUNT)) { unlock(f);return false; }
     write_reg(reg,masked?low|IOAPIC_REDIR_MASKED:low&~IOAPIC_REDIR_MASKED);
     bool ok=((read_reg(reg)&IOAPIC_REDIR_MASKED)!=0)==masked;
@@ -229,6 +339,7 @@ bool ioapic_restore_masked_gsi(uint32_t gsi, uint32_t low, uint32_t high) {
     if (!gsi_register(gsi, &reg) || !(low & IOAPIC_REDIR_MASKED) ||
         (low & pending) || (high & 0x00ffffff)) return false;
     uint64_t flags = lock();
+    if (route_held(gsi)) { unlock(flags); return false; }
     uint32_t current = read_reg(reg);
     if (!(current & IOAPIC_REDIR_MASKED) || (current & pending)) {
         unlock(flags);

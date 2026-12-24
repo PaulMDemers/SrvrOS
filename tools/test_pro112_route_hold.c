@@ -39,6 +39,9 @@ void console_printf(const char *text,...) { if(!strncmp(text,"pro112-route:",13)
 static void reset(void) {
     /* Each trial simulates a new boot. Production has no force-release path. */
     memset(pci_reservations,0,sizeof pci_reservations);
+    memset(held_routes,0,sizeof held_routes);
+    held_count=0;
+    route_pin=(struct ioapic_hold){0};
     pci_claims=0;
     route_claim=(struct pci_claim){0};
     devices[0]=card;

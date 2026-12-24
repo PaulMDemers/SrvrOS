@@ -9,6 +9,7 @@
 enum { SHARED=18, MASKED=1u<<16 };
 static volatile bool active,lost;
 static struct pci_claim route_claim;
+static struct ioapic_hold route_pin;
 static const struct pci_device *permit;
 static bool consumed;
 static unsigned next;
@@ -35,12 +36,13 @@ bool pro112_hold_irq_blocked(uint32_t gsi) {
 
 static bool sample(const struct pci_device *port,const struct pci_device *card,unsigned phase) {
     const struct acpi_ioapic_info *info=acpi_ioapic();
-    uint32_t low,high;
     if(!info || !info->present || info->address!=0xfec00000 || info->gsi_base || info->id!=2 ||
        !port || port->bus || port->device!=28 || port->function!=2 ||
        !card || card->bus!=2 || card->device || card->function)return false;
     for(unsigned pass=0;pass<2;pass++) {
-        if(!ioapic_read_gsi(SHARED,&low,&high) || low!=MASKED || high ||
+        bool held=(!phase && !pass) ? ioapic_hold_gsi(&route_pin,SHARED,MASKED,0)
+                                    : ioapic_hold_check(&route_pin);
+        if(!held ||
            pci_read_config32(port,0x80)!=0x9005 || pci_read_config32(card,0x58)!=0x806805 ||
            pci_read_config32(card,0x3c)!=0x100 ||
            pci_read_config16(card,4)!=(phase?0x402:6))return false;
