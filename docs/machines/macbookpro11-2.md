@@ -10,6 +10,38 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB mapping and interrupt retirement · 23 December 2026
+
+**Q35 retirement passed. Native BCM4360 DMA, reset and attachment
+remain blocked.** Draft [PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681)
+merged main `a26ab96ac` at `a10591560`. SrvrUI `290014624`, SrvrApps
+`6815962d0` and SrvrPorts `8ff22f690` matched. Reviewed open device
+work. Only the isolated Pro controller, host tests and disposable Q35
+fixture changed. No boot image, native mapping or recovery change.
+
+At `c7badcb9b` the [storage test](macbookpro11-2-bcm4360-reset-trial.md#retire-usb-dma-and-interrupt-entries-in-q35)
+removed the halted USB controller's three DMA mappings, context and
+interrupt entry while keeping requester 0200 fenced. It required a
+fresh completion for all three invalidations. Separate challenges
+faulted on a USB command fetch and on 0200 DMA and remappable MSI.
+The CPU still had two pending interrupts after the wait. A test ROM
+serviced both. Withholding the USB EOI left vector 97 in service and
+81 pending. All memory stayed reserved through VM destruction.
+
+The host interrupted 201 retirement and verification operations.
+Two blocked test owners were terminated externally with the VM state
+retained and checked. A new VM completed the sequence. All 43 Q35 cases
+agreed across normal and ASan/UBSan builds. The 213 Pro Python tests,
+PCI, I/O APIC, Wi-Fi, owner, attachment and preservation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Preserve another active requester and interrupt route while removing
+only USB access, including a late completion and a shared interrupt.
+The real Mac still needs ownership of the 22 functions and firmware
+routes, containment of peer paths and compatibility interrupts,
+retirement of inherited work and independent evidence of stall exit
+and full endpoint reset. No physical trial pending.
+
 ### Pro route return and shared remapper · 23 December 2026
 
 **Physical route check passed. Native STA and DMA remain blocked.**
@@ -47,15 +79,8 @@ completed with requester 0200 fenced. The negative cases detected a
 wrong sector and a momentary bus master enable during shutdown. The CPU
 did not service the pending interrupt. The harness retained all mappings.
 
-**Next scope.** From `make test-pro112-isolation-q35`, extend the
-offline owner to retire the USB context and interrupt entry after
-halt, complete invalidations and verify a fresh drain receipt while
-keeping requester 0200 excluded. Retain the pages on uncertainty.
-A physical transition still needs ownership of all affected devices
-and firmware routes, continuous peer and interrupt containment,
-retirement of prior work and an independent stall exit and reset
-witness. Reviewed main
-`a26ab96ac`, companion pins and open PRs. No pending trial.
+This checkpoint predates the separate Q35 retirement tests above.
+The physical trial remains closed.
 
 ### DMA and interrupt isolation · 23 December 2026
 

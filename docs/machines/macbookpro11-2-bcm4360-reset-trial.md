@@ -263,7 +263,7 @@ Neither emulated input number describes the Mac's GSI 18.
 Failure after any attempted write retains ownership. There is no restore
 or retry. Host tests cut 288 operations and changed 384 register bits.
 
-The [Q35 test](../../tools/test_pro112_isolation_q35.py) uses TCG, a
+The [base cases](../../tools/test_pro112_isolation_q35.py) use TCG, a
 halted guest CPU, no assigned devices and a single qtest writer.
 A [PCI EDU device](https://www.qemu.org/docs/master/specs/edu.html)
 behind 00:1c.2 issues traffic as 02:00.0. Before denial it can write
@@ -399,12 +399,73 @@ and bus mastering. A wrong sector and a temporary loss of the requester
 fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
-Run `make test-pro112-isolation test-pro112-isolation-q35`. There are
-19 base cases, 12 No Op profile cases and three disk cases. The CPU
-remains halted with a pending vector. All mappings stay pinned until
-VM destruction. These checks cover USB queue completion only. They
-do not establish safe page reuse, retirement of prior DMA at the
-remapper, CPU interrupt servicing, native takeover or stall recovery.
+Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
+suite runs 19 base cases, 12 No Op cases and 12 disk cases. It builds a
+test ROM for the two interrupt service cases. No assigned device or
+persistent disk is involved.
+
+#### Retire USB DMA and interrupt entries in Q35
+
+**Only the cold Q35 storage profile can enter this test.** The
+[owner](../../kernel/diagnostics/pro112_isolation.c) needs the same
+object, uninterrupted control of writes and a stopped USB controller.
+The [transport](../../tools/test_pro112_isolation_q35.py) records the
+successful slot disable, event consumption, masked interrupter, halt,
+disabled MSI and cleared bus master bit. It checks PCI and xHCI state
+throughout retirement. Requester 0200 remains fenced. Translation and
+interrupt remapping stay enabled.
+
+1. Clear the present words of interrupt entry zero and the 00a0
+   context before clearing their high words. Remove all three leaves
+   and their directory links. Keep the bus 00 root pointing at an empty
+   context table. Compare all eight pages, including both wait slots.
+2. Advance the queue tail once from 64 to 128 bytes. The second batch
+   invalidates the context cache, IOTLB with read and write drains and
+   interrupt entry cache globally. A fenced wait writes 0x51494452
+   at offset 0x3040 in the image. The installation receipt at 0x3000
+   is distinct. Require a matching head, tail, new status, full image,
+   active remapper and clear fault status. Keep all memory and vectors
+   reserved through VM destruction, including on success.
+3. In separate disposable VMs, break the fence after the verified
+   interval to test the result. Restarted xHCI could no longer read its
+   command ring (fault 2 for 00a0). Requester 0200 faulted on DMA
+   (1) and on interrupt entry zero (0x22, absent, versus 0x26 for a
+   source mismatch before removal). The three USB buffers and all table
+   pages stayed intact. Compatibility MSI still requires separate
+   containment.
+
+**CPU delivery is a separate check.** The
+[Intel VT-d interrupt drain rules](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=125)
+allow a fixed interrupt to be pending in the local APIC after the wait.
+Vectors 97 (USB) and 81 (earlier positive control) were both pending.
+An initial QMP NMI experiment left the guest halted and produced no
+handler receipt. The [test ROM](../../tools/test_pro112_irq.S) now waits
+for a separate RAM flag before enabling interrupts. It records each
+in-service bit, counts the handlers and sends EOI. Both APIC sets then
+emptied. A new rejected MSI did not increment either counter. With USB
+EOI deliberately omitted, 97 stayed in service and 81 stayed pending
+despite a successful remapper wait. Neither outcome authorizes reuse.
+
+**Recovery limits.** The host interrupted each of 201 retirement and
+verification operations. It also dropped each of nine table clears,
+tested an expired deadline and rejected stale status, a stuck queue,
+an invalid head and late faults. A lost tail acknowledgement precludes
+retry even if the wait completed. In two VMs the supervisor withheld
+a response after the second clear or after publishing the tail. It
+terminated the blocked controller process after a 100 ms test timeout
+and checked the retained state twice with QEMU still running. It then
+discarded each VM. A separate cold VM completed the sequence. This
+models a blocked transport. It gives no bound on a physical MMIO stall
+and supplies no reset or power evidence for the Mac.
+
+**Native dependencies.** The archived Ubuntu inventories on both sides
+of the route trial agree on 12 functions on bus 00 and ten downstream.
+Only SMBus had bus mastering off. As well as the verified GSI 18 sharing,
+04:00.0, 05:00.0 and 07:00.0 all reported Linux IRQ 16. That number
+alone does not establish the physical route. The two audio controllers
+exchanged Linux IRQs 64 and 65. Account for sources by identity and
+topology, including the I/O APIC and HPET scopes. The USB-only table
+cannot replace the Mac's firmware state or preserve those peers.
 
 ### Indirect PMU stores
 
