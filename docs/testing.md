@@ -3452,6 +3452,11 @@ Run `python3 tools/desktop_apps_smoke.py --air72-guide` to verify the
 guide opens in the guest and inspect `build/review/air72-guide/checklist.ppm`.
 The default image and the USB workspace do not receive the file.
 
+For the USB-only checklist use `--air-bcm4360-desktop-usb-guide` in place
+of the combined guide. Run `python3 tools/desktop_apps_smoke.py --air72-usb-guide`
+to verify that Text loads it. Only disconnect the hub that has no path
+to the workspace, after all spares have been safely ejected.
+
 Keep the workspace USB and AC connected.
 After confirming the saved connection, open the regular Settings window
 and select Devices. Check F2/F1 and the brightness slider. F5 first

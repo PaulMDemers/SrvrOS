@@ -704,6 +704,23 @@ Keep the charger and workspace USB connected.
 """
 
 
+AIR72_USB_GUIDE = b"""USB hub and drive check
+Keep AC, the workspace drive and its hub connected.
+If unsure which hub is safe, skip steps 3 and 4.
+
+1. Open Files. Use Next to check all three USB drives.
+   Open each in turn. Empty folders are OK.
+2. Note the USB numbers. Leave files unchanged.
+3. Eject all three. Wait for Safe to remove on each.
+   If any drive is missing or busy, skip to step 5.
+4. Unplug ONLY the hub without the workspace drive.
+   Plug it back in. Wait for two new USB numbers.
+   Browse both in Files, then eject each safely.
+5. Leave Wi-Fi on. Choose SrvrOS > Return to console.
+   Sign in to Ubuntu and report what you saw.
+"""
+
+
 AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
 SECOND BOOT ONLY: Stay on AC. Check Sand and Graphite in
 Settings without changing them. Check Wi-Fi and the screenshot.
@@ -2426,7 +2443,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3547,7 +3564,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 == "desktop-guide" else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
@@ -3630,6 +3647,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 == "desktop-guide":
                     add_air72_home_guide(target / name)
+                elif air_bcm4360 == "desktop-usb-guide":
+                    add_home_guide(target / name, AIR72_USB_GUIDE)
                 elif air61_guide:
                     add_home_guide(target / name, AIR61_HOME_GUIDE)
                 shutil.copymode(source, target / name)
@@ -4225,6 +4244,9 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-usb-guide"), dest="air_bcm4360",
+                           action="store_const", const="desktop-usb-guide",
+                           help="Open the attended USB hub and drive checklist in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-guide",
                            help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")

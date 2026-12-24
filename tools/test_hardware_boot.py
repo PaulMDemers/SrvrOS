@@ -1244,7 +1244,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*17):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*18):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -1264,6 +1264,12 @@ class InstallTests(unittest.TestCase):
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
             guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-guide")
+            usb = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-usb-guide")
+            self.assertEqual(boot.verify(usb)["config_version"],boot.verify(ordinary)["config_version"])
+            self.assertEqual((usb/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            with tarfile.open(usb/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR72_USB_GUIDE)
+                self.assertEqual(image.getmember("Home-check.txt").mode, 0o444)
             self.assertEqual(boot.verify(guided)["config_version"],boot.verify(ordinary)["config_version"])
             self.assertEqual((guided/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
             with tarfile.open(guided/"initramfs.tar") as image:
