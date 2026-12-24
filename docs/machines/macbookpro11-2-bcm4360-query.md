@@ -18,9 +18,9 @@ The owner models selectors 29 and 30 in RAM, then interrupts STA before
 its first BAR store, a four-byte ChipControl echo at +0x28.
 Neither path is in a Pro boot image.
 
-The [warm PMU measurement](#measured-warm-pmu-control) extends the
-separate protected host test through request 336 at +0x608. Synthetic
-status replies then reach two different requests at 337.
+The separate protected host test uses the [warm PMU status](#measured-warm-status-and-clock-paths)
+to reach ChipCommon clock control at request 337. Synthetic clock
+replies then reach two different requests at 338.
 
 ## What ran on this card
 
@@ -1242,8 +1242,8 @@ BAR read, at request 334. One stop refuses the echo at 335. Later
 stops suppress it and follow selectors 39–52, selecting D11, ChipCommon,
 D11, ChipCommon, D11, D11 again and ChipCommon. The first attempt
 to model the next BAR request directly caught the missing selectors.
-The last stop refuses the four-byte read at +0x608 (BAR 336). Its
-hardware value is unknown. Both simulated BARs stayed inaccessible.
+The last stop refuses the four-byte read at +0x608 (BAR 336). This
+run preceded the fixed status sample. Both simulated BARs stayed inaccessible.
 The 16 additional stops, two station fixtures and 12 exit variations
 added 384 cases. All 1,200 protected cases and 1,104 full traces
 agreed in normal and ASan/UBSan builds of the host code.
@@ -1293,6 +1293,73 @@ For a separately authorized physical run use
 Keep the full word, including watchdog reset and interrupt pending
 bits. Neither bit proves recovery or interrupt isolation. Even a stable
 pre-attachment value may change before STA reaches request 336.
+
+### Measured warm status and clock paths
+
+Release `47fe284b4349a043` read **0x0000002e** twice at +0x3608.
+Bit 0x100 was clear. Neither sample indicated watchdog reset or a
+pending interrupt. Both passes observed control 0x01770381. The PCI
+fence and cleanup verified. This is a pre-attachment measurement of
+the fixed page. Its use for the later banked read is a hypothesis.
+
+Add both `PRO112_PMUCTL_SESSION="$pmu"` and
+`PRO112_PMUSTAT_SESSION="$statdir"` to the private
+`test-pro112-after-echo-local` and `test-pro112-pmu-views-local`
+targets with the warm clock archive. The decoder verifies the separate
+control and status sessions and requires RP03 0x11000e and the exact
+measured pair. The original synthetic and unanswered stops still run.
+
+In the protected replay, supplying 0x2e at request 336 led to
+selectors 53–58 and a four-byte read of ChipCommon +0x1e0 at 337.
+The first series stops before that read. The second series varies
+only the synthetic clock reply. The [BCMA clock definitions](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L4-L18)
+identify bit 0x20000 as high-throughput clock availability (HAVEHT).
+
+| Synthetic clock word | Selectors after 337 | Refused BAR request 338 |
+| --- | --- | --- |
+| HAVEHT clear in 34 inputs | None | Read four bytes at fixed +0x3660, PLL control address |
+| HAVEHT set in 34 inputs | 59–62 select D11 then ChipCommon | Write 6 at +0x620, PMU resource table selector |
+
+These [two register offsets](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L350-L364)
+belong to ChipCommon. A later +0x1e0 access with D11 selected cannot
+supply this clock word. No pre-attachment clock value has been verified.
+
+Each station adds 84 stops through request 337, 72 stops for the two
+minimal clock inputs and 66 final stops for the other patterns.
+All 1,968 cases matched across normal and sanitized builds. Both
+simulated BARs remained inaccessible through the interruption. The
+unchanged owner still refuses the first write at 331.
+
+### Clock-dependent query and interruption checks
+
+In the complete host model the same 0x2e input is paired with
+synthetic clock replies of zero and 0x20000. With HAVEHT set, STA
+omitted ten reads and five writes at positions 338–352 in the
+clock-zero trace. These comprised two PLL address/data sequences
+and the first fixed PMU update. STA still requested the resource
+selector, later PLL writes and the second fixed update. In the shared
+model the next fixed control read therefore returned 0x01770381
+instead of the earlier update's 0x01770781.
+
+The first exploratory run stopped at the PHY check because it expected
+request 456. The harness now checks 441 with HAVEHT and 456 without.
+The first radio check likewise moves from 657 to 642. The expected
+PHY and radio values are identical on both paths.
+
+| Clock reply | BAR requests, populated / empty | First D11 DMA probe | Last D11 DMA probe |
+| --- | --- | --- | --- |
+| 0 | 820 / 785 | 677 | 738 |
+| 0x20000 | 805 / 770 | 662 | 723 |
+
+Both paths attempted the same 59 probes. The populated station
+matched the Ubuntu query and released ten rings. The empty station
+returned error 22 before the query. The test compares all events
+including PCI requests, offsets, values and teardown. It also injects
+each probe interruption separately for both stations, both ChipControl
+policies, four PMU views and both clock replies. All 1,888 interruptions
+matched their path's expected prefix. A fixed cutoff at 677 would already be late
+on the HAVEHT path. Neither path established a physical clock state,
+hardware isolation or safe rollback.
 
 ## Shadow replay stops
 
@@ -1613,7 +1680,8 @@ that fence on entry and has no way to grant DMA.
    A physical owner needs verified exclusion of other owners, interrupts
    and old work. A software probe filter alone cannot isolate a PCI requester.
 2. **Partial initialization.** The first BAR store at access 331 echoes
-   the supplied ChipCommon +0x28 word. By the first DMA probe at 677,
+   the supplied ChipCommon +0x28 word. By the first DMA probe at 662
+   or 677 in the [clock models](#clock-dependent-query-and-interruption-checks),
    the script has already touched power control, D11 reset, object memory
    and the PHY. Detach has no demonstrated rollback for these effects.
    A callback deadline can stop a returning path. It cannot interrupt a

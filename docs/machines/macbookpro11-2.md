@@ -10,7 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### PMU status investigation · 23 December 2026
+### PMU status return and driver replay · 23 December 2026
+
+**Fixed +0x3608 returned 0x0000002e twice** on the supervised warm
+boot of `47fe284b4349a043` from `4d6f4b503`. Control was 0x01770381
+on both passes. External LPO availability, watchdog reset and interrupt
+pending were clear. RP03 was 0x11000e. A single PCI Command write
+changed 0x0006 to 0x0402. The fence held at 20,107 µs and at exit.
+All 18 reads completed without MMIO or selector writes. Both mappings
+were absent after cleanup, with 1,040 invalidations and three frames freed.
+
+The four logs matched replay. All 420 prior files were unchanged.
+Two hub children again failed enumeration. The workspace mounted and
+saved the logs. Ubuntu restored the original binding and selectors.
+The return service confirmed unchanged GRUB, Ubuntu first, clean
+exFAT and no pending boot. Recovery `b9104e58fb899f42` verified.
+
+**Host results.** At `77a845628` the [protected replay](macbookpro11-2-bcm4360-query.md#measured-warm-status-and-clock-paths)
+paired both warm samples. Assuming the later banked reads agree,
+STA requested ChipCommon +0x1e0 at 337. In 68 synthetic clock
+cases per station the next request split evenly between a PLL address
+read and a resource selector write. Both were refused. The unchanged
+native owner still stops at the first store at 331.
+
+The [complete host model](macbookpro11-2-bcm4360-query.md#clock-dependent-query-and-interruption-checks)
+reached the first DMA probe at 662 or 677 depending on the clock reply.
+Normal and sanitized runs agreed on 1,968 protected cases, 1,136 full
+traces and 1,888 interruptions with the measured status. All 204 Pro
+Python tests and the selected Air regressions passed. Reviewed main
+`6d20cf0cf` and open work. The status work is local to the branch for
+draft PR #681. No companion changes or outstanding trial.
+
+**Next scope.** Review how to establish the ChipCommon clock state
+before attachment. The D11 word at the same offset belongs to a
+different core. Reproduce with `make test-pro112-pmu-views-local`
+and the warm clock, control and status archives. The [29 held returns](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+still lack a post-fence remapper observation. Require exclusive
+ownership, drained work, interrupt and DMA isolation, an independent
+stall exit and a full reset witness before attachment. No further
+boot, hardware reset or DMA grant is scheduled.
+
+### PMU status preflight · 23 December 2026
 
 Draft PR #681 includes the PMU control work through merge `7558c7d5a`
 with main `153305221`. The companion pins are unchanged. The merged
@@ -32,15 +72,14 @@ The first host run found an outdated two-load assertion in the test
 harness. The corrected tests check 18 loads, per-load failures, fence
 loss and cleanup. The sanitized mapping test, 202 Pro, 464 hardware
 boot and 78 trial tests passed. Two synthetic sessions rejected 44
-altered log pairs. No physical status result yet.
+altered log pairs. The physical result is recorded above.
 
 **Recovery.** The [timing and return review](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
 found no VT-d read after the fence write. Keep attachment and DMA
-blocked. The next physical step is one supervised warm status trial
+blocked. The preflight covered one supervised warm status trial
 with the PCI Command fence and verified recovery `b9104e58fb899f42`.
-Use the local launcher from the recorded Ubuntu boot. Preserve a
-refusal and do not retry. On return collect the matching session
-before any other action and run `python3 -B tools/pro112_pmustat.py SESSION`.
+That launch is closed. Verify the saved session with
+`python3 -B tools/pro112_pmustat.py SESSION`.
 
 ### Warm PMU return and host replay · 23 December 2026
 
@@ -62,7 +101,7 @@ at `89138595a` assumes the banked control view agrees with the fixed
 sample. STA requested an equal-value write at 335. The next BAR read
 at 336 is PMU status (+0x608). For 68 synthetic replies, bit 0x100
 predicted whether STA next requested a write at +0x66c or a read at
-+0x1e0. The test refused both. The actual status is unknown. The
++0x1e0. The test refused both. This preceded the status trial. The
 unmodified owner continues to stop at 331.
 
 Normal and sanitized builds agreed on 1,104 complete query traces

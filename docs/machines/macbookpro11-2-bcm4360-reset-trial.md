@@ -11,15 +11,15 @@ device access stalls. No trial image or boot authorization is provided.
 
 23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
 now checks the PCI interrupt state and both ends of both VT-d samples.
-The archive contains 30 distinct attempts with matching snapshot hashes.
-Two refused before the Command write. Of the 28 held sessions, RP03
-Device Status was 0x11 in 21 and 0x10 in seven. All 28 entered with
+The archive contains 31 distinct attempts with matching snapshot hashes.
+Two refused before the Command write. Of the 29 held sessions, RP03
+Device Status was 0x11 in 22 and 0x10 in seven. All 29 entered with
 bus mastering enabled. The endpoint advertised pin 1 and line 0, with
 MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
 masked INTx at the checks. Neither pin numbering nor a masked interrupt
 establishes exclusive ownership.
 
-All 56 sample pairs on the include-all unit bracketed the reads with
+All 58 sample pairs on the include-all unit bracketed the reads with
 GSTS 0x41000000. Translation, queued invalidation and interrupt
 remapping were disabled at those samples. Table pointer status alone
 cannot establish effective isolation. No evidence covers earlier posted
@@ -46,14 +46,17 @@ Both the sampler and the PCI fence use the boot CPU's monotonic timer.
 The last slot ends before page retirement. The firmware table address
 and the Ubuntu IOMMU group cannot tell us what happened after that slot.
 
-Across the 28 held sessions the final VT-d register read ended
+Across the 29 held sessions the final VT-d register read ended
 5,804–6,019 µs **before** the initial PCI Command check. The final
 read preceded the exit fence check by 2,035,082–3,096,979 µs.
-There was no post-write remapper sample. The PMU control run alone
-had gaps of 5,825 and 2,234,564 µs respectively.
+There was no post-write remapper sample. The PMU control run
+had gaps of 5,825 and 2,234,564 µs respectively. The PMU status
+run had gaps of 5,876 and 2,255,102 µs. Its two clear interrupt
+pending bits describe only those status reads. Neither is an
+independent observation of the host interrupt route.
 
-All 28 Ubuntu boot pairs changed boot ID and matched the original
-driver, endpoint, link, group and core list. Seventeen had complete
+All 29 Ubuntu boot pairs changed boot ID and matched the original
+driver, endpoint, link, group and core list. Eighteen had complete
 automatic service receipts for the restored selectors, GRUB, boot
 selection and filesystem. Ten lacked a service receipt. One earlier
 D11 check raced GRUB startup and failed. Its separate fallback passed.
@@ -69,6 +72,13 @@ sample times as well as voltages. A return to Ubuntu cannot fill that gap.
 ## Native attachment review
 
 ### What happens before the query
+
+The [warm status replay](macbookpro11-2-bcm4360-query.md#clock-dependent-query-and-interruption-checks)
+shows that the positions below depend on the simulated clock response.
+The first D11 DMA probe moved from 677 to 662 with HAVEHT set, after
+174 write requests instead of 179. The same 59 probes remained.
+Keep containment in place from the outset. An access count cannot
+serve as an admission rule.
 
 On 89ebaf14b the [host harness](../../tools/test_pro112_attach.c) ran the
 STA object against RAM with PHY 0xcb01 and the measured radio words. A
@@ -106,9 +116,9 @@ path. Physical replies could change the path.
 
 ### Evidence from this unit
 
-The [fence verifier](../../tools/pro112_fence.py) and
-[reset audit](../../tools/pro112_reset_audit.py) covered 26 distinct
-archived attempts. One refused before writing under its then-current
+In the earlier 26-attempt review, the [fence verifier](../../tools/pro112_fence.py) and
+[reset audit](../../tools/pro112_reset_audit.py) matched the archived
+snapshots. One attempt refused before writing under its then-current
 RP03 profile. In 25, the single Command change 0x0006 → 0x0402 left
 memory decoding enabled, bus mastering disabled and INTx masked at
 the checks through exit. Transactions Pending was clear at poll one.
