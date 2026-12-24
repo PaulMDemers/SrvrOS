@@ -13116,6 +13116,13 @@ run-selfhost-usb-write:
 	    -drive "if=none,id=dest,format=raw,file=$(SELFHOST_USB_BLANK)" \
 	    -device usb-storage,drive=dest,bus=xhci.0,removable=on
 
+.PHONY: test-developer-cache
+test-developer-cache: build/tests/developer-cache
+	$(PYTHON) -B tools/test_developer_cache.py
+build/tests/developer-cache: tools/developer/incremental.c kernel/src/sha256.c kernel/include/srvros/sha256.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -D_DEFAULT_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include -DHOME_DIR='"work"' -DCOMPILER='"./cc"' tools/developer/incremental.c kernel/src/sha256.c -o $@
+
 .PHONY: test-usb-install
 test-usb-install: build/tests/usb-install-host$(HOST_EXE) build/tests/developer-slots$(HOST_EXE) build/tests/developer-install$(HOST_EXE)
 	$<

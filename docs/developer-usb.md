@@ -60,19 +60,46 @@ tools on PATH and provides the following commands.
 | `srvr prepare` | In a fresh session, stage the current matched checkouts into the RAM SDK. |
 | `srvr build` | Rebuild the complete self-hosting image from the staged SDK. |
 | `srvr build kernel` | Compile changed SDK kernel units with the live compiler and relink. |
+| `srvr build kernel clean` | Bypass both caches, compile every kernel unit and refresh the snapshot after linking. |
 | `srvr package` | After a full build, replace the RAM image using the current kernel and existing userspace products. |
 
 Without `srvr prepare`, builds use the SDK embedded in the running system.
 Edit persistent sources first, then stage them. During a session, edit
-`/build/sdk/kernel` for a fast kernel iteration. The incremental command
-uses TinyCC dependency files and content hashes. The first run populates
-a RAM cache. It relinks even on a cache hit. Start fresh after adding or
-removing translation units or changing include search paths. Save any
-edits you need to keep under `/out` before restarting.
+`/build/sdk/kernel` for a fast kernel iteration. Save any edits you need
+to keep under `/out` before restarting.
 
 To finish without installing, leave the shell with `exit`, run
 `workspace sync` and `workspace unmount`, and wait for
 `USB writes disabled` before shutting down.
+
+## Reuse a kernel build after reboot
+
+Run `srvr build kernel` and look for `kernel cache saved`. On the next
+boot, use the same SDK and repeat the command. Expect `kernel cache
+restored` followed by `compiled=0` if all inputs match. The driver
+relinks every time. It checks the live compiler, build driver, source,
+TinyCC dependency list, recorded headers and object contents with SHA-256.
+An edit only in RAM disappears on reboot and invalidates the matching
+cached objects. Use `srvr build kernel clean` after changing include
+search paths or introducing headers that shadow earlier ones.
+
+The snapshot at `/out/srvros-work/kernel.cache` is limited to 32 MiB.
+An unchanged build skips writing it. Leave space for a temporary copy
+during replacement. A damaged or incompatible snapshot causes a rebuild.
+A compile or link failure leaves the previous snapshot in place. A cache
+save failure leaves the linked kernel usable in RAM. Only use trusted
+workspaces. Checksums detect accidental damage but cannot authenticate
+code. Full `srvr build` runs its own bootstrap independently.
+
+Older workspaces keep their original scripts across slot upgrades. To
+enable caching there, first update the checkout and save any local script
+edits. From `/out/srvros-work`, copy the matching set together.
+
+```sh
+cp /out/os/tools/developer/incremental.c incremental.c
+cp /out/os/tools/developer/kernel.sh kernel.sh
+cp /out/os/tools/developer/srvr.sh srvr.sh
+```
 
 ## Install and confirm
 
@@ -112,7 +139,11 @@ tools/host-env.sh python3 -B tools/developer_usb_smoke.py --kvm --kernel \
 
 Use a new log directory. The check works on a disposable copy, verifies
 filesystem integrity offline and compares the boot partitions across two
-cold starts. The optional kernel pass tests reuse and a one-file edit.
+cold starts. The optional kernel pass requires the updated workspace
+scripts. It forces a clean build, checks reuse in RAM and after reboot,
+compares the linked kernel byte for byte, then edits one source file.
+Run `tools/host-env.sh make test-developer-cache` on the host for
+invalidation, corruption and failed-build tests.
 Add `--catalog` for a workspace containing the complete package catalog.
 It checks installed receipts, compiles C++ and exercises CMake, Ninja,
 Python, GNU Binutils and GDB.

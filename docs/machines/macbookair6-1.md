@@ -1,5 +1,47 @@
 # MacBookAir6,1 — local bring-up
 
+## Persistent kernel build cache
+
+Branch `device/macbookair6-1/persistent-build-cache` starts at `5ed78897e`
+after #737. Keep validated incremental kernel objects on the developer
+workspace between boots. Scope covers the guest build driver and launcher
+in `tools/developer`, host regression tests, the Q35 developer USB smoke
+test and guide. Reuse the existing dependency files and SHA-256 receipts.
+Check cold reuse, invalidation and recovery on disposable images only.
+
+### Q35 cache trial on December 24
+
+The host branch uses Apps `6815962d0`, Widgets `290014624` and Ports
+`63d048a28`. For the VM test, copy the confirmed offline slot A disk
+described below. Supply the three updated driver files in a test directory
+on that copy and copy them into the workspace from the guest. The VM ran
+with 3 GiB, KVM, one removable disk and no network. The checkout and
+embedded SDK remain those of the earlier trial.
+
+| Kernel command in the guest | Compiled | Reused | Seconds |
+| --- | ---: | ---: | ---: |
+| First build | 253 | 0 | 167.3 |
+| Repeat in RAM | 0 | 253 | 6.9 |
+| Second boot | 0 | 253 | 57.1 |
+| Append a comment to the staged workspace.c | 1 | 252 | 10.5 |
+| Third boot without the RAM edit | 1 | 252 | 60.0 |
+| Fourth boot | 0 | 253 | 48.1 |
+
+Times cover the build command only. The 5,529,448-byte kernel matched
+the original after the second and third boots. The 8,023,332-byte cache
+changed after the edit and returned to its original SHA-256 after the
+next boot. Sketch and the GCC receipt passed. All four sessions passed
+guest and offline exFAT checks and preserved the first 620 MiB. The saved
+test image has SHA-256
+`12deedd6171eab12bf65a4bd7b2a44764d4c163d7989b7144a6fb8f892e0d9ce`.
+
+On another disposable copy, `developer_usb_smoke.py --kvm --kernel --catalog`
+verified the 33 package receipts and tool probes, forced a clean build,
+compared the kernel across reboots, and checked single-source invalidation.
+The six `make test-developer-cache` cases passed, including malformed
+snapshots, failed compilation, failed linking and a failed rename.
+No physical drive was tested.
+
 ## Single-drive development trial
 
 Branch `device/macbookair6-1/developer-usb` starts at `982163034`.
