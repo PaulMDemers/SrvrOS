@@ -13603,3 +13603,15 @@ The next physical observation requires a separate boot profile. Keep
 the unbound RAM held through a guarded reader survey. The current
 passive cache profile cannot access the GT. Repeating either old image
 would preserve the gap. No new native payload was built or installed.
+
+### 2026-12-23 · Held private-pair survey scope
+
+Starting at ceb3ba48e with origin/main 2ac22c5c5 and open device work
+reviewed. Add a dedicated diagnostic profile retaining the six unbound
+allocations and their holds through the existing cooperative early GT
+reader observation. Scope includes Pro probe, reader lifetime checks,
+isolated recipe, boot tooling, VM validation, tests and evidence.
+Preserve both earlier profiles, the inherited display and ring, the
+existing wake limits, USB timing, scheduler, internal SSD and Wi-Fi
+fence. No hardware mapping change, PSR change, reset, reader retirement,
+VT-d activation, installation or physical reboot.
