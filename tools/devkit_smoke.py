@@ -60,6 +60,23 @@ def check_program(serial, wait, output, program, markers):
     return all(marker in report.splitlines() for marker in markers)
 
 
+def check_pdb(serial, wait, python="/devkit/sdk/bin/python3", script="/devkit/sdk/python3/smoke.py"):
+    """Stop before smoke.py writes any files, then step through its list comprehension."""
+    serial.sendall(f"run {python} -B -S -m pdb {script}\n".encode())
+    for cmd, marker in ((b"tbreak 9", b"Breakpoint 1"),
+                        (b"continue", b"-> numbers = "),
+                        (b"next", b"-> assert sum(numbers)"),
+                        (b"p numbers[6] + 6", b"42")):
+        wait(b"(Pdb) ", 60)
+        serial.sendall(cmd + b"\n")
+        wait(marker, 30)
+    wait(b"(Pdb) ", 30)
+    serial.sendall(b"quit\n")
+    wait(b"exited status=0", 30)
+    wait(b"srv> ", 30)
+    print("Python debugger passed", flush=True)
+
+
 def integrated_checks(serial, wait, output):
     """Use one interactive shell, one PATH and the same files across tools."""
     serial.sendall(b"run /fat/bin/sh\n")
@@ -185,6 +202,8 @@ def run(args):
                     for program, markers in commands:
                         if not check_program(serial, wait, output, "/devkit/sdk/" + program, markers):
                             raise RuntimeError("persisted tool failed: " + program)
+            if "python3" in tools and "python3" not in errors:
+                check_pdb(serial, wait)
             if set(BUNDLED).issubset(tools) and not errors:
                 errors.extend(integrated_checks(serial, wait, output))
         command(serial, wait, "fsck /devkit", b"leaks=0 fat=0 errors=0 ok", 180)

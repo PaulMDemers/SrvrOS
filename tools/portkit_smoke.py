@@ -1,4 +1,4 @@
-"""Check large workspaces, file output, null I/O and generated make rules on two UEFI boots."""
+"""Check native tools, modules, interactive debugging and workspace persistence over two UEFI boots."""
 import argparse
 import mmap
 import shutil
@@ -13,6 +13,33 @@ from install_devkit_https import read_disk
 from selfhost_smoke import UEFI_LOADER, command, ovmf_args, run_guest
 
 
+def check_debugger(wait, serial):
+    """Drive the compiler-built demo through its actual console."""
+    serial.sendall(b"run /devkit/sdk/demo\n")
+    wait(b"main at ", 30)
+    for cmd, result in (
+            (b"locals", b'label = "answer"'),
+            (b"list", b"DBG_ENTER("),
+            (b"break multiply if n == 2", b"Breakpoint 1 at multiply"),
+            (b"continue", b"Hit breakpoint 1"),
+            (b"print n", b"n = 2"),
+            (b"bt", b"#1 main at "),
+            (b"step", b"multiply at "),
+            (b"print product", b"product = 14"),
+            (b"finish", b"main at "),
+            (b"locals", b"total = 21"),
+            (b"next", b"main at "),
+            (b"print total", b"total = 42")):
+        wait(b"(srvrdbg) ", 30)
+        serial.sendall(cmd + b"\n")
+        wait(result, 30)
+    wait(b"(srvrdbg) ", 30)
+    serial.sendall(b"continue\n")
+    wait(b"answer = 42", 30)
+    wait(b"exited status=0", 30)
+    wait(b"srv> ", 30)
+
+
 def exercise(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True)
@@ -20,7 +47,9 @@ def exercise(args):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "probe"
         shutil.copytree(ROOT / "tools/portkit/probe", src)
-        for name in ("test_dlfcn_module.c", "test_dlfcn_guest.c"):
+        for name in ("srvrdbg.h", "srvrdbg.c", "demo.c"):
+            shutil.copyfile(ROOT / "tools/srvrdbg" / name, src / name)
+        for name in ("test_dlfcn_module.c", "test_dlfcn_guest.c", "test_dlfcn_client.c"):
             shutil.copyfile(ROOT / "tools" / name, src / name)
         generate(ROOT / "tools/mk_exfat_image.py", disk, "--work-disk", "--sdk=" + str(src))
     with disk.open("r+b") as stream, mmap.mmap(stream.fileno(), 0) as data:
@@ -39,14 +68,17 @@ def exercise(args):
         if evidence.name == "create":
             ok = check_program(serial, wait, output, "/fat/bin/sh /devkit/sdk/test.sh",
                                [b"PORTKIT_STORAGE_OK", b"ANSWER=41", b"ANSWER=42", b"DLFCN_SMOKE_OK",
-                                b"LONG_ARGV_OK"])
+                                b"DLFCN_IMPORTS_OK", b"LONG_ARGV_OK"])
         else:
             ok = (check_program(serial, wait, output, "/devkit/sdk/output reopen", [b"PORTKIT_STORAGE_OK"])
                   and check_program(serial, wait, output, "/devkit/sdk/answer", [b"ANSWER=42"])
-                  and check_program(serial, wait, output, "/devkit/sdk/dltest /devkit/sdk/add.so",
-                                    [b"DLFCN_SMOKE_OK"]))
+                  and check_program(serial, wait, output,
+                                    "/devkit/sdk/dltest /devkit/sdk/add.so "
+                                    "/devkit/sdk/client.so /devkit/sdk/plugin.so",
+                                    [b"DLFCN_SMOKE_OK", b"DLFCN_IMPORTS_OK"]))
         if not ok:
             raise RuntimeError("guest probe failed on " + evidence.name)
+        check_debugger(wait, serial)
         sync_disks(serial, wait, ["/devkit"])
 
     for session in ("create", "reopen"):
