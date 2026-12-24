@@ -13615,3 +13615,41 @@ Preserve both earlier profiles, the inherited display and ring, the
 existing wake limits, USB timing, scheduler, internal SSD and Wi-Fi
 fence. No hardware mapping change, PSR change, reset, reader retirement,
 VT-d activation, installation or physical reboot.
+
+### 2026-12-23 · Held reader diagnostic ready for physical observation
+
+Built and staged `93420046c87e5a28` from `0e690aa4c`. The
+[held reader survey](macbookpro12-1-flip-evidence.md#held-reader-survey)
+keeps both 16.25 MiB RAM surfaces and both software address loans
+through the existing early reader audit. Five lifetime checks bracket
+the cooperative observation. Two additional full mapping comparisons
+and a third cache census precede shadow restoration and release.
+
+* The host adapter exercised disabled and enabled-empty firmware BCS,
+  including three interruption points in each state. The replay tests
+  rejected altered, misplaced, duplicate and missing records. A separate
+  synthetic in-memory replay used previous control and cache records to
+  exercise the cumulative decoder. No physical held observation yet.
+* The final Q35 fixture passed ten boots. Success returned all six
+  allocations after 8,320 shadow restores. Skipped sample, changed loan,
+  missing cleanup, wrong root, lost ring, unexpected CPU alias, changed
+  hold serial, mapping drift and a private-page reference each retained
+  both allocations. These are injected observations.
+* Passed the private RAM, cache, reader, wake, controls, Intel completion
+  and takeover suites. The exact GRUB/EFI stage refused the Pro hardware
+  path on Q35, ran timed Help, saved the session, cleanly unmounted the
+  disposable GPT workspace and issued ACPI reset. VM proof is archived
+  with the local launch bundle.
+* The non-installing check of `held-93420046c87e5a28/launch.py` verified
+  the stage, evidence, USB 8ADF-57E0 and installed recovery pair.
+  Unprivileged grub-editenv warned about host disk access. The GRUB
+  environment also showed an empty next_entry on direct inspection.
+  The privileged launcher rechecks boot selection before installation.
+  With about 40 MiB free on EFI, the proposed one-shot reuses only the
+  independently archived cache trial slot `a5fd425aab55b9ec`. Current
+  `67797f99737744c2`, recovery `f9cbab44a38847a8` and Ubuntu stay in place.
+
+No EFI or GRUB change, launch or physical reboot in this step.
+No GPU mapping, PSR change, native reset, retirement, VT-d activation
+or flip. USB timing, production scheduling, internal SSD and Wi-Fi
+fencing are unchanged.

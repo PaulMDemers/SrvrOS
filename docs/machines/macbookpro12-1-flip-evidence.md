@@ -551,3 +551,44 @@ prepare the physical trial in this workflow. The return collector calls
 `python3 tools/pro121_cache_trial.py --replay SESSION_DIRECTORY RELEASE`
 for the matching cumulative snapshots. A successful result reports
 prospective CPU compatibility and zero hardware grants.
+
+## Held reader survey
+
+The dedicated `srvros.pro121-held=readers` recipe combines the private
+cache survey with the bounded cooperative EFI wake. It preserves the
+original and passive profiles. Run these in order from a clean matched
+checkout.
+
+```sh
+make -j2 test-pro121-held
+make vm-pro121-held
+make -j2 pro121-held
+release=$(python3 tools/pro121_held_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --held
+```
+
+The guest fixture uses synthetic addresses, register observations and
+cache inputs. It exercises the real private allocator callbacks, holds,
+GPU interval registry, shadow copy and restoration logic. Separate
+host tests drive the actual wake adapter against simulated registers.
+The exact staged Q35 boot must reject the physical observer and complete
+the timed desktop, log persistence, unmount and reset.
+
+A physical observation requires the six unbound allocations to survive
+both original pairs of table walks. Checkpoint 1 remains at phase 3.
+The two software loans cover 4,160 pages each. The diagnostic checks
+the same owner, generations, root and sealed ring at entry, before wake,
+before each reader sample and after verified teardown. A failed point
+cannot prevent wake release. Two final comparison walks use the same
+ordered table before the last cache census. Only complete evidence
+admits the RAM shadow rehearsal and reverse return. Missing evidence
+keeps the buffers out of reuse. The existing halt on uncertain wake
+cleanup takes precedence over log persistence and automatic return.
+
+Use `python3 tools/pro121_held_trial.py --replay SESSION_DIRECTORY RELEASE`
+with the matching cumulative snapshots. The decoder checks the wake and
+reader times against routing, peer and cache records, accepts either
+preserved queue state and reports the remaining observation gaps.
+There is no GPU binding or pixel fetch, cache flush, GPU invalidation,
+reset, reader retirement, PSR change, translation activation or flip.
+The observations cannot establish continuous firmware or DMA exclusion.
