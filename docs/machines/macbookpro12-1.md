@@ -14118,3 +14118,33 @@ CPU diagnostic, check the independent consumer in Q35 and stage one
 automatic trial. Keep both buffers unbound and the existing display,
 PSR, GPU wake, reset, retirement, mappings, VT-d, USB timing, production
 scheduler, SSD and Wi-Fi fencing unchanged.
+
+### 2026-12-24 · Recorded desktop damage replay handoff
+
+Staged `540892cf10ac877a` from clean `de70a7a05` with widgets
+`4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [recorded replay](macbookpro12-1-flip-evidence.md#recorded-desktop-damage-replay)
+reproduces all 625 updates and 933 rectangles of the verified fourth-tier
+session. Four extra stress cases and their catch-ups are reported
+separately. Hybrid runs first, followed by whole tiles. The expected
+6.21% reduction in copied bytes across recorded updates is geometric.
+Native CPU timings remain pending.
+
+Host and Q35 passed 1,272 updates and six allocation returns. All
+twelve injected failures retained both buffers. The final two cursor
+rectangles touch ten tile rows across their two positions. Corrected
+the initial test expectation of six after checking the trace. All
+47 related and 397 boot tests passed. Thirteen prior captures replayed
+with zero grants. The synthetic final snapshot used 111,431 bytes.
+Q35 refused the physical probe on the exact stage, showed timed Help,
+saved logs, unmounted and reset despite the existing svscan warning.
+
+The launcher and collector are in
+`hardware-macbookpro12-1/damage-540892cf10ac877a`. Dry-run checks
+verified the VM evidence, USB 8ADF-57E0, Ubuntu EFI, normal payload
+67797f99737744c2, recovery f9cbab44a38847a8 and the archived prior
+diagnostic 7ccfd60833f6eb64. GRUB reported the unprivileged lookup
+warning. Direct inspection confirmed empty next_entry. No installation
+or boot selection yet. Only the prior diagnostic slot is replaced on
+launch. Use collect.py after automatic Ubuntu return. Both private
+buffers remain unbound. No production or hardware policy changed.
