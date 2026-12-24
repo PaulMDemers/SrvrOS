@@ -10,6 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Shared interrupts and storage · 23 December 2026
+
+**Concurrent storage and shared interrupt tests passed in Q35.
+Native BCM4360 attachment, DMA and reset remain blocked.** Draft
+[PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681) includes
+main `a26ab96ac`. SrvrUI `290014624`, SrvrApps `6815962d0` and
+SrvrPorts `8ff22f690` match. Reviewed other open device work. Only
+the Pro tests, guest interrupt ROM, Ubuntu evidence tools and records
+changed. No physical trial, boot change or reset.
+
+At `9516b3588` the [four-level handoff](macbookpro11-2-bcm4360-reset-trial.md#concurrent-storage-and-shared-interrupts-in-q35)
+spanned a USB read while two level sources shared one input. Clearing
+the first source and issuing EOI caused redelivery for the second
+before the guest serviced the disk interrupt. A second sector and
+another shared interrupt completed after retirement. The supervisor
+also completed both with a blocked controller or lost acknowledgement.
+Q35 delivered the I/O APIC message with two distinct source IDs in
+the entry. A missing entry set remote IRR without guest delivery.
+Neither result verifies physical source validation.
+
+At `91266fea9` three [Ubuntu observations](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-storage-and-interrupt-observations)
+verified the recovery archive and counted storage and interrupt
+activity between idle endpoint samples. The pinned DMAR includes
+I/O APIC 2 and HPET 0 separately from the 22 PCI functions. GSI 18
+did not advance. All 31 archived returns reproduced, including two
+incomplete marker sets. The earlier watchdog and reset limits remain.
+
+All 101 VM cases agreed across regular and ASan/UBSan builds. The
+host guard rejected 512 transient changes to sampled GSI 18 words
+while preserving the simulated storage route. All 230 Pro Python
+tests, PCI, I/O APIC, Wi-Fi service and syscall, owner, attachment,
+preservation and documentation checks passed.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise simultaneous AHCI and xHCI service through a disposable
+handoff, including persistent interrupt and storage failure. Native
+work still needs firmware release, peer and alias coverage, verified
+cache visibility and drain, continuous DMA and interrupt containment
+including shared GSI 18 and compatibility MSI, and independent stall
+exit and full reset evidence. No physical trial pending.
+
 ### Four-level translation and delayed invalidation · 23 December 2026
 
 **Selective four-level retirement passed in Q35. Native BCM4360

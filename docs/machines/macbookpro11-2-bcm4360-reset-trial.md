@@ -314,6 +314,13 @@ visible tables, every live peer and interrupt route accounted for,
 a verified drain and a bounded external recovery path. The Q35
 controller explicitly refuses that profile before its first write.
 
+The [host regression](../../tools/test_pro112_route_hold.c) changes
+one bit on one sampled read of GSI 18. It covers all 32 bits in each
+half of both passes at all four phases. All 512 cases latch failure
+without rewriting either route. A simulated GSI 16 stays in service
+and the USB Command value is preserved. This catches changes during
+an observation. It cannot detect a pulse entirely between reads.
+
 #### Physical route hold on 23 December 2026
 
 Release `8bd929f9f4f823bc`, built from `a881fb7f9`, completed all four
@@ -401,9 +408,9 @@ fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
-suite runs 89 cases, with 19 base cases, 12 No Op cases, 12 disk cases,
-ten selective retirements, 19 three-level takeovers and 17 four-level
-cases. It builds a ROM for interrupt service.
+suite runs 101 cases, with 19 base cases, 12 No Op cases, 12 disk cases,
+ten selective retirements, 19 three-level takeovers, 17 four-level cases
+and 12 concurrent disk and shared interrupt cases. It builds a ROM for interrupt service.
 No assigned device or persistent disk is involved.
 
 #### Retire USB DMA and interrupt entries in Q35
@@ -627,6 +634,58 @@ provide no way to adopt an unknown firmware queue. A physical proof
 must cover cache maintenance, other writers and pending work through
 every transition. All pages and vectors remain reserved until VM exit.
 
+#### Concurrent storage and shared interrupts in Q35
+
+The [combined test](../../tools/test_pro112_shared_q35.py) gives
+domain 2 to xHCI at 00:14.0. Both devices use four-level walks with
+32-bit DMA masks and distinct backing pages at the same I/O addresses.
+IRTE 0 belongs to the retiring 0200 requester, IRTE 1 to USB vector
+113 and IRTE 2 to a level-triggered input on vector 145. Two additional
+EDUs at 00:1c.0 and 00:1c.1 drive Q35 input 16. The Mac uses GSI 18
+for Wi-Fi and SMBus.
+
+1. Complete the old transfer, service vector 97 and fence 0200 as in
+   the cooperative handoff. Before publishing the ten staged clears,
+   assert both shared sources. The [ROM](../../tools/test_pro112_irq.S)
+   records the local in-service and trigger-mode bits for 145 and
+   waits for supervisor acknowledgement. The first probe encountered
+   QEMU's `145(level)` annotation. Only the combined test accepts that
+   annotation and checks both local bits and I/O APIC remote IRR.
+2. Configure the USB disk and issue READ(10) for LBA 1. Hold the
+   data and status descriptors until the invalidation head reaches
+   128. Check the pending USB vector and both asserted sources while
+   the queue write is delayed. This spans the invalidation with an
+   outstanding USB command. It does not time individual bus transactions.
+3. Receive the sector and status. Clear the first level source and
+   issue EOI. The second source must cause another entry before the
+   USB handler runs. Clear it and issue a second EOI. Require the USB
+   handler, both cleared level sources, no pending or in-service
+   vectors and cleared remote IRR. Compare both pages, including
+   the sector, status tags, event ring and untouched bytes.
+4. Read LBA 2 with a new tag, pattern and destination. Check all
+   twelve events, both USB deliveries and the returned ring credits.
+   Trigger the retired device behind its INTx mask. Only the surviving
+   source may cause a third shared delivery. Leave storage running
+   and retain every page and vector through VM destruction.
+
+A wrong sector, a changed status tag, a missing second EOI and a
+temporary route mask all prevent acceptance. With the controller
+blocked or its tail acknowledgement lost, the supervisor delivers
+the one posted write and completes the disk and shared interrupt work.
+The controller cannot resume. In separate VMs the retired requester
+faults on DMA and on remappable MSI targeting either surviving entry.
+
+**Source validation limit.** Removing IRTE 2 raised fault 0x22 with
+source 0xffff. Remote IRR was set although the guest received no
+vector 145. With the entry present the guest received 145 with either
+0xff00 or 0xabcd in the source field. QEMU 10.2.1's
+[I/O APIC](https://github.com/qemu/qemu/blob/v10.2.1/hw/intc/ioapic.c#L127-L131)
+sends a memory write. The [remapper](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L4063-L4078)
+uses the invalid source sentinel for unspecified attributes and
+[skips that source comparison](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L3882).
+The successful deliveries cannot establish the Mac's source checks.
+They also cannot identify which device asserted a shared wire.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with
@@ -691,6 +750,44 @@ Ubuntu disk path. Keeping another EDU alive in Q35 cannot establish
 that these controllers will survive. Firmware exclusion, individual
 release of peer DMA and interrupts, shared GSI 18 handling and
 independent stall recovery remain required.
+
+#### Ubuntu storage and interrupt observations
+
+The [reader](../../tools/pro112_storage_window.py) revalidates the
+returned trial and archived payloads. It brackets an aligned direct
+read of the recovery archive's regular `initramfs.tar` file on the
+Ubuntu root partition with two complete ownership inventories and
+per-CPU IRQ and partition counters. The first development invocation
+used an unsupported opener on a path object. The reader now uses
+the built-in file opener with direct I/O and checks the file type,
+root partition, full length and digest. No raw device or workspace
+mount is needed. Keep captures private.
+
+```sh
+python3 -B tools/pro112_storage_window.py --ubuntu "$acpi" "$trial" "$payloads" > "$capture"
+python3 -B tools/pro112_storage_window.py --replay "$capture"
+```
+
+On 23 December three captures verified the same 146,442,240 bytes.
+The pinned DMAR and independent ACPICA disassembly agreed on the
+include-all scopes for I/O APIC 2 at f0:1f.0 and HPET 0 at f0:0f.0.
+Account for both separately from the 22 PCI functions. All 39 Linux
+IRQ assignments and both disk paths were unchanged at the boundaries.
+
+| Sample window | Root reads | Root writes | AHCI IRQ 16 | xHCI IRQ 36 | Shared IRQ 18 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 732 ms | 280 | 0 | 281 | 61 | 0 |
+| 712 ms | 280 | 3 | 286 | 86 | 0 |
+| 761 ms | 280 | 0 | 282 | 47 | 0 |
+
+No partition showed I/O in flight at either endpoint. The EFI and
+workspace read and write counters did not advance. The root counts
+include background activity. The collector opened the archive read-only.
+The xHCI counts cover the whole controller. These differences do not
+attribute an interrupt to a particular request. Quiet GSI 18 samples
+cannot certify the shared source is isolated. The test measures
+Ubuntu activity and archived bytes only. No installed boot payload
+was changed and no independent stall recovery was exercised.
 
 ### Indirect PMU stores
 
