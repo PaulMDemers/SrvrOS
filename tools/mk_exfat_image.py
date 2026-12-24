@@ -10,17 +10,22 @@ SECTOR_SIZE = 512
 # The native build disk also holds an entire output ISO. Keep its FAT
 # and allocation bitmap within the existing single-bitmap layout.
 SYSTEM_BUILD = __name__ == "__main__" and any(a.startswith(("--system-src=", "--work-disk")) for a in sys.argv)
-# Double both disk and FAT for a combined developer workspace. Keep the
-# 16 KiB cluster size for its thousands of source and header files.
-LARGE_WORK = SYSTEM_BUILD and "--work-disk-1g" in sys.argv[2:]
+# Scale the FAT with the volume, retaining 16 KiB clusters and one bitmap.
+# The single checkout also holds the USB export, release cache and installs.
+WORK_SCALE = 1
+if SYSTEM_BUILD:
+    if "--work-disk-1536m" in sys.argv[2:]:
+        WORK_SCALE = 3
+    elif "--work-disk-1g" in sys.argv[2:]:
+        WORK_SCALE = 2
 SECTORS_PER_CLUSTER = 32 if SYSTEM_BUILD else 8
 CLUSTER_SIZE = SECTOR_SIZE * SECTORS_PER_CLUSTER
 # Keep enough room for the growing base userspace and early ports. The builder
 # validates cluster usage below so future growth fails loudly instead of writing
 # data past the declared exFAT volume.
-TOTAL_SECTORS = 2097152 if LARGE_WORK else 1048576 if SYSTEM_BUILD else 262144
+TOTAL_SECTORS = WORK_SCALE * 1048576 if SYSTEM_BUILD else 262144
 FAT_OFFSET = 24
-FAT_LENGTH = 512 if LARGE_WORK else 256
+FAT_LENGTH = WORK_SCALE * 256
 CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
 CLUSTER_COUNT = (TOTAL_SECTORS - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
 ROOT_DIRECTORY_CLUSTER = 4
@@ -225,7 +230,7 @@ def extra_entries(children, allocate, payloads, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -291,7 +296,7 @@ def main():
         if arg=="--air62-checklist" and profile=="--compact-desktop":
             air62_checklist=True
             continue
-        if arg in ("--work-disk", "--work-disk-1g"):
+        if arg in ("--work-disk", "--work-disk-1g", "--work-disk-1536m"):
             continue
         if arg.startswith("--sdk="):
             sdk = bundle_files(Path(arg.split("=", 1)[1]))

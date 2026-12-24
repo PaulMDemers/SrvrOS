@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -109,8 +110,43 @@ def _private_console(path):
     raise RuntimeError("private serial connection failed")
 
 
+class MissingFirmwareUSB(RuntimeError):
+    """OVMF reached its no-boot-device prompt without starting a loader."""
+
+
+def firmware_missed_usb(output):
+    # Require the complete terminal diagnostic. A missing serial marker,
+    # failed loader, guest halt or unavailable data disk is never retried.
+    return (b"BdsDxe: No bootable option or device was found." in output and
+            re.search(rb'BdsDxe: failed to load Boot[0-9A-Fa-f]{4} "UEFI QEMU QEMU USB HARDDRIVE '
+                      rb'[^\r\n]+/USB\([^\r\n]+\): Not Found\r?\n', output) is not None and
+            not any(marker in output for marker in
+                    (b"BdsDxe: starting ", b"Limine", b"limine:", b"srv> ")))
+
+
 def run_guest(qemu, disk, evidence, temp, iso, workflow, memory="512M", virtio=False,
               extra_devices=(), boot_menu=None, usb_boot=False, usb_target=None, private_serial=False):
+    arguments = (qemu, disk, evidence, temp, iso, workflow, memory, virtio,
+                 extra_devices, boot_menu, usb_boot, usb_target, private_serial)
+    try:
+        return _run_guest_once(*arguments)
+    except MissingFirmwareUSB:
+        if not usb_boot or boot_menu or private_serial or usb_target is not None:
+            raise
+        # Nothing ran on the guest. Keep the original diagnostic and
+        # screenshot, then use a fresh firmware snapshot for one last try.
+        first = evidence / "firmware-attempt-1"
+        first.mkdir()
+        for name in ("serial.log", "qemu.log", "failure.ppm"):
+            if (evidence / name).exists():
+                (evidence / name).rename(first / name)
+        print(f"OVMF missed boot USB, retrying once. First attempt saved in {first}",
+              file=sys.stderr, flush=True)
+    return _run_guest_once(*arguments)
+
+
+def _run_guest_once(qemu, disk, evidence, temp, iso, workflow, memory, virtio,
+                    extra_devices, boot_menu, usb_boot, usb_target, private_serial):
     if private_serial:
         console = f"unix:{temp / 'console'},server=on,wait=off"
     else:
@@ -157,6 +193,8 @@ def run_guest(qemu, disk, evidence, temp, iso, workflow, memory="512M", virtio=F
                     while marker not in output[offset:]:
                         elapsed = time.monotonic() - start
                         if not offset:
+                            if usb_boot and firmware_missed_usb(output):
+                                raise MissingFirmwareUSB("OVMF did not find the USB boot file")
                             qmp.boot_if_menu_stalled(output, elapsed)
                         if elapsed > timeout or vm.poll() is not None:
                             raise RuntimeError(f"serial marker missing: {marker!r}")

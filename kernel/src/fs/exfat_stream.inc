@@ -164,7 +164,7 @@ int64_t exfat_stream_create_owned(const char *path,uint64_t mode,uint64_t uid,ui
     int64_t result=SRV_ERR_INVAL;struct exfat_mount *m=find_mount_for_path(path);
     if(!m || !valid_ascii_basename(path) || !mutation_shape(path,0))goto out;
     if(stream_internal(m,path)){result=SRV_ERR_NOTSUP;goto out;}
-    if(name_conflicts(path,NULL)){result=SRV_ERR_EXIST;goto out;}
+    if(vfs_ascii_name_conflicts(path,NULL)){result=SRV_ERR_EXIST;goto out;}
     if(exfat_stream_busy(path,false) || process_has_open_vfs_prefix(path)){result=SRV_ERR_BUSY;goto out;}
     struct stream_lease *h=stream_reserve();if(!h){result=SRV_ERR_NFILE;goto out;}
     int pre=stream_preflight(m,path,0,1);if(pre){result=pre;h->active=false;goto out;}

@@ -360,10 +360,11 @@ See [window capacity](window-capacity.md#unattended-native-mixed-app-capture).
 
 ### Workspace log capacity and verified archival
 
-Free disk bytes and clean fsck are insufficient for creating new files: the
-current driver has 8192 file slots and 2048 directory slots per mounted volume,
-allocated on demand, with a shared 32768-node VFS budget. Older installed releases
-retain their old limits; use matching source and payload. See the
+Creating files requires free disk space and available VFS nodes. The current
+kernel shares 32,768 nodes among all mounts. For compatibility with earlier
+installed kernels, the host archival tool continues to budget 8,192 files
+and 2,048 directories per mounted volume. Check the installed release's
+limits and use matching source and payload. See the
 [capacity contract](filesystem-capacity.md) for memory admission and lifetime rules.
 Metadata replacement also needs a temporary file slot. Check the entire mounted
 USB before staging, using this host's UUID:

@@ -240,6 +240,21 @@ def check_tree(boot, command, wait, remove, add, mode):
     print("PASS boot media, workspace isolation, nested hub replacement, stale eject and clean release")
 
 
+def release_disk(qmp, drive, timeout=5):
+    # The guest can observe removal before QEMU drops the USB backend's
+    # reference. Require deletion before reopening the file on the next cycle.
+    deadline = time.monotonic() + timeout
+    busy = {"class": "GenericError", "desc": f"Node {drive} is in use"}
+    while True:
+        try:
+            qmp.call("blockdev-del", {"node-name": drive})
+            return
+        except RuntimeError as error:
+            if error.args != (busy,) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.05)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
@@ -504,7 +519,7 @@ def main():
                             serial.sendall(f"eject {path}\n".encode())
                             wait(f"eject {path} state=5")
                         remove("stick")
-                    qmp.call("blockdev-del",{"node-name":drive})
+                    release_disk(qmp, drive)
                     remove("mouse","width=8 directions=15")
                     remove("keyboard",f"keyboards={cycle} mice_xy={cycle}")
                     status=command("xhci")

@@ -1,4 +1,4 @@
-/* Device and first configuration descriptors from the Air7,2 USB tree.
+/* Device and first configuration descriptors from the Air7,2 and Air6,1 USB trees.
  * No strings, MAC addresses, serial numbers or disk contents. Model
  * class requests and xHCI completions up to the SCSI driver boundary. */
 static const uint8_t tree_05e3_0610[]={
@@ -70,6 +70,13 @@ static const struct {
     {3,0,tree_05e3_0626},{3,1,tree_0b95_1790},{3,3,tree_13fe_6300},
     {4,0,tree_05e3_0626},{4,1,tree_346d_5678}
 };
+static bool air61_model;
+static const uint8_t tree_13fe_6700_ss[]={
+    0x12,0x01,0x20,0x03,0x00,0x00,0x00,0x09,0xfe,0x13,0x00,0x67,0x10,0x01,0x01,0x02,
+    0x03,0x01,0x09,0x02,0x2c,0x00,0x01,0x01,0x00,0x80,0x3f,0x09,0x04,0x00,0x00,0x02,
+    0x08,0x06,0x50,0x00,0x07,0x05,0x81,0x02,0x00,0x04,0x00,0x06,0x30,0x03,0x00,0x00,
+    0x00,0x07,0x05,0x02,0x02,0x00,0x04,0x00,0x06,0x30,0x03,0x00,0x00,0x00,
+};
 static unsigned tree_slots,tree_depths;
 static bool tree_nested_ss;
 static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, SLOW_RETRY, DEADLINE_RETRY, FROZEN_RETRY, DEFAULT_SHORT, DEFAULT_CHANGE, DEFAULT_TIMEOUT, IDENTITY_CHANGE, PREFIX_RUNTIME, NESTED_START, NESTED_CHANGE } tree_fault;
@@ -78,6 +85,12 @@ static unsigned tree_first_reads,tree_disables,tree_resets;
 static uint32_t tree_status[16][5];
 
 static const uint8_t *tree_find(unsigned root,uint32_t route) {
+    if(air61_model) {
+        if(root==1 && !route)return tree_05e3_0610;
+        if(root==3 && !route)return tree_05e3_0626;
+        if(root==3 && (route==3 || route==4))return tree_13fe_6700_ss;
+        return NULL;
+    }
     if(tree_fault==NESTED_START && root==2) {
         if(route==1)return tree_13fe_6700;
         if(route==4)return NULL;
@@ -377,6 +390,33 @@ static void test_nested_boot_scan(void) {
     puts("xhci-usb-tree: PASS nested first reset after sibling media, cancelled on upstream replacement");
 }
 
+static void start_usb_tree(bool runtime) {
+    stop_fixture();
+    static uint64_t dcbaa[16];
+    memset(dcbaa,0,sizeof dcbaa);
+    xhci.dcbaa=dcbaa;xhci.max_slots=15;xhci.port_count=4;
+    tree_slots=tree_depths=0;
+    usb_tree_model=true;native_boundary_mmio_hook=tree_doorbell;
+    hotplug_enumerating=runtime;
+    for(unsigned p=0;p<4;p++) {
+        if(!tree_find(p+1,0))continue;
+        uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|((p<2?3u:4u)<<10);
+        *(uint32_t *)(registers+xhci.op_base+port_offset(p))=xhci.ports[p].portsc=state;
+        if(runtime)assert(enumerate_port(p));
+    }
+    if(!runtime)enumerate_boot_tree();
+    hotplug_enumerating=false;
+    if(runtime) {
+        assert(tree_slots==(air61_model?2u:4u) && !hotplug_hub(&xhci.devices[0],xhci.devices[0].hub_insert_after-1));
+        unsigned ports=air61_model?8:24+4*tree_nested_ss;
+        for(unsigned pass=0;pass<ports;pass++) {
+            unsigned i=0;
+            while(i<tree_slots && !hotplug_hub(&xhci.devices[i],UINT64_MAX))i++;
+            assert(i<tree_slots);
+        }
+    }
+}
+
 static void test_usb_tree(void) {
     test_usb_tree_retry();
     test_nested_boot_scan();
@@ -384,28 +424,7 @@ static void test_usb_tree(void) {
         bool runtime=test!=0;
         tree_nested_ss=test==2;
         unsigned extra=tree_nested_ss;
-        stop_fixture();
-        static uint64_t dcbaa[16];
-        memset(dcbaa,0,sizeof dcbaa);
-        xhci.dcbaa=dcbaa;xhci.max_slots=15;xhci.port_count=4;
-        tree_slots=tree_depths=0;
-        usb_tree_model=true;native_boundary_mmio_hook=tree_doorbell;
-        hotplug_enumerating=runtime;
-        for(unsigned p=0;p<4;p++) {
-            uint32_t state=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|((p<2?3u:4u)<<10);
-            *(uint32_t *)(registers+xhci.op_base+port_offset(p))=xhci.ports[p].portsc=state;
-            if(runtime)assert(enumerate_port(p));
-        }
-        if(!runtime)enumerate_boot_tree();
-        hotplug_enumerating=false;
-        if(runtime) {
-            assert(tree_slots==4 && !hotplug_hub(&xhci.devices[0],xhci.devices[0].hub_insert_after-1));
-            for(unsigned pass=0;pass<24+4*extra;pass++) {
-                unsigned i=0;
-                while(i<tree_slots && !hotplug_hub(&xhci.devices[i],UINT64_MAX))i++;
-                assert(i<tree_slots);
-            }
-        }
+        start_usb_tree(runtime);
         assert(tree_slots==11+extra && tree_depths==2+extra && xhci.hubs_seen==6+extra && xhci.hub_ports_powered==24+4*extra);
         assert(xhci.addressed_devices==11+extra && xhci.configured_devices==10+extra && xhci.routed_devices==7+extra);
         unsigned disks=0;
@@ -429,6 +448,29 @@ static void test_usb_tree(void) {
         assert(disks==4);
         usb_tree_model=false;native_boundary_mmio_hook=NULL;
     }
+    /* One physical hub with USB 2 and SuperSpeed branches and two identical disks. */
+    tree_nested_ss=false;
+    air61_model=true;
+    for(unsigned runtime=0;runtime<=1;runtime++) {
+        start_usb_tree(runtime);
+        assert(tree_slots==4 && tree_depths==1 && xhci.hubs_seen==2);
+        assert(xhci.addressed_devices==4 && xhci.configured_devices==4);
+        unsigned routes=0;
+        for(unsigned i=0;i<tree_slots;i++) {
+            struct xhci_device *d=&xhci.devices[i];
+            if(!d->bulk_ep[0].dci)continue;
+            assert(d->vendor_id==0x13fe && d->product_id==0x6700 && d->speed==4);
+            assert(d->port_id==3 && d->route_string==d->hub_port_id);
+            assert(d->hub_port_id==3 || d->hub_port_id==4);
+            routes|=1u<<d->hub_port_id;
+            assert(d->media_pending==runtime && d->boot_media==!runtime);
+            for(unsigned ep=0;ep<2;ep++)assert(d->bulk_ep[ep].packet==1024 && d->bulk_ep[ep].burst==3);
+        }
+        assert(routes==((1u<<3)|(1u<<4)));
+        usb_tree_model=false;native_boundary_mmio_hook=NULL;
+    }
+    air61_model=false;
+    puts("Air6,1: PASS captured 05e3:0610 and 05e3:0626, dual 13fe:6700 SuperSpeed BOT handoff on ports 3/4, boot and insertion");
     struct xhci_device *hub=control_fixture();
     hub->speed=4;hub->hub_ports=4;
     assert(hub_port_live(hub,0x203) && hub_port_live(hub,0x243|USB_SS_CHANGE_LINK_STATE));

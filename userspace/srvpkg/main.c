@@ -1,5 +1,5 @@
 #include <srvros/account_store_session.h>
-#include "package.h"
+#include "repository.h"
 
 #include <srvros/profile_session.h>
 #include <stdio.h>
@@ -60,11 +60,15 @@ static const char *scheduled_updates(const char *home) {
 static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg browse\n"
+          "       srvpkg ca-update --recover-clock\n"
           "       srvpkg system verify|plan|install FILE [FILE ...]\n"
-          "       srvpkg system update|search [TEXT]\n"
-          "       srvpkg system rotate-root VERSION\n"
+          "       srvpkg system update [--recover-clock]\n"
+          "       srvpkg system search [TEXT]\n"
+          "       srvpkg system rotate-root VERSION [--recover-clock]\n"
           "       srvpkg system plan|install --repo PACKAGE-ID [PACKAGE-ID ...]\n"
           "       srvpkg system upgrade [--plan]\n"
+          "       srvpkg system hold|unhold PACKAGE-ID\n"
+          "       srvpkg system holds\n"
           "       srvpkg system auto-update status|refresh-only|plan|check|disable\n"
           "       srvpkg system auto-update enable [--with-dependencies]\n"
           "       srvpkg system remove PACKAGE-ID [PACKAGE-ID ...]\n"
@@ -72,7 +76,8 @@ static int usage(int error) {
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
           "       srvpkg [--source NAME] source|update|search|plan|download|install --repo|list --upgradable|upgrade|auto-refresh|auto-update ...\n"
-          "       srvpkg [--source NAME] rotate-root VERSION\n"
+          "       srvpkg [--source NAME] update --recover-clock\n"
+          "       srvpkg [--source NAME] rotate-root VERSION [--recover-clock]\n"
           "       srvpkg sources | update --all | search --all TEXT | auto-update check --all\n"
           "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
@@ -174,6 +179,12 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (argc == 3 && !strcmp(argv[1], "ca-update") && !strcmp(argv[2], "--recover-clock")) {
+        char *bundle = NULL;
+        const char *error = repo_load_ca(&bundle, CA_RECOVER);
+        free(bundle);
+        return error ? fail(error) : 0;
+    }
     if (argc >= 2 && !strcmp(argv[1], "system")) {
         if (argc < 3) return usage(2);
         const char *error = package_system(argc - 2, argv + 2);
@@ -248,7 +259,9 @@ int main(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "rollback") && !strcmp(argv[2], "--group"))
         return rollback_group(home, argc - 3, argv + 3);
     if ((argc == 3 && !strcmp(argv[1], "rotate-root")) ||
+        (argc == 4 && !strcmp(argv[1], "rotate-root") && !strcmp(argv[3], "--recover-clock")) ||
         ((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
+        (argc == 3 && !strcmp(argv[1], "update") && !strcmp(argv[2], "--recover-clock")) ||
         ((argc == 4 || argc == 5) && !strcmp(argv[1], "auto-rollback") && !strcmp(argv[2], "enable") &&
          ((!strcmp(argv[3], "--on-crash") && (argc == 4 || !strcmp(argv[4], "--coordinated"))) ||
           (!strcmp(argv[3], "--coordinated") && (argc == 4 || !strcmp(argv[4], "--on-crash"))))) ||

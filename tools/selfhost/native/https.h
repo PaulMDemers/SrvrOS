@@ -2,8 +2,15 @@
  * Bound compiler batches and archive updates to fit the live shell. */
 #define GIT "system/git/"
 #define CURL "system/curl/"
+#ifdef SRVRPORTS_GIT
+#define NETCC "/build/portkit-bin/cc"
+#define NETAR "/fat/bin/ar"
+#define GIT_RUNTIME " /build/devkit-alloc.o /build/devkit-stdio.o"
+#else
 #define NETCC "/build/sdk/net/cc"
 #define NETAR "/build/sdk/ar/ar"
+#define GIT_RUNTIME ""
+#endif
 #include "git-lists.h"
 
 static void archive_units(struct list *script,const char *lib,const char *prefix,int start,int end,int step)
@@ -21,7 +28,11 @@ static void prepare_curl(void)
     extract("COPYING",CURL "COPYING");
     for (unsigned i=0;i<entries;i++) {
         struct member *m=&members[i];
-        if (ends(m->name,".h") && (starts(m->name,"include/curl/") || starts(m->name,"lib/")))
+        int library_header=ends(m->name,".h") &&
+            (starts(m->name,"include/curl/") || starts(m->name,"lib/"));
+        int command_input=starts(m->name,"src/") && (ends(m->name,".c") || ends(m->name,".h")) &&
+            strcmp(m->name,"src/curlinfo.c") && strcmp(m->name,"src/tool_hugehelp.c");
+        if (library_header || command_input)
             save(fmt(CURL "%s",m->name),m->data,m->size);
     }
     struct list script={0};
@@ -40,6 +51,8 @@ static void prepare_curl(void)
     put(CURL "build.sh",script.data);
     apply_patch(PORT "curl/srvros.patch",CURL);
     copy(PORT "curl/curl_config.h",CURL "lib/curl_config.h");
+    copy(PORT "curl/cli/main.c",CURL "main.c");
+    copy(PORT "curl/cli/build.sh",CURL "cli.sh");
 }
 
 static void git_zlib(const char *path)
@@ -132,7 +145,7 @@ static void prepare_git(void)
     add(&script,"$cc -o git");
     for (int i=0;i<combined;i++) add(&script," combined%d.o",i);
     add(&script," ../curl/libcurl.a ../mbedtls/libmbedtls.a ../mbedtls/libmbedx509.a "
-        "../mbedtls/libmbedcrypto.a libz.a\n./git --version\n");
+        "../mbedtls/libmbedcrypto.a libz.a" GIT_RUNTIME "\n./git --version\n");
     put(GIT "build.sh",script.data);
 }
 

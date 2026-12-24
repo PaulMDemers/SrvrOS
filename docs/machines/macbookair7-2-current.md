@@ -3,6 +3,17 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 USB integration
+
+Merge `origin/main` at `982163034` into `device/macbookair7-2/usb-writes`
+from `4928cc77b`. Keep the tested nested hub order and three writable
+filesystems alongside the shared VFS node budget, Air6,1 dual-disk
+fixture and QEMU backend release check. The merge uses Ports `63d048a28`,
+Apps `6815962d0` and UI `290014624`. Check host drivers and filesystems,
+then disposable guest disks and the exact Air boot image. Stop on any
+data mismatch or recovery change. Preserve the accepted build and
+Ubuntu default for the next attended check.
+
 ## December 24 ordinary Home hotplug
 
 **All three drives came back writable and Files listed each again.**

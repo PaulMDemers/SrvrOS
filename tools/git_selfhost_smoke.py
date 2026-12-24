@@ -13,7 +13,7 @@ from exfat_test_image import ExfatFixture, check_clean_image
 from git_https_smoke import devices, shell
 from install_devkit_https import read_disk
 from native_system_smoke import boot
-from selfhost_smoke import (command, run_guest, ovmf_args, rebuild,
+from selfhost_smoke import (command, run_guest, ovmf_args, rebuild, rng_devices,
                             usb_session, verify_compilation)
 import selfhost_usb
 
@@ -29,7 +29,8 @@ def git(repo, *args):
 def pins():
     commits = {"": git("", "rev-parse", "HEAD").decode().strip()}
     for path in ("userspace/apps", "userspace/widgets", "ports",
-                 "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib"):
+                 "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib",
+                 "ports/upstream/lua", "ports/upstream/awk"):
         parent = "ports" if path.startswith("ports/") else ""
         name = path.removeprefix(parent+"/")
         commits[path] = git(parent, "rev-parse", commits[parent]+":"+name).decode().strip()
@@ -80,21 +81,27 @@ def verify_checkouts(disk, out, commits):
 def run(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True, exist_ok=False)
-    disk, out = base/"work.exfat", base/"ports.exfat"
+    disk = base/"work.exfat"
+    out = disk if args.single_disk else base/"ports.exfat"
+    work = "/out" if args.single_disk else "/devkit"
+    option = " single" if args.single_disk else ""
     commits = pins()
     for path, commit in commits.items():
         print(commit, path or "SrvrOS", flush=True)
-    # Both data disks start without tools, source trees or trust stores.
-    generate(ROOT/"tools/mk_exfat_image.py", disk, "--work-disk")
-    initialize_metadata(disk)
-    generate(ROOT/"tools/mk_exfat_image.py", out, "--work-disk-1g")
-    extra = devices(disk, args.kvm) + second_device(out)
+    # Start without tools, source trees or trust stores on any data disk.
+    generate(ROOT/"tools/mk_exfat_image.py", disk, "--work-disk-1536m" if args.single_disk else "--work-disk")
+    initialize_metadata(disk, mount=work)
+    extra = devices(disk, args.kvm)
+    if not args.single_disk:
+        generate(ROOT/"tools/mk_exfat_image.py", out, "--work-disk-1g")
+        extra += second_device(out)
     image = base/"srvros.img"
 
     def build(qmp, wait, serial, evidence, output):
         usb_session(output, args.image)
-        command(serial, wait, "mount exfat virtio0 /devkit", b"type=exfat mode=rw", 120)
-        command(serial, wait, "mount exfat virtio1 /out", b"type=exfat mode=rw", 120)
+        command(serial, wait, "mount exfat virtio0 "+work, b"type=exfat mode=rw", 120)
+        if not args.single_disk:
+            command(serial, wait, "mount exfat virtio1 /out", b"type=exfat mode=rw", 120)
         # Keep serial input within the 127-byte monitor line and UART
         # queue. Expand the revision in the guest shell.
         run = shell(wait, serial, output)
@@ -102,31 +109,31 @@ def run(args):
         run("export PATH=/fat/bin:/")
         run("git --version", "git version 2.56.1.srvros")
         run("export revision=" + commits[""])
-        run("git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git /devkit/os",
+        run("git clone --revision=$revision https://github.com/PaulMDemers/SrvrOS.git "+work+"/os",
             timeout=7200)
         serial.sendall(b"exit\n")
         wait(b"srv> ", 30)
-        native = "/fat/bin/sh /devkit/os/tools/selfhost/native/"
+        native = "/fat/bin/sh "+work+"/os/tools/selfhost/native/"
         expected = [oid.encode() for oid in commits.values()]
         expected.extend(git("ports", "rev-parse", commits["ports"]+":"+name).strip()
                         for name in ARCHIVES)
         fetch = git("", "show", commits[""]+":tools/selfhost/native/fetch.sh")
         extra_pins = re.findall(rb"^git clone --revision=([0-9a-f]{40}) ", fetch, re.M)
-        if len(extra_pins) != 3 or not check_program(serial, wait, output, native+"fetch.sh",
+        if len(extra_pins) != 3 or not check_program(serial, wait, output, native+"fetch.sh"+option,
                                                      expected+extra_pins+[b"NATIVE_FETCH_READY"]):
             raise RuntimeError("guest dependency checkout failed")
         print("Verified GitHub clone, submodules and upstream pins", flush=True)
-        if not check_program(serial, wait, output, native+"prepare.sh", []) or b"NATIVE_SDK_READY " not in output:
+        if not check_program(serial, wait, output, native+"prepare.sh"+option, []) or b"NATIVE_SDK_READY " not in output:
             raise RuntimeError("native preparation failed")
         print("Built SDK from native checkouts", flush=True)
         rebuild(wait, serial, output, usb=True, guest_manifests=True)
         command(serial, wait, "run /build/sdk/system/mkiso export-usb", b"USB exported ", 1800)
-        sync_disks(serial, wait, ["/devkit", "/out"])
+        sync_disks(serial, wait, ["/out"] if args.single_disk else ["/devkit", "/out"])
 
     with tempfile.TemporaryDirectory() as tmp:
         run_guest(args.qemu, None, base, Path(tmp), args.image.resolve(), build,
                   "3072M", usb_boot=True, extra_devices=extra)
-    for volume in disk, out:
+    for volume in dict.fromkeys((disk, out)):
         print(check_clean_image(volume), flush=True)
     verify_checkouts(disk, out, commits)
     with read_disk(out) as fs:
@@ -138,7 +145,7 @@ def run(args):
 
 
 def check_onboard_clone(args, image, logs, revision):
-    """Run Git from the rebuilt USB with only volatile storage available."""
+    """Run Git and curl from the rebuilt USB with only volatile storage available."""
     logs.mkdir()
 
     def test(qmp, wait, serial, evidence, output):
@@ -151,6 +158,14 @@ def check_onboard_clone(args, image, logs, revision):
             timeout=900)
         run("cd /build/cjson")
         run("git rev-parse HEAD", revision)
+        run("export source=https://raw.githubusercontent.com/DaveGamble/cJSON")
+        run("curl -q -fsS -o /build/raw $source/$revision/LICENSE", timeout=240)
+        run("cmp /build/raw LICENSE")
+        # Use just the first unrelated root for a negative certificate check.
+        cert = ROOT/"initramfs/etc/ssl/certs/ca-certificates.crt"
+        lines = cert.read_bytes().splitlines().index(b"-----END CERTIFICATE-----") + 1
+        run(f"head -n {lines} /etc/ssl/certs/ca-certificates.crt > /build/one.crt")
+        run("curl -q -fsS --cacert /build/one.crt -o /build/bad $source/$revision/LICENSE", status=60)
         serial.sendall(b"exit\n")
         wait(b"srv> ", 30)
         command(serial, wait, "fsck /build", b"leaks=0 fat=0 errors=0 ok", 180)
@@ -158,7 +173,7 @@ def check_onboard_clone(args, image, logs, revision):
     with tempfile.TemporaryDirectory() as tmp:
         run_guest(args.qemu, None, logs, Path(tmp), image, test, "3072M",
                   usb_boot=True, extra_devices=devices(None, args.kvm))
-    print("Rebuilt USB cloned pinned cJSON without data disks", flush=True)
+    print("Rebuilt USB cloned cJSON and checked curl TLS with no data disks", flush=True)
 
 
 def verify_refresh_image(image, output, reference=None):
@@ -181,6 +196,9 @@ def verify_refresh_image(image, output, reference=None):
     if (b"/etc/ssl/certs/ca-certificates.crt" not in live.read("bin/git") or
             b"SELFHOST_GIT_HTTPS" not in output.splitlines()):
         raise RuntimeError("missing onboard Git HTTPS build or system trust path")
+    if (b"/etc/ssl/certs/ca-certificates.crt" not in live.read("bin/curl") or
+            b"SELFHOST_CURL_HTTPS" not in output.splitlines()):
+        raise RuntimeError("missing onboard curl build or system trust path")
     for program in ("bin/srvpkg", "bin/ca-refresh", "bin/system-update"):
         if b"TLS handshake or certificate verification failed" not in live.read(program):
             raise RuntimeError("missing HTTPS client in "+program)
@@ -220,6 +238,7 @@ def refresh_smoke(serial, wait):
     wait(b" $ ", 30)
     for line, marker in (
         ("/fat/bin/git --version", b"git version 2.56.1.srvros"),
+        ("/fat/bin/curl -q --version", b"curl 8.24.0"),
         ("service ca-refresh check-config", b"ca-refresh config ok"),
         ("service system-update check-config", b"system-update config ok"),
         ("cat /etc/ssl/NOTICE", digest),
@@ -245,7 +264,7 @@ def boot_image(args, image, logs):
         usb_session(output, image)
         refresh_smoke(serial, wait)
         boot(qmp, wait, serial, evidence, output)
-    flags = [*(["-accel", "kvm"] if args.kvm else []), *ovmf_args(), "-nic", "none"]
+    flags = [*(["-accel", "kvm"] if args.kvm else []), *ovmf_args(), *rng_devices(), "-nic", "none"]
     with tempfile.TemporaryDirectory() as tmp:
         run_guest(args.qemu, None, logs, Path(tmp), image, test, "2048M",
                   usb_boot=True, extra_devices=flags)
@@ -256,6 +275,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("image", type=Path)
     p.add_argument("evidence", type=Path)
+    p.add_argument("--single-disk", action="store_true",
+                   help="clone all sources and export the image on one fresh 1.5 GiB volume at /out")
     p.add_argument("--reference", type=Path, help="optional SDK for comparison after shutdown only")
     p.add_argument("--qemu", default="qemu-system-x86_64")
     p.add_argument("--kvm", action="store_true")

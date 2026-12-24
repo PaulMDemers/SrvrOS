@@ -219,31 +219,28 @@
  #include "pro81_sdxc_pio.inc"
 --- a/kernel/kernel/src/drivers/xhci.c
 +++ b/kernel/kernel/src/drivers/xhci.c
-@@ -4393,14 +4393,13 @@
-             return false;
-         }
--        *child = (struct xhci_device) {
--            .present = true,
--            .port_id = hub->port_id,
--            .parent_slot_id = hub->slot_id,
--            .hub_port_id = port,
--            .speed = hub_status_speed(status),
--            .ep0_max_packet = default_ep0_packet_for_speed(hub_status_speed(status)),
--            .route_string = route,
--            .slot_type = root_port_slot_type(hub->port_id),
--        };
-+        memset(child, 0, sizeof(*child));
+@@ -4378,10 +4378,14 @@
+ 
+     uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+-    *child=(struct xhci_device){
+-        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
+-        .hub_port_id=port,.hub_port_status=status,.speed=speed,
+-        .ep0_max_packet=default_ep0_packet_for_speed(speed),
+-        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
+-    };
++    memset(child, 0, sizeof(*child));
 +child->present = true;
 +child->port_id = hub->port_id;
 +child->parent_slot_id = hub->slot_id;
 +child->hub_port_id = port;
-+child->speed = hub_status_speed(status);
-+child->ep0_max_packet = default_ep0_packet_for_speed(hub_status_speed(status));
++child->hub_port_status = status;
++child->speed = speed;
++child->ep0_max_packet = default_ep0_packet_for_speed(speed);
 +child->route_string = route;
 +child->slot_type = root_port_slot_type(hub->port_id);
-         xhci.routed_devices++;
-         if (!enumerate_device(child)) {
-@@ -4817,12 +4816,11 @@
+     xhci.routed_devices++;
+     return enumerate_device(child);
+@@ -4861,12 +4865,11 @@
      }
      uint8_t speed = (uint8_t)port_speed(portsc);
 -    *device = (struct xhci_device) {
@@ -263,7 +260,7 @@
 +device->slot_type = root_port_slot_type((uint8_t)(port_index + 1));
      return enumerate_device(device);
  }
-@@ -4869,6 +4867,10 @@
+@@ -4913,6 +4916,10 @@
      struct xhci_device *device=allocate_device_record();
      if(!device)return "record-unavailable";
 -    *device=(struct xhci_device){.present=true,.port_id=old->port_id,.speed=old->speed,
@@ -276,34 +273,13 @@
 +device->slot_type = root_port_slot_type(old->port_id);
      trial->replacement=device;
      uint16_t length=0;
-@@ -5038,5 +5040,5 @@
+@@ -5082,5 +5089,5 @@
      if(xhci_init_attempted)return;
      xhci_init_attempted=true;
 -    xhci = (struct xhci_state) { .stage = "find-controller", .handoff = "not-attempted" };
 +    memset(&xhci,0,sizeof xhci); xhci.stage="find-controller"; xhci.handoff="not-attempted";
      xhci.pci = find_xhci_controller();
      if (xhci.pci == 0) {
---- a/kernel/kernel/src/drivers/xhci_hotplug.inc
-+++ b/kernel/kernel/src/drivers/xhci_hotplug.inc
-@@ -113,8 +113,14 @@
-         struct xhci_device *d=allocate_device_record();
-         if(!d || !reset_connected_hub_port(hub,port,status,&status,0))return true;
--        *d=(struct xhci_device){.present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
--            .hub_port_id=port,.speed=hub_status_speed(status),.hub_port_status=status,
--            .ep0_max_packet=default_ep0_packet_for_speed(hub_status_speed(status)),
--            .route_string=route,.slot_type=root_port_slot_type(hub->port_id)};
-+        memset(d, 0, sizeof(*d));
-+d->present = true;
-+d->port_id = hub->port_id;
-+d->parent_slot_id = hub->slot_id;
-+d->hub_port_id = port;
-+d->speed = hub_status_speed(status);
-+d->hub_port_status = status;
-+d->ep0_max_packet = default_ep0_packet_for_speed(hub_status_speed(status));
-+d->route_string = route;
-+d->slot_type = root_port_slot_type(hub->port_id);
-         xhci.routed_devices++;
-         hotplug_enumerating=true;
 --- a/kernel/kernel/src/drivers/xhci_rtl8822bu_desktop.inc
 +++ b/kernel/kernel/src/drivers/xhci_rtl8822bu_desktop.inc
 @@ -443,7 +443,14 @@
@@ -335,7 +311,7 @@
          /* The destination already owns a checksummed name run. Reuse its
 --- a/kernel/kernel/src/main.c
 +++ b/kernel/kernel/src/main.c
-@@ -4720,4 +4720,5 @@
+@@ -4724,4 +4724,5 @@
          boot_set_framebuffer_quiet(false);
          console_clear();
 +        console_write("srvros: native TinyCC kernel\n");
@@ -537,12 +513,12 @@
 +#define syscall4 srv_syscall4
  static size_t strlen(const char *text) {
      size_t length = 0;
-@@ -525,4 +498,5 @@
+@@ -546,4 +519,5 @@
  
  static int system_main(void) {
 +    write_text("init: guest-built system\n");
-     int log_fd = open_init_log();
-     uint64_t status = 0;
+     if (!recover_system_packages()) {
+         write_text("init: services stopped. Inspect the volume and run srvpkg system recover before reboot.\n");
 --- a/system/userspace/profile/memory.c
 +++ b/system/userspace/profile/memory.c
 @@ -1,3 +1,4 @@
@@ -557,6 +533,17 @@
 +#include "expr.h"
  #include <unistd.h>
  #include <errno.h>
+--- a/system/userspace/srvpkg/browser.c
++++ b/system/userspace/srvpkg/browser.c
+@@ -10,5 +10,7 @@
+ #include <srvros/sys.h>
+ #include <pthread.h>
+-#include <stdatomic.h>
++typedef volatile int atomic_int;
++#define atomic_store_explicit(p,x,o) __atomic_store_n(p,x,o)
++#define atomic_load_explicit(p,o) __atomic_load_n(p,o)
+ #include <stdio.h>
+ #include <stdlib.h>
 --- a/system/userspace/srvpkg/review.c
 +++ b/system/userspace/srvpkg/review.c
 @@ -8,5 +8,7 @@

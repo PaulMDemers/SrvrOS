@@ -1223,17 +1223,12 @@ int putchar_unlocked(int c) {
     return fputc(c, stdout);
 }
 
-int getc(FILE *stream) {
+/* Caller holds the stream lock and has successfully called prepare_read. */
+static int read_char_locked(FILE *stream) {
     unsigned char c;
-    flockfile(stream);
-    if (prepare_read(stream) < 0) {
-        funlockfile(stream);
-        return EOF;
-    }
     if (stream->has_unget) {
         stream->has_unget = 0;
         advance_position(stream, 1);
-        funlockfile(stream);
         return stream->unget;
     }
 
@@ -1251,20 +1246,17 @@ int getc(FILE *stream) {
                 } else {
                     stream->error = 1;
                 }
-                funlockfile(stream);
                 return EOF;
             }
         }
         c = stream->buffer[stream->read_pos++];
         advance_position(stream, 1);
-        funlockfile(stream);
         return c;
     }
 
     ssize_t got = read(stream->fd, &c, 1);
     if (got == 1) {
         advance_position(stream, 1);
-        funlockfile(stream);
         return c;
     }
     if (got == 0) {
@@ -1272,8 +1264,14 @@ int getc(FILE *stream) {
     } else {
         stream->error = 1;
     }
-    funlockfile(stream);
     return EOF;
+}
+
+int getc(FILE *stream) {
+    flockfile(stream);
+    int result = prepare_read(stream) < 0 ? EOF : read_char_locked(stream);
+    funlockfile(stream);
+    return result;
 }
 
 int fgetc(FILE *stream) {
@@ -1862,14 +1860,29 @@ char *fgets(char *text, int size, FILE *stream) {
         return 0;
     }
     flockfile(stream);
-    int used = 0;
-    while (used + 1 < size) {
-        int c = getc(stream);
-        if (c == EOF) {
-            break;
+    if (size == 1 || prepare_read(stream) < 0) {
+        funlockfile(stream);
+        return 0;
+    }
+    size_t used = 0, capacity = (size_t)size - 1;
+    while (used < capacity) {
+        if (!stream->has_unget && stream->read_pos < stream->read_len) {
+            const unsigned char *start = stream->buffer + stream->read_pos;
+            size_t take = stream->read_len - stream->read_pos;
+            if (take > capacity - used) take = capacity - used;
+            const unsigned char *newline = memchr(start, '\n', take);
+            if (newline) take = (size_t)(newline - start) + 1;
+            memcpy(text + used, start, take);
+            stream->read_pos += take;
+            advance_position(stream, take);
+            used += take;
+        } else {
+            /* Pushback, refills and unbuffered reads follow getc exactly. */
+            int c = read_char_locked(stream);
+            if (c == EOF) break;
+            text[used++] = (char)c;
         }
-        text[used++] = (char)c;
-        if (c == '\n') {
+        if (text[used - 1] == '\n') {
             break;
         }
     }
