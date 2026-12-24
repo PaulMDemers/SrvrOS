@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 
 import pro112_fence
 import pro112_reset_audit
@@ -62,7 +63,66 @@ def ubuntu(run, before, after, baseline, service):
     return "matched"
 
 
-def verify(root):
+class PayloadAudit:
+    """Recheck local archives without following paths from the trial records."""
+
+    def __init__(self, archive):
+        import hardware_boot
+        self.boot = hardware_boot
+        self.observed = runpy.run_path(str(Path(__file__).with_name("trial")))["observed_receipts"]
+        self.archive = archive
+        self.verified = {}
+        self.candidates = set()
+        self.recovery = None
+        self.starts, self.returns = set(), set()
+        self.missing = []
+
+    def payload(self, release, digest, volume):
+        require(self.boot.RELEASE_RE.fullmatch(release), "invalid archive release")
+        if release not in self.verified:
+            path = self.archive / release
+            manifest = self.boot.verify_files(path, release)
+            self.verified[release] = (manifest, self.boot.digest(path / "manifest.json"))
+        manifest, actual = self.verified[release]
+        require(actual == digest and manifest["git_dirty"] is False and
+                manifest["config_version"] == "ram-usb-v1-retina-desktop-" + volume,
+                "wrong archived manifest, source state or workspace")
+        return manifest
+
+    def record(self, run, returned, data, live, replay):
+        release, recovery = run["release"], run["recovery_release"]
+        require(run["phase"] == "verified_installed_unarmed" and run["ubuntu_default_verified"] is True and
+                run["firmware_order"] == "BootOrder: 0000,0080" and run["next_entry"] is None and
+                run["boot_next"] is None and recovery != release and self.recovery in (None, recovery),
+                "inconsistent recovery or boot selection")
+        manifest = self.payload(release, run["qualification_manifest_sha256"], run["workspace_uuid"])
+        require(manifest["git_head"] == run["source"] == run["qualification_source"], "unmatched source")
+        self.payload(recovery, run["recovery_manifest_sha256"], run["workspace_uuid"])
+        # A return boot can be the next trial's starting boot, but cannot
+        # serve as proof of two returns. Check each direction separately.
+        require(run["prior_boot_id"] not in self.starts and returned not in self.returns,
+                "reused Ubuntu start or return")
+        markers = run["expected_receipts"]
+        require(markers and len(set(markers)) == len(markers) and
+                {"exit.log", "pro112-fence:", "pro112-fence-end:"} <= set(markers), "incomplete receipt list")
+        actual = self.observed(markers, data)
+        for saved in (live, replay):
+            require(saved.keys() == actual.keys() and all(saved[k] is v for k, v in actual.items()),
+                    "changed receipt results")
+        self.starts.add(run["prior_boot_id"])
+        self.returns.add(returned)
+        self.recovery = recovery
+        self.candidates.add(release)
+        absent = [key for key, found in actual.items() if not found]
+        if absent:
+            self.missing.append(dict(release=release, missing=absent))
+
+    def report(self):
+        return dict(candidates=len(self.candidates), recovery=self.recovery, returns=len(self.returns),
+                    complete_marker_sets=len(self.returns) - len(self.missing), incomplete=self.missing)
+
+
+def verify(root, payloads=None):
     def read(name):
         return json.loads((root / name).read_text())
 
@@ -81,36 +141,47 @@ def verify(root):
     snapshots = live["snapshots"]
     require(snapshots == replay["snapshots"] and set(snapshots) ==
             {"boot.log", "exit.log", "ecam.log", "window.log"}, "inconsistent snapshots")
+    logs = {}
     for name, saved in snapshots.items():
         data = (folder / name).read_bytes()
+        logs[name] = data
         require(len(data) == saved["bytes"] and hashlib.sha256(data).hexdigest() == saved["sha256"],
                 "changed archived " + name)
     service = [read(n) for n in ("host-return.json", "auto-return.json") if (root / n).exists()]
     require(len(service) <= 1, "ambiguous return service evidence")
     before = read("linux-before.json") if (root / "linux-before.json").exists() else None
-    verdict = ubuntu(run, read("ubuntu-before.json"), read("ubuntu-after.json"), before,
+    after = read("ubuntu-after.json")
+    verdict = ubuntu(run, read("ubuntu-before.json"), after, before,
                      service[0] if service else None)
     row = pro112_fence.verify(folder)
     require(row["sample"]["session"] == session, "wrong native session")
+    if payloads is not None:
+        payloads.record(run, after["boot_id"], logs, live["observed_receipts"], replay["observed_receipts"])
     return row, verdict
 
 
-def audit(roots):
+def audit(roots, archive=None):
+    payloads = PayloadAudit(archive) if archive is not None else None
     records, verdicts, gaps, elapsed = [], Counter(), [], []
     for root in roots:
-        row, verdict = verify(root)
+        row, verdict = verify(root, payloads)
         gap, total = timing(row)
         records.append(row)
         verdicts[verdict] += 1
         gaps.append(gap)
         elapsed.append(total)
-    return dict(native=pro112_reset_audit.summarize(records), ubuntu_pci_pairs=len(records),
-                service_receipts=dict(verdicts), last_remapper_read_to_fence_entry_us=[min(gaps), max(gaps)],
-                last_remapper_read_to_exit_check_us=[min(elapsed), max(elapsed)],
-                post_fence_remapper_observed=False, independent_reset_observed=False)
+    result = dict(native=pro112_reset_audit.summarize(records), ubuntu_pci_pairs=len(records),
+                  service_receipts=dict(verdicts), last_remapper_read_to_fence_entry_us=[min(gaps), max(gaps)],
+                  last_remapper_read_to_exit_check_us=[min(elapsed), max(elapsed)],
+                  post_fence_remapper_observed=False, independent_reset_observed=False)
+    if payloads is not None:
+        result["payloads"] = payloads.report()
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", nargs="+", type=Path)
-    print(json.dumps(audit(parser.parse_args().runs), indent=2))
+    parser.add_argument("--payloads", type=Path, help="also verify candidate and recovery archives and replay markers")
+    args = parser.parse_args()
+    print(json.dumps(audit(args.runs, args.payloads), indent=2))

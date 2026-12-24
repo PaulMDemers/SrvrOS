@@ -92,3 +92,48 @@ class ReturnAudit(unittest.TestCase):
             (logs / "boot.log").write_bytes(b"exit.log")
             with self.assertRaisesRegex(ValueError, "changed archived"):
                 audit.audit([d])
+
+    def test_archive_payloads_and_missing_markers(self):
+        history = audit.PayloadAudit(Path("fixtures"))
+        recovery = "e"*16
+        run = dict(self.run, phase="verified_installed_unarmed", ubuntu_default_verified=True,
+                   firmware_order="BootOrder: 0000,0080", next_entry=None, boot_next=None,
+                   recovery_release=recovery, qualification_manifest_sha256="a"*64,
+                   qualification_source=self.run["source"], recovery_manifest_sha256="e"*64,
+                   expected_receipts=["exit.log", "pro112-fence:", "pro112-fence-end:", "pro112-ccinfo:"])
+        manifest = dict(git_dirty=False, git_head=run["source"],
+                        config_version="ram-usb-v1-retina-desktop-12345678")
+        data = {"exit.log": b"pro112-fence: writes=1\npro112-fence-end: held=1\n"}
+        receipts = {k: k != "pro112-ccinfo:" for k in run["expected_receipts"]}
+        returned = self.after["boot_id"]
+
+        def record(candidate=run, end=returned, live=receipts, replay=receipts):
+            history.record(candidate, end, data, live, replay)
+
+        with patch.object(history.boot, "verify_files", return_value=manifest) as files, patch.object(
+                history.boot, "digest", side_effect=lambda p: p.parent.name * 4):
+            for key, value in (("release", "../bad"), ("recovery_release", run["release"]),
+                               ("workspace_uuid", "12345679"), ("qualification_source", "f"*40),
+                               ("qualification_manifest_sha256", "b"*64), ("recovery_manifest_sha256", "d"*64),
+                               ("next_entry", "once"), ("boot_next", "0001"), ("ubuntu_default_verified", False),
+                               ("phase", "unknown"), ("expected_receipts", ["exit.log"])):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    record(dict(run, **{key: value}))
+            for changed in ({}, dict(receipts, **{"pro112-ccinfo:": True}), {**receipts, "exit.log": 1}):
+                with self.assertRaisesRegex(ValueError, "receipt results"):
+                    record(live=changed)
+                with self.assertRaisesRegex(ValueError, "receipt results"):
+                    record(replay=changed)
+            record()
+            self.assertEqual(history.report()["incomplete"], [dict(release=run["release"], missing=["pro112-ccinfo:"])])
+            second = dict(run, prior_boot_id=returned)
+            third = returned[:-1] + "3"
+            for candidate, end in ((run, third), (second, returned)):
+                with self.assertRaisesRegex(ValueError, "reused Ubuntu"):
+                    record(candidate, end)
+            data["exit.log"] += b"pro112-ccinfo: pass=0\n"
+            complete = dict.fromkeys(receipts, True)
+            record(second, third, complete, complete)
+            self.assertEqual(files.call_count, 2)
+            self.assertEqual(history.report()["complete_marker_sets"], 1)
+            self.assertEqual(history.report()["returns"], 2)
