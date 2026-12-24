@@ -57,8 +57,8 @@ sync
 
 This creates `/out/srvros.img` exclusively. A failed export can leave a
 partial file. The boot drive stays read-only. The image uses 512-byte
-sectors with its backup GPT at the end of the 208 MiB disk. Booting on a
-larger physical device has not been tested.
+sectors with its backup GPT at the end of the 208 MiB disk. For a larger
+physical device, use the writer below to relocate the backup GPT.
 
 ## Write a second USB drive directly in SrvrOS
 
@@ -122,7 +122,10 @@ tools/host-env.sh make run-selfhost-usb SELFHOST_KVM=1 \
 
 The image includes the same tools, sources and monitor command. To repeat
 the copy, boot it with `run-selfhost-usb-write` and select a fresh second
-drive. Only the emulated xHCI USB path has been tested.
+drive. The [Air6,1 trial](machines/macbookair6-1.md#attended-usb-boot-through-ubuntu-grub)
+also tested a local build with SuperSpeed hub support on physical media.
+The operator reported both sticks booted individually. Ubuntu verified
+every written byte on each stick.
 
 ## Rehearse a USB drive's exact capacity
 
@@ -159,7 +162,10 @@ current hub trial uses `~/Desktop/test-srvros-hub`. The older
 `test-srvros-usb` shortcut belongs to another pair. Neither internal
 SrvrOS recovery entry starts this self-hosted USB image.
 
-1. Mark the drives. Keep the boot stick and blank target attached,
+1. Use `~/Desktop/test-srvros-hub --identify` to see the original and
+   second stick by hub port. If the ports are unmarked, safely eject one
+   in Ubuntu, remove it and run the command again. Label the sticks.
+   Keep the boot stick and blank target attached,
    disconnect unrelated storage, connect AC and save open work.
    Close USB file manager windows. Run the launcher as the ordinary
    desktop user in Ubuntu Terminal. It requests local authentication
@@ -186,9 +192,11 @@ SrvrOS recovery entry starts this self-hosted USB image.
 5. After shutdown remove the seed. The second stick has the same FAT UUID.
    Select **SrvrOS USB trial** manually in GRUB within five seconds.
    Photograph `block`, `fsck /build` and `fsck /fat`, then type `reboot`.
-   Ubuntu is the default. With only the second stick attached, run the
-   launcher again to remove the trial entry, verify all written ranges and
-   record the observed boot separately from the byte comparison.
+   Ubuntu is the default. Back in Ubuntu the launcher accepts either the
+   second stick alone or both known sticks for verification. It checks all
+   written ranges by serial number, removes the trial entry and records
+   the observed boot separately. With two matching volumes it never arms
+   a new boot. Both copies carry the same label and filesystem ID.
 6. After failure run `~/Desktop/test-srvros-hub --report` to save the last
    stage and remove the trial entry. Use `--cleanup` for cleanup alone.
    These commands only remove a matching managed include and selection.

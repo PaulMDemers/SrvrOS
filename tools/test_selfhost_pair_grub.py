@@ -1,5 +1,8 @@
 """No privileges or attached drives required. Never changes the host GRUB."""
+import contextlib
+import io
 import json
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -61,6 +64,41 @@ class TestUsbGrub(unittest.TestCase):
         with patch.object(trial, "output", return_value=json.dumps({"blockdevices": [internal]*2})):
             with self.assertRaisesRegex(RuntimeError, "Duplicate"):
                 trial.inventory(CONFIG)
+
+    def test_pair_return_only(self):
+        # The kernel may reverse Linux disk names across the reboot.
+        def stick(name, serial):
+            part = dict(name=name+"1", type="part", start=2048, size=206 << 20,
+                        partuuid="esp", fstype="vfat", uuid=CONFIG["esp_uuid"])
+            return dict(type="disk", tran="usb", serial=serial, name=name,
+                        rm=True, ro=False, size=CONFIG["sectors"]*512, mountpoints=[],
+                        children=[part], **{"log-sec": 512})
+
+        config = dict(CONFIG, esp_partuuid="esp")
+        seed, target = stick("sdc", "seed"), stick("sdb", "dest")
+
+        def inventory(*disks):
+            with (patch.object(trial, "output", return_value=json.dumps({"blockdevices": disks})),
+                  patch.object(Path, "read_text", return_value="3")):
+                return trial.inventory(config)
+
+        self.assertEqual(trial.plan(config, inventory(target, seed)), "return")
+        self.assertEqual(trial.plan(config, inventory(target)), "return")
+        with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+            inventory(seed, target, dict(type="disk", tran="sata", uuid=config["esp_uuid"]))
+        target.update(children=[], fstype=None, uuid=None)
+        self.assertEqual(trial.plan(config, inventory(target, seed)), "start")
+        with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+            inventory(seed, target, dict(type="disk", tran="sata", uuid=config["esp_uuid"]))
+
+    def test_identification(self):
+        path = Path("/sys/devices/usb2/2-2/2-2.3/2-2.3:1.0/host0/block/sdb")
+        text = io.StringIO()
+        with patch.object(Path, "resolve", return_value=path), contextlib.redirect_stdout(text):
+            routes = trial.describe(CONFIG, {"dest": dict(name="sdb", layout="image")}, True)
+        self.assertIn("Original stick is disconnected", text.getvalue())
+        self.assertIn("Second stick on hub port 3", text.getvalue())
+        self.assertIn("Keep dest on hub port 3", trial.card(CONFIG, routes=routes))
 
     def test_one_shot(self):
         for failure in ("none", "arm", "inventory", "reboot"):

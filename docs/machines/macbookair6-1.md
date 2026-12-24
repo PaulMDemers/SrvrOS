@@ -2,18 +2,39 @@
 
 ## Attended USB boot through Ubuntu GRUB
 
-On December 24 the operator reached GRUB and saw no USB entry. The
-Option-based launcher had verified the two drives but had never added
-one. Both existing SrvrOS entries select internal releases. Ubuntu
-returned with an empty next entry and unchanged recovery manifests.
-The launch and return records are under the local Air6,1 trial directory
-`usb-hub-20261224`. No SrvrOS boot or physical hub transfer was proved.
+### Physical return on December 24
 
-Scope on `7ee349d83` is the two-drive launcher and its Ubuntu GRUB
-checks. Test a separate chainloader entry against the rehearsed USB
-image, preserve both internal entries and Ubuntu's default, and stop
-on ambiguous media or a pending selection. The next hardware checkpoint
-is the GRUB USB handoff and the SrvrOS monitor's two-drive listing.
+The operator reported a successful build and write through the Genesys
+Logic SuperSpeed hub and clean tests booting each drive separately.
+The one-shot GRUB trial used launcher `8d583b1c9`. It booted the local
+self-hosting image with the five hub driver changes from `1d000c37b`
+and the corresponding TinyCC adaptation. The image SHA-256 was
+`289cca43116e797be0f35900e10c6eed86d70709748d593a3445359c4604af67`.
+This result applies to the trial build on this unit. Booting through
+the Apple Option picker remains unverified.
+
+Ubuntu matched the launch to a new boot ID. The original on hub port 4
+and the second stick on port 3 had exchanged Linux names. The second
+stick was blank across the write ranges before the trial. On return,
+both 121145344-sector sticks matched all 218,103,808 written bytes of
+the capacity-adjusted image, including both GPTs. Both FAT checks passed.
+The EFI loader, kernel, initramfs and Limine configuration on each drive
+matched the reference. The physical boot observations are the operator's.
+No guest serial capture was available. The GRUB selection cleared, the
+matching trial include was removed, Ubuntu remained first and both
+internal release manifests passed. Local evidence in `usb-hub-20261224`
+includes `20261224-013352-834169.json`, `return-013352-020243.json`
+and `post-return-check.log`.
+
+The launcher now identifies the two roles by serial and reports hub
+ports. Both sticks may be attached for collection. Only one matching
+EFI volume is allowed when starting a new trial.
+
+### Earlier attempt and rehearsal
+
+The December 24 Option-based launcher verified both drives but did not
+create a GRUB USB entry. The operator saw only the internal choices and
+returned to Ubuntu without confirming an external boot.
 
 The [updated launcher](../tools/selfhost_pair_trial.py) was rehearsed
 with the installed Ubuntu GRUB EFI binary, the host's custom include and
