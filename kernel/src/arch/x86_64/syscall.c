@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "../../drivers/pro121_home_scan.h"
+#endif
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
 #include "../../drivers/air62_input.h"
 #endif
@@ -2837,6 +2840,9 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0) |
         (display_present_pro112_desktop() ? 0x80ull : 0);
+#ifdef SRVROS_PRO121_HOME_SCAN
+    if(pro121_home_hints() && !(copy.flags&0xf0ull))copy.flags|=0x100ull;
+#endif
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
 }
@@ -2990,6 +2996,17 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_UPLOAD
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(!row && scale==1 && pro121_home_hints() &&
+           gui_server_is_owner(pid) && console_framebuffer_muted_by(pid)) {
+            int hint=pro121_home_try(pid,x,y,width,height);
+            if(hint) {
+                if(kernel && previous!=kernel)vmm_switch_address_space(previous);
+                kfree(copy);
+                return hint;
+            }
+        }
+#endif
 #ifdef SRVROS_PRO121_JITTER
         jitter_mask_begin(JITTER_BLIT);
 #endif
@@ -2999,6 +3016,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #endif
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(scale==1 && row+rows==height)pro121_home_done(pid);
 #endif
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)
         if(ok && kernel && previous)air62_input_poll(AIR62_UPLOAD);
@@ -3035,6 +3055,17 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
     struct srv_gfx_blit_rect request;
     if (abi_user_struct_size(user_request, sizeof(request), SRV_ABI_VERSION) != sizeof(request) ||
         !copy_from_user(&request, user_request, sizeof(request))) return -1;
+#ifdef SRVROS_PRO121_HOME_SCAN
+    /* The desktop may declare its nonempty rectangles, never a scanline or
+     * register address. Ordinary and scaled blits have their original ABI. */
+    if(request.x>=0x44534c41 && request.x<=0x44534c50 && !request.y &&
+       !request.width && !request.height && !request.pixels && !request.stride) {
+        uint64_t pid;
+        if(!gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+           !console_framebuffer_muted_by(pid))return -1;
+        return pro121_home_begin(pid,(unsigned)(request.x-0x44534c40));
+    }
+#endif
     return syscall_gfx_blit_copy(request, 1);
 }
 
