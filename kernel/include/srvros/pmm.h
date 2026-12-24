@@ -16,6 +16,7 @@ enum pmm_frame_tag {
     PMM_FRAME_USER,
     PMM_FRAME_KERNEL_STACK,
     PMM_FRAME_DMA,
+    PMM_FRAME_DMA_PINNED, /* DMA broker only. Ordinary frees refuse these frames. */
 };
 
 void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_offset);
