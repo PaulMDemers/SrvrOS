@@ -13964,3 +13964,15 @@ All six allocations returned without GPU binding, wake, mapping writes,
 reset, hardware retirement or flips. Both samples showed translation
 off and the SSD engines running without commands in flight. Wi-Fi stayed
 fenced. The eleven-boot offline review remains blocked with zero grants.
+
+### 2026-12-23 · Complete CPU update comparison scope
+
+Starting at `31d02bb8a` with unchanged pins after reviewing origin/main
+`a26ab96ac` and active work including #681, #672, #671 and #669.
+Benchmark the unmodified Broadwell whole-tile RAM routine against
+selective line tracking, copying and flushing from a prepared linear
+raster in a separate passive diagnostic. Compare complete CPU costs
+in both orders. Test host coverage and disposable Q35 failure paths,
+then stage one trial with automatic Ubuntu return. Keep the real
+desktop, display, GPU mappings, wake, reset, retirement, VT-d, SSD,
+Wi-Fi fence, scheduling and USB timing unchanged.
