@@ -14277,3 +14277,14 @@ in both samples. Wi-Fi stayed fenced. The offline review now verifies
 15 distinct boots with zero grants. Device visibility, reader retirement
 and continuous ownership remain unproven.
 All 54 related offline replay and refusal tests passed.
+
+### 2026-12-24 · Standard Home scanline integration scope
+
+Starting at 3f3fda302 after reviewing origin/main 7ee349d83 and
+#672, #671, #681 and #669. Integrate the Pro Home hotkeys and ordinary
+session from 4a570cf33 with the matched apps 0f24b0aacbbc, widgets
+4c05fc09ce10 and ports d1868d11259b. Replay oversized motion before
+selecting bounds. Limit changes to this Pro's Home recipe, read-only
+scanline observation, desktop uploads, tests and staging. Keep the
+shared 10 ms allowance and ordinary fallback. No changes to production
+scheduling, timers, USB, PSR, SSD, Wi-Fi fence, VT-d or GPU permissions.
