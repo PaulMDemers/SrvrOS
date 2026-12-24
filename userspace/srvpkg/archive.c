@@ -1,6 +1,6 @@
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
-#include "package.h"
+#include "repository.h"
 #include "vendor/monocypher-ed25519.h"
 
 #include <srvros/sha256.h>
@@ -158,15 +158,15 @@ static int trusted_key(int directory, const char *id, unsigned char raw[32], cha
 }
 
 const char *package_policy(const char *home, const char *path, const char *expected) {
-    char *text = malloc(SRV_PUBLISHER_LIMIT + 1), *old = malloc(SRV_PUBLISHER_LIMIT + 1);
+    char *text = malloc(SRV_FEED_LIMIT + 1), *old = malloc(SRV_FEED_LIMIT + 1);
     char digest[65], id[65], name[80], publisher[64];
     unsigned char raw[32];
     int keys = -1, lock = -1;
     const char *error = "Invalid profile publisher policy.";
     struct srv_publisher_selection selection;
-    if (!text || !old || !package_read_record(AT_FDCWD, path, text, SRV_PUBLISHER_LIMIT + 1)) goto done;
+    if (!text || !old || !package_read_record(AT_FDCWD, path, text, SRV_FEED_LIMIT + 1)) goto done;
     package_digest((unsigned char *)text, strlen(text), digest);
-    if (strcmp(expected, digest) || !srv_package_policy_select(text, 0, NULL, &selection) ||
+    if (strcmp(expected, digest) || !repo_feed_valid(text, 0, 1) || !srv_package_policy_select(text, 0, NULL, &selection) ||
         !package_unhex(selection.owner, raw, 32)) goto done;
     key_id(raw, id);
     keys = srv_package_key_directory(home, 0);
@@ -181,17 +181,17 @@ const char *package_policy(const char *home, const char *path, const char *expec
     snprintf(name, sizeof(name), "%s.policy", id);
     struct stat st;
     if (!fstatat(keys, name, &st, AT_SYMLINK_NOFOLLOW)) {
-        if (!package_read_record(keys, name, old, SRV_PUBLISHER_LIMIT + 1) || strncmp(old, text, strlen(old))) {
+        if (!package_read_record(keys, name, old, SRV_FEED_LIMIT + 1) || !repo_feed_follows(old, text, 0, 1, 1)) {
             error = "Publisher policy rollback or fork refused.";
             goto done;
         }
     } else if (errno != ENOENT) goto done;
-    const char *temp = ".policy-tmp";
-    if (unlinkat(keys, temp, 0) && errno != ENOENT) goto done;
-    int fd = openat(keys, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (fd < 0) goto done;
-    int ok = package_write_all(fd, text, strlen(text));
-    if (close(fd) || !ok || renameat(keys, temp, keys, name)) goto done;
+    if (!strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) {
+        char marker[80];
+        snprintf(marker, sizeof(marker), "%s.signed", id);
+        if (!repo_save_record(keys, marker, "1", 1, 0600)) goto done;
+    } else if (srv_package_feed_required(keys, id)) goto done;
+    if (!repo_save_record(keys, name, text, strlen(text), 0600)) goto done;
 #ifdef SRVPKG_HOST
     if (fsync(keys)) goto done;
 #endif
@@ -225,11 +225,11 @@ static int profile_key(int keys, const char *signer, const struct srv_package_re
         }
         const char *name = entry->d_name;
         if (strlen(name) != 71 || strcmp(name + 64, ".policy")) continue;
-        if (!text) text = malloc(SRV_PUBLISHER_LIMIT + 1);
+        if (!text) text = malloc(SRV_FEED_LIMIT + 1);
         struct srv_publisher_selection policy;
         unsigned char key[32];
         char id[65], fingerprint[65];
-        if (!text || !package_read_record(keys, name, text, SRV_PUBLISHER_LIMIT + 1) ||
+        if (!text || !package_read_record(keys, name, text, SRV_FEED_LIMIT + 1) ||
             !srv_package_policy_select(text, 0, receipt, &policy) || !package_unhex(policy.owner, key, 32)) {
             ok = 0;
             break;
@@ -237,14 +237,16 @@ static int profile_key(int keys, const char *signer, const struct srv_package_re
         key_id(key, id);
         if (memcmp(name, id, 64)) { ok = 0; break; }
         int member = !strcmp(signer, id);
-        for (const char *p = strchr(text, '\n') + 1; !member && *p; p = strchr(p, '\n') + 1) {
+        for (const char *p = strchr(srv_package_policy_body(text), '\n') + 1; !member && *p; p = strchr(p, '\n') + 1) {
             if (strncmp(p, "rotate ", 7)) continue;
             if (!package_unhex(p + 7, key, 32)) { ok = 0; break; }
             key_id(key, fingerprint);
             member = !strcmp(signer, fingerprint);
         }
         if (!member) continue;
-        if (found || policy.revoked || !trusted_key(keys, id, raw, publisher) ||
+        if (found || policy.revoked || !repo_feed_valid(text, 0, 1) ||
+            (srv_package_feed_required(keys, id) && strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) ||
+            !trusted_key(keys, id, raw, publisher) ||
             !package_unhex(policy.key, raw, 32)) { ok = 0; break; }
         key_id(raw, fingerprint);
         if (strcmp(signer, fingerprint)) { ok = 0; break; }
@@ -255,7 +257,7 @@ static int profile_key(int keys, const char *signer, const struct srv_package_re
     closedir(dir);
     if (!ok || found) return ok;
     strcpy(owner, signer);
-    return trusted_key(keys, signer, raw, publisher);
+    return !srv_package_feed_required(keys, signer) && trusted_key(keys, signer, raw, publisher);
 }
 
 static const char *authenticate(struct package *pkg, const char *home, const unsigned char *manifest,
