@@ -2470,3 +2470,38 @@ edge. Use a single clock. The verifier rejects ambiguous low onset,
 a late trigger, a short pulse, delayed joint low voltage, insufficient
 dwell and late resumption. Bounds must come from the supervisor and
 module requirements. Synthetic checks do not qualify a physical reset.
+
+### Silent submission and external recovery
+
+The disposable Q35 case `storage-halt-silent` removes the last guest
+message from the pending-write scenario. Start the external timer at
+the preceding ordinary report of completed transfers. The supervisor
+must observe the final eight-byte read in flight with the timer armed,
+followed by the write to the original output mapping. Immediately
+after submitting the write, the guest CPU halts without reading the
+command register, reporting its outcome or servicing the interrupt.
+
+The [supervisor](../../tools/vtd_q35_supervisor.py) checks direction,
+source, destination and length, then compares the 21-page arena across
+submission and completion. Require the late payload, the pending device
+interrupt and repeated unchanged observations through the last portion
+of the timeout. The [event trace](../../tools/vtd_q35_trace.py) separately
+checks the four active domains, translated addresses, MSI remapping
+and control writes. A successful disk boot alone cannot satisfy these
+checks. The external timer never waits for a stall report or a reply
+from the observer.
+
+The observed run completed 13 additional arena and pending-interrupt
+checks. The host terminated the stalled VM 1.529 seconds after detecting
+the ordinary progress message. Whole-disk comparisons and the recovery
+boot verified one completed SATA flush and the unchanged USB image.
+This covers a halted guest CPU with a responsive emulated device.
+Physical firmware, a wedged interconnect and actual card power remain
+outside the test. The Q35 code is absent from the staged Mac image.
+
+To repeat the focused case after building the diagnostic, run
+
+```sh
+make build/vtd-q35/srvros.elf
+python3 -B tools/test_vtd_kernel_q35.py qemu-system-x86_64 build/vtd-q35/srvros.elf storage-halt-silent
+```

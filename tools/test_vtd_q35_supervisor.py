@@ -35,7 +35,9 @@ class Recovery(unittest.TestCase):
             rows = ["cold remapper verified twice", "adjacent root and IRTA", "nine PCI functions reserved"]
             if flushed:
                 rows += ["fresh global read and write drain", "released predecessor replaced once",
-                         "four-level translation", "storage phase 0", "distinct DMA payloads"]
+                         "four-level translation", "storage phase 0"]
+                if message != monitor.SILENT:
+                    rows.append(monitor.SILENT)
             if flushed == 2:
                 rows += ["accepted write retired", "storage phase 1"]
             rows.append(message)
@@ -46,6 +48,27 @@ class Recovery(unittest.TestCase):
                         "vtd-guest: refused\n"+log, log.replace(message, "stopped")):
                 with self.assertRaises(RuntimeError):
                     monitor.halted(bad, flushed, message)
+
+    def test_silent_work_requires_both_legs_before_deadline(self):
+        class Device:
+            def __init__(self, change=-1):
+                self.calls = 0
+                self.change = change
+
+            def command(self, op, address):
+                self.calls += 1
+                if op != "readq":
+                    raise AssertionError("observer wrote to device")
+                src, dst, cmd = (0x400008, 0x40000, 1) if self.calls <= 5 else (0x40000, 0x401008, 7)
+                value = {0x80: src, 0x88: dst, 0x90: 8, 0x98: cmd}[address]
+                return value ^ int(self.change == self.calls)
+
+        monitor.silent_submission(Device(), 0, monitor.time.monotonic())
+        for n in (2, 3, 4, 5, 7, 8, 9, 10):
+            with self.subTest(change=n), self.assertRaises(RuntimeError):
+                monitor.silent_submission(Device(n), 0, monitor.time.monotonic())
+        with self.assertRaises(RuntimeError):
+            monitor.silent_submission(Device(), 0, monitor.time.monotonic()-1)
 
     def test_inactive_hardware(self):
         base = 0x100000

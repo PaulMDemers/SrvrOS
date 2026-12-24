@@ -63,7 +63,8 @@ def verify(log, trace, case, observed=None):
                  reg(0x2c, 0xa0000000), reg(0xfc, 0x90030000 if case == "storage-stale" else 0x90000003)]
     if case not in ("storage-stale", "storage-claim-loss", "storage-unreleased"):
         expected.append(reg(0xfc, 0x90030000))
-    if case not in ("storage-exclusive", "storage-tail-lost", "storage-halt-tail", "storage-halt-work"):
+    if case not in ("storage-exclusive", "storage-tail-lost", "storage-halt-tail", "storage-halt-work",
+                    "storage-halt-silent"):
         require(rows == expected, "unexpected access during incomplete handoff")
         if case == "storage-halt-drain":
             require(observed and observed[0] == old, "wrong inactive tables")
@@ -74,7 +75,7 @@ def verify(log, trace, case, observed=None):
     pages = [old, old+PAGE] + [root+i*PAGE for i in range(21)] + sum(maps.values(), [])
     require(len(set(pages)) == len(pages) and all(0 < x < 0x20000000 and not x % PAGE for x in pages),
             "overlapping or unaligned guest pages")
-    busy = case == "storage-halt-work"
+    busy = case in ("storage-halt-work", "storage-halt-silent")
     if busy or case == "storage-halt-tail":
         require(observed and observed[0] == root, "wrong active tables")
         for domain, source in enumerate(("06.00", "07.00", "1f.02", "14.00"), 1):

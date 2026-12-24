@@ -319,6 +319,13 @@ static void issue(struct endpoint *p,unsigned offset,bool write) {
     r[0x80/8]=write ? DATA : INPUT+offset;
     r[0x88/8]=write ? OUTPUT+offset : DATA;
     r[0x90/8]=8;
+    if (write && p==dev && offset==8 && scenario("srvros.vtd-test=storage-halt-silent")) {
+        /* Last accepted request. Stop before even reading the reply or
+         * reporting the pending transfer to the outside observer. */
+        __asm__ volatile("cli; mfence":::"memory");
+        r[0x98/8]=7;
+        for (;;) __asm__ volatile("hlt":::"memory");
+    }
     r[0x98/8]=write ? 7 : 1;
     CHECK(r[0x98/8]&1);
 }

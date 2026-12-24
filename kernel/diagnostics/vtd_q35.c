@@ -101,7 +101,7 @@ void __wrap_pci_init(void) {
         scenario("srvros.vtd-test=storage-unreleased") || scenario("srvros.vtd-test=storage-claim-loss") ||
         scenario("srvros.vtd-test=storage-drain-lost") || scenario("srvros.vtd-test=storage-tail-lost") ||
         scenario("srvros.vtd-test=storage-halt-drain") || scenario("srvros.vtd-test=storage-halt-tail") ||
-        scenario("srvros.vtd-test=storage-halt-work");
+        scenario("srvros.vtd-test=storage-halt-work") || scenario("srvros.vtd-test=storage-halt-silent");
     paired=exclusive || scenario("srvros.vtd-test=storage-master") || scenario("srvros.vtd-test=storage-intx") ||
            scenario("srvros.vtd-test=storage-msi") || scenario("srvros.vtd-test=storage-refused") || scenario("srvros.vtd-test=storage-released") ||
            scenario("srvros.vtd-test=storage-interrupted") || scenario("srvros.vtd-test=storage-drift");
