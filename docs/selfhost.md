@@ -18,6 +18,8 @@ For an existing `build/review/selfhost-usb/srvros.img`, start QEMU from
 the checkout with the following command. It attaches the image as a
 read-only, removable USB mass storage device on xHCI. The VM has a single
 CPU, 1536 MiB of RAM, OVMF firmware, no CD, no hard disk and no network.
+The offline launchers include a virtio-rng device because the build
+checks the newly compiled curl client, which needs entropy at startup.
 Use Secure Boot disabled. Add `SELFHOST_KVM=1` for KVM on Linux.
 To select another raw image, set `SELFHOST_USB_IMG`.
 
@@ -225,6 +227,7 @@ tools/host-env.sh qemu-system-x86_64 -M q35 -smp 1 -m 1536M -boot d \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
   -cdrom build/review/selfhost-uefi/srvros.iso -serial stdio -no-reboot -nic none \
+  -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on \
   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
   -drive "if=none,id=out,format=raw,file=$HOME/srvros-export.exfat" \
   -device virtio-blk-pci,drive=out,disable-legacy=on

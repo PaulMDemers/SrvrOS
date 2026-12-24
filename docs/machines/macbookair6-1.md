@@ -4,13 +4,69 @@
 
 ### GitHub rebuild and complete package checks
 
-From the December 23 baseline SrvrOS `a26ab96ac` and SrvrPorts
-`8ff22f6`, qualify the native development test branches with the
-published `96d317d` Ports pin. Use a Q35 guest to build a bootable
-image from GitHub and check all 33 packages together. The scope covers
-the self-host and package harnesses, compiler output across boots,
-debugger and generator interoperability, TCP receive synchronization
-and UEFI boot diagnostics. No physical disks are involved.
+SrvrOS `aa65de743` pins SrvrPorts `96d317dd7`, Apps `6815962d0` and
+widgets `290014624`. The December 23–24 Q35/KVM run used the two native
+development test branches. No physical disks were attached.
+
+A fresh GitHub transfer encountered interrupted streams. For the
+completed run, SrvrOS used a private copy of an earlier guest checkout
+and guest-built Git 2.56.1 from a read-only package disk. It fetched
+892,072 bytes for SrvrOS and 204,411 bytes for SrvrPorts, checked out
+the branch tips and cloned the new awk submodule. Both indexes matched
+HEAD. The host independently compared 12,105 files against Git blobs
+before and after the build and checked 117 protocol, bzip2 and XZ files.
+The TCP receive regression test reproduces a preemption race without
+the guard. Its connection to the interrupted transfers is unconfirmed.
+
+A separate offline boot used only the seed USB and checkout disk.
+The guest prepared the 3,601 SDK inputs, rebuilt TinyCC twice, compiled
+Git, curl, both Limine loaders, 253 kernel inputs and 134 userspace
+commands, and packaged the initramfs and USB image. The exported
+218,103,808 bytes have SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The first offline attempt lacked entropy for curl startup. The QEMU
+launchers now supply virtio-rng even with networking disabled. All SDK
+files still match the reference after these launcher changes.
+
+That USB booted by itself, rebuilt an image with the same length and
+POSIX checksum (`1473644556`), and passed Terminal and Sketch checks.
+A separate boot without a data disk cloned cJSON, compared curl's
+download with the checkout and rejected an unrelated CA. One OVMF USB
+miss before Limine needed a retry. In 16 additional firmware trials
+alternating USB device order, 15 reached Limine. Enumeration remains
+intermittent. The harness saves the first failure and retries only the
+specific pre-loader miss once.
+
+The exported image passed the interactive C checkpoint, 12,083-file
+persistence and shared module probes across boots. The GNU module
+probe reused a previously guest-built compiler, assembler and linker.
+The TinyCC probe used the onboard compiler.
+
+The guest built GDB, Perl, Autoconf, Automake and CMake on separate
+test volumes. CMake compiled 85 units, generated Makefiles and ran the
+demo. For the combined check the host collected prior and new guest
+builds onto one test disk, verifying all 1,582 product hashes across
+33 receipts. The seven external source archives came from the existing
+cache. This run tested the installed set across boots. It did not
+compile every package from scratch in the same session.
+
+On the GitHub-built image the installed tools passed the
+[combined checks](../../tools/portkit/README.md). Ninja, CMake, Meson
+with Samurai, and Autotools generated or built working programs.
+GCC and G++ wrote executables to exFAT that ran again after reboot.
+GDB inspected local ELF symbols and disassembly, and addr2line resolved
+`probe.c:2`. The earlier intermittent compiler I/O error did not recur.
+The installed Git client cloned 2,742,567 bytes from GitHub, fetched
+a 52,694-byte update and fast-forwarded to the public cJSON tip.
+
+Finally, on a copy of the GitHub checkout, SrvrOS rebuilt the package
+manager and imported the verified products, receipts and seven archives
+from the read-only test disk. The guest checked all 33 receipts and
+verified all 33 sets of source inputs. The checkout and exported USB
+image remained unchanged. With just the USB and a private copy of
+that 14,003-file workspace, the complete installed suite passed again,
+including the C and C++ reboot checks, public GitHub update and guest
+and host exFAT checks.
 
 ### Native development follow-up
 

@@ -169,9 +169,10 @@ test needs only the checkouts and runs offline throughout.
 
 For a second check of an installed volume use its `work.exfat` as the
 second argument and select `--installed`. Add `--cached` when the volume
-also has the seven external recipes installed. This mode runs just the
-offline reboot and receipt checks, again on a private copy.
-
+also has the seven external recipes installed. This mode skips package
+installation and tests the installed tools on a private copy. Compiler
+checks require a second boot. Use `--github` for an additional online
+check after the offline tests.
 
 For the additional offline groups, use `--suite parsers`, `--suite python`,
 `--suite debug`, `--suite network`, `--suite autotools`, `--suite compiler`

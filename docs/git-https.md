@@ -140,7 +140,9 @@ the same libcurl and Mbed TLS stack. This is a small GET/POST probe.
 The separate live image builds `/fat/bin/curl` with the same TLS library.
 The CLI defaults to `/etc/ssl/certs/ca-certificates.crt` and accepts
 `--cacert FILE` for a specific trust bundle. With this profile, curl
-initialization needs entropy even for `curl -q --version`.
+initialization needs entropy even for `curl -q --version`. The QEMU
+self-host targets supply virtio-rng for this check even when the
+guest has no network adapter.
 
 Headers, static archives, notices and a C example are installed in
 `/devkit/sdk/curl` and `/devkit/sdk/mbedtls`. See the
