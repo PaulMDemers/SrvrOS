@@ -10,6 +10,23 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Firmware PCI clients on the Mac · 24 December 2026
+
+The [EFI client observer](macbookpro11-2-bcm4360-reset-trial.md#pci-clients-before-limine--24-december-2026)
+in release `187313e82307da03` from `8694943f7` found driver and child
+opens on the BCM4360 before Limine. Both saved sessions agree. Each
+has all 29 markers. The seven-line photo matches one session only.
+The other terminal result is unknown. Keep the collector's ambiguous
+verdict and count one recovered Ubuntu boot pair. The last uniquely
+matched return remains `867efefe1f697684`. No boot is pending.
+
+The next check on main through #746 will use the existing EFI PCI I/O
+records to relate WLAN driver and child entries to other PCI clients.
+Scope is the Pro11,2 EFI observer, diagnostic import and offline replay.
+Reject mismatched or incomplete records. Keep the USB shutdown and
+Ubuntu return path unchanged. No disconnect, attachment, remapper
+command, forced stall or new PCI write.
+
 ### Silent DMA submission in Q35 · 24 December 2026
 
 The [Q35 silent submission test](macbookpro11-2-bcm4360-reset-trial.md#silent-submission-and-external-recovery)
@@ -18,19 +35,6 @@ both DMA directions, the pending interrupt and 13 additional checks of
 the same translation and interrupt tables before termination after
 1.529 seconds. SrvrOS recovered both original data disks in a fresh VM.
 The physical Mac has no equivalent verified recovery path.
-
-### Firmware PCI clients before Limine · 24 December 2026
-
-The [private EFI client observer](macbookpro11-2-bcm4360-reset-trial.md#pci-clients-before-limine--24-december-2026)
-extends the fenced firmware map profile on main through #744. It compares
-firmware client records across the PCI sample and reports the WLAN path,
-SMBus, SATA, USB and IOMMU and watchdog provider counts. Release
-`187313e82307da03` from `8694943f7` passed both exact Retina VM cases.
-Each VM opened and closed seven PCI I/O references. The last verified
-Mac run remains `867efefe1f697684`. The new release is staged only.
-Require the release-bound records and the seven-line photo. No driver disconnect, exclusive
-open, remapper command, forced stall or new PCI write. Keep all pages
-pinned, Ubuntu default and the installed recovery release intact.
 
 ### EFI observations and terminal USB shutdown verified · 24 December 2026
 

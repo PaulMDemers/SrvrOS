@@ -2471,6 +2471,45 @@ a late trigger, a short pulse, delayed joint low voltage, insufficient
 dwell and late resumption. Bounds must come from the supervisor and
 module requirements. Synthetic checks do not qualify a physical reset.
 
+### Physical PCI client observations · 24 December 2026
+
+Release `187313e82307da03` from `8694943f7` generated two new session
+directories for one recorded Ubuntu boot pair. Both live and archive
+collection refused a unique match. Both four-file sets matched the
+read-only USB source, passed the exit snapshot check and had all 29
+markers. The independent seven-line photograph matched exactly one.
+Keep both sessions and the ambiguity. The cause of the second session
+and its terminal outcome are unknown.
+
+Both boot and exit records in each session agreed. The EFI observer
+closed all 25 of its own PCI I/O references. All six targets were
+present. Counts include repeated opens and do not identify distinct
+agents. Each row lists the combined attribute bits in decimal.
+
+| PCI function | Entries | Opens | Modes |
+| --- | ---: | ---: | ---: |
+| BCM4360 | 4 | 23 | 27 |
+| RP03 | 1 | 20 | 1 |
+| SMBus | 1 | 20 | 1 |
+| xHCI | 3 | 22 | 19 |
+| SATA | 2 | 22 | 17 |
+| RP05 | 1 | 20 | 1 |
+
+The WLAN mode includes driver and child controller opens. Drivers also
+held xHCI and SATA. These totals cannot reveal whether an agent is
+shared. No exclusive mode appeared. The helper found no EDK II IOMMU
+provider and one boot services watchdog provider.
+
+In the photographed session CPU 0 stayed at 13 SMIs over 3,929,071 µs
+through terminal shutdown. xHCI halted with all three interrupt flags
+clear. Command went from 6 to 2. Six checks over 56,806 µs saw 63
+stable pages, 128 pinned and none released. Two hub children failed
+descriptor reads in each session. The 14 other enabled masters and
+retirement obligations matched the previous return. Both remapping
+functions were off at the four early observations. There was no fresh
+drain completion. Ubuntu recovered its PCI bindings, boot default and
+fallback. No independent physical recovery from a stall was exercised.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest
