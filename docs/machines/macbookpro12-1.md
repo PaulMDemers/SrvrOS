@@ -5957,3 +5957,15 @@ The longest gap brackets a yield and adjacent syscall overhead.
 Tick, switch and preemption deltas cover that retry system-wide.
 They cannot identify a competing task. No change to wait policy,
 scanline admission, copy order, interrupt routing or device ownership.
+
+Source `8039f664a` passed the host and single-CPU Q35 scanline
+fixtures across 1,646 phases. An isolated comparison against #671
+matched admission, fallback, write and timing counters for 16,460
+synthetic cases, including 13,887 multi-region updates. This checks
+logic under identical inputs. It cannot measure recorder overhead.
+Stage `72c3607c8f632acb` retained the accepted RAM desktop and EFI
+loader. The Ubuntu GRUB VM refused the unsupported hardware path,
+then opened monitor Home, saved Text and unmounted a disposable GPT
+workspace. No physical run of this diagnostic yet. Keep the original
+peak under review until a native return captures a late update with
+a complete breakdown. A run without a recurrence cannot settle it.
