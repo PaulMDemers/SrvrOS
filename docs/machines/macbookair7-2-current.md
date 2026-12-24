@@ -3,6 +3,28 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 USB branch integration
+
+Merge `83c530391` brought `main` at `f2174866f` into
+`device/macbookair7-2/usb-fat16-ext` with Ports `6dceca0e9`,
+Apps `6815962d0` and UI `290014624`. The kernel sources match
+the physical run below. This build was tested on the host and in QEMU only.
+
+* Host filesystem, USB storage, xHCI lifecycle, Files, workspace,
+  package, system pin and boot-tool checks passed. FAT and ext recovery
+  tests passed 13,404 interruption and replay cases.
+* All 21 QEMU USB runs passed. These included the seven cases in
+  `make usb-hotplug-smoke`, Files edits on all four formats, checked
+  FAT12 writes and removal, both write trials and their refusal cases.
+  The exFAT drive reappeared after a 45-second insertion delay behind
+  nested hubs, retained its first file and accepted a second write.
+* The first run used a restrictive umask that made the Air6,2 ext4
+  fixture's public directory private. The full build and host checks
+  passed with the workspace's usual `0002` umask.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-merge-20261224` in the parent workspace.
+
 ## December 24 physical FAT16 and ext readback
 
 **All four formats passed on the MacBookAir7,2.** Release
