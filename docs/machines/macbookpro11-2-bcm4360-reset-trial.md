@@ -741,6 +741,53 @@ AHCI IRQ 16 and Wi-Fi/SMBus GSI 18 are distinct. The ROM and the
 block breakpoint cannot establish firmware release, native cache
 visibility, a physical bus drain or recovery from a stalled CPU.
 
+#### SATA writes and cache flushes during takeover
+
+The [write tests](../../tools/test_pro112_flush_q35.py) at `a134baba9`
+add nine cases to `make test-pro112-isolation-q35`. Only the temporary
+qcow2 disk receives writes. The supervisor parks either WRITE DMA EXT
+or FLUSH CACHE EXT across selective retirement using QEMU's
+[write](https://github.com/qemu/qemu/blob/v10.2.1/block/qcow2.c#L2522)
+and [flush](https://github.com/qemu/qemu/blob/v10.2.1/block/io.c#L2862)
+events. The source page is device-readable and the separate readback
+page is device-writable. Check command order, DMA counts, received FIS,
+interrupt cause, EOI and full sector contents. A successful readback
+within the VM cannot establish persistence across power loss.
+
+The two injected backend failures require a matching block error event,
+task file error, command still issued and completed USB service. Neither
+failure permits another command on that disk. A late completion or stuck
+interrupt rejects handoff even when subsequent supervisor readback
+succeeds. The remaining cases cover owner loss and retired DMA.
+
+During the first sanitized run, host scheduling allowed the last EDU
+transfer to finish before the required initial busy observation.
+`4e1047918` stops virtual time immediately before that submission,
+requires busy status, the old buffer and the pending control interrupt,
+then allows time to advance. This artificial barrier is confined to
+the initial observation. The guest runs through completion, interrupt
+service and retirement. The 13 SATA read and nine write cases passed
+in both regular and sanitized runs after that change.
+
+#### Kernel DMA and queue retirement in Q35
+
+`make test-vtd-legacy test-vtd-legacy-q35` uses the kernel's PCI claims,
+pinned pages, DMA domains and four-level tables. The kernel code runs
+on the host. The supervisor moves the images to Q35 and configures its
+devices. Both EDUs transfer distinct markers. The old interrupt must
+be serviced before selective removal. The other device continues DMA
+and MSI, including in the case with equal I/O addresses.
+
+At `13bd81615` the kernel controls one queue notification and checks
+the source guard, stable registers, progress, table image and fresh
+completion twice before release. The eight guest cases passed with
+and without sanitizers. Delayed notification and visibility can complete.
+A hidden clear, lost acknowledgement, wrong token or late change keeps
+all four DMA pages pinned. The host suite checks 231 guard positions,
+116 callback failures and 108 register changes. The poll cap limits
+returning callbacks only. The platform still owes exclusive ownership
+and an independent exit from any stalled access.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

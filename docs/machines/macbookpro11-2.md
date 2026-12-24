@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-23. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-24. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -10,18 +10,51 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Kernel device ownership · 23 December 2026
+### Kernel device ownership · 24 December 2026
 
-From `e7844e9ce` including main `a26ab96ac` with the same companion
-pins as the preceding entry. Start by excluding competing kernel
-configuration writes to a claimed PCI requester and its dependencies.
-Exercise real PCI entry points with host transports. Bind DMA lifetimes
-to the owner and retain memory after uncertain completion. Keep the
-Pro diagnostic checks and the Air remapper profiles intact. Coordinate
-with the Pro12,1 storage work by keeping controller changes separate.
-Check the kernel build and host and disposable guest regressions before
-any native proposal. A conflict, failed invalidation or missing drain
-must leave exclusion intact. Preserve Ubuntu and the fallback.
+**Architecture in progress. Native attachment, DMA and reset remain
+blocked.** From `e7844e9ce` including main `a26ab96ac`, with the same
+companion pins as the preceding entry. No physical trial pending.
+
+- `2cee4932b` reserves PCI requesters and bridges against competing
+  configuration writes. `2cfe09383` pins shared I/O APIC routes. The
+  Pro route diagnostic uses both for RP03, Wi-Fi and GSI 18.
+- `eb4ce9d74` protects pinned frames from ordinary frees. `46aa4b478`
+  adds the CPU0 DMA broker. Failed provider calls and withdrawn
+  ownership retain the claim. Provider callbacks still need platform
+  implementations and independent hardware qualification.
+- `7f1f3b8b4` builds unpublished legacy VT-d tables, MSI entries and
+  selective invalidation batches. Five regular and sanitized Q35
+  cases passed with the PCI, PMM and DMA cores running on the host.
+  A supervisor transported their tables and programmed QEMU. The
+  guest used two EDUs. This did not enable a native remapper.
+- `13bd81615` moves submission and completion into the kernel.
+  [Eight cases](macbookpro11-2-bcm4360-reset-trial.md#kernel-dma-and-queue-retirement-in-q35)
+  passed with and without sanitizers. [Write and flush coverage](macbookpro11-2-bcm4360-reset-trial.md#sata-writes-and-cache-flushes-during-takeover)
+  at `a134baba9` adds nine disposable SATA and USB cases.
+- `db74c3d0d` checks PCI and interrupt-source routes and excludes
+  the graphics reservation in the pinned Pro firmware. Host replay
+  matched the saved ACPI copy. The extra check is in the route
+  diagnostic only. It has not run on this Mac.
+- `8ddb2b5da`, `a66363aab` and `cac7e1a42` bind bus-master changes,
+  dedicated MSI vectors and MSI control to an attached owner.
+  `bd9450586` boots a separate SrvrOS kernel. All five Q35 cases
+  passed with two EDUs, including a live peer through selective
+  retirement and two retained failures. The first inventory expected
+  include-all. Q35 explicitly scopes all eight PCI devices and its
+  I/O APIC. The guest now checks each entry. No Pro gate was relaxed.
+
+Use `make test-pci-claim test-dma-domain test-msi test-ioapic`,
+`make test-vtd-dmar test-vtd-legacy test-vtd-legacy-q35` and
+`make test-vtd-kernel-q35`. The last target needs the local OVMF
+files, FAT tools and Limine. It boots temporary disks under TCG.
+
+Next add coherent DMA for AHCI and xHCI, with separate CPU and
+controller addresses and fail-closed teardown. Scope covers the
+broker, opt-in driver paths and Q35. Coordinate with the Pro12,1
+storage work. Preserve ordinary storage startup and the Air remapper
+profiles. Keep firmware exclusion, drain, interrupt containment and
+independent reset as physical gates.
 
 ### SATA and USB takeover tests · 23 December 2026
 
