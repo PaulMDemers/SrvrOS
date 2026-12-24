@@ -46,6 +46,8 @@ struct live {
     int volume, store, etc;
     struct live_source *source;
     unsigned char key[32];
+    char pin[SRV_PUBLISHER_LIMIT + 1];
+    const char *policy;
     char path[512];
     struct catalog active, next, prior;
     struct selection before, after;
@@ -289,7 +291,9 @@ static const char *open_archive(struct live *live, int dir, const char *path, in
         if (pkg) {
             live->packages[live->count++] = pkg;
             pkg->system_key = live->key;
+            pkg->system_policy = live->policy;
             error = package_envelope(pkg, data, st.st_size, NULL);
+            if (!error && pkg->revoked && dir != live->store) error = "Revoked system package.";
             if (!error && dir == live->store && strcmp(path, pkg->receipt.archive))
                 error = "Stored system archive digest mismatch.";
             if (!error && pkg->tar_size > LIVE_BYTES - live->bytes)
@@ -677,9 +681,11 @@ static const char *request(struct live *live, const struct repo_target *target) 
     unsigned index = live->count++;
     live->packages[index] = pkg;
     pkg->system_key = live->key;
+    pkg->system_policy = live->policy;
     live->incoming[index].size = target->length;
     const char *error = repo_download(&live->source->docs, target, NULL, pkg, &live->incoming[index].data);
     if (error) return error;
+    if (pkg->revoked) return "Revoked system package.";
     if (pkg->tar_size > LIVE_BYTES - live->bytes) return "Live transaction exceeds 64 MiB expanded.";
     live->bytes += pkg->tar_size;
     live->compressed += target->length;
@@ -1032,6 +1038,8 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     if (clean) return clean_archives(live);
     if (list && live->browser) return browser_load(live);
     if (list || check) {
+        if (check) for (unsigned i = 0; i < live->before.count; i++)
+            if (live->before.items[i]->revoked) return "Revoked system package.";
         if (check && (error = preflight(live, &live->before, &live->before, 0))) return error;
         printf("Live system generation %u.\n", live->active.generation);
         for (unsigned i = 0; i < live->before.count; ++i)
@@ -1072,6 +1080,8 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     }
     if (verify) return NULL;
     error = select_packages(live, &live->next, &live->after);
+    if (!error) for (unsigned i = 0; i < live->after.count; i++)
+        if (live->after.items[i]->revoked) return "Revoked system package.";
     if (!error) error = preflight(live, &live->before, &live->after, 0);
     if (error) return error;
     return auto_update || live->browser ? guarded_finish(live, plan) : finish_selection(live, plan);
@@ -1088,15 +1098,19 @@ static const char *run_system(struct live *live, int argc, char **argv) {
     const char *root = "/";
     strcpy(live->path, "/fat");
 #endif
-    char key[66];
+    char *key = live->pin;
     int base = trusted_dir(open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
     if (base < 0) return "Cannot access trusted system root.";
     int etc = directory(base, "etc", 0, 0);
     struct stat st;
     int pinned = etc >= 0 && !fstatat(etc, "srvpkg-system.pub", &st, AT_SYMLINK_NOFOLLOW) &&
         S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
-        package_read_record(etc, "srvpkg-system.pub", key, sizeof(key)) &&
-        (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
+        package_read_record(etc, "srvpkg-system.pub", key, sizeof(live->pin));
+    if (pinned && !strncmp(key, "srvpkg-policy-v1 ", 17)) {
+        struct srv_publisher_selection policy;
+        pinned = srv_package_policy_select(key, 1, NULL, &policy) && package_unhex(policy.owner, live->key, 32);
+        live->policy = key;
+    } else pinned = pinned && (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
     live->etc = etc;
     if (pinned) live->volume = directory(base, "fat", 0, 0);
     close(base);

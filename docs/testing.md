@@ -1458,11 +1458,14 @@ sector atomicity, exfatprogs repair or journaled crash-atomic rename.
 
 
 `make test-exfat-boot` (included in `test-core`) runs the file-backed driver
-against 29 portable boot/system-stream cases. The matrix covers 512, 1024, 2048
+against portable boot and system stream cases. The matrix covers 512, 1024, 2048
 and 4096-byte sectors, healthy mutation/remount, backup-only read-only fallback,
 damaged/conflicting backups, both-copy refusal, stale backup flags and ambiguous
-backup candidates. It also checks read-only multi-cluster bitmap admission,
-explicit checker refusal and complete contiguous/fragmented bitmap statistics.
+backup candidates. It also checks allocation, statistics, mutation and
+remount with contiguous and fragmented multi-cluster bitmaps. A leaked
+allocation in the second cluster blocks writes. A truncated chain fails
+admission. `make test-exfat-bitmap-span` exercises allocation and release
+across nonadjacent 128 KiB bitmap clusters and a failed second write.
 The default output is `build/review/boot-system/sector-matrix/`.
 
 The import modes additionally test every checksum word, boot signatures and
@@ -3702,6 +3705,11 @@ Run `python3 tools/desktop_apps_smoke.py --air72-guide` to verify the
 guide opens in the guest and inspect `build/review/air72-guide/checklist.ppm`.
 The default image and the USB workspace do not receive the file.
 
+For the USB-only checklist use `--air-bcm4360-desktop-usb-guide` in place
+of the combined guide. Run `python3 tools/desktop_apps_smoke.py --air72-usb-guide`
+to verify that Text loads it. Only disconnect the hub that has no path
+to the workspace, after all spares have been safely ejected.
+
 Keep the workspace USB and AC connected.
 After confirming the saved connection, open the regular Settings window
 and select Devices. Check F2/F1 and the brightness slider. F5 first
@@ -3934,10 +3942,64 @@ The Air6,1 fixture checks separate routes for two identical SuperSpeed
 disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
 for Ubuntu launcher tests without attaching drives or modifying GRUB.
 
-Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
+Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools and mtools installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
 
+* `make test-xhci` replays the Air7,2 external device and configuration
+  descriptors through modeled hub controls and xHCI completions at boot
+  and on delayed insertion. Boot discovery powers a nested high-speed
+  hub during the root scan and visits its downstream ports after all
+  roots. The fixture requires a disk on a second root to be ready before
+  the first nested reset. An upstream replacement cancels that scan.
+  It also drops the first device descriptor behind two high-speed hubs
+  to check a single startup retry after Disable Slot. The fixture checks
+  record reuse by a sibling, upstream replacement, loss of power and
+  disconnection. The retry sets Block Set Address on the fresh slot
+  and requests 64 bytes at address zero. The model returns 18 bytes
+  from the high-speed `13fe:6300` descriptor, with a short Data stage
+  followed by Status. It checks a second reset, the new EP0 dequeue
+  position, and identical descriptor bytes after address assignment.
+  A 17-byte response, timeout, changed port and changed descriptor
+  must not expose storage. When the reference clock is available,
+  deferred reads after address assignment share a five-second window
+  for waiting beyond the poll limit.
+  The fixture checks a delayed reply, deadline expiry, a stalled clock,
+  a short completion and an invalid packet size.
+  A repeated timeout, connection change, missing disable completion,
+  failure on the full descriptor and runtime insertion exercise the
+  limits of that retry. It stops at the SCSI transport boundary.
+* `python3 tools/usb_hotplug_smoke.py --tree` boots four disks including
+  a prepared workspace, FAT12, FAT32 and an exFAT volume with a multi-cluster
+  allocation bitmap. It checks nested hub replacement, sibling reads,
+  stale eject rejection, workspace isolation and all four image hashes.
+  QEMU supplies full-speed hubs and direct SuperSpeed disks.
+* `python3 tools/usb_hotplug_smoke.py --tree monitor` boots the same tree
+  without selecting a workspace. It checks that the monitor can still
+  start with only the system mounted before `usbmedia` requests all four volumes,
+  then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree writes` creates and replaces a
+  file on each spare. It safely ejects and reconnects each device, reads
+  the contents under new mount numbers and creates a second file. It
+  verifies both FAT volumes with mtools, runs read-only filesystem checks
+  on all three images and checks the workspace hash and unused FAT12 tail.
+* `python3 tools/usb_hotplug_smoke.py --tree late-writes` puts exFAT on
+  port 3 of the inner hub. It disconnects all three spares after safe
+  eject, checks the returning FAT drives, then waits 45 seconds before
+  reattaching exFAT. It repeats the write and readback checks above.
+  The host xHCI fixture separately advances the clock by a day with an
+  empty port, then supplies a connected status without a change flag.
+  It checks for a single reset, no duplicate mount request and no
+  disturbance to the sibling disk.
+* After `make all usb-checked-monitor`, run `python3 tools/usb_hotplug_smoke.py`
+  with each of `--tree checked-writes`, `--tree checked-unplug` and
+  `--desktop-checked`. The disposable monitor simulates the UDisk after
+  cache command rejection and links the ordinary removable media code.
+  Check creation, replacement, a directory, copies spanning over 64 sectors,
+  rename, deletion, safe eject, reinsertion and unexpected hub removal.
+  The desktop case creates a folder in Files and checks it with mtools.
+  No diagnostic request is installed. Run `make test-usb-storage test-usb-retire-block`
+  for actual command rejection, exclusive access and failed verification.
 * `python3 tools/usb_hotplug_smoke.py --surprise` inserts a keyboard,
   relative mouse and MBR exFAT drive after boot. It checks actual input,
   persists a marker across insertions and uses QMP disk counters to cut a
@@ -4171,3 +4233,53 @@ reclamation. It must preserve controller/device metadata, allocations, provider
 identity and worker state without PCI rediscovery or MMIO writes. Terminal private
 start/reset helpers refuse too. These are one-attempt boot-lifetime guards, not
 support for a new controller generation or proof that hardware can restart.
+
+## Air72 removable write trial
+
+The opt-in `make air72-usb-writes` target builds a separate Air7,2 Home
+kernel and a monitor for disposable QEMU tests. Ordinary kernels omit the
+trial. It requires the local BCM4360 package. After `make all`, run
+`python3 tools/usb_hotplug_smoke.py --tree trial`, then repeat with
+`trial-checked`, `trial-mismatch` and `trial-existing`. The latter two must
+leave every disk unchanged. The disposable `trial-checked` monitor
+simulates a disk without cache commands during a diagnostic run. Check the real command rejection
+and failure paths separately with `make test-usb-storage`. Use `python3 tools/desktop_apps_smoke.py --air72-usb-writes`
+to rehearse the Text instructions without enabling writes.
+
+For an authorized trial, verify the physical devices, their unmounted
+state, backups, and the separate workspace. Use
+`hardware_boot.usb_write_request` to prepare a fresh 8.3 filename
+(`SR` followed by six uppercase hex digits and `.TXT`) and three tuples
+of volume serial, raw sector count and filesystem sector count in FAT12,
+FAT32 and exFAT order. Keep the resulting bytes local in
+`build/air72-usb-writes/targets.bin`. The expected layout is a whole
+FAT12 disk and two partitions starting at sector 2048, all with 512-byte
+sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
+Verify the staged request and both exact-stage VM paths before installing.
+
+Booting the trial with the matching media creates one file per drive.
+The worker checks all three matches, filename availability and supported
+flushes before writing. It stops on failure. Earlier writes may remain.
+
+Back up the entire 2,880-sector FAT12 filesystem before the trial. The
+480 MiB UDisk uses the [ordinary checked mount](usb-storage-2026-10-17.md)
+when its firmware rejects all four flush forms. The trial rechecks all
+written sectors before remounting under the same lease and reports
+`flush=0`. Check the sector counts and `failed=0` at eject. Readback
+does not establish persistence after unexpected loss of power. Keep AC
+connected and verify the file independently in Ubuntu. FAT32 and exFAT
+require `flush=1`. Never relax the ordinary filesystem admission checks.
+
+Verify
+three distinct `usb-write: verified` file receipts, the completion line,
+safe ejections and clean Home shutdown in the returned session. Keep
+the files for independent read-only checks after reboot. Do not reuse
+this trial image as ordinary Home.
+
+If Home stops before saving the exit log, photograph the complete
+`Home shutdown`, `usb-trial` and `usb-state` lines. The trial reports its
+last step, format and number of verified files. The volume states use
+`shared/include/srvros/usb_volume.h`. The report performs no device I/O.
+An absent exit log leaves the trial incomplete even if Ubuntu can read
+the new files. Check all unmounted filesystems without repair before
+another trial.

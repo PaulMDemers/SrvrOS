@@ -45,6 +45,15 @@ class PinTest(unittest.TestCase):
         self.assertEqual(self.stage(), ["-DSRVROS_SYSTEM_PUBLISHER"])
         self.assertFalse((self.dest / pins.POLICY).exists())
 
+    def test_system_signer_policy(self):
+        data = b"srvpkg-policy-v1 system " + b"af" * 32 + b"\nrotate " + b"bf" * 32 + b"\n"
+        self.key.write_bytes(data)
+        self.assertEqual(self.stage(), ["-DSRVROS_SYSTEM_PUBLISHER"])
+        self.assertEqual((self.dest / pins.PUBLISHER).read_bytes(), data)
+        self.key.write_bytes(data.replace(b"system", b"profile"))
+        with self.assertRaisesRegex(ValueError, pins.PUBLISHER):
+            pins.read_pins(self.source)
+
     def test_public_pair_and_rotation(self):
         self.key.write_bytes(b"ac" * 32 + b"\n")
         (self.source / "private.pem").write_text("must stay on the host")

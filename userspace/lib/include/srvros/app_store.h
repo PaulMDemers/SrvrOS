@@ -36,6 +36,13 @@ enum srv_package_store_result {
     SRV_PACKAGE_DEPENDENCY, SRV_PACKAGE_INVALID, SRV_PACKAGE_STORAGE,
     SRV_PACKAGE_NO_ROLLBACK,
 };
+#define SRV_PUBLISHER_LIMIT 65536
+struct srv_publisher_selection {
+    char owner[65], key[65];
+    int revoked;
+};
+int srv_package_policy_select(const char *text, int system, const struct srv_package_receipt *receipt,
+                              struct srv_publisher_selection *out);
 int srv_package_version_valid(const char *version);
 typedef int (*srv_package_populate)(void *context, const char *root);
 enum srv_package_store_result srv_package_install(const char *home, const char *application,

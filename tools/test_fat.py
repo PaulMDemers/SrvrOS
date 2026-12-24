@@ -59,6 +59,17 @@ def check(driver, image, bits, other):
         print(name, case, "PASS", flush=True)
 
     exercise("ordinary", "read")
+    if bits == 12:
+        total = struct.unpack_from("<H", data, 19)[0]
+        struct.pack_into("<I", data, 32, total)
+        exercise("matching-sector-counts", "read")
+        struct.pack_into("<I", data, 32, total + 1)
+        exercise("conflicting-sector-counts", "readonly")
+        struct.pack_into("<I", data, 32, 0)
+    if bits in (12, 32):
+        link(341, (1 << min(bits, 28)) - 1)
+        exercise("lost-cluster", "readonly")
+        link(341, 0)
     # Move the second cluster to a free cluster well beyond the file.
     # FAT12 entry 341 straddles a 512-byte sector.
     moved = 341
