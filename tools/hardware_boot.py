@@ -724,9 +724,9 @@ If unsure which hub is safe, skip steps 3 and 4.
 
 AIR72_USB_WRITE_GUIDE = b"""USB write check - keep all drives and AC connected
 SrvrOS tests all three spares automatically.
-It creates %s on each, flushes the drive,
-remounts it and checks the contents. No existing
-file is replaced. The workspace saves the log.
+It creates %s on each, remounts it
+and checks the contents. FAT12 uses sector
+readback if flush is unavailable. Keep power on.
 
 1. Wait 30 seconds. Leave Wi-Fi on.
 2. Optional: open Files and look for the new file

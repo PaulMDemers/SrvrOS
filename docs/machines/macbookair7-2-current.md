@@ -3,6 +3,33 @@
 Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 23 checked FAT12 trial
+
+The Ubuntu launcher refused `b6689b2d8def8a14` before installation.
+The 480 MiB spare rejected every cache command with 05/24/00, including
+one sector, the entire FAT12 extent and the 16-byte form. Both MODE SENSE
+requests returned a descriptor without a cache page. TEST UNIT READY
+succeeded. Neither readiness nor Linux's write-through assumption proves
+power-loss durability. The boot ID and installed releases are unchanged.
+
+The next question is whether one new file survives a clean restart on
+each of the three drives. Scope is the dedicated trial kernel, checker,
+launcher and disposable transport tests. Back up the complete 2,880-sector
+FAT12 filesystem locally before boot. Restrict the temporary write path to
+the identified, unmounted FAT12 spare, compare each sector directly and
+return to read-only access before leaving the worker. Keep normal kernels
+and the other drives on the existing flush policy. Stop on any readback
+failure. Retain the files for independent read-only verification in Ubuntu.
+
+The host fixture passed lease denial, sector and extent limits, mismatch,
+failed-write quarantine and access revocation with sanitizers. The disposable
+QEMU monitor reproduced the no-flush state, created all three files and
+checked the FAT12 writes across five checkpoints. FAT12 reported `flush=0`,
+the larger disks reported `flush=1`, and the disk checks passed. Normal
+flush, preexisting filename and wrong-device rehearsals also passed.
+The last two preserved all four disk hashes. The checklist opened in Text.
+No native acceptance follows from the simulated results.
+
 ## December 23 USB cache commands
 
 After the incomplete native session, Ubuntu checked all four unmounted

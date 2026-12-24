@@ -14,6 +14,7 @@ static bool irq_enabled, foreign, boot;
 static uint64_t usb_test_irq_save(void) { bool f=irq_enabled; irq_enabled=false; return f; }
 static void usb_test_irq_restore(uint64_t f) { irq_enabled=f; }
 #define SRVROS_USB_STORAGE_HOST_TEST
+#define SRVROS_USB_WRITE_TRIAL
 #define SRVROS_COMMIT_WAIT_HOST_TEST
 #include "../kernel/src/drivers/usb_storage.c"
 static uint64_t status_hooks,successful_status_hooks;
@@ -468,7 +469,55 @@ static void test_udisk(void) {
     puts("usb-udisk: PASS sync discovery, exact full-disk ranges, read-only fallback, identity and error isolation");
 }
 
+static bool leased;
+uint64_t block_claim_raw(struct block_device *d,struct block_device *v) {
+    assert(d==&block && v->backing==d && !leased && v->block_count==2880);
+    if(claim_busy)return 0;
+    leased=true;return 42;
+}
+bool block_claim_release(uint64_t token) {
+    assert(token==42 && leased);leased=false;return true;
+}
+void block_forget(struct block_device *d) { assert(d==&block || d==&checked.view); }
+
+static void test_checked_udisk(void) {
+    for(unsigned failure=0;failure<=3;failure++) {
+        reset();
+        memset(&checked,0,sizeof checked);
+        udisk=storage.check_udisk_sync=true;
+        accepted_sync=USB_SYNC_UNAVAILABLE;
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        assert(usb_trial_no_sync(&block) && !block.write && !block.flush);
+        unsigned probes=sync_attempts;
+        claim_busy=failure==1;
+        struct block_device *v=usb_trial_open(&block);
+        claim_busy=false;
+        if(failure==1) {assert(!v && !leased && !writes); continue;}
+        uint8_t bytes[512]={1};
+        assert(v && leased && !usb_trial_open(&block));
+        assert(!v->write(v,0,bytes,512) && !v->write(v,512,bytes,511));
+        assert(!v->write(v,2880*512,bytes,512) && !v->write(v,513,bytes,512) && !writes);
+        assert(v->write(v,512,bytes,512) && writes==1 && v->flush(v));
+        bytes[30]=77;
+        assert(v->write(v,512,bytes,512) && writes==2 && checked.count==1);
+        assert(!memcmp(bytes,disk+512,512) && v->flush(v));
+        if(failure==2) {
+            disk[531]^=1;
+            assert(!v->flush(v) && !v->write(v,1024,bytes,512));
+        }
+        if(failure==3) {
+            fault=10;
+            assert(!v->write(v,1024,bytes,512) && storage.failed && block.offline);
+            assert(!v->write(v,1024,bytes,512) && writes==3);
+        }
+        assert(usb_trial_close(v)==!failure && !leased && sync_attempts==probes);
+        assert(!block.write && !block.flush && !v->write(v,512,bytes,512) && !v->flush(v));
+    }
+    puts("usb-checked: PASS unsupported sync, bounded lease, sector verification, mismatch, failed write and revocation");
+}
+
 int main(void) {
+    test_checked_udisk();
     test_udisk();
     test_content_commands();
     test_validated_owner_command();

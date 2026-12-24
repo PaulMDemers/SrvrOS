@@ -4,7 +4,12 @@
 #include <srvros/workspace.h>
 #include <srvros/vfs.h>
 
+bool usb_trial_no_sync(struct block_device *);
+struct block_device *usb_trial_open(struct block_device *);
+bool usb_trial_close(struct block_device *);
+
 struct trial_target {
+    bool checked,no_sync;
     struct removable *media;
     const struct fs_driver *driver;
     char file[32];
@@ -35,10 +40,10 @@ static bool trial_select(struct trial_target targets[3],const uint8_t *request) 
         struct removable *m=&media[i];
         trial_format="unknown";
         trial_step="mount";
-        if(!m->view || !m->root || m->state!=SRV_USB_RW || m->generation!=i+1 ||
+        if(!m->view || !m->root || m->generation!=i+1 ||
            workspace_references_disk(m->root) || block_parent(m->view)!=m->root ||
            m->root->block_size!=512 || m->view->block_size!=512 ||
-           !m->root->flush || !fs_is_writable(m->path) ||
+           !block_claim_available(m->root,m->view) ||
            process_has_open_vfs_prefix(m->path) || !block_read(m->view,0,boot,sizeof boot))return false;
         trial_step="filesystem";
         const struct fs_driver *driver=fs_probe(m->view);
@@ -53,6 +58,12 @@ static bool trial_select(struct trial_target targets[3],const uint8_t *request) 
            m->view->backing_offset!=(k?1048576:0))return false;
         struct trial_target *t=&targets[k];
         t->media=m;t->driver=driver;
+        t->checked=k==0 && m->root==m->view && m->root->block_count==983040 &&
+            boot[19]==0x40 && boot[20]==11 && trial_u32(boot+32)==2880;
+        t->no_sync=t->checked && usb_trial_no_sync(m->root);
+        if(t->no_sync) {
+            if(m->state!=SRV_USB_RO || fs_is_writable(m->path))return false;
+        } else if(m->state!=SRV_USB_RW || !m->root->flush || !fs_is_writable(m->path))return false;
         char *p=trial_copy(t->file,m->path);
         *p++='/';
         for(unsigned j=0;j<12;j++)*p++=request[j];
@@ -61,6 +72,27 @@ static bool trial_select(struct trial_target targets[3],const uint8_t *request) 
         if(vfs_lookup(t->file))return false;
     }
     return true;
+}
+
+/* Never expose an unsynchronized writable disk to Files. Mount the
+ * restricted view for just this one creation under the hotplug owner,
+ * then remount the original device with its original permissions. */
+static bool trial_checked_file(struct trial_target *t,const uint8_t *data,uint64_t size) {
+    struct removable *m=t->media;
+    if(!fs_unmount(m->path))return false;
+    struct block_device *v=usb_trial_open(m->root);
+    bool mounted=v && fs_mount_block(t->driver,m->path,v,FS_REMOVABLE);
+    bool ok=mounted && fs_is_writable(m->path) && !vfs_lookup(t->file) &&
+        fs_write_file(t->file,data,size) && v->flush(v);
+    if(mounted && !fs_unmount(m->path))ok=false;
+    if(v && !usb_trial_close(v))ok=false;
+    block_forget(m->root);
+    if(!fs_mount_block(t->driver,m->path,m->root,FS_REMOVABLE)) {
+        m->view=NULL;
+        m->state=SRV_USB_ERROR;
+        return false;
+    }
+    return ok && fs_is_writable(m->path)==!t->no_sync;
 }
 
 static bool trial_one(struct trial_target *t) {
@@ -76,21 +108,27 @@ static bool trial_one(struct trial_target *t) {
     trial_format=t->driver->name;
     trial_step="write";
     console_printf("usb-write: start %s %s\n",t->driver->name,t->file);
-    if(!block_device_online(d) || !fs_is_writable(m->path) || vfs_lookup(t->file) ||
-       !fs_write_file(t->file,(const uint8_t *)payload,length))return false;
-    trial_step="flush";
-    if(!m->root->flush(m->root))return false;
-    trial_step="unmount";
-    if(!fs_unmount(m->path))return false;
-    trial_step="remount";
-    block_forget(m->root);
-    if(!fs_mount_block(t->driver,m->path,d,FS_REMOVABLE)) {
-        m->view=NULL;
-        m->state=SRV_USB_ERROR;
-        usb_storage_disable_volume_writes(d);
-        return false;
+    if(!block_device_online(d) || vfs_lookup(t->file))return false;
+    if(t->checked) {
+        trial_step="checked-write";
+        if(!trial_checked_file(t,(const uint8_t *)payload,length))return false;
+    } else {
+        if(!fs_is_writable(m->path) ||
+           !fs_write_file(t->file,(const uint8_t *)payload,length))return false;
+        trial_step="flush";
+        if(!m->root->flush(m->root))return false;
+        trial_step="unmount";
+        if(!fs_unmount(m->path))return false;
+        trial_step="remount";
+        block_forget(m->root);
+        if(!fs_mount_block(t->driver,m->path,d,FS_REMOVABLE)) {
+            m->view=NULL;
+            m->state=SRV_USB_ERROR;
+            usb_storage_disable_volume_writes(d);
+            return false;
+        }
+        if(!fs_is_writable(m->path)) {m->state=SRV_USB_RO;return false;}
     }
-    if(!fs_is_writable(m->path)) {m->state=SRV_USB_RO;return false;}
     trial_step="readback";
     const struct vfs_node *node=vfs_lookup(t->file);
     const uint8_t *data;
@@ -99,8 +137,8 @@ static bool trial_one(struct trial_target *t) {
     bool ok=bytes==length;
     for(uint64_t j=0;ok && j<bytes;j++)ok=data[j]==(uint8_t)payload[j];
     vfs_release_data(node,data);
-    if(ok)console_printf("usb-write: verified %s %s bytes=%u flush=1 remount=1\n",
-                          t->driver->name,t->file,bytes);
+    if(ok)console_printf("usb-write: verified %s %s bytes=%u flush=%u remount=1\n",
+                          t->driver->name,t->file,bytes,(uint64_t)!t->no_sync);
     return ok;
 }
 
@@ -124,6 +162,10 @@ static void usb_write_trial(void) {
         trial_format=targets[i].driver->name;
         trial_step="preflight-flush";
         struct block_device *root=targets[i].media->root;
+        if(targets[i].no_sync) {
+            console_write("usb-checked: FAT12 sector readback only, no hardware flush\n");
+            continue;
+        }
         if(!root->flush(root)) {console_write("usb-write: flush preflight failed\n");return;}
     }
     for(unsigned i=0;i<3;i++) {

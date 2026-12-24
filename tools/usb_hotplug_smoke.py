@@ -132,14 +132,21 @@ def trial_request(folder, disk, mode):
 
 
 def check_trial(boot, command, wait, mode):
-    expected = "usb-write: verified all three" if mode=="trial" else "usb-write: refused before mutation"
+    success = mode in ("trial","trial-checked")
+    expected = "usb-write: verified all three" if success else "usb-write: refused before mutation"
     log = boot if expected in boot else wait(expected,60,prefix=boot)
-    step = {"trial":"complete", "trial-mismatch":"identity", "trial-existing":"existing"}[mode]
+    step = {"trial":"complete", "trial-checked":"complete", "trial-mismatch":"identity", "trial-existing":"existing"}[mode]
     summary = command("usbmedia")
-    assert f"usb-trial: step={step} " in summary and f"verified={3 if mode=='trial' else 0} inserted=3" in summary, summary
-    if mode=="trial":
+    assert f"usb-trial: step={step} " in summary and f"verified={3 if success else 0} inserted=3" in summary, summary
+    if success:
+        if mode=="trial-checked":
+            assert "usb-storage: fixture barrier=unavailable" in log
+            assert "usb-checked: FAT12 sector readback only, no hardware flush" in log
+            assert re.search(r"usb-media: inserted usb[0-9]+ path=/usb[0-9]+ state=2",log)
+        assert re.search(r"usb-checked: sectors=[1-9]\d* writes=[1-9]\d* checkpoints=[1-9]\d* failed=0",log), log[-1000:]
         for kind in ("fat12","fat32","exfat"):
-            match = re.search(rf"usb-write: verified {kind} (/usb[0-9]+/SR123456.TXT) bytes=.+ flush=1 remount=1",log)
+            flush = int(mode!="trial-checked" or kind!="fat12")
+            match = re.search(rf"usb-write: verified {kind} (/usb[0-9]+/SR123456.TXT) bytes=42 flush={flush} remount=1",log)
             assert match, log[-800:]
             assert f"SrvrOS USB write check {kind} SR123456.TXT" in command("cat "+match[1])
     else:
@@ -215,7 +222,7 @@ def check_tree(boot, command, wait, remove, add, writes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","trial","trial-mismatch","trial-existing"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","trial","trial-checked","trial-mismatch","trial-existing"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
@@ -254,7 +261,7 @@ def main():
                     subprocess.run(["mcopy","-i",small,folder/"payload","::SR123456.TXT"],check=True)
                     originals[small]=digest(small)
                 request = trial_request(folder,disk,args.tree)
-            image = make_iso(root, folder, False, options, trial_request=request)
+            image = make_iso(root, folder, False, options, trial_request=request, no_sync=args.tree=="trial-checked")
         elif not args.desktop:
             image = make_iso(root, folder, False)
         with socket.socket() as reserve:
@@ -528,8 +535,8 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
-        if args.tree in ("writes","trial"):
-            check_written_images(folder, originals, args.tree=="trial")
+        if args.tree in ("writes","trial","trial-checked"):
+            check_written_images(folder, originals, args.tree!="writes")
         elif args.tree:
             for path, original in originals.items():
                 assert digest(path)==original, path

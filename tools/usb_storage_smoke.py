@@ -15,12 +15,13 @@ import uefi_usb_smoke as usb
 from hardware_boot_smoke import wait_for
 
 
-def make_iso(root, temp, writable, extra_cmdline="", *, trial_request=None):
+def make_iso(root, temp, writable, extra_cmdline="", *, trial_request=None, no_sync=False):
     tree = temp / ('rw-root' if writable else 'ro-root')
     shutil.copytree(root / 'build/iso_root', tree)
     if trial_request is not None:
         from hardware_boot import add_usb_write_trial
-        shutil.copyfile(root/"build/air72-usb-writes/monitor.elf",tree/"boot/srvros.elf")
+        kernel = "no-sync.elf" if no_sync else "monitor.elf"
+        shutil.copyfile(root/"build/air72-usb-writes"/kernel,tree/"boot/srvros.elf")
         shutil.copyfile(root/"build/initramfs.tar",tree/"boot/initramfs.tar")
         add_usb_write_trial(tree/"boot/initramfs.tar",trial_request)
     (tree / 'boot/limine/limine.conf').write_text(

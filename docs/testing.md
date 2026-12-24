@@ -3946,8 +3946,10 @@ The opt-in `make air72-usb-writes` target builds a separate Air7,2 Home
 kernel and a monitor for disposable QEMU tests. Ordinary kernels omit the
 trial. It requires the local BCM4360 package. After `make all`, run
 `python3 tools/usb_hotplug_smoke.py --tree trial`, then repeat with
-`trial-mismatch` and `trial-existing`. The latter two must leave every
-disk unchanged. Use `python3 tools/desktop_apps_smoke.py --air72-usb-writes`
+`trial-checked`, `trial-mismatch` and `trial-existing`. The latter two must
+leave every disk unchanged. Only the disposable `trial-checked` monitor
+simulates a disk without cache commands. Check the real command rejection
+and failure paths separately with `make test-usb-storage`. Use `python3 tools/desktop_apps_smoke.py --air72-usb-writes`
 to rehearse the Text instructions without enabling writes.
 
 For an authorized trial, verify the physical devices, their unmounted
@@ -3962,8 +3964,21 @@ sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
 Verify the staged request and both exact-stage VM paths before installing.
 
 Booting the trial with the matching media creates one file per drive.
-The worker checks all three matches, filename availability and flushes
-before writing. It stops on failure. Earlier writes may remain. Verify
+The worker checks all three matches, filename availability and supported
+flushes before writing. It stops on failure. Earlier writes may remain.
+
+The 480 MiB UDisk with a 2,880-sector FAT12 filesystem has a special
+diagnostic path. Back up that entire filesystem before the trial. When
+the firmware rejects all four flush forms, ordinary access stays read-only.
+The trial takes an exclusive lease and temporarily mounts a restricted
+view for one creation. It checks each 512-byte write against a direct
+read, rechecks changed sectors at each journal checkpoint, releases the
+view and remounts the original disk. It reports `flush=0`. Readback does
+not establish persistence after unexpected loss of power. Keep AC connected
+and verify the file independently in Ubuntu. FAT32 and exFAT require
+`flush=1`. Never relax the ordinary filesystem admission checks.
+
+Verify
 three distinct `usb-write: verified` file receipts, the completion line,
 safe ejections and clean Home shutdown in the returned session. Keep
 the files for independent read-only checks after reboot. Do not reuse
