@@ -14165,3 +14165,27 @@ Starting at `d4c2349df` with unchanged pins after checking origin/main
 losing the boot log prefix before the workspace opens. Test early
 capture in the isolated damage image and validate a replacement in
 Q35. Keep the same replay, timing guards, hardware gates and USB policy.
+
+### 2026-12-24 · Early capture retry handoff
+
+Release `d870fe48f73f6717` staged from clean `c3f3a0de2` with unchanged
+pins. The [logging regression](macbookpro12-1-flip-evidence.md#damage-replay-startup-log)
+reproduced the pre-directory refusal with late reservation and passed
+with early reservation at 94,209 and 131,072 bytes. A second simulation
+using surrounding text from the previous hybrid session reproduced both
+outcomes at 94,872 bytes. The synthetic final snapshot was 111,472
+bytes. The standard workspace and ring suites, 47 related tests and
+thirteen archived replays passed. The graphics probe object matched
+the earlier build. The RAM consumer results in the new folder are
+preserved from the original damage fixture. No replay code changed.
+
+Exact-stage Q35 verified the early marker in all three snapshots,
+refused the physical probe, rendered Help, saved logs, unmounted and
+reset despite the existing svscan warning. Launcher dry run verified
+the USB, Ubuntu EFI, VM evidence, standard payloads and the prior
+incomplete archive. GRUB emitted its unprivileged lookup warning.
+Direct inspection showed empty next_entry. No installation or boot
+selection yet. On launch, replace only the archived 540892cf10ac877a
+diagnostic. Use launch.py and then collect.py on return under
+`hardware-macbookpro12-1/damage-d870fe48f73f6717`. Native recovery
+and timing remain unverified. All hardware safeguards remain in force.
