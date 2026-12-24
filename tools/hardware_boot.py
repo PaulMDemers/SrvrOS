@@ -589,6 +589,7 @@ DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
 
 
+PRO121_PATHS_VERSION = "ram-usb-v1-pro121-paths-desktop-8adf57e0"
 PRO121_BALANCE_VERSION = "ram-usb-v1-pro121-balance-desktop-8adf57e0"
 PRO121_SELECT_VERSION = "ram-usb-v1-pro121-select-desktop-8adf57e0"
 PRO121_PUBLISH_VERSION = "ram-usb-v1-pro121-publish-desktop-8adf57e0"
@@ -665,6 +666,9 @@ def air_desktop_host():
 
 
 def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=False):
+    if version == PRO121_PATHS_VERSION:
+        return limine_config(release, PRO121_SELECT_VERSION).replace(
+            "srvros.pro121-select=lines", "srvros.pro121-select=paths")
     if version == PRO121_BALANCE_VERSION:
         return limine_config(release, PRO121_SELECT_VERSION).replace(
             "srvros.pro121-select=lines", "srvros.pro121-select=balanced")
@@ -1812,7 +1816,7 @@ def verify_files(directory, expected_release=None):
     elif (manifest.get("config_version", "").startswith("ram-usb-v1-pro121-") and
           b"pro121-held: result=" in (directory / "srvros.elf").read_bytes()):
         raise ValueError("Held reader requires its own Pro recipe")
-    if manifest.get("config_version") in (PRO121_CACHE_VERSION, PRO121_PUBLISH_VERSION, PRO121_SELECT_VERSION, PRO121_BALANCE_VERSION):
+    if manifest.get("config_version") in (PRO121_CACHE_VERSION, PRO121_PUBLISH_VERSION, PRO121_SELECT_VERSION, PRO121_BALANCE_VERSION, PRO121_PATHS_VERSION):
         kernel = (directory / "srvros.elf").read_bytes()
         selective = manifest["config_version"] == PRO121_SELECT_VERSION
         if any((tag in kernel) != selective for tag in (b"srvros.pro121-select=lines",
@@ -1820,9 +1824,14 @@ def verify_files(directory, expected_release=None):
             raise ValueError("Wrong Pro selective flush recipe")
         balanced = manifest["config_version"] == PRO121_BALANCE_VERSION
         if any((tag in kernel) != balanced for tag in (b"srvros.pro121-select=balanced",
-                b"pro121-balance: complete=", b"pro121-balance: %u,", b"warmup=1 pairs=20")):
+                b"pro121-balance: complete=", b"pro121-balance: %u,")):
             raise ValueError("Wrong Pro alternating flush recipe")
-        publish = balanced or selective or manifest["config_version"] == PRO121_PUBLISH_VERSION
+        paths = manifest["config_version"] == PRO121_PATHS_VERSION
+        if (any((tag in kernel) != paths for tag in (b"srvros.pro121-select=paths",
+                b"pro121-paths: complete=", b"pro121-paths: %u,")) or
+                (b"warmup=1 pairs=20" in kernel) != (balanced or paths)):
+            raise ValueError("Wrong Pro complete update recipe")
+        publish = paths or balanced or selective or manifest["config_version"] == PRO121_PUBLISH_VERSION
         if any((tag in kernel) != publish for tag in (b"srvros.pro121-publish=cpu",
                 b"pro121-publish: complete=", b"pro121-publish: band=")):
             raise ValueError("Wrong Pro CPU publication recipe")
@@ -1932,7 +1941,7 @@ def verify(directory, expected_release=None):
     display_regular = bool(display and display[2] == "-regular")
     display_desktop = bool(display and display[2] == "-desktop")
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
-    if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in (PRO121_BALANCE_VERSION, PRO121_SELECT_VERSION, PRO121_PUBLISH_VERSION, PRO121_CACHE_VERSION, PRO121_HELD_VERSION, PRO121_PAT_VERSION) and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
+    if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in (PRO121_PATHS_VERSION, PRO121_BALANCE_VERSION, PRO121_SELECT_VERSION, PRO121_PUBLISH_VERSION, PRO121_CACHE_VERSION, PRO121_HELD_VERSION, PRO121_PAT_VERSION) and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
             (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
              AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME_PREFIXES) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")

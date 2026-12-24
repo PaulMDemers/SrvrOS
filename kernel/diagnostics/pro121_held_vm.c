@@ -73,8 +73,13 @@ _Noreturn void pro121_held_vm_start(void) {
     __asm__ volatile("mov %0,%%cr0"::"r"((mode&~12ull)|65538):"memory");
     assert(executable_cmdline_request.response);
     const char *arg=executable_cmdline_request.response->cmdline;
+#ifdef SRVROS_PRO121_PATHS
+    assert(arg && ((*arg>='0' && *arg<='9') || *arg=='a' || *arg=='b') && !arg[1]);
+    unsigned cut=*arg>='a'?10+*arg-'a':*arg-'0';
+#else
     assert(arg && *arg>='0' && *arg<='9' && !arg[1]);
     unsigned cut=*arg-'0';
+#endif
     static uint64_t table[P121_MAX_TABLE];
     const uint64_t lo=0x90000000,hi=lo+0x4000000;
     for(unsigned i=0;i<P121_MAX_TABLE;i++)table[i]=(lo+4096ull*(i<16383?i+1:1))|1;
@@ -102,6 +107,13 @@ _Noreturn void pro121_held_vm_start(void) {
         }
         if(!private_finish_scan(&t,n,true,lo,hi)) {
             unsigned expected=cut<=7?MODEL_LINE_START+cut-1:SEL_TOTAL;
+#ifdef SRVROS_PRO121_PATHS
+            if(cut>=10) {
+                expected=cut==10?3:12;
+                assert(!path_active && sel.failed && sel.step[expected].rows==2 &&
+                       sel.step[expected].flushed && sel.step[expected].flushed<44124);
+            }
+#endif
             assert(cut && observations==12 && sel.done==expected && !frees && !t.returned &&
                 !publication.complete && !pair.mapped && !private_return(&t));
             if(cut<=3)assert(skipped);
@@ -132,7 +144,12 @@ _Noreturn void pro121_held_vm_start(void) {
     assert(SEL_TOTAL==378);
     for(unsigned i=0;i<SEL_TOTAL;i++)
         assert(sel.step[i].precise==(i%36>=9 && i%36<27));
+#ifdef SRVROS_PRO121_PATHS
+    assert(!path_active);
+    stop(16,"PASS 378 complete updates, both slots, six returns\n");
+#else
     stop(16,"PASS 378 alternating updates, both slots, six returns\n");
+#endif
 #endif
     stop(16,"PASS selective and tile flushes, both slots, six returns\n");
 #else

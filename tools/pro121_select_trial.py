@@ -13,7 +13,7 @@ CASES = ('cursor', 'cursor_edges', 'seams', 'drag', 'reversal', 'catch_up', 'unc
          'full', 'full_catch_up')
 
 
-def coverage():
+def coverage(*, include_rows=False):
     """Independent logical row unions, with slot-local catch-up after missed updates."""
     cursor = (119, 551, 24, 24)
     old = (421, 517, 800, 608)
@@ -35,7 +35,7 @@ def coverage():
                 for j in range(y//h, (min(y+height, 1600)+h-1)//h):
                     rows[j] |= mask
             return sum(row.bit_count() for row in rows)
-        counts.append((blocks(16, 1), blocks(128, 8)))
+        counts.append((blocks(16, 1), blocks(128, 8)) + ((blocks(2560, 8),) if include_rows else ()))
         active.clear()
     return counts
 

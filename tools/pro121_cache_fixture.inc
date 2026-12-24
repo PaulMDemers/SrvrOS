@@ -27,6 +27,17 @@ static bool read_msr(void *ctx,uint32_t reg,uint64_t *v) {
 static uint64_t now(void *ctx) {
     (void)ctx;
     static uint64_t clock_us;
+#ifdef PRO121_PATHS_HOST_CLOCK
+    /* Linux-only CPU benchmark. Keep synthetic fault time outside the
+     * measurements and continue monotonically at the second census. */
+    if(time_updates) {
+        struct timespec ts;
+        assert(!clock_gettime(CLOCK_MONOTONIC_RAW,&ts));
+        uint64_t us=ts.tv_sec*1000000ull+ts.tv_nsec/1000;
+        assert(us>=clock_us);
+        return clock_us=us;
+    }
+#endif
     if(fault==9 && walks==3){clock_us+=250001;walks++;}
     return ++clock_us;
 }

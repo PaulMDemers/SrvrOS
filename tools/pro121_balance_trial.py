@@ -22,7 +22,7 @@ def distribution(values):
                 max=max(ordered))
 
 
-def compare(samples):
+def compare(samples, *, paths=False):
     """20 matched pairs for one case. Positive differences favor line flushing."""
     measured = [r for r in samples if r['pair']]
     tiles = sorted((r for r in measured if r['policy'] == 'tiles'), key=lambda r: r['pair'])
@@ -30,7 +30,8 @@ def compare(samples):
     require([r['pair'] for r in tiles] == [r['pair'] for r in lines] == list(range(1, PAIRS+1)),
             'missing policy or pair')
     phases = {}
-    for phase in ('mark_us', 'fill_us', 'flush_us', 'update_us', 'verify_us'):
+    transfer = ('copy_flush_us',) if paths else ('fill_us', 'flush_us')
+    for phase in ('mark_us', *transfer, 'update_us', 'verify_us'):
         a, b = ([r[phase] for r in group] for group in (tiles, lines))
         delta = [t-l for t, l in zip(a, b)]
         # Pair 1 starts with lines. Preserve order effects and negative tails.
@@ -42,11 +43,13 @@ def compare(samples):
     return phases
 
 
-def balanced(text):
+def balanced(text, *, paths=False):
     lines = text.splitlines()
-    rows = [s for s in lines if s.startswith('pro121-balance:')]
-    require(len(rows) == STEPS+1 and rows[0] == HEADER, 'incomplete alternating receipt')
-    start = lines.index(HEADER)
+    prefix = 'pro121-paths:' if paths else 'pro121-balance:'
+    header = HEADER.replace('pro121-balance:', prefix)
+    rows = [s for s in lines if s.startswith(('pro121-balance:', 'pro121-paths:'))]
+    require(len(rows) == STEPS+1 and rows[0] == header, 'incomplete alternating receipt')
+    start = lines.index(header)
     end = start+len(rows)
     require(start and lines[start-1].startswith('pro121-private: phase=6 reason=0 ') and
             lines[start:end] == rows and end < len(lines) and lines[end].startswith('pro121-publish: complete=1 '),
@@ -57,27 +60,33 @@ def balanced(text):
     boundary = re.findall(r'^pro121-cache: checkpoint=1 .* begin=(\d+) end=', text, re.M)
     require(len(previous) == len(boundary) == 1, 'missing timing boundaries')
     last, limit = int(previous[0]), int(boundary[0])
-    counts = coverage()
+    counts = coverage(include_rows=True)
     measurements = []
     for i, row in enumerate(rows[1:]):
         sweep, k = divmod(i, len(CASES))
         pair, second = divmod(sweep, 2)
         precise = (0, 1, 1, 0)[sweep % 4]
-        count, tiles = counts[k]
+        count, tiles, checks = counts[k]
         flushed = count if precise else tiles*64
-        match = re.fullmatch(rf'pro121-balance: {i},{k%2},{precise},{count},{tiles},{flushed},'
-                             r'(\d+),(\d+),(\d+),(\d+),(\d+)', row)
+        copied = flushed if paths else count
+        fields = f'{copied},{tiles},{flushed},' + (f'{checks},' if paths else '')
+        timestamps = r'(\d+),(\d+),(\d+),(\d+)' if paths else r'(\d+),(\d+),(\d+),(\d+),(\d+)'
+        match = re.fullmatch(f'{prefix} {i},{k%2},{precise},{fields}'+timestamps, row)
         require(match, f'wrong order, policy, slot or dirty coverage at step {i}')
-        begin, marked, filled, fenced, finish = map(int, match.groups())
-        require(last <= begin <= marked <= filled <= fenced < finish <= min(limit, begin+250000),
+        times = list(map(int, match.groups()))
+        begin, marked, *middle, fenced, finish = times
+        require(last <= begin and times == sorted(times) and fenced < finish <= min(limit, begin+250000),
                 f'invalid timing at step {i}')
+        if paths:
+            transfer = dict(row_checks=checks, copied_lines=copied, copy_flush_us=fenced-marked)
+        else:
+            transfer = dict(fill_us=middle[0]-marked, flush_us=fenced-middle[0])
         measurements.append(dict(pair=pair, second=bool(second), case=CASES[k], slot=k%2,
                                  policy='lines' if precise else 'tiles', dirty_lines=count,
                                  tiles=tiles, flushed=flushed, mark_us=marked-begin,
-                                 fill_us=filled-marked, flush_us=fenced-filled, update_us=fenced-begin,
-                                 verify_us=finish-fenced))
+                                 update_us=fenced-begin, verify_us=finish-fenced, **transfer))
         last = finish
-    summary = {case: compare(measurements[k::len(CASES)]) for k, case in enumerate(CASES)}
+    summary = {case: compare(measurements[k::len(CASES)], paths=paths) for k, case in enumerate(CASES)}
     return dict(baseline=full, measurements=measurements, summary=summary, warmup_pairs=1,
                 measured_pairs=PAIRS, cpu_readback=True, device_readbacks=0,
                 gpu_visibility_verified=False, grants=0, flip_allowed=False)

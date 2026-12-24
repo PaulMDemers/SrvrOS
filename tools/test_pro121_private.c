@@ -1,3 +1,9 @@
+#if defined(SRVROS_PRO121_PATHS) && defined(__linux__)
+#define _POSIX_C_SOURCE 200809L
+#include <time.h>
+#define PRO121_PATHS_HOST_CLOCK
+static int time_updates;
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -237,8 +243,15 @@ static void check_selective(void) {
     assert(sel.done==SEL_TOTAL && !sel.failed && !sel_trial(&t));
     for(unsigned i=0;i<SEL_TOTAL;i++) {
         const struct sel_step *r=&sel.step[i];
-        assert(r->lines==counts[i%9][0] && r->tiles==counts[i%9][1]);
         bool lines=i%36>=9 && i%36<27;
+        assert(r->tiles==counts[i%9][1]);
+#ifdef SRVROS_PRO121_PATHS
+        static const unsigned rows[]={4,8,11,93,94,94,0,200,200};
+        assert(!path_active && r->rows==rows[i%9]);
+        assert(r->lines==(lines?counts[i%9][0]:64*r->tiles));
+#else
+        assert(r->lines==counts[i%9][0]);
+#endif
         assert(r->precise==lines && r->flushed==(lines?r->lines:r->tiles*64));
     }
     static struct sel_damage damage;
@@ -307,7 +320,31 @@ int main(int argc,char **argv) {
     memset(storage,0xcc,sizeof(storage));
     t.watch.passes=2;
     assert(!private_finish_scan(&t,1,true,lo,hi));
-    assert(private_finish_scan(&t,0,true,lo,hi));
+#ifdef PRO121_PATHS_HOST_CLOCK
+    bool benchmark=argc==2 && !strcmp(argv[1],"--timing");
+    if(benchmark) {
+        time_updates=1;
+        argc=1;
+    }
+#endif
+    bool finished=private_finish_scan(&t,0,true,lo,hi);
+#ifdef PRO121_PATHS_HOST_CLOCK
+    time_updates=0;
+    if(benchmark && !finished) {
+        fprintf(stderr,"host update refused after %u baseline passes and %u complete updates\n",
+                publication.done,sel.done);
+        if(sel.done<SEL_TOTAL && publication.done==12) {
+            const struct sel_step *r=&sel.step[sel.done];
+            fprintf(stderr,"begin=%llu marked=%llu fenced=%llu end=%llu prior=%llu rows=%u\n",
+                    (unsigned long long)r->begin,(unsigned long long)r->marked,
+                    (unsigned long long)r->fenced,(unsigned long long)r->end,
+                    (unsigned long long)(sel.done?sel.step[sel.done-1].end:publication.runs[11].end),
+                    r->rows);
+        }
+        return 1;
+    }
+#endif
+    assert(finished);
     assert(t.scanned==1 && t.phase==3 && t.verified==6);
 #ifdef SRVROS_PRO121_SELECT
     check_selective();
@@ -364,5 +401,13 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<6;i++)assert(!t.band[i].hold[1].active);
     assert(!private_finish_scan(&t,1,true,lo,hi) && !private_return(&t) && frees==6);
     assert(!private_fill(&t,0) && !private_create(&t));
+#ifdef PRO121_PATHS_HOST_CLOCK
+    if(benchmark)for(unsigned i=0;i<SEL_TOTAL;i++) {
+        const struct sel_step *r=&sel.step[i];
+        printf("host-paths: %u %u %llu %llu %llu\n",i,(unsigned)r->precise,
+               (unsigned long long)(r->marked-r->begin),(unsigned long long)(r->fenced-r->begin),
+               (unsigned long long)(r->end-r->fenced));
+    }
+#endif
     puts("Pro12,1 private RAM PASS 8320 shadow entries restored, allocation failures, holds, pixels, tail, exposure refusal and single release");
 }

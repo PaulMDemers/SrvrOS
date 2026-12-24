@@ -1018,3 +1018,62 @@ python3 tools/pro121_balance_trial.py --replay \
   ../hardware-macbookpro12-1/balance-4b2de416729cf788/session-00066358cdc67ce5-00 \
   4b2de416729cf788
 ```
+
+### Complete CPU update comparison
+
+The passive `srvros.pro121-select=paths` profile compares two CPU
+implementations on the same unbound 2560×1600 X-tiled destinations.
+It retains the warm-up pair, 20 alternating pairs and nine changes per
+sweep. Each step prepares a linear 16,384,000-byte source in ordinary
+kernel RAM using the slot's initial pattern and the current reference
+changes. This gives both paths the same source pixels and preparation
+order. Rendering that source, acquiring the leases and reading back
+the finished image are outside the timed update. The 250 ms limit
+includes source preparation and verification.
+
+* The tile baseline uses the existing
+  [`bdw_damage_add` and `bdw_surface_update`](../../kernel/include/srvros/intel_bdw_surface.h).
+  It tracks tiles only, copies eight 512-byte rows per tile with
+  `ram_copy` and flushes all 64 lines before advancing.
+* The [selective path](../../kernel/src/drivers/pro121_paths.inc)
+  tracks both affected tiles and their individual 64-byte lines in
+  both slots. It copies contiguous runs on each tile scanline with
+  the same `ram_copy`, flushes just those lines and consumes the
+  destination's pending work. Neither path clears the other slot.
+
+Each path checks its leases and the ring once per affected tile row.
+It uses a common flush callback for whole tiles and one final MFENCE.
+Timing starts before damage tracking, samples after marking and ends
+after the fence. The copy and flush overlap in the per-tile loop, so
+the report combines them. The total also includes tracking, pending
+work cleanup and the row checks. It excludes a desktop switch or
+hardware flip. The two no-new-damage catch-ups still have pending work.
+Only the unchanged case should copy zero lines.
+
+The compact rows record step, destination, policy, copied lines, tiles,
+flushed lines, successful row checks and four times in µs (begin,
+marked, fenced, verified). The [replay](../../tools/pro121_paths_trial.py)
+checks the row count and both line counts against independent unions
+of the scripted rectangles. It retains signed paired differences and
+order-specific medians even when selective copying loses overall.
+
+Run sequentially with pinned sources. The optional Linux `--host`
+benchmark uses CLOCK_MONOTONIC_RAW for updates in process memory.
+The guard callbacks operate on simulated state there. It does not
+read native GPU registers or supply a physical boot receipt.
+
+```sh
+make test-pro121-paths
+python3 tools/pro121_paths_trial.py --host
+make pro121-paths
+make vm-pro121-paths
+release=$(python3 tools/pro121_paths_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --paths
+```
+
+After return use
+`python3 tools/pro121_paths_trial.py --replay SESSION_DIRECTORY RELEASE`.
+Require the twelve baseline passes, all 378 updates, both cache
+checkpoints, unchanged mapping walks, sealed ring, six successful
+allocation returns and saved desktop cleanup. No hardware visibility,
+reader retirement, ownership or permission to flip follows.
