@@ -13,6 +13,8 @@
 #define GFX_FLAG_FENCED_PRESENT 0x00000010ull
 #define GFX_FLAG_MODE_SET 0x00000020ull
 #define GFX_FLAG_PRESENT_ACTIVE 0x00000040ull
+/* Opt-in by the muted Home compositor only. No flip or acceleration lease. */
+#define GFX_FLAG_SCANLINE_HINT 0x00000080ull
 #define GFX_MODE_MAX 7
 
 /* Index 0 is inherited geometry; other entries are QEMU guest presets, not

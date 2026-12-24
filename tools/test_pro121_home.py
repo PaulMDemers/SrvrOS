@@ -17,6 +17,18 @@ class ProHomeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(pro121_home=True, desktop_volume="12345678")
 
+    def test_scan_pair(self):
+        kernel = (b"pro121-home: refused pro121-home-scan: active= pro121-home-scan: updates= "
+                  b"pro121-cache: result= wake=0 writes=0 grants=0 pro121-scan-check: active=")
+        desktop = b"deskd: Pro Home scanline hints, shared wait 10000 us"
+        boot.check_pro121_home_pair(kernel, desktop)
+        for wrong in (kernel.replace(b"wake=0", b"wake=1"), kernel+b"pro121-gt:",
+                      kernel+b"pro121-cycle:", kernel+b"pro121-publish:", b""):
+            with self.assertRaises(ValueError):
+                boot.check_pro121_home_pair(wrong, desktop)
+        with self.assertRaises(ValueError):
+            boot.check_pro121_home_pair(kernel, b"")
+
     def test_native_gate(self):
         version = "ram-usb-v1-pro121-home-desktop-8adf57e0"
         self.assertEqual(boot.DESKTOP_RE.fullmatch(version)[1], "8adf57e0")

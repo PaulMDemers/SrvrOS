@@ -1907,6 +1907,8 @@ def main():
                         text = wait_for(serial, lambda s: s.count("workspace: unmounted; USB writes disabled") == 2 and
                                         s.endswith("srv> "), process, 30)
                         assert not has_fatal_exception(text) and "desktop-home: log save failed" not in text
+                        assert not any(tag in text for tag in ("pro121-home-scan:", "pro121-cache:",
+                            "pro121-scan-check:", "deskd: Pro Home scanline hints"))
                         with stick.open("rb") as stream:
                             stream.seek(2048*512)
                             volume.write_bytes(stream.read(len(fixture.data)))

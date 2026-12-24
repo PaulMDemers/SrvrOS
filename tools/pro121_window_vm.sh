@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 dir=build/pro121-window
+if [[ ${1:-} == --home-scan ]]; then dir=build/pro121-home-vm; fi
 machine=q35
 if [[ ${1:-} == --pat ]]; then dir=build/pro121-pat-vm; fi
 if [[ ${1:-} == --held ]]; then dir=build/pro121-held-vm; fi
@@ -182,6 +183,10 @@ trial() {
         grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi
 }
+if [[ $dir == build/pro121-home-vm ]]; then
+    trial 1 33 'PASS Pro Home 1646 phases, shared wait, retries, faults and cleanup'
+    exit 0
+fi
 if [[ $dir == build/pro121-pat-vm ]]; then
     recipe=$(PYTHONPATH=tools python3 -c "import hardware_boot as b; print(b.limine_config('0123456789abcdef',b.PRO121_PAT_VERSION).split('cmdline: ')[1].splitlines()[0])")
     for cut in 0016 0017 0416 0717 0816 1017 1116 1317 1416 1617; do

@@ -12047,6 +12047,41 @@ $(P121_CA)/initramfs.tar: $(P121_CA)/deskd.elf
 .PHONY: pro121-controls-auto
 pro121-controls-auto: $(P121_CA)/srvros.elf $(P121_CA)/initramfs.tar
 
+P121_HOME_FIXTURE := tools/test_pro121_home_scan.c kernel/src/drivers/pro121_home_scan.inc \
+    kernel/src/drivers/pro121_home_scan.h kernel/src/drivers/pro121_home_clock.h \
+    kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h kernel/src/drivers/bcm43602_probe.h
+.PHONY: test-pro121-home-scan vm-pro121-home-scan
+test-pro121-home-scan: build/tests/pro121-home-scan$(HOST_EXE)
+	$<
+build/tests/pro121-home-scan$(HOST_EXE): $(P121_HOME_FIXTURE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+build/pro121-home-vm/test.o: $(P121_HOME_FIXTURE) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DHOME_SCAN_VM -c $< -o $@
+build/pro121-home-vm/srvros.elf: build/pro121-home-vm/test.o build/kernel/src/limine_requests.c.o build/kernel/src/memory/mem.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=home_scan_start $(filter %.o,$^) -o $@
+vm-pro121-home-scan: build/pro121-home-vm/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --home-scan
+
+# Offline Home uses the ordinary console, apps and scheduler. The Pro
+# observer has no forcewake or GPU submission adapter.
+P121_HOME := build/pro121-home
+$(P121_HOME)/main.o: kernel/src/main.c
+$(P121_HOME)/syscall.o: kernel/src/arch/x86_64/syscall.c
+$(P121_HOME)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_HOME)/capture.o: kernel/src/drivers/intel_display_capture.c
+$(P121_HOME)/capture.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_AUTO
+$(P121_HOME)/probe.o: private P121_HOME_FLAGS := -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_SCAN_PRESENT
+$(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_HOME_SCAN $(P121_HOME_FLAGS) -c $(filter %.c,$^) -o $@
+-include $(P121_HOME)/capture.d $(P121_HOME)/probe.d $(P121_HOME)/main.d $(P121_HOME)/syscall.d
+$(P121_HOME)/srvros.elf: $(P121_HOME)/main.o $(P121_HOME)/probe.o $(P121_HOME)/syscall.o $(P121_HOME)/capture.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o build/kernel/src/arch/x86_64/syscall.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro121-home
+pro121-home: $(P121_HOME)/srvros.elf build/pro121-keys/initramfs.tar build/tests/exfat-driver$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
+
 # Isolated Pro cache census. Keep the timed Help image and omit the wake adapter.
 P121_CACHE := build/pro121-cache
 $(P121_CACHE)/main.o: kernel/src/main.c

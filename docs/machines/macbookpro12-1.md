@@ -14375,3 +14375,47 @@ selecting bounds. Limit changes to this Pro's Home recipe, read-only
 scanline observation, desktop uploads, tests and staging. Keep the
 shared 10 ms allowance and ordinary fallback. No changes to production
 scheduling, timers, USB, PSR, SSD, Wi-Fi fence, VT-d or GPU permissions.
+
+### 2026-12-24 · Home scanline policy and qualification
+
+The Home integration combines 4a570cf33 with the display work on
+#672. Use `make pro121-home` then stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-home`.
+The existing Home recipe selects the ordinary app set, gestures,
+lighting and sound keys. The dedicated kernel includes the passive
+boot census and the two read-only desktop observation pages. It has
+no forcewake adapter. Timed Help and automatic diagnostic commands
+are absent. The Home provider opens after the log starts and closes
+before the exit snapshot. The retained ring and Wi-Fi fences, CPU
+alias checks, inherited mode, timing and mapping checks must pass.
+Failed sampling disables hints. Ordinary uploads remain available.
+
+`python3 tools/pro121_home_replay.py ../hardware-macbookpro12-1`
+replays the pinned fourth-tier movement and all 1,646 phases of
+height-only candidates. In 32 modeled streams of 408 moves, the
+1,056 / 1,104 / 1,120 row choices yielded 637 / 535 / 490 potential
+intersections and p95 response estimates of 15,901 / 16,013 / 16,077
+µs. With 250 µs added wake jitter the counts were 624 / 520 / 475.
+The model uses observed positions, median composition cost and
+uniform strip timing. It cannot establish physical tear freedom.
+No admitted model overlap or overrun. Nine of ten height-only
+candidates fit 1,120 rows and peaked at 2,524 µs. Keep the 3,000 µs
+reserve and 1,850,000 pixel limit. No area increase.
+
+A deterministic test caught a 9,999 µs hint returning at 10,003 µs.
+Allow 20 µs for re-entry inside the shared 10 ms budget. Count a
+late yield in full and sample afresh before writing. A delayed task
+can still exceed the requested wait. No retry after strip zero, no
+wait with a service window or temporary root held. Disable timing
+on an admitted copy overrun. Exact full repaints, oversized and
+fractional uploads use ordinary copies.
+
+`make test-pro121-home-scan` and `make vm-pro121-home-scan` run the
+same kernel decisions and user retry loop against synthetic data.
+The first VM stopped before the test because the guest omitted SSE
+setup. After matching the other Q35 fixtures, both passed all phases,
+shared allowance, late return, invalid mapping, changed rectangles,
+missing ring, timing and cleanup tests. The prior launch fixture
+passed 52,672 phases. No production scheduler, USB timing, PSR, GPU
+mapping, retirement, reset, VT-d, internal storage or radio policy
+changes. The physical Home path still requires native qualification.

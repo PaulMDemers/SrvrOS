@@ -75,3 +75,15 @@ static void scan_report(void) {
             (uint64_t)i,p->begin,p->end,(uint64_t)p->line,(uint64_t)p->frame);
     }
 }
+
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "pro121_home_clock.h"
+bool pro121_home_clock(void) {
+    if(scan.overflow || scan.accepted<1000 || !scan.used ||
+       !scan.wraps || scan.wraps>2 || !scan.edges || scan.edges>2 ||
+       scan.max_width>50 || scan.max_gap>100)return false;
+    const struct pro121_point *a=scan.point,*b=&scan.last;
+    return b->begin>=a->end && home_clock_span(1646*scan.wraps+b->line-a->line,
+        b->begin-a->end,b->end-a->begin);
+}
+#endif

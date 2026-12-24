@@ -155,7 +155,7 @@ def replay(rows, cap):
     return out
 
 
-def stream(start, events, line, cap, compose, rate, jitter=0, adaptive=False):
+def stream(start, events, line, cap, compose, rate, jitter=0, adaptive=False, *, policy=None):
     """Process up to 32 queued target positions per frozen presentation.
 
     Queue a new presentation immediately when busy work ends. Model only
@@ -186,7 +186,9 @@ def stream(start, events, line, cap, compose, rate, jitter=0, adaptive=False):
         # Optional response target: charge queue age and composition to
         # one scanout before granting a new wait. Smaller sizes unchanged.
         available = min(cap,max(0,FRAME_US-EXTREME-(now-t))) if adaptive else cap
-        r = launch(rect,duration,line*unit+(now-origin)*537000,available,jitter=jitter)
+        phase = line*unit+(now-origin)*537000
+        r = (simulate(rect,duration,phase,policy(w,h),available,jitter=jitter) if policy
+             else launch(rect,duration,phase,available,jitter=jitter))
         now += r.wait+duration
         counts['draws'] += 1
         counts[r.action] += 1
@@ -202,11 +204,11 @@ def stream(start, events, line, cap, compose, rate, jitter=0, adaptive=False):
     return counts, latencies, now-events[-1][0]
 
 
-def compare(gestures, cap, compose, rate, jitter=0, adaptive=False):
+def compare(gestures, cap, compose, rate, jitter=0, adaptive=False, *, policy=None):
     totals, ages, stops = Counter(), [], []
     for start,events in gestures:
         for line in range(0,LINES,53):
-            counts, elapsed, stop = stream(start,events,line,cap,compose,rate,jitter,adaptive)
+            counts, elapsed, stop = stream(start,events,line,cap,compose,rate,jitter,adaptive,policy=policy)
             totals['max_wait'] = max(totals['max_wait'],counts.pop('max_wait'))
             totals.update(counts)
             ages.extend(elapsed)

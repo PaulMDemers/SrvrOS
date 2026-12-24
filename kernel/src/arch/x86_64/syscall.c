@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "../../drivers/pro121_home_scan.h"
+#endif
 #ifdef SRVROS_PRO121_JITTER
 #include "pro121_jitter.h"
 #include "pro121_order.h"
@@ -2820,6 +2823,9 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0);
+#ifdef SRVROS_PRO121_HOME_SCAN
+    if(pro121_home_hints() && !(copy.flags&0x70ull))copy.flags|=0x80ull;
+#endif
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
 }
@@ -2963,6 +2969,17 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(!row && scale==1 && pro121_home_hints() &&
+           gui_server_is_owner(pid) && console_framebuffer_muted_by(pid)) {
+            int hint=pro121_home_try(pid,x,y,width,height);
+            if(hint) {
+                root_scope_end(&scope);
+                kfree(copy);
+                return hint;
+            }
+        }
+#endif
 #ifdef SRVROS_PRO121_LAUNCH
         /* Finish copying the first chunk before sampling. Never retry a
          * partially issued rectangle. The caller releases its service window. */
@@ -2984,6 +3001,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #endif
 #if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+        if(scale==1 && row+rows==height)pro121_home_done(pid);
 #endif
         root_scope_end(&scope);
         if (!ok) {
@@ -3015,6 +3035,17 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
     struct srv_gfx_blit_rect request;
     if (abi_user_struct_size(user_request, sizeof(request), SRV_ABI_VERSION) != sizeof(request) ||
         !copy_from_user(&request, user_request, sizeof(request))) return -1;
+#ifdef SRVROS_PRO121_HOME_SCAN
+    /* The desktop may declare its nonempty rectangles, never a scanline or
+     * register address. Ordinary and scaled blits have their original ABI. */
+    if(request.x>=0x44534c41 && request.x<=0x44534c50 && !request.y &&
+       !request.width && !request.height && !request.pixels && !request.stride) {
+        uint64_t pid;
+        if(!gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+           !console_framebuffer_muted_by(pid))return -1;
+        return pro121_home_begin(pid,(unsigned)(request.x-0x44534c40));
+    }
+#endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     /* The paired diagnostic alone recognizes this otherwise invalid empty
      * request. Return only a line number, never an address or mapping. */

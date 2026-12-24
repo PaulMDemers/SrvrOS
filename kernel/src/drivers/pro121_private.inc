@@ -351,6 +351,9 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     publish_report(ok);
     ok=ok && publication.complete;
 #endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+    upload_boot_ok=ok && !w->drift && w->passes==4 && t.returned==6;
+#endif
     console_printf("pro121-cache: result=%u ring=%u sealed=%u wake=0 writes=0 grants=0\n",
         (uint64_t)ok,(uint64_t)p121_ring_held(),(uint64_t)intel_bdw_bcs_port_sealed());
 #endif

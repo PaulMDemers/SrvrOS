@@ -1,5 +1,5 @@
-/* Only the paired wide diagnostic binary interprets a positive return
- * as a pre-write retry. The scene and damage list remain frozen through
+/* Only a negotiated Pro Home frame or the paired diagnostic may
+ * interpret a positive return as a pre-write retry. The scene and damage list remain frozen through
  * desktop_present. No sleep, yield or poll in a kernel root scope. */
 struct launch_wait {
     unsigned left,yields;

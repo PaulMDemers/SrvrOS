@@ -415,6 +415,9 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 #else
 #include "pro121_gt.inc"
 #endif
+#ifdef SRVROS_PRO121_HOME_SCAN
+static bool upload_boot_ok;
+#endif
 #include "pro121_private.inc"
 #ifdef SRVROS_PRO121_UPLOAD
 #include "pro121_upload.inc"
@@ -1519,4 +1522,9 @@ void intel_native_scanout_receipt(void)
 
 #ifdef SRVROS_INTEL_GT_DESKTOP
 #include "intel_gt_desktop.inc"
+#endif
+
+
+#ifdef SRVROS_PRO121_HOME_SCAN
+#include "pro121_home_scan.inc"
 #endif

@@ -45,10 +45,8 @@
 
 #include <srvros/account_lock.h>
 
-#ifdef SRVROS_PRO121_LAUNCH
 #include "pro121_launch.h"
 _Static_assert(DESK_DAMAGE_MAX==16,"Pro update declaration must cover every clip");
-#endif
 struct present_frame {
     struct desk_canvas *canvas;
     const struct desktop_scene *scene;
@@ -58,9 +56,7 @@ struct present_frame {
     struct loop_render_record *timing;
     uint32_t *fractional_band;
     uint64_t *first_upload;
-#ifdef SRVROS_PRO121_LAUNCH
     struct launch_wait wait;
-#endif
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -87,11 +83,11 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
             if(blitrect(band.x,band.y,band.w,band.h,f->fractional_band,band.w))result=-1;
         }
     } else {
+        const uint32_t *pixels=c->pixels+(size_t)p.y*c->stride+p.x;
+        result=f->wait.left ? launch_rect(&f->wait,p,pixels,c->stride) :
+                             blitrect(p.x,p.y,p.w,p.h,pixels,c->stride);
 #ifdef SRVROS_PRO121_LAUNCH
-        result=launch_rect(&f->wait,p,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
         if(!result)uploaded_rects++;
-#else
-        result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
 #endif
     }
     if(f->timing)render_record_rect(f->timing,1,begin,(uint64_t)srv_monotonic_us(),(uint64_t)p.w*p.h);
@@ -3532,6 +3528,10 @@ int main(int argc,char **argv) {
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
     uint64_t cursor_frames=0,drag_frames=0;
     int fenced_present=0,present_lease=0;
+    bool scan_home=ordinary_home && (info.flags&GFX_FLAG_SCANLINE_HINT) &&
+        !(info.flags&(GFX_FLAG_FENCED_PRESENT|GFX_FLAG_MODE_SET)) &&
+        info.width==2560 && info.height==1600 && info.pitch==10240 && info.bpp==32;
+    if(scan_home)desk_log("deskd: Pro Home scanline hints, shared wait 10000 us\n");
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
     }
@@ -4904,6 +4904,16 @@ int main(int argc,char **argv) {
         }
 #endif
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
+        if(scan_home && !fenced_present && !desk_scale_fractional(output_scale) && s.damage.count) {
+            /* Freeze the same damage list through composition and all retries.
+             * A refused declaration leaves the ordinary blit path intact. */
+            unsigned count=0;
+            for(unsigned i=0;i<s.damage.count;i++) {
+                struct desk_rect p=desktop_output_rect(s.damage.rects[i],output_scale,info.width,info.height);
+                if(p.w && p.h)count++;
+            }
+            if(launch_begin(&frame.wait,count))scan_home=false;
+        }
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
 #ifdef SRVROS_PRO121_SCAN_PRESENT
         if(scan_pass && s.damage.count) {
@@ -4955,8 +4965,8 @@ int main(int argc,char **argv) {
         else
 #endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
-#ifdef SRVROS_PRO121_LAUNCH
         if(frame.wait.left)failed=1;
+#ifdef SRVROS_PRO121_LAUNCH
         if(!failed && tail_start && !sustained_move(poll_time,tail_start,tail_upload,wide_events))failed=1;
         if(track_help && (wide_dragged || batch.flags)) {
             if(wide_dragged)batch.flags|=DRAG_MOVE;
