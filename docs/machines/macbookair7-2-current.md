@@ -173,13 +173,31 @@ offline checks passed and all six file hashes matched. See
 `evidence/usb-hotplug/default-address-20261224` and
 `evidence/automatic/20261224-023132-9f588d688d011950`.
 
-Next on `device/macbookair7-2/usb-writes`, test leaving nested
-high-speed hub children untouched until the first scan of all root
-ports finishes. Revalidate the parent path and record the first probe
-order before boot media selection. Leave power and runtime hotplug
-unchanged. Scope is xHCI and its USB tree fixture on the existing pins.
-Integration tip `982163034` checked. Verify one fixed-layout boot, Files
-and Ubuntu return with fallback `ae7b5048c0683033`.
+### December 24 first successful startup behind the nested USB 2 hub
+
+**All three spares mounted writable without a retry or replug.**
+Release `aba746f3f80d9857` at `38524f4fe` ran session
+`session-0006635c566f6ae9-00` with the same USB routes as the preceding
+failure. FAT12, the workspace and FAT32 registered before the nested
+scan. That scan began at 4,385,231 µs on root 1, hub 2. The spare
+`13fe:6300` registered on slot 17 before the next nested scan at
+4,518,610 µs, ahead of runtime hotplug. The address-zero fallback
+did not run. Separate descriptor failures on slots 8 and 9 preceded
+the scan and did not prevent any of these disks from registering.
+
+Files listed FAT12 at `/usb1`, FAT32 at `/usb2` and exFAT at `/usb3`.
+All three ejected safely and Home closed the media. This run checked
+discovery and browsing. Earlier write tests remain separate. The
+observer and archived replay passed. Ubuntu verified four clean
+filesystems and unchanged hashes for three labels and three markers.
+The installed release and recovery `ae7b5048c0683033` have verified
+backups. Ubuntu remains the default with no pending one-shot.
+
+This is one successful startup in this layout. Repeat the installed
+image with the same connections to check consistency. The result
+does not establish a power cause. See
+`evidence/usb-hotplug/nested-scan-20261224` and
+`evidence/automatic/20261224-024056-aba746f3f80d9857`.
 
 ## December 23 ordinary FAT12 writes
 
