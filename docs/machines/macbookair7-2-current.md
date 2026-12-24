@@ -140,12 +140,31 @@ checks passed. All three labels and three markers were unchanged.
 See `evidence/usb-hotplug/late-discovery-20261224` and
 `evidence/automatic/20261224-020304-3306923f675dbefd`.
 
-Next on `device/macbookair7-2/usb-writes`, test one bounded five-second
-completion window for deferred high-speed device descriptors at boot.
-Keep runtime polling unchanged. Scope is xHCI and its host fixture on
-the existing pins. Integration tip `7ee349d83` inspected. Check one
-startup with all cables stationary. Record completion time or timeout
-and check Files. Return to Ubuntu with fallback `ae7b5048c0683033`.
+### December 24 five-second retry and same-port replug
+
+**The longer wait expired. Replugging exFAT on the same port worked
+while the other drives stayed connected.** On release `4018ce034b9c15fe`
+at `41c33654a`, session `session-0006635c0e090a91-00`, hub 2 port 3
+timed out at eight bytes in 842,056 µs. After the other drives registered,
+the 18-byte retry took 5,000,011 µs. Both requests stayed pending on EP0.
+The operator replugged the drive during the trial. Slot 18 left and slot
+19 registered `13fe:6300` on that same port. Files listed writable
+`/usb3` and the two other spares. Shutdown ejected all three safely.
+
+The fixed-layout check correctly flagged a removal. Separate replay
+confirmed the startup miss and later recovery. All four offline
+filesystem checks passed and the six labels and markers matched.
+Ubuntu found the drive at `1-1.2.3`. Power remains unmeasured.
+See `evidence/usb-hotplug/descriptor-window-20261224` and
+`evidence/automatic/20261224-022036-4018ce034b9c15fe`.
+
+Next on `device/macbookair7-2/usb-writes`, test a descriptor read at
+address zero on the one deferred high-speed hub retry. Compare identity
+after reset and address assignment. Stop on changed connection, invalid
+reply or timeout. Keep hotplug and hub power unchanged. Scope covers
+xHCI and its USB tree fixture on the current pins. Integration tip
+`982163034` inspected separately. Check one fixed-layout startup and
+return to Ubuntu with fallback `ae7b5048c0683033`.
 
 ## December 23 ordinary FAT12 writes
 
