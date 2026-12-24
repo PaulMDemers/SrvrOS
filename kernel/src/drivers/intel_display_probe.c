@@ -420,6 +420,7 @@ static bool upload_boot_ok;
 #ifdef SRVROS_PRO121_UPLOAD
 #include "pro121_upload.inc"
 #ifdef SRVROS_PRO121_HOME_SCAN
+#include <srvros/scheduler.h>
 #include "pro121_home_scan.inc"
 #endif
 #endif

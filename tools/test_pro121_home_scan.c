@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <srvros/scheduler.h>
+static struct scheduler_stats counters;
+void scheduler_snapshot(struct scheduler_stats *out){*out=counters;}
 #ifdef HOME_SCAN_VM
 static _Noreturn void finish(unsigned code,const char *s) {
     while(*s)__asm__ volatile("outb %0,$0xe9"::"a"(*s++));
@@ -19,6 +22,7 @@ struct upload_stamp { uint64_t begin,end; uint32_t line,frame,after; };
 static struct {struct { uint64_t cr3; } a; bool active,failed;} upload;
 static bool valid,held,torn,clock_ok;
 static unsigned line,writes,polls,calls,late;
+static unsigned outbound,reentry,probe;
 static long tick;
 static uint64_t timer_monotonic_us(void){return tick;}
 static uint64_t vmm_current_address_space(void){return 7;}
@@ -32,25 +36,43 @@ static void console_printf(const char *s,...){(void)s;}
 static bool upload_stamp(struct upload_stamp *s) {
     ++calls;
     unsigned pos=line+(unsigned)((tick-100000)*537/5440);
-    *s=(struct upload_stamp){tick,tick+1,pos%1646,pos/1646,pos/1646+torn};
-    tick+=2;
+    *s=(struct upload_stamp){tick,tick+1+probe,pos%1646,pos/1646,pos/1646+torn};
+    tick+=2+probe;
     return true;
 }
 #include "../kernel/src/drivers/pro121_home_scan.inc"
 struct desk_rect {int x,y,w,h;};
-static long srv_monotonic_us(void){return tick;}
-static void srv_yield(void){tick+=5+late;polls++;}
+static long srv_monotonic_us(void) {
+    pro121_home_wait_event(3,false,tick);
+    return tick;
+}
+static void srv_yield(void) {
+    pro121_home_wait_event(3,true,0);
+    pro121_home_wait_event(4,false,tick+123456); /* an unrelated task */
+    if(late) {
+        counters.sampled_ticks++;
+        counters.switches+=2;
+        counters.preemptions++;
+    }
+    tick+=5+late;
+    polls++;
+}
 #include "../userspace/lib/include/srvros/gfx.h"
 int blitrect(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *p,uint64_t stride) {
     if(!p)return pro121_home_begin(3,x-0x44534c40);
     assert(stride==2560);
+    if(home_scan.retries)tick+=reentry;
     int hint=pro121_home_try(3,x,y,w,h);
+    if(hint)tick+=outbound;
     if(!hint){++writes;tick+=100;pro121_home_done(3);}
     return hint;
 }
 #include "../userspace/deskd/pro121_launch.h"
 static void reset(unsigned start) {
     home_scan=(__typeof__(home_scan)){0};
+    home_wait=(__typeof__(home_wait)){0};
+    counters=(struct scheduler_stats){0};
+    outbound=reentry=probe=0;
     upload.a.cr3=7;
     upload.failed=upload.active=torn=false;
     valid=clock_ok=held=true;
@@ -58,7 +80,91 @@ static void reset(unsigned start) {
     polls=calls=writes=late=0;
     assert(pro121_home_open());
 }
+static void check_charge(void) {
+    const struct home_charge *c=&home_wait.peak;
+    assert(c->charged==home_scan.peak && c->requested<=LAUNCH_US);
+    assert(c->charged==c->probes+c->returning+c->loop+c->reentry+c->floor+c->unknown);
+}
+static void exercise_wait(void) {
+    static const uint32_t pixel=0;
+    struct desk_rect r={0,160,1400,1120};
+    struct launch_wait wait={0};
+    for(unsigned path=0;path<3;path++) {
+        reset(650);
+        /* With no injected delay the 6487 us hint takes 1298 five-us yields.
+         * The three different interruptions must look identical in peak_us. */
+        if(path==0)late=12503;
+        if(path==1)outbound=12508;
+        if(path==2)reentry=6018;
+        assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+        assert(calls==2 && writes==1 && !home_scan.overruns && pro121_home_close());
+        check_charge();
+        const struct home_charge *c=&home_wait.peak;
+        const struct home_retry *w=&c->worst;
+        assert(home_wait.late==1 && c->charged==12511 && c->requested==6487 && !c->missing);
+        assert(c->probes==2 && c->returning==1+outbound && c->reentry==reentry);
+        assert(w->attempt==1 && w->region==1 && w->yields==polls);
+        assert(w->hint_at==100001 && w->recheck==112510);
+        assert(w->max_gap==(path==0?12508:path==1?0:5));
+        assert(w->counters.switches==(path==0?2:0) && w->counters.preemptions==(path==0));
+    }
+
+    /* Two individually short waits can produce the very same peak. The
+     * second has the greater excess even though its absolute wait is less. */
+    reset(650);late=6495;
+    struct desk_rect second={0,600,1200,800};
+    assert(!launch_begin(&wait,2) && !launch_rect(&wait,r,&pixel,2560));
+    assert(home_scan.spent==6503);
+    late=6000;
+    assert(!launch_rect(&wait,second,&pixel,2560));
+    assert(home_scan.spent==12511 && polls==2 && calls==4 && writes==2);
+    assert(!launch_begin(&wait,1));
+    probe=11000;
+    assert(!launch_rect(&wait,r,&pixel,2560));
+    assert(pro121_home_close() && home_wait.late==2 && home_wait.peak.update==1);
+    assert(home_wait.peak.worst.region==2 && home_wait.peak.worst.max_gap==6005);
+    assert(home_wait.peak.loop==12505 && home_wait.peak.probes==4);
+    check_charge();
+
+    /* An exhausted update gets no further waits, even on an unsafe line.
+     * Count updates, not regions, and retain the worst on the next begin. */
+    reset(650);late=12503;
+    assert(!launch_begin(&wait,2) && !launch_rect(&wait,r,&pixel,2560));
+    torn=true;
+    assert(!launch_rect(&wait,r,&pixel,2560));
+    assert(polls==1 && calls==3 && writes==2 && home_scan.delays==1 && home_scan.limits);
+    torn=false;late=0;
+    assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+    assert(pro121_home_close() && home_wait.late==1 && home_wait.peak.update==1);
+    assert(home_wait.peak.charged==12512 && home_wait.peak.probes==3);
+    check_charge();
+
+    /* Delayed probe with no hint. At the exact boundary no late update. */
+    reset(650);probe=9999;
+    assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+    assert(!polls && home_scan.peak==10000);
+    probe=12510;
+    assert(!launch_begin(&wait,1) && !launch_rect(&wait,r,&pixel,2560));
+    assert(pro121_home_close() && home_wait.late==1 && home_wait.peak.update==2);
+    assert(home_wait.peak.probes==12511 && !home_wait.peak.worst.request);
+    check_charge();
+
+    /* A broken clock sequence must remain unclassified. The kernel still
+     * charges the complete hint for an early retry. */
+    reset(650);
+    assert(!pro121_home_begin(3,1));
+    assert(pro121_home_try(3,0,160,1400,1120)==6487);
+    pro121_home_wait_event(3,false,tick);
+    pro121_home_wait_event(3,false,tick-1);
+    line=1300;
+    assert(!pro121_home_try(3,0,160,1400,1120));
+    pro121_home_done(3);
+    assert(pro121_home_close() && home_wait.peak.missing==1 && home_wait.peak.unknown==1);
+    assert(home_wait.peak.floor==6484 && !home_wait.peak.worst.request);
+    check_charge();
+}
 static void exercise(void) {
+    exercise_wait();
     _Static_assert(GFX_FLAG_PRO112_DESKTOP==0x80 && GFX_FLAG_SCANLINE_HINT==0x100,"graphics ABI");
     struct gfx_info info={.width=2560,.height=1600,.pitch=10240,.bpp=32};
     for(unsigned flags=0;flags<512;flags++) {
@@ -82,6 +188,8 @@ static void exercise(void) {
         assert(!launch_rect(&wait,r,&pixel,2560));
         assert(!wait.left && !home_scan.left && writes==1 && calls<=9 && home_scan.peak<=10000);
         assert(home_scan.tall+home_scan.limits==1 && pro121_home_close());
+        check_charge();
+        assert(!home_wait.late && !home_wait.peak.missing);
     }
     reset(160);
     assert(pro121_home_begin(0,1)<0 && pro121_home_begin(3,17)<0 && pro121_home_begin(3,0)<0);

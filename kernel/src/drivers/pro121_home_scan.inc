@@ -11,6 +11,7 @@ static struct {
     bool copying,disabled;
     uint64_t updates,admitted,delays,limits,sizes,overruns,tall,peak;
 } home_scan;
+#include "pro121_home_wait.inc"
 
 bool pro121_home_hints(void) {
     return upload.active && !upload.failed && !home_scan.disabled;
@@ -27,6 +28,7 @@ bool pro121_home_open(void) {
 bool pro121_home_close(void) {
     bool complete=!home_scan.left && !home_scan.copying && !home_scan.retries;
     bool clean=pro121_upload_close();
+    home_wait_report();
     console_printf("pro121-home-scan: updates=%u admitted=%u waits=%u limit=%u size=%u tall=%u peak_us=%u overrun=%u disabled=%u complete=%u clean=%u\n",
         home_scan.updates,home_scan.admitted,home_scan.delays,home_scan.limits,
         home_scan.sizes,home_scan.tall,home_scan.peak,home_scan.overruns,
@@ -42,6 +44,7 @@ int pro121_home_begin(uint64_t pid,unsigned count) {
     home_scan.left=count;
     home_scan.spent=0;
     home_scan.updates++;
+    home_wait_begin();
     return 0;
 }
 
@@ -71,6 +74,7 @@ int pro121_home_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
         upload.failed=true;
         return home_drop_hints();
     }
+    home_wait_probe(&s);
     home_scan.previous=s.end;
     if(!home_scan.retries) {
         home_scan.first=s.begin;
@@ -88,9 +92,12 @@ int pro121_home_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
         home_scan.requested+=delay;
         home_scan.delays++;
         home_scan.retries++;
+        home_wait_hint(s.end,delay);
         return (int)delay;
     }
     home_scan.spent+=elapsed;
+    home_wait.current.floor+=elapsed-(s.end-home_scan.first);
+    home_wait.current.charged=home_scan.spent;
     if(home_scan.spent>home_scan.peak)home_scan.peak=home_scan.spent;
     home_scan.retries=0;
     home_scan.left--;

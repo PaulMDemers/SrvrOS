@@ -4784,6 +4784,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_gui_recv((struct gui_message *)frame->rdi);
         return;
     case SYS_YIELD:
+#ifdef SRVROS_PRO121_HOME_SCAN
+        pro121_home_wait_event(process_pid(process_current()),true,0);
+#endif
         frame->rax = (uint64_t)syscall_yield();
         return;
     case SYS_SPAWN_ARGS:
@@ -4857,6 +4860,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_MONOTONIC_US:
         frame->rax = timer_reference_ready() ? timer_monotonic_us() : (uint64_t)-1;
+#ifdef SRVROS_PRO121_HOME_SCAN
+        pro121_home_wait_event(process_pid(process_current()),false,frame->rax);
+#endif
         return;
     case SYS_TICKS:
         frame->rax = timer_ticks();

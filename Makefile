@@ -12278,6 +12278,7 @@ build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat t
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 P121_HOME_FIXTURE := tools/test_pro121_home_scan.c kernel/src/drivers/pro121_home_scan.inc \
+    kernel/src/drivers/pro121_home_wait.inc kernel/include/srvros/scheduler.h kernel/include/srvros/launch_gate_trace.h \
     kernel/src/drivers/pro121_home_scan.h kernel/src/drivers/pro121_home_clock.h \
     kernel/src/drivers/pro121_scan_budget.h userspace/deskd/pro121_launch.h userspace/lib/include/srvros/gfx.h kernel/src/drivers/bcm43602_probe.h
 .PHONY: test-pro121-home-scan vm-pro121-home-scan
@@ -12290,7 +12291,7 @@ build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/tes
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 build/tests/pro121-home-scan$(HOST_EXE): $(P121_HOME_FIXTURE)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
 build/pro121-home-vm/test.o: $(P121_HOME_FIXTURE) $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DHOME_SCAN_VM -c $< -o $@

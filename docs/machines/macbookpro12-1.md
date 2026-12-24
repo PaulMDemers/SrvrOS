@@ -5923,3 +5923,37 @@ that peak. The next unsafe region fell back without a further wait.
 The native totals lack the individual request and return timestamps
 needed to identify the cause or frequency. Keep the existing limit
 and capture those timestamps before closing the timing review.
+
+### 2026-12-24 · Locate the 12,511 µs charge
+
+On `device/macbookpro12-1/home-acceptance`, keep the tested #671
+desktop and pins fixed for comparison. The newer main at `5ed78897e`
+also changes storage and is outside this comparison. Instrument only
+the Pro Home scanline observer and its syscall boundaries. Reuse the
+desktop's existing clock samples. Distinguish time spent sampling,
+returning a hint, yielding and re-entering the blit, including earlier
+regions of the same update. Test the accounting with delayed returns
+in the host and Q35 fixtures. Preserve the original wait limit, copy
+rules, hardware gates, 100 Hz scheduler and USB timing.
+
+The kernel's remaining-budget check reserves 20 µs for re-entry, so
+the sum of requested delays in an update cannot exceed 9,980 µs.
+A 12,511 µs charge therefore includes at least 2,531 µs beyond the
+requested time. It need not contain a single 12 ms pause. In the host
+fixture, two regions charged 6,503 and 6,008 µs respectively. A slow
+probe with no hint also reproduced the peak, as did separate delays
+on hint return, during the yield loop and on re-entry. These are
+synthetic cases. The native log contains no attribution timestamps.
+
+The Pro-only recorder keeps fixed storage and prints at close. For a
+complete update, compare `pro121-home-charge` with the original peak.
+Sum probe, hint return, yield loop, re-entry, requested-time floor and
+unknown durations. Requested time is a reference, already included in
+the charge. Re-entry includes preparation of the first strip. Missing
+or out-of-order clock pairs count as unknown. `late_updates` counts
+updates above 10 ms once each. On that peak update `pro121-home-retry`
+describes the valid retry with the greatest excess over its hint.
+The longest gap brackets a yield and adjacent syscall overhead.
+Tick, switch and preemption deltas cover that retry system-wide.
+They cannot identify a competing task. No change to wait policy,
+scanline admission, copy order, interrupt routing or device ownership.
