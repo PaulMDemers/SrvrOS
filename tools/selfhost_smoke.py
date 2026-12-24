@@ -25,6 +25,13 @@ SOURCE_LOADER = b"Limine 11.4.1-srvr BIOS source build"
 OLD = ROOT/"build/review/native-system"
 
 
+def rng_devices():
+    # The onboard build runs curl --version, which initializes TLS even
+    # in the diskless guest without a network interface.
+    return ["-object", "rng-random,id=rng0,filename=/dev/urandom",
+            "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]
+
+
 def ovmf_args():
     code = Path(os.environ.get("OVMF_CODE", "/usr/share/OVMF/OVMF_CODE_4M.fd"))
     nvram = Path(os.environ.get("OVMF_VARS", "/usr/share/OVMF/OVMF_VARS_4M.fd"))
@@ -450,7 +457,7 @@ if __name__ == "__main__":
     if args.uefi or args.usb:
         ovmf_args()
         BASE = ROOT/("build/review/selfhost-usb" if args.usb else "build/review/selfhost-uefi")
-    flags = ("-accel", "kvm") if args.kvm else ()
+    flags = (*(["-accel", "kvm"] if args.kvm else []), *rng_devices())
     if args.usb_sectors is not None:
         BASE = ROOT/"build/review/selfhost-usb-size"/str(args.usb_sectors)
         target = BASE/"candidate.img"
