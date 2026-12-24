@@ -1,4 +1,5 @@
 """Cooperative predecessor in disposable Q35 only. No assigned PCI devices."""
+import json
 import struct
 import sys
 import time
@@ -94,6 +95,18 @@ class Takeover(PeerDMA, Machine):
         return [("writeq", BAR+off, value) for off, value in
                 ((0x80, src), (0x88, dst), (0x90, 8), (0x98, command))]
 
+    def clock(self, running):
+        # Freeze virtual time only while arranging the inherited busy
+        # sample. Host scheduling and slow guard reads must not decide
+        # whether the final EDU transfer has already completed.
+        cmd, event = ("cont", "RESUME") if running else ("stop", "STOP")
+        self.monitor.write((json.dumps({"execute": cmd})+"\n").encode())
+        self.monitor.flush()
+        replies = [json.loads(self.monitor.readline()) for _ in range(2)]
+        replies.remove({"return": {}})
+        assert replies[0]["event"] == event
+        assert self.qmp("query-status")["running"] is running
+
     def submit(self):
         # Prove that both mappings work before leaving another write in flight.
         words = struct.pack("<QQ", 0x1200000000+self.epoch, 0x3400000000+self.epoch)
@@ -111,6 +124,7 @@ class Takeover(PeerDMA, Machine):
         for i, td in enumerate(transfers):
             if i == 3:
                 assert self.buffers() == self.busy and not self.q.lost
+                self.clock(False)
             for op in td:
                 self.c(*op)
             if i < 3:
@@ -141,6 +155,7 @@ class Takeover(PeerDMA, Machine):
         if phase == 1:
             if self.case == "early-fence":
                 self.cfg(CARD, 4, "w", 0x402)
+            self.clock(True)
             wait_for(lambda: not self.c("readq", BAR+0x98) & 1, "last DMA stalled")
         if phase == 2:
             self.release()
@@ -157,7 +172,7 @@ class Takeover(PeerDMA, Machine):
         served = self.c("read", 0x500, 28).to_bytes(28, "big") == struct.pack(
             "<7I", 1, 1, 2, 1, 1 << 17, 1, 1)
         if phase == 0:
-            assert data == self.busy and pending == {81} and not service
+            assert running and not status and data == self.busy and pending == {81} and not service
         if status not in (0, 0x100) or not self.interrupts_match(phase, pending, service):
             return 0
         flags = ((command & 4) >> 2 | (control & 1) << 1 | running << 2 |
@@ -267,6 +282,7 @@ class Takeover(PeerDMA, Machine):
         assert self.q.lost == (case == "reappears")
         assert self.aborted == case.startswith("block-")
         if case == "block-pending":
+            self.clock(True)
             wait_for(lambda: not self.c("readq", BAR+0x98) & 1, "old engine stalled")
             assert self.buffers() == self.finished and self.pending() == {81, 97}
             assert self.stages == [0] and not self.writes
