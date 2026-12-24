@@ -17,6 +17,29 @@ import hardware_boot as boot
 
 
 class SmokeReleaseTests(unittest.TestCase):
+    def test_usb_write_trial_targets(self):
+        name=b"SR123ABC.TXT"
+        rows=[(11,8192,8192),(22,16384,14336),(33,32768,30720)]
+        request=boot.usb_write_request(name,rows)
+        self.assertEqual(request,name+struct.pack("<9I",11,8192,8192,22,16384,14336,33,32768,30720))
+        for invalid in [rows[:2], [rows[0],rows[1],rows[1]], [rows[1],rows[0],rows[2]]]:
+            with self.assertRaises(ValueError):
+                boot.usb_write_request(name,invalid)
+        with self.assertRaises(ValueError):
+            boot.usb_write_request(b"../hello.txt",rows)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"initramfs.tar"
+            with tarfile.open(path,"w",format=tarfile.USTAR_FORMAT):
+                pass
+            with self.assertRaises(ValueError):
+                boot.add_usb_write_trial(path,request[:-1])
+            boot.add_usb_write_trial(path,request)
+            with tarfile.open(path) as archive:
+                self.assertEqual(archive.extractfile("Home-check.txt").read(),boot.AIR72_USB_WRITE_GUIDE % name)
+                self.assertEqual(archive.extractfile("cfg/usb-write-trial.bin").read(),request)
+            with self.assertRaises(ValueError):
+                boot.add_usb_write_trial(path,request)
+
     def test_pro112_board_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             dmi = Path(tmp)

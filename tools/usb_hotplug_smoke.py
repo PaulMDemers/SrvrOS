@@ -116,7 +116,38 @@ def write_tree(found, command, wait, remove, add):
     print("PASS three writable spares, persistence across eject and reinsertion")
 
 
-def check_written_images(folder, originals):
+def trial_request(folder, disk, mode):
+    from hardware_boot import usb_write_request
+    targets = []
+    for image, start, offset in ((folder/"fat12.img",0,39), (folder/"card.img",2048,67), (disk,2048,100)):
+        sectors = image.stat().st_size//512
+        with image.open("rb") as stream:
+            stream.seek(start*512+offset)
+            serial, = struct.unpack("<I",stream.read(4))
+        targets.append((serial,sectors,sectors-start))
+    if mode=="trial-mismatch":
+        serial, size, view = targets[-1]
+        targets[-1] = (serial ^ 1, size, view)
+    return usb_write_request(b"SR123456.TXT",targets)
+
+
+def check_trial(boot, command, wait, mode):
+    expected = "usb-write: verified all three" if mode=="trial" else "usb-write: refused before mutation"
+    log = boot if expected in boot else wait(expected,60,prefix=boot)
+    if mode=="trial":
+        for kind in ("fat12","fat32","exfat"):
+            match = re.search(rf"usb-write: verified {kind} (/usb[0-9]+/SR123456.TXT) bytes=.+ flush=1 remount=1",log)
+            assert match, log[-800:]
+            assert f"SrvrOS USB write check {kind} SR123456.TXT" in command("cat "+match[1])
+    else:
+        assert "usb-write: start" not in log
+    for path in ("/usb1","/usb2","/usb3"):
+        eject(command,path)
+    assert "unmounted" in command("workspace unmount")
+    print("PASS", mode, expected)
+
+
+def check_written_images(folder, originals, trial=False):
     work = folder/"work.img"
     assert digest(work)==originals[work]
     small = folder/"fat12.img"
@@ -129,6 +160,10 @@ def check_written_images(folder, originals):
         shutil.copyfileobj(f,target)
     for kind, image in (("fat12",small), ("fat32",card)):
         subprocess.run(["fsck.fat","-n",image],check=True)
+        if trial:
+            proof=subprocess.check_output(["mtype","-i",image,"::SR123456.TXT"])
+            assert proof==f"SrvrOS USB write check {kind} SR123456.TXT\n".encode()
+            continue
         assert subprocess.check_output(["mtype","-i",image,"::proof.txt"])==f"proof-{kind}\n".encode()
         assert subprocess.check_output(["mtype","-i",image,"::again.txt"])==b"reinserted\n"
     print("PASS FAT checks, FAT12 tail and workspace unchanged")
@@ -177,7 +212,7 @@ def check_tree(boot, command, wait, remove, add, writes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","trial","trial-mismatch","trial-existing"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
@@ -209,7 +244,14 @@ def main():
         if args.tree:
             uuid, devices, originals = tree_devices(folder, disk)
             options = f" srvros.workspace-volume={uuid}" if args.tree!="monitor" else ""
-            image = make_iso(root, folder, False, options)
+            request = None
+            if args.tree.startswith("trial"):
+                if args.tree=="trial-existing":
+                    small=folder/"fat12.img"
+                    subprocess.run(["mcopy","-i",small,folder/"payload","::SR123456.TXT"],check=True)
+                    originals[small]=digest(small)
+                request = trial_request(folder,disk,args.tree)
+            image = make_iso(root, folder, False, options, trial_request=request)
         elif not args.desktop:
             image = make_iso(root, folder, False)
         with socket.socket() as reserve:
@@ -300,6 +342,8 @@ def main():
                 boot = wait("srv> ",120)
                 if args.tree=="monitor":
                     check_monitor_tree(boot, command, wait)
+                elif args.tree and args.tree.startswith("trial"):
+                    check_trial(boot,command,wait,args.tree)
                 elif args.tree:
                     check_tree(boot, command, wait, remove, add, args.tree=="writes")
                 else:
@@ -481,8 +525,8 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
-        if args.tree=="writes":
-            check_written_images(folder, originals)
+        if args.tree in ("writes","trial"):
+            check_written_images(folder, originals, args.tree=="trial")
         elif args.tree:
             for path, original in originals.items():
                 assert digest(path)==original, path

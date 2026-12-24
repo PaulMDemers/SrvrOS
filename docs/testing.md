@@ -3939,3 +3939,32 @@ reclamation. It must preserve controller/device metadata, allocations, provider
 identity and worker state without PCI rediscovery or MMIO writes. Terminal private
 start/reset helpers refuse too. These are one-attempt boot-lifetime guards, not
 support for a new controller generation or proof that hardware can restart.
+
+## Air72 removable write trial
+
+The opt-in `make air72-usb-writes` target builds a separate Air7,2 Home
+kernel and a monitor for disposable QEMU tests. Ordinary kernels omit the
+trial. It requires the local BCM4360 package. After `make all`, run
+`python3 tools/usb_hotplug_smoke.py --tree trial`, then repeat with
+`trial-mismatch` and `trial-existing`. The latter two must leave every
+disk unchanged. Use `python3 tools/desktop_apps_smoke.py --air72-usb-writes`
+to rehearse the Text instructions without enabling writes.
+
+For an authorized trial, verify the physical devices, their unmounted
+state, backups, and the separate workspace. Use
+`hardware_boot.usb_write_request` to prepare a fresh 8.3 filename
+(`SR` followed by six uppercase hex digits and `.TXT`) and three tuples
+of volume serial, raw sector count and filesystem sector count in FAT12,
+FAT32 and exFAT order. Keep the resulting bytes local in
+`build/air72-usb-writes/targets.bin`. The expected layout is a whole
+FAT12 disk and two partitions starting at sector 2048, all with 512-byte
+sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
+Verify the staged request and both exact-stage VM paths before installing.
+
+Booting the trial with the matching media creates one file per drive.
+The worker checks all three matches, filename availability and flushes
+before writing. It stops on failure. Earlier writes may remain. Verify
+three distinct `usb-write: verified` file receipts, the completion line,
+safe ejections and clean Home shutdown in the returned session. Keep
+the files for independent read-only checks after reboot. Do not reuse
+this trial image as ordinary Home.

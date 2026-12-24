@@ -39,6 +39,10 @@ static bool candidate(struct removable *m,struct block_device *d) {
     return true;
 }
 
+#ifdef SRVROS_USB_WRITE_TRIAL
+#include "../diagnostics/usb_write_trial.inc"
+#endif
+
 void usb_media_insert(struct block_device *root) {
     if(!root || !block_device_online(root) || !block_claim_available(root,NULL) ||
        sequence==UINT32_MAX)return;
@@ -62,6 +66,9 @@ void usb_media_insert(struct block_device *root) {
     if(!partitioned)candidate(m,root);
     if(!m->view)m->state=SRV_USB_UNSUPPORTED;
     console_printf("usb-media: inserted %s path=%s state=%u\n",root->name,m->path,(uint64_t)m->state);
+#ifdef SRVROS_USB_WRITE_TRIAL
+    usb_write_trial();
+#endif
 }
 
 bool usb_media_remove(struct block_device *root) {

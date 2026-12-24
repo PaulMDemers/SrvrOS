@@ -43,6 +43,14 @@ The strict allocation check failed after offline repair on both the
 candidate and baseline. Treat these images as unsafe for writes.
 Always eject before removing a drive.
 
+The pending [attended write trial](../testing.md#air72-removable-write-trial)
+asks whether each physical spare persists a new file through a flush,
+cache discard and remount. Only the separate trial kernel and its local
+target list permit the check. Stop on a mismatched drive, existing test
+name, read-only mount, failed barrier or readback mismatch. Keep AC and
+all four drives connected. Collect exit logs and check the files after
+returning to Ubuntu.
+
 Native writes remain untested. The installed discovery release and Ubuntu
 recovery are unchanged. The read-only acceptance below applies only to
 the earlier release.
