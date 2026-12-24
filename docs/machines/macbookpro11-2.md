@@ -27,11 +27,14 @@ stores and zero USB PCI writes. All four archived logs matched and
 Ubuntu recovered its PCI bindings, boot default and fallback. No
 trial remains armed.
 
-Next on main through #748, keep optional HID children on the internal
-hub at endpoint zero in the private Pro11,2 DMA trial. Check the xHCI
-admission path and offline evidence against the existing 63-page,
-14-ring model. Preserve refusal on unexpected allocations, ordinary
-desktop input, USB recovery logging and the Ubuntu return.
+[Release `beb5e97a8e42ed1c`](macbookpro11-2-bcm4360-reset-trial.md#efi-agent-result-and-variable-hub-enumeration--24-december-2026)
+from `70ddc74f1` on main through #748 keeps optional HID children on
+the internal hub at endpoint zero during the private DMA trial. Host
+fixtures passed with the mouse and with both children. A 65-page
+fixture reproduced fault 2 without terminal writes. Both exact Retina
+VM cases passed. Native verification is pending. Check for the
+deferral record in both logs if a child responds. Keep the original
+63-page, 14-ring model and require the session-matched photograph.
 
 ### Firmware PCI clients on the Mac · 24 December 2026
 
