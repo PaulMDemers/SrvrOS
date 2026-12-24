@@ -1,7 +1,67 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 23 USB hub and media discovery
+
+Branch `device/macbookair7-2/usb-tree` starts at main `6d20cf0cf` with
+Apps `6815962d0`, UI `290014624` and Ports `88f7a4c45`. Can ordinary
+Home find the workspace and publish the other flash drives across both
+USB buses, including after removal and insertion? Scope covers shared
+xHCI hub enumeration, the hotplug worker, mount capacity and removable
+volume tests.
+Keep workspace ownership, device-specific Wi-Fi gates and the separate
+[paused sleep trial](https://github.com/PaulMDemers/SrvrOS/pull/669) intact.
+Stop on an ambiguous route, unsafe teardown or a conflicting disk claim.
+Check controller fixtures and disposable QEMU disks before any native
+trial. Ubuntu remains the default with the existing recovery payload.
+
+Ubuntu reported two `05e3:0610` high-speed branches with downstream
+`05e3:0608` and `1a86:8095` hubs, plus two `05e3:0626` SuperSpeed
+branches. All six reported four ports. Each storage device advertised
+SCSI transparent bulk-only transport. The AX88179 sibling on the first
+SuperSpeed branch advertises the existing optional ECM configuration 3.
+Network provider selection is unchanged.
+
+| Ubuntu route | Drive | Layout | Expected SrvrOS use |
+| --- | --- | --- | --- |
+| 1-1.4.2 | `abcd:1234` | FAT12, whole device | Read-only removable |
+| 1-2.4.3 | `13fe:6700` | MBR exFAT | Prepared workspace |
+| 2-1.3 | `13fe:6300` | MBR exFAT, 128 KiB clusters | Read-only removable due to multi-cluster allocation bitmap |
+| 2-2.1 | `346d:5678` | MBR FAT32 | Read-only removable |
+
+The table describes this inventory only. The kernel derives paths and
+endpoint sizes at enumeration. Workspace selection still requires the
+unique volume identifier and prepared marker.
+
+### Checks on source `1d000c37b` including mount capacity `7058fea1c`
+
+* The matched build and host controller, storage, filesystem, Files and
+  workspace tests passed. Modeled xHCI completions exercised the six
+  branches at boot and on insertion, then a changed route with a second
+  SuperSpeed tier. This covers enumeration up to the SCSI handoff.
+* QEMU/KVM used full-speed hubs and two direct SuperSpeed disks. The first
+  harness check missed an interleaved startup banner. After switching the
+  check to actual publications, both [mixed disk tests](../testing.md#usb-hot-plug-and-files)
+  passed with all four disposable image hashes unchanged. The guest
+  selected the workspace and exposed three read-only drives, replaced
+  a nested hub, rejected stale eject and read the unaffected FAT32 disk.
+  With no selected workspace, the monitor published four volumes on demand.
+* Guest mount snapshots returned ten entries at peak and six after
+  unmount. Legacy callers received overflow and then a complete snapshot.
+  The syscall, desktop Files, hub cycles and interrupted read/write
+  regressions passed. Local evidence is in `build/review/usb-tree/`
+  and `build/review/usb-hotplug/`.
+
+No native acceptance for this change. The installed sleep trial
+`e4ad450a4ea51579` and fallback `ae7b5048c0683033` remain in place.
+For a future authorized Home run, rehearse the exact stage first. Check
+that all three removable volumes appear in Files and that the workspace
+does not. Leave the workspace and both hubs on its path connected.
+Eject the drives on the other branch before disconnecting it. Reconnect
+that branch, verify fresh removable numbers and sibling reads, then
+eject the spares and check the saved Home shutdown report in Ubuntu.
 
 ## Unified Home on Air7,2
 
