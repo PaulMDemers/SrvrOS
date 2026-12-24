@@ -24,6 +24,9 @@ def dual_image(controller):
     return table
 
 
+ERROR_EVENTS = {"sata-error": "read_aio", "write-error": "write_aio", "flush-error": "flush_to_disk"}
+
+
 class Dual(Shared):
     pages = 19
     sata = True
@@ -34,10 +37,10 @@ class Dual(Shared):
         raw.write_bytes(bytes(512)+(B if case == "wrong-sata" else A)+B+bytes(1024*1024-1536))
         subprocess.run(["qemu-img", "convert", "-f", "raw", "-O", "qcow2", raw, disk], check=True)
         config = ""
-        if case == "sata-error":
+        if case in ERROR_EVENTS:
             # Keep the rule armed through any backend reads before command issue.
             config = path/"fail.cfg"
-            config.write_text('[inject-error]\nevent = "read_aio"\nerrno = "5"\nonce = "off"\n')
+            config.write_text(f'[inject-error]\nevent = "{ERROR_EVENTS[case]}"\nerrno = "5"\nonce = "off"\n')
         return ["-device", "pcie-root-port,id=rp5,addr=1c.4,slot=5,chassis=5",
                 "-device", "ich9-ahci,id=ahci,bus=rp5,addr=0",
                 "-drive", f"if=none,id=sata,format=qcow2,file=blkdebug:{config}:{disk}",
@@ -89,10 +92,13 @@ class Dual(Shared):
     def sata_bytes(self):
         return self.c("read", MEM, 3*PAGE).to_bytes(3*PAGE, "big")
 
+    def ready_status(self):
+        return 0x50 if self.completed else 0x130
+
     def sata_ready(self):
         active = 0 if self.slot is None else 1 << self.slot
         port = ((0, CMD), (4, 0), (8, CMD+0x400), (12, 0), (0x10, 0), (0x14, 0x40000001),
-                (0x18, 0xc017), (0x20, 0x50 if self.completed else 0x130), (0x24, 0x101),
+                (0x18, 0xc017), (0x20, self.ready_status()), (0x24, 0x101),
                 (0x28, 0x113), (0x30, 0), (0x34, 0), (0x38, active))
         return (self.cfg(RP05, 4, "w") == 6 and self.cfg(RP05, 0x18) == 0x040400
                 and self.cfg(RP05, 0x20) == 0xa000a000 and self.cfg(SATA, 4, "w") == 6
@@ -122,7 +128,7 @@ class Dual(Shared):
             assert self.slot == 0 and self.sata_ready()
         return super().read_register(reg)
 
-    def resume_error(self):
+    def resume_error(self, operation="read", lba=1):
         # A reported block error emits an asynchronous event in addition
         # to the QMP reply. Require both, in either order, on this socket.
         args = {"command-line": 'qemu-io sata "resume parked"'}
@@ -134,10 +140,10 @@ class Dual(Shared):
         event, = replies
         assert event["event"] == "BLOCK_IO_ERROR"
         data = event["data"]
-        assert (data["device"], data["operation"], data["action"]) == ("sata", "read", "report")
+        assert (data["device"], data["operation"], data["action"]) == ("sata", operation, "report"), event
         wait_for(lambda: self.c("readl", PORT+0x10) == 1 << 30, "missing task file error")
         assert self.c("readl", ABAR+8) == 1
-        struct.pack_into("<II", self.sata_buf, 0x440, 0x4414034, 0x40000001)
+        struct.pack_into("<II", self.sata_buf, 0x440, 0x4414034, 0x40000000+lba)
         self.check_failed_slot()
 
     def check_failed_slot(self):
@@ -160,12 +166,12 @@ class Dual(Shared):
         self.completed += 1
         self.slot = None
 
-    def ack_plan(self):
-        status = 1 << 30 if self.case == "sata-error" else 1
+    def ack_plan(self, preliminary=False):
+        status = 1 << 30 if not preliminary and self.case in ERROR_EVENTS else 1
         return [("writel", PORT+0x10, status), ("writel", ABAR+8, 1)]
 
-    def ack(self):
-        for op in self.ack_plan():
+    def ack(self, preliminary=False):
+        for op in self.ack_plan(preliminary):
             self.c(*op)
         assert not self.c("readl", PORT+0x10) and not self.c("readl", ABAR+8)
 
@@ -223,7 +229,7 @@ class Dual(Shared):
             assert self.sata_ready() and self.completed == 1
             return super().check_invalid(case, drained)
         assert self.disk_bytes() == self.cmd+self.events and self.c("readl", 0x520) == 1
-        if case == "sata-error":
+        if case in ERROR_EVENTS:
             self.check_failed_slot()
             assert not self.c("readl", PORT+0x10) and not self.c("readl", ABAR+8)
         elif case == "late-sata":

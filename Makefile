@@ -7912,6 +7912,7 @@ test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE) build/tests/p
 	$(PYTHON) tools/test_pro112_four_q35.py $(QEMU) $<
 	$(PYTHON) tools/test_pro112_shared_q35.py $(QEMU) $<
 	$(PYTHON) tools/test_pro112_sata_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_flush_q35.py $(QEMU) $<
 
 test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
 	$<
