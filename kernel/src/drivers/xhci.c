@@ -620,6 +620,7 @@ struct xhci_device {
     uint64_t hub_insert_after;
     bool present;
     bool ep0_quarantined;
+    bool retry_full_descriptor;
     bool wifi_probe_attempted, wifi_probe_ok;
     bool rtl8188cu_probe_attempted,rtl8188cu_identified;
     bool rtl8188cu_firmware_attempted,rtl8188cu_firmware_active;
@@ -4398,6 +4399,7 @@ static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
         *child=(struct xhci_device){
             .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
             .hub_port_id=port,.hub_port_status=status,.speed=speed,
+            .retry_full_descriptor=attempt!=0,
             .ep0_max_packet=default_ep0_packet_for_speed(speed),
             .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
         };
@@ -4748,22 +4750,37 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
         return false;
     }
 
-    device->stage = "device-descriptor-prefix";
+    /* Only the second attempt behind a high-speed hub can skip the
+     * prefix. The whole device descriptor fits the known 64-byte EP0.
+     * Never change the packet size based on an unverified full read. */
+    if(device->retry_full_descriptor && (device->speed!=3 || device->ep0_max_packet!=64 ||
+        !device->parent_slot_id || hotplug_enumerating))return false;
+    uint16_t first=device->retry_full_descriptor?18:8;
+    device->stage = first==8?"device-descriptor-prefix":"device-descriptor-retry";
     zero_bytes(device->descriptor_buffer, 18);
-    if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 8)) {
-        console_printf("xhci: descriptor prefix failed slot=%u root=%u hub=%u port=%u route=%x speed=%u pending=%u removed=%u\n",
+    if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, first)) {
+        uint32_t ep0=context_read32(device->output_context,1,0)&7;
+        uint64_t dequeue=(context_read32(device->output_context,1,2)&~15u) |
+            ((uint64_t)context_read32(device->output_context,1,3)<<32);
+        /* Report a ring index, never a physical address. The controller
+         * may cache its cursor, so this is diagnostic only. */
+        uint64_t index=(dequeue-device->ep0_ring_phys)/sizeof(struct xhci_trb);
+        console_printf("xhci: first descriptor failed slot=%u root=%u hub=%u port=%u route=%x speed=%u bytes=%u pending=%u removed=%u ep0=%u cursor=%u\n",
             (uint64_t)device->slot_id,(uint64_t)device->port_id,(uint64_t)device->parent_slot_id,
             (uint64_t)device->hub_port_id,(uint64_t)device->route_string,(uint64_t)device->speed,
-            (uint64_t)device->control_pending,(uint64_t)device->removed);
+            (uint64_t)first,(uint64_t)device->control_pending,(uint64_t)device->removed,
+            (uint64_t)ep0,index<XHCI_TRB_COUNT?index:UINT64_MAX);
         return false;
     }
-    device->stage = "ep0-packet";
-    if (!update_ep0_packet(device)) return false;
-    device->stage = "device-descriptor";
-    zero_bytes(device->descriptor_buffer, 18);
-    if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 18)) {
-        console_printf("xhci: slot=%u device descriptor failed\n", (uint64_t)device->slot_id);
-        return false;
+    if(first==8) {
+        device->stage = "ep0-packet";
+        if (!update_ep0_packet(device)) return false;
+        device->stage = "device-descriptor";
+        zero_bytes(device->descriptor_buffer, 18);
+        if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 18)) {
+            console_printf("xhci: slot=%u device descriptor failed\n", (uint64_t)device->slot_id);
+            return false;
+        }
     }
     /* Refuse a changed/malformed size instead of changing an active endpoint
      * again after a potentially truncated full descriptor. */
@@ -4771,6 +4788,10 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     if (device->descriptor_buffer[0] != 18 || device->descriptor_buffer[1] != USB_DESC_DEVICE ||
         device->descriptor_buffer[7] != encoded) return false;
     parse_device_descriptor(device);
+    if(device->retry_full_descriptor)
+        console_printf("xhci: full descriptor recovered slot=%u route=%x vendor=%x product=%x\n",
+            (uint64_t)device->slot_id,(uint64_t)device->route_string,
+            (uint64_t)device->vendor_id,(uint64_t)device->product_id);
 
     device->stage = "config-descriptor";
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, 9)) {
