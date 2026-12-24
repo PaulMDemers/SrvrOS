@@ -14214,3 +14214,14 @@ commands in both observations. Translation was off and Wi-Fi stayed
 fenced. Both buffers stayed unbound, with no GPU wakes or writes
 from the probe. All six allocations returned. No scheduling, USB
 timing or hardware policy changed.
+
+### 2026-12-24 · Reversed trace and matched shapes scope
+
+Starting at `72207ce28` with matched pins after checking origin/main
+`7ee349d83` and #681, #672, #671 and #669. Run the recorded damage
+sweeps with whole tiles first. Compare equal pixel areas for horizontal
+and vertical damage, contiguous and fragmented, with balanced policy
+order on both slots. Test the early and workspace capture budgets,
+the independent RAM reader and the exact stage in disposable guests.
+Leave desktop policy, USB timing, PSR, GPU wake, bindings, reset,
+retirement, VT-d, SSD and Wi-Fi fencing unchanged.
