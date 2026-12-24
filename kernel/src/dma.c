@@ -16,6 +16,8 @@ struct domain {
     struct pci_claim *claim;
     uint16_t requester;
     enum dma_state state;
+    enum { NO_COMMAND, ALLOW_START, ALLOW_STOP } command;
+    bool master;
     struct dma_provider io;
     struct allocation buffers[BUFFER_COUNT];
 };
@@ -224,6 +226,22 @@ bool dma_sync_for_cpu(struct dma_domain *key, const struct dma_buffer *buffer) {
     return sync_buffer(key,buffer,false);
 }
 
+bool dma_provider_master(struct dma_domain *key,const struct pci_device *device,bool enable) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    if ((flags&(1u<<9)) || !d || d->state!=DMA_BUSY || d->command!=(enable ? ALLOW_START : ALLOW_STOP) ||
+        d->master==enable) {
+        restore_irqs(flags);
+        return false;
+    }
+    d->command=NO_COMMAND;
+    bool ok=guard(d) && pci_claim_master(d->claim,key,device,enable);
+    if (ok) d->master=enable;
+    if (!ok || !guard(d)) ok=quarantine(d);
+    restore_irqs(flags);
+    return ok;
+}
+
 static bool transition(struct dma_domain *key, bool start) {
     enum dma_state prior;
     struct domain *d=enter(key,&prior);
@@ -239,8 +257,12 @@ static bool transition(struct dma_domain *key, bool start) {
         mapped=true;
     }
     if (start && !mapped) return leave(d,prior,false);
+    uint64_t flags=save_irqs();
+    if (!(flags&(1u<<9))) d->command=start ? ALLOW_START : ALLOW_STOP;
+    restore_irqs(flags);
     bool ok=start ? d->io.start(d->io.ctx) : d->io.drain(d->io.ctx);
-    if (!ok) return quarantine(d);
+    d->command=NO_COMMAND;
+    if (!ok || (!start && d->master) || d->state!=DMA_BUSY) return quarantine(d);
     return leave(d,start ? DMA_RUNNING : DMA_DRAINED,true);
 }
 

@@ -6,6 +6,7 @@
 struct pci_reservation {
     const struct pci_claim *owner;
     const struct dma_domain *binding;
+    const struct msi_route *route;
     uint64_t generation;
     uint16_t ids[PCI_CLAIM_MEMBERS];
     unsigned count;
@@ -148,10 +149,30 @@ bool pci_claim_bound(const struct pci_claim *key, const struct dma_domain *domai
     return ok;
 }
 
+bool pci_claim_pin_msi(struct pci_claim *key, const struct msi_route *route) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=route && r && !r->route && r->state==PCI_ATTACHED;
+    for (unsigned i=0;ok && i<PCI_MAX_DEVICES;i++)
+        if (pci_reservations[i].route==route) ok=false;
+    if (ok) r->route=route;
+    registry_unlock(flags);
+    return ok;
+}
+
+bool pci_claim_unpin_msi(struct pci_claim *key, const struct msi_route *route) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=route && r && r->route==route && r->state==PCI_ATTACHED;
+    if (ok) r->route=0;
+    registry_unlock(flags);
+    return ok;
+}
+
 bool pci_claim_detach(struct pci_claim *key, const struct dma_domain *domain) {
     uint64_t flags = registry_lock();
     struct pci_reservation *r = reservation(key);
-    bool ok = domain && r && r->state == PCI_ATTACHED && r->binding == domain;
+    bool ok = domain && r && r->state == PCI_ATTACHED && r->binding == domain && !r->route;
     if (ok) {
         r->binding = 0;
         r->state = PCI_CLAIMED;

@@ -40,6 +40,12 @@ struct dma_provider {
 
 bool dma_domain_open(struct dma_domain *, struct pci_claim *, const struct dma_provider *, unsigned address_bits);
 enum dma_state dma_domain_state(const struct dma_domain *);
+/* Optional final Command change inside the synchronous start/drain
+ * callback with IRQs masked throughout the transition. The only allowed
+ * transition is 0402 <-> 0406 on the original
+ * enumerated endpoint. A grant through this path requires a matching
+ * disable before drain can succeed. The provider owns engine/IRQ order. */
+bool dma_provider_master(struct dma_domain *, const struct pci_device *, bool enable);
 bool dma_domain_start(struct dma_domain *);
 bool dma_domain_drain(struct dma_domain *);
 bool dma_domain_close(struct dma_domain *);

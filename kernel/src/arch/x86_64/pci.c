@@ -120,6 +120,34 @@ static void pci_write16_raw(uint8_t bus, uint8_t device, uint8_t function, uint8
     outw(PCI_CONFIG_DATA+(offset&2),value);config_unlock(flags);
 }
 
+/* DMA provider transition only. Compare the enumerated requester and
+ * the live identity before touching Command. Never select a bridge or
+ * another member via a copied device descriptor. No status write. */
+bool pci_claim_master(struct pci_claim *key,const struct dma_domain *binding,
+                      const struct pci_device *device,bool enable) {
+    uint16_t id;
+    if (!valid_bdf(device) || !pci_claim_bound(key,binding) ||
+        !pci_claim_requester(key,&id) || requester_id(device)!=id) return false;
+    bool exact=false;
+    for (unsigned i=0;i<device_count;i++) if (device==devices+i) exact=true;
+    if (!exact || (device->header_type&0x7f)) return false;
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_pci_blocked(device)) return false;
+#endif
+    uint32_t identity=(uint32_t)device->device_id<<16 | device->vendor_id;
+    uint16_t from=enable ? 0x402 : 0x406, to=from^4;
+    uint64_t flags=config_lock();
+    bool ok=pci_read_config32(device,0)==identity && pci_read_config16(device,4)==from &&
+        pci_claim_bound(key,binding);
+    if (ok) {
+        pci_write16_raw(device->bus,device->device,device->function,4,to);
+        ok=pci_claim_bound(key,binding) && pci_read_config16(device,4)==to &&
+           pci_read_config32(device,0)==identity && pci_claim_bound(key,binding);
+    }
+    config_unlock(flags);
+    return ok;
+}
+
 static uint8_t pci_read8(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {
     uint32_t value = pci_read32(bus, device, function, offset);
     return (value >> ((offset & 3) * 8)) & 0xff;

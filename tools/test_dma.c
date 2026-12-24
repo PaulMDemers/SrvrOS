@@ -10,6 +10,8 @@ struct fixture {
     uint16_t id;
     unsigned failure, calls;
     bool lose, lost, revoke;
+    const struct pci_device *device;
+    bool omit_disable;
 };
 
 static bool call(struct fixture *f, enum step op) {
@@ -38,8 +40,20 @@ static bool sync_buffer(void *ctx,const struct dma_mapping *m,bool device) {
     assert(m->bytes && m->physical);
     return call(ctx,device ? PUBLISH : RETURN);
 }
-static bool start(void *ctx) { return call(ctx,START); }
-static bool drain(void *ctx) { return call(ctx,DRAIN); }
+static bool start(void *ctx) {
+    struct fixture *f=ctx;
+    if (!call(ctx,START)) return false;
+    if (!f->device) return true;
+    assert(!dma_provider_master(&f->domain,f->device,false));
+    bool ok=dma_provider_master(&f->domain,f->device,true);
+    assert(!dma_provider_master(&f->domain,f->device,true));
+    return ok;
+}
+static bool drain(void *ctx) {
+    struct fixture *f=ctx;
+    return call(ctx,DRAIN) && (!f->device || f->omit_disable ||
+           dma_provider_master(&f->domain,f->device,false));
+}
 static bool unmap(void *ctx,const struct dma_mapping *m) {
     assert(pmm_frames_have_tag(m->physical,m->bytes/4096,PMM_FRAME_DMA_PINNED));
     return call(ctx,UNMAP);
@@ -106,6 +120,45 @@ static void peers(void) {
     puts("PASS private DMA pages, direction changes, masks, stale handles, peer continuity and retirement");
 }
 
+static void command(void) {
+    static struct fixture attempts[6];
+    for (unsigned i=0;i<6;i++) {
+        struct fixture *f=&attempts[i];
+        unsigned n=device_count++;
+        struct pci_device *p=devices+n;
+        *p=(struct pci_device){.bus=1,.device=i,.vendor_id=0x1234,.device_id=0x11e8};
+        volatile uint32_t *cfg=pci_ecam_config32(1,i,0,0);
+        cfg[0]=i==2 ? 0x11e91234 : 0x11e81234;
+        cfg[1]=i==3 ? 0xbeef0002 : 0xbeef0402;
+        uint32_t original=cfg[1];
+        init(f,n);
+        f->device=i==1 ? devices : p;
+        f->omit_disable=i==4;
+        for (unsigned s=ATTACH;s<=PUBLISH;s++) {
+            assert(execute(f,s));
+            assert(!dma_provider_master(&f->domain,p,true));
+        }
+        bool granted=i==0 || i>=4;
+        assert(execute(f,START)==granted);
+        assert(cfg[1]==(granted ? 0xbeef0406 : original));
+        if (granted) {
+            assert(!dma_provider_master(&f->domain,p,false));
+            if (i==5) cfg[0]=0xffffffff;
+            assert(execute(f,DRAIN)==(i==0));
+        }
+        if (i) {
+            assert(dma_domain_state(&f->domain)==DMA_QUARANTINED);
+            assert(cfg[1]==(granted ? 0xbeef0406 : original));
+            assert(!dma_domain_drain(&f->domain) && !pci_claim_release(&f->claim));
+        } else {
+            assert(cfg[1]==0xbeef0402);
+            for (unsigned s=RETURN;s<=DETACH;s++) assert(execute(f,s));
+            assert(pci_claim_release(&f->claim));
+        }
+    }
+    puts("PASS provider-only Command transition, wrong source, changed identity, lost fence and missing disable");
+}
+
 int main(void) {
     memory_setup();
     peers();
@@ -132,5 +185,6 @@ int main(void) {
         assert(pmm_free_frames()==available-pinned);
         if (pinned) assert(pmm_frames_have_tag(f->mapping.physical,2,PMM_FRAME_DMA_PINNED));
     }
+    command();
     puts("PASS 24 DMA provider failures, lost guards and reentrant quarantine cases without retry");
 }
