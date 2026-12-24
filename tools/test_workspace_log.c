@@ -119,24 +119,28 @@ void console_printf(const char *fmt,...) {
 void console_write(const char *text) { (void)text;total++; }
 #ifdef SRVROS_WORKSPACE_REAL_BOOTLOG
 /* Use the actual ring and workspace admission logic with the same bytes in
- * each run. Only the timing of the 128 KiB reservation changes. */
+ * each run. Compare early and late reservations at both replay sizes. */
 int main(int argc,char **argv) {
     assert(argc==2);
     bool early=!strcmp(argv[1],"early");
-    assert(early || !strcmp(argv[1],"late"));
-    static char input[BOOTLOG_CAPTURE_CAPACITY+1];
+    bool large=!strcmp(argv[1],"shapes") || !strcmp(argv[1],"late-shapes");
+    early=early || !strcmp(argv[1],"shapes");
+    assert(large || early || !strcmp(argv[1],"late"));
+    static char input[BOOTLOG_LARGE_CAPTURE_CAPACITY+1];
     size_t n=fread(input,1,sizeof(input),stdin);
-    assert(n>BOOTLOG_DEFAULT_CAPACITY && n<=BOOTLOG_CAPTURE_CAPACITY && feof(stdin));
-    if(early)assert(bootlog_extend_capture());
+    assert(n>BOOTLOG_DEFAULT_CAPACITY && n<sizeof(input) && feof(stdin));
+    if(early)assert(large?bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY):bootlog_extend_capture());
     for(size_t i=0;i<n;i++)bootlog_putc(input[i]);
     assert(bootlog_total()==n);
     if(!early) {
         assert(bootlog_size()==BOOTLOG_DEFAULT_CAPACITY);
-        assert(!workspace_log_start_capture() && !enabled && !count && !writes && !flushes);
+        assert(!(large?workspace_log_start_large_capture():workspace_log_start_capture()) &&
+               !enabled && !count && !writes && !flushes);
         printf("PASS late reservation refused before workspace creation at %zu bytes\n",n);
     } else {
         assert(bootlog_size()==n);
-        assert(workspace_log_start_capture() && enabled && healthy && writes==1 && flushes==1);
+        assert((large?workspace_log_start_large_capture():workspace_log_start_capture()) &&
+               enabled && healthy && writes==1 && flushes==1);
         struct item *boot=find(path);
         assert(boot && boot->node.size==n && !memcmp(boot->bytes,input,n));
         assert(workspace_log_stop() && !enabled && writes==2 && flushes==2);

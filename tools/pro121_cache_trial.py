@@ -26,7 +26,7 @@ def stage(version=VERSION):
                 boot.PRO121_PAT_VERSION: 'pro121-pat', boot.PRO121_PUBLISH_VERSION: 'pro121-publish',
                 boot.PRO121_SELECT_VERSION: 'pro121-select', boot.PRO121_BALANCE_VERSION: 'pro121-balance',
                 boot.PRO121_PATHS_VERSION: 'pro121-paths', boot.PRO121_HYBRID_VERSION: 'pro121-hybrid',
-                boot.PRO121_DAMAGE_VERSION: 'pro121-damage'}
+                boot.PRO121_DAMAGE_VERSION: 'pro121-damage', boot.PRO121_SHAPES_VERSION: 'pro121-shapes'}
     require(version in profiles, 'unexpected pair profile')
     profile = profiles[version]
 
@@ -114,7 +114,7 @@ def replay(folder, release):
 
 
 def replay_logs(session, logs, release, *, publish=False, selective=False, balanced=False, paths=False, hybrid=False,
-                damage=False):
+                damage=False, shapes=False):
     text = verify_snapshots(session, logs, release).decode()
     require(all(logs[name].count(b'pro121-cache:') == 17 for name in FILES), 'late cache records')
     require(all(logs[name].count(b'pro121-publish:') == (13 if publish else 0) for name in FILES),
@@ -132,10 +132,13 @@ def replay_logs(session, logs, release, *, publish=False, selective=False, balan
     require(all(logs[name].count(b'pro121-hybrid:') == (385 if hybrid else 0) for name in FILES),
             'missing, late or unexpected hybrid update records')
     require(not damage or (publish and not any((selective, balanced, paths, hybrid))), 'unexpected damage profile')
-    require(all(logs[name].count(b'pro121-damage:') == int(damage) and
-                logs[name].count(b'p121d:') == (1272 if damage else 0) for name in FILES),
+    require(not shapes or (publish and not any((selective, balanced, paths, hybrid, damage))),
+            'unexpected shapes profile')
+    require(all(logs[name].count(b'pro121-shapes:') == int(shapes) and
+                logs[name].count(b'pro121-damage:') == int(damage) and
+                logs[name].count(b'p121d:') == (2234 if shapes else 1272 if damage else 0) for name in FILES),
             'missing, late or unexpected damage records')
-    version = (boot.PRO121_DAMAGE_VERSION if damage else boot.PRO121_HYBRID_VERSION if hybrid
+    version = (boot.PRO121_SHAPES_VERSION if shapes else boot.PRO121_DAMAGE_VERSION if damage else boot.PRO121_HYBRID_VERSION if hybrid
                else boot.PRO121_PATHS_VERSION if paths
                else boot.PRO121_BALANCE_VERSION if balanced
                else boot.PRO121_SELECT_VERSION if selective

@@ -12,6 +12,7 @@ if [[ ${1:-} == --hybrid ]]; then dir=build/pro121-hybrid-vm; fi
 # Bound the VM process separately for the longer 1,272-update RAM fixture.
 guest_limit=120
 if [[ ${1:-} == --damage ]]; then dir=build/pro121-damage-vm; guest_limit=360; fi
+if [[ ${1:-} == --shapes ]]; then dir=build/pro121-shapes-vm; guest_limit=600; fi
 memory=512M
 pair=0
 if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
@@ -196,15 +197,17 @@ if [[ $dir == build/pro121-pat-vm ]]; then
     done
     exit 0
 fi
-if [[ $dir == build/pro121-damage-vm || $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm || $dir == build/pro121-hybrid-vm ]]; then
+if [[ $dir == build/pro121-shapes-vm || $dir == build/pro121-damage-vm || $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm || $dir == build/pro121-hybrid-vm ]]; then
     cuts=(0 1 2 3 4 5 6 7 8 9)
     if [[ $dir == build/pro121-paths-vm ]]; then cuts+=(a b); fi
-    if [[ $dir == build/pro121-hybrid-vm || $dir == build/pro121-damage-vm ]]; then cuts+=(a b c); fi
+    if [[ $dir == build/pro121-hybrid-vm || $dir == build/pro121-damage-vm || $dir == build/pro121-shapes-vm ]]; then cuts+=(a b c); fi
     for cut in "${cuts[@]}"; do
         sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
         mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
         echo "selective case $cut"
-        if [[ $cut == 0 && $dir == build/pro121-damage-vm ]]; then
+        if [[ $cut == 0 && $dir == build/pro121-shapes-vm ]]; then
+            trial 1 33 'PASS 2234 reversed and matched updates, six returns'
+        elif [[ $cut == 0 && $dir == build/pro121-damage-vm ]]; then
             trial 1 33 'PASS 1272 damage updates, two policies, six returns'
         elif [[ $cut == 0 && $dir == build/pro121-hybrid-vm ]]; then
             trial 1 33 'PASS 378 paired updates, six hybrid transitions, six returns'

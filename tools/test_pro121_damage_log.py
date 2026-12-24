@@ -32,5 +32,32 @@ def check(binary):
         raise AssertionError('invalid boot prefix accepted')
 
 
+def check_shapes(binary):
+    from pro121_shapes_trial import EARLY as marker, verify_early as verify_shapes
+    from test_pro121_shapes import rows as shape_rows
+    prefix = b'srvros: entering kernel\n'+marker+b'\ncmdline: fixture\n'
+    body = shape_rows(2750000, 41000)
+    assert len(body) == 2235
+    for i in range(1, len(body)):
+        fields = body[i].split(',')
+        fields[-3:] = ['120', '18000', '38000']
+        body[i] = ','.join(fields)
+    initial = prefix.ljust(13156, b'.')+b'\n'+('\n'.join(body)+'\n').encode()+b'.'*12234
+    assert 131072 < len(initial) < 262144
+    for data in (initial, initial.ljust(262144, b'.')):
+        for mode in ('late-shapes', 'shapes'):
+            subprocess.run([str(binary.resolve()), mode], input=data, check=True)
+    capture = initial+b'\nworkspace-log: snapshot=boot.log tail_limit=262144\n'
+    verify_shapes(capture)
+    for bad in (capture.replace(marker, EARLY), capture.replace(b'tail_limit=262144', b'tail_limit=131072'),
+                capture.ljust(262145, b'.')):
+        try:
+            verify_shapes(bad)
+        except ValueError:
+            continue
+        raise AssertionError('invalid shapes capture accepted')
+
+
 if __name__ == '__main__':
+    check_shapes(Path(sys.argv[1]))
     check(Path(sys.argv[1]))

@@ -233,7 +233,11 @@ static void negative(const char *mode) {
 }
 #ifdef SRVROS_PRO121_SELECT
 static void check_selective(void) {
-#ifdef SRVROS_PRO121_DAMAGE
+#ifdef SRVROS_PRO121_SHAPES
+#include "../kernel/diagnostics/pro121_shape_checks.inc"
+    assert(!sel_trial(&t));
+    puts("PASS reversed trace, 240 matched pairs and baseline restore");
+#elif defined(SRVROS_PRO121_DAMAGE)
     assert(sel.done==1272 && !sel.failed && !sel_trial(&t));
     assert(!sel.pending.full[0] && !sel.pending.full[1]);
     unsigned rectangles=0,fragmented=0;

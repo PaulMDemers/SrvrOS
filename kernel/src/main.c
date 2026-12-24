@@ -2543,7 +2543,14 @@ void kmain(void) {
         halt_forever();
     }
 #endif
-#ifdef SRVROS_PRO121_DAMAGE
+#ifdef SRVROS_PRO121_SHAPES
+    /* Keep the entire matched comparison from the first message through exit. */
+    if(!bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY)) {
+        console_write("pro121-shapes-log: early capture refused, stopped before replay\n");
+        halt_forever();
+    }
+    console_printf("pro121-shapes-log: early capacity=%u\n",(uint64_t)BOOTLOG_LARGE_CAPTURE_CAPACITY);
+#elif defined(SRVROS_PRO121_DAMAGE)
     /* The two sweeps report 1,272 rows before the workspace can open.
      * Once the default ring wraps, start_policy must refuse the session. */
     if(!bootlog_extend_capture()) {
@@ -5069,7 +5076,9 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.pro121-wait=events");
 #ifdef SRVROS_PRO121_AUTO
             /* Keep the complete diagnostic prefix even after the timing dump. */
-#ifdef SRVROS_PRO121_PASS
+#ifdef SRVROS_PRO121_SHAPES
+            if(event_trial || !workspace_log_start_large_capture()) {
+#elif defined(SRVROS_PRO121_PASS)
             if(event_trial || !workspace_log_start_extended_capture()) {
 #else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start_capture())) {

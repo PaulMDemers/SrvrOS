@@ -14,9 +14,17 @@ static const struct {
     struct sel_rect rect[16];
 } sel_trace[]={
 #include "pro121_damage.inc"
+#ifdef SRVROS_PRO121_SHAPES
+#include "pro121_shapes.inc"
+#endif
 };
+#ifdef SRVROS_PRO121_SHAPES
+#include "pro121_shape_order.inc"
+#else
 enum { SEL_STEPS=sizeof(sel_trace)/sizeof(sel_trace[0]), SEL_TOTAL=2*SEL_STEPS };
 _Static_assert(SEL_STEPS==636,"wrong damage trace length");
+static unsigned sel_index(unsigned step) { return step%SEL_STEPS; }
+#endif
 #else
 enum { SEL_STEPS=9 };
 #ifdef SRVROS_PRO121_BALANCED
@@ -88,11 +96,11 @@ static bool sel_add(struct sel_damage *d,struct sel_rect r) {
 
 #ifdef SRVROS_PRO121_DAMAGE
 static unsigned sel_count(unsigned step) {
-    return sel_trace[step%SEL_STEPS].count;
+    return sel_trace[sel_index(step)].count;
 }
 
 static struct sel_rect sel_rect_at(unsigned step,unsigned i) {
-    return sel_trace[step%SEL_STEPS].rect[i];
+    return sel_trace[sel_index(step)].rect[i];
 }
 #else
 static unsigned sel_count(unsigned step) { (void)step;return 3; }
@@ -126,7 +134,12 @@ static struct sel_rect sel_rect_at(unsigned step,unsigned i) {
 static bool sel_mark(unsigned step) {
 #ifdef SRVROS_PRO121_DAMAGE
     if(sel_count(step)>16)return false;
+#ifdef SRVROS_PRO121_SHAPES
+    unsigned k=sel_index(step);
+    unsigned version=k==SEL_STEPS-2?0:(step<SHAPE_START?k:step)+1;
+#else
     unsigned version=step%SEL_STEPS==SEL_STEPS-2?0:step%SEL_STEPS+1;
+#endif
 #else
     /* Every balanced sweep starts and finishes with the baseline raster.
      * Reuse the same version bytes in both orders, even past step 255. */
@@ -165,12 +178,17 @@ static bool sel_live(struct private_trial *t,unsigned slot,const struct scanout_
 #endif
 
 static bool sel_update(struct private_trial *t,unsigned step,const struct scanout_memory_cpu leases[3]) {
+#ifdef SRVROS_PRO121_SHAPES
+    unsigned k=sel_index(step),slot=step%2;
+    bool precise=shape_hybrid(step);
+#else
     unsigned k=step%SEL_STEPS,slot=k%2;
     unsigned sweep=step/SEL_STEPS;
 #ifdef SRVROS_PRO121_DAMAGE
     bool precise=sweep==0;
 #else
     bool precise=step>=SEL_COMPARE || ((sweep%2)^(sweep/2%2));
+#endif
 #endif
     if(step>=SEL_TOTAL || step!=sel.done || !sel_live(t,slot,leases))return false;
     volatile uint32_t *p[3];
@@ -256,6 +274,10 @@ static bool sel_update(struct private_trial *t,unsigned step,const struct scanou
 static bool sel_trial(struct private_trial *t) {
     if(sel.done || sel.failed || publication.done!=12 || t->verified!=6)return false;
     for(unsigned step=0;step<SEL_TOTAL;step++) {
+#if defined(SRVROS_PRO121_SHAPES) && !defined(PRO121_PRIVATE_TEST)
+        if(step==0 || step==SEL_STEPS || step==SHAPE_START)
+            console_printf("pro121-replay: starting step %u of %u\n",(uint64_t)step,(uint64_t)SEL_TOTAL);
+#endif
         unsigned slot=(step%SEL_STEPS)%2,acquired=0;
         struct scanout_memory_cpu leases[3]={0};
         for(;acquired<3;acquired++) {
@@ -282,7 +304,11 @@ static void sel_report(bool ok) {
 #ifdef SRVROS_PRO121_DAMAGE
     /* Keep both complete ordered traces in the bounded workspace snapshot.
      * Times following begin are relative to it, in microseconds. */
+#ifdef SRVROS_PRO121_SHAPES
+    console_printf("pro121-shapes: complete=%u steps=%u recorded=625 first=tiles cases=40 rounds=6 device_reads=0 grants=0\n",
+#else
     console_printf("pro121-damage: complete=%u steps=%u recorded=625 stress=4 device_reads=0 grants=0\n",
+#endif
         (uint64_t)(ok && !sel.failed && sel.done==SEL_TOTAL),(uint64_t)sel.done);
     for(unsigned i=0;i<sel.done;i++) {
         const struct sel_step *r=&sel.step[i];

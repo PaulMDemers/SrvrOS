@@ -29,10 +29,16 @@ def summary(pairs):
 
 
 def damage(text):
+    groups = fixture()
+    order = [(n, sweep == 0) for sweep in range(2) for n in range(STEPS)]
+    return decode(text, HEADER, groups, order)
+
+
+def decode(text, header, groups, order):
     lines = text.splitlines()
-    rows = [s for s in lines if s.startswith(('pro121-damage:', 'p121d:'))]
-    require(len(rows) == 1+2*STEPS and rows[0] == HEADER, 'incomplete damage replay')
-    first = lines.index(HEADER)
+    rows = [s for s in lines if s.startswith(('pro121-damage:', 'pro121-shapes:', 'p121d:'))]
+    require(len(rows) == 1+len(order) and rows[0] == header, 'incomplete damage replay')
+    first = lines.index(header)
     end = first+len(rows)
     require(first and lines[first-1].startswith('pro121-private: phase=6 reason=0 ') and
             lines[first:end] == rows and end < len(lines) and lines[end].startswith('pro121-publish: complete='),
@@ -43,13 +49,12 @@ def damage(text):
     boundary = re.findall(r'^pro121-cache: checkpoint=1 .* begin=(\d+) end=', text, re.M)
     require(len(prior) == len(boundary) == 1, 'missing timing boundaries')
     last, limit = int(prior[0]), int(boundary[0])
-    groups = fixture()
     counts = list(coverage(groups))
     samples = []
     for i, row in enumerate(rows[1:]):
-        n = i % STEPS
+        n, hybrid = order[i]
         selective, tiles, checks, full = counts[n]
-        route = 1+full if i < STEPS else 0
+        route = 1+full if hybrid else 0
         copied = selective if route else tiles*64
         match = re.fullmatch(rf'p121d: {i},{n%2},{route},{copied},{tiles},{checks},'
                              r'(\d{1,16}),(\d{1,6}),(\d{1,6}),(\d{1,6})', row)
@@ -61,7 +66,8 @@ def damage(text):
                             rectangles=len(groups[n]), lines=copied, tiles=tiles, rows=checks,
                             mark_us=mark, copy_flush_us=update-mark, update_us=update, verify_us=elapsed-update))
         last = begin+elapsed
-    pairs = list(zip(samples[:STEPS], samples[STEPS:]))
+    a, b = samples[:STEPS], samples[STEPS:2*STEPS]
+    pairs = list(zip(a, b) if order[0][1] else zip(b, a))
     recorded = pairs[:RECORDED]
     stats = dict(recorded=summary(recorded), with_drain=summary(pairs[:RECORDED+1]),
                  fragmented=summary([p for p in recorded if p[0]['rectangles'] > 1]),
@@ -82,12 +88,12 @@ def damage(text):
                 cpu_readback=True, device_readbacks=0, gpu_visibility_verified=False, grants=0, flip_allowed=False)
 
 
-def verify_early(data):
+def verify_early(data, marker=EARLY):
     lines = data.splitlines()
-    require(lines.count(EARLY) == 1 and b'srvros: entering kernel' in lines and
+    require(lines.count(marker) == 1 and b'srvros: entering kernel' in lines and
             b'cmdline: ' in data and
-            lines.index(b'srvros: entering kernel') < lines.index(EARLY) and
-            data.index(EARLY) < data.index(b'cmdline: ') and
+            lines.index(b'srvros: entering kernel') < lines.index(marker) and
+            data.index(marker) < data.index(b'cmdline: ') and
             b'workspace-log: REFUSED' not in data, 'missing, late or invalid early capture')
 
 

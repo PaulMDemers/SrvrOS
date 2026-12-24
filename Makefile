@@ -5800,6 +5800,17 @@ $(P121_PATHS_VM)/srvros.elf: $(P121_PATHS_VM)/test.o $(addprefix build/kernel/sr
 vm-pro121-paths: $(P121_PATHS_VM)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh --paths
 
+P121_SHAPES_VM := build/pro121-shapes-vm
+$(P121_SHAPES_VM)/test.o: kernel/diagnostics/pro121_held_vm.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_PUBLISH -DSRVROS_PRO121_SELECT -DSRVROS_PRO121_BALANCED -DSRVROS_PRO121_PATHS -DSRVROS_PRO121_HYBRID -DSRVROS_PRO121_DAMAGE -DSRVROS_PRO121_SHAPES -Wno-unused-function -c $< -o $@
+-include $(P121_SHAPES_VM)/test.d
+$(P121_SHAPES_VM)/srvros.elf: $(P121_SHAPES_VM)/test.o $(addprefix build/kernel/src/,limine_requests.c.o memory/mem.c.o scanout_memory.c.o scanout_space.c.o scanout_publish.c.o x86_cache.c.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_held_vm_start $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-shapes
+vm-pro121-shapes: $(P121_SHAPES_VM)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --shapes
+
 P121_DAMAGE_VM := build/pro121-damage-vm
 $(P121_DAMAGE_VM)/test.o: kernel/diagnostics/pro121_held_vm.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -11250,6 +11261,12 @@ build/tests/pro121-damage-log$(HOST_EXE): tools/test_workspace_log.c kernel/src/
 .PHONY: test-pro121-damage-log
 test-pro121-damage-log: build/tests/pro121-damage-log$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_damage_log.py $<
+.PHONY: test-pro121-shapes
+test-pro121-shapes: build/tests/pro121-shapes$(HOST_EXE) test-pro121-damage-log
+	$<
+	$(PYTHON) tools/test_pro121_shapes.py
+build/tests/pro121-shapes$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_PUBLISH -DSRVROS_PRO121_SELECT -DSRVROS_PRO121_BALANCED -DSRVROS_PRO121_PATHS -DSRVROS_PRO121_HYBRID -DSRVROS_PRO121_DAMAGE -DSRVROS_PRO121_SHAPES
+build/tests/pro121-shapes$(HOST_EXE): kernel/diagnostics/pro121_shape_checks.inc kernel/src/drivers/pro121_damage.inc kernel/src/drivers/pro121_shape_order.inc kernel/src/drivers/pro121_shapes.inc kernel/src/drivers/pro121_hybrid.inc kernel/src/drivers/pro121_paths.inc
 .PHONY: test-pro121-damage
 test-pro121-damage: build/tests/pro121-damage$(HOST_EXE) test-pro121-damage-log
 	$<
@@ -11278,13 +11295,13 @@ test-pro121-select: build/tests/pro121-select$(HOST_EXE)
 	$<
 	$(PYTHON) tools/test_pro121_select.py
 build/tests/pro121-select$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_PUBLISH -DSRVROS_PRO121_SELECT
-build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE): kernel/src/drivers/pro121_select.inc kernel/src/drivers/pro121_publish.h kernel/src/drivers/pro121_publish.inc
+build/tests/pro121-shapes$(HOST_EXE) build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE): kernel/src/drivers/pro121_select.inc kernel/src/drivers/pro121_publish.h kernel/src/drivers/pro121_publish.inc
 build/tests/pro121-cache$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY
 build/tests/pro121-cache-vmm$(HOST_EXE): tools/test_pro121_cache_vmm.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c kernel/src/memory/vmm_alias_inventory.inc kernel/src/drivers/pro121_cache_targets.h $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE) build/tests/pro121-publish$(HOST_EXE) build/tests/pro121-cache$(HOST_EXE): kernel/src/drivers/pro121_cache_targets.h tools/pro121_cache_fixture.inc kernel/src/drivers/pro121_cache_inventory.inc kernel/src/x86_cache.c kernel/include/srvros/vmm.h kernel/include/srvros/x86_cache.h
-build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE) build/tests/pro121-publish$(HOST_EXE) build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+build/tests/pro121-shapes$(HOST_EXE) build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE) build/tests/pro121-publish$(HOST_EXE) build/tests/pro121-cache$(HOST_EXE): kernel/src/drivers/pro121_cache_targets.h tools/pro121_cache_fixture.inc kernel/src/drivers/pro121_cache_inventory.inc kernel/src/x86_cache.c kernel/include/srvros/vmm.h kernel/include/srvros/x86_cache.h
+build/tests/pro121-shapes$(HOST_EXE) build/tests/pro121-damage$(HOST_EXE) build/tests/pro121-hybrid$(HOST_EXE) build/tests/pro121-paths$(HOST_EXE) build/tests/pro121-balance$(HOST_EXE) build/tests/pro121-select$(HOST_EXE) build/tests/pro121-publish$(HOST_EXE) build/tests/pro121-cache$(HOST_EXE) build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c tools/pro121_high_ram.h kernel/diagnostics/intel_bdw_ggtt.c kernel/include/srvros/intel_bdw_ggtt.h kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_classes.h kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(CACHE_TEST_FLAGS) -DSRVROS_PRO121_DESKTOP_MODEL -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
@@ -12091,6 +12108,18 @@ $(P121_PATHS)/srvros.elf: $(P121_PATHS)/main.o $(P121_PATHS)/probe.o build/pro12
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 .PHONY: pro121-paths
 pro121-paths: $(P121_PATHS)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
+P121_SHAPES := build/pro121-shapes
+$(P121_SHAPES)/main.o: kernel/src/main.c
+$(P121_SHAPES)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_SHAPES)/main.o $(P121_SHAPES)/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_CA_FLAGS) -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_PUBLISH -DSRVROS_PRO121_SELECT -DSRVROS_PRO121_BALANCED -DSRVROS_PRO121_PATHS -DSRVROS_PRO121_HYBRID -DSRVROS_PRO121_DAMAGE -DSRVROS_PRO121_SHAPES -c $(filter %.c,$^) -o $@
+-include $(P121_SHAPES)/probe.d $(P121_SHAPES)/main.d
+$(P121_SHAPES)/srvros.elf: $(P121_SHAPES)/main.o $(P121_SHAPES)/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro121-shapes
+pro121-shapes: $(P121_SHAPES)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
 
 P121_DAMAGE := build/pro121-damage
 $(P121_DAMAGE)/main.o: kernel/src/main.c

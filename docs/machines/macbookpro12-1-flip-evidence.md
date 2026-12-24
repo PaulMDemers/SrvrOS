@@ -1397,3 +1397,55 @@ python3 tools/pro121_damage_trial.py --replay \
   ../hardware-macbookpro12-1/damage-d870fe48f73f6717/session-0006635b5a15e5eb-00 \
   d870fe48f73f6717
 ```
+
+### Tiles-first replay and matched shapes · 2026-12-24
+
+The separate `srvros.pro121-select=shapes` diagnostic retains the two
+unbound 4,160-page surfaces. It replays the exact same 636-step
+sequence twice, with the Broadwell whole-tile routine first and the
+hybrid routine second. Compare the 625 recorded updates separately
+from catch-up, synthetic pressure and baseline restoration. Compare
+the sign of the savings with the earlier hybrid-first session. The
+two sessions run on separate boots, so order and boot effects can
+both explain a reversal.
+
+The next 960 steps cover 40 cases in six rounds. At each of 75, 80,
+85, 90, 92.5, 95, 97.5, 98.75, 99.375 and 100 percent of the panel,
+use a top rectangle, a left rectangle, eight horizontal bands and
+eight vertical strips. Each shape starts at the top or left of its
+cell, with widths aligned to 16 pixels. At a given coverage, the
+four shapes have equal pixel and cache-line counts. They can touch
+different numbers of 128 × 8 tiles. At high coverage adjacent cells
+can meet. The fragmented cases still submit eight input rectangles.
+
+Every method applies one update and drains the other slot before the
+next method starts. Change the starting case each round, visit all
+40 once, and run each method first three times per case. The last two
+steps restore both baseline patterns. Validate every update against
+independent logical coverage and the full destination raster including
+padding. Preserve the 250 ms per-step guard. Reserve 256 KiB before
+the boot prefix can wrap and require the same strict workspace limit
+through exit.
+
+For each pair subtract the tiles time from the hybrid time, summing
+both slots. Include marking, copying, flush and fence. Exclude source
+generation and verification. Positive differences favor tiles. The
+report gives the six pairs, medians grouped by which method ran first,
+and coverage of the touched tiles. A candidate starts at the lowest
+tested level in a continuous run up to the highest applicable level
+where tiles win at least five pairs and both order medians favor
+tiles. An exact single full rectangle already uses whole tiles and
+is excluded from the decision. A missing candidate means the data
+do not meet this rule. The rule describes these sampled shapes only.
+It cannot establish an exact crossover, device visibility, ownership,
+or live flip performance. No result changes the desktop policy.
+
+```sh
+make test-pro121-shapes
+make vm-pro121-shapes
+make pro121-shapes
+release=$(python3 tools/pro121_shapes_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --shapes
+# After collecting the native session
+python3 tools/pro121_shapes_trial.py --replay "$session" "$release"
+```

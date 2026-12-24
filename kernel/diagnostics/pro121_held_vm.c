@@ -114,7 +114,10 @@ _Noreturn void pro121_held_vm_start(void) {
             unsigned expected=cut<=7?MODEL_LINE_START+cut-1:SEL_TOTAL;
 #ifdef SRVROS_PRO121_PATHS
             if(cut>=10) {
-#ifdef SRVROS_PRO121_DAMAGE
+#ifdef SRVROS_PRO121_SHAPES
+                expected=cut==10?1:cut==11?SEL_STEPS+2:SEL_STEPS+1;
+                if(cut==12)assert(sel.step[expected].whole && !sel.pending.full[0] && sel.pending.full[1]);
+#elif defined(SRVROS_PRO121_DAMAGE)
                 expected=cut==10?SEL_STEPS+1:cut==11?2:1;
                 if(cut==12)assert(sel.step[1].whole && !sel.pending.full[0] && sel.pending.full[1]);
 #else
@@ -156,7 +159,10 @@ _Noreturn void pro121_held_vm_start(void) {
            t.phase==6 && frees==6 && t.returned==6 && pair_retired(&t) && pair.restored==8320);
 #ifdef SRVROS_PRO121_SELECT
     assert(sel.done==SEL_TOTAL && !sel.failed && select_seen==SEL_TOTAL);
-#ifdef SRVROS_PRO121_DAMAGE
+#ifdef SRVROS_PRO121_SHAPES
+#include "pro121_shape_checks.inc"
+    stop(16,"PASS 2234 reversed and matched updates, six returns\n");
+#elif defined(SRVROS_PRO121_DAMAGE)
     assert(!path_active && !sel.pending.full[0] && !sel.pending.full[1]);
     assert(SEL_TOTAL==1272 && sel.step[1].whole && !sel.step[632].whole);
     for(unsigned i=0;i<SEL_STEPS;i++) {

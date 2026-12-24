@@ -21,7 +21,10 @@ static bool path_held(void) {
     if(!c || !sel_live(c->trial,c->slot,c->leases))return false;
     ++c->record->rows;
 #ifdef PRO121_SELECT_MODEL
-#ifdef SRVROS_PRO121_DAMAGE
+#ifdef SRVROS_PRO121_SHAPES
+    if(c->record->rows==2 && ((select_cut==10 && sel.done==1) ||
+       (select_cut==11 && sel.done==SEL_STEPS+2) || (select_cut==12 && sel.done==SEL_STEPS+1)))return false;
+#elif defined(SRVROS_PRO121_DAMAGE)
     if(c->record->rows==2 && ((select_cut==10 && sel.done==SEL_STEPS+1) ||
        (select_cut==11 && sel.done==2) || (select_cut==12 && sel.done==1)))return false;
 #else
