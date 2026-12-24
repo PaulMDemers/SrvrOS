@@ -3,6 +3,15 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 simultaneous removable partitions
+
+Branch `device/macbookair7-2/usb-partitions` starts at `7c6200c96`.
+Keep the matched Apps, UI and Ports pins. Give each supported partition
+its own Files and shell path. Check sibling write access, whole-drive
+eject, hot removal and stale requests in the block and USB host fixtures
+and on disposable QEMU media. Preserve the workspace and recovery
+profile. The previous physical trial rotated a single mount.
+
 ## December 24 physical USB regression after integration
 
 Release `46036055a8525b25` from `c2a077f08` passed on the MacBookAir7,2
