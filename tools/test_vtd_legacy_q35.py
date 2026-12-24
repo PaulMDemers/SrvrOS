@@ -1,6 +1,7 @@
 """Drive the kernel PCI, PMM, DMA and VT-d cores with two disposable Q35 EDUs."""
 import struct
 import sys
+import time
 
 from test_pro112_isolation_q35 import BAR, CARD, OTHER, PAGE, PORT, REMAP, ROOT, VTD, Machine, PeerDMA, run, wait_for
 
@@ -89,6 +90,58 @@ class Domains(Machine, PeerDMA):
         self.q.dma(bar, addr+PAGE, write=True)
         assert self.c("readq", page+PAGE) == marker and not self.c("readl", VTD+0x34)
 
+    def invalidate(self, case, new):
+        submitted = False
+        polls = samples = 0
+        acknowledged = case in ("revoked", "same-iova", "retired-msi", "delay")
+        for line in self.owner.stdout:
+            op, raw = line.split()
+            value = int(raw)
+            if op == "pinned":
+                assert value == (2 if acknowledged else 4), (case, value)
+                assert submitted == (case != "hidden")
+                if case == "delay":
+                    assert polls >= 4 and samples >= 4
+                return
+            if op == "lease":
+                assert self.cfg(CARD, 4, "w") == 0x402 and self.cfg(CARD, 0x42, "w") == 0x80
+                assert self.cfg(0xe0, 4, "w") == 0x406 and self.cfg(0xe0, 0x42, "w") == 0x81
+                result = 1+int((time.monotonic()-self.start)*1000)
+            elif op == "compare":
+                assert value in (0, 1)
+                result = self.image() == new
+            elif op == "reg":
+                assert value in (0x1c, 0x20, 0x24, 0x34, 0x80, 0x84, 0x88, 0x8c,
+                                 0x90, 0x94, 0xb8, 0xbc)
+                if value == 0x80 and submitted:
+                    polls += 1
+                    if case == "delay" and polls == 4:
+                        self.c("writel", VTD+0x88, 128)
+                result = self.c("readl", VTD+value)
+            elif op == "notify":
+                assert not submitted and value == 128 and self.verified(new, 64)
+                submitted = True
+                if case != "delay":
+                    self.c("writel", VTD+0x88, value)
+                struct.pack_into("<I", new, 0x3040, 0x51494452)
+                if case == "late-change":
+                    self.c("writeq", ROOT+0x1008, 0x40200)
+                result = case != "lost-ack"
+            elif op == "wait":
+                assert value == ROOT+0x3040
+                result = self.c("readl", value)
+                if submitted:
+                    samples += 1
+                    if case == "delay" and samples <= 2:
+                        result = 0
+                    elif case == "wrong-token":
+                        result = 0x5149444e
+            else:
+                raise RuntimeError(line)
+            self.owner.stdin.write(f"{int(result)}\n")
+            self.owner.stdin.flush()
+        raise RuntimeError("missing kernel page-retirement result")
+
     def qualify(self, case):
         low = case == "same-iova"
         if low:
@@ -113,18 +166,15 @@ class Domains(Machine, PeerDMA):
         # The halted CPU deliberately retains the pending vector. This
         # exercise must service it before the broker may reclaim a page.
         self.service_old()
-        self.answer(True, "invalidate 0")
+        self.answer(True, "stage 0")
         for off in self.clears:
             if off != 0x5008 or case != "hidden":
                 self.c("writeq", ROOT+off, 0)
         ready = self.verified(new, 64)
         assert ready == (case != "hidden")
-        if ready:
-            self.c("writel", VTD+0x88, 128)
-            struct.pack_into("<I", new, 0x3040, 0x51494452)
-            assert self.verified(new, 128)
-        ok = ready and case != "lost-ack"
-        self.answer(ok, "pinned 2" if ok else "pinned 4")
+        self.owner.stdin.write("1\n")
+        self.owner.stdin.flush()
+        self.invalidate(case, new)
         self.transfer(1, 0xabcdef01)
         assert self.c("readq", 0x101000) == 0x12345678
         self.c("writel", OTHER+0x60, 1)
@@ -153,6 +203,6 @@ class Domains(Machine, PeerDMA):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("assertions required")
-    for name in ("revoked", "same-iova", "hidden", "lost-ack", "retired-msi"):
+    for name in ("revoked", "same-iova", "hidden", "lost-ack", "retired-msi", "delay", "wrong-token", "late-change"):
         run(sys.argv[1], sys.argv[2], bytes(Domains.pages*PAGE), name, Domains)
         print("PASS kernel DMA and four-level Q35", name)

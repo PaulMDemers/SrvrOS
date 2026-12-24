@@ -4009,12 +4009,16 @@ build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) 
 
 DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
-VTD_LEGACY := kernel/src/arch/x86_64/vtd_legacy.c
+VTD_LEGACY := kernel/src/arch/x86_64/vtd_legacy.c kernel/src/arch/x86_64/vtd_queue.c
 .PHONY: test-vtd-legacy test-vtd-legacy-q35
 test-core: test-vtd-legacy
-test-vtd-legacy: build/tests/vtd-legacy$(HOST_EXE)
+test-vtd-legacy: build/tests/vtd-legacy$(HOST_EXE) build/tests/vtd-queue$(HOST_EXE)
 	$<
-build/tests/vtd-legacy$(HOST_EXE): tools/test_vtd_legacy.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	build/tests/vtd-queue$(HOST_EXE)
+build/tests/vtd-queue$(HOST_EXE): tools/test_vtd_queue.c $(VTD_LEGACY) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< $(VTD_LEGACY) -o $@
+build/tests/vtd-legacy$(HOST_EXE): tools/test_vtd_legacy.c tools/vtd_guest_queue.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c $(VTD_LEGACY) -Wl,--gc-sections -o $@
 test-vtd-legacy-q35: build/tests/vtd-legacy$(HOST_EXE)

@@ -102,10 +102,11 @@ static bool sync_dma(void *ctx,const struct dma_mapping *m,bool device) {
 }
 static bool start(void *ctx) { return event("start",((struct peer *)ctx)->index); }
 static bool drain(void *ctx) { return event("stop",((struct peer *)ctx)->index); }
+#include "vtd_guest_queue.h"
 static bool unmap(void *ctx,const struct dma_mapping *m) {
     struct peer *p=ctx;
     assert(!p->index && m->bytes==PAGE);
-    if (!p->retired) p->retired=event("invalidate",0);
+    if (!p->retired) p->retired=invalidate();
     return p->retired;
 }
 static bool detach(void *ctx) { return ((struct peer *)ctx)->retired; }
