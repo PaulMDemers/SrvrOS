@@ -401,8 +401,9 @@ fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
-suite runs 72 cases across five groups, with 19 base cases, 12 No Op
-cases, 12 disk cases, ten selective retirements and 19 takeovers. It builds a ROM for interrupt service.
+suite runs 89 cases, with 19 base cases, 12 No Op cases, 12 disk cases,
+ten selective retirements, 19 three-level takeovers and 17 four-level
+cases. It builds a ROM for interrupt service.
 No assigned device or persistent disk is involved.
 
 #### Retire USB DMA and interrupt entries in Q35
@@ -567,17 +568,64 @@ Across all 31 held sessions the two include-all passes agreed within
 each boot. All 62 had the same nonzero page-aligned RTADDR value.
 The [decoder](../../tools/haswell_vtd_capability_audit.py) reports a
 39-bit maximum guest address width, a 48-bit adjusted walk and no
-page-walk coherency. The Q35 mapping uses a 39-bit adjusted walk.
+page-walk coherency. The original Q35 mapping uses a 39-bit adjusted walk.
 The Pro's GSTS 0x41000000 matches neither a cold install nor the
 active cooperative case. Repeated register values cannot identify
 the loaded tables or establish their ownership. No table was walked.
 
 The saved reads omit IRTA, IQA, IQH, IQT and FSTS. No sample covers
 the interval after fencing. There is no firmware release, record of
-pending jobs or proof of prior DMA and interrupt retirement. A four-level
-fixture must address table visibility and outstanding queue work before
-considering any native implementation. The shared interrupt, peer
-inventory and independent stall and reset requirements still apply.
+pending jobs or proof of prior DMA and interrupt retirement. The four-level
+fixture below models delayed visibility. Actual cache maintenance and
+inherited queue contents remain unverified on this Mac. The shared
+interrupt, peer inventory and independent stall and reset requirements
+still apply.
+
+#### Four-level translation and delayed invalidation
+
+The [four-level test](../../tools/test_pro112_four_q35.py) runs two
+disposable 48-bit Q35 profiles under the same single-writer supervisor.
+The [controller](../../kernel/diagnostics/pro112_isolation.c) accepts
+the exact Q35 capability words for each profile. The cold installer
+still requires the original 39-bit profile. The physical Pro matches
+neither fixture.
+
+Both domains use the same I/O addresses with separate backing pages.
+Each has a private fourth-level page. The twelve high-address cases
+use slot 1, setting bit 39 on both devices. With that bit cleared, a
+read at 0x400000 faulted at level 4. The first check matched reason 6
+but expected a zero PASID field. The recorded high word was
+0xc0ffff0600000200. The test now requires the complete word, including
+0xffff in that field. Five cases use slot 0 with both EDU DMA masks
+limited to 32 bits, matching the observed width of the Ubuntu Wi-Fi
+masks. A fourth level is still required.
+
+* Stage ten clears in the CPU view. Publish once and compare the entire
+  fourteen-page device view before advancing the tail. Withholding the
+  top-level clear or reporting publication failure prevents submission.
+  Reject a low alias, wrong context width or incomplete prior batch.
+  The prior owner finishing its wait later cannot revive a refused owner.
+* The supervisor holds the single tail write until the fourth head poll.
+  The peer transfers data and the guest services vector 113 during this
+  delay. QEMU processes the write upon delivery. After head and tail
+  reach 128 the supervisor returns three stale zero samples before
+  exposing the real wait word. This models delayed visibility without
+  measuring QEMU latency or exercising physical cache flushes.
+* Require the fresh completion and a second full image check. The peer
+  transfers again after retirement. Re-enabled old DMA and remappable
+  MSI fault separately. Damage to the peer's top level and a wrong
+  nonzero token invalidate the result. A blocked owner or lost write
+  acknowledgement leaves the image retained even if delivery happens
+  later. Never repeat the submission.
+* The host cuts 384 callback operations. Queue progress and completion
+  visibility share a 256-iteration budget and the original absolute
+  deadline. Completion at the limit succeeds. One more stale sample,
+  a regressing head, a stuck queue or a deadline crossing fails.
+
+These experiments use an identified cooperative predecessor. They
+provide no way to adopt an unknown firmware queue. A physical proof
+must cover cache maintenance, other writers and pending work through
+every transition. All pages and vectors remain reserved until VM exit.
 
 #### Ubuntu peer inventory and reset scope
 
@@ -609,6 +657,40 @@ not SrvrOS interrupt table indexes.
 Neither inventory proves firmware exclusion, continuous coverage through
 a link change, or retirement of inherited work. The independent reset
 and [supply evidence](macbookpro11-2-bcm4360-rails.md) are still missing.
+
+#### Ubuntu recovery dependencies and address reservations
+
+The [read-only collector](../../tools/pro112_recovery_paths.py) binds
+the most recent verified trial return to the current Ubuntu boot. It
+cross-checks the archived candidate and recovery payloads, resolves the
+workspace volume and mounted root and EFI partition by device number,
+and follows their PCI ancestry. It samples the DMA masks, group
+reservations and reset methods before and after the peer audit. Save
+the full output privately. Replay checks the saved relationships only.
+
+```sh
+python3 -B tools/pro112_recovery_paths.py --ubuntu "$acpi" "$trial" "$payloads" > "$capture"
+python3 -B tools/pro112_recovery_paths.py --replay "$capture"
+```
+
+Two captures agreed on 23 December. All 14 groups reported the MSI
+reservation 0xfee00000–0xfeefffff. The LPC and SMBus group also listed
+0–0xffffff as `direct-relaxable`. This range includes the fixture's
+low I/O addresses in another domain. A reservation does not identify
+an active mapping. Preserve this distinction when accounting for all
+requesters. Six functions had 64-bit streaming and coherent DMA masks,
+sixteen had 32-bit masks including Wi-Fi. The host bridge and camera
+03:00.0 had bus mastering enabled without a bound PCI driver. Neither
+driver absence nor a mask establishes engine state.
+
+The USB workspace resolves through xHCI 00:14.0. Ubuntu and EFI are
+distinct partitions on one disk behind 00:1c.4 and AHCI 04:00.0.
+Those controllers and Wi-Fi have separate groups on the same include-all
+unit. Global replacement could disrupt both the evidence path and the
+Ubuntu disk path. Keeping another EDU alive in Q35 cannot establish
+that these controllers will survive. Firmware exclusion, individual
+release of peer DMA and interrupts, shared GSI 18 handling and
+independent stall recovery remain required.
 
 ### Indirect PMU stores
 

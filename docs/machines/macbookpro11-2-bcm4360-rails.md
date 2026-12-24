@@ -125,3 +125,52 @@ Do not infer uninterrupted loss between samples, verified reset, absence
 of backfeed or permission to attach. A decision requires the actual
 module's voltage, dwell and sequencing specifications, measurement
 coverage of that interval and independent evidence of the stall and exit.
+
+## Independent progress and restart timing
+
+23 December 2026. The [stall trace reader](../../tools/pro112_stall_trace.py)
+has [synthetic tests](../../tools/test_pro112_stall_trace.py) only.
+No external recording was available. This companion analysis covers
+a longer interval than the pre-restart voltage summary above. Keep
+the original synchronized recording and its calibration.
+
+For a single recorded shutdown and restart, export the following CSV
+header with integer nanoseconds, digital levels and signed microvolts.
+
+```text
+time_ns,progress,trigger,restart,wlan_uv,bt_uv,reset_uv
+```
+
+* Toggle `progress` once per independently observed progress event.
+  Record at least two changes before the trigger and two after restart.
+  Preserve the ordering on the recorder's time base. Use an independently
+  observed trigger pulse, active high, followed by release. The restart
+  marker rises at the start of restart and remains high in the export.
+  The marker must be independent of the voltage thresholds under test.
+* Use one worst-case absolute timing error per timestamp and one voltage
+  error covering all three channels. Derive the sample gap budget from
+  the capture plan. Each edge is bracketed by the preceding and current
+  sample, expanded by timing error at both ends. The reader rejects
+  ambiguous edge ordering, progress changes during shutdown, a repeated
+  trigger, missing post-restart activity or an excessive sample gap.
+* Provide documented comparison limits for both supplies and active-low
+  reset. A sample counts only if all three absolute voltages plus error
+  fit their limits. A rebound or uncertain sample discards the preceding
+  span. The final run ends at the last sample before the restart marker.
+  No final run gives a null result. A single low sample gives zero span.
+  Values above the comparison limits do not prove operating voltage.
+
+```sh
+python3 -B tools/pro112_stall_trace.py "$trace" \
+  --limits-uv "$wlan_limit" "$bt_limit" "$reset_limit" \
+  --error-uv "$voltage_error" --time-error-ns "$time_error" \
+  --max-gap-ns "$gap"
+```
+
+Compare the upper time bounds from the last progress edge to the
+trigger, the first sample of the final joint run and resumed progress.
+The lower bound on sample separation subtracts twice the timing error.
+A recording can miss events between samples. Separately establish the
+recorder's independence, signal meanings, actual stall mode, sustaining
+feeds and restart sequence. No output grants permission to reset,
+reuse memory or attach the card.

@@ -10,6 +10,45 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Four-level translation and delayed invalidation · 23 December 2026
+
+**Selective four-level retirement passed in Q35. Native BCM4360
+attachment, DMA and reset remain blocked.** Based on `f9226741b`
+including main `a26ab96ac`. SrvrUI `290014624`, SrvrApps `6815962d0`
+and SrvrPorts `8ff22f690` match. Reviewed the open device work. Changes
+cover only the isolated controller, host and VM tests, offline analysis
+and read-only Ubuntu inventory. No native image or boot change.
+
+At `e69a61ed0` the [four-level test](macbookpro11-2-bcm4360-reset-trial.md#four-level-translation-and-delayed-invalidation)
+used identical I/O addresses in separate domains, once above the 39-bit
+boundary and once within 32-bit DMA masks. The peer transferred data
+and delivered vector 113 during delayed submission and again after
+retirement. Old DMA and remappable MSI faulted. The controller checked
+device-visible clears and a fresh wait word within one deadline. It
+kept the tables after interrupted publication, lost acknowledgement
+or a blocked owner. The delays came from the test supervisor.
+
+At `3272981fa` two [Ubuntu inventories](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-recovery-dependencies-and-address-reservations)
+agreed. The evidence drive uses xHCI and Ubuntu and EFI use AHCI on
+the same remapper as Wi-Fi. The host bridge and camera had bus
+mastering enabled with no bound PCI driver. The archived watchdog
+samples still show a halted timer and reboot inhibit. All 31 held
+session results reproduced, including the two incomplete marker sets.
+The [external timing analysis](macbookpro11-2-bcm4360-rails.md#independent-progress-and-restart-timing)
+has synthetic coverage only.
+
+All 89 VM cases agreed across regular and ASan/UBSan builds. The
+four-level host test interrupted 384 operations. All 225 Pro Python
+tests, PCI, I/O APIC, Wi-Fi service and syscall, owner, attachment,
+preservation and documentation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise concurrent storage and shared interrupt service through a
+four-level handoff. A physical trial still needs firmware release,
+documented cache visibility, peer and alias coverage, continuous
+containment including compatibility MSI and shared GSI 18, and an
+independent stall exit and reset witness. No physical trial pending.
+
 ### Takeover with a pending transfer · 23 December 2026
 
 **Cooperative takeover passed in Q35. Native BCM4360 attachment, DMA
