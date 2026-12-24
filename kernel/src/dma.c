@@ -7,7 +7,8 @@ struct allocation {
     const struct dma_buffer *key;
     uint64_t generation;
     struct dma_mapping map;
-    bool device_owned;
+    bool device_owned,shared;
+    uint64_t assigned;
 };
 
 struct domain {
@@ -149,13 +150,13 @@ static bool pinned(const struct allocation *b) {
     return pmm_frames_have_tag(b->map.physical,b->map.bytes/PMM_FRAME_SIZE,PMM_FRAME_DMA_PINNED);
 }
 
-bool dma_alloc_buffer(struct dma_domain *key, struct dma_buffer *buffer, uint64_t iova,
-                      uint64_t bytes, enum dma_direction direction) {
+static bool allocate(struct dma_domain *key, struct dma_buffer *buffer, uint64_t iova,
+                     uint64_t bytes, enum dma_direction direction, bool shared) {
     enum dma_state prior;
     struct domain *d=enter(key,&prior);
     if (!d) return false;
     struct allocation *b=0;
-    if (prior!=DMA_SETUP || !buffer || buffer->generation || !iova || !bytes ||
+    if (prior!=DMA_SETUP || (shared && !d->io.share) || !buffer || buffer->generation || !iova || !bytes ||
         (iova|bytes) % PMM_FRAME_SIZE || bytes/PMM_FRAME_SIZE>4096 ||
         iova>d->mask || bytes-1>d->mask-iova || direction<DMA_TO_DEVICE ||
         direction>DMA_BIDIRECTIONAL ||
@@ -191,6 +192,10 @@ bool dma_alloc_buffer(struct dma_domain *key, struct dma_buffer *buffer, uint64_
     if (!cpu || !pinned(b)) return quarantine(d);
     for (uint64_t i=0; i<bytes; ++i) cpu[i]=0;
     if (!guard(d) || !d->io.map(d->io.ctx,&b->map) || !pinned(b)) return quarantine(d);
+    if (shared) {
+        if (!guard(d) || !d->io.share(d->io.ctx,&b->map) || !pinned(b)) return quarantine(d);
+        b->shared=b->device_owned=true;
+    }
     return leave(d,prior,true);
 refuse:
     return leave(d,prior,false);
@@ -211,7 +216,7 @@ static bool sync_buffer(struct dma_domain *key, const struct dma_buffer *buffer,
     struct domain *d=enter(key,&prior);
     if (!d) return false;
     struct allocation *b=find_buffer(d,buffer);
-    if (!b || b->device_owned==to_device || (to_device && prior==DMA_DRAINED))
+    if (!b || b->shared || b->device_owned==to_device || (to_device && prior==DMA_DRAINED))
         return leave(d,prior,false);
     if (!pinned(b) || !d->io.sync(d->io.ctx,&b->map,to_device) || !pinned(b)) return quarantine(d);
     b->device_owned=to_device;
@@ -269,12 +274,15 @@ static bool transition(struct dma_domain *key, bool start) {
 bool dma_domain_start(struct dma_domain *key) { return transition(key,true); }
 bool dma_domain_drain(struct dma_domain *key) { return transition(key,false); }
 
-bool dma_unmap_buffer(struct dma_domain *key, struct dma_buffer *buffer) {
+static bool unmap(struct dma_domain *key, struct dma_buffer *buffer, bool shared) {
     enum dma_state prior;
     struct domain *d=enter(key,&prior);
     if (!d) return false;
     struct allocation *b=find_buffer(d,buffer);
-    if (!b || b->device_owned || prior!=DMA_DRAINED) return leave(d,prior,false);
+    if (!b || b->shared!=shared || b->device_owned!=shared || prior!=DMA_DRAINED)
+        return leave(d,prior,false);
+    if (shared && (!pinned(b) || !d->io.sync(d->io.ctx,&b->map,false) || !guard(d)))
+        return quarantine(d);
     if (!pinned(b) || !d->io.unmap(d->io.ctx,&b->map) || !guard(d)) return quarantine(d);
     uint64_t flags=save_irqs();
     bool ok=bound(d) && d->state==DMA_BUSY &&
@@ -306,4 +314,73 @@ bool dma_domain_close(struct dma_domain *key) {
     } else quarantine(d);
     restore_irqs(flags);
     return ok;
+}
+
+bool dma_alloc_buffer(struct dma_domain *key, struct dma_buffer *buffer,uint64_t iova,
+                      uint64_t bytes,enum dma_direction direction) {
+    return allocate(key,buffer,iova,bytes,direction,false);
+}
+
+bool dma_unmap_buffer(struct dma_domain *key,struct dma_buffer *buffer) {
+    return unmap(key,buffer,false);
+}
+
+bool dma_pool_open(struct dma_domain *key,struct dma_pool *pool,uint64_t iova,uint64_t bytes,
+                   enum dma_direction direction) {
+    return pool && allocate(key,&pool->backing,iova,bytes,direction,true);
+}
+
+bool dma_pool_matches(struct dma_domain *key,const struct dma_pool *pool,const struct pci_device *device,
+                      enum dma_direction direction,enum dma_state expected) {
+    if (!pool || !device || (expected!=DMA_SETUP && expected!=DMA_RUNNING)) return false;
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    struct allocation *b=find_buffer(d,&pool->backing);
+    bool found=false;
+    for (unsigned i=0;i<pci_device_count();i++)
+        if (device==pci_device_at(i)) found=true;
+    if (b && !pinned(b)) return quarantine(d);
+    return leave(d,prior,prior==expected && b && b->shared && b->map.direction==direction &&
+                 found && device->device<32 && device->function<8 &&
+                 d->requester==((device->bus<<8)|(device->device<<3)|device->function));
+}
+
+bool dma_pool_take(struct dma_domain *key,struct dma_pool *pool,uint64_t pages,struct dma_span *span) {
+    if (!span) return false;
+    *span=(struct dma_span){0};
+    if (!pool || !pages) return false;
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    struct allocation *b=find_buffer(d,&pool->backing);
+    if (!b || !b->shared || (prior!=DMA_SETUP && prior!=DMA_RUNNING) ||
+        pages>(b->map.bytes-b->assigned)/PMM_FRAME_SIZE) return leave(d,prior,false);
+    if (!pinned(b)) return quarantine(d);
+    struct dma_span s={b->map.iova+b->assigned,pages*PMM_FRAME_SIZE,
+                       pmm_phys_to_virt(b->map.physical+b->assigned)};
+    if (!s.cpu) return quarantine(d);
+    b->assigned+=s.bytes;
+    if (!leave(d,prior,true)) return false;
+    *span=s;
+    return true;
+}
+
+void *dma_pool_address(struct dma_domain *key,const struct dma_pool *pool,uint64_t iova,uint64_t bytes) {
+    if (!pool || !bytes) return 0;
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return 0;
+    struct allocation *b=find_buffer(d,&pool->backing);
+    void *cpu=0;
+    if (b && b->shared && (prior==DMA_SETUP || prior==DMA_RUNNING) &&
+        iova>=b->map.iova && bytes<=b->assigned && iova-b->map.iova<=b->assigned-bytes) {
+        if (!pinned(b)) { quarantine(d); return 0; }
+        cpu=pmm_phys_to_virt(b->map.physical+(iova-b->map.iova));
+    }
+    return leave(d,prior,true) ? cpu : 0;
+}
+
+bool dma_pool_close(struct dma_domain *key,struct dma_pool *pool) {
+    return pool && unmap(key,&pool->backing,true);
 }

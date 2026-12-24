@@ -64,7 +64,7 @@ static void init(struct fixture *f,unsigned index) {
     const struct pci_device *d=devices+index;
     assert(pci_claim_open(&f->claim,&d,1));
     f->id=requester_id(d);
-    f->io=(struct dma_provider){f,check,attach,map,sync_buffer,start,drain,unmap,detach};
+    f->io=(struct dma_provider){f,check,attach,map,sync_buffer,start,drain,unmap,detach,0};
 }
 static bool execute(struct fixture *f,unsigned step) {
     switch (step) {
@@ -159,9 +159,75 @@ static void command(void) {
     puts("PASS provider-only Command transition, wrong source, changed identity, lost fence and missing disable");
 }
 
+static bool share(void *ctx,const struct dma_mapping *m) {
+    struct fixture *f=ctx;
+    assert(m->iova==0x400000 && m->bytes==3*4096 && m->direction==DMA_BIDIRECTIONAL);
+    return call(f,PUBLISH);
+}
+
+static void pools(void) {
+    static struct fixture cases[4];
+    static struct dma_pool buffers[4];
+    for (unsigned i=0;i<4;i++) {
+        struct fixture *f=cases+i;
+        struct dma_pool *pool=buffers+i;
+        uint64_t available=pmm_free_frames();
+        init(f,i);
+        if (i) f->io.share=share;
+        if (i==2) f->failure=PUBLISH;
+        if (i==3) f->failure=RETURN;
+        assert(execute(f,ATTACH));
+        bool ok=dma_pool_open(&f->domain,pool,0x400000,3*4096,DMA_BIDIRECTIONAL);
+        assert(ok==(i==1 || i==3));
+        if (!i) {
+            assert(!pool->backing.generation && pmm_free_frames()==available);
+            assert(execute(f,DRAIN) && execute(f,DETACH) && pci_claim_release(&f->claim));
+            continue;
+        }
+        if (ok) {
+            struct dma_span a,b;
+            struct dma_pool copy=*pool;
+            assert(dma_pool_matches(&f->domain,pool,devices+i,DMA_BIDIRECTIONAL,DMA_SETUP));
+            assert(!dma_pool_matches(&f->domain,pool,devices,DMA_BIDIRECTIONAL,DMA_SETUP));
+            assert(!dma_pool_matches(&f->domain,pool,devices+i,DMA_FROM_DEVICE,DMA_SETUP));
+            assert(!dma_pool_matches(&f->domain,&copy,devices+i,DMA_BIDIRECTIONAL,DMA_SETUP));
+            assert(!dma_pool_take(&f->domain,&copy,1,&a));
+            assert(!dma_pool_take(&f->domain,pool,UINT64_MAX,&a));
+            assert(!dma_pool_address(&f->domain,pool,0x400000,1));
+            assert(dma_pool_take(&f->domain,pool,1,&a) && a.cpu && a.iova==0x400000 && a.bytes==4096);
+            assert(a.cpu==pmm_phys_to_virt(f->mapping.physical) && a.iova!=f->mapping.physical);
+            assert(!dma_cpu_address(&f->domain,&pool->backing));
+            assert(!dma_sync_for_device(&f->domain,&pool->backing));
+            assert(!dma_sync_for_cpu(&f->domain,&pool->backing));
+            assert(execute(f,START) && !dma_pool_close(&f->domain,pool));
+            assert(!dma_pool_address(&f->domain,pool,0x400fff,2));
+            assert(!dma_pool_address(&f->domain,pool,0x3fffff,1));
+            assert(dma_pool_take(&f->domain,pool,2,&b) && b.iova==0x401000 && b.bytes==8192);
+            assert((uint8_t *)a.cpu+4096==b.cpu);
+            memset(b.cpu,0x3c,8192);
+            assert(*(uint8_t *)dma_pool_address(&f->domain,pool,0x402fff,1)==0x3c);
+            assert(!dma_pool_address(&f->domain,pool,UINT64_MAX,2));
+            assert(!dma_pool_address(&f->domain,pool,0x400000,UINT64_MAX));
+            assert(!dma_pool_take(&f->domain,pool,1,&b) && !b.cpu && !b.iova && !b.bytes);
+            assert(execute(f,DRAIN) && !dma_pool_address(&f->domain,pool,a.iova,1));
+            assert(!dma_unmap_buffer(&f->domain,&pool->backing));
+            assert(dma_pool_close(&f->domain,pool)==(i==1));
+        }
+        if (i==1) {
+            assert(execute(f,DETACH) && pci_claim_release(&f->claim));
+            assert(pmm_free_frames()==available && !pool->backing.generation);
+        } else {
+            assert(dma_domain_state(&f->domain)==DMA_QUARANTINED);
+            assert(pmm_free_frames()==available-3 && !dma_pool_close(&f->domain,pool));
+        }
+    }
+    puts("PASS coherent DMA pools, translated addresses, bounds, no subpage reuse and retained sync failures");
+}
+
 int main(void) {
     memory_setup();
     peers();
+    pools();
     /* Retain every failed domain rather than fabricating a reset between tests. */
     static struct fixture failed[24];
     for (unsigned i=0;i<24;++i) {

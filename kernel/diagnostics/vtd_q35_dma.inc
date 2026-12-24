@@ -168,7 +168,7 @@ static void setup_endpoint(unsigned n) {
     pci_write_config32(d,0x48,0);
     pci_write_config16(d,0x4c,0);
     CHECK(pci_claim_open(&p->claim,&d,1));
-    const struct dma_provider io={p,grant_ok,attach,map,sync,start,drain,unmap,detach};
+    const struct dma_provider io={p,grant_ok,attach,map,sync,start,drain,unmap,detach,0};
     CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
     struct msi_request r={&p->claim,targets[n],&p->ticket,p,serve,stopped};
     CHECK(msi_reserve(&p->route,&r));

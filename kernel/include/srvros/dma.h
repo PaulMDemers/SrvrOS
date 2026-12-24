@@ -36,6 +36,9 @@ struct dma_provider {
     bool (*drain)(void *);
     bool (*unmap)(void *, const struct dma_mapping *);
     bool (*detach)(void *);
+    /* Optional. Establish DMA coherence for a whole pool. The platform
+     * must separately guarantee visibility of remapping structures. */
+    bool (*share)(void *, const struct dma_mapping *);
 };
 
 bool dma_domain_open(struct dma_domain *, struct pci_claim *, const struct dma_provider *, unsigned address_bits);
@@ -60,5 +63,21 @@ void *dma_cpu_address(struct dma_domain *, const struct dma_buffer *);
 bool dma_sync_for_device(struct dma_domain *, const struct dma_buffer *);
 bool dma_sync_for_cpu(struct dma_domain *, const struct dma_buffer *);
 bool dma_unmap_buffer(struct dma_domain *, struct dma_buffer *);
+
+/* Persistent controller structures such as rings. The entire pool is
+ * assigned to one device. Never place credentials or unrelated data in
+ * unused space. Only share a structure while its controller protocol
+ * permits CPU access. Drivers still own ordering at publication and
+ * completion. Suballocations grow monotonically and cannot be recycled
+ * individually. The whole pool is returned only after verified drain. */
+struct dma_pool { struct dma_buffer backing; };
+struct dma_span { uint64_t iova, bytes; void *cpu; };
+bool dma_pool_open(struct dma_domain *,struct dma_pool *,uint64_t iova,uint64_t bytes,
+                   enum dma_direction);
+bool dma_pool_matches(struct dma_domain *,const struct dma_pool *,const struct pci_device *,
+                      enum dma_direction,enum dma_state);
+bool dma_pool_take(struct dma_domain *,struct dma_pool *,uint64_t pages,struct dma_span *);
+void *dma_pool_address(struct dma_domain *,const struct dma_pool *,uint64_t iova,uint64_t bytes);
+bool dma_pool_close(struct dma_domain *,struct dma_pool *);
 
 #endif

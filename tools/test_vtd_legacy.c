@@ -116,7 +116,7 @@ static void prepare(unsigned n) {
     p->index=n;
     const struct pci_device *d=&devices[n];
     assert(pci_claim_open(&p->claim,&d,1));
-    struct dma_provider io={p,check,check,map,sync_dma,start,drain,unmap,detach};
+    struct dma_provider io={p,check,check,map,sync_dma,start,drain,unmap,detach,0};
     assert(dma_domain_open(&p->domain,&p->claim,&io,n ? 32 : 48));
     for (unsigned i=0;i<2;++i) {
         uint64_t iova=(n || low ? 0 : 1ull<<39)+0x400000+i*PAGE;
