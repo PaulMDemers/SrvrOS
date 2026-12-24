@@ -207,6 +207,38 @@ reset or a safe terminal state on this unit.
    recheck identity, link, ownership, selectors and error state, and verify
    Ubuntu recovery. An incomplete record remains a failed qualification.
 
+### Indirect PMU stores
+
+The [protected PMU sequence](macbookpro11-2-bcm4360-query.md#resource-selector-timer-and-pll-delivery)
+has no intervening read between index and data. A repeated selector
+can leave the index unchanged. A lost selector can redirect the next
+word. A plausible control reply, successful query or clean Ubuntu
+return cannot establish which bank changed. Do not try to repair this
+by replaying a selector, writing a guessed old value or issuing another
+PLL update.
+
+Run `make test-pro112-preserve` for the [host recovery exercise](../../tools/test_pro112_resource_recovery.inc).
+Earlier ChipCommon stores would already have exposed the device on
+entry to request 338. The fixture tests six starting index pairs
+(resource 0 or 6 and PLL 0, 6 or 14) and seven store positions. At
+each position, withdraw one of eight assumed prerequisites at a time
+(ownership, PCI fence, DMA isolation, interrupt blocking, prior drain,
+new error detection, bounded exit and independent reset path). All
+336 denials and 252 wrong-order attempts required quarantine.
+
+The same rule held for 126 interruptions with the last store absent,
+already delivered or delivered after quarantine. Five selector writes
+left the modeled state unchanged. Delivery information stays outside
+the owner. Neither a late baseline sample nor a retry restores the
+sequence. A confirmed new external reset epoch followed by two fresh,
+fenced and drained samples requalifies only the D11 baseline. The old
+PMU continuation remains invalid in the next epoch.
+
+These are hypothetical inputs. Rechecking the 30 held archives still
+found no continuous fence, proven drain, effective DMA or interrupt
+isolation, independent stall exit or witnessed full reset. The
+[physical requirements](#requirements-in-order-of-investigation) remain open.
+
 ## Recovery during a stalled MMIO access
 
 **22 December 2026 — the Pro has a plausible independent way to shut

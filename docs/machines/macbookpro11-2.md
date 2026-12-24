@@ -10,6 +10,40 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### PMU resource and PLL investigation · 23 December 2026
+
+Draft [PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681)
+was synced through `f9c771321` with main `894b2c67f`. All companion
+pins matched. No overlapping device work found.
+
+**A control readback cannot validate the indexed writes in the host
+model.** In `b4dd42db3`, the [protected STA replay](macbookpro11-2-bcm4360-query.md#resource-selector-timer-and-pll-delivery)
+tracked resource 6 and PLL indices 6 and 14. With the measured warm
+clock input, all 68 synthetic control readbacks led to the unanswered
+maximum mask read at 347. In full RAM replay even suppressing all seven
+stores preserved the expected identity result. No evidence of physical
+timer programming or PLL lock. The native owner still refuses the first
+BAR store at 331.
+
+Normal and ASan/UBSan builds agreed on 2,576 protected cases,
+2,048 delivery combinations, the existing 1,152 traces and 2,832
+probe interruptions. The [recovery model](macbookpro11-2-bcm4360-reset-trial.md#indirect-pmu-stores)
+quarantined every interruption and refused retries across reset epochs.
+All 211 Pro Python tests, ten negative archive checks, Pro query and
+echo interruptions, Air6,2, Air7,1 and local Air7,2 host checks and
+Wi-Fi service and syscall tests passed. Host tests and documentation
+only. No boot or hardware changes.
+
+**Next scope.** Start with `make test-pro112-preserve`. In the protected
+host test, vary the mask reply at 347 and check the two +0x61c stores
+at 348–349 seen after a zero reply. Stop before the next clock request.
+The return audit matched the prior 30 held sessions, 24 candidates
+and recovery `b9104e58fb899f42`. No post-fence remapper sample or
+independent reset witness. Keep native attachment and DMA blocked
+pending a bounded independent exit, full reset evidence, exclusive
+ownership, prior work drained and continuous DMA and interrupt isolation.
+Ubuntu remains first. No pending physical trial.
+
 ### ChipCommon clock return · 23 December 2026
 
 Release `052bb7054f4b4de8` from `3102a8b29` returned **0x01030000**

@@ -23,7 +23,8 @@ to reach ChipCommon clock control at request 337. Synthetic clock
 replies then reach two different requests at 338.
 Both [physical clock samples](#measured-chipcommon-clock) returned
 0x01030000. Replaying that word leads to a resource selector write
-request at 338. The protected test refuses it.
+request at 338. A separate [protected continuation](#resource-selector-timer-and-pll-delivery)
+suppresses this and six more stores and stops before the mask reply at 347.
 
 ## What ran on this card
 
@@ -1438,6 +1439,67 @@ The 59 interruptions per trace matched all 944 expected prefixes.
 Across all PMU and clock inputs, normal and sanitized host builds
 agreed on 1,152 complete traces, 2,088 protected cases and 2,832
 interruptions with the measured PMU pair.
+
+### Resource selector, timer and PLL delivery
+
+**The control reply did not distinguish a missed selector or data write
+in the replay.** With the measured clock input above, STA requested
+six consecutive writes before reading the fixed control page. Both
+PLL data words were identical. Their destinations depended on which
+address request reached the modeled device.
+
+| BAR request | Four-byte operation | Offset | Value or protected result |
+| --- | --- | --- | --- |
+| 338 | Write resource table index | +0x620 | 6 |
+| 339 | Write resource up/down timer | +0x628 | 0x00200001 |
+| 340, 341 | Write PLL address, then data | +0x660, +0x664 | 6, then 0x09048562 |
+| 342, 343 | Write PLL address, then data | +0x660, +0x664 | 14, then 0x09048562 |
+| 344 | Read fixed PMU control | +0x3600 | Synthetic input |
+| 345 | Write control with PLL update bit | +0x3600 | Input OR 0x400 |
+| 346 | Read control again | +0x3600 | Synthetic reply |
+| 347 | Read maximum resource mask | +0x61c | Refused before answering |
+
+Names follow the [BCMA ChipCommon register definitions](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L321-L364).
+The indexed timer differs from the free-running PMU timer at +0x614.
+No measurement establishes the identity of resource 6, timer units,
+the physical PLL targets or lock. Even if a control read orders
+[posted PCI writes](https://docs.kernel.org/driver-api/device-io.html#accessing-the-device),
+its value alone cannot certify those effects.
+
+The [protected continuation](../../tools/test_pro112_owner_after.inc)
+keeps both simulated BARs inaccessible and suppresses each store.
+It checks the expected index at the data callback, including single-bit
+changes to the saved index. The measured profile adds nine stops at
+339–347 with twelve exit conditions for each of two station fixtures.
+For each station, 68 inputs at 344 produced the expected update request.
+Holding 344 at 0x01770381, all 68 replies at 346, including zero and
+all ones, reached 347. These 488 additional cases bring the protected
+total to 2,576. The original owner still refuses request 331.
+
+The complete RAM query independently varies delivery of the seven
+stores. In the private PMU views target with all three archives,
+bits 0–5 of the loss mask suppress requests 338–343 in order and bit 6
+suppresses 345. The [bank model](../../tools/test_pro112_resources.h)
+starts with a synthetic stale index of zero and reports the selected
+indices and target masks separately from the STA trace. The
+[Python comparison](../../tools/pro112_echo.py) checks every request,
+reply, store count, terminal result and target mask.
+
+* Across 128 masks, two station fixtures, two echo policies and four
+  PMU models, all 2,048 traces matched predictions, including the 16
+  controls. Omitting 338 sent the timer word to the stale index.
+  Omitting 342 sent both PLL words to index 6 and left 14 untouched.
+* Omitting any subset of 338–343 changed no control reply. Omitting
+  345 changed reply 346 only in the shared model, from 0x01770781
+  to 0x01770381. The next request stayed the same.
+* Even omitting all seven writes left the synthetic station's Ubuntu
+  identity match and the empty station's error 22 intact. The full
+  model supplies subsequent replies independently of bank effects.
+  This is a limitation of identity-based validation. It says nothing
+  about how the physical card responds to a lost or delayed write.
+
+See the [interruption and recovery checks](macbookpro11-2-bcm4360-reset-trial.md#indirect-pmu-stores)
+before extending this path.
 
 ## Shadow replay stops
 
