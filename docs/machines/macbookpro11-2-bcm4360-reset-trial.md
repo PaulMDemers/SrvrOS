@@ -788,6 +788,80 @@ all four DMA pages pinned. The host suite checks 231 guard positions,
 returning callbacks only. The platform still owes exclusive ownership
 and an independent exit from any stalled access.
 
+#### Translated storage in the guest
+
+`make test-vtd-kernel-q35` boots the separate
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in ten
+single-CPU guests. The [runner](../../tools/test_vtd_kernel_q35.py)
+creates new images for each boot. The two storage controllers and
+two EDUs have four distinct domains. A controller address can have a
+different physical backing in every domain. The opt-in driver objects
+use the [controller address helpers](../../kernel/src/drivers/controller_dma.h).
+The ordinary drivers keep their previous allocation path.
+
+The AHCI controller must have exactly one usable disk on port zero.
+Check for other links and outstanding work before changing engines,
+then confirm the unused ports are stopped before enabling bus mastering.
+The extra-disk case must report port one, keep both storage masters
+off and preserve every byte of both SATA images. For xHCI, first
+confirm reset, halt, masked interrupts and a translated pool. Enable
+bus mastering before publishing ERSTBA. In the first VM attempt the
+NOOP timed out with no remapper fault. [QEMU 10.2.1 reads the event
+segment table during register programming](https://github.com/qemu/qemu/blob/v10.2.1/hw/usb/hcd-xhci.c#L2928).
+
+The [guest](../../kernel/diagnostics/vtd_q35_storage.inc) checks both
+disk sizes and sector markers before any test write. It writes, flushes
+and reads back a unique SATA sector and reads an independent USB sector
+at each of three points. The middle operation runs after the nine
+retiring entries clear and before the invalidation tail write. The
+second EDU must still be transferring on both sides of this operation.
+Storage I/O is polled in sequence. The earlier simultaneous-request
+tests cover the two storage engines with commands outstanding together.
+The host verifies all three SATA sectors after exit. The lost-ack case
+keeps the retired device's claim and pages. Neither storage pool is
+recycled. There is no physical controller drain or recovery claim.
+
+Two further cases start with a cold VM and simulate a predecessor
+after initial inspection. The predecessor completes a real wait,
+disables queued invalidation and resets the tail. QEMU [latches the
+queue base on enable](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L2429-L2461)
+and [returns the latched base on read](https://github.com/qemu/qemu/blob/v10.2.1/hw/i386/intel_iommu.c#L3396-L3409).
+Simply programming IQA first produced a zero readback. The incoming
+kernel refuses both the nonzero IQA with zero GSTS and the additional
+loaded root and interrupt table with GSTS 0x41000000. Every master
+stays off and the old pages stay pinned. The Mac has different
+capabilities, firmware ownership and cache behavior.
+
+#### Read-only inherited register inventory
+
+The separate `pro112-vtdstate` kernel uses the identity, topology,
+cache and alias guards for the Pro include-all remapper. After the
+usual twelve reads agree with the saved status, version, capabilities
+and root constraints, each pass reads FSTS, then high/low/high DWORDs
+for IQH, IQT, IQA and IRTA, and repeats FSTS and GSTS. The offsets and
+aligned access widths follow [Intel VT-d revision 1.3, sections 10.2
+and 10.4](https://kib.kiev.ua/x86docs/Intel/VT-d/D51397-005.pdf#page=95).
+No pointer is followed. The probe issues no PCI Command, WLAN BAR or
+remapper write. The ordinary USB logger runs after successful retirement.
+
+Both 27-load passes require 28 cache admissions each. The extra 15
+firmware rechecks bring the count to 6,936 bytes per pass. At most
+2,625 extra RAM word loads cover unaligned firmware and both CPU paths.
+The original 100 ms per-window limit still applies. Older profiles retain
+their budgets and reject the R4 receipt. Incomplete loads or inconsistent
+brackets can halt the probe. A deadline cannot interrupt a stuck load.
+Keep a supervisor available for manual recovery.
+
+Run `make test-pro112-vtdstate test-pro112-peer test-pro112-sample`.
+The host checks every interrupted load and changed second-pass word,
+including no retry after failure. After a supervised warm return use
+`python3 -B tools/pro112_vtd_state.py --payloads ARCHIVE RUN` on the
+private run. Require both release manifests, the four matching logs,
+the matching Ubuntu service result and unchanged PCI binding.
+An observed pointer, equal queue positions or zero fault status cannot
+establish exclusive ownership, prior retirement or continuous isolation.
+Independent recovery remains required before exposing an active device.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

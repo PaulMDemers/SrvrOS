@@ -10,6 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Translated storage and inherited register inventory · 24 December 2026
+
+**Q35 now runs the SrvrOS storage drivers behind four-level translation.
+Physical Wi-Fi remains unattached.** Same main and companion pins as
+below. The current Ubuntu return is still the route hold. No new
+physical run has been collected.
+
+- `35be2e703`, `7e84edaa7` and `416cebbef` bind AHCI and xHCI to
+  distinct pinned DMA pools. They share I/O addresses with two EDUs.
+  SATA writes, flushes, readback and USB reads passed before, during
+  and after selective retirement, including a lost acknowledgement.
+  An extra SATA link blocks startup. Both storage pools stay pinned.
+- `9032df2c3` rejects an inherited queue base even when status, head
+  and tail are zero. A second case also loads the root and interrupt
+  table. All ten [guest cases](macbookpro11-2-bcm4360-reset-trial.md#translated-storage-in-the-guest)
+  passed. The test kernel and its storage bindings are VM-only.
+- `4a0578c8d` adds a [read-only inventory](macbookpro11-2-bcm4360-reset-trial.md#read-only-inherited-register-inventory)
+  for the Pro include-all unit. The sampler, parser and loss tests
+  passed on the host, including sanitized runs. Replay of all 31 held
+  sessions reproduced the original fields, including two incomplete
+  marker sets. None provides the five additional register values.
+
+Next obtain the two physical samples and verify the Ubuntu return.
+Use the private staged procedure for this unit. Keep power, recovery
+and workspace stable. Do not reuse an older trial. A failed or missing
+receipt requires review before another attempt. Continue with the
+observed queue and interrupt state, prior work and firmware exclusion.
+Preserve storage and shared interrupt routing. No remapper write, BCM
+selector, reset or driver startup follows from this observation.
+
 ### Kernel device ownership · 24 December 2026
 
 **Architecture in progress. Native attachment, DMA and reset remain
@@ -49,8 +79,8 @@ Use `make test-pci-claim test-dma-domain test-msi test-ioapic`,
 `make test-vtd-kernel-q35`. The last target needs the local OVMF
 files, FAT tools and Limine. It boots temporary disks under TCG.
 
-Next add coherent DMA for AHCI and xHCI, with separate CPU and
-controller addresses and fail-closed teardown. Scope covers the
+The next step at this checkpoint was coherent DMA for AHCI and xHCI,
+with distinct CPU and controller addresses. Scope covers the
 broker, opt-in driver paths and Q35. Coordinate with the Pro12,1
 storage work. Preserve ordinary storage startup and the Air remapper
 profiles. Keep firmware exclusion, drain, interrupt containment and
