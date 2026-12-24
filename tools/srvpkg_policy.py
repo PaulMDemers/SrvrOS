@@ -1,5 +1,10 @@
 """A trusted package pin with append-only key transitions and release bans."""
+from datetime import datetime, timedelta, timezone
 import hashlib
+import ipaddress
+from pathlib import Path
+import subprocess
+import tempfile
 import re
 
 PREFIX = b"srvpkg-policy-v1 "
@@ -54,3 +59,69 @@ class Policy:
     @property
     def digest(self):
         return hashlib.sha256(self.data).hexdigest()
+
+
+# The first envelope is independently pinned. Later envelopes must verify
+# against that key and extend the installed policy, even after expiry.
+FEED = b"srvpkg-feed-v1 "
+FEED_LIMIT = LIMIT + 640
+DOMAIN = "srvpkg-update-v1"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+class Feed:
+    def __init__(self, data, scope, owner=None, verify=None):
+        if len(data) > FEED_LIMIT:
+            raise ValueError("oversized publisher feed")
+        line, _, message = data.partition(b"\n")
+        if not re.fullmatch(FEED + b"[0-9a-f]{128}", line):
+            raise ValueError("invalid publisher feed signature")
+        header, _, policy = message.partition(b"\n")
+        domain, authority, seq, issued, expires, origin = header.decode("ascii").split(" ")
+        host = re.fullmatch(r"https://([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?", origin)
+        if (domain != DOMAIN or not re.fullmatch(KEY, authority)
+                or not re.fullmatch("[1-9][0-9]{0,9}", seq) or int(seq) > 2147483647
+                or not host or not 1 <= int(host[2] or "443") <= 65535):
+            raise ValueError("invalid publisher feed header")
+        if not re.search("[A-Za-z]", host[1]):
+            ipaddress.IPv4Address(host[1])
+        elif any(not 0 < len(part) <= 63 or part.startswith("-") or part.endswith("-")
+                 for part in host[1].split(".")):
+            raise ValueError("invalid publisher feed hostname")
+        self.issued = datetime.strptime(issued, STAMP).replace(tzinfo=timezone.utc)
+        self.expires = datetime.strptime(expires, STAMP).replace(tzinfo=timezone.utc)
+        if (self.issued.strftime(STAMP) != issued or self.expires.strftime(STAMP) != expires
+                or not timedelta(0) < self.expires - self.issued <= timedelta(days=7)):
+            raise ValueError("invalid publisher feed window")
+        self.scope = scope
+        self.authority, self.sequence, self.origin = authority, int(seq), origin
+        self.policy = Policy(policy, scope, owner)
+        self.data = data
+        self.digest = hashlib.sha256(data).hexdigest()
+        (verify or verify_openssl)(bytes.fromhex(authority), bytes.fromhex(line[len(FEED):].decode()), message)
+
+    def fresh(self, now=None):
+        if not self.issued <= (now or datetime.now(timezone.utc)) < self.expires:
+            raise ValueError("expired or future publisher feed")
+        return self
+
+    def follows(self, old, *, repin=False):
+        if (self.origin != old.origin or (not repin and self.authority != old.authority)
+                or self.issued < old.issued
+                or not self.policy.data.startswith(old.policy.data)
+                or self.sequence <= old.sequence and self.data != old.data):
+            raise ValueError("publisher feed rollback, fork or authority change")
+        return self
+
+
+def verify_openssl(key, signature, message):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "key.der").write_bytes(bytes.fromhex("302a300506032b6570032100") + key)
+        (root / "signature").write_bytes(signature)
+        (root / "message").write_bytes(message)
+        result = subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                                 "-inkey", "key.der", "-in", "message", "-sigfile", "signature"],
+                                cwd=root, capture_output=True)
+        if result.returncode:
+            raise ValueError("invalid publisher feed signature")

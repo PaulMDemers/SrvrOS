@@ -296,7 +296,7 @@ static const char *rotate(struct state *state, const struct repo_documents *docs
     return NULL;
 }
 
-static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv,
+static const char *update(const char *home, int dir, struct state *state, struct repo_documents *old, int argc, char **argv,
                           int background_fd, const char *baseline) {
     const struct channel *ch = &state->channel;
     int automatic = background_fd >= 0;
@@ -339,6 +339,8 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
     const char *trust = resolve_trust(state, &docs, automatic || recover ? CA_READ : CA_UPDATE);
     if (trust) return trust;
+    const char *feed_error = repo_profile_feeds(home, &docs);
+    if (feed_error) return feed_error;
     int rotation = !strcmp(argv[1], "rotate-root");
     int delegated = old->extras || (old->targets && !strcmp(old->targets, "pending-extras"));
     if (rotation) {
@@ -843,8 +845,19 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
     for (unsigned i = 0; i < inventory->count; ++i) {
         struct srv_package_listing *item = inventory->items + i;
         const struct repo_target *target = find_target(&u->state->catalog, item->package.id);
+        int revoked = repo_revoked(home, item, u->docs->origin);
+        if (revoked < 0) return "Cannot check installed publisher policy.";
         if (!target || srv_package_compare_release(&target->package, &item->package) <= 0 ||
-            !update_mode_for(ch, item, &target->package)) continue;
+            !update_mode_for(ch, item, &target->package)) {
+            if (revoked) {
+                failure = "Revoked package requires replacement or removal.";
+                fprintf(stderr, "%s: %s\n", item->package.id, failure);
+                srv_package_log(home, "remediate", NULL, &item->package, failure, NULL);
+            }
+            continue;
+        }
+        if (revoked) printf("Replacing revoked %s %s-%u.\n", item->package.id,
+                            item->package.version, item->package.revision);
         if (!u->state->system_ca) {
             const char *error = resolve_trust(u->state, &u->source, CA_READ);
             if (error) return error;
@@ -1116,7 +1129,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         free(inventory);
         return error;
     }
-    if (refresh || automatic) return update(dir, state, &old, argc, argv, automatic ? fd : -1, baseline);
+    if (refresh || automatic) return update(home, dir, state, &old, argc, argv, automatic ? fd : -1, baseline);
     if (settings) {
         int enable = !strcmp(argv[2], "enable");
         if (enable && !old.ca) return "Automatic catalog refresh requires HTTPS.";
