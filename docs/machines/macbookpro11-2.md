@@ -20,12 +20,19 @@ The other terminal result is unknown. Keep the collector's ambiguous
 verdict and count one recovered Ubuntu boot pair. The last uniquely
 matched return remains `867efefe1f697684`. No boot is pending.
 
-The next check on main through #746 will use the existing EFI PCI I/O
-records to relate WLAN driver and child entries to other PCI clients.
-Scope is the Pro11,2 EFI observer, diagnostic import and offline replay.
-Reject mismatched or incomplete records. Keep the USB shutdown and
-Ubuntu return path unchanged. No disconnect, attachment, remapper
-command, forced stall or new PCI write.
+The [shared agent check](macbookpro11-2-bcm4360-reset-trial.md#checking-for-shared-efi-agents-before-a-handoff)
+uses the existing EFI records to compare WLAN driver and child entries
+with other PCI clients. Release `d69a1d1f7a7c6439` from `1b60fe020`
+includes main through #746. Both exact Retina VM cases opened and closed
+seven PCI I/O references and reported zero relationships on the absent
+Mac route. Both reports replayed from serial. The 30-marker physical
+check is staged only. Verify a unique session and the seven-line photo
+before accepting a return. No disconnect, attachment, remapper command,
+forced stall or new PCI write.
+
+The branch subsequently merged #747. Process loader, futex, USB storage
+and block retirement host tests passed after that merge. The qualified
+VM image predates the loader and ports changes.
 
 ### Silent DMA submission in Q35 · 24 December 2026
 
