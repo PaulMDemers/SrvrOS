@@ -36,11 +36,41 @@ See `evidence/usb-hotplug/home-cycles-20261223/return-a.md` and
 `evidence/automatic/20261224-001934-ff9e010eff2c915d`.
 
 The other external hub (root ports 2 and 13) and its downstream hub
-remained connected. To exercise that branch, move only the unmounted
-workspace to the first hub in Ubuntu before the next boot. Keep the
-workspace connected throughout Home. The next local launcher checks
-the actual layout before preparing a one-shot. Ubuntu remains the
-default and `ae7b5048c0683033` remains the fallback.
+remained connected in the first run.
+
+### December 24 second hub and exFAT startup
+
+**The second hub disconnected in Home. Its live return is still open.**
+The workspace moved to the first hub in Ubuntu before session
+`session-0006635a9ce63b21-00` on the same release. The operator reported
+that exFAT appeared only after moving it to another hub.
+
+FAT12 and FAT32 mounted writable at startup. The spare exFAT disk
+never registered at startup. Just after discovery of the downstream
+hub on root port 1, xHCI logged `control request=6 failed cc=0`.
+That line lacks a device identity and provides no measurement of power.
+After slot 3 disappeared, the 483655680-sector drive (`13fe:6300`)
+registered on hub 7 port 2 and mounted writable as `/usb3`.
+Files listed all three drives and the returning FAT12 at `/usb4`.
+All four mounts ejected safely. Three physical removals followed
+ejection. Both FAT12 mounts reported zero writes.
+
+The collector flagged removal of the downstream hub on the first
+branch as well as the three hub slots on the second branch. The
+workspace and its parent stayed connected. No hub returned in the
+Home log before shutdown. Ubuntu detected the second parent about
+31 seconds into boot, followed by its downstream hub and FAT32.
+All six archive hashes, normal Home exit, radio services, four offline
+filesystem checks and three unchanged markers were verified.
+
+Repeat on the installed image with exFAT in its current socket
+(`1-1.2.3`, previously `1-1.2.4` in Ubuntu). Check startup before
+moving anything. Only cycle the FAT32 parent with its children attached,
+then browse and eject FAT32 again before leaving Home. Keep the entire
+workspace branch connected. Ubuntu remains the default and
+`ae7b5048c0683033` remains the fallback.
+See `evidence/usb-hotplug/home-cycles-20261223/return-b.md` and
+`evidence/automatic/20261224-003727-ff9e010eff2c915d`.
 
 ## December 23 ordinary FAT12 writes
 
