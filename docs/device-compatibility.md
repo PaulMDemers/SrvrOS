@@ -110,6 +110,7 @@ does not qualify a physical device.
 
 ### MacBookPro12,1
 
+- [Offline Unified Home](machines/macbookpro12-1.md#offline-home-on-the-integrated-desktop) runs on USB with 2× scaling and seven hotkeys. The tested scanline scheduler provided smooth dragging with occasional visible tearing. Hardware page flips remain blocked.
 - [Native desktop and services](machines/macbookpro12-1.md) include 2× framebuffer output, physical clicks, scrolling, speakers, visible keyboard lighting and ambient-light updates. Light taps and the full keyboard brightness range remain unverified. Charger transitions were logged without visual confirmation.
 - [Display ownership work](machines/macbookpro12-1.md#ownership-for-a-single-reversible-flip--2026-12-18) and [VT-d checks](machines/macbookpro12-1-vtd.md) do not qualify panel flips. The [BCM43602](machines/macbookpro12-1.md#internal-wi-fi--bcm43602-inventory) remains fenced.
 
