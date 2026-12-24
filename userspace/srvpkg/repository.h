@@ -70,6 +70,8 @@ struct repo_browser {
     char installed[REPO_ITEMS][48];
     unsigned updates;
 };
+const char *repo_system_browse(struct repo_browser *view);
+const char *repo_system_apply(struct repo_browser *view, unsigned index, int preview);
 const char *repo_browse(const char *home, const char *source, struct repo_browser *view);
 const char *repo_browser_apply(const char *home, const char *source, struct repo_browser *view,
                                unsigned index, int preview);
