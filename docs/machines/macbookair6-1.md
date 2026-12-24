@@ -2,6 +2,16 @@
 
 ## Self-hosted developer tools
 
+### GitHub rebuild and complete package checks
+
+From the December 23 baseline SrvrOS `a26ab96ac` and SrvrPorts
+`8ff22f6`, qualify the native development test branches with the
+published `96d317d` Ports pin. Use a Q35 guest to build a bootable
+image from GitHub and check all 33 packages together. The scope covers
+the self-host and package harnesses, compiler output across boots,
+debugger and generator interoperability, TCP receive synchronization
+and UEFI boot diagnostics. No physical disks are involved.
+
 ### Native development follow-up
 
 On December 23, [SrvrPorts #30](https://github.com/PaulMDemers/SrvrPorts/pull/30)
