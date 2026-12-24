@@ -549,6 +549,43 @@ package identity. Local file installation and download still handle a single
 archive. To upgrade, refresh the catalog and repeat `srvpkg install --repo PACKAGE-ID`. The existing
 list, rollback, remove and clean commands apply.
 
+### Recover from a clock correction
+
+Each profile source keeps a UTC checkpoint alongside its catalog. Refresh,
+rotation and package operations advance the checkpoint, including an
+unchanged background refresh. Successful searches and previews only read
+it. If a signed catalog has expired, even a failed search records the
+observation so setting the clock back cannot revive that catalog.
+
+When UTC goes backwards past the checkpoint, the source stops accepting
+catalogs and serving cached packages. This includes offline installs,
+Packages confirmations and automatic checks. You can still disable
+automatic checks. Correct the system clock first. If it reaches the
+checkpoint, retry the original command.
+
+If the recorded time was ahead of the correct UTC time, verify the time
+independently before using one of these commands. The second example
+also completes a publisher's root rotation for a named source.
+
+```sh
+srvpkg update --recover-clock
+srvpkg --source extras rotate-root 3 --recover-clock
+```
+
+Recovery contacts the pinned origin with its saved trust settings. It
+requires a strictly newer signed catalog that passes all expiry checks
+at the corrected time. If the generation has not advanced, ask the
+publisher for a fresh release. Accepted root steps remain pinned even
+if a later step fails. Only after saving the new catalog can recovery
+replace the checkpoint. Automatic checks never do this.
+
+Older catalogs remain readable. Their next successful refresh marks
+the checkpoint as required. Keep the whole repository directory together
+when backing it up. A missing or damaged required checkpoint also needs
+explicit recovery. This guards against local clock rollback. It cannot
+establish trusted time, detect a stopped clock, or protect against
+someone who can restore or edit the profile files.
+
 ### Upgrade selected packages in the foreground
 
 ```sh
@@ -1081,6 +1118,31 @@ Provision a fresh image with a current policy and minimum generation before
 reinitializing damaged state. This path has no hardware rollback counter or
 online TUF root rotation.
 
+The CA store keeps a separate UTC checkpoint in
+`/fat/var/srvpkg-ca/clock`. Foreground and background CA refreshes advance
+it under the same writer lock. Read-only users of the shared bundle check
+it without modifying the trust store. Earlier records acquire a required
+checkpoint at the next successful CA refresh. Like the profile and live
+repository checkpoints, it cannot supply trusted time or survive a
+rollback of the entire store.
+
+A clock behind the CA checkpoint blocks use of the shared bundle.
+Correct UTC first. If the checkpoint itself was ahead of the correct
+time, verify UTC independently and run
+
+```sh
+srvpkg ca-update --recover-clock
+```
+
+Use this command before recovering a profile or live repository that
+needs system trust. It requires an existing CA update, the image policy
+and a strictly newer signed CA generation valid at the corrected time.
+The normal HTTPS and replacement-bundle checks still apply. Recovery
+cannot substitute a different origin, supply an alternate CA file or
+refresh an application catalog. If the signing root has expired or the
+installed trust can no longer reach its update server, follow the image
+recovery procedure above.
+
 Run `make vm-auto-ca` in the paired SrvrAppRepo checkout to exercise two
 generations with disposable policy and signing keys.
 
@@ -1286,6 +1348,25 @@ to 64 steps. Keep the policy unchanged across boots of the same volume.
 Use a fresh store on a new volume for a different policy. Local archive
 management and rollback work independently of network availability.
 
+The live store keeps its own UTC checkpoint in
+`/fat/var/srvpkg/repository/clock`. The [clock correction rules](#recover-from-a-clock-correction)
+apply here independently of every profile. A backwards clock blocks
+repository installs and automatic updates. You can still check local
+packages, disable updates and complete interrupted transactions. If the
+checkpoint has the wrong owner or allows writes by group or others, ask
+an administrator to repair the permissions.
+
+After verifying UTC independently, use the first command below if the
+stored checkpoint is ahead of the correct time. Use the second if the
+publisher also rotated the root to version 2. Both commands require a
+fresh catalog above the stored generation and preserve the boot policy
+and root history. Neither command installs packages.
+
+```sh
+srvpkg system update --recover-clock
+srvpkg system rotate-root 2 --recover-clock
+```
+
 ### Automatic live system updates
 
 A new volume starts with automatic updates off and the `system-update`
@@ -1329,6 +1410,33 @@ Automatic upgrades share the live writer lock, running application and
 file checks, release floors, and transaction journal. A pending transaction
 blocks the next check until recovery. Close affected applications and
 resolve local file changes before retrying.
+
+#### Holding individual system packages
+
+To exclude selected IDs from automatic upgrades while keeping the rest
+of the enrollment active, use the administrative hold commands.
+
+```sh
+srvpkg system hold example.system-hello
+srvpkg system holds
+srvpkg system auto-update plan
+srvpkg system unhold example.system-hello
+```
+
+System holds are independent of profile holds. A hold can precede installation
+and survives package removal, manual upgrades, rollback and reenrollment.
+Only `system unhold` clears it. A hold grants no update permissions.
+Explicit `system install`, `system upgrade`, removal and recovery remain
+available to the administrator.
+
+Automatic plans and checks skip held packages. A compatible installed
+dependency can still satisfy a requirement. If an upgrade requires a
+held dependency to be installed or replaced, the whole selection stays
+unchanged. Administrators can add holds during downloads. The updater
+rechecks every changed ID before preview or commit. A hold requested
+after commit starts waits until that transaction finishes.
+
+#### Scheduling system checks
 
 To schedule checks, enroll first and then enable the independent boot
 service on a volume that includes the worker and its service file.

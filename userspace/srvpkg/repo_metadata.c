@@ -238,18 +238,16 @@ static int target_list(const char **p, const char *now, struct repo_catalog *cat
     return (!paths || *paths == ']') && take(p, "}");
 }
 
-static const char *verify_links(const struct repo_documents *docs, int fresh, struct key keys[ROLES],
-                                char now[21], uint32_t *version, int ca) {
-    now[0] = 0;
-    /* Expired cached metadata is useful only as a rollback floor on update. */
-    if (fresh) {
-        time_t seconds = time(NULL);
-        struct tm utc;
-        if (seconds <= 0 || !gmtime_r(&seconds, &utc) ||
-            snprintf(now, 21, "%04d-%02d-%02dT%02d:%02d:%02dZ", utc.tm_year + 1900,
-                     utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec) != 20)
-            return "A working UTC clock is required.";
-    }
+int repo_utc_now(char now[21]) {
+    time_t seconds = time(NULL);
+    struct tm utc;
+    return seconds > 0 && gmtime_r(&seconds, &utc) &&
+        snprintf(now, 21, "%04d-%02d-%02dT%02d:%02d:%02dZ", utc.tm_year + 1900,
+                 utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec) == 20;
+}
+
+static const char *verify_links(const struct repo_documents *docs, const char *now, struct key keys[ROLES],
+                                uint32_t *version, int ca) {
     uint32_t timestamp, snapshot;
     uint32_t pinned = root(docs->root, now, keys, NULL);
     if (!pinned || (ca && pinned != 1)) return "Invalid or expired repository root.";
@@ -263,12 +261,12 @@ static const char *verify_links(const struct repo_documents *docs, int fresh, st
 
 /* CA metadata has a separate root and exactly one content-addressed PEM.
  * Never interpret application targets as changes to system trust. */
-const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, int fresh) {
+const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, const char *now) {
     struct key keys[ROLES];
     uint32_t version;
-    char now[21], hash[65];
+    char hash[65];
     if (docs->extras) return "Unexpected CA delegation.";
-    const char *error = verify_links(docs, fresh, keys, now, &version, 1);
+    const char *error = verify_links(docs, now, keys, &version, 1);
     if (error) return error;
     struct signature sig;
     const char *p = docs->targets;
@@ -281,12 +279,12 @@ const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release 
     return NULL;
 }
 
-static const char *verify_catalog(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh, int system) {
+static const char *verify_catalog(const struct repo_documents *docs, struct repo_catalog *catalog,
+                                  const char *now, int system) {
     struct key keys[ROLES];
     uint32_t version;
-    char now[21];
     if (system && docs->extras) return "Unexpected system delegation.";
-    const char *error = verify_links(docs, fresh, keys, now, &version, 0);
+    const char *error = verify_links(docs, now, keys, &version, 0);
     if (error) return error;
     struct signature sig;
     struct delegation role;
@@ -306,10 +304,10 @@ static const char *verify_catalog(const struct repo_documents *docs, struct repo
     return catalog->count ? NULL : "Empty repository catalog.";
 }
 
-const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
-    return verify_catalog(docs, catalog, fresh, 0);
+const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, const char *now) {
+    return verify_catalog(docs, catalog, now, 0);
 }
 
-const char *repo_verify_system(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
-    return verify_catalog(docs, catalog, fresh, 1);
+const char *repo_verify_system(const struct repo_documents *docs, struct repo_catalog *catalog, const char *now) {
+    return verify_catalog(docs, catalog, now, 1);
 }
