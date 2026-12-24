@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The nine-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The ten-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `select-eb34a1772b059b4e`, session `0006635858a22403-00` | [Nine paired flush measurements](#native-selective-flush-result) across both private buffers. All CPU checks passed. | Fixed order, one sample per policy and case. No device readback. |
 | `publish-20b7a3f05bfc12c0`, session `00066358113397a5-00` | [Two patterns per private buffer](#native-cpu-publication-result). All 4,000 primary entries carried low bits 0x001. | CPU readback only. No GPU binding or display readback. |
 | `pat-eb7f90cfdd1a7c34`, session `0006635713f0e927-00` | [Eight graphics PAT reads](#broadwell-graphics-pat-observation) matched both documented default words across the held reader survey. | Disabled blitter. No proof of active scanout policy or cache visibility. |
 | `held-93420046c87e5a28`, session `000663566f7d8317-00` | Three CPU cache observations and six private GGTT walks. Both reader samples preceded release of all six allocations. | Disabled blitter. No private image fetch or reader retirement proved. |
@@ -873,3 +874,48 @@ ordered selective experiment records bracketed by the cache observations,
 the independent row-union counts, sealed ring and six successful returns.
 No GPU binding, wake, firmware handoff, submission, reset, retirement,
 display programming or change to production timing is involved.
+
+### Native selective flush result
+
+Release `eb34a1772b059b4e` passed the twelve baseline checks and all
+eighteen updates. CPU readback covered 4,096,000 pixels and 163,840
+padding words on the target after each update. Both slots caught up
+with pending damage. The no-change case issued zero flushes.
+
+All times below are in µs. Flush includes the ownership check, CLFLUSH
+loop and final fence. Update includes marking, reference changes, stores
+and flush through that fence. CPU verification took another 19,675 to
+20,017 µs per update and is excluded from both columns.
+
+| Case | Slot | Tile flush | Line flush | Tile update | Line update |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cursor | 0 | 24 | 12 | 48 | 27 |
+| Cursor and clipped edge | 1 | 33 | 15 | 56 | 32 |
+| Seams | 0 | 35 | 15 | 54 | 32 |
+| Drag | 1 | 1,818 | 1,693 | 2,805 | 2,553 |
+| Reversal | 0 | 1,837 | 1,745 | 2,828 | 2,724 |
+| Catch-up | 1 | 1,877 | 1,780 | 2,570 | 2,473 |
+| Unchanged | 0 | 10 | 10 | 24 | 24 |
+| Full | 1 | 6,866 | 6,867 | 11,476 | 11,329 |
+| Full catch-up | 0 | 6,866 | 6,865 | 10,458 | 10,452 |
+
+The three small cases flushed 88–91% fewer lines and spent 50–57% less
+time in the guarded flush. Drag, reversal and catch-up saved 92–125 µs
+in that phase (5–7%). Of the 252 µs difference in the drag update,
+126 µs came from marking and reference work. The full repaint had a
+141 µs difference in marking despite identical coverage. Repeat with
+balanced policy order and report medians and slow samples before using
+these timings in a desktop budget. Both policies used the same line
+tracker, so its cost relative to tile-only tracking remains unknown.
+
+The CPU checkpoints were 1,374,931 µs apart. Both DMA samples preceded
+allocation. Four GGTT walks reported no drift. All six allocations were
+released with the blitter ring sealed and no GPU wake or binding.
+Neither the signed differences in the offline report nor the CPU
+readback establish device visibility, reader retirement or exclusion.
+
+```sh
+python3 tools/pro121_select_trial.py --replay \
+  ../hardware-macbookpro12-1/select-eb34a1772b059b4e/session-0006635858a22403-00 \
+  eb34a1772b059b4e
+```

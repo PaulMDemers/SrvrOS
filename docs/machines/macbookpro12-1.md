@@ -13870,3 +13870,33 @@ preserves Ubuntu, current 67797f99737744c2 and recovery f9cbab44a38847a8.
 After return use collect.py in the new run directory. The test has no
 native device readback, GPU binding, wake or display reprogramming.
 All prior safeguards remain in force.
+
+### 2026-12-23 · Selective CPU flush trial returned
+
+Release `eb34a1772b059b4e` produced one new session
+`0006635858a22403-00` on USB 8ADF-57E0. The only changed existing file
+was `.srvros/meta`. The archive replay matched the collector. Ubuntu
+returned with a new boot ID and no pending one-shot. The Ubuntu EFI
+files, GRUB menu, trial, current and recovery payloads verified.
+The existing svscan warning recurred. Help rendered, completed its
+15-second dwell and exited with successful desktop cleanup.
+
+All twelve baseline passes and eighteen selective updates passed on
+the two unbound buffers. The [native timings](macbookpro12-1-flip-evidence.md#native-selective-flush-result)
+show a 12–20 µs reduction in guarded flush time on small updates and
+92–125 µs on the drag, reversal and catch-up. Full-image flush times
+matched within 1 µs. This was one fixed-order synthetic comparison.
+Measure repeated runs in both orders before drawing conclusions about
+desktop performance.
+
+Both SSD samples showed the command list and receive engine running
+with no active commands. Translation stayed off at both samples and
+Wi-Fi remained fenced. All six allocations returned. No GPU wake,
+mapping write, reset, retirement or flip occurred in the probe.
+The ten-boot review grants no hardware access. GPU visibility,
+reader retirement and continuous ownership remain open.
+
+Post-return checks passed all 29 Python tests and both host targets
+`test-pro121-select` and `test-pro121-private-desktop`. Replaying the
+ten archives twice produced identical reports. The native timing table
+matched the archived measurements for all nine pairs.
