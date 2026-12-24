@@ -3848,6 +3848,15 @@ static void set_path_list(const char *value) {
     }
 }
 
+static void initialize_path(void) {
+    const char *value = getenv("PATH");
+    if (!value) {
+        value = "/fat/bin:/:/fat";
+        setenv("PATH", value, 1);
+    }
+    set_path_list(value);
+}
+
 static void print_env(void) {
     for (size_t i = 0; environ[i] != 0; i++) {
         cli_puts(environ[i]);
@@ -7011,9 +7020,7 @@ int main(int argc, char **argv) {
         shell_argc = 1;
     }
 
-    if (getenv("PATH") == 0) {
-        setenv("PATH", "/fat/bin:/:/fat", 1);
-    }
+    initialize_path();
     if (getenv("PS1") == 0) {
         setenv("PS1", "\\w $ ", 1);
     }
