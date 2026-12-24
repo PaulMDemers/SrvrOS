@@ -12,4 +12,5 @@ bool usb_media_managed(const char *path);
 bool usb_media_eject(const char *path);
 uint32_t usb_media_safe_removals(void);
 void usb_media_print(void);
+void usb_media_report(void);
 #endif

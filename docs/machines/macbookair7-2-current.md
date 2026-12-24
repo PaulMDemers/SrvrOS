@@ -1,7 +1,571 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 24 merged Home return and delayed hub insertion
+
+Release `e2804b2c3ed13ee0` at `818cc193e` mounted all three spares
+writable at startup in both sessions. The Air observer expected one
+session. Its review flag and both sets of snapshots are preserved under
+`evidence/automatic/20261224-034839-e2804b2c3ed13ee0` in the parent workspace.
+
+* `0006635d488ca780-00` created folders on all three drives. An extra
+  empty `/work/srvros-work/New folder` was left in place. After
+  safe eject the FAT32 device appeared briefly on USB 2 with a bulk
+  error before returning via SuperSpeed. Files opened the folders on
+  FAT32 and FAT12. No new attachment attempt was logged for exFAT.
+* `0006635d5244261f-00` remounted all three after removal. Files listed
+  exFAT at `/usb6`. This run did not repeat the folder writes.
+* Both sessions closed media. Ubuntu remained the default, the installed
+  release and recovery `ae7b5048c0683033` verified, all four offline checks
+  passed, and each spare had its new empty folder and unchanged markers.
+
+The first physical log lacks per-port status history. There was no
+operator deadline. The cause of that missed connection remains open.
+The runtime hub observer now remembers an empty port and can discover
+a later powered connection without a change bit. The worker logs probe
+times and a hub status summary on shutdown. The xHCI host fixture passed
+after a simulated 25 hours. QEMU passed the 45-second delayed exFAT test,
+nested hub replacement, checked writes, two hub cycles and checked Files
+reinsertion. See `evidence/usb-hotplug/merged-native-20261224`.
+
+**Delayed insertion passed on the physical Air.** Release
+`a3c3f378f96eba3b` at `b5a811a5d` ran session `0006636454215c35-00`
+with the pins below. All three spares mounted writable at startup and
+again after safe removal. The operator reported success. Probe times
+come from the hotplug worker's monotonic clock.
+
+| Spare | Startup | Reconnected | Hub slot / port | Probe time |
+| --- | --- | --- | --- | --- |
+| FAT32 | `/usb2` | `/usb4` | 15 / 2 | 56.755 s |
+| FAT12 | `/usb1` | `/usb5` | 1 / 3 | 58.735 s |
+| exFAT | `/usb3` | `/usb6` | 2 / 3 | 132.825 s |
+
+The nested exFAT probe followed FAT12 by 74.090 seconds. Files listed
+`/usb6` twice. All six ejects completed, including three at shutdown.
+The nested hub was still polling at 153.525 seconds with no queued
+insertions or control failures. This run verifies delayed discovery.
+It does not establish whether the earlier miss involved a lost change
+flag. The host fixture covers that case separately.
+
+Ubuntu verified the installed and recovery images, the default boot
+selection and the session snapshots. All four filesystems passed
+offline checks. Each spare retained its empty test folder and both
+marker hashes. This was a readback trial. The next checkpoint is a
+new port trace if the intermittent miss recurs. See
+`evidence/usb-hotplug/late-insert-20261224/return.md` in the parent workspace.
+
+## December 24 USB integration
+
+**Host and QEMU checks passed.** Merge `823e40ed6` combined `4928cc77b` with main `982163034`.
+After the exFAT fix, `2305ca94b` brought in main `245ff1baa` with the Pro
+Home changes. The matched pins are Ports `63d048a28`, Apps `6815962d0`
+and UI `290014624`.
+
+The first stream test reported no space on a 32 MiB removable fixture
+with 128 KiB clusters. The shared VFS limit allowed a larger metadata
+file than the entire disk. Fix `272718059` uses the mount's reserved
+metadata buffer for the pending write. Portable mounts reserve none.
+The test now verifies the data after remount and checks that no
+`.srvros` directory appeared.
+
+* Host checks passed for both Air hub layouts, USB storage and retirement,
+  FAT recovery, exFAT streams, crash handling and 12,000-file import,
+  Files, boot tooling and Pro Home. An interrupted exFAT replacement can
+  still leave the source intact and a duplicate target that repair truncates.
+* All 13 disposable QEMU hotplug cases passed, including three-drive write
+  persistence, checked FAT12 removal, trial refusals, hub replacement and
+  Files reinsertion. USB reload, timeout and the Text guide passed separately.
+* The exact Air Home stage `56e13aa5acf9be76` from `2305ca94b` reached
+  the expected BCM4360 profile stop and saved logs through AIRBOOT and
+  direct Limine on Q35. Local evidence is under
+  `evidence/usb-hotplug/integration-20261224` in the parent workspace.
+
+The documentation commit changed the release ID. The new exact stage
+passed both VM paths before the physical sessions recorded above.
+
+## December 24 ordinary Home hotplug
+
+**All three drives came back writable and Files listed each again.**
+Release `ff9e010eff2c915d` at `d3f30f772` ran session
+`session-0006635a5ce3d4b4-00`. The operator reported that the drives
+and hubs went down and came back up normally. The log shows seven
+successful listings and seven safe ejections, including three at shutdown.
+
+| Spare | At startup | After reconnection |
+| --- | --- | --- |
+| FAT12 | `/usb1` | `/usb6` |
+| FAT32 | `/usb2` | `/usb7` |
+| exFAT | `/usb3` | `/usb4`, then `/usb5` |
+
+The first external hub's USB 2 and SuperSpeed branches returned on
+root ports 1 and 12. Its downstream hub moved from port 4 to port 2
+and reappeared again with the parent. exFAT followed it through the
+parent cycle. The workspace remained connected on the other branch.
+The FAT32 stick moved from USB 2 to SuperSpeed there. Four physical
+drive removals followed safe ejection. The two checked FAT12 mounts
+reported zero writes. No write test was requested during this run.
+
+The original collector expected eight listings in a fixed sequence and
+the original downstream port. Its review flag remains in the archive.
+Replaying an isolated copy by drive, mount generation, safe removal
+and hub lifecycle passed. Ubuntu verified all six archive hashes, the
+trace, clean shutdown, installed release and recovery. Offline checks
+passed on all four filesystems. Read-only comparisons matched all three
+pre-boot marker hashes. Wi-Fi reported no drops or lease loss.
+See `evidence/usb-hotplug/home-cycles-20261223/return-a.md` and
+`evidence/automatic/20261224-001934-ff9e010eff2c915d`.
+
+The other external hub (root ports 2 and 13) and its downstream hub
+remained connected in the first run.
+
+### December 24 second hub and exFAT startup
+
+**The second hub disconnected in Home. The next run confirmed its return.**
+The workspace moved to the first hub in Ubuntu before session
+`session-0006635a9ce63b21-00` on the same release. The operator reported
+that exFAT appeared only after moving it to another hub.
+
+FAT12 and FAT32 mounted writable at startup. The spare exFAT disk
+never registered at startup. Just after discovery of the downstream
+hub on root port 1, xHCI logged `control request=6 failed cc=0`.
+That line lacks a device identity and provides no measurement of power.
+After slot 3 disappeared, the 483655680-sector drive (`13fe:6300`)
+registered on hub 7 port 2 and mounted writable as `/usb3`.
+Files listed all three drives and the returning FAT12 at `/usb4`.
+All four mounts ejected safely. Three physical removals followed
+ejection. Both FAT12 mounts reported zero writes.
+
+The collector flagged removal of the downstream hub on the first
+branch as well as the three hub slots on the second branch. The
+workspace and its parent stayed connected. No hub returned in the
+Home log before shutdown. Ubuntu detected the second parent about
+31 seconds into boot, followed by its downstream hub and FAT32.
+All six archive hashes, normal Home exit, radio services, four offline
+filesystem checks and three unchanged markers were verified.
+
+See `evidence/usb-hotplug/home-cycles-20261223/return-b.md` and
+`evidence/automatic/20261224-003727-ff9e010eff2c915d`.
+
+### December 24 second hub return and repeated startup miss
+
+**Both populated external hubs have now returned in Home on separate
+runs. The spare exFAT drive still missed startup behind the USB 2 hub.**
+Session `session-0006635b3394d838-00` on `ff9e010eff2c915d` confirmed
+the operator's FAT32 observation. Files listed writable `/usb2` before
+safe removal. The hub on ports 2 and 13 and its downstream hub
+returned as slots 18–20. FAT32 reappeared on slot 21, mounted writable
+as `/usb3`, was listed again and ejected at shutdown. The workspace
+stayed connected. All four offline checks passed and the three spare
+markers matched.
+
+Initial discovery repeated the previous descriptor failure with the
+spare in a different downstream socket. Ubuntu found it at `1-1.2.3`.
+The missing drive keeps the combined check incomplete. No current or
+voltage was measured. See `evidence/usb-hotplug/home-cycles-20261223`
+and `evidence/automatic/20261224-011936-ff9e010eff2c915d`.
+
+### December 24 first descriptor retry
+
+**The retry executed and the spare exFAT disk still missed startup.**
+Release `827843c97d75a52a` at `2ba870aff`, session
+`session-0006635b6e1279dd-00`, recorded the same unanswered eight-byte
+request on slots 3 and 4. Both were high-speed devices on root 1,
+hub 2 port 3, route `0x32`, pending with no removal. The hub reported
+`0x0503` between attempts, powered and enabled with no overcurrent flag.
+That status cannot establish supply voltage. No storage device was
+registered on that route. Ubuntu saw `13fe:6300` at `1-1.2.3` with a
+64-byte control endpoint. FAT12 and FAT32 mounted writable, were listed
+and ejected safely. Home shut down cleanly. All four offline checks
+passed and the three labels and three markers matched. See
+`evidence/usb-hotplug/descriptor-20261224`.
+
+### December 24 full descriptor comparison
+
+**Changing the retry length did not recover the spare exFAT disk.**
+On `3fdf822a09f195ad` at `cc89c2b9e`, session
+`session-0006635b8c903078-00`, high-speed root 1, hub 2 port 3
+timed out at eight bytes on slot 3 and 18 bytes on slot 4. Both
+reported pending, no removal, EP0 state 1 and cursor 0. The cursor
+alone cannot identify a transfer stage. The hub again reported
+`0x0503`. No spare exFAT disk registered. Ubuntu found `13fe:6300`
+on the same route. FAT12 and FAT32 mounted writable, Files listed
+both, and shutdown safely ejected them. All four offline checks
+passed and all six marker and label hashes matched. See
+`evidence/usb-hotplug/full-descriptor-20261224`.
+
+### December 24 deferred discovery, two sessions
+
+**The spare exFAT device missed startup twice.** On `3306923f675dbefd`
+at `a7cae00c1`, both sessions failed on high-speed hub 2 port 3.
+The retry ran after the other drives registered. Both transfers reached
+the poll limit with EP0 still pending, without a disconnect. The hub
+reported `0x0503` both times. No electrical measurement was available.
+
+| Session | Eight bytes | Deferred 18 bytes | After removal |
+| --- | ---: | ---: | --- |
+| `0006635bcf2456f0-00` | 842.071 ms | 842.069 ms | Same socket, writable `/usb4`, listed and safely ejected |
+| `0006635bd53af579-00` | 911.003 ms | 910.252 ms | No recorded insertion before Home closed |
+
+The first run also recorded a FAT32 bulk transfer failure on slot 19.
+The driver quarantined that connection. FAT32 subsequently remounted
+on SuperSpeed as `/usb5`. The operator reinserted exFAT shortly before
+exiting the second session. Its hotplug outcome remains inconclusive.
+Both logs show removal of the other spares, so these runs do not
+isolate the effect of electrical load.
+
+The single-session collector flagged two sessions. Independent checks
+verified each set of snapshots and Home exit, all nine archive hashes,
+the installed pair, the EFI trace and Ubuntu default. All four offline
+checks passed. All three labels and three markers were unchanged.
+See `evidence/usb-hotplug/late-discovery-20261224` and
+`evidence/automatic/20261224-020304-3306923f675dbefd`.
+
+### December 24 five-second retry and same-port replug
+
+**The longer wait expired. Replugging exFAT on the same port worked
+while the other drives stayed connected.** On release `4018ce034b9c15fe`
+at `41c33654a`, session `session-0006635c0e090a91-00`, hub 2 port 3
+timed out at eight bytes in 842,056 µs. After the other drives registered,
+the 18-byte retry took 5,000,011 µs. Both requests stayed pending on EP0.
+The operator replugged the drive during the trial. Slot 18 left and slot
+19 registered `13fe:6300` on that same port. Files listed writable
+`/usb3` and the two other spares. Shutdown ejected all three safely.
+
+The fixed-layout check correctly flagged a removal. Separate replay
+confirmed the startup miss and later recovery. All four offline
+filesystem checks passed and the six labels and markers matched.
+Ubuntu found the drive at `1-1.2.3`. Power remains unmeasured.
+See `evidence/usb-hotplug/descriptor-window-20261224` and
+`evidence/automatic/20261224-022036-4018ce034b9c15fe`.
+
+### December 24 address-zero retry
+
+**The spare exFAT device never registered.** Session
+`session-0006635c34eb918d-00` on `9f588d688d011950` at `5c9b94e6a`
+recorded the initial eight-byte timeout after 1,037,687 µs. Hub 2
+port 3 still reported `0x0503`. The deferred address-zero probe on
+slot 18 reported zero usable bytes after 190,484 µs. That log does
+not distinguish a command failure from an incomplete transfer. No
+removal or later attachment was logged. FAT12 and FAT32 mounted
+writable, were listed in Files and ejected safely. The workspace
+stayed available. Ubuntu found the stick on `1-1.2.3`. All four
+offline checks passed and all six file hashes matched. See
+`evidence/usb-hotplug/default-address-20261224` and
+`evidence/automatic/20261224-023132-9f588d688d011950`.
+
+### December 24 first successful startup behind the nested USB 2 hub
+
+**All three spares mounted writable without a retry or replug.**
+Release `aba746f3f80d9857` at `38524f4fe` ran session
+`session-0006635c566f6ae9-00` with the same USB routes as the preceding
+failure. FAT12, the workspace and FAT32 registered before the nested
+scan. That scan began at 4,385,231 µs on root 1, hub 2. The spare
+`13fe:6300` registered on slot 17 before the next nested scan at
+4,518,610 µs, ahead of runtime hotplug. The address-zero fallback
+did not run. Separate descriptor failures on slots 8 and 9 preceded
+the scan and did not prevent any of these disks from registering.
+
+Files listed FAT12 at `/usb1`, FAT32 at `/usb2` and exFAT at `/usb3`.
+All three ejected safely and Home closed the media. This run checked
+discovery and browsing. Earlier write tests remain separate. The
+observer and archived replay passed. Ubuntu verified four clean
+filesystems and unchanged hashes for three labels and three markers.
+The installed release and recovery `ae7b5048c0683033` have verified
+backups. Ubuntu remains the default with no pending one-shot.
+
+See `evidence/usb-hotplug/nested-scan-20261224` and
+`evidence/automatic/20261224-024056-aba746f3f80d9857`.
+
+### December 24 repeat with the same hub layout
+
+**All three drives mounted writable on two consecutive boots.** The
+second session, `session-0006635c72ddd252-00`, used the same release
+`aba746f3f80d9857` at `38524f4fe`. The EFI traces and session histories
+confirm separate boots. All four USB routes were unchanged.
+
+| Session | Root 1 nested scan began | Root 2 nested scan began | Spare exFAT |
+| --- | ---: | ---: | --- |
+| `0006635c566f6ae9-00` | 4,385,231 µs | 4,518,610 µs | Slot 17, first attempt |
+| `0006635c72ddd252-00` | 4,395,734 µs | 4,529,568 µs | Slot 17, first attempt |
+
+Both times the spare exFAT disk registered between the two scan markers,
+before runtime hotplug. Neither run needed a replug or descriptor retry.
+The earlier slot 8 and 9 descriptor failures recurred independently.
+Files listed FAT12 at `/usb1`, FAT32 at `/usb2` and exFAT at `/usb3`.
+All three ejected safely. The four offline filesystem checks passed,
+the three label files and three write markers matched, and the installed
+and recovery images matched their backups. Ubuntu remained the default.
+
+This confirms startup and browsing on the tested layout. The two runs
+did not exercise new writes or identify an electrical cause. See
+`evidence/usb-hotplug/nested-confirm-20261224` and
+`evidence/automatic/20261224-024854-aba746f3f80d9857`.
+
+## December 23 ordinary FAT12 writes
+
+**Ordinary Home saved an edit on the physical FAT12 stick and the edit
+survived reboot.** Release `ff9e010eff2c915d` at `d3f30f772` passed both
+exact-stage boot paths. Session `session-00066359a80c8d8e-00` mounted
+all three spares writable at startup. Files opened `/usb1` and Text
+read 42 bytes, saved and reopened 53 bytes. SrvrOS verified 20 writes
+across 18 sectors and six checkpoints. All three spares reached safe
+eject as Home closed. No diagnostic request was present.
+
+Ubuntu mounted the FAT12 drive read-only. Comparing against the private
+pre-boot backup showed that `SRAE5A95.TXT` grew from 42 to 53 bytes.
+All six other files matched byte for byte. The directory listing was
+unchanged. This run exercised editing an existing file. Folder creation,
+shell writes and reinsertion on this checked mount have VM coverage.
+Offline filesystem checks passed on all three spares and the workspace.
+All four were left unmounted. Wi-Fi logged zero receive drops and zero
+lease losses during this run.
+
+The changed Ubuntu boot ID, six session hashes, EFI trace and installed
+pair verified. The installed Home image is archived in
+`recovery/ff9e010eff2c915d`. Recovery remains `ae7b5048c0683033`.
+Ubuntu is the default with no pending one-shot selection. See
+`evidence/usb-hotplug/fat12-home-20261223/return.md` and
+`evidence/automatic/20261223-232900-ff9e010eff2c915d` beside the checkout.
+
+### Implementation and rehearsal
+
+Work on `device/macbookair7-2/usb-writes` started at `86f343751`
+with unchanged companion pins. The baseline review covered `origin/main`
+at `a26ab96ac` and open device work.
+
+The normal removable mount now holds a private, bounded view for each
+matching no-flush UDisk, with no fixed port, mount number or volume ID.
+The lease excludes other mounts. Direct comparison covers each write,
+changed sectors at checkpoints and all touched sectors at eject.
+A mismatch blocks further I/O and safe eject. Hot removal discards the
+view without further I/O. Readback cannot guarantee power-loss safety.
+
+Host storage, lease, Files, sanitizer and 443 boot tests passed. In QEMU,
+the ordinary mount wrote 103 distinct sectors, survived reinsertion and
+passed independent checks of file contents, allocation, the unused tail
+and the workspace. Files created a folder and reopened the drive. Hub
+replacement, stale eject and all four diagnostic cases passed. The
+initial host compiler warning about the boot buffer was resolved by
+zero-initializing it.
+
+## December 23 checked FAT12 trial
+
+**All three physical file writes survived a clean restart.** Release
+`da4416656c7dee1b` at `5896d8ad5` passed both exact-stage VM paths.
+On the Air, session `session-000663591a30819f-00` created a fresh 42-byte
+file on each spare. SrvrOS discarded cached data, remounted and compared
+each file. Ubuntu independently matched all three format-specific payloads
+using read-only mounts. The three spares and separate exFAT workspace
+passed offline UDisks checks and were left unmounted.
+
+| Drive | Path this boot | Native evidence |
+| --- | --- | --- |
+| FAT12, 480 MiB | `/usb1` | 14 writes across 12 sectors, 5 checkpoints, `flush=0` |
+| FAT32, 29.3 GiB | `/usb2` | `flush=1` and exact readback |
+| exFAT, 230.6 GiB | `/usb3` | `flush=1` and exact readback |
+
+The FAT12 trial verified the private pre-boot backup and used a single
+temporary writable view of the 2,880-sector filesystem. Ordinary access
+to this UDisk stayed read-only in that release. No durability claim covers power loss.
+All three volumes reached safe eject and Home closed the media service.
+The automatic collector flagged 21 Wi-Fi receive drops with no lease
+loss. The zero-drop Wi-Fi check failed. The USB checks passed independently.
+
+The changed Ubuntu boot ID, one new session, six archive hashes, EFI
+trace, installed pair and retained recovery `ae7b5048c0683033` verified.
+Ubuntu remains the default with no pending one-shot selection. The
+diagnostic image was subsequently replaced by ordinary Home. Local evidence is in `evidence/usb-hotplug/usb-readback-20261223`
+and `evidence/automatic/20261223-224751-da4416656c7dee1b` beside the checkout.
+The diagnostic release is archived under `recovery/da4416656c7dee1b`.
+
+### Preparation and scope
+
+The Ubuntu launcher refused `b6689b2d8def8a14` before installation.
+The 480 MiB spare rejected every cache command with 05/24/00, including
+one sector, the entire FAT12 extent and the 16-byte form. Both MODE SENSE
+requests returned a descriptor without a cache page. TEST UNIT READY
+succeeded. Neither readiness nor Linux's write-through assumption proves
+power-loss durability. That refusal left the installed releases unchanged.
+
+The host fixture passed lease denial, sector and extent limits, mismatch,
+failed-write quarantine and access revocation with sanitizers. The disposable
+QEMU monitor reproduced the no-flush state, created all three files and
+checked the FAT12 writes across five checkpoints. FAT12 reported `flush=0`,
+the larger disks reported `flush=1`, and the disk checks passed. Normal
+flush, preexisting filename and wrong-device rehearsals also passed.
+The last two preserved all four disk hashes. The checklist opened in Text.
+The physical results above came from the subsequent attended run.
+
+## December 23 USB cache commands
+
+After the incomplete native session, Ubuntu checked all four unmounted
+filesystems without repair. The FAT32 and exFAT spares accepted
+SYNCHRONIZE CACHE(10). The FAT12 spare returned CHECK CONDITION with
+sense 05/24/00 for the same all-zero arguments. This reproduces a
+barrier failure before the first file creation. The missing exit log
+prevents a direct attribution of the earlier halt.
+
+The cache probe tested which command this FAT12 device can honor. Scope covers USB bulk storage, removable admission,
+the isolated three-drive trial and fault tests. Keep the workspace and
+other spares on their existing barriers. Do not recover from an
+ambiguous write by retrying it. At `origin/main` `a26ab96ac` no other
+open work covers this storage path. The matched pins remain unchanged.
+
+The [USB transport](../usb-storage-2026-10-17.md#implementation) now tests
+alternate full-disk flush forms before publishing this firmware. Unknown
+support never grants write access. The host fixture covers the observed
+rejection, all four command forms, full range coverage, mismatched firmware,
+unavailable flushes and quarantine after publication. The matched VM passed
+the three-drive trial, both refusal controls and eject/reinsert persistence.
+The launcher subsequently checked the physical cache responses before boot.
+The current recovery and the failed trial are both archived locally.
+
+## December 23 removable writes
+
+Branch `device/macbookair7-2/usb-writes` builds on `f29329487` and the
+same companion pins. Scope covers automatic FAT12 and FAT32 write
+admission, exFAT allocation across bitmap clusters, and USB hotplug tests.
+The selected workspace remains separate. Automatic writes require clean
+ownership, write and flush support and no pending recovery.
+
+A local host harness used read-only UDisks handles with the SrvrOS
+filesystem drivers. It advertised write and flush callbacks that reject
+and count every request. All three passed writable admission with zero
+write or flush requests. This checks filesystem compatibility only.
+
+| Medium | Observed layout | Write handling |
+| --- | --- | --- |
+| 480 MiB FAT12 | 2,847 clusters of 512 bytes | Both BPB counts specify 2,880 sectors. Use only that 1,440 KiB filesystem. |
+| 29.3 GiB FAT32 | 1,918,848 clusters of 16 KiB | Paired boot and FSInfo sectors pass journaled write admission. |
+| 230.6 GiB exFAT | 1,889,200 clusters of 128 KiB | The 236,150-byte allocation bitmap occupies two FAT-linked clusters. |
+
+The matched build with FAT `93be69117`, exFAT `92066dffe` and USB tests
+`fe2d4bed6` passed the [mixed media checks](../testing.md#usb-hot-plug-and-files).
+The workspace and monitor discovery cases preserved all four image hashes.
+The write case created and replaced a file on each spare, safely ejected
+and reinserted each, verified the new contents and wrote a second file.
+A separate local run used sparse media with the observed capacities and
+cluster sizes, formatted independently. Both runs passed read-only
+`fsck.fat` and `fsck.exfat` checks. The FAT12 tail was untouched and the
+workspace hash was unchanged. Desktop Files, surprise removal and hub
+replacement also passed. Local logs are in `build/review/usb-writes/`.
+
+Host fixtures covered pending FAT journals without replay, conflicting
+sector counts, lost clusters, missing flush, a fragmented exFAT bitmap,
+a partial bitmap failure and stream round trips with 128 KiB clusters.
+The exFAT fault suite still shows a rename interruption can leave a
+duplicate destination that offline repair truncates. The append test
+reproduced an existing recovery issue in 81 of 131 injected failures.
+The strict allocation check failed after offline repair on both the
+candidate and baseline. Treat these images as unsafe for writes.
+Always eject before removing a drive.
+
+The first physical [write trial](../testing.md#air72-removable-write-trial)
+failed. Release `5a0578528be7412a` from `a066aeac0` passed both exact-stage
+VM paths. On the Air it found the three spares and the separate workspace.
+The only new session saved boot and clean attach checkpoints. The operator
+photo shows `phase=home-complete retired=1 ready=1` and then
+`saved=0 unmounted=0`. No exit log survived. The last screen does not
+identify which shutdown check failed. The saved checkpoints precede
+the write test and cannot establish whether any writes were attempted.
+
+After returning to Ubuntu, read-only checks found the test file absent
+on all three spares. Ubuntu UDisks filesystem checks passed on all four volumes.
+The FAT32 disk returned on the USB 2 companion port at 480 Mb/s. Verified
+the changed boot ID, all five archived hashes, installed pair, Ubuntu
+default, empty one-shot selection and recovery `ae7b5048c0683033`.
+Local evidence is in `evidence/automatic/20261223-215604-5a0578528be7412a`
+and `evidence/usb-hotplug/usb-writes-20261223` beside the checkout.
+
+The updated shutdown report retained the trial step and count in QEMU.
+The three-drive rehearsal reported three verified files. Mismatched
+identity and existing-file cases reported their distinct refusal steps
+and kept all four image hashes unchanged. Host storage and media
+retirement checks passed. The [subsequent physical trial](#december-23-checked-fat12-trial)
+used the restricted FAT12 path. The original failed session remains archived.
+
+## December 23 USB hub and media discovery
+
+Branch `device/macbookair7-2/usb-tree` starts at main `6d20cf0cf` with
+Apps `6815962d0`, UI `290014624` and Ports `88f7a4c45`. Can ordinary
+Home find the workspace and publish the other flash drives across both
+USB buses, including after removal and insertion? Scope covers shared
+xHCI hub enumeration, the hotplug worker, mount capacity and removable
+volume tests.
+Keep workspace ownership, device-specific Wi-Fi gates and the separate
+[paused sleep trial](https://github.com/PaulMDemers/SrvrOS/pull/669) intact.
+Stop on an ambiguous route, unsafe teardown or a conflicting disk claim.
+Check controller fixtures and disposable QEMU disks before any native
+trial. Ubuntu remains the default with the existing recovery payload.
+
+Ubuntu reported two `05e3:0610` high-speed branches with downstream
+`05e3:0608` and `1a86:8095` hubs, plus two `05e3:0626` SuperSpeed
+branches. All six reported four ports. Each storage device advertised
+SCSI transparent bulk-only transport. The AX88179 sibling on the first
+SuperSpeed branch advertises the existing optional ECM configuration 3.
+Network provider selection is unchanged.
+
+| Ubuntu route | Drive | Layout | Discovery release use |
+| --- | --- | --- | --- |
+| 1-1.4.2 | `abcd:1234` | FAT12, whole device | Read-only removable |
+| 1-2.4.3 | `13fe:6700` | MBR exFAT | Prepared workspace |
+| 2-1.3 | `13fe:6300` | MBR exFAT, 128 KiB clusters | Read-only removable due to multi-cluster allocation bitmap |
+| 2-2.1 | `346d:5678` | MBR FAT32 | Read-only removable |
+
+The table describes this inventory only. The kernel derives paths and
+endpoint sizes at enumeration. Workspace selection still requires the
+unique volume identifier and prepared marker.
+
+### Checks on source `1d000c37b` including mount capacity `7058fea1c`
+
+* The matched build and host controller, storage, filesystem, Files and
+  workspace tests passed. Modeled xHCI completions exercised the six
+  branches at boot and on insertion, then a changed route with a second
+  SuperSpeed tier. This covers enumeration up to the SCSI handoff.
+* QEMU/KVM used full-speed hubs and two direct SuperSpeed disks. The first
+  harness check missed an interleaved startup banner. After switching the
+  check to actual publications, both [mixed disk tests](../testing.md#usb-hot-plug-and-files)
+  passed with all four disposable image hashes unchanged. The guest
+  selected the workspace and exposed three read-only drives, replaced
+  a nested hub, rejected stale eject and read the unaffected FAT32 disk.
+  With no selected workspace, the monitor published four volumes on demand.
+* Guest mount snapshots returned ten entries at peak and six after
+  unmount. Legacy callers received overflow and then a complete snapshot.
+  The syscall, desktop Files, hub cycles and interrupted read/write
+  regressions passed. Local evidence is in `build/review/usb-tree/`
+  and `build/review/usb-hotplug/`.
+
+### Native USB result
+
+**Passed on the reference Air7,2.** Release `e6bb3c537ddef50f` from
+`d48934eac` ran ordinary Home with the [USB checklist](../testing.md#air-bcm4360-in-ordinary-home)
+and built-in Wi-Fi. Both Q35 paths passed on the staged image.
+Native session `00066356851c7635-00` enumerated four high-speed and two
+SuperSpeed external hubs, all four drives and the separate internal hub.
+The prepared workspace mounted at `/work`. Files successfully listed each
+spare read-only and reported safe eject on all three.
+
+| Media | At boot | After reconnecting the non-workspace hub |
+| --- | --- | --- |
+| FAT12 | `/usb1` | `/usb5` |
+| Large exFAT | `/usb2` | `/usb4` |
+| FAT32 | `/usb3` | Remained ejected on the workspace branch |
+
+The two removed drives returned in reverse order. Files listed and safely
+ejected both, then returned to the workspace during the final ejections.
+The operator reported normal behavior. Home recorded `media_closed=1` and
+restored the display. The collector initially required a connected Wi-Fi
+Settings window, which this guide leaves closed. Replaying the archived
+logs with USB checks and the automatic connection checks passed. The Wi-Fi
+window, writes to the spares, surprise removal and disconnection of the
+workspace branch were outside this native check.
+
+The return verified all six archived hashes, the EFI trace and both
+installed images. Ubuntu remains the default with no pending boot.
+The current release and fallback `ae7b5048c0683033` have independent
+verified backups. The paused sleep trial remains separate.
 
 ## Unified Home on Air7,2
 

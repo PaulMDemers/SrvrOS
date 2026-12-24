@@ -17,6 +17,14 @@ selection does not depend on make, product ID or a saved port layout.
 
 Home selects its prepared workspace first. The USB worker then publishes
 unclaimed bulk-only disks already attached and processes later insertions.
+There is no deadline for reconnecting a drive. A hub port observed empty
+stays eligible until a connected device is probed. A later powered
+connection can trigger discovery even if the hub lost the connection-change
+flag. A disconnect during debounce cancels the pending probe. The change
+flag still handles replacement between polls. A steady connection after
+eject does not remount the drive. Port settling and hardware transfer
+timeouts remain in force.
+
 A bare monitor keeps boot disks available for manual mounts until Files or
 `usbmedia` first asks for the removable list. Publication is asynchronous.
 Use `block` for the raw inventory and `usbmedia` again to see mount results.
@@ -30,13 +38,27 @@ at `/usbN`. **Next** cycles through multiple devices. An insertion
 receives a new number even on the same port. Four media records are
 available, subject to free filesystem mount slots.
 
-Removable FAT12, FAT16 and FAT32 mounts are read-only. Clean portable
-exFAT volumes can be written when the driver can validate allocation
-ownership. Multi-cluster allocation bitmaps, recovery flags, conflicting
-SrvrOS metadata or a missing write/flush path prevent writable admission.
-Portable volumes neither import account metadata nor create path-dependent
-SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
+Clean FAT12, FAT32 and portable exFAT volumes can be written when the
+driver validates allocation ownership and has write and flush callbacks.
+Check `df /usbN` for the actual mode. FAT16 stays read-only on insertion.
+A pending FAT journal requires explicit recovery. Discovery leaves it on
+disk. exFAT follows the bitmap's FAT chain across cluster boundaries.
+Recovery flags or conflicting SrvrOS metadata prevent automatic exFAT writes.
+Portable exFAT volumes neither import account metadata nor create
+path-dependent SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
 See [filesystem drivers](filesystem-drivers.md) for other formats and limits.
+
+The 480 MiB General UDisk 5.00 has a 1,440 KiB FAT12 filesystem. When
+the matched device rejects all four cache commands, Files and the shell
+can still write to that filesystem at startup or after insertion. The
+driver exclusively leases the disk, keeps the raw device read-only and
+limits writes to sectors 1 through 2,879. It reserves a copy of each
+sector per mount, reads each write back directly, rechecks changes at
+filesystem checkpoints and compares every written sector on eject.
+Allocation failure or an unexpected filesystem layout leaves this
+fallback unavailable. A mismatch stops writes and prevents safe eject.
+**Readback cannot guarantee persistence after sudden power loss.**
+Keep a backup and wait for **Safe to remove** before unplugging.
 
 Close files and leave the drive's directory in any shell before clicking
 **Eject**. Wait for **Safe to remove**. If the drive is in use, close the
@@ -56,6 +78,16 @@ For boot-only diagnostics use `srvros.usb-hotplug=off`. See the
   Attention responses, ignores empty readers, reads/writes sectors, and issues
   SYNCHRONIZE CACHE on flush. Supported sector sizes are 512–4096 bytes; capacity
   must fit READ/WRITE(10). A failed command reports failure to the block layer.
+- The 480 MiB General UDisk 5.00 reports an invalid CDB field for a default
+  sync. Only its matched USB IDs, inquiry and capacity trigger a pre-publication
+  probe. An explicit unsupported opcode or field permits another form of
+  SYNCHRONIZE CACHE. The probe tests the usual 10-byte command, complete
+  10-byte ranges, then the 16-byte command with implicit or explicit length.
+  Every accepted method covers the whole disk. If all are unsupported, keep
+  the raw medium read-only. Only the FAT12 view described above can write.
+  Malformed status, transport faults or media changes
+  stop attachment. After publication a failed flush quarantines the drive
+  without retrying or switching commands.
 - Malformed responses, phase errors, stalls and timeouts quarantine that device
   until reboot. No ambiguous write is retried. The controller's DMA buffers and
   rings remain allocated so late transfers cannot corrupt reused memory. Runtime

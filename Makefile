@@ -2689,6 +2689,9 @@ interrupt-smoke: $(IMAGE) $(EXFAT_IMAGE) test-core
 
 .PHONY: usb-hotplug-smoke
 usb-hotplug-smoke: all
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree monitor
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree writes
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop
@@ -2696,7 +2699,7 @@ usb-hotplug-smoke: all
 .PHONY: test-usb-storage usb-storage-smoke
 test-usb-storage: build/tests/usb-storage-host$(HOST_EXE)
 	$<
-build/tests/usb-storage-host$(HOST_EXE): tools/test_usb_storage.c tools/test_usb_content.inc kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS)
+build/tests/usb-storage-host$(HOST_EXE): tools/test_usb_storage.c tools/test_usb_content.inc kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
 test-core: test-usb-storage
@@ -6529,7 +6532,7 @@ build/tests/salvage-host$(HOST_EXE): tools/test_salvage.c userspace/lib/src/salv
 test-core: test-usb-retire-block
 test-usb-retire-block: build/tests/usb-retire-block$(HOST_EXE)
 	$<
-build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/usb_media.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/usb_media.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 USER_SALVAGE := build/userspace/salvage.elf
@@ -10800,9 +10803,36 @@ AIR72_RADIO_OBJECTS := $(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANO
 $(BCM4360_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_DIM -Wframe-larger-than=2048 -c $< -o $@
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+AIR72_BCM_DEPS := $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+$(BCM4360_DIR)/srvros.elf: $(AIR72_BCM_DEPS)
 	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(BCM4360_DIR)/trial-key.o
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(BCM4360_DIR)/trial-key.o -o $@ && chmod 600 $@
+
+# The opt-in trial object never enters the normal Home kernel or ISO.
+build/kernel/src/drivers/usb_storage.c.o: kernel/src/drivers/usb_checked.inc
+USB_TRIAL_DIR := build/air72-usb-writes
+.PHONY: air72-usb-writes
+air72-usb-writes: air72-bcm4360 $(USB_TRIAL_DIR)/srvros.elf $(USB_TRIAL_DIR)/monitor.elf $(USB_TRIAL_DIR)/no-sync.elf
+$(USB_TRIAL_DIR)/media.o: kernel/src/usb_media.c kernel/diagnostics/usb_write_trial.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_USB_WRITE_TRIAL -Wframe-larger-than=2048 -c $< -o $@
+USB_TRIAL_REPLACE := build/kernel/src/usb_media.c.o
+USB_TRIAL_OBJECTS := $(USB_TRIAL_DIR)/media.o
+$(USB_TRIAL_DIR)/monitor.elf: $(filter-out $(USB_TRIAL_REPLACE),$(KERNEL_OBJ)) $(USB_TRIAL_OBJECTS) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+# Only this disposable QEMU monitor simulates firmware without a flush.
+.PHONY: usb-checked-monitor
+usb-checked-monitor: $(USB_TRIAL_DIR)/checked-monitor.elf
+$(USB_TRIAL_DIR)/checked-monitor.elf: $(filter-out build/kernel/src/drivers/usb_storage.c.o,$(KERNEL_OBJ)) $(USB_TRIAL_DIR)/no-sync.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(USB_TRIAL_DIR)/no-sync.o: tools/usb_no_sync_fixture.c kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(USB_TRIAL_DIR)/no-sync.elf: $(filter-out $(USB_TRIAL_REPLACE) build/kernel/src/drivers/usb_storage.c.o,$(KERNEL_OBJ)) $(USB_TRIAL_DIR)/media.o $(USB_TRIAL_DIR)/no-sync.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(USB_TRIAL_DIR)/srvros.elf: $(filter-out $(USB_TRIAL_REPLACE),$(AIR72_BCM_DEPS)) $(USB_TRIAL_OBJECTS)
+	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(USB_TRIAL_DIR)/trial-key.o
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(USB_TRIAL_DIR)/trial-key.o -o $@ && chmod 600 $@
 
 # MP requests are private to the two explicit connected comparisons.
 PARK_DIR := build/air72-park

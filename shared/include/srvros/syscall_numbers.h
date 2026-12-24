@@ -174,7 +174,7 @@
 #define SYS_PROCESS_CREDENTIALS 171
 #define SYS_NET_IPV4_TTL 172
 #define SYS_NET_UDP_BROADCAST 173
-#define SYS_MOUNT_SNAPSHOT 174 /* Output pointer and exact v1 byte size. */
+#define SYS_MOUNT_SNAPSHOT 174 /* Output pointer and exact v1 or v2 byte size. */
 #define SYS_PRO81_LID_TRIAL 175 /* Compositor lid poll. 0 idle, 1 resumed, 2 deferred, negative unavailable. */
 #define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 #define SYS_POWEROFF 177
