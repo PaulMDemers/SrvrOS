@@ -5841,3 +5841,15 @@ metadata changed. ProHome1.txt remained byte-identical. Text opened an
 11-byte file successfully, consistent with its size. The log omits the
 filename. Preference changes, post-snapshot cleanup and tear-free output
 remain outside this result.
+
+### 2026-12-24 · Standard Home integration into main
+
+Integrate the tested Pro12,1 desktop through #671 against main
+`982163034`. Keep main's ports, apps and widget pins. Carry the
+passive cache and ring admission checks, ordinary desktop scanline
+scheduling, paired boot image and host/guest fixtures from #672.
+Reserve a distinct graphics flag because Pro11,2 uses bit 7.
+Keep the other GPU experiments, VMM and scheduler work on #672.
+Preserve other models' staging, hotkeys, presentation and storage
+paths. Validate with the matched build, host checks and disposable
+VMs. Native acceptance refers to the original releases only.
