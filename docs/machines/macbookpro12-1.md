@@ -6036,3 +6036,14 @@ made the area 1,850,240 pixels and bypassed timing at all phases.
 At 1,400 × 1,121 only the height limit applied. These are examples,
 not a reconstruction of the native shapes. Across 16,460 synthetic
 comparisons, the admission, copy and retry decisions matched #671.
+
+Source `dcee934f2` passed the host and single-CPU Q35 fixtures across
+1,646 phases. The 10,708 µs replay excluded sibling calls and retained
+the rejected sequences. The offline decoder reconciled both timings
+and bytes on synthetic exit logs. The first staging check looked for
+a literal retry label. The binary uses one format for both retry and
+incomplete records. Verification against that format and both labels
+passed on the same staged bytes. Release `e86392d00f831d9a` passed
+the Ubuntu GRUB rehearsal with the expected identity refusal, manual
+Home path, Text save and unmount. The launcher and interrupted slot
+rollback passed on disposable copies. Native evidence is pending.
