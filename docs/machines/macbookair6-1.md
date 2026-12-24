@@ -1,5 +1,44 @@
 # MacBookAir6,1 — local bring-up
 
+## Single-drive development trial
+
+Branch `device/macbookair6-1/developer-usb` starts at `982163034`.
+Combine the guest-built UEFI payload and a copy of the native tools disk
+on one disposable GPT image. Exercise the existing USB workspace mount,
+native build and recovery across cold boots in QEMU. Keep the accepted
+physical media and Ubuntu recovery unchanged. Scope includes developer
+image tooling, the self-host workspace and USB writer, shell command
+lookup, native build scripts and VM tests.
+
+### Q35 trial on December 24
+
+The guest-built selector loaded recovery on a five-partition, file-backed
+USB disk. The single-stick session had no second drive or network. The
+saved native workspace used OS `aa65de743`, Apps `6815962d0`, Widgets
+`290014624` and Ports `96d317dd7`. The test staged the six hub-related
+inputs and nine development changes as a local overlay. The guest
+copied and compared them and edited the workspace status string. This
+was an offline checkout test, with host preparation of the initial disk.
+
+The guest staged 3,603 inputs and built a 208 MiB UEFI image. Both
+manifests matched the serial compilation records (253 kernel objects and
+134 userspace commands). The monitor verified the inactive slot before
+publishing the trial. On a disposable copy, damaging the ELF signature
+produced a Limine refusal. A cold boot then selected recovery and retained
+the workspace. The intact trial booted the edited kernel, committed
+slot A, and booted that slot again. Offline GPT, FAT and exFAT checks
+passed. Confirmed image SHA-256 was
+`a98cdeb1589b41b4ddc96dc9066b7190275e05491fc006de90ac785173ec2c9d`.
+
+Another disposable copy checked 33 installed package receipts and ran
+C, C++, GNU Binutils, GDB, Ninja, CMake, Python and Sketch tests. The
+kernel rebuilt 253, zero and one object respectively on a fresh pass,
+a repeat and a one-file change. An independent restart ran the saved
+executable and inspected the Sketch bundle. Normal development did not
+change the boot partitions. See [developer USB](../developer-usb.md)
+for the workflow. The evidence applies to QEMU only. Both physical sticks
+and Ubuntu recovery remain unchanged.
+
 ## Attended USB boot through Ubuntu GRUB
 
 ### Physical return on December 24

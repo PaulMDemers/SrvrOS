@@ -6442,6 +6442,14 @@ build/tests/sh-arithmetic-host$(HOST_EXE): tools/test_sh_arithmetic.c userspace/
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I ports/upstream/linenoise $< -Wl,--gc-sections -o $@
 
+.PHONY: test-sh-path
+test-core: test-sh-path
+test-sh-path: build/tests/sh-path-host$(HOST_EXE)
+	$<
+build/tests/sh-path-host$(HOST_EXE): tools/test_sh_path.c userspace/sh/sh.c userspace/lib/include/srvros/cli.h shared/include/srvros/syscall_numbers.h ports/upstream/linenoise/linenoise.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include -I ports/upstream/linenoise $< -Wl,--gc-sections -o $@
+
 .PHONY: test-syscall-namespace
 test-core: test-syscall-namespace
 test-syscall-namespace: build/tests/syscall-namespace-host$(HOST_EXE)
@@ -13060,8 +13068,16 @@ run-selfhost-usb-write:
 	    -device usb-storage,drive=dest,bus=xhci.0,removable=on
 
 .PHONY: test-usb-install
-test-usb-install: build/tests/usb-install-host$(HOST_EXE)
+test-usb-install: build/tests/usb-install-host$(HOST_EXE) build/tests/developer-slots$(HOST_EXE) build/tests/developer-install$(HOST_EXE)
 	$<
+	build/tests/developer-slots$(HOST_EXE)
+	build/tests/developer-install$(HOST_EXE)
+build/tests/developer-install$(HOST_EXE): tools/test_developer_install.c kernel/src/drivers/usb_install.inc kernel/src/drivers/usb_developer.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
+build/tests/developer-slots$(HOST_EXE): tools/test_developer_slots.c kernel/include/srvros/developer_slots.h
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
 build/tests/usb-install-host$(HOST_EXE): tools/test_usb_install.c kernel/src/drivers/usb_install.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@

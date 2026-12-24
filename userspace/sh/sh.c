@@ -1167,21 +1167,11 @@ static int resolve_command(char *out, size_t capacity, const char *command) {
         if (!cli_join_path(out, capacity, path_entries[i], command)) {
             continue;
         }
-        for (uint64_t index = 0;; index++) {
-            char listed[CLI_PATH_MAX];
-            uint64_t size = 0;
-            long result = srv_list(index, listed, sizeof(listed), &size);
-            if (result <= 0) {
-                break;
-            }
-            if (cli_streq(listed, out)) {
-                (void)size;
-                return 1;
-            }
-        }
-        long fd = srv_open(out);
-        if (fd >= 0) {
-            srv_close((int)fd);
+        /* A developer checkout can contain tens of thousands of entries.
+         * Probe only the requested name. Leave opening and validating
+         * the executable to spawn. */
+        struct srv_stat info;
+        if (srv_stat(out, &info) == 0 && info.type == 0) {
             return 1;
         }
     }

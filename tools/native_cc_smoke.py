@@ -125,9 +125,12 @@ def firmware_missed_usb(output):
 
 
 def run_guest(qemu, disk, evidence, temp, iso, workflow, memory="512M", virtio=False,
-              extra_devices=(), boot_menu=None, usb_boot=False, usb_target=None, private_serial=False):
+              extra_devices=(), boot_menu=None, usb_boot=False, usb_target=None, private_serial=False,
+              writable_usb=False):
+    if writable_usb and (not usb_boot or not Path(iso).is_file() or Path(iso).is_symlink()):
+        raise ValueError("writable USB needs a disposable regular image file")
     arguments = (qemu, disk, evidence, temp, iso, workflow, memory, virtio,
-                 extra_devices, boot_menu, usb_boot, usb_target, private_serial)
+                 extra_devices, boot_menu, usb_boot, usb_target, private_serial, writable_usb)
     try:
         return _run_guest_once(*arguments)
     except MissingFirmwareUSB:
@@ -146,7 +149,7 @@ def run_guest(qemu, disk, evidence, temp, iso, workflow, memory="512M", virtio=F
 
 
 def _run_guest_once(qemu, disk, evidence, temp, iso, workflow, memory, virtio,
-                    extra_devices, boot_menu, usb_boot, usb_target, private_serial):
+                    extra_devices, boot_menu, usb_boot, usb_target, private_serial, writable_usb):
     if private_serial:
         console = f"unix:{temp / 'console'},server=on,wait=off"
     else:
@@ -162,7 +165,8 @@ def _run_guest_once(qemu, disk, evidence, temp, iso, workflow, memory, virtio,
     cdrom = [] if usb_boot else ["-cdrom", iso, "-boot", "d"]
     stick = []
     if usb_boot:
-        stick = ["-drive", f"if=none,id=stick,format=raw,readonly=on,file={iso}",
+        readonly = "off" if writable_usb else "on"
+        stick = ["-drive", f"if=none,id=stick,format=raw,readonly={readonly},file={iso}",
                   "-device", "usb-storage,drive=stick,bus=xhci.0,removable=on,bootindex=1"]
     if usb_target is not None:
         stick.extend(["-drive", f"if=none,id=dest,format=raw,file={usb_target}",

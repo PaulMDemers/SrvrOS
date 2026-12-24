@@ -112,6 +112,7 @@ bool usb_storage_retire(struct usb_storage *storage);
 #ifdef SRVROS_SELFHOST
 /* Monitor only. Caller holds the storage owner for the entire installation. */
 void usb_storage_install(struct block_device *device, uint32_t sectors);
+bool usb_storage_deploy(struct block_device *work,uint32_t serial,unsigned running,bool commit);
 #endif
 bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
