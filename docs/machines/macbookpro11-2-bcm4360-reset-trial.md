@@ -357,7 +357,7 @@ tables would also stop the workspace controller. The separate
 `qemu-xhci` controller at 00:14.0. The
 [table builder](../../kernel/diagnostics/pro112_isolation.c) gives only
 requester 00a0 a context. The test compares all eight pages against
-an independently constructed image. The only two DMA permissions are
+an independently constructed image. The No Op profile grants two DMA permissions,
 read access to the command and event segment table page and write
 access to the completion page. Interrupt entry zero targets vector 97
 and [compares every source bit](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=199).
@@ -374,10 +374,37 @@ unchanged but QEMU 10.2.1 still signaled the interrupt without reporting
 a fault. An interrupt and a clear fault register alone cannot certify a
 successful completion.
 
-Run `make test-pro112-isolation test-pro112-isolation-q35`. The 12 USB
-cases supplement the 19 existing cases. No physical adapter was assigned.
-This tests controller ring traffic only. No USB disk transfer, native
-table switch, physical source check or recovery during a stall is implied.
+#### USB storage and controller shutdown in Q35
+
+The [host test](../../tools/test_pro112_isolation.c) adds a separate
+storage profile. Only the xHCI output device context needs a third
+page with both read and write permission. The command page holds the
+input contexts, rings and bulk command wrappers. The event page receives
+status and sector data. The harness compares every translation and
+interrupt table byte against the expected image.
+
+A temporary read-only disk has a known pattern at LBA 1. The test
+consumes the initial TEST UNIT READY failure before READ(10). In the
+first experiment a direct READ completed at the USB layer with a failed
+disk status and all 512 bytes outstanding. The test now checks the two
+disk status records, the full sector, all ten xHCI events and unused
+event bytes. It challenges the data buffer from requester 0200 before
+the read and the backing page after shutdown, with bus mastering off.
+
+The single-writer check starts after controller startup. It permits
+a fixed sequence of doorbells, command publications and shutdown
+writes. The controller disables the slot, advances the event dequeue
+pointer, masks interrupts and halts. The test then disables its MSI
+and bus mastering. A wrong sector and a temporary loss of the requester
+fence between slot disable and halt each fail their respective checks
+in separate VMs.
+
+Run `make test-pro112-isolation test-pro112-isolation-q35`. There are
+19 base cases, 12 No Op profile cases and three disk cases. The CPU
+remains halted with a pending vector. All mappings stay pinned until
+VM destruction. These checks cover USB queue completion only. They
+do not establish safe page reuse, retirement of prior DMA at the
+remapper, CPU interrupt servicing, native takeover or stall recovery.
 
 ### Indirect PMU stores
 

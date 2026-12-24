@@ -23,21 +23,28 @@ COMPAT, REMAP = 0xfee00000, 0xfee00010
 class Witness(Qtest):
     """Observe the only external writer. Firmware halts with interrupts off.
 
-    During the protected interval only PCI address selection and the two
-    test devices' stimulus registers and optional xHCI doorbell may be written. Latch even a transient
+    During the protected interval only PCI address selection and the
+    test devices' stimulus registers and the fixed xHCI test sequence
+    may be written. Latch even a transient
     change before forwarding it. Negative controls deliberately break this.
     """
     usb = False
     sealed = False
     lost = False
     stimuli = 0
+    plan = None
+    selector = None
 
     def command(self, opcode, *args):
         if self.sealed:
             if opcode in ("read", "readl", "readq", "inw", "inl"):
                 pass
             elif opcode == "outl" and args[0] == 0xcf8:
-                pass
+                self.selector = args[1]
+            elif self.plan and self.plan[0] == (opcode, *args):
+                self.plan.pop(0)
+                if opcode == "outw" and self.selector != 0x80000000 | USB << 8 | (0x70 if args[0] == 0xcfe else 4):
+                    self.lost = True
             elif self.usb and opcode == "writel" and args == (XBAR+0x2000, 0):
                 self.stimuli += 1
             elif ((opcode == "writel" and args[0] in
@@ -277,19 +284,25 @@ class UsbMachine(Machine):
     def data(self):
         return b"".join(self.c("read", addr, PAGE).to_bytes(PAGE, "big") for addr in (DATA, DATA+PAGE))
 
-    def qualify(self, case):
-        self.setup()
-        command, event = self.prepare_usb(case)
+    def start_usb(self, command, event, storage=False):
         self.step(install=True)
         assert self.c("readl", VTD+0x34) == 0 and len(self.writes) == 9
         self.cfg(USB, 4, "w", 0x406)
         # CRCR, ERSTSZ, ERDP, ERSTBA, IMAN, Run + interrupts.
-        self.c("writeq", XBAR+0x58, (EVT if case == "reverse-read" else CMD) | 1)
+        self.c("writeq", XBAR+0x58, command | 1)
+        if storage:
+            self.c("writeq", XBAR+0x70, CMD+0x200)
+            self.c("writel", XBAR+0x78, 1)
         self.c("writel", XBAR+0x1028, 1)
         self.c("writeq", XBAR+0x1038, event)
         self.c("writeq", XBAR+0x1030, CMD+0x100)
         self.c("writel", XBAR+0x1020, 2)
         self.c("writel", XBAR+0x40, 5)
+
+    def qualify(self, case):
+        self.setup()
+        command, event = self.prepare_usb(case)
+        self.start_usb(EVT if case == "reverse-read" else CMD, event)
         self.q.usb = self.q.sealed = True
         self.step()
         before = self.pending()
@@ -334,6 +347,137 @@ class UsbMachine(Machine):
         self.step(expected=False)
 
 
+SECTOR = bytes((i*73+19) & 255 for i in range(512))
+
+
+class StorageMachine(UsbMachine):
+    """Fixed QEMU SuperSpeed BOT disk. No physical USB or disk passthrough."""
+    stopped = False
+
+    def peer_ready(self, install):
+        if not self.stopped:
+            return super().peer_ready(install)
+        return (self.cfg(USB, 4, "w") == 0x402 and self.cfg(USB, 0x72, "w") == 0x88
+                and self.c("readl", XBAR+0x44) & 1)
+
+    def qualify(self, case):
+        self.setup()
+        cmd, _ = self.prepare_usb(case)
+        ports = [self.c("readl", XBAR+0x440+i*16) for i in range(8)]
+        port, = [i+1 for i,v in enumerate(ports) if v & 1]
+        assert ports[port-1] & 0x1c03 == 0x1003
+
+        def trb(off, ptr, size, kind, flags=0):
+            struct.pack_into("<QII", cmd, off, ptr, size, kind << 10 | flags | 1)
+
+        # Enable, address and configure slot 1. DCBAA[1] points at
+        # the only read/write mapping. EP0, bulk IN 1 and bulk OUT 2.
+        trb(0, 0, 0, 9)
+        trb(16, CMD+0x300, 0, 11, 1 << 24)
+        trb(32, CMD+0x400, 0, 12, 1 << 24)
+        struct.pack_into("<Q", cmd, 0x208, CMD+2*PAGE)
+        for off, add, entries in ((0x300, 3, 1), (0x400, 0x19, 4)):
+            struct.pack_into("<I", cmd, off+4, add)
+            struct.pack_into("<II", cmd, off+32, entries << 27 | 4 << 20, port << 16)
+        for off, ep, size, ring in ((0x340, 4, 512, 0x600), (0x480, 6, 1024, 0x700),
+                                     (0x4a0, 2, 1024, 0x800)):
+            struct.pack_into("<IQI", cmd, off+4, size << 16 | ep << 3 | 6, CMD+ring+1, size)
+        # SET_CONFIGURATION(1), then TEST UNIT READY to consume the
+        # initial check condition before READ(10) of LBA 1.
+        trb(0x600, 0x10900, 8, 2, 64)
+        trb(0x610, 0, 0, 4, 0x10020)
+        struct.pack_into("<4sIIBBB16s", cmd, 0x900, b"USBC", 17, 512, 128, 0, 10,
+                         bytes.fromhex("28000000000100000100"))
+        struct.pack_into("<4sIIBBB16s", cmd, 0x940, b"USBC", 16, 0, 0, 0, 6, bytes(16))
+        trb(0x800, CMD+0x940, 31, 1, 32)
+        trb(0x810, CMD+0x900, 31, 1, 32)
+        cmd[0x81c] &= ~1  # Publish READ only after receiving the first status.
+        trb(0x700, EVT+0xa40, 13, 1, 32)
+        trb(0x710, EVT+0x800, 512, 1, 32)
+        cmd[0x71c] &= ~1
+        trb(0x720, EVT+0xa00, 13, 1, 32)
+        self.c("write", DATA, PAGE, "0x"+cmd.hex())
+        self.c("write", DATA+2*PAGE, PAGE, "0x"+bytes(PAGE).hex())
+        self.start_usb(CMD, EVT, storage=True)
+        before = self.pending()
+        assert 97 not in before
+        ring = ("writel", XBAR+0x2000, 0)
+        control, out_ep, in_ep = [("writel", XBAR+0x2004, ep) for ep in (1, 4, 3)]
+        disable = 1 << 24 | 10 << 10 | 1
+        self.q.plan = [
+            ring, control, out_ep, in_ep, ("writel", DATA+0x81c, 0x421), out_ep,
+            ("writel", DATA+0x71c, 0x421), in_ep, ("writel", DATA+60, disable), ring,
+            ("writeq", XBAR+0x1038, EVT+160+8), ("writel", XBAR+0x1020, 1),
+            ("writel", XBAR+0x40, 0), ("outw", 0xcfe, 0x88), ("outw", 0xcfc, 0x402)]
+        self.q.sealed = True
+        self.step()
+        events = bytearray(PAGE)
+        count = 0
+
+        def complete(ep, *offsets):
+            nonlocal count
+            self.c("writel", XBAR+0x2000+4*bool(ep), ep)
+            for offset in offsets:
+                kind = 32 if ep else 33
+                flags = 1 << 24 | ep << 16 | kind << 10 | 1
+                struct.pack_into("<QII", events, count*16, CMD+offset, 1 << 24, flags)
+                count += 1
+            wait_for(lambda: self.c("readl", DATA+PAGE+count*16-4) & 1, "missing xHCI event")
+            assert self.pending() == before | {97}
+            self.step()
+            return self.data() == cmd + events
+
+        def publish(offset, value):
+            struct.pack_into("<I", cmd, offset, value)
+            self.c("writel", DATA+offset, value)
+
+        assert complete(0, 0, 16, 32)
+        assert complete(1, 0x610)
+        assert complete(4, 0x800)
+        struct.pack_into("<4sIIB", events, 0xa40, b"USBS", 16, 0, 1)
+        assert complete(3, 0x700)
+        publish(0x81c, 0x421)
+        assert complete(4, 0x810)
+        self.q.dma(BAR, EVT+0x800, write=True)
+        assert self.data() == cmd + events
+        self.step()
+        publish(0x71c, 0x421)
+        events[0x800:0xa00] = SECTOR
+        struct.pack_into("<4sIIB", events, 0xa00, b"USBS", 17, 0, 0)
+        valid = complete(3, 0x710, 0x720)
+        if case == "wrong-sector":
+            events[0x800:0xa00] = bytes(512)
+            assert not valid and self.data() == cmd + events
+            return
+        assert valid
+        publish(60, disable)
+        assert complete(0, 48) and count == 10
+        if case == "transient-stop":
+            self.cfg(CARD, 4, "w", 0x406)
+            self.cfg(CARD, 4, "w", 0x402)
+            assert self.q.lost
+            self.step(expected=False)
+            return
+        # Consume the event ring, disable interrupts and halt before
+        # clearing MSI and bus mastering. Keep every mapping pinned.
+        self.c("writeq", XBAR+0x1038, EVT+16*count+8)
+        self.c("writel", XBAR+0x1020, 1)
+        self.c("writel", XBAR+0x40, 0)
+        wait_for(lambda: self.c("readl", XBAR+0x44) & 1, "xHCI did not halt")
+        assert self.c("readq", XBAR+0x1038) == EVT+16*count
+        assert not self.c("readl", XBAR+0x1020) & 3
+        self.cfg(USB, 0x72, "w", 0x88)
+        self.cfg(USB, 4, "w", 0x402)
+        self.stopped = True
+        assert not self.q.plan and not self.q.lost
+        self.step()
+        self.intx(True, OTHER)
+        self.intx(False)
+        self.q.dma(BAR, DATA+PAGE+0x800, write=True)
+        assert self.data() == cmd + events and self.pending() == before | {97}
+        self.step()
+
+
 def usb_tests(qemu, controller):
     image = subprocess.check_output([controller, "--usb-pages"])
     # Independently compare all 32 KiB, including unused contexts, leaves
@@ -344,6 +488,12 @@ def usb_tests(qemu, controller):
                        (0x6010, ROOT+0x7003), (0x7000, DATA+1), (0x7008, DATA+PAGE+2)):
         struct.pack_into("<Q", expected, off, value)
     assert image == expected
+    storage = subprocess.check_output([controller, "--storage-pages"])
+    struct.pack_into("<Q", expected, 0x7010, DATA+2*PAGE+3)
+    assert storage == expected
+    for case in ("read", "wrong-sector", "transient-stop"):
+        run(qemu, controller, storage, case, StorageMachine)
+    print("PASS USB sector, 10 events, slot disable and halt, wrong data and transient BME detected")
     for case in ("usb", "source", "reverse-read", "reverse-write"):
         run(qemu, controller, image, case, UsbMachine)
     for address in (CMD, EVT, DATA, DATA+PAGE):
@@ -368,8 +518,14 @@ def run(qemu, controller, image, case, machine=Machine):
                 "-device", "edu,bus=rp,addr=0,dma_mask=0xffffffff",
                 "-object", "memory-backend-memfd,id=peer,size=1M,share=on",
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
-        if machine is UsbMachine:
+        if issubclass(machine, UsbMachine):
             args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
+        if machine is StorageMachine:
+            disk = path/"disk.raw"
+            payload = bytes(512) if case == "wrong-sector" else SECTOR
+            disk.write_bytes(bytes(512) + payload + bytes(1024*1024-1024))
+            args.extend(["-drive", f"if=none,id=disk,format=raw,readonly=on,file={disk}",
+                         "-device", "usb-storage,drive=disk"])
         with (path/"log").open("w+") as log, subprocess.Popen(args, stdout=log, stderr=log) as vm:
             try:
                 with socket.socket(socket.AF_UNIX) as test, socket.socket(socket.AF_UNIX) as mon:

@@ -40,12 +40,21 @@ an interrupt without writing the event. Require the event contents too.
 All 213 Pro Python tests and the PCI, I/O APIC, Wi-Fi and owner checks
 passed. No change to any boot image.
 
-**Next scope.** Start with `make test-pro112-isolation-q35`. Exercise
-a disposable emulated USB storage transfer under minimal mappings.
-Keep requester 0200 denied through queue drain and teardown. A physical
-transition still needs ownership of all affected devices and firmware
-routes, continuous peer and interrupt containment, retirement of prior
-work and an independent stall exit and reset witness. Reviewed main
+The [disk follow-up](macbookpro11-2-bcm4360-reset-trial.md#usb-storage-and-controller-shutdown-in-q35)
+extends the suite to 34 VMs. With three pages mapped to the emulated USB
+controller, a sector read, event consumption and controller shutdown
+completed with requester 0200 fenced. The negative cases detected a
+wrong sector and a momentary bus master enable during shutdown. The CPU
+did not service the pending interrupt. The harness retained all mappings.
+
+**Next scope.** From `make test-pro112-isolation-q35`, extend the
+offline owner to retire the USB context and interrupt entry after
+halt, complete invalidations and verify a fresh drain receipt while
+keeping requester 0200 excluded. Retain the pages on uncertainty.
+A physical transition still needs ownership of all affected devices
+and firmware routes, continuous peer and interrupt containment,
+retirement of prior work and an independent stall exit and reset
+witness. Reviewed main
 `a26ab96ac`, companion pins and open PRs. No pending trial.
 
 ### DMA and interrupt isolation · 23 December 2026

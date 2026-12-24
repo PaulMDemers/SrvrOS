@@ -111,10 +111,12 @@ static void host(void) {
 }
 int main(int argc,char **argv) {
     if(argc==1)host();
-    else if(argc==2 && !strcmp(argv[1],"--usb-pages")) {
+    else if(argc==2 && (!strcmp(argv[1],"--usb-pages") || !strcmp(argv[1],"--storage-pages"))) {
         memset(&usb,0xff,sizeof usb);
         assert(!pro112_usb_prepare(NULL,BASE) && !pro112_usb_prepare(&usb,BASE+4096));
         assert(pro112_usb_prepare(&usb,BASE));
+        /* Q35 storage only: xHCI updates its output device context. */
+        if(!strcmp(argv[1],"--storage-pages"))usb.leaves[2]=0x1802000|3;
         assert(fwrite(&usb,sizeof usb,1,stdout)==1);
     }
     else if(argc==2 && !strcmp(argv[1],"--pages")) {
