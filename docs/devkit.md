@@ -214,9 +214,12 @@ at 16 MiB so the existing ELF loader selects its higher stack location.
 
 ## Source inputs
 
-The initial volume includes release sources, target configuration and
+The offline developer volume described here includes release sources,
+target configuration and
 some generated C files. These include the [GCC backend tables](../ports/srvros/gcc/PORT.md)
 and four [Perl XS translation units](../ports/srvros/perl/PORT.md).
+The [live portkit recipe](../tools/portkit/README.md) generates GCC's
+tables in SrvrOS from the release archives instead.
 The four XS files serve as test fixtures. Guest-built miniperl regenerates
 all four files, compares them byte-for-byte with the fixtures and builds
 the extensions from the regenerated sources.

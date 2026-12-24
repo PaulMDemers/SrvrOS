@@ -124,9 +124,19 @@ static const struct source nested_files[] = {{
     # Keep the installer, live source suites and checkout pins in sync.
     import sys
     sys.path.insert(0, str(HERE.parent))
-    from portkit_packages_smoke import EXTERNAL, REQUIRES, SUITES, VERSIONS, closure, plan
+    from portkit_packages_smoke import EXTERNAL, REQUIRES, SUITES, VERSIONS, bootstrap_path, closure, plan
     groups = plan(SUITES, external=True)
     names = [n for batch in groups.values() for group in batch for n in group]
+    assert groups["bootstrap"] == [["binutils"], ["gcc"]]
+    assert {"awk", "byacc", "python3"} <= closure(["gcc"]).keys()
+    built = b"built gcc in /build/ports-012345/gcc\r\n"
+    assert bootstrap_path(built) == "/build/ports-012345/gcc/build"
+    for report in (b"", built + built, built.replace(b"012345", b"../bad")):
+        try:
+            bootstrap_path(report)
+        except RuntimeError:
+            continue
+        raise AssertionError("accepted malformed build report")
     assert groups["cpp"] == [["gcc", "ninja", "cmake"]]
     assert all([n] in groups["base"] for n in EXTERNAL)
     assert plan(["parsers", "python", "parsers"]) == {
