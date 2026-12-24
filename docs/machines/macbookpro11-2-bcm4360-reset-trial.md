@@ -11,15 +11,15 @@ device access stalls. No trial image or boot authorization is provided.
 
 23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
 now checks the PCI interrupt state and both ends of both VT-d samples.
-The archive contains 31 distinct attempts with matching snapshot hashes.
-Two refused before the Command write. Of the 29 held sessions, RP03
-Device Status was 0x11 in 22 and 0x10 in seven. All 29 entered with
+The archive contains 32 distinct attempts with matching snapshot hashes.
+Two refused before the Command write. Of the 30 held sessions, RP03
+Device Status was 0x11 in 23 and 0x10 in seven. All 30 entered with
 bus mastering enabled. The endpoint advertised pin 1 and line 0, with
 MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
 masked INTx at the checks. Neither pin numbering nor a masked interrupt
 establishes exclusive ownership.
 
-All 58 sample pairs on the include-all unit bracketed the reads with
+All 60 sample pairs on the include-all unit bracketed the reads with
 GSTS 0x41000000. Translation, queued invalidation and interrupt
 remapping were disabled at those samples. Table pointer status alone
 cannot establish effective isolation. No evidence covers earlier posted
@@ -46,7 +46,7 @@ Both the sampler and the PCI fence use the boot CPU's monotonic timer.
 The last slot ends before page retirement. The firmware table address
 and the Ubuntu IOMMU group cannot tell us what happened after that slot.
 
-Across the 29 held sessions the final VT-d register read ended
+Across the 30 held sessions the final VT-d register read ended
 5,804–6,019 µs **before** the initial PCI Command check. The final
 read preceded the exit fence check by 2,035,082–3,096,979 µs.
 There was no post-write remapper sample. The PMU control run
@@ -55,8 +55,8 @@ run had gaps of 5,876 and 2,255,102 µs. Its two clear interrupt
 pending bits describe only those status reads. Neither is an
 independent observation of the host interrupt route.
 
-All 29 Ubuntu boot pairs changed boot ID and matched the original
-driver, endpoint, link, group and core list. Eighteen had complete
+All 30 Ubuntu boot pairs changed boot ID and matched the original
+driver, endpoint, link, group and core list. Nineteen had complete
 automatic service receipts for the restored selectors, GRUB, boot
 selection and filesystem. Ten lacked a service receipt. One earlier
 D11 check raced GRUB startup and failed. Its separate fallback passed.
@@ -79,20 +79,23 @@ candidate and recovery releases, one consistent fallback, Ubuntu first,
 no pending selection and unique starting and returning Ubuntu boots.
 A return may serve as the start of the next trial.
 
-The 29 held sessions matched 23 candidate images and one recovery
+The 30 held sessions matched 24 candidate images and one recovery
 image, `b9104e58fb899f42`. Recomputing the expected markers from the
-saved log bytes agreed with collection and replay. **27 sessions had
+saved log bytes agreed with collection and replay. **28 sessions had
 complete marker sets.** The earlier shadow identity failure
 (`975b331e6d009086`) and first D11 wrapper stop (`75f1d358e7700d61`)
 both lacked `pro112-ccinfo:`. They remain failed diagnostics despite
 successful PCI handback. Marker presence by itself cannot certify
 a particular diagnostic, an independent reset or a safe retry.
 
-The [clock diagnostic](macbookpro11-2-bcm4360-query.md#fixed-chipcommon-clock-diagnostic)
-adds pass times on the PCI fence timer. They locate returning samples
-inside the prior observation gap. They add no post-write remapper
-read or independent stall exit. Keep the native attachment decision
-unchanged.
+The [clock return](macbookpro11-2-bcm4360-query.md#measured-chipcommon-clock)
+locates both passes on the PCI fence timer. The final remapper read
+ended at 295,620 µs, 5,854 µs before the initial Command check.
+The delayed hold check at 321,668 µs preceded the first pass by
+1,174 µs. The second pass ended at 326,216 µs, leaving 2,466,100 µs
+until the exit check. The pass times establish ordering for this
+completed trial. They provide no post-write remapper observation,
+stall bound or evidence that the device stayed quiescent.
 
 ## Native attachment review
 

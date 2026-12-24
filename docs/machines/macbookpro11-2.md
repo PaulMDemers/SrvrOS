@@ -10,7 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### ChipCommon clock status · 23 December 2026
+### ChipCommon clock return · 23 December 2026
+
+Release `052bb7054f4b4de8` from `3102a8b29` returned **0x01030000**
+twice at fixed BAR0 +0x31e0. PMU control 0x01770381 and status 0x2e
+matched both times. ALP and HT availability were set. The force HT,
+HT availability request and both active backplane clock flags were
+clear. The external resource status field was 1 and its request field
+was 0. No D11 clock or running backplane clock can be inferred.
+
+A single PCI Command write changed 0x0006 to 0x0402. The fence held
+after 20,106 µs and at exit. Both timed passes completed within those
+checks. All 20 loads completed with no selector or MMIO writes,
+attachment or DMA grant. Cleanup removed both mappings, invalidated
+1,040 translations and freed three frames.
+
+All four logs matched archive replay. All 424 prior files were unchanged.
+Two hub ports again failed enumeration but the USB workspace saved the
+session. Ubuntu restored the original PCI binding, selectors and cores.
+The privileged return check verified unchanged GRUB, Ubuntu first,
+clean exFAT and no pending boot. Recovery `b9104e58fb899f42` matched
+its archive. This warm trial is closed.
+
+**Host replay.** At `00e0ff308` the [measured clock](macbookpro11-2-bcm4360-query.md#measured-chipcommon-clock)
+led to a request to write 6 to the PMU resource selector at +0x620.
+The protected model refused the store at 338. The full RAM simulation
+reached the first DMA probe at 662. This assumes the later banked
+read still gives the fixed pre-attachment word. The native owner
+continues to deny the first BAR write at 331. Normal and sanitized
+runs agreed on 16 additional full traces, 120 protected cases and
+944 interruptions for the complete clock word. All 209 Pro Python
+tests passed. Missing and substituted clock profiles were rejected.
+
+**Next scope.** The [return audit](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+covers 30 held sessions. No remapper observation follows the PCI write.
+Review interruption and recovery around the resource selector, timer
+and PLL requests offline. Keep hardware changes blocked pending an
+independent stall exit and reset witness, exclusive ownership,
+retirement of prior work and interrupt and DMA isolation. No pending
+physical trial. Reviewed main `894b2c67f` and open work.
+
+### ChipCommon clock preflight · 23 December 2026
 
 Draft PR #681 includes the PMU results through merge `23715d03b`
 with main `894b2c67f`. All recursive pins match. Merged Pro, Air,
@@ -40,12 +80,7 @@ The 208 Pro, 465 hardware boot and 78 trial tests passed. Continuous
 isolation, prior work retirement, an independent stall exit and a
 full-device reset remain unverified.
 
-**Physical step pending.** The candidate is staged only. Use one
-supervised warm run with the single PCI Command fence write and
-verified Ubuntu return. Preserve a refusal and do not retry.
-Collect and replay the matching session before any further trial.
-Check the complete word, both pass intervals and Ubuntu recovery.
-There is no measured ChipCommon clock result yet.
+The supervised run is complete. The result is recorded above.
 
 ### PMU status return and driver replay · 23 December 2026
 

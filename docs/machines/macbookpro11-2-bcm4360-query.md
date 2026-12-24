@@ -21,8 +21,9 @@ Neither path is in a Pro boot image.
 The separate protected host test uses the [warm PMU status](#measured-warm-status-and-clock-paths)
 to reach ChipCommon clock control at request 337. Synthetic clock
 replies then reach two different requests at 338.
-The [fixed clock diagnostic](#fixed-chipcommon-clock-diagnostic)
-has passed host and VM checks. No physical clock result yet.
+Both [physical clock samples](#measured-chipcommon-clock) returned
+0x01030000. Replaying that word leads to a resource selector write
+request at 338. The protected test refuses it.
 
 ## What ran on this card
 
@@ -1397,6 +1398,46 @@ Keep the entire word. HAVEHT (0x20000) selected the modeled path at
 on HT (0x80000) are distinct. A stable pre-attachment sample cannot
 predict whether the clock will change before the later banked read.
 No PLL or resource selector access, clock request or DMA grant follows.
+
+### Measured ChipCommon clock
+
+On the warm run of `052bb7054f4b4de8` both guarded passes read
+**0x01030000**. Both PMU guards matched. The first pass ran from
+322,842 to 324,529 µs and the second from 324,530 to 326,216 µs.
+These are pass intervals including identity, mapping and PCI checks.
+
+| [Clock field](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L4-L20) | Both passes |
+| --- | --- |
+| ALP and HT available | Both set |
+| Force HT and request HT availability | Both clear |
+| Backplane on ALP or HT | Both clear |
+| External resource request and status | 0 and 1 respectively |
+
+The original receipt retained 0x01000000 in the remaining bits.
+The extended decoder separates the external resource fields. It
+does not identify the resource or infer the running backplane clock.
+
+For both private replay targets above, add
+`PRO112_CCCLOCK_SESSION="$clockstatus"` to the warm control and status
+archives. The reader requires matching RP03 0x11000e, PMU control
+0x01770381, status 0x2e and the entire clock word. A synthetic
+HAVEHT-only word cannot substitute for a measured archive.
+
+Assuming the later banked read agrees, the protected test stops at
+each of selectors 59–62 and the four-byte write of 6 at +0x620.
+Two station inputs and twelve exit states add 120 stops. The first
+native BAR store is still refused at 331. In the complete RAM model
+the [resource selector and timer](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_driver_chipcommon.h#L350-L353)
+requests are consecutive. STA asks to write 0x200001 to +0x628
+before later PLL programming. No read of the previous selector
+or timer value intervenes. The sequence cannot establish rollback.
+
+All 16 measured-word traces agreed with the 0x20000 model except for
+the clock reply. The first D11 DMA probe remained at request 662.
+The 59 interruptions per trace matched all 944 expected prefixes.
+Across all PMU and clock inputs, normal and sanitized host builds
+agreed on 1,152 complete traces, 2,088 protected cases and 2,832
+interruptions with the measured PMU pair.
 
 ## Shadow replay stops
 
