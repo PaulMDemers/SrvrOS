@@ -11,20 +11,20 @@ device access stalls. No trial image or boot authorization is provided.
 
 23 December 2026. The [offline audit](../../tools/pro112_reset_audit.py)
 now checks the PCI interrupt state and both ends of both VT-d samples.
-The archive contains 32 distinct attempts with matching snapshot hashes.
-Two refused before the Command write. Of the 30 held sessions, RP03
-Device Status was 0x11 in 23 and 0x10 in seven. All 30 entered with
+The archive contains 33 distinct attempts with matching snapshot hashes.
+Two refused before the Command write. Of the 31 held sessions, RP03
+Device Status was 0x11 in 24 and 0x10 in seven. All 31 entered with
 bus mastering enabled. The endpoint advertised pin 1 and line 0, with
 MSI disabled on the endpoint and RP03 at inventory. Command 0x0402
 masked INTx at the checks. Neither pin numbering nor a masked interrupt
 establishes exclusive ownership.
 
-All 60 sample pairs on the include-all unit bracketed the reads with
+All 62 sample pairs on the include-all unit bracketed the reads with
 GSTS 0x41000000. Translation, queued invalidation and interrupt
 remapping were disabled at those samples. Table pointer status alone
 cannot establish effective isolation. No evidence covers earlier posted
 work, all peer paths or the entire interval through a reset. The hold
-range remains 20,090–20,107 µs. The first audit replay rejected Python
+range is 20,090–20,113 µs. The first audit replay rejected Python
 tuple pairs because the fixture used JSON lists. Both representations
 are now tested against the same offset and value.
 
@@ -46,7 +46,7 @@ Both the sampler and the PCI fence use the boot CPU's monotonic timer.
 The last slot ends before page retirement. The firmware table address
 and the Ubuntu IOMMU group cannot tell us what happened after that slot.
 
-Across the 30 held sessions the final VT-d register read ended
+Across the 31 held sessions the final VT-d register read ended
 5,804–6,019 µs **before** the initial PCI Command check. The final
 read preceded the exit fence check by 2,035,082–3,096,979 µs.
 There was no post-write remapper sample. The PMU control run
@@ -55,8 +55,8 @@ run had gaps of 5,876 and 2,255,102 µs. Its two clear interrupt
 pending bits describe only those status reads. Neither is an
 independent observation of the host interrupt route.
 
-All 30 Ubuntu boot pairs changed boot ID and matched the original
-driver, endpoint, link, group and core list. Nineteen had complete
+All 31 Ubuntu boot pairs changed boot ID and matched the original
+driver, endpoint, link, group and core list. Twenty had complete
 automatic service receipts for the restored selectors, GRUB, boot
 selection and filesystem. Ten lacked a service receipt. One earlier
 D11 check raced GRUB startup and failed. Its separate fallback passed.
@@ -79,9 +79,9 @@ candidate and recovery releases, one consistent fallback, Ubuntu first,
 no pending selection and unique starting and returning Ubuntu boots.
 A return may serve as the start of the next trial.
 
-The 30 held sessions matched 24 candidate images and one recovery
+The 31 held sessions matched 25 candidate images and one recovery
 image, `b9104e58fb899f42`. Recomputing the expected markers from the
-saved log bytes agreed with collection and replay. **28 sessions had
+saved log bytes agreed with collection and replay. **29 sessions had
 complete marker sets.** The earlier shadow identity failure
 (`975b331e6d009086`) and first D11 wrapper stop (`75f1d358e7700d61`)
 both lacked `pro112-ccinfo:`. They remain failed diagnostics despite
@@ -313,6 +313,72 @@ visible tables, every live peer and interrupt route accounted for,
 a verified drain and a bounded external recovery path. The Q35
 controller explicitly refuses that profile before its first write.
 
+#### Physical route hold on 23 December 2026
+
+Release `8bd929f9f4f823bc`, built from `a881fb7f9`, completed all four
+checks. Each included two reads of the masked I/O APIC entry, the
+port and endpoint MSI controls, pin and PCI Command. The one halfword
+store cleared bus mastering and masked INTx. The pending bit was
+clear on the first poll. Neither PCI error profile changed.
+
+| Event | Time on boot CPU (µs) | Evidence |
+| --- | ---: | --- |
+| Last VT-d sample ends | 295,921 | Translation and interrupt remapping disabled |
+| Entry check | 301,779 | Command 0x0006 |
+| Immediate check | 301,898 | Command 0x0402 |
+| Delayed check | 322,011 | Command 0x0402 after 20,113 µs |
+| Boot snapshot | 2,529,272 | Taken after USB handoff and interrupt enable |
+| Exit check | 2,815,979 | Command 0x0402, no rejected kernel route operation |
+
+The [route verifier](../../tools/pro112_route_hold.py) checks the PIC
+mask, ACPI and I/O APIC identity, the sole logged serial route,
+xHCI ownership, interrupt enable, boot snapshot and its later durable
+receipt in order. The [return audit](../../tools/pro112_return_audit.py)
+requires the route checks for the corresponding trial. The times refer
+to the fence log and snapshot markers, not individual interrupt reads.
+The software guard remained in effect through the last check. **There
+is no independent observation of the hardware throughout the 2,493,968 µs
+between the delayed check and exit.** The last VT-d read preceded entry
+by 5,858 µs. This run cannot establish uninterrupted enforcement, prior
+work retirement, or control over firmware and other writers.
+
+Both Ubuntu inventories contained the same 22 functions and 21 master
+bits set. All identity, parent, pin and Command fields matched. The
+only changes were the two audio controllers exchanging Linux IRQ
+numbers 64 and 65. Both returned on their respective remapped MSI
+sources. Wi-Fi and SMBus still shared line 18. The two Ubuntu boots
+and the SrvrOS interval remain separate observations.
+
+#### Keep a USB controller running in Q35
+
+USB must keep working to save the native evidence. The cold all-absent
+tables would also stop the workspace controller. The separate
+[Q35 USB test](../../tools/test_pro112_isolation_q35.py) adds a
+`qemu-xhci` controller at 00:14.0. The
+[table builder](../../kernel/diagnostics/pro112_isolation.c) gives only
+requester 00a0 a context. The test compares all eight pages against
+an independently constructed image. The only two DMA permissions are
+read access to the command and event segment table page and write
+access to the completion page. Interrupt entry zero targets vector 97
+and [compares every source bit](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=199).
+Bus 02 has no root entry.
+
+The positive control requires a successful No Op command completion,
+unchanged command bytes and the expected local APIC vector. In fresh
+VMs requester 0200 received a source validation fault (0x26) on that
+same interrupt entry and eight DMA faults across both I/O addresses
+and both backing pages, in both directions. The data and table images
+stayed intact. Reading the write-only event page as a command faulted.
+Pointing the event ring at the read-only command page left the data
+unchanged but QEMU 10.2.1 still signaled the interrupt without reporting
+a fault. An interrupt and a clear fault register alone cannot certify a
+successful completion.
+
+Run `make test-pro112-isolation test-pro112-isolation-q35`. The 12 USB
+cases supplement the 19 existing cases. No physical adapter was assigned.
+This tests controller ring traffic only. No USB disk transfer, native
+table switch, physical source check or recovery during a stall is implied.
+
 ### Indirect PMU stores
 
 The [protected PMU sequence](macbookpro11-2-bcm4360-query.md#resource-selector-timer-and-pll-delivery)
@@ -340,7 +406,7 @@ sequence. A confirmed new external reset epoch followed by two fresh,
 fenced and drained samples requalifies only the D11 baseline. The old
 PMU continuation remains invalid in the next epoch.
 
-These are hypothetical inputs. Rechecking the 30 held archives still
+These are hypothetical inputs. Rechecking the 31 held archives still
 found no continuous fence, proven drain, effective DMA or interrupt
 isolation, independent stall exit or witnessed full reset. The
 [physical requirements](#requirements-in-order-of-investigation) remain open.

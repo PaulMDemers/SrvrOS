@@ -10,6 +10,44 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro route return and shared remapper · 23 December 2026
+
+**Physical route check passed. Native STA and DMA remain blocked.**
+Release `8bd929f9f4f823bc` from `a881fb7f9` completed its one warm
+trial. All four [guard checks](macbookpro11-2-bcm4360-reset-trial.md#physical-route-hold-on-23-december-2026)
+observed GSI 18 masked and endpoint and RP03 MSI disabled. A single
+PCI Command write changed 0x0006 to 0x0402. The delayed check followed
+20,113 µs later. xHCI took ownership and SrvrOS enabled interrupts
+before the boot snapshot. Command was still 0x0402 at exit. No Wi-Fi
+BAR access, attachment or remapper write. There is no post-fence
+VT-d observation or independent witness of continuous isolation.
+
+At `6f316e309` replay checks the ordering and timestamps in the two
+logs. All four saved files matched archive replay. Two USB hub children
+again failed enumeration, but the workspace recorded the session and
+all 428 prior files were unchanged. Ubuntu restored the Wi-Fi binding,
+selectors, link, group and cores. The two audio controllers exchanged
+IRQ numbers 64 and 65. Wi-Fi and SMBus still shared line 18.
+The privileged return receipt verified unchanged GRUB, Ubuntu first,
+clean exFAT and no pending selection. Installed recovery `b9104e58fb899f42`
+matched its archive. The trial is closed. Do not repeat it.
+
+**VM follow-up.** At `6d67b5e6a` the [USB isolation test](macbookpro11-2-bcm4360-reset-trial.md#keep-a-usb-controller-running-in-q35)
+allowed one emulated controller to complete a command and signal its
+interrupt while requester 0200 remained excluded. Normal and sanitized
+runs agreed across 31 disposable VMs. A misdirected completion signaled
+an interrupt without writing the event. Require the event contents too.
+All 213 Pro Python tests and the PCI, I/O APIC, Wi-Fi and owner checks
+passed. No change to any boot image.
+
+**Next scope.** Start with `make test-pro112-isolation-q35`. Exercise
+a disposable emulated USB storage transfer under minimal mappings.
+Keep requester 0200 denied through queue drain and teardown. A physical
+transition still needs ownership of all affected devices and firmware
+routes, continuous peer and interrupt containment, retirement of prior
+work and an independent stall exit and reset witness. Reviewed main
+`a26ab96ac`, companion pins and open PRs. No pending trial.
+
 ### DMA and interrupt isolation · 23 December 2026
 
 **Continuous native isolation remains unproven.** The
