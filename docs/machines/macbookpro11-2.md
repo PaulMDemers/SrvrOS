@@ -10,16 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Physical firmware handoff investigation · 24 December 2026
+### EFI observations and terminal USB shutdown verified · 24 December 2026
 
-The [isolated firmware observer](macbookpro11-2-bcm4360-reset-trial.md#physical-firmware-handoff-checks--24-december-2026)
-checks EFI boot services exit, the descriptors for the observed interrupt
-and translation table pages and six boot CPU SMI counts. The last count
-requires a photo after USB shutdown. Physical results are pending.
-Both pages stay opaque. The PCI and interrupt holds, retained DMA storage
-and reset path are unchanged.
-Neither a quiet sample nor a memory type grants ownership. No new device
-or remapper writes, stall injection or WLAN attachment.
+Release `867efefe1f697684` from `c5cd15a71` returned to Ubuntu.
+All 27 markers and seven photographed lines matched. No trial remains
+outstanding. The [firmware observer](macbookpro11-2-bcm4360-reset-trial.md#physical-firmware-handoff-checks--24-december-2026)
+confirmed boot services exit. Both inherited VT-d pages were in the same
+reserved EFI descriptor. CPU 0 reported an SMI count of 13 at all six
+checks over 3,877,976 µs. The first reading shared a line with the PCI
+status message. The verifier now accepts that exact pairing only at
+phase zero, after comparing both logs. The separate-line change has
+been built and tested on the host. The physical results apply to the
+original image.
+
+xHCI halted and lost bus mastering. All 128 pages remained pinned.
+Two hub children again failed descriptor reads. Fourteen other bus
+masters remained enabled. Ubuntu restored the PCI state, default boot
+and fallback. Neither exclusive firmware release nor independent
+recovery from a stalled module is established. Translation and
+interrupt remapping were disabled at the sampled times. Preserve the
+holds and keep attachment, remapper writes and page reuse blocked.
 
 ### Q35 ownership, retirement and recovery · 24 December 2026
 
@@ -42,8 +52,8 @@ refused. Native inventory machine code matched the preceding build.
 Tested with main through #743, SrvrPorts
 `6dceca0e9`, SrvrApps `6815962d0` and SrvrUI `290014624`.
 
-**Mac status unchanged.** Release `5f4d2c76ac245678` remains the last
-physical run. No trial is outstanding. Q35 controls its predecessor
+**At the time of the Q35 checks**, the most recent physical run was
+`5f4d2c76ac245678`. Q35 controls its predecessor
 and destroys the entire virtual machine on failure. The Mac still
 needs a verifiable firmware release, protection for every requester
 and interrupt path including shared GSI 18, retirement of earlier DMA

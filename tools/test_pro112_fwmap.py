@@ -43,6 +43,20 @@ class FirmwareMap(unittest.TestCase):
                         "continuous_dma_proven", "continuous_irq_proven", "independent_recovery_proven"):
                 self.assertIs(report[key], False)
 
+    def test_initial_sample_joined_to_pci_status(self):
+        status = "Pro11,2: checking large PCI configuration pages before enumeration"
+        self.assertEqual(fw.receipts(status + BOOT, status + FINAL, OBS),
+                         fw.receipts(BOOT, FINAL, OBS))
+        for boot, final in [(status + BOOT, FINAL), (BOOT, status + FINAL),
+                            ("noise" + BOOT, "noise" + FINAL),
+                            (status*2 + BOOT, status*2 + FINAL),
+                            (status + BOOT.replace("phase=0", "phase=1"),
+                             status + FINAL.replace("phase=0", "phase=1")),
+                            (BOOT.replace(fw.PREFIX, status + fw.PREFIX),
+                             FINAL.replace(fw.PREFIX, status + fw.PREFIX))]:
+            with self.subTest(first=boot.splitlines()[0]), self.assertRaises(ValueError):
+                fw.receipts(boot, final, OBS)
+
     def test_disabled_windows(self):
         report = fw.isolation_gaps(OBS)
         self.assertEqual(report["between_pre_and_post_fence_windows_us"], 75)

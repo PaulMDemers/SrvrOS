@@ -86,6 +86,9 @@ def receipts(boot, final, observation):
 
     rows = extract(final, True)
     require(extract(boot, False) == rows[:7] and rows[1:4] == rows[8:], "changed EFI observations")
+    # The first physical image emitted phase zero before boot_status
+    # finished its line. Compare the original rows across both logs first.
+    rows[0] = rows[0].removeprefix("Pro11,2: checking large PCI configuration pages before enumeration")
     info = descriptors(rows[1:4])
     series = []
     for phase, row in enumerate([rows[0], *rows[4:8]]):

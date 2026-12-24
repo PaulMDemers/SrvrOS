@@ -3513,11 +3513,11 @@ void kmain(void) {
         pro112_handoff(1,cmdline);
 #endif
         boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
-#ifdef SRVROS_PRO112_FWMAP
-        pro112_fwmap_sample(0);
-#endif
 #ifdef SRVROS_PRO112_WLAN
         boot_status("\nPro11,2: observing PCIe errors before and after PCI enumeration\n");
+#endif
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(0);
 #endif
         bool prepared=haswell_ecam_boot_prepare();
         if((prepared && !haswell_ecam_boot_handoff()) ||

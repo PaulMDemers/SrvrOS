@@ -2316,7 +2316,7 @@ that interval. Adding a final poll only moves it.
 
 ## Physical firmware handoff checks · 24 December 2026
 
-**Prepared for observation only.** The last physical register inventory
+**Observation only.** The preceding physical register inventory
 rules out continuous VT-d translation and interrupt remapping in that
 run. All four bracketing status reads in the first two windows returned
 0x41000000. The windows were 85,093 µs apart. Another 28,612 µs elapsed
@@ -2354,6 +2354,49 @@ return, use `python3 -B tools/pro112_fwmap.py RUN --payloads ARCHIVE
 --screen TRANSCRIPT` and the same arguments with `tools/pro112_peer_release.py`.
 Keep the Ubuntu default and the verified fallback. A failed return requires
 manual recovery and review before any further trial.
+
+### Verified physical return
+
+Release `867efefe1f697684` from `c5cd15a71` completed one warm return.
+All four snapshots, all 27 markers and the terminal photograph matched.
+The initial verifier rejected the first counter because the preceding
+PCI status text had no trailing newline. Archive replay now compares the
+original rows in both logs before accepting that exact prefix on phase
+zero. The first failure and original files remain intact. Subsequent
+builds emit that sample after the complete PCI status line.
+
+Both EFI checks validated boot services exit and reported 266 descriptors
+at a 48-byte stride. The 0x7af7a000 interrupt page and 0x7af7b000 root
+page lie in one 108-page type 0 reserved range, 0x7af79000–0x7afe4fff,
+attributes 0x0f. Neither page appeared in the seven-entry Ubuntu runtime
+subset before reboot. Ubuntu reported the same reserved extent after
+return. The observer never read the table contents. Reservation gives
+no permission to take over, replace or reuse the tables.
+
+| CPU 0 checkpoint | Time (µs) | SMI count |
+| --- | ---: | ---: |
+| Before PCI enumeration | 50,398 | 13 |
+| Before the WLAN fence | 342,450 | 13 |
+| After the VT-d inventory | 394,817 | 13 |
+| After USB initialization | 2,350,145 | 13 |
+| Before saving the exit log | 3,655,721 | 13 |
+| Photographed after terminal shutdown | 3,928,374 | 13 |
+
+The photo extends the count by 272,653 µs beyond the last logged sample.
+The terminal checks matched 323 final requests and completions. xHCI
+halted with EINT, IP and IE clear. USB Command changed from 6 to 2.
+All 63 checked pages stayed stable over 56,831 µs. All 128 remained
+pinned. USB slots 4 and 5 again failed device descriptor reads.
+
+The prior and current runs share the intervening Ubuntu boot, recovery
+payload, PCI headers, raw remapper samples and outstanding peer obligations.
+WLAN Command changed from 0x0006 to 0x0402. All four early GSTS reads
+were 0x41000000. The 66-load inventory issued no command and ended
+3,261,034 µs before the last WLAN fence check. Fourteen other bus masters
+remained enabled, three without a pending field. No fresh read or write
+drain was observed. Ubuntu verified unchanged GRUB, its default entry,
+no pending one-shot selection, a clean workspace and restored PCI state.
+The successful warm return did not exercise a stalled module.
 
 ### External stall recorder
 
