@@ -91,6 +91,7 @@ bool vtd_queue_submit(struct vtd_ticket *ticket,const struct vtd_job *job,const 
     ticket->state=VTD_CHECKING;
     struct submission s={.ticket=ticket,.job=*job,.io=*io};
     bool ok=submit(&s);
+    if (ok) ticket->target=s.job.target;
     ticket->state=ok ? VTD_CONFIRMED : VTD_RETAINED;
     return ok;
 }

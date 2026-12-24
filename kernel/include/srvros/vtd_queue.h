@@ -12,6 +12,7 @@ struct vtd_ticket {
     enum vtd_submission state;
     uint64_t last;
     unsigned attempts, polls;
+    struct vtd_requester target;
 };
 struct vtd_job {
     struct vtd_requester target;

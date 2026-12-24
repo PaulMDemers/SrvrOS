@@ -18,6 +18,7 @@
 
 #include "descriptor_tables.h"
 #include "irq.h"
+#include <srvros/msi.h>
 #include "isr_frame.h"
 #ifdef SRVROS_SIGNAL_PUBLIC_GUEST_TEST
 #include "../../process_signal.h"
@@ -57,6 +58,8 @@ struct idt_entry {
 } __attribute__((packed));
 
 extern void (*isr_stub_table[])(void);
+extern void (*msi_stub_table[])(void);
+_Static_assert(MSI_FIRST==96 && MSI_COUNT==16,"MSI stubs in isr.S");
 extern void isr_spurious(void);
 extern void isr128(void);
 extern void irq0_legacy_stub(void);
@@ -185,6 +188,8 @@ void idt_init(void) {
     for (uint64_t i = 0; i < 48; i++) {
         idt_set_gate((uint8_t)i, isr_stub_table[i], IDT_GATE_INTERRUPT);
     }
+    for (unsigned i=0;i<MSI_COUNT;++i)
+        idt_set_gate(MSI_FIRST+i,msi_stub_table[i],IDT_GATE_INTERRUPT);
     idt_set_gate(8, irq0_legacy_stub, IDT_GATE_INTERRUPT);
     idt_set_gate(9, irq1_legacy_stub, IDT_GATE_INTERRUPT);
 #ifdef SRVROS_AIR71_ALLIDLE
@@ -333,6 +338,10 @@ static void isr_dispatch_inner(struct isr_frame *frame) {
         return;
     }
 
+    if (frame->vector>=MSI_FIRST && frame->vector<MSI_FIRST+MSI_COUNT) {
+        msi_dispatch((uint8_t)frame->vector);
+        return;
+    }
     if (frame->vector >= IRQ_VECTOR_BASE && frame->vector < IRQ_VECTOR_BASE + IRQ_COUNT) {
         irq_dispatch(frame->vector);
         if(frame->vector==IRQ_VECTOR_BASE && (frame->cs & 3)!=3)scheduler_preempt_tick();

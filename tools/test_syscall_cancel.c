@@ -60,6 +60,7 @@ void syscall_dispatch(struct isr_frame *frame) {
     in_call=false;
 }
 
+void msi_dispatch(uint8_t vector) { (void)vector; assert(0); }
 void irq_dispatch(uint64_t vector) {
     assert(vector>=IRQ_VECTOR_BASE && vector<IRQ_VECTOR_BASE+IRQ_COUNT && user_safe==expected_irq_safe);
     in_irq=true;

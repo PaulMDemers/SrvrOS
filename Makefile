@@ -4020,6 +4020,14 @@ build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR
 	$(CC) $(CFLAGS) -c $< -o $@
 -include build/vtd-q35/guest.d
 
+.PHONY: test-msi
+test-core: test-msi
+test-msi: build/tests/msi$(HOST_EXE)
+	$<
+build/tests/msi$(HOST_EXE): tools/test_msi.c tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/msi.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_MSI_HOST_TEST -I kernel/include -I shared/include -ffunction-sections -Wl,--gc-sections $< kernel/src/arch/x86_64/msi.c -o $@
+
 .PHONY: test-vtd-dmar
 test-core: test-vtd-dmar
 test-vtd-dmar: build/tests/vtd-dmar$(HOST_EXE)
