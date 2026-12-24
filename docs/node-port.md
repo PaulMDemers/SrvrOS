@@ -2335,6 +2335,198 @@ production output and read-only e2fsck passed with 7,171 inodes in use.
 Regenerating the npm adaptations, local archives and workspace manifests
 on Linux reproduced the inputs used by the guest byte for byte.
 
+## Direct npm installs for frontend projects (M31)
+
+Use the [M30 host prerequisites](#native-rollup-react-and-typescript-m30)
+and a guest with DNS and outbound HTTPS to the public npm registry.
+
+```sh
+make -j2 node-frontend-registry-image
+make -j2 test-node-frontend-registry NODE_APP_FLAGS="--kvm --workspace build/node-linux/public.ext2 --chromium /path/to/chrome"
+```
+
+The second target includes the first. The CLI image
+`build/node-linux/frontend-registry.exfat` includes Node 24.16.0, npm 11.13.0,
+npx, the shell and native SDK binaries. Keep an unused path for
+`--workspace`, or omit it for disposable projects. Omit `--chromium`
+to run just the guest and HTTP checks. A matching ChromeDriver is
+required for rendering and interaction. Use `--from-workspace` with a
+saved M31 disk to repeat the server and build tests on a copy. This
+replay skips the fresh installation checks.
+
+### Where the packages come from
+
+The [test](../tools/node_react.py) starts with an empty ext2 disk apart
+from the workspace manifests and checks. In QEMU, npx downloads
+create-vite 6.5.0 and generates the vanilla-ts and react-ts projects.
+The harness checks their original scripts and mounts the disk on a
+fresh boot. It uses separate cache directories for npx and npm.
+From the guest monitor, the dependency command is
+
+```sh
+run /fat/bin/npm -C /vol install --cache=/vol/deps --no-audit --no-fund --no-progress --loglevel=http --foreground-scripts
+```
+
+The committed [lockfile](../ports/srvros/node/linux/runtime/npm/react/package-lock.json)
+pins registry URLs and SHA-512 digests. No Linux download step supplies
+the guest with npm tarballs. Lifecycle scripts run, including the
+esbuild postinstall. Four extractions and two registry sockets can run
+concurrently. The harness requires an HTTP 200 cache miss for every
+distinct archive. The earlier `npm http cache` message can log a
+speculative hit before pacote discovers a missing cache entry. Linux
+verifies persisted cache bytes, installed versions, registry URLs,
+integrity fields, SDK binary contents and the ext2 filesystem.
+
+### Native packages
+
+The registry image adds [an npm extraction hook](../ports/srvros/node/linux/runtime/npm/native.cjs)
+after pacote has unpacked and verified a client and before npm runs
+its scripts. The hook matches the package name, release, public URL and archive
+integrity from the [image builder](../ports/srvros/node/linux/runtime/npm/stage.py).
+It supplies Rollup 4.40.2 and esbuild 0.25.12 or 0.21.5 on SrvrOS x64.
+Each selected client receives its own `srvros/` directory with the
+matching platform package, executable or addon and license notices.
+Only the installed copy of the client's platform selectors changes.
+Its public tarball, npm cache entry and lockfile integrity stay valid.
+This works without adding private dependencies or setting
+`ESBUILD_BINARY_PATH`. The SDK binaries are built on Linux and are
+not published on npm. Other versions and sources receive no adaptation.
+A digest mismatch for a supported public archive fails installation.
+
+A fresh boot runs the [M30 application checks](#native-rollup-react-and-typescript-m30)
+including both Vite development servers, TypeScript compilers, production
+builds and previews. A separate empty volume exercises
+`npm install esbuild@0.21.5` without an existing lockfile and checks an
+actual TypeScript transformation. The [M30 offline fixture](#native-rollup-react-and-typescript-m30)
+remains available through `test-node-react`.
+
+### M31 verification
+
+The Linux host and Q35/KVM tests used SrvrOS
+`d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with M31 changes. The Node,
+apps and widgets pins match [M30](#m30-verification). The test reused
+the M30 production kernel ISO, Node executable and native builds,
+staged a new registry CLI image, and ran the guest phases separately
+with 2048 MiB RAM. The CLI image passed read-only fsck.exfat.
+
+- The guest generated both templates from public create-vite 6.5.0.
+  The next boot ran npm install with an unused cache directory.
+  npm reported 187 packages added in 12 minutes. The pinned ESLint
+  9.25.0 release produced an end-of-support warning.
+- The guest logged HTTP 200 cache misses for all 183 distinct dependency
+  archives. Linux verified every SHA-512 digest and 185 installed versions,
+  and compared the root manifest, lockfile and both native binaries
+  byte for byte with their original files.
+- After reboot, native Rollup and esbuild checks passed. TypeScript
+  ran `tsc`, and React ran `tsc -b`. Vite transformed seven and 32
+  modules in 25.73 seconds and 1 minute 26 seconds respectively.
+  All 15 HTTP checks passed. Chromium rendered both projects in both
+  modes and verified two clicks each time. All seven production files
+  matched M30 byte for byte. Read-only e2fsck passed after each boot,
+  with 7,627 inodes in use after both builds.
+- On another fresh volume npm resolved esbuild 0.21.5 and fetched
+  metadata for 23 platform packages. It installed one registry package.
+  The native service transformed TypeScript. The hook ignored a foreign
+  source and an unknown version, and rejected a mismatched integrity
+  string. Linux verified the esbuild archive and service binary and
+  checked the disk with read-only e2fsck.
+
+## Fresh frontend dependency resolution (M32)
+
+Use the [M31 prerequisites](#direct-npm-installs-for-frontend-projects-m31).
+The guest needs DNS and public npm access. From SrvrOS on x86-64 Linux run
+
+```sh
+make -j2 test-node-fresh NODE_APP_FLAGS="--kvm --workspace build/node-linux/fresh.ext2 --chromium /path/to/chrome"
+```
+
+Use an unused workspace path. Omit `--workspace` for a disposable test
+or omit `--chromium` for HTTP and guest checks only. To replay the
+application checks on a copy of a previous M32 disk, replace
+`--workspace` with `--from-workspace`. Replay skips the online install
+and the separate alias test.
+
+The initial 512 MiB ext2 image contains only the two guest check
+scripts. In QEMU, public create-vite 6.5.0 generates vanilla-ts and
+react-ts projects. The [preparation script](../ports/srvros/node/linux/runtime/npm/react/prepare.mjs)
+checks that the projects have no lockfile or installed modules, then
+writes a private root manifest containing just the workspace names and
+project identity. There are no dependency overrides. The guest boots
+again and runs
+
+```sh
+run /fat/bin/npm -C /vol install --cache=/vol/deps --no-audit --no-fund --no-progress --loglevel=http --foreground-scripts
+```
+
+This cache starts empty and is separate from npx. npm resolves the
+template ranges using public registry metadata. Linux checks the
+generated v3 lockfile against the original dependency declarations,
+matches public tarball requests, verifies archive digests and installed
+versions, and compares native binaries with SDK outputs. Vite uses the
+version selected by npm. The package set and production hashes can
+change as compatible releases appear. Use the [M31 fixture](#direct-npm-installs-for-frontend-projects-m31)
+for a fixed dependency graph.
+
+### Native version selection
+
+In the frontend registry image, Arborist requests abbreviated install
+metadata and runs up to four manifest prefetches at a time. Pacote retains
+its full metadata path for historical and signature checks. For dependency
+ranges, npm prefers the highest compatible SDK release whose URL and
+integrity match the public metadata and [native provider list](../ports/srvros/node/linux/runtime/npm/providers.json).
+This preference is applied at npm's default-version check, where engine,
+deprecation, time, avoidance and registry policy checks still apply.
+Explicit versions and tags retain npm's own selection. If no provider
+matches, npm uses its ordinary resolution. A package that requires an
+unsupported binary can still fail at install or import time.
+
+The [alias project](../ports/srvros/node/linux/runtime/npm/aliases/package.json)
+starts on its own empty volume. It exercises Rollup and two esbuild
+clients under different names. The adapter matches the registry
+package identity and gives each client its own service or addon.
+
+### M32 verification
+
+The Q35/KVM runs used 2048 MiB RAM, SrvrOS
+`d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with local M31 and M32
+changes. Node, apps and widgets match the [M30 pins](#m30-verification).
+The phases ran separately with the existing production kernel ISO,
+Node 24.16.0 and native Rollup build. Scaffolding used the M31 CLI.
+Linux rebuilt all three esbuild versions and staged the new npm 11.13.0
+registry image for dependency resolution and application tests.
+Read-only fsck.exfat passed on that image.
+
+- The first boot generated both projects with no lockfile, installed
+  modules or dependency overrides. On the next boot npm fetched
+  metadata for 222 distinct public registry URLs, ran the esbuild
+  postinstall and reported 174 packages added in 15 minutes. ESLint
+  9.39.5 produced an end-of-support warning.
+- The guest generated a v3 lockfile with 172 required archives, 47
+  optional entries and two workspace links. Linux matched every
+  required URL to a guest cache miss, verified SHA-512 digests and
+  installed versions, and compared the two native binaries byte for
+  byte with the SDK outputs. The cached registry metadata matched the
+  locked URLs and digests for React and React DOM 19.3.1, TypeScript
+  5.8.3, Vite 6.4.6, @vitejs/plugin-react 4.7.0, Rollup 4.40.2 and
+  esbuild 0.25.12.
+- After reboot, both development servers, type checks, production
+  builds and previews passed. Vite transformed seven modules in 25.67
+  seconds for TypeScript and 32 modules in 1 minute 51 seconds for
+  React. All 15 HTTP checks passed. Chromium rendered each project in
+  both modes and verified two counter clicks per session. The three
+  manifests were unchanged from scaffolding and the generated lockfile
+  was unchanged after the builds. Read-only e2fsck passed with 7,926
+  inodes in use on the final project disk.
+- On a separate fresh disk, npm fetched four public archives and
+  reported four packages added in two minutes. The aliased Rollup
+  client parsed JavaScript asynchronously. The aliased esbuild 0.21.5
+  and 0.28.1 services both transformed TypeScript. Synthetic registry
+  cases checked range preferences, explicit tags and versions,
+  exclusion ranges and integrity mismatches. The four archive digests,
+  three native binaries and read-only e2fsck check passed.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

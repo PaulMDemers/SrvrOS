@@ -49,14 +49,15 @@ def npm_programs(args):
             f"npm={args.build}/npm", f"npx={args.build}/npm"]
 
 
-def stage_npm(source, root):
+def stage_npm(source, root, native_build=None):
     """Stage the bundled CLI, dependencies and licenses on the guest volume."""
     def skip_docs(path, names):
         return {"docs", "man", "test", "tap-snapshots"} if Path(path) == source else set()
 
     npm = Path(shutil.copytree(source, root / "npm.app", ignore=skip_docs))
     adapter = Path(__file__).resolve().parents[1] / "ports/srvros/node/linux/runtime/npm/stage.py"
-    subprocess.run([sys.executable, adapter, npm], check=True)
+    args = [native_build] if native_build else []
+    subprocess.run([sys.executable, adapter, npm, *args], check=True)
     return npm
 
 

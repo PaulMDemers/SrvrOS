@@ -401,6 +401,8 @@ make -j2 test-node-npm-exec # global packages and npx, online and disconnected b
 make -j2 test-node-frontend # ICU, npm ci and Vite development servers
 make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
+make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
+make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
 make -j2 test-node-scaffold # interactive npm init, npx and npm create from the public registry
 make -j2 test-node-gyp      # online install, guest compilation and WebSocket feed
 make -j2 test-node-cxx      # online install, guest C++17 addon, CSV and HTTP
@@ -644,6 +646,15 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j2 test-node-fresh NODE_APP_FLAGS=--kvm` resolves the generated
+  TypeScript and React projects from their manifests through public npm,
+  checks the new lockfile and exercises Vite and native npm aliases.
+  See [M32](node-port.md#fresh-frontend-dependency-resolution-m32).
+- `make -j2 test-node-frontend-registry NODE_APP_FLAGS=--kvm` installs the
+  TypeScript and React projects over HTTPS with empty caches. It checks
+  registry downloads, native packages, production builds, servers and
+  an independent install without a lockfile. See the [M31 guide](node-port.md#direct-npm-installs-for-frontend-projects-m31)
+  for browser, disk and toolchain options.
 - `make -j2 test-node-react NODE_APP_FLAGS=--kvm` runs generated
   TypeScript and React projects on Vite with native Rollup and esbuild.
   Allow 2048 MiB guest RAM, registry access and the Linux toolchains

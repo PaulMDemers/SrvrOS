@@ -25,13 +25,13 @@ PACKAGES = {
 def image(args):
     with tempfile.TemporaryDirectory(dir=args.build) as tmp:
         root = Path(tmp)
-        npm = stage_npm(args.npm, root)
+        npm = stage_npm(args.npm, root, args.native_build)
         # npm bin links need a POSIX filesystem. Keep the settings specific
         # to this disk pair, below user, environment and CLI overrides.
         with (npm / 'npmrc').open('a') as config:
             config.write('prefix=/vol/global\ncache=/vol/cache\n')
         extras = []
-        disk = 'cli.exfat'
+        disk = 'frontend-registry.exfat' if args.native_build else 'cli.exfat'
         if args.esbuild:
             disk = 'vite.exfat'
             notices = root / 'esbuild.app'
@@ -42,7 +42,7 @@ def image(args):
             extras.append(f'--bundle={notices}')
         subprocess.run([sys.executable, 'tools/mk_exfat_image.py', args.build / disk,
                         '--node-npm', *npm_programs(args), *extras, f'--bundle={npm}'], check=True)
-        if args.esbuild:
+        if args.esbuild or args.native_build:
             return
         seed = root / 'cli-seed.ext2'
         subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext2', '-b', '1024', '-g', '4096',
@@ -64,7 +64,13 @@ def check_download(app, package, packages):
 
 
 def read(volume, path):
-    return subprocess.check_output(['debugfs', '-R', 'cat ' + path, volume])
+    # debugfs prints its banner on every invocation and can return status
+    # zero for a missing file. Keep diagnostics if the lookup failed.
+    result = subprocess.run(['debugfs', '-R', 'cat ' + path, volume], capture_output=True, check=True)
+    errors = [line for line in result.stderr.splitlines() if not line.startswith(b'debugfs ')]
+    if errors:
+        raise RuntimeError(f'cannot read {path}: {errors!r}')
+    return result.stdout
 
 
 def check_cache(volume, packages=PACKAGES):
@@ -124,7 +130,9 @@ def main():
     build = commands.add_parser('image')
     for name in ('build', 'npm', 'app', 'sh', 'env'):
         build.add_argument('--' + name, type=Path, required=True)
-    build.add_argument('--esbuild', type=Path)
+    services = build.add_mutually_exclusive_group()
+    services.add_argument('--esbuild', type=Path)
+    services.add_argument('--native-build', type=Path)
     build.set_defaults(run=image)
     check = commands.add_parser('test')
     check.add_argument('--build', type=Path, required=True)

@@ -161,10 +161,14 @@ def test(args, *, exercise_projects=servers, setup=None):
         print('Both Vite development servers passed')
 
 
-def arguments(description):
+def arguments(description, *, allow_registry=False):
     parser = argparse.ArgumentParser(description=description)
     for name in ('iso', 'build', 'app'):
         parser.add_argument('--' + name, type=Path, required=True)
+    if allow_registry:
+        inputs = parser.add_mutually_exclusive_group()
+        inputs.add_argument('--registry', action='store_true', help='install the locked project from public npm')
+        inputs.add_argument('--fresh', action='store_true', help='resolve the templates without a lockfile')
     disks = parser.add_mutually_exclusive_group()
     disks.add_argument('--workspace', type=Path, help='retain the new ext2 disk at this unused path')
     disks.add_argument('--from-workspace', type=Path, help='retest servers on a copy of a retained test disk')

@@ -19,12 +19,12 @@ def registry(locked):
             if not e.get('optional') and 'integrity' in e}
 
 
-def cache_path(entry):
+def cache_path(entry, root='cache'):
     algorithm, digest = entry['integrity'].split('-', 1)
     if algorithm != 'sha512':
         raise ValueError(algorithm)
     key = base64.b64decode(digest, validate=True).hex()
-    return Path('cache/_cacache/content-v2/sha512') / key[:2] / key[2:4] / key[4:]
+    return Path(root) / '_cacache/content-v2/sha512' / key[:2] / key[2:4] / key[4:]
 
 
 def fetch(locked, store, root):
