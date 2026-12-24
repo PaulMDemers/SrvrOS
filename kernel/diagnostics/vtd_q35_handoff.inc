@@ -1,6 +1,7 @@
 /* Single-CPU Q35 only. The fixture created both predecessor pages after
  * all masters were stopped. It never ran TE, IRE or QI, published a
- * descriptor or enabled an interrupt. Only this producer can relinquish
+ * descriptor or enabled an interrupt. The exclusive cases seed
+ * completed legacy commands while all sources are off. Only this producer can relinquish
  * these particular pages. A register match alone is never a release. */
 static struct predecessor_owner {
     enum { ABSENT, PRIVATE, RELEASED, TAKEN, PUBLISHED, LOST } state;
@@ -74,8 +75,9 @@ static bool preparation_valid(void) {
     return owner.state==TAKEN && inactive_tables(owner.base+PAGE,owner.base+7);
 }
 
+static bool drain_confirmed(void);
 static bool replace_tables(void) {
-    if (owner.state!=TAKEN || !root || !equal(before) ||
+    if ((exclusive && !drain_confirmed()) || owner.state!=TAKEN || !root || !equal(before) ||
         !pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED) ||
         (root<owner.base+2*PAGE && owner.base<root+PAGES*PAGE)) return false;
     /* Consume the transfer before the first possible store. A lost

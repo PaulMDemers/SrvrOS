@@ -3981,17 +3981,21 @@ DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffu
 # Disposable one-CPU Q35 only. No diagnostic entry in a native payload.
 .PHONY: test-vtd-kernel-q35
 test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) -B -m unittest discover -s tools -p test_vtd_q35_supervisor.py
 	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
 VTD_STORAGE := build/vtd-q35/ahci.o build/vtd-q35/xhci.o
 $(VTD_STORAGE): build/vtd-q35/%.o: kernel/src/drivers/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_TRANSLATED_STORAGE -c $< -o $@
 -include $(VTD_STORAGE:.o=.d)
-build/vtd-q35/srvros.elf: build/vtd-q35/guest.o $(VTD_STORAGE) $(filter-out build/kernel/src/drivers/ahci.c.o build/kernel/src/drivers/xhci.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/vtd-q35/drain.o: kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
+build/vtd-q35/srvros.elf: build/vtd-q35/guest.o build/vtd-q35/drain.o $(VTD_STORAGE) $(filter-out build/kernel/src/drivers/ahci.c.o build/kernel/src/drivers/xhci.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=pci_init $(filter %.o,$^) -o $@
 build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
 -include build/vtd-q35/guest.d
 
 .PHONY: test-msi

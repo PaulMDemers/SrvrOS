@@ -106,8 +106,10 @@ static bool equal(const uint64_t *image) {
     return true;
 }
 #include "vtd_q35_handoff.inc"
+#include "vtd_q35_exclusive.inc"
 
 static bool stable(void) {
+    if (exclusive && !claims_held()) return false;
     if (paired && (owner.state!=PUBLISHED || !old_pages())) return false;
     return rd(0x1c)==0xc7000000 && !rd(0x34) && rd(0x20)==root && !rd(0x24) &&
         rd(0xb8)==root+PAGE+7 && !rd(0xbc) && rd(0x90)==root+2*PAGE && !rd(0x94);
@@ -127,6 +129,12 @@ static void install(void) {
     CHECK(root && root+PAGES*PAGE<0x20000000 && pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED));
     actual=pmm_phys_to_virt(root);
     CHECK(actual);
+    if (exclusive) {
+        console_printf("vtd-guest: arena=%x input0=%x output0=%x input1=%x output1=%x sata=%x usb=%x\n",
+                       root,ranges[0].mapping.physical,ranges[1].mapping.physical,
+                       ranges[2].mapping.physical,ranges[3].mapping.physical,
+                       ranges[4].mapping.physical,ranges[5].mapping.physical);
+    }
     make_image(before,false);
     make_image(after,true);
     for (unsigned i=0;i<WORDS;i++) actual[i]=before[i];
@@ -159,6 +167,7 @@ static void install(void) {
         wr(0x18,0x01000000);
     }
     CHECK(rd(0x1c)==0x41000000 && rd(0xb8)==root+PAGE+7);
+    if (exclusive) CHECK(claims_held() && drain_confirmed() && sources_off());
     wr(0x90,root+2*PAGE);
     wr(0x18,0x04000000);
     CHECK(rd(0x1c)==0x45000000 && rd(0x90)==root+2*PAGE);
@@ -169,6 +178,7 @@ static void install(void) {
     CHECK(rd(0x80)==64 && rd(0x88)==64 && equal(before));
     wr(0x18,0x06000000);
     CHECK(rd(0x1c)==0x47000000);
+    if (exclusive) CHECK(claims_held() && sources_off());
     wr(0x18,0x86000000);
     CHECK(stable() && equal(before));
     active=true;
@@ -221,9 +231,41 @@ static bool stopped(void *ctx) {
     struct endpoint *p=ctx;
     return !p->master && !p->enabled && idle(p) && grant_ok(p,targets[p->n].source);
 }
+static void wait_complete(struct endpoint *p,unsigned count);
+
+/* Submission is now closed in the broker. Keep the original mapping,
+ * handler and master enabled while the last accepted write completes.
+ * With IF clear, observe the pending MSI before allowing its one EOI. */
+static bool finish_outstanding(struct endpoint *p) {
+    if (dma_domain_state(&p->domain)!=DMA_BUSY || !(p->bar[0x98/4]&1) ||
+        !msi_live(&p->route) || !equal(before) || !stable() ||
+        dma_domain_drain(&p->domain) || dma_unmap_buffer(&p->domain,&p->output)) return false;
+    if (scenario("srvros.vtd-test=storage-halt-work")) {
+        CHECK(p->bar[0x98/4]&1);
+        console_write("vtd-guest: closing submission, final write busy, one storage flush complete\n");
+        for (;;) __asm__ volatile("cli; hlt":::"memory");
+    }
+    uint64_t limit=timer_monotonic_us()+2000000;
+    for (unsigned i=0;i<5000000;i++) {
+        if (timer_monotonic_us()>=limit || p->served!=1) return false;
+        if (!(p->bar[0x98/4]&1)) {
+            struct lapic_vector_state irq;
+            if (!lapic_vector_snapshot(targets[0].vector,&irq) || (irq.bits&~2u)) return false;
+            if (irq.bits==2) {
+                if (p->bar[0x24/4]!=0x100 || !stable() || !equal(before)) return false;
+                wait_complete(p,2);
+                return lapic_vector_snapshot(targets[0].vector,&irq) && !irq.bits &&
+                       dma_domain_state(&p->domain)==DMA_BUSY && equal(before);
+            }
+        }
+        __asm__ volatile("pause");
+    }
+    return false;
+}
 static bool drain(void *ctx) {
     struct endpoint *p=ctx;
-    if (p->n || p->served!=1 || !idle(p) || !change_master(p,false) ||
+    if (p->n || p->served!=1 || (exclusive && !finish_outstanding(p)) ||
+        !idle(p) || !change_master(p,false) ||
         !msi_switch(&p->route,p->device,false)) return false;
     p->enabled=false;
     return msi_quiesce(&p->route);
@@ -254,10 +296,10 @@ static void setup_endpoint(unsigned n) {
           VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE));
     p->bar=(volatile uint32_t *)va;
     CHECK(p->bar[0]==0x010000ed && idle(p));
-    pci_write_config32(d,0x44,0xfee00010+32*n);
-    pci_write_config32(d,0x48,0);
-    pci_write_config16(d,0x4c,0);
-    CHECK(pci_claim_open(&p->claim,&d,1));
+    if (!exclusive) {
+        program_msi(n);
+        CHECK(pci_claim_open(&p->claim,&d,1));
+    }
     const struct dma_provider io={p,grant_ok,attach,map,sync,start,drain,unmap,detach,0};
     CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
     struct msi_request r={&p->claim,targets[n],&p->ticket,p,serve,stopped};
@@ -325,9 +367,10 @@ static void run_domains(void) {
     }
     bool tables=scenario("srvros.vtd-test=loaded");
     uint64_t prior=(tables || scenario("srvros.vtd-test=inactive-queue")) ? predecessor(tables) : 0;
-    if (paired) seed_tables(!scenario("srvros.vtd-test=storage-refused"));
+    if (exclusive) exclusive_handoff();
+    else if (paired) seed_tables(!scenario("srvros.vtd-test=storage-refused"));
     if (paired) test_source_change();
-    if (paired && !take_tables()) {
+    if (paired && !exclusive && !take_tables()) {
         CHECK(scenario("srvros.vtd-test=storage-refused") && !root && owner.state==PRIVATE);
         CHECK(!take_tables() && !replace_tables() && inactive_tables(owner.base+PAGE,owner.base+7));
         console_write("vtd-guest: absent release refused, no root change or DMA\n");
@@ -375,6 +418,10 @@ static bool verify(void *ctx,const struct vtd_job *job,const struct vtd_batch *b
 }
 static bool publish(void *ctx,uint32_t tail) {
     if (ctx!=dev || tail!=128 || rd(0x88)!=64 || !equal(after)) return false;
+    if (scenario("srvros.vtd-test=storage-halt-tail")) {
+        CHECK(dev[1].bar[0x98/4]&1);
+        stall(0x88,tail,"vtd-guest: submitting tail, peer busy, two storage flushes complete\n");
+    }
     wr(0x88,tail);
     after[3*PAGE/8+8]=TOKEN;
     return !dropped;
@@ -387,8 +434,16 @@ static bool sample(void *ctx,uint64_t address,uint32_t *value) {
 }
 static void retire_first(void) {
     struct endpoint *p=dev;
+    if (exclusive) {
+        issue(p,8,false);
+        wait_complete(p,1);
+        issue(p,8,true);
+    }
+    unsigned completions=exclusive ? 2 : 1;
     CHECK(dma_domain_drain(&p->domain) && stopped(p));
-    verify_copy(p,1);
+    verify_copy(p,completions);
+    if (exclusive)
+        console_write("vtd-guest: accepted write retired, pending MSI served, final payload verified\n");
     CHECK(dma_sync_for_cpu(&p->domain,&p->input));
     CHECK(equal(before));
     /* Queue a second transfer on the peer. Start the write leg before
@@ -433,18 +488,29 @@ static void retire_first(void) {
         CHECK(msi_retire(&p->route) && p->ticket.state==VTD_CONFIRMED);
         retired=true;
         CHECK(dma_unmap_buffer(&p->domain,&p->input) && dma_unmap_buffer(&p->domain,&p->output));
-        CHECK(dma_domain_close(&p->domain) && pci_claim_release(&p->claim));
+        CHECK(dma_domain_close(&p->domain));
+        if (exclusive) CHECK(pci_claim_quarantine(&p->claim) && !pci_claim_release(&p->claim));
+        else CHECK(pci_claim_release(&p->claim));
         for (unsigned i=0;i<2;i++) CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_FREE));
         console_write("vtd-guest: selective invalidation confirmed, handler retired and both frames released\n");
     }
     CHECK(dev[1].bar[0x98/4]&1);
     wait_complete(dev+1,2);
     verify_copy(dev+1,2);
-    CHECK(p->served==1 && stopped(p) && stable());
+    CHECK(p->served==completions && stopped(p) && stable());
     struct lapic_vector_state irq;
     CHECK(lapic_vector_snapshot(targets[0].vector,&irq) && !irq.bits);
     CHECK(lapic_vector_snapshot(targets[1].vector,&irq) && !irq.bits);
     for (unsigned i=2;i<4;i++)
         CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_DMA_PINNED));
     console_write("vtd-guest: peer DMA spanned retirement, second MSI handled and both vectors idle\n");
+}
+
+static void check_exclusion(void) {
+    CHECK(stable() && storage_live() && equal(after) && stopped(dev));
+    CHECK(pci_claim_state(&dev[0].claim)==PCI_QUARANTINED && !msi_live(&dev[0].route));
+    competing_client();
+    CHECK(!pci_claim_release(&dev[0].claim) && !msi_switch(&dev[0].route,edu[0],true));
+    CHECK(stopped(dev) && msi_live(&dev[1].route) && dev[1].served==2 && equal(after));
+    console_write("vtd-guest: retired source still fenced, peer MSI and storage preserved\n");
 }

@@ -42,13 +42,24 @@ static bool pair(struct pro112_drain *d,unsigned reg,uint64_t *out) {
 static bool frame(struct pro112_drain *d,struct pro112_drain_frame *s) {
     uint64_t cap,ecap,q;
     bool vm=emulated(d);
+#ifdef PRO112_DRAIN_GUEST
+    /* The 48-bit guest created an adjacent pair in its own pinned RAM.
+     * Keep the 39-bit qtest and native inventories fixed. */
+    uint64_t ir=d->io.predecessor;
+    if (!vm || !d->io.replay_commands || !ir || (ir&4095) || ir+8192>=0x20000000) return false;
+    uint64_t expected_cap=0x80d2008c222f0606ull,rt=ir+4096;
+    ir+=7;
+#else
+    uint64_t expected_cap=vm?0x80d2008c22260206ull:0x00d2008020660462ull;
+    uint64_t rt=vm?0x1800000:0x7af7b000,ir=vm?0x1801007:0x7af7a007;
+#endif
     /* Legacy version, DRD/DWD, IRO and both latched pointers must match
      * before reading the command registers. Never follow a table pointer. */
     return check(d,0x1c,STATUS) && check(d,0,0x10) &&
-        pair(d,8,&cap) && cap==(vm?0x80d2008c22260206ull:0x00d2008020660462ull) &&
+        pair(d,8,&cap) && cap==expected_cap &&
         pair(d,16,&ecap) && ecap==(vm?0xf00f4a:0xf010da) &&
-        pair(d,0x20,&s->root) && s->root==(vm?0x1800000:0x7af7b000) &&
-        pair(d,0xb8,&s->irta) && s->irta==(vm?0x1801007:0x7af7a007) &&
+        pair(d,0x20,&s->root) && s->root==rt &&
+        pair(d,0xb8,&s->irta) && s->irta==ir &&
         check(d,0x34,0) && pair(d,0x80,&q) && !q && pair(d,0x88,&q) && !q &&
         pair(d,0x90,&q) && !q && (vm || read32(d,0x64,&s->pmen)) &&
         pair(d,0x28,&s->context) && pair(d,vm?0xf8:IOTLB,&s->iotlb) &&

@@ -64,7 +64,7 @@ static void bind_storage(void) {
         struct controller *p=&disks[i];
         p->n=i;
         p->binding=(struct storage_binding){controller[i],&p->domain,&p->pool};
-        CHECK(pci_claim_open(&p->claim,&p->binding.device,1));
+        if (!exclusive) CHECK(pci_claim_open(&p->claim,&p->binding.device,1));
         const struct dma_provider io={p,storage_guard,storage_attach,storage_map,no_streaming,
             storage_start,retain_storage,retain_pool,retain_storage,share_pool};
         CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
@@ -127,5 +127,23 @@ static void start_storage(void) {
         CHECK(block_read(disks[n].disk,2048,sector,512));
         for (unsigned i=0;i<512;i++) CHECK(sector[i]==(uint8_t)(n*51+i*17+23));
     }
+    if (recovery) {
+        /* Independent boot. Read the *prior* disks before any test write. */
+        unsigned flushed=scenario("srvros.vtd-test=storage-recover-2") ? 2 :
+                         scenario("srvros.vtd-test=storage-recover-1") ? 1 : 0;
+        for (unsigned n=0;n<2;n++) for (unsigned phase=0;phase<3;phase++) {
+            CHECK(block_read(disks[n].disk,4096+512*phase,sector,512));
+            for (unsigned i=0;i<512;i++) {
+                unsigned expected=n ? i*31+phase+113 : phase<flushed ? i*73+phase+17 : 0;
+                CHECK(sector[i]==(uint8_t)expected);
+            }
+        }
+        CHECK(storage_live() && equal(before) && stable());
+        console_printf("vtd-guest: recovery verified both disks, flushed=%u, no guest writes\n",
+                       (uint64_t)flushed);
+        finish(true);
+    }
     check_storage(0);
 }
+
+static struct pci_claim *disk_claim(unsigned n) { return &disks[n].claim; }

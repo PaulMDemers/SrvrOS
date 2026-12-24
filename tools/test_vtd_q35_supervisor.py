@@ -1,0 +1,105 @@
+"""Negative controls for the independent guest observer. No VM or host disk."""
+import unittest
+
+import vtd_q35_supervisor as monitor
+
+
+class MemoryDisk:
+    def __init__(self, usb, flushed):
+        self.name = "USB" if usb else "SATA"
+        self.data = bytearray((8 if usb else 16)*1024*1024)
+        for i in range(512):
+            self.data[2048+i] = (17*i+(74 if usb else 23)) % 256
+            for phase in range(3 if usb else flushed):
+                value = 31*i+113 if usb else 73*i+17
+                self.data[4096+512*phase+i] = (phase+value) % 256
+
+    def read_bytes(self):
+        return self.data
+
+
+class Recovery(unittest.TestCase):
+    def test_entire_disk_and_flush_boundary(self):
+        sata, usb = MemoryDisk(False, 2), MemoryDisk(True, 0)
+        monitor.disks(sata, usb, 2)
+        with self.assertRaises(RuntimeError):
+            monitor.disks(sata, usb, 0)
+        for disk, byte in ((sata, 4096), (sata, 5120), (usb, 2048), (usb, -1)):
+            disk.data[byte] ^= 1
+            with self.assertRaises(RuntimeError):
+                monitor.disks(sata, usb, 2)
+            disk.data[byte] ^= 1
+
+    def test_guest_must_stop_at_expected_boundary(self):
+        for flushed, message in monitor.HALTS.values():
+            rows = ["cold remapper verified twice", "adjacent root and IRTA", "nine PCI functions reserved"]
+            if flushed:
+                rows += ["fresh global read and write drain", "released predecessor replaced once",
+                         "four-level translation", "storage phase 0", "distinct DMA payloads"]
+            if flushed == 2:
+                rows += ["accepted write retired", "storage phase 1"]
+            rows.append(message)
+            log = "".join("vtd-guest: "+row+"\n" for row in rows)
+            monitor.halted(log, flushed, message)
+            for bad in (log+log, log.replace(rows[1], ""), log.replace(rows[0], rows[1]),
+                        log+"vtd-guest: result=pass\n", log+"vtd-guest: storage phase 2\n",
+                        "vtd-guest: refused\n"+log, log.replace(message, "stopped")):
+                with self.assertRaises(RuntimeError):
+                    monitor.halted(bad, flushed, message)
+
+    def test_inactive_hardware(self):
+        base = 0x100000
+        regs = {0x1c: 0x41000000, 0x20: base+4096, 0xb8: base+7, 0x2c: 0x28000000,
+                0xfc: 0x12030000, 0x34: 0, 0x80: 0, 0x88: 0, 0x90: 0}
+
+        class Reader:
+            image = 0
+
+            def command(self, op, address, *size):
+                if op == "read" and (address, size) == (base, (8192,)):
+                    return self.image
+                if op not in ("readl", "readq"):
+                    raise AssertionError("unexpected observer operation")
+                return regs[address-monitor.VTD]
+
+        reader = Reader()
+        self.assertEqual(monitor.observe(reader, False), (base, bytes(8192)))
+        for reg in regs:
+            regs[reg] ^= 1
+            with self.assertRaises(RuntimeError):
+                monitor.observe(reader, False)
+            regs[reg] ^= 1
+        reader.image = 1
+        with self.assertRaises(RuntimeError):
+            monitor.observe(reader, False)
+
+    def test_revoked_context_wait_and_peer(self):
+        import struct
+        base, page = 0x100000, monitor.PAGE
+        image = bytearray(21*page)
+
+        def put(offset, *values):
+            struct.pack_into("<"+"Q"*len(values), image, offset, *values)
+
+        put(0, base+0x4001)
+        put(0x1010, 0x620001, 0x40038)
+        put(0x2000, 0x11, 0, 0xd2, 0, 4, 0, 0x5149444e00000065, base+0x3000,
+            0x3000010031, 0, 0x100e2, 0, 0x14, 0, 0x5149445200000065, base+0x3040)
+        put(0x3000, 0x5149444e)
+        put(0x3040, 0x51494452)
+        for context, domain, start, pages in ((0x4380, 2, 9, 2), (0x4fa0, 3, 13, 4), (0x4a00, 4, 17, 64)):
+            top = start*page
+            put(context, base+top+1, domain*256+2)
+            for i, offset in enumerate((0, 0x1000, 0x2010)):
+                put(top+offset, base+top+(i+1)*page+3)
+            for i in range(pages):
+                put(top+3*page+i*8, domain*0x100000+i*page+(i+1 if domain == 2 else 3))
+        monitor.tables(image, base, True)
+        for offset in (0, 0x1000, 0x1010, 0x2050, 0x3040, 0x4300, 0x4380, 0x8000, 0xc000, 0x14000):
+            image[offset] ^= 1
+            with self.assertRaises(RuntimeError):
+                monitor.tables(image, base, True)
+            image[offset] ^= 1
+        put(0x14000, 0x200003)
+        with self.assertRaises(RuntimeError):
+            monitor.tables(image, base, True)

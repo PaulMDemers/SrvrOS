@@ -12,7 +12,7 @@
 extern void __real_pci_init(void);
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 static const struct pci_device *edu[2],*controller[2];
-static bool storage,extra_port,paired;
+static bool storage,extra_port,paired,exclusive,recovery;
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
     outl(0xf4,ok?0x10:0x11);
@@ -95,11 +95,18 @@ void __wrap_pci_init(void) {
     __real_pci_init();
     __asm__ volatile("cli":::"memory");
     extra_port=scenario("srvros.vtd-test=storage-extra");
-    paired=scenario("srvros.vtd-test=storage-master") || scenario("srvros.vtd-test=storage-intx") ||
+    recovery=scenario("srvros.vtd-test=storage-recover-0") || scenario("srvros.vtd-test=storage-recover-1") ||
+        scenario("srvros.vtd-test=storage-recover-2");
+    exclusive=scenario("srvros.vtd-test=storage-exclusive") || scenario("srvros.vtd-test=storage-stale") ||
+        scenario("srvros.vtd-test=storage-unreleased") || scenario("srvros.vtd-test=storage-claim-loss") ||
+        scenario("srvros.vtd-test=storage-drain-lost") || scenario("srvros.vtd-test=storage-tail-lost") ||
+        scenario("srvros.vtd-test=storage-halt-drain") || scenario("srvros.vtd-test=storage-halt-tail") ||
+        scenario("srvros.vtd-test=storage-halt-work");
+    paired=exclusive || scenario("srvros.vtd-test=storage-master") || scenario("srvros.vtd-test=storage-intx") ||
            scenario("srvros.vtd-test=storage-msi") || scenario("srvros.vtd-test=storage-refused") || scenario("srvros.vtd-test=storage-released") ||
            scenario("srvros.vtd-test=storage-interrupted") || scenario("srvros.vtd-test=storage-drift");
-    storage=paired || extra_port || scenario("srvros.vtd-test=storage") || scenario("srvros.vtd-test=storage-lost");
-    dropped=scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
+    storage=recovery || paired || extra_port || scenario("srvros.vtd-test=storage") || scenario("srvros.vtd-test=storage-lost");
+    dropped=scenario("srvros.vtd-test=storage-tail-lost") || scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
     bool run=retire || scenario("srvros.vtd-test=domains") ||
@@ -108,6 +115,7 @@ void __wrap_pci_init(void) {
     if (run) run_domains();
     if (retire) retire_first();
     if (storage) check_storage(2);
+    if (exclusive) check_exclusion();
     if (paired) {
         CHECK(owner.state==PUBLISHED && !take_tables() && !replace_tables() && old_pages());
         console_write("vtd-guest: inherited pages unchanged and pinned after storage and MSI retirement\n");

@@ -11,6 +11,9 @@ struct pro112_drain_io {
 #ifdef PRO112_DRAIN_TEST
     bool (*write)(void *,unsigned,uint32_t);
     bool q35, replay_commands;
+#ifdef PRO112_DRAIN_GUEST
+    uint32_t predecessor; /* Guest allocation, never obtained from MMIO. */
+#endif
 #endif
 };
 struct pro112_drain_frame {

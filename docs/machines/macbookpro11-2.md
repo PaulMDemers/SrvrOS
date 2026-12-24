@@ -10,6 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Q35 ownership, retirement and recovery · 24 December 2026
+
+All 26 SrvrOS guest cases and four supervisor tests passed.
+The [SrvrOS guest and external supervisor](macbookpro11-2-bcm4360-reset-trial.md#exclusive-handoff-and-external-recovery-in-q35--24-december-2026)
+reserve all nine PCI functions in the guest before accepting a released
+remapper. The guest confirms a fresh read and write drain, then enables
+four-level translation and interrupt remapping before enabling bus
+masters. During retirement it finishes the last accepted device write,
+services its pending MSI and verifies the data before removing mappings.
+The source stays fenced while another endpoint, SATA and USB continue.
+
+Three forced CPU stops cover the global drain, outstanding device work
+and the selective queue notification. The external observer saw the
+last device write reach its destination while the CPU was halted.
+Each recovery boot used the original disposable disks. The guest
+drivers and host comparisons agreed on zero, one or two completed
+SATA flushes and an unchanged USB image. Eleven altered traces were
+refused. Native inventory machine code matched the preceding build.
+Tested with main through #743, SrvrPorts
+`6dceca0e9`, SrvrApps `6815962d0` and SrvrUI `290014624`.
+
+**Mac status unchanged.** Release `5f4d2c76ac245678` remains the last
+physical run. No trial is outstanding. Q35 controls its predecessor
+and destroys the entire virtual machine on failure. The Mac still
+needs a verifiable firmware release, protection for every requester
+and interrupt path including shared GSI 18, retirement of earlier DMA
+and an independent module recovery path. Preserve Ubuntu, SATA, USB,
+the recovery release and the read-only remapper policy. No attachment.
+
 ### Fenced command inventory verified · 24 December 2026
 
 Release `5f4d2c76ac245678` returned to Ubuntu. All 26 receipts and the

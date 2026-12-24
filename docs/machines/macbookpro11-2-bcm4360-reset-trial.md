@@ -791,8 +791,9 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in seventeen
-single-CPU guests. The [runner](../../tools/test_vtd_kernel_q35.py)
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in the original seventeen
+single-CPU cases and the [nine ownership cases](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026).
+The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
 different physical backing in every domain. The opt-in driver objects
@@ -1775,6 +1776,92 @@ equivalent verified recovery mechanism on this Mac. Before allowing a
 physical drain, establish continuous ownership, preserve SATA, USB and
 shared GSI 18, and provide independent recovery for a stalled access.
 Keep the WLAN fence and page holds in place through any uncertain result.
+
+#### Exclusive handoff and external recovery in Q35 · 24 December 2026
+
+**Scope.** A single SrvrOS CPU, a cooperative predecessor, two EDU
+endpoints and disposable SATA and USB disks. No assigned devices.
+Run `make test-vtd-kernel-q35` with QEMU 10.2.1, OVMF, Limine and FAT
+tools. The additional cases require the QEMU trace events named in
+[the trace verifier](../../tools/vtd_q35_trace.py). A missing event or
+different output format requires review. To repeat just the new cases
+after building the guest, run
+
+```sh
+python3 -B tools/test_vtd_kernel_q35.py qemu-system-x86_64 build/vtd-q35/srvros.elf \
+    storage-exclusive storage-stale storage-unreleased storage-claim-loss \
+    storage-drain-lost storage-tail-lost storage-halt-drain storage-halt-work storage-halt-tail
+```
+
+**Ownership.** The [guest](../../kernel/diagnostics/vtd_q35_exclusive.inc)
+turns off all nine bus masters. It reserves the four active requesters
+separately and quarantines the five others as a group. Duplicate claims
+using copies of the PCI descriptors must fail. Attempts to change the
+retiring endpoint's Command and MSI via byte, halfword and word writes
+must leave the device unchanged. Repeat after retirement. A successful
+retirement frees two data pages and keeps the PCI source quarantined
+and the vector reserved for the rest of this boot.
+
+The fixture allocates its own adjacent predecessor pages and creates the
+observed command pair. Only the fixture can release those pages. Require
+a single fresh DR+DW command and two matching completion observations
+under the claims before replacing either pointer. The 48-bit guest uses
+its own capabilities and allocated addresses. The Pro's read-only
+diagnostic and 39-bit qtest retain their separate profiles. Missing
+release, lost claim, stale completion and lost store reply all stop
+before replacement or storage startup. A lost queue reply later in the
+run keeps the requester and both data pages quarantined.
+
+**Outstanding work.** The test enters the DMA broker's drain callback
+with the retiring EDU's final write busy. Reject a second drain and
+early unmap. Keep the original translation and handler until the device
+finishes and vector 97 is pending in the local APIC. Allow service,
+verify the EOI, disable the source and compare the whole output page.
+Only then clear the nine retiring words. Verify a separate read and
+write on the surviving EDU across the queue operation. Its vector 98
+and both storage domains stay live.
+
+The host checks QEMU's control writes starting at the nine-device stop
+sequence. It compares the order of PCI and VT-d stores, interrupt and
+translation enablement, both invalidation batches and their wait tokens.
+It checks each traced DMA translation against the guest allocations and
+each remapped MSI request and result. Reject extra I/O APIC writes,
+faults, resets or unexpected control changes. Eleven changed recordings
+exercise temporary enable and restore, late traffic, missing or changed
+drains, bad addresses, interrupt changes and truncation. This covers the
+selected events in this model. It cannot observe untraced firmware,
+cache or physical interconnect activity.
+
+**Loss of guest progress.** The [external supervisor](../../tools/vtd_q35_supervisor.py)
+arms a 1.5-second host timer at the last progress report. The guest
+disables interrupts and halts without reporting an outcome. The host
+reads the unit and guest RAM twice, 250 ms apart. It checks the entire
+arena against the appropriate predecessor or four-level layout. It
+requires termination by the outside timer in under three seconds.
+
+| Last guest progress | Independent observation | Flushed SATA sectors |
+| --- | --- | --- |
+| Before the global drain store | Fresh completion, old root and IRTA unchanged, two blank pages | 0 |
+| Final write busy during drain | Original mappings and interrupt entries intact, last output word changed from zero to its expected value, interrupt cause pending | 1 |
+| Before the selective queue notification | Head and tail advanced, wait token present, retired mappings and interrupt entry absent, peer transfer completed | 2 |
+
+The host prepares a second boot disk and firmware variables before
+starting each trial. After destroying the stalled VM it compares every
+byte on both disks, boots a new VM with the same data disks and checks
+all three sectors on each through the SrvrOS drivers. Compare both
+whole images again. No reseeding, repair or retry is allowed.
+In the full run the host measured 1.524, 1.523 and 1.530 seconds
+respectively from progress detection to process exit. These are VM
+observations. They exclude startup, detection latency and the time
+needed to boot recovery.
+
+**Physical boundary.** The VM can destroy the entire DMA fabric and
+restart from new RAM. A halted guest CPU leaves its devices running
+until then. The Mac still needs a verified release from firmware,
+continuous protection of all requesters and GSI 18, proof of device
+and fabric retirement, and an independent recovery trigger with
+verified module reset scope. The guest cannot establish those facts
+on the Mac. Keep the native remapper read-only and WLAN unattached.
 
 #### Ubuntu peer inventory and reset scope
 
