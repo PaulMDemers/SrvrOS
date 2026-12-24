@@ -6,7 +6,7 @@ import struct
 import unittest
 import shutil,subprocess,tempfile
 from exfat_test_image import ExfatFixture
-from mk_exfat_image import file_entry, ascii_upcase_table, checksum32, write_boot_regions
+from mk_exfat_image import bundle_directory, CLUSTER_SIZE, file_entry, ascii_upcase_table, checksum32, write_boot_regions
 
 
 def folded_sum(data, bits=16):
@@ -64,6 +64,17 @@ def verify_upcase(table, expected):
 
 
 class GeneratorTests(unittest.TestCase):
+    def test_package_directory_cluster_boundary(self):
+        # 42 three-entry sets leave just two slots in the first cluster.
+        files = []
+        children = [(f"pkg{i:02}", b"x") for i in range(43)]
+        bundle_directory(children, lambda size: 5 + len(files), files, "node_modules")
+        directory = files[-1][1]
+        self.assertEqual(len(directory), 2 * CLUSTER_SIZE)
+        self.assertEqual(directory[CLUSTER_SIZE - 64:CLUSTER_SIZE:32], b"\x01\x01")
+        self.assertEqual(verify_entry(directory[CLUSTER_SIZE:CLUSTER_SIZE + 96]), "pkg42")
+        self.assertEqual(directory[CLUSTER_SIZE + 96], 0)
+
     def test_boot_regions(self):
         for shift in range(9,13):
             data=bytearray(24*(1<<shift));data[:3]=b'\xeb\x76\x90'

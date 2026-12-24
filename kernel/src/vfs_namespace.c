@@ -217,6 +217,7 @@ static int64_t storage_name(const char *path,char *out,size_t capacity,const cha
     if(links) {
         const char *target=links(out,follow_final);
         if(!target) { out[0]=0;return SRV_ERR_NOENT; }
+        if(!*target) { out[0]=0;return SRV_ERR_LOOP; }
         if(target!=out) {
             size_t n=0;
             while(n<capacity && target[n]) n++;

@@ -4,6 +4,8 @@
 #include <string.h>
 #define SRVROS_PROCESS_HOST_TEST
 #include "../kernel/src/process.c"
+/* This fixture never creates heap-backed watch streams. */
+void kfree(void *p) { (void)p;assert(0); }
 static struct process *subject;
 static uint64_t tested;
 static unsigned hook,release_wakes;

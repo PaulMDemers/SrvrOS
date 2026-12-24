@@ -58,6 +58,7 @@ struct process *process_current(void){return (struct process *)&stack_process;}
 bool process_should_exit_current(void){return false;}
 bool process_signal_pending_current(void){return false;}
 void process_file_poll_wake(void){}
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 uint64_t scheduler_current_thread_id(void){return 1;}
 void scheduler_yield(void){test_time+=10000;}
 static scheduler_thread_fn resident_thread;

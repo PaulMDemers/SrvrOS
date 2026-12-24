@@ -1,3 +1,7 @@
+/* The native bootstrap compiler uses the self-contained sibling loader. */
+#if !defined(__TINYC__) && !defined(SRVROS_BOOTSTRAP_LOADER)
+#include "sdk_loader.inc"
+#else
 /* Trusted x86-64 ET_DYN modules for statically linked hosts. Resolve
  * sibling libraries eagerly, without host exports or system search paths. */
 #include <dlfcn.h>
@@ -651,3 +655,5 @@ int dladdr(const void *addr, Dl_info *info) {
     info->dli_saddr = 0;
     return 1;
 }
+
+#endif

@@ -12,7 +12,7 @@
 #define PTHREAD_DEFAULT_STACK_SIZE (2 * 1024 * 1024)
 #define SRVROS_MAIN_STACK_TOP 0x1000000ull
 #define SRVROS_DYNAMIC_STACK_TOP 0x0ffff000ull
-#define PTHREAD_MAX_RECORDS 16
+#define PTHREAD_MAX_RECORDS SRV_WORKER_THREADS_MAX
 #define PTHREAD_TICKS_PER_SECOND 100
 #define PTHREAD_NAME_CAPACITY 16
 
@@ -43,7 +43,7 @@ struct pthread_start_record {
     void *(*start_routine)(void *);
     void *arg;
     void *stack;
-    size_t stack_size;
+    size_t stack_size, guard_size;
     int owns_stack;
     int detachstate;
     struct pthread_record *record;
@@ -172,7 +172,8 @@ static void pthread_record_cleanup(struct pthread_record *record) {
     *record = (struct pthread_record){0};
     unlock_records();
     if (initial) return; /* Kernel still owns last-thread cleanup. */
-    if (start.owns_stack) munmap(start.stack, start.stack_size);
+    if (start.owns_stack)
+        munmap((char *)start.stack-start.guard_size,start.stack_size+start.guard_size);
 }
 
 static void pthread_record_unclaim(struct pthread_record *record) {
@@ -209,6 +210,10 @@ static void pthread_reap_detached(void) {
     pthread_create_trace("pthread-reap-records",0);
 }
 
+/* C-only static links need no C++ runtime. */
+extern void __srvros_cxx_tls_drain(void) __attribute__((weak));
+extern void __srvros_dl_thread_exit(void) __attribute__((weak));
+
 static void pthread_run_destructors(void) {
     /* A destructor may reinstall its value. Clear before calling it and make
      * the mandated bounded number of passes, without holding the key lock. */
@@ -225,6 +230,8 @@ static void pthread_run_destructors(void) {
             if(value && destructor) { called=1;destructor(value); }
         }
         if(!called) break;
+        /* A key destructor can itself initialize a thread_local object. */
+        if (__srvros_cxx_tls_drain) __srvros_cxx_tls_drain();
     }
 }
 
@@ -252,6 +259,7 @@ int pthread_create(pthread_t *thread,
     int detachstate = PTHREAD_CREATE_JOINABLE;
     void *stack = 0;
     int owns_stack = 1;
+    size_t guard = attr ? attr->guardsize : 4096;
     if (attr != 0) {
         if (attr->stacksize < PTHREAD_STACK_MIN ||
             (attr->detachstate != PTHREAD_CREATE_JOINABLE &&
@@ -264,17 +272,19 @@ int pthread_create(pthread_t *thread,
             stack_size = attr->stacksize;
             if (!pthread_stack_valid(stack, stack_size)) return EINVAL;
             owns_stack = 0;
+            guard = 0; /* The caller owns the entire supplied range. */
         } else {
             stack_size = attr->stacksize > stack_size ? attr->stacksize : stack_size;
         }
     }
 
     if (stack == 0) {
-        if (stack_size > SIZE_MAX - 4095) return EINVAL;
+        guard = (guard + 4095) & ~(size_t)4095;
+        if (stack_size > SIZE_MAX - guard - 4095) return EINVAL;
         stack_size = (stack_size + 4095) & ~(size_t)4095;
         pthread_create_trace("pthread-stack-map",1);
         stack = mmap(0,
-            stack_size,
+            stack_size + guard,
             PROT_READ | PROT_WRITE,
             MAP_PRIVATE | MAP_ANONYMOUS,
             -1,
@@ -283,8 +293,13 @@ int pthread_create(pthread_t *thread,
         if (stack == MAP_FAILED) {
             return ENOMEM;
         }
+        if (guard && mprotect(stack, guard, PROT_NONE)) {
+            munmap(stack, stack_size + guard);
+            return ENOMEM;
+        }
+        stack = (char *)stack + guard;
         if (!pthread_stack_valid(stack, stack_size)) {
-            munmap(stack, stack_size);
+            munmap((char *)stack - guard, stack_size + guard);
             return EINVAL;
         }
     }
@@ -295,6 +310,7 @@ int pthread_create(pthread_t *thread,
         .stack = stack,
         .stack_size = stack_size,
         .owns_stack = owns_stack,
+        .guard_size = guard,
         .detachstate = detachstate,
     };
 
@@ -302,7 +318,7 @@ int pthread_create(pthread_t *thread,
     struct pthread_record *record = pthread_record_alloc(&initial);
     pthread_create_trace("pthread-record-claim",0);
     if (record == 0) {
-        if (owns_stack) munmap(stack, stack_size);
+        if (owns_stack) munmap((char *)stack - guard, stack_size + guard);
         return EAGAIN;
     }
     struct pthread_start_record *start = record->start;
@@ -399,7 +415,9 @@ void pthread_exit(void *value_ptr) {
         __atomic_store_n(frame->control, 0, __ATOMIC_RELEASE);
         (void)srv_futex_wake((uint32_t *)frame->control, UINT64_MAX);
     }
+    if (__srvros_cxx_tls_drain) __srvros_cxx_tls_drain();
     pthread_run_destructors();
+    if (__srvros_dl_thread_exit) __srvros_dl_thread_exit();
     srv_thread_exit((uint64_t)(uintptr_t)value_ptr);
     /* The initial kernel continuation returns only after the last worker has
      * retired. POSIX last-thread termination runs process exit handlers. */
@@ -476,6 +494,7 @@ int pthread_attr_init(pthread_attr_t *attr) {
         return EINVAL;
     }
     attr->detachstate = PTHREAD_CREATE_JOINABLE;
+    attr->guardsize = 4096;
     attr->stacksize = PTHREAD_DEFAULT_STACK_SIZE;
     attr->stackaddr = 0;
     return 0;
@@ -499,6 +518,18 @@ int pthread_attr_setdetachstate(pthread_attr_t *attr, int detachstate) {
         return EINVAL;
     }
     attr->detachstate = detachstate;
+    return 0;
+}
+
+int pthread_attr_getguardsize(const pthread_attr_t *attr, size_t *size) {
+    if (!attr || !size) return EINVAL;
+    *size = attr->guardsize;
+    return 0;
+}
+
+int pthread_attr_setguardsize(pthread_attr_t *attr, size_t size) {
+    if (!attr || size > UINT_MAX - 4095u) return EINVAL;
+    attr->guardsize = (unsigned)size;
     return 0;
 }
 
@@ -566,6 +597,7 @@ int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr) {
         /* The child can enter before its parent publishes the pthread record.
          * The trampoline installs this pointer before calling user code. */
         if (self_start != NULL) {
+            attr->guardsize = self_start->guard_size;
             attr->stackaddr = self_start->stack;
             attr->stacksize = self_start->stack_size;
             attr->detachstate = __atomic_load_n(&self_start->detachstate, __ATOMIC_ACQUIRE);
@@ -595,6 +627,7 @@ int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr) {
     }
     attr->detachstate = __atomic_load_n(&record->start->detachstate, __ATOMIC_ACQUIRE);
     attr->stacksize = record->start->stack_size;
+    attr->guardsize = record->start->guard_size;
     attr->stackaddr = record->start->stack;
     unlock_records();
     return 0;

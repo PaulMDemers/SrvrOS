@@ -11,6 +11,10 @@ _start:
     je 1f
     mov %rdx, environ(%rip)
 1:
+#ifdef SRVROS_DYNAMIC_START
+    lea __srvros_elf_start(%rip), %rdi
+    call __srvros_dl_start
+#endif
     call __srvros_run_init_array
     mov 0(%rsp), %rdi
     mov 8(%rsp), %rsi

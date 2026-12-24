@@ -967,7 +967,8 @@ WPE's GLib launcher requests `SOCK_SEQPACKET`. The guest-verified SrvrOS
 pair now provides records up to 4096 bytes with four descriptor attachments
 per record. WPE's receiver allows up to 254 attachments. The actual Web/UI
 process exchange and its attachment budget still need qualification.
-SrvrOS `mmap` also rejects `MAP_SHARED`. UI frame release versus publication
+SrvrOS now supports [shared regular-file mappings](posix-supported-profile.md#shared-regular-file-mappings).
+Anonymous shared mappings remain unsupported. UI frame release versus publication
 continues to require explicit outcome and cancellation design.
 [Pinned GLib launcher](https://github.com/WebKit/WebKit/blob/wpewebkit-2.54.2/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp#L112)
 

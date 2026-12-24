@@ -45,6 +45,7 @@ void scheduler_wake_all(struct scheduler_wait_queue *q) {
     }
     if(q==&write_wait_queue)write_wakes++;
 }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) {}
 void console_printf(const char *fmt,...) { (void)fmt; }
 void kfree(void *p) { free(p); }
@@ -767,10 +768,28 @@ static void mss_syn_wire(void) {
     assert(last_length==58 && c->local_seq==seq && read_be16(last_frame+56)==1400);
 }
 
+static void ephemeral_listeners(void) {
+    struct tcp_connection *c = connected();
+    next_client_port = c->local_port;
+    uint64_t first = net_listen(0);
+    uint32_t ip;
+    uint16_t port, other;
+    assert((int64_t)first > 0 && !net_sockname(first, &ip, &port));
+    assert(port == c->local_port + 1);
+    next_client_port = port;
+    uint64_t second = net_listen_with_ttl(0, 42);
+    assert((int64_t)second > 0 && !net_sockname(second, &ip, &other));
+    assert(other == port + 1 && find_listener(second)->ipv4_ttl == 42);
+    assert(!net_close(first) && !net_close(second));
+    next_client_port = port;
+    assert(allocate_tcp_port() == port);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
+    else if(!strcmp(argv[1],"ephemeral")) ephemeral_listeners();
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

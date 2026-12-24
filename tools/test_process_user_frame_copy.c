@@ -53,7 +53,7 @@ bool vmm_copy_user_frame_current(uint64_t root,uint64_t dst,const struct user_fr
     memcpy(destination_bytes+4080,source->bytes,length);return true;
 }
 static void setup(struct process *p) {
-    free(p->mappings);memset(p,0,sizeof(*p));p->mappings=calloc(PROCESS_MAX_MAPPINGS,sizeof(*p->mappings));assert(p->mappings);p->allocated=p->active=true;p->image_generation=1;p->address_space=0x2000;
+    free(p->mappings);memset(p,0,sizeof(*p));p->mappings=calloc(PROCESS_BASE_MAPPINGS,sizeof(*p->mappings));assert(p->mappings);p->allocated=p->active=true;p->image_generation=1;p->address_space=0x2000;
     p->kernel_stack_physical=0x4000000;p->kernel_stack_frames=32;
     p->kernel_stack=pmm_phys_to_virt(p->kernel_stack_physical);p->kernel_stack_top=(uint64_t)p->kernel_stack+PROCESS_KERNEL_STACK_SIZE;
     p->mapping_count=2;p->mappings[0]=(struct process_mapping){0x1000,0x8000,VMM_PAGE_USER|VMM_PAGE_WRITABLE|VMM_PAGE_NO_EXECUTE};
@@ -104,7 +104,7 @@ int main(void) {
     test_flags=0x200;refused(p,&frame,&source);test_flags=0;
     p->killed=true;refused(p,&frame,&source);p->killed=false;p->exiting=true;refused(p,&frame,&source);p->exiting=false;
     p->main_thread_exited=true;refused(p,&frame,&source);p->main_thread_exited=false;
-    p->mapping_count=PROCESS_MAX_MAPPINGS+1;refused(p,&frame,&source);p->mapping_count=2;
+    p->mapping_count=PROCESS_BASE_MAPPINGS+1;refused(p,&frame,&source);p->mapping_count=2;
     p->mappings[1].virtual_address=0x1000;refused(p,&frame,&source);p->mappings[1].virtual_address=0x2000;
     p->mappings[1].physical_address=0x8000;refused(p,&frame,&source);p->mappings[1].physical_address=0x9000;
     p->mappings[2]=(struct process_mapping){0x5000,0x8000,VMM_PAGE_USER|VMM_PAGE_WRITABLE};p->mapping_count=3;
@@ -139,29 +139,42 @@ int main(void) {
     for(unsigned i=0;i<32;i++)assert(source.bytes[i]==(uint8_t)(i+1));
     for(unsigned i=32;i<sizeof(source.bytes);i++)assert(!source.bytes[i]);
     /* At most four complete mapping scans run with IRQs excluded for a
-     * two-page frame: 4 * PROCESS_MAX_MAPPINGS = 262144 record visits.
+     * two-page frame: 4 * PROCESS_BASE_MAPPINGS = 262144 record visits.
      * This correctness test does not measure maximum guest latency. */
-    for(uint64_t i=0;i<PROCESS_MAX_MAPPINGS;i++)
+    for(uint64_t i=0;i<PROCESS_BASE_MAPPINGS;i++)
         p->mappings[i]=(struct process_mapping){0x10000000ull+i*4096,0x20000000ull+i*4096,
             VMM_PAGE_USER|VMM_PAGE_WRITABLE|VMM_PAGE_NO_EXECUTE};
-    p->mapping_count=PROCESS_MAX_MAPPINGS;
-    p->mappings[PROCESS_MAX_MAPPINGS-3]=(struct process_mapping){0x1000,0x8000,
+    p->mapping_count=PROCESS_BASE_MAPPINGS;
+    p->mappings[PROCESS_BASE_MAPPINGS-3]=(struct process_mapping){0x1000,0x8000,
         VMM_PAGE_USER|VMM_PAGE_WRITABLE|VMM_PAGE_NO_EXECUTE};
-    p->mappings[PROCESS_MAX_MAPPINGS-2]=(struct process_mapping){0x2000,0x9000,
+    p->mappings[PROCESS_BASE_MAPPINGS-2]=(struct process_mapping){0x2000,0x9000,
         VMM_PAGE_PRESENT|VMM_PAGE_USER|VMM_PAGE_WRITABLE};
     memset(destination_bytes,0xa5,sizeof(destination_bytes));
     assert(process_copy_user_frame_current(&frame,&source,0x1ff0,32));
     assert(!memcmp(destination_bytes+4080,source.bytes,32));
     for(unsigned i=0;i<4080;i++)assert(destination_bytes[i]==0xa5);
     for(unsigned i=4112;i<sizeof(destination_bytes);i++)assert(destination_bytes[i]==0xa5);
-    struct process_mapping last=p->mappings[PROCESS_MAX_MAPPINGS-1];
-    p->mappings[PROCESS_MAX_MAPPINGS-1]=(struct process_mapping){0x1000,last.physical_address,
+    struct process_mapping last=p->mappings[PROCESS_BASE_MAPPINGS-1];
+    p->mappings[PROCESS_BASE_MAPPINGS-1]=(struct process_mapping){0x1000,last.physical_address,
         VMM_PAGE_USER|VMM_PAGE_WRITABLE};
     refused(p,&frame,&source);
-    p->mappings[PROCESS_MAX_MAPPINGS-1]=last;
-    p->mappings[PROCESS_MAX_MAPPINGS-1].physical_address=0x8000;
+    p->mappings[PROCESS_BASE_MAPPINGS-1]=last;
+    p->mappings[PROCESS_BASE_MAPPINGS-1].physical_address=0x8000;
     refused(p,&frame,&source);
-    p->mappings[PROCESS_MAX_MAPPINGS-1]=last;
+    p->mappings[PROCESS_BASE_MAPPINGS-1]=last;
+    /* Include extension records in both virtual and physical ownership checks. */
+    struct mapping_extension ext={.allocated=1};
+    struct process_mapping chunk[MAPPING_CHUNK_PAGES]={0};
+    ext.chunks[0]=chunk;p->extra_mappings=&ext;
+    chunk[0]=p->mappings[PROCESS_BASE_MAPPINGS-2];
+    p->mappings[PROCESS_BASE_MAPPINGS-2]=last;
+    p->mappings[PROCESS_BASE_MAPPINGS-1]=(struct process_mapping){0x40000000,0x50000000,
+        VMM_PAGE_USER|VMM_PAGE_WRITABLE};
+    p->mapping_count++;
+    assert(process_copy_user_frame_current(&frame,&source,0x1ff0,32));
+    p->mappings[PROCESS_BASE_MAPPINGS-1].physical_address=chunk[0].physical_address;
+    refused(p,&frame,&source);
+    p->extra_mappings=NULL;
     puts("process-user-frame-copy: PASS (unwired preflight; VMM/proof mocked)");
     return 0;
 }

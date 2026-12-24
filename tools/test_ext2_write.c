@@ -36,6 +36,13 @@ static void moves(struct block_device *d,const struct fs_driver *driver) {
     assert(!fs_replace_file("/vol/data","/vol/hello",&published) && !published);
     busy=NULL;
     assert(!writes && !flushes);
+    const struct vfs_node *original=vfs_lookup("/vol/Hello");
+    assert(original->metadata.inode==vfs_lookup("/vol/nested/link")->metadata.inode);
+    assert(fs_hardlink("/vol/Hello","/vol/extra")==0);
+    const struct vfs_node *alias=vfs_lookup("/vol/extra");
+    assert(alias && original->metadata.inode==alias->metadata.inode);
+    assert(original->metadata.nlink==3 && alias->metadata.nlink==3);
+    assert(fs_delete_file("/vol/extra") && original->metadata.nlink==2);
     assert(fs_create_directory("/vol/archive"));
     assert(fs_create_directory("/vol/archive/old"));
     assert(fs_create_directory("/vol/nested/sub"));
@@ -199,6 +206,7 @@ int main(int argc,char **argv) {
     if(!strcmp(op,"links") || !strcmp(op,"indexed-link"))
         assert(vfs_reserve_nodes(1024)); /* Capacity survives unmount. */
     if(!strcmp(op,"many")) assert(vfs_reserve_nodes(4096));
+    if(!strcmp(op,"packages")) assert(vfs_reserve_nodes(5000));
     uint64_t base=live_bytes;
     if(!strcmp(mode,"orphan-ro")) {
         assert(!fs_mount_block(driver,"/vol",&d,FS_NORMAL) && !writes && !flushes && live_bytes==base);
@@ -287,6 +295,14 @@ int main(int argc,char **argv) {
                 assert(fs_unmount("/vol"));
             }
             assert(failed==!!at);
+        } else if(!strcmp(op,"packages")) {
+            assert(vfs_lookup("/vol/p16/f255"));
+            assert(fs_write_file("/vol/new",payload,sizeof payload-1));
+            assert(!fs_hardlink("/vol/new","/vol/alias"));
+            assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            equal("/vol/alias",payload,sizeof payload-1);
+            assert(fs_delete_file("/vol/new"));
+            equal("/vol/alias",payload,sizeof payload-1);
         } else if(!strcmp(mode,"permissions")) {
             const struct fs_stream_ops *ops=fs_stream_for("/vol/Hello");
             int64_t h=ops->open_read("/vol/Hello");

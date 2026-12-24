@@ -31,6 +31,10 @@ int64_t process_file_alloc(struct process *p,const struct vfs_node *n,const uint
     else assert(data==file_data && size==sizeof(file_data));
     allocations++;return 9;
 }
+int64_t process_open_node(struct process *p,const struct vfs_node *n) {
+    const uint8_t *data;uint64_t size;
+    assert(vfs_read_all(n,&data,&size));return process_file_alloc(p,n,data,size);
+}
 static int64_t backend_result;
 bool vmm_user_range_mapped(uint64_t a,uint64_t n,bool w){
     (void)w;if(n>UINT64_MAX-a)return false;

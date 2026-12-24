@@ -264,6 +264,12 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset) {
     return 0;
 }
 
+int pause(void) {
+    sigset_t mask;
+    if (sigprocmask(SIG_BLOCK, NULL, &mask) < 0) return -1;
+    return sigsuspend(&mask);
+}
+
 __attribute__((noinline)) int sigsuspend(const sigset_t *mask) {
     if (mask == 0) {
         errno = EINVAL;
