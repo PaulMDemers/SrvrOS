@@ -137,7 +137,7 @@ static bool memory_vector(bool bound) {
 static bool memory_unwind(void) {
     /* No callbacks during serialized cleanup. Retain everything on loss,
      * including an interrupted acquisition with no published mappings. */
-    if(published || pending_translation || live || programmed || desk.active ||
+    if(reader_pins || published || pending_translation || live || programmed || desk.active ||
        desk.bound || desk.events || desk.fault || revoked || arms!=desk.retired ||
        !scanout_boot_gate_held(&desk,memory_epoch) ||
        (pair.generation && !memory_held(&desk)))return false;
@@ -226,6 +226,7 @@ static bool memory_acquire(unsigned fail) {
     if(!memory_vector(false))goto failed;
     for(unsigned b=0;b<2;b++)for(unsigned n=0;n<DESK_BANDS;n++)
         for(unsigned j=0;j<pages[n]*1024;j++)allocation[b][n][j]=MODEL_CANARY;
+    device_seed();
     return true;
 failed:
     memory_unwind();
@@ -234,7 +235,7 @@ failed:
 
 static enum intel_gt_write memory_exchange(unsigned b,unsigned i,uint64_t old,uint64_t next) {
     uint64_t *word=memory_word(b,i);
-    if(!word || !engines_ready() || (!i && !cache_held()) ||
+    if(reader_pins || !word || !engines_ready() || (!i && !cache_held()) ||
        revoked || desk.fault || live || programmed || !memory_open ||
        !memory_held(&desk))return GT_WRITE_NONE;
     struct scanout_transfer_manifest m={

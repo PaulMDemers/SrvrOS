@@ -42,6 +42,8 @@ static bool ranges(uint64_t a,uint64_t b) {
            b>=MODEL_APERTURE*4096ull && a<=limit-DESK_BYTES && b<=limit-DESK_BYTES &&
            (a+DESK_BYTES<=b || b+DESK_BYTES<=a);
 }
+static unsigned reader_pins;
+static void device_seed(void);
 #include "pro121_graphics_memory.h"
 /* Compute an independent expected entry without calling desk_entry. */
 static uint64_t expected_pte(unsigned b,unsigned i,bool bound) {
@@ -85,6 +87,7 @@ static uint32_t *resolve_tile(uint64_t entry) {
     }
     return result;
 }
+#include "pro121_device_model.h"
 static void model_check_frame(const uint32_t *pixels) {
     unsigned b=desk.front;
     /* Resolve each live tile via the simulated GGTT, then compare all pixels. */
@@ -92,7 +95,8 @@ static void model_check_frame(const uint32_t *pixels) {
         assert(ggtt[live/4096+i]==expected_pte(b,i,true));
         assert(slots[b].translation[i]==expected_pte(b,i,true));
         uint32_t *tile=resolve_tile(slots[b].translation[i]);
-        assert(tile==model_page(b,i));
+        assert(tile==model_page(b,i) && reader_pins==pin(b) && !device.pending);
+        tile=device.pixels[b][i];
         for(unsigned y=0;y<8;y++)
             assert(!memcmp(tile+y*128,pixels+(i/20*8+y)*2560+i%20*128,512));
     }
@@ -106,6 +110,7 @@ static void model_flush(unsigned b,uint32_t *p) {
             unsigned page=n*1400+(a-start)/4096;
             assert(!(a%4096) && page<4000 && table[b][page]==expected_pte(b,page,true));
             assert(!dirty[b][page]);
+            device_queue(b,page,p);
             dirty[b][page]=true;
             dirty_count++;
             hits++;
@@ -137,6 +142,7 @@ static void model_finish(bool success) {
     model_preserved(success);
     if(success) {
         assert(!live && !programmed && !published && visible && seen_flushes==flushes);
+        assert(!reader_pins && !device.pending && device.accepted==desk.retired);
         if(pa!=low_pa) {
             assert(desk.invalidations && desk.invalidations<=4 && !(desk.invalidations%2));
             for(unsigned i=0;i<desk.invalidations;i++) {

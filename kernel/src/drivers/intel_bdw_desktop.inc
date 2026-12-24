@@ -85,6 +85,11 @@ static uint64_t desk_clock(void);
 static bool desk_wait(void);
 static void desk_flush(uint32_t *);
 static void desk_fence(void);
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+/* Independent simulated reader completion. No native provider exists. */
+static bool desk_model_drained(unsigned);
+static bool desk_model_release(unsigned);
+#endif
 
 /* An interrupted console presenter can still hold a shared reference
  * after its last paint. Drop the I/O gate and restore interrupts before
@@ -277,6 +282,9 @@ static bool desk_retire(unsigned target)
         bool held=(uint32_t)(desk.flip.p.before_frame-latch)>=2 &&
                   (uint32_t)(desk.flip.p.before_frame-latch)<=8;
         if (!held && (!rotation || !desk.events)) goto wait;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+        if (!desk_model_drained(target)) goto wait;
+#endif
         bool done=false;
         if (desk.events) {
             if (!desk_event_control(desk.mask&~DESK_DONE)) return false;
@@ -293,6 +301,9 @@ static bool desk_retire(unsigned target)
         }
         if (!intel_bdw_primary_flip_recheck(&desk.flip) || !desk_live(target) ||
             !desk_event_idle()) return false;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+        if (!desk_model_release(target)) return false;
+#endif
         if (!held && done) ++desk.fast;
         else ++desk.slow;
         if (target!=DESK_ORIGINAL) {

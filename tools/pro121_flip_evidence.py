@@ -135,6 +135,48 @@ def peer_evidence(text, release):
                 peer_inventory=peer, firmware_exclusion_proven=False, dma_exclusion_proven=False)
 
 
+def slot_evidence(text, profile):
+    """Review only the two pinned unbound profiles, one boot at a time.
+
+    phase 6 is reached inside private_finish_scan after returning RAM.
+    The following pair report describes the RAM rehearsal retrospectively.
+    Its retired field cannot be used as a hardware reader completion.
+    """
+    if profile not in ('fourth', 'cache'):
+        raise ValueError('unexpected private pair profile')
+    prefixes = ('pro121-private: begin', 'pro121-scan-end:', 'pro121-pair:',
+                'pro121-private: phase=', 'pro121-gt: enter', 'pro121-retire: samples=',
+                'pro121-cache: result=', 'pro121-cache: run=')
+    rows = [line for line in text.splitlines() if line.startswith(prefixes)]
+    expected = ['pro121-private: begin unbound RAM']
+    sizes = (1400, 1400, 1360)
+    for point, phase in enumerate((3, 6)):
+        if profile == 'cache':
+            for run, pages in enumerate(sizes * 2):
+                expected.append(f'pro121-cache: run={run} pages={pages} leaves=1 sizes=4 nx=0 '
+                                'index=0 checks=1 wb=1 unique=1')
+        expected.append(f'pro121-scan-end: checkpoint={point} views=1 completed={point+1} phase={phase} ok=1')
+    expected += ['pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 mapped=8320 '
+                 'checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0',
+                 'pro121-private: phase=6 reason=0 created=6 scans=2 verified=6 released=6 '
+                 'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
+    if profile == 'cache':
+        expected.append('pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0')
+    else:
+        expected += ['pro121-gt: enter quiet=1',
+                     'pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 '
+                     'retired=0 tlb_writes=0 sa_writes=0 grant=0']
+    if rows != expected:
+        raise ValueError('unexpected slot coverage or retirement ordering')
+    return [dict(slot=slot, pages=sum(sizes), image_pages=4000, padding_pages=160,
+                 cpu_wb_runs=[3*slot+i for i in range(3)] if profile == 'cache' else [],
+                 cpu_wb_checkpoints=2 if profile == 'cache' else 0,
+                 real_bindings=0, device_readbacks=0, retirement_samples_while_held=0,
+                 retirement_samples_after_release=2 if profile == 'fourth' else 0,
+                 reader_completion_proven=False, device_visibility_proven=False)
+            for slot in range(2)]
+
+
 def audit(root):
     rows, queues = {}, []
     sessions, boots = set(), set()
@@ -159,6 +201,8 @@ def audit(root):
             evidence = {k: q[k] for k in ('state', 'reservation', 'queue_samples', 'unproven',
                                          'open_obligations', 'readers_retired', 'grants',
                                          'route_gaps_us', 'firmware_excluded', 'peers_excluded')}
+        if profile in ('fourth', 'cache'):
+            evidence['slot_coverage'] = slot_evidence(logs['exit.log'].decode(), profile)
         rows[profile] = dict(release=release, session=session, observation=evidence)
     compare(queues)  # Both inherited states, with each boot independently blocked.
     # No OR across sessions or observation points. The broker in the host

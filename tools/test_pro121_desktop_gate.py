@@ -57,6 +57,13 @@ with tempfile.TemporaryDirectory() as temp:
             raise SystemExit(f'Expected host-only memory adapter refusal: {result.stderr}')
         if src.startswith('tools/') and 'Pro pair ownership is restricted' not in result.stderr:
             raise SystemExit(f'Expected host-only pair provider refusal: {result.stderr}')
+        if src.startswith('tools/') and 'Pro display evidence is restricted' not in result.stderr:
+            raise SystemExit(f'Expected host-only device evidence refusal: {result.stderr}')
+    for options in ([], ['-DSRVROS_AIR71_SCANOUT']):
+        shared = subprocess.check_output(flags+options+['-ffreestanding', '-E', '-P', '-x', 'c',
+                                         'kernel/src/drivers/intel_bdw_desktop.inc'], cwd=root, text=True)
+        if 'desk_model_drained' in shared or 'desk_model_release' in shared:
+            raise SystemExit('Host reader completion leaked into the native desktop')
     for src in ['kernel/diagnostics/intel_bdw_tlb.c','kernel/diagnostics/intel_ggtt_invalidate.c']:
         for excluded in ['-ffreestanding','-DSRVROS_AIR71_SCANOUT']:
             result = subprocess.run(flags+[model,excluded,'-fsyntax-only',src],

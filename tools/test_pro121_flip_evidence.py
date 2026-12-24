@@ -101,11 +101,43 @@ class ArchiveTests(unittest.TestCase):
                         self.assertRaisesRegex(ValueError, 'peer profile'):
                     report.peer_evidence('sample', 'test')
 
+    def test_retired_shadow_does_not_retire_readers(self):
+        header = 'pro121-private: begin unbound RAM'
+        scans = ['pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1',
+                 'pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1']
+        release = ['pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 mapped=8320 '
+                   'checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0',
+                   'pro121-private: phase=6 reason=0 created=6 scans=2 verified=6 released=6 '
+                   'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
+        gt = ['pro121-gt: enter quiet=1',
+              'pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 '
+              'retired=0 tlb_writes=0 sa_writes=0 grant=0']
+        rows = [header, *scans, *release, *gt]
+        fourth = report.slot_evidence('\n'.join(rows), 'fourth')
+        runs = [f'pro121-cache: run={i} pages={n} leaves=1 sizes=4 nx=0 index=0 checks=1 wb=1 unique=1'
+                for i, n in enumerate([1400, 1400, 1360] * 2)]
+        cache = [header, *runs, scans[0], *runs, scans[1], *release,
+                 'pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0']
+        both = report.slot_evidence('\n'.join(cache), 'cache')
+        self.assertEqual([s['cpu_wb_runs'] for s in both], [[0, 1, 2], [3, 4, 5]])
+        self.assertEqual([s['retirement_samples_after_release'] for s in fourth], [2, 2])
+        for slot in fourth+both:
+            self.assertFalse(slot['device_visibility_proven'] or slot['reader_completion_proven'])
+            self.assertEqual(slot['retirement_samples_while_held'], 0)
+        for profile, bad in [('fourth', [header, *scans, *gt, *release]),
+                             ('fourth', rows[:-1] + [gt[-1].replace('retired=0', 'retired=1')]),
+                             ('cache', cache+gt), ('cache', cache[0:1]+cache[2:]),
+                             ('cache', cache[:4]+[runs[0]]+cache[5:]),
+                             ('cache', cache[:-1]+[cache[-1].replace('wake=0', 'wake=1')])]:
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                report.slot_evidence('\n'.join(bad), profile)
+
     def test_duplicate_boot_or_session(self):
         first = (self.session, 'a', self.logs, {})
         for other in [(self.session, 'b', self.logs, {}), ('other', 'a', self.logs, {})]:
             with patch.object(report, 'archive', side_effect=[first, other]), \
                     patch.object(report, 'desktop_evidence', return_value={}), \
+                    patch.object(report, 'slot_evidence', return_value=[]), \
                     self.assertRaisesRegex(ValueError, 'repeated boot or session'):
                 report.audit(None)
 

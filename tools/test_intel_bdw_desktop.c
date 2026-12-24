@@ -164,6 +164,7 @@ static enum intel_gt_write desk_arm(uint32_t target) {
     pair_interrupt(target?MODEL_PAIR_ARM:MODEL_PAIR_RETURN);
     if(!desk_guard())return GT_WRITE_NONE;
     assert(visible && published && seen_flushes==flushes);
+    if(!device_arm())return GT_WRITE_NONE;
     assert(desk.source.binding.mapped_bytes==4096ull*((live && target)?4160:4128));
 #endif
     programmed=target;
@@ -186,6 +187,9 @@ static bool desk_wait(void) {
             if (error==CHANGED_MASK) imr|=DESK_DONE;
         } else if (error==DELAYED && acked!=arms) iir|=DESK_DONE;
     }
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    device_progress();
+#endif
     return true;
 }
 static void desk_flush(uint32_t *p) {
@@ -202,11 +206,7 @@ static void desk_fence(void) {
 #ifdef SRVROS_PRO121_DESKTOP_MODEL
     seen_flushes=flushes;
     visible=mode!=MODEL_FLUSH;
-    if(visible)for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_TILES;i++) {
-        if(!dirty[b][i] || (mode==MODEL_DIRTY && b==1 && i==2800))continue;
-        dirty[b][i]=false;
-        --dirty_count;
-    }
+    if(visible)device_fence();
 #endif
 }
 static void check_image(uint32_t *pixels) {
@@ -224,6 +224,10 @@ static void check_image(uint32_t *pixels) {
     for (unsigned i=DESK_TILES*1024;i<DESK_BYTES/4;i++) assert(!images[desk.front][i]);
 #endif
 }
+
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#include "pro121_device_cases.h"
+#endif
 
 static bool claim(void) {
     bool prior=interrupts;
@@ -303,6 +307,7 @@ int main(int argc,char **argv) {
     if(mode==MODEL_CLOSE_ALIAS || mode==MODEL_VIEW_LOST || mode==MODEL_TRUNCATED) {
         model_lifetime_tests();return 0;
     }
+    if(mode>=DEV_LINE) {device_case(argc,argv);return 0;}
     if(mode>=MODEL_PAIR_BIND) {model_pair_failure();return 0;}
     if(mode>=MODEL_SA_WRITE) {model_sync_failure();return 0;}
     if(mode==MODEL_DRAG) {model_drag();return 0;}

@@ -13559,3 +13559,47 @@ The model will also exercise a host-only retirement check in
 `intel_bdw_desktop.inc` under the existing hosted Pro guard. Verify
 ordinary preprocessing for both Air profiles is unchanged. This adds
 no native call, host-to-device interface or permission.
+
+### 2026-12-23 · Private framebuffer visibility and retirement results
+
+The [device visibility review](macbookpro12-1-flip-evidence.md#device-visibility-and-reader-retirement)
+separates CPU writeback, device-visible bytes, translation invalidation
+and old-reader completion. The hosted Pro model now keeps a separate
+device image for each slot. Actual display data remains unmeasured.
+
+* All 58 added cases passed. The 56 refusals held both allocations.
+  Losing a line at either end of any band, a fence, padding integrity
+  or a current publication prevented arm. A changed image after arm
+  prevented old-reader release even after the flip event was acknowledged.
+* Holding a reader past two refreshes on each slot delayed reuse.
+  A fresh matching completion allowed a subsequent update and a return
+  to the original display. A stalled return retained both allocations.
+  Missing any one of five simulated engine flushes or retirements blocked
+  progress on each slot.
+* The existing 32-frame drag, 33,280 GGTT store cuts, 30 translation
+  timeout positions and 1,024 assurance combinations passed. The two
+  Air desktop suites passed. Preprocessed freestanding shared desktop
+  code matched b45273dec byte for byte for both Air variants.
+* The archive audit replayed six distinct native boots. Neither slot had
+  a device readback or a reader census during its allocation. All eight
+  obligations remained open for both observed blitter states. The model
+  cannot supply proofs to the native driver.
+
+The source pins remain apps `0f24b0aacbbc57a24a9471d34584bfb965d23e71`,
+widgets `4c05fc09ce101ee503b26c2b84580a0916a1bded` and ports
+`d1868d11259b5c72c0c93de617ab3ff37a00906a`. No change to the native
+desktop, scheduling, USB timing, internal SSD or Wi-Fi fence. No native
+boot or staging. PSR, GPU reset, retirement, page flipping and VT-d
+remain untouched.
+
+Passed `make -j2 test-pro121-private-desktop`, both Intel GT desktop
+tests, the Pro readers and reader-events tests, Intel completion, BDW
+TLB, GGTT invalidation and Pro cache suites. Reran the expanded desktop
+gate and all ten offline evidence tests separately. The 32-frame drag
+and 12 selected cases also passed GCC address and undefined-behavior
+sanitizers. Both hosted callbacks were absent in freestanding output.
+
+The next physical observation requires a separate boot profile. Keep
+the unbound RAM held through a guarded reader survey. The current
+passive cache profile cannot access the GT. Repeating either old image
+would preserve the gap. No new native payload was built or installed.

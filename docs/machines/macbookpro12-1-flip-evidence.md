@@ -65,6 +65,113 @@ The next prerequisite is enforceable exclusion of other writers and
 readers before taking a protected baseline. These observations cannot
 prove continuous exclusion or device-visible pixel contents.
 
+## Device visibility and reader retirement
+
+The two pinned private-pair boots recorded **no device readback of
+either private image**. Neither boot bound the pages. The
+[offline review](../../tools/pro121_flip_evidence.py) checks the actual
+per-boot record order and emits `slot_coverage` for each. The data cannot
+be joined across boots to produce a completion.
+
+| Evidence | Slot A | Slot B |
+| --- | --- | --- |
+| Unbound CPU cache boot | Runs 0–2, 4,160 WB pages twice | Runs 3–5, 4,160 WB pages twice |
+| Displayable data and padding | 4,000 + 160 pages | 4,000 + 160 pages |
+| Device readbacks or flips | 0 | 0 |
+| Engine completion observations while held | 0 | 0 |
+| Earlier desktop boot | Both engine samples followed release | Both engine samples followed release |
+
+The [private allocator](../../kernel/src/drivers/pro121_private.inc)
+finishes the CPU fill and inverse tile readback between its checkpoints.
+Its second successful scan returns the RAM before the phase 6 log.
+The [pair report](../../kernel/src/drivers/pro121_pair.inc) describes
+retirement of a shadow vector in kernel memory. The later 92 register
+reads spanned 21,832 µs. They showed no pending translation requests
+or flip waits. All eight completion obligations remained open, including
+prefetch, pipeline, cache and prior flip retirement. The separate cache
+image omits GT wake entirely.
+
+### What the shared path needs
+
+* **CPU publication.** The [Air adapter](../../kernel/src/drivers/intel_gt_desktop.inc)
+  flushes 64 lines per 4 KiB tile and uses MFENCE. It also initializes
+  and flushes the full private allocation before use. In Linux v6.12,
+  [i915 GEM display preparation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gem/i915_gem_domain.c#L88-L112)
+  explicitly handles dirty CPU data. Its [display pinning path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gem/i915_gem_domain.c#L395-L426)
+  chooses a cache level with device-specific support. CPU write-back
+  alias checks alone leave display visibility unmeasured.
+* **GT policy and translations.** Linux's [Gen8 GGTT encoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L261-L269)
+  does not encode the supplied PAT index in a Broadwell system-RAM
+  entry. The [private PAT setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.c#L563-L609)
+  is separate. The recorded x86 PAT cannot identify the inherited GT
+  state. A translation invalidation can succeed while a pixel cache
+  still contains old data. Keep the five-engine flush and retirement
+  requirements independent of both System Agent and GT TLB completion.
+* **Reader release.** The [shared desktop](../../kernel/src/drivers/intel_bdw_desktop.inc)
+  verifies programmed and live addresses, a frame transition, and a
+  fresh event or a bounded refresh hold. Linux [waits for flip completion](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display.c#L6918-L6940)
+  within its own atomic commit and interrupt lifecycle. Neither approach
+  supplies evidence about independent firmware or engine readers on
+  this Pro. Do not infer those readers have drained from an idle bit,
+  flip event, timer or stable register samples alone.
+
+### Hosted checks
+
+Run `make -j2 test-pro121-private-desktop`. The [device model](../../tools/pro121_device_model.h)
+stores CPU bytes, queued writebacks and display-visible bytes separately.
+A flush captures the current tile. The fence moves only queued lines.
+The test resolves synthetic cached translations and compares the complete
+device image, including padding, before arm. The external pixel oracle
+reads the device copy. A second comparison covers both private members
+of a rotation before dropping the previous reader. These full comparisons
+are host assertions about simulated memory, without a native equivalent.
+
+A request pins the target alongside the old front. The simulated reader
+reply must match the reservation epoch, flip sequence, direction, image
+versions and separate flush and retirement masks for each slot. The test
+checks again after event acknowledgement and plane revalidation. The two
+hooks compile only in the hosted Pro model. Engine assurances remain
+explicit simulator inputs. The model tests the consequences of losing
+one. It cannot generate a completion fence for the laptop.
+
+| Modes | Fault or delay, applied to both slots | Expected result |
+| --- | --- | --- |
+| 56 | Omit one 64-byte line at each end of all three bands | Refuse the arm |
+| 57–60 | Missing fence, stale data, stale padding, or replay with identical pixels | Refuse the arm |
+| 61 | Old reader lasts three refreshes past latch | Wait, reuse after completion, verify pixels and restore |
+| 62–68 | Missing, mismatched or changed reader reply, including original return and no-event fallback | Retain both allocations |
+| 69–70 | Omit one engine retirement or flush bit per slot and engine | Retain both allocations |
+| 71 | Change target bytes after arm | Refuse old-reader release even after event acknowledgement |
+
+### Next physical evidence boundary
+
+A further hardware observation needs a separate early-boot diagnostic.
+Keep all six allocations unbound and held across both CPU observations
+and the reader census. Record the same boot, allocation generations,
+protected ring, unchanged mappings, reader state and verified wake
+release before permitting cleanup. Existing profiles cannot do this by
+combining their logs. Keep the fail-closed exit on uncertain teardown.
+
+The Gen8 [private PAT registers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L302-L303)
+share the 0x4000 page with the TLB controls. The cache inventory found
+no CPU alias of this page. Its separate wake profile uses x86 PAT index
+2, outside the measured strict UC set. A future observation should check
+the exact read permissions, wake domain, access width and cache type
+before adding any register access. Linux puts these offsets in the
+[force-wake range](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L854-L857)
+and uses the [Broadwell render domain](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2106-L2109).
+Its two 32-bit configuration writes do not establish a side-effect-free
+read protocol or an atomic snapshot. Keep the passive inventory free of
+these reads. A PAT sample could narrow policy choices but cannot
+demonstrate display fetches.
+
+Testing real pixel visibility requires an independent consumer of known
+data from each bound surface and an owned path to retire the consumer.
+For example, [i915 pipe CRC collection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_pipe_crc.c#L550-L609)
+programs display state. It is outside this read-only investigation and
+would not verify padding or engine retirement. No additional GT reads,
+CRC programming, hardware binding or physical boot was performed.
+
 ## Paired software ownership
 
 The [host provider](../../tools/pro121_pair_ownership.h) models one

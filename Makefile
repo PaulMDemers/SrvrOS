@@ -6100,9 +6100,14 @@ test-pro121-private-desktop: build/tests/pro121-private-desktop$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_flip_evidence.py
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55; do $< $$mode || exit 1; done
 	@for pos in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29; do $< 38 $$pos || exit 1; done
+	@set -e; for slot in 0 1; do \
+	    for tile in 0 1399 1400 2799 2800 3999; do $< 56 $$slot $$tile; done; \
+	    for mode in 57 58 59 60 61 62 63 64 65 66 67 68 71; do $< $$mode $$slot; done; \
+	    for mode in 69 70; do for engine in 0 1 2 3 4; do $< $$mode $$slot $$engine; done; done; \
+	done
 	@echo "Pro12,1 private desktop PASS (RAM only, two 4160-page slots, original preserved)"
 build/tests/pro121-private-desktop$(HOST_EXE): private DESK_FLAGS := -DSRVROS_PRO121_DESKTOP_MODEL
-build/tests/pro121-private-desktop$(HOST_EXE): tools/pro121_desktop_model.h tools/pro121_graphics_memory.h tools/pro121_pair_ownership.h tools/pro121_high_ram.h tools/pro121_cache_model.h tools/pro121_invalidation_model.h kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/x86_cache.c kernel/diagnostics/intel_bdw_tlb.c kernel/diagnostics/intel_ggtt_invalidate.c
+build/tests/pro121-private-desktop$(HOST_EXE): tools/pro121_desktop_model.h tools/pro121_device_model.h tools/pro121_device_cases.h tools/pro121_graphics_memory.h tools/pro121_pair_ownership.h tools/pro121_high_ram.h tools/pro121_cache_model.h tools/pro121_invalidation_model.h kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/x86_cache.c kernel/diagnostics/intel_bdw_tlb.c kernel/diagnostics/intel_ggtt_invalidate.c
 .PHONY: test-intel-gt-air71-desktop
 test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) test-air71-desktop-admission
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
