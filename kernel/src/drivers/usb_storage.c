@@ -533,6 +533,35 @@ void usb_storage_print_status(struct block_device *device) {
     flags=save_irq();s->diagnostic_users--;restore_irq(flags);
 }
 
+bool usb_storage_partition_writes(struct block_device *device,bool enable,
+    struct block_device *const *mounts,unsigned count) {
+    uint64_t flags=save_irq();
+    bool ok=false;
+    struct block_device *root=block_parent(device);
+    if(!root || root==device || device->backing!=root || !usb_storage_is_device(root))goto out;
+    struct usb_storage *s=root->private_data;
+    if(!s || s->block!=root || s->busy || s->retiring || s->failed ||
+       s->sync_method==USB_SYNC_UNAVAILABLE || !block_claim_group_available(root,mounts,count))goto out;
+    for(unsigned i=0;i<count;i++)
+        if(!mounts[i] || block_parent(mounts[i])!=root)goto out;
+    if(enable) {
+        if(!block_claim_available(device,NULL))goto out;
+        root->write=write_blocks;
+        root->flush=flush;
+        if(block_enable_partition_writes(device)) {ok=true;goto out;}
+    } else ok=true;
+    /* A refused or read-only sibling must lose its own write callback,
+     * without taking the shared transport away from another mount. */
+    device->write=NULL;
+    for(unsigned i=0;i<count;i++)
+        if(mounts[i]->write)goto out;
+    root->write=NULL;
+    root->flush=NULL;
+out:
+    restore_irq(flags);
+    return ok;
+}
+
 bool usb_storage_enable_volume_writes(struct block_device *device) {
     uint64_t flags=save_irq();
     if(!usb_storage_is_device(device)) {restore_irq(flags);return false;}

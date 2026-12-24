@@ -2692,10 +2692,12 @@ usb-hotplug-smoke: all
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree monitor
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree fat16-ext
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree partitions
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree writes
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop-fs partitions
 
 .PHONY: test-usb-storage usb-storage-smoke
 test-usb-storage: build/tests/usb-storage-host$(HOST_EXE)

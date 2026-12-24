@@ -124,6 +124,9 @@ void usb_storage_print_status(struct block_device *device);
 bool usb_storage_checked_open(struct block_device *root,struct block_device *view);
 bool usb_storage_checked_verify(struct block_device *view);
 bool usb_storage_checked_close(struct block_device *view);
+/* Scoped to a registered partition of the removable owner's disk. */
+bool usb_storage_partition_writes(struct block_device *device,bool enable,
+    struct block_device *const *mounts,unsigned count);
 bool usb_storage_enable_volume_writes(struct block_device *device);
 bool usb_storage_disable_volume_writes(struct block_device *device);
 bool usb_storage_attach(struct usb_storage *, void *, usb_bulk_fn, bool writable);

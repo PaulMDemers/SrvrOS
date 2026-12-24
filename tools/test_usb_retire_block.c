@@ -37,7 +37,18 @@ static bool cached_read(struct block_device *d,uint64_t o,void *b,uint64_t n) {
  * filesystem and transport flush are substituted here. */
 static bool open_file,flush_ok;
 static unsigned flushes;
-static uint64_t media_claim;
+static uint64_t media_claim,partition_claims[SRV_USB_VOLUMES];
+static bool partitions;
+static const char *busy_stream,*refuse_unmount;
+bool fs_stream_busy(const char *path,bool subtree) {
+    assert(subtree);
+    return busy_stream && !strcmp(path,busy_stream);
+}
+static unsigned slot_of(const char *path) {
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
+        if(!strcmp(media[i].path,path))return i;
+    abort();
+}
 bool process_has_open_vfs_prefix(const char *path) { (void)path;return open_file; }
 static struct fs_driver fixture_driver={.name="exfat",.removable_writes=true};
 const struct fs_driver *fs_probe(struct block_device *device) {
@@ -48,18 +59,31 @@ bool fs_mount_block(const struct fs_driver *driver,const char *path,struct block
     assert(driver==&fixture_driver && policy==FS_REMOVABLE);
 
     if(!driver->removable_writes) assert(!device->write && !device->flush);
+    if(partitions) {
+        unsigned i=slot_of(path);
+        assert(!partition_claims[i] && device->write);
+        partition_claims[i]=block_claim_mount(device);
+        return partition_claims[i]!=0;
+    }
     assert(!media_claim && !strncmp(path,"/usb",4));
     media_claim=block_claim_mount(device);
     return media_claim!=0;
 }
 bool fs_unmount(const char *path) {
+    if(partitions) {
+        unsigned i=slot_of(path);
+        if(fs_stream_busy(path,true) || path==refuse_unmount)return false;
+        assert(usb_media_managed(path) && block_claim_release(partition_claims[i]));
+        partition_claims[i]=0;
+        return true;
+    }
     assert(media_claim && usb_media_managed(path));
     if(open_file)return false;
     assert(block_claim_release(media_claim));
     media_claim=0;
     return true;
 }
-bool fs_is_writable(const char *path) { (void)path;return fixture_driver.removable_writes; }
+bool fs_is_writable(const char *path) { return partitions ? slot_of(path)!=1 : fixture_driver.removable_writes; }
 static bool media_flush(struct block_device *d) { (void)d;flushes++;return flush_ok; }
 
 static void test_eject(void) {
@@ -148,6 +172,82 @@ static void test_checked_eject(void) {
     puts("usb-checked: PASS exclusive mount, global sync, busy eject, late mismatch and unplug");
 }
 
+static void test_partitions(void) {
+    struct usb_storage s={.sector_size=512,.sectors=16};
+    struct block_device *root=block_register("multi",512,16,cached_read,NULL,&s);
+    assert(root);
+    s.block=root;
+    struct block_cache_entry *entry=cache_get(root,0);
+    assert(entry);
+    memset(entry->data,0,512);
+    entry->data[510]=0x55;entry->data[511]=0xaa;
+    for(unsigned i=0;i<4;i++) {
+        uint8_t *p=entry->data+446+i*16;
+        p[4]=7;p[8]=1+3*i;p[12]=3;
+        struct block_cache_entry *v=cache_get(root,p[8]);
+        assert(v);
+        if(i!=1)memcpy(v->data+3,"EXFAT   ",8);
+    }
+    assert(block_register_mbr_partitions(root)==4);
+    root->read=read_blocks;
+    partitions=fixture_driver.removable_writes=true;
+    unsigned base=sequence,removed=usb_media_safe_removals();
+    usb_media_insert(root);
+    usb_media_insert(root);
+    assert(sequence==base+3);
+    struct block_device *one=media[0].view,*ro=media[1].view,*two=media[2].view;
+    assert(one && ro && two && one->write && !ro->write && two->write && root->write);
+    assert(one->backing_offset==512 && ro->backing_offset==7*512 && two->backing_offset==10*512);
+    assert(media[0].state==SRV_USB_RW && media[1].state==SRV_USB_RO && media[2].state==SRV_USB_RW);
+    assert(!block_claim_raw(root,NULL) && !usb_storage_disable_volume_writes(one));
+    assert(!usb_storage_enable_volume_writes(one));
+    struct block_device gap={.used=true,.block_size=512,.block_count=1,.backing=root};
+    root->flush=media_flush;
+    flushes=0;
+    for(unsigned pass=0;pass<3;pass++) {
+        uint64_t claim=pass==0?block_claim_raw(&gap,NULL):pass==1?block_claim_mount(&gap):0;
+        if(pass<2)assert(claim);
+        else busy_stream=media[2].path;
+        assert(usb_media_eject(media[0].path));
+        assert(media[2].state==SRV_USB_EJECTING);
+        usb_media_service();
+        for(unsigned i=0;i<3;i++)assert(media[i].state==SRV_USB_BUSY && partition_claims[i]);
+        assert(!flushes);
+        if(claim)assert(block_claim_release(claim));
+        busy_stream=NULL;
+    }
+    flush_ok=false;
+    assert(usb_media_eject(media[1].path));
+    usb_media_service();
+    assert(flushes==1 && one->write && two->write);
+    for(unsigned i=0;i<3;i++)assert(media[i].state==SRV_USB_ERROR && partition_claims[i]);
+    flush_ok=true;
+    assert(usb_media_eject(media[2].path));
+    usb_media_service();
+    assert(flushes==2 && !root->write && !one->write && !two->write);
+    for(unsigned i=0;i<3;i++)assert(media[i].state==SRV_USB_SAFE && !partition_claims[i]);
+    assert(usb_media_remove(root) && usb_media_safe_removals()==removed+1);
+    usb_media_insert(root);
+    assert(sequence==base+6 && usb_media_control(1,base+2)<0);
+    root->flush=media_flush;
+    refuse_unmount=media[1].path;
+    assert(usb_media_eject(media[0].path));
+    usb_media_service();
+    assert(!usb_media_control(0,0) && !partition_claims[0]);
+    assert(media[1].state==SRV_USB_BUSY && media[2].state==SRV_USB_BUSY);
+    refuse_unmount=NULL;
+    assert(usb_media_finish() && usb_media_remove(root) && usb_media_safe_removals()==removed+2);
+    usb_media_insert(root);
+    busy_stream=media[1].path;
+    block_invalidate(root);
+    assert(!usb_media_remove(root) && !partition_claims[0] && partition_claims[1] && !partition_claims[2]);
+    assert(!usb_media_control(1,0) && !block_claims_retired(root));
+    busy_stream=NULL;
+    assert(usb_media_remove(root) && usb_media_safe_removals()==removed+2);
+    assert(usb_storage_retire(&s) && block_release_removable(root));
+    puts("usb-media: PASS sibling RW/RO/RW, skipped partition, foreign claims, busy, retry, stale requests and removal");
+}
+
 int main(void) {
     block_init();
     struct usb_storage storage={.sector_size=512,.sectors=16};
@@ -185,5 +285,6 @@ int main(void) {
     assert(block_read(healthy,0,buffer,sizeof(buffer)) && reads==2);
     test_eject();
     test_checked_eject();
+    test_partitions();
     puts("usb-retire-block: PASS offline cache/aliases, saved callbacks, claims, healthy cache and global flush refusal");
 }

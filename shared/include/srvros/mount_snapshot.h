@@ -4,11 +4,12 @@
 #include <stdint.h>
 #include <srvros/path_limits.h>
 
-/* V2 extends the array only. Reserve room for the system, workspace
- * and four removable volumes alongside the four installed projections. */
-#define SRV_MOUNT_SNAPSHOT_VERSION 2u
+/* V3 extends the array only. Reserve room for the system, workspace
+ * and eight removable volumes alongside the four installed projections. */
+#define SRV_MOUNT_SNAPSHOT_VERSION 3u
 #define SRV_MOUNT_SNAPSHOT_V1_MAX 9u
-#define SRV_MOUNT_VOLUME_MAX 6u
+#define SRV_MOUNT_SNAPSHOT_V2_MAX 11u
+#define SRV_MOUNT_VOLUME_MAX 10u
 #define SRV_MOUNT_SNAPSHOT_MAX (1u + SRV_MOUNT_VOLUME_MAX + 4u)
 #define SRV_MOUNT_VFS 1u
 #define SRV_MOUNT_EXFAT 2u

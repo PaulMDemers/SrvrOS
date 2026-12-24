@@ -80,6 +80,18 @@ static int check_mount_snapshot(void) {
     } else if(status || old.version!=1 || old.count!=mounts.count ||
               memcmp(old.entries,mounts.entries,old.count*sizeof old.entries[0]))
         return fail("mount-legacy");
+    struct {
+        uint32_t version,count;
+        struct srv_mount_entry entries[SRV_MOUNT_SNAPSHOT_V2_MAX];
+        uint64_t canary;
+    } v2 = {.canary=SYSABI_CANARY};
+    long second=srv_syscall2(SYS_MOUNT_SNAPSHOT,(long)&v2,sizeof v2-sizeof v2.canary);
+    if(v2.canary!=SYSABI_CANARY)return fail("mount-v2-overrun");
+    if(mounts.count>SRV_MOUNT_SNAPSHOT_V2_MAX) {
+        if(second!=SRV_ERR_OVERFLOW || v2.version || v2.count)return fail("mount-v2-overflow");
+    } else if(second || v2.version!=2 || v2.count!=mounts.count ||
+              memcmp(v2.entries,mounts.entries,v2.count*sizeof v2.entries[0]))
+        return fail("mount-v2");
     printf("sysabi: mount snapshot entries=%u legacy=%s\n",mounts.count,status?"overflow":"ok");
     return 0;
 }

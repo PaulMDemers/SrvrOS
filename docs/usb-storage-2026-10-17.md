@@ -33,10 +33,15 @@ The active and parked workspace stay outside this list. An explicit
 
 The worker tries registered filesystem drivers on primary GPT or MBR
 partitions, or on the whole disk when no partitions were published.
-Open Files and click **USB N** to browse the first mountable volume
-at `/usbN`. **Next** cycles through multiple devices. An insertion
-receives a new number even on the same port. Four media records are
-available, subject to free filesystem mount slots.
+Each mountable partition gets its own `/usbN` path and its own access
+mode. An unsupported partition does not hide later partitions. Open
+**USB N** in Files and use **Next** to cycle through volumes. The monitor's
+`usbmedia` listing groups paths by the raw device name in the first column.
+For example, `usb1` can appear in four rows for one stick. The numbers
+in the paths are assigned at discovery and change on reinsertion.
+Up to eight removable volumes can be published at once, subject to
+free block and filesystem slots. If the table fills, eject and disconnect
+an unused drive, then reconnect the drive with missing partitions.
 
 Clean FAT12, FAT16, FAT32, portable exFAT, ext2, ext3 and ext4 volumes
 can be written when the driver validates allocation ownership and the
@@ -62,8 +67,10 @@ fallback unavailable. A mismatch stops writes and prevents safe eject.
 **Readback cannot guarantee persistence after sudden power loss.**
 Keep a backup and wait for **Safe to remove** before unplugging.
 
-Close files and leave the drive's directory in any shell before clicking
-**Eject**. Wait for **Safe to remove**. If the drive is in use, close the
+**Eject** applies to the entire physical drive. Close files and leave all
+its partitions in any shell before ejecting any one of them. The worker
+checks each sibling for open files and streams, flushes writable storage,
+then unmounts the volumes together. Other drives stay mounted. Wait for **Safe to remove**. If the drive is in use, close the
 remaining handles and retry. A failed flush is not a successful eject.
 Unexpected removal invalidates the transport and all cached aliases.
 Unsaved data can be lost. A current directory or open file can delay reuse

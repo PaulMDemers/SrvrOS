@@ -333,6 +333,22 @@ static void usb_volumes(void) {
     usb_test[1]=usb_test[3]=0;
     ticks+=10;tool_files_media_tick(&t);
     assert(!t.usb_count && !t.buttons[15].frame.w);
+    usb_test[0]=(21<<8)|SRV_USB_RW;
+    usb_test[SRV_USB_VOLUMES-1]=(28<<8)|SRV_USB_RW;
+    ticks+=10;tool_files_media_tick(&t);
+    usb_select(&t,0);
+    activate(TOOL_USB_NEXT);
+    assert(t.usb_index==SRV_USB_VOLUMES-1);
+    activate(TOOL_USB_OPEN);
+    assert(t.job.busy && !strcmp(t.job.request.path,"/usb28"));
+    listing(0);
+    usb_test[0]=(21<<8)|SRV_USB_SAFE;
+    usb_test[SRV_USB_VOLUMES-1]=(28<<8)|SRV_USB_SAFE;
+    ticks+=10;tool_files_media_tick(&t);
+    assert(t.job.busy && !strcmp(t.job.request.path,desk_home()));
+    listing(0);
+    usb_test[0]=usb_test[SRV_USB_VOLUMES-1]=0;
+    ticks+=10;tool_files_media_tick(&t);
     puts("Files USB PASS insertion, narrow and wide layouts, selection, busy and stale eject, removal");
 }
 

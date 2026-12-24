@@ -622,6 +622,9 @@ void latency_usb(uint64_t bytes,uint8_t opcode) { (void)bytes; (void)opcode; }
 
 void scheduler_io_checkpoint(void) { assert(!depth || storage.busy);checkpoints++;clock_us+=checkpoint_delay; }
 
+bool block_claim_group_available(struct block_device *device,struct block_device *const *mounts,unsigned count) {
+    (void)device;(void)mounts;(void)count;return !claim_busy;
+}
 bool block_claim_available(struct block_device *d,struct block_device *except) { (void)d;(void)except;return !claim_busy; }
 
 void block_invalidate(struct block_device *d) { assert(d==&block);d->offline=true; }
