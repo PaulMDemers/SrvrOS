@@ -84,7 +84,7 @@ void usb_media_insert(struct block_device *root) {
     if(!m->view)m->state=SRV_USB_UNSUPPORTED;
     console_printf("usb-media: inserted %s path=%s state=%u\n",root->name,m->path,(uint64_t)m->state);
 #ifdef SRVROS_USB_WRITE_TRIAL
-    usb_write_trial();
+    usb_write_trial(m);
 #endif
 }
 

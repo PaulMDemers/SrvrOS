@@ -446,8 +446,6 @@ static bool publish(struct volume *v) {
     return true;
 }
 
-#define FAT_REMOVABLE_WRITES(bits) ((bits)==12 || (bits)==32)
-
 static bool mount_attempt(const char *path,struct block_device *d,unsigned bits,
                           const char *name,enum fs_admission policy,bool try_writes) {
     bool ok=false;
@@ -489,7 +487,7 @@ static bool mount_fat(const char *path,struct block_device *d,enum fs_admission 
     if(length(path)>=sizeof mounts[0].path) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
-    bool automatic=policy==FS_REMOVABLE && FAT_REMOVABLE_WRITES(bits);
+    bool automatic=policy==FS_REMOVABLE;
     bool ok=mount_attempt(path,d,bits,name,policy,automatic);
     /* A removable mount can still offer a read-only view. Discard all
      * writable state before re-scanning with the read-only name rules. */
@@ -549,7 +547,7 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
         return mount_fat(path,d,policy,N,"fat" #N); \
     } \
     const struct fs_driver fat##N##_driver={ \
-        .removable_writes=FAT_REMOVABLE_WRITES(N), \
+        .removable_writes=true, \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
         .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat,.streams=&read_streams, \
         .replace=replace_fat,.replace_empty_directory=true, \

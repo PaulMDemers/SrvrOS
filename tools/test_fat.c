@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
     struct block_device d={.used=true,.name="fat-test",.block_size=512,
         .block_count=st.st_size/512,.read=block_read,.write=block_write,.flush=flush};
     const struct fs_driver *driver=fs_driver_named(argv[2]);
-    assert(driver && driver->removable_writes==(strcmp(argv[2],"fat16")!=0) && vfs_register_directory("/"));
+    assert(driver && driver->removable_writes && vfs_register_directory("/"));
     uint64_t baseline=live_bytes;
     if(!strcmp(argv[3],"reject")) {
         assert(!fs_mount_request(NULL,"/vol",&d));

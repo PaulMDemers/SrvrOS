@@ -235,7 +235,8 @@ def check(driver, folder, block, legacy, kind):
         restore(baseline)
         attempt("flush-cut", commit_flush, 78, op)
         pending = image.read_bytes()
-        assert attempt("read", op=op) == (2 if journaled else 1, 0, 0) and image.read_bytes() == pending
+        for mode in ("read", "pending-usb"):
+            assert attempt(mode, op=op) == (2 if journaled else 1, 0, 0) and image.read_bytes() == pending
         after, nw, nf = attempt("replay-ok", op=op)
         assert after and nw and nf
         cases += matrix(pending, nw, nf, True)
