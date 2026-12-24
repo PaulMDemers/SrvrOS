@@ -13754,3 +13754,15 @@ and the PAT, held and cache suites passed. The eight-boot review still
 denies all grants. Effective display cache policy, actual pixel
 visibility, reader retirement and exclusive ownership remain unproved.
 No change to hardware permissions, scheduling or USB timing.
+
+### 2026-12-23 · Display fetch policy and visibility scope
+
+Starting at 37f13455b after reviewing origin/main eecf29aef, PRs
+#732, #681, #672, #671 and #669. Keep the matched dependency set.
+Trace Broadwell display fetch policy separately from CPU and render
+cache policy. Check which pixel evidence can be collected with the
+primary unchanged. Scope covers the Pro diagnostic and offline replay,
+synthetic tests and isolated VM validation. Keep private surfaces
+unbound. No display programming, GPU reset, retirement, GPU mapping
+writes, submissions, PSR changes, VT-d, SSD operations, Wi-Fi activation
+or changes to production scheduling or USB timing.
