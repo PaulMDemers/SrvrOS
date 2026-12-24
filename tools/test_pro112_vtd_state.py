@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from hardware_air61_register_sample import envelope
-from pro112_vtd_state import decode
+from pro112_vtd_state import decode, table_layout
 from test_hardware_haswell_ecam import PIN, SESSION
 
 
@@ -56,6 +56,41 @@ class StateTests(unittest.TestCase):
         state = decode(changed)
         self.assertTrue(state["fault_status_nonzero"])
         self.assertFalse(state["queue_offsets_equal"] or state["prior_work_drained"])
+
+    @patch("pro112_binding.PIN", PIN)
+    def test_table_layout(self):
+        text = fixture("normal")
+        proof = envelope(text, text, SESSION, pro112=True, peer=True, vtd_state=True)
+        rows = proof["passes"][0]["raw_sample"].copy()
+        base = 0x2000000 - 4096
+        for slot in (14, 17, 20):
+            rows[slot] = (rows[slot][0], 0)
+        rows[23] = (0xb8, base | 7)
+        catalog = [(base, 8192, 1)]
+        layout = table_layout(rows, catalog)
+        self.assertTrue(layout["matches_returned_layout"])
+        self.assertEqual((layout["interrupt_entries"], layout["interrupt_bytes"]), (256, 4096))
+        self.assertFalse(any(layout[key] for key in ("table_contents_verified", "cold_install_eligible",
+                                                      "firmware_release_proven", "writes_authorized")))
+        self.assertEqual(layout, table_layout(rows, [(base, 4096, 1), (base+4096, 4096, 1)]))
+        for bad in ([], [(base+1, 8191, 1)], [(base, 8191, 1)], [(base, 8192, 0)],
+                    [(base, 8192, 1), (base+4095, 1, 1)], [(base, 4096, 1), (base+4096, 4096, 5)]):
+            with self.subTest(bad=bad):
+                self.assertFalse(table_layout(rows, bad)["matches_returned_layout"])
+        for bits in (0, 6, 8, 15, 0x17, 0x807, 1 << 39):
+            altered = rows.copy()
+            altered[23] = (0xb8, (base | bits) & 0xffffffff)
+            altered[22] = altered[24] = (0xbc, bits >> 32)
+            changed = table_layout(altered, catalog)
+            self.assertFalse(changed["matches_returned_layout"])
+            if bits == 8:
+                self.assertFalse(changed["distinct_extents"])
+        for i in (12, 14, 17, 20):
+            altered = rows.copy()
+            altered[i] = (rows[i][0], 16)
+            if i == 12:
+                altered[25] = altered[12]
+            self.assertFalse(table_layout(altered, catalog)["matches_returned_layout"])
 
     def test_failed_reads(self):
         for at in range(1, 55):

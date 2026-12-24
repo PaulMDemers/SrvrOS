@@ -57,14 +57,16 @@ def verify(folder, *, sample=False, vtd_state=False):
     opts = {"vtd_state": True} if vtd_state else {}
     proof = envelope((folder/"window.log").read_text(), final, folder.name, pro112=True, peer=True, **opts)
     require("passes" in proof and proof["root"] == alias["root"], "window or root")
-    result = bind_source(proof, alias, cache, firmware(boot, completion=CACHE_DONE), folder.name)
+    source = firmware(boot, completion=CACHE_DONE)
+    result = bind_source(proof, alias, cache, source, folder.name)
     isolation = "unverified"
     if sample:
         result = sampler.sampled(result, **opts)
         rows = result["raw_samples"][0]
         if vtd_state:
-            from pro112_vtd_state import decode
+            from pro112_vtd_state import decode, table_layout
             result["inherited_registers"] = decode(rows)
+            result["table_layout"] = table_layout(rows, source["samples"][0]["catalog"])
             rows = rows[:12]
         result["include_all"], isolation = translation(rows)
     fields = ("begin", "end", "pages", "words", "target_reads", "retirement_verified", "claim_released")

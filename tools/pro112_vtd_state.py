@@ -37,6 +37,43 @@ def decode(rows):
             "continuous_isolation_proven": False, "writes_authorized": False}
 
 
+def table_layout(rows, catalog):
+    """Bound register-reported extents only. Never follow a firmware pointer."""
+    snapshot = decode(rows)
+    root = (rows[8][1] << 32) | rows[9][1]
+    irta = int(snapshot["registers"]["IRTA"], 16)
+    base = irta & ~4095
+    entries = 1 << ((irta & 15) + 1)
+    length = entries * 16
+
+    def reserved(start, size):
+        # Require unambiguous coverage by type 1 across the whole extent.
+        if not start or start + size > 1 << 39:
+            return False
+        end = start + size
+        position = start
+        for address, count, kind in sorted(catalog):
+            if address >= end or address + count <= start:
+                continue
+            if kind != 1 or max(address, start) != position:
+                return False
+            position = min(address + count, end)
+        return position == end
+
+    distinct = bool(base and (base + length <= root or root + 4096 <= base))
+    root_reserved = reserved(root, 4096)
+    ir_reserved = reserved(base, length)
+    queue_zero = all(int(snapshot["registers"][k], 16) == 0 for k in ("IQA", "IQH", "IQT"))
+    return dict(root_page_reserved=root_reserved, interrupt_extent_reserved=ir_reserved,
+                interrupt_entries=entries, interrupt_bytes=length, distinct_extents=distinct,
+                queue_registers_zero=queue_zero,
+                matches_returned_layout=(root_reserved and ir_reserved and irta & 4095 == 7 and
+                                         base + length == root and queue_zero and
+                                         not snapshot["fault_status_nonzero"]),
+                cold_install_eligible=False, table_contents_verified=False,
+                firmware_release_proven=False, writes_authorized=False)
+
+
 MARKERS = ("boot.log", "exit.log", "pro112-ecam:", "pro112-aer-end:", "pro112-peer:",
            "hsw-sample-ref:", "pro112-wlan: baseline=", "pro112-wlan: saving baseline",
            "pro112-vtdstate:")
