@@ -862,6 +862,30 @@ An observed pointer, equal queue positions or zero fault status cannot
 establish exclusive ownership, prior retirement or continuous isolation.
 Independent recovery remains required before exposing an active device.
 
+#### Returned register inventory and released-table rehearsal · 24 December
+
+The two windows on release `9e9ae17431a9d80d` completed all 54 loads,
+retired their claims and agreed. GSTS was `0x41000000` with translation,
+interrupt remapping and queued invalidation disabled. IQA, IQH, IQT and
+FSTS were zero. The root at `0x7af7b000` and IRTA `0x7af7a007` describe
+distinct adjacent pages in reserved memory. The low size bits encode
+256 entries of 16 bytes each with extended interrupt mode clear
+([Intel VT-d 1.3 §10.4.29](https://kib.kiev.ua/x86docs/Intel/VT-d/D51397-005.pdf#page=147)).
+The verifier checks unambiguous reserved coverage of both full extents
+without reading table memory. Register values do not prove what was
+loaded, whether firmware is finished or whether earlier writes drained.
+
+Four Q35 guests reproduce that layout and empty queue. Refuse takeover
+without explicit release or if the table size changes. Quarantine the
+four claims and pin both generations on loss of ownership after the root
+changes. Only the cooperative fixture with all masters initially stopped
+and no prior translation activity proceeds through DMA and MSI, SATA
+write, flush and readback with USB reads across selective retirement.
+Both predecessor pages remain intact. This simulated release is absent
+on the Mac. On return Ubuntu retained all 432 prior workspace files and
+the PCI binding. Two hub children still failed native enumeration.
+The management engine's Linux interrupt number moved from 60 to 62.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

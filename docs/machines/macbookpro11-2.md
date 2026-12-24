@@ -30,12 +30,17 @@ changed Linux interrupt number, from 60 to 62.
 
 This branch still uses main `a26ab96ac`, UI `290014624`, Apps
 `6815962d0` and Ports `8ff22f690`. Fetched main `7ee349d83` is newer.
-Scope for this return is the Pro inventory verifier and the standalone
-Q35 kernel and runner. Check the complete table extents against the
-saved map, then reproduce the empty queue with adjacent programmed
-tables. Test refusal without release and continued storage and interrupt
-service under an explicit simulated release. Keep native takeover,
-firmware exclusion, old work retirement and independent recovery open.
+
+The inventory verifier checked the full register-reported extents. All
+14 Q35 guests passed, including refusal without release, a changed
+interrupt table size, lost ownership and storage under simulated release.
+
+Next scope is a private Pro-only PCI census before and after the VT-d
+sample and after USB startup. Use the adopted ECAM mapping, the existing
+Pro sample kernel, isolated Makefile and hardware staging profiles,
+guarded PCI and main entry points, host tests and return verification.
+Keep native takeover, firmware exclusion, retirement of inherited work
+and independent recovery open. No new device writes or grants.
 
 ### Translated storage and inherited register inventory · 24 December 2026
 
