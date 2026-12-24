@@ -84,14 +84,28 @@ The missing drive keeps the combined check incomplete. No current or
 voltage was measured. See `evidence/usb-hotplug/home-cycles-20261223`
 and `evidence/automatic/20261224-011936-ff9e010eff2c915d`.
 
-The next question is whether a single fresh reset and address after
-an unanswered first descriptor can recover a high-speed hub child at
-boot. Scope on `device/macbookair7-2/usb-writes` is xHCI startup and
-the host USB tree fixture, using the existing pins (integration tip
-`7ee349d83` inspected). Require confirmed slot retirement before reuse.
-Check all three Files listings with the same wiring and no edits.
-Leave all cables connected on failure. Return to Ubuntu with
-`ae7b5048c0683033` retained as recovery.
+### December 24 first descriptor retry
+
+**The retry executed and the spare exFAT disk still missed startup.**
+Release `827843c97d75a52a` at `2ba870aff`, session
+`session-0006635b6e1279dd-00`, recorded the same unanswered eight-byte
+request on slots 3 and 4. Both were high-speed devices on root 1,
+hub 2 port 3, route `0x32`, pending with no removal. The hub reported
+`0x0503` between attempts, powered and enabled with no overcurrent flag.
+That status cannot establish supply voltage. No storage device was
+registered on that route. Ubuntu saw `13fe:6300` at `1-1.2.3` with a
+64-byte control endpoint. FAT12 and FAT32 mounted writable, were listed
+and ejected safely. Home shut down cleanly. All four offline checks
+passed and the three labels and three markers matched. See
+`evidence/usb-hotplug/descriptor-20261224`.
+
+Next on `device/macbookair7-2/usb-writes`, change only the high-speed
+startup retry to request the full 18-byte descriptor. Keep the initial
+request, slot retirement, reset timing and wiring fixed. Exercise this
+path in the xHCI tree fixture with the observed USB 2 descriptors.
+The integration baseline inspected was `7ee349d83`, with pins unchanged.
+Look for all three listings and safe ejections. Leave cables connected
+even on failure, return to Ubuntu and retain recovery `ae7b5048c0683033`.
 
 ## December 23 ordinary FAT12 writes
 
