@@ -1719,6 +1719,63 @@ preserved SATA and USB recovery, continuous interrupt protection and
 independent recovery from a stuck access. No native drain, WLAN access,
 peer reset or translation change is authorized by these checks.
 
+#### Fenced register inventory and concurrent DMA · 24 December 2026
+
+Release `5f4d2c76ac245678` from `d7fdf95ea` passed the read-only
+inventory on this Mac. Both sets of 33 loads agreed. The CPU mapping
+was retired with two invalidations and two temporary frames freed.
+There were zero remapper writes.
+
+| Register | Both observations | Interpretation |
+| --- | --- | --- |
+| CCMD | `0x2800000000000000` | Idle, global request and global result |
+| IOTLB | `0x1200000300000000` | Idle, global request and global result, DR and DW clear |
+| PMEN | `0x00000000` | Protected memory enable clear |
+
+The [context command fields](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=238)
+and [IOTLB fields](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=242)
+describe inherited register state. The [domain field](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=243)
+contains 3 and is ignored for a global request. The samples cannot
+identify the issuer, establish when the result arrived or show either
+drain completed.
+
+The original sampler ended 6,450 µs before the first WLAN fence check.
+The later inventory began 22,162 µs **after** that check and lasted
+28,968 µs. It ended 2,421 µs before the first USB owner observation
+and 3,242,801 µs before the logged exit check. With the matching screen,
+`pro112_peer_release.py` reports these intervals under `drain_inventory`
+and labels the earlier sampler separately. The intervals leave gaps
+in both ownership and interrupt evidence.
+
+The photograph matched 7,945 events and 7,703 doorbells, including
+323 requests beyond the last saved count. Six halt checks spanned
+51,003 µs. Three controller writes left EINT, IP and IE clear. One PCI
+write changed xHCI Command from 6 to 2. Six checks over 56,812 µs
+found 63 issued pages stable. All 128 remained pinned. The 22 functions,
+24 input holds, Ubuntu peer inventory and remapper baseline matched
+the previous DMA run. Fourteen other bus masters remained enabled.
+Both releases, 26 receipts, four logs, 488 prior files and Ubuntu
+recovery verified. Two hub children still failed descriptor reads.
+
+**Host and Q35 replay.** Select the exact inherited pair independently
+of the observed input. Test every single-bit deviation in CCMD, IOTLB
+and PMEN, a dropped store, stale drain bits, a retained domain field,
+guard loss and deadline expiry. A fresh test request must replace the
+inherited high word with a global DR+DW request and yield the exact
+completion twice with unchanged context. The native object contains
+only the read-only inventory.
+
+Q35 creates the inherited pair with its own commands. In the concurrent
+cases two independent endpoints kept a read and a write busy across
+the same acknowledgement. Verify both payloads separately, the shared
+INTx input, PCI Commands, pending interrupts and unchanged table bytes.
+Repeat under delayed polling, guard loss, lost acknowledgement and a
+blocked controller. The supervisor is external to the VM. There is no
+equivalent verified recovery mechanism on this Mac. Before allowing a
+physical drain, establish continuous ownership, preserve SATA, USB and
+shared GSI 18, and provide independent recovery for a stalled access.
+Keep the WLAN fence and page holds in place through any uncertain result.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

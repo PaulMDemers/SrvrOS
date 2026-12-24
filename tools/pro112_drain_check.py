@@ -57,6 +57,29 @@ def receipts(boot, final, observation):
                 register_write_authorized=False, native_takeover_authorized=False)
 
 
+def describe(observation):
+    """Decode a verified inventory without treating inherited bits as a completion."""
+    row = observation["drain_check"]
+    context, iotlb, pmen = (int(row[name], 16) for name in
+                            ("context_command", "iotlb", "protected_memory_enable"))
+    first, _, third, last = observation["fence"]["checked_us"]
+    begin, end = row["begin_us"], row["end_us"]
+    usb = observation["usb_owner"]["samples"][0]["us"]
+    require(first < third <= begin < end <= usb < last and row["register_writes"] == 0,
+            "expected read-only inventory between fence checks")
+    # CIRG/CAIG, IIRG/IAIG and DID are the raw fields. Global invalidation
+    # ignores DID. Neither a global result nor retained DR/DW proves timing.
+    return dict(context_requested=(context >> 61) & 3, context_actual=(context >> 59) & 3,
+                iotlb_requested=(iotlb >> 60) & 3, iotlb_actual=(iotlb >> 57) & 3,
+                domain_field=(iotlb >> 32) & 0xffff, read_drain=bool(iotlb & (1 << 49)),
+                write_drain=bool(iotlb & (1 << 48)), busy=bool((context | iotlb) >> 63),
+                matches_replay_fixture=(context, iotlb, pmen) ==
+                (0x2800000000000000, 0x1200000300000000, 0),
+                first_fence_to_begin_us=begin-first, duration_us=end-begin,
+                end_to_usb_us=usb-end, end_to_exit_check_us=last-end,
+                drain_completion_observed=False, register_write_authorized=False)
+
+
 def session(folder):
     return verify(folder, sample=True, peerhold=True, usbplan=True, usbspan=True, irqquiet=True,
                   usbevents=True, usbidle=True, usbowner=True, usbstop=True, usbdma=True, draincheck=True)

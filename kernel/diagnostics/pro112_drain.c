@@ -81,10 +81,14 @@ bool pro112_drain_exercise(struct pro112_drain *d,struct pro112_drain_io io) {
     const struct pro112_drain_frame *a=d->view;
     uint64_t done=0x1203000000000000ull;
     unsigned high=(emulated(d)?0xf8:IOTLB)+4;
-    /* Accept only a reset/default command profile. In particular, an
-     * old identical acknowledgement cannot count as a fresh edge. */
-    if (a->pmen || (a->context && a->context!=0x0800000000000000ull) ||
-        (a->iotlb && a->iotlb!=0x0200000000000000ull) || !check(d,0x1c,STATUS) ||
+    /* Select the initial state independently of what the device returns.
+     * The photographed run's saved inventory had a global result with
+     * DID 3 and neither drain bit. Neither profile admits an old DR+DW. */
+    bool initial=io.replay_commands ?
+        a->context==0x2800000000000000ull && a->iotlb==0x1200000300000000ull :
+        (!a->context || a->context==0x0800000000000000ull) &&
+        (!a->iotlb || a->iotlb==0x0200000000000000ull);
+    if (a->pmen || !initial || !check(d,0x1c,STATUS) ||
         !check(d,0x2c,a->context>>32) || !check(d,0x34,0) ||
         !check(d,high,a->iotlb>>32) || !held(d)) return false;
     d->attempts++;

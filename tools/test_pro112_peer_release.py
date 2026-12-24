@@ -161,6 +161,23 @@ class PeerRelease(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.after_stop(report, paths, self.native, DMA_SCREEN)
 
+    def test_post_fence_inventory_timing(self):
+        from test_pro112_usb_dma import DMA_SCREEN
+
+        report, paths, _ = self.terminal()
+        self.native.update(usb_dma=dict(planned=True), usb_owner=dict(samples=[dict(us=20050)]),
+                           drain_check=dict(context_command="0x2800000000000000", iotlb="0x1200000300000000",
+                                            protected_memory_enable="0x0", register_writes=0,
+                                            begin_us=20041, end_us=20048))
+        result = release.after_stop(report, paths, self.native, DMA_SCREEN)
+        self.assertNotIn("last_remapper_read_to_logged_exit_check_us", result)
+        self.assertEqual(result["pre_fence_sample_to_first_check_us"], 8)
+        self.assertEqual(result["pre_fence_sample_to_exit_check_us"], 20038)
+        self.assertEqual(result["drain_inventory"]["end_to_usb_us"], 2)
+        self.assertEqual(result["drain_inventory"]["end_to_exit_check_us"], 12)
+        self.assertFalse(result["drain_inventory"]["drain_completion_observed"])
+        self.assertFalse(result["retirement"]["outstanding_work_retired"])
+
     def test_retirement_scope(self):
         report, paths, _ = self.terminal()
         active = report["enabled_without_model"]

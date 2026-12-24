@@ -46,6 +46,12 @@ class RetirementTests(unittest.TestCase):
                     "native_takeover_authorized", "continuous_isolation_proven", "memory_reuse_authorized"):
             self.assertIs(paired[key], False)
 
+    def test_reject_later_inventory_profile(self):
+        stop, current = self.pair()
+        current["observation"]["drain_check"] = {}
+        with self.assertRaises(ValueError):
+            dma.compare(stop, current)
+
     def test_unmatched_runs(self):
         for fault in ("boot", "loop", "recovery", "session", "group", "pci", "plan", "master", "peer"):
             stop, current = self.pair()

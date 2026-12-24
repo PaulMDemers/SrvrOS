@@ -10,7 +10,7 @@ struct pro112_drain_io {
     bool (*read)(void *,unsigned,uint32_t *);
 #ifdef PRO112_DRAIN_TEST
     bool (*write)(void *,unsigned,uint32_t);
-    bool q35;
+    bool q35, replay_commands;
 #endif
 };
 struct pro112_drain_frame {

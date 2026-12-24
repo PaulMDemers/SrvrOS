@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Fenced command inventory verified · 24 December 2026
+
+Release `5f4d2c76ac245678` returned to Ubuntu. All 26 receipts and the
+USB DMA photograph matched. Both read-only VT-d observations found
+idle global command results with neither drain requested. xHCI stopped
+and lost bus mastering. All 128 pages stayed pinned and 14 other bus
+masters remained enabled. Two hub children still failed descriptor reads.
+
+The [replay and timing report](macbookpro11-2-bcm4360-reset-trial.md#fenced-register-inventory-and-concurrent-dma--24-december-2026)
+distinguishes the measured command pair from a fresh read and write
+drain. All 25 Q35 cases passed, including simultaneous reads and writes
+still busy at acknowledgement. The native inventory object is unchanged
+with the main #743 pins. No trial is outstanding.
+
+The final logged fence check followed the post-fence inventory by
+3,242,801 µs. Continuous isolation remains unproved. Next establish
+exclusive remapper ownership and an independent recovery path that
+preserves SATA, USB and shared GSI 18. Hold all pages and routes.
+No physical drain, peer reset, page reuse or WLAN attachment.
+
 ### VT-d drain completion scope · 24 December 2026
 
 Can a single global IOTLB invalidation request both read and write

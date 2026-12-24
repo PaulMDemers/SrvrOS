@@ -192,11 +192,17 @@ def after_stop(report, paths, observation, text):
     result = dict(witness=screen, init_misses=observation["usb_stop"]["init_misses"],
                 usb_bus_master_enabled=USB in enabled, usb_pages_pinned=observation["usb_plan"]["pinned_pages"],
                 usb_dma_revocation_proven=False, dma_isolation=observation["dma_isolation"],
-                last_remapper_read_to_first_fence_check_us=first,
-                last_remapper_read_to_logged_exit_check_us=last,
                 ubuntu_groups=groups, continuous_irq_proven=False,
                 independent_recovery_proven=paths["independent_recovery_proven"],
                 native_takeover_authorized=False)
+    if "drain_check" in observation:
+        # The original sampler is no longer the last VT-d observation.
+        result.update(pre_fence_sample_to_first_check_us=first,
+                      pre_fence_sample_to_exit_check_us=last,
+                      drain_inventory=pro112_drain_check.describe(observation))
+    else:
+        result.update(last_remapper_read_to_first_fence_check_us=first,
+                      last_remapper_read_to_logged_exit_check_us=last)
     if "usb_dma" in screen:
         result["masters_after_usb_fence"] = enabled
         result["retirement"] = retirement(report, paths, enabled)

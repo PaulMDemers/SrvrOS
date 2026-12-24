@@ -39,7 +39,8 @@ def compare(stop, dma):
     a, b = stop["report"], dma["report"]
     prior, current = a["terminal"], b["terminal"]
     x, y = prior["witness"], current["witness"]
-    require("usb_dma" not in x and "usb_dma" in y and x["session"] != y["session"]
+    require("drain_check" not in dma["observation"] and
+            "usb_dma" not in x and "usb_dma" in y and x["session"] != y["session"]
             and prior["usb_bus_master_enabled"] and not current["usb_bus_master_enabled"],
             "expected separate stop and DMA witnesses")
     require({k: v for k, v in a.items() if k != "terminal"} ==
