@@ -179,8 +179,11 @@ const char *repo_review_packages(struct repo_review *review, struct package **pa
         struct repo_review_item *item = review->items + i;
         const struct package *pkg = packages[i];
         if (!preview) {
+            const struct srv_package_identity *actual = &pkg->receipt.package;
             if (strcmp(item->signer, pkg->receipt.signer) || strcmp(item->hash, pkg->receipt.archive) ||
-                strcmp(item->publisher, pkg->publisher)) return changed;
+                strcmp(item->publisher, pkg->publisher) || item->size != pkg->unpacked_size ||
+                strcmp(item->release.id, actual->id) || strcmp(item->release.version, actual->version) ||
+                item->release.revision != actual->revision) return changed;
         } else {
             item->release = pkg->receipt.package;
             strcpy(item->signer, pkg->receipt.signer);

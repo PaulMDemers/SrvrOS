@@ -33,7 +33,7 @@ struct catalog {
 };
 
 struct selection {
-    struct package *items[LIVE_ACTIVE];
+    struct package *items[LIVE_ACTIVE], *order[LIVE_ACTIVE];
     unsigned count;
 };
 
@@ -41,6 +41,8 @@ enum auto_mode { AUTO_OFF, AUTO_REFRESH, AUTO_INSTALLED, AUTO_DEPENDENCIES };
 
 struct live {
     enum auto_mode mode;
+    struct repo_browser *browser;
+    unsigned selected;
     int volume, store, etc;
     struct live_source *source;
     unsigned char key[32];
@@ -339,7 +341,7 @@ static const char *select_packages(struct live *live, const struct catalog *cata
         }
         set->items[set->count++] = pkg;
     }
-    unsigned done = 0;
+    unsigned done = 0, ordered = 0;
     for (unsigned round = 0; round < set->count; ++round) {
         unsigned start = done;
         for (unsigned i = 0; i < set->count; ++i) {
@@ -352,7 +354,10 @@ static const char *select_packages(struct live *live, const struct catalog *cata
                 if (k == set->count) return "Unsatisfied live system dependency.";
                 required |= 1u << k;
             }
-            if ((required & done) == required) done |= 1u << i;
+            if ((required & done) == required) {
+                set->order[ordered++] = set->items[i];
+                done |= 1u << i;
+            }
         }
         if (start == done) break;
     }
@@ -712,7 +717,7 @@ static const char *resolve(struct live *live, int upgrade, int count, char **ids
                 if (error) return error;
                 if (srv_package_satisfies(receipt, j, &current->receipt.package)) continue;
             }
-            if (live->mode && srv_package_held(live->store, id)) {
+            if ((live->mode || live->browser) && srv_package_held(live->store, id)) {
                 printf("Held %s.\n", id);
                 return "Required system dependency is held.";
             }
@@ -876,24 +881,95 @@ static const char *automatic(struct live *live, int argc, char **argv, int *upgr
     return NULL;
 }
 
+/* Bind the UI snapshot to the actual signed metadata, boot and publisher
+ * pins, trusted root and the entire installed generation (including floors).
+ * A signed timestamp authenticates the snapshot and its target index. */
+static void browser_digest(struct live *live, char digest[65]) {
+    char hashes[5][65];
+    package_digest(live->key, sizeof(live->key), hashes[0]);
+    package_digest((unsigned char *)live->source->root, strlen(live->source->root), hashes[1]);
+    package_digest((unsigned char *)live->source->docs.timestamp, strlen(live->source->docs.timestamp), hashes[2]);
+    package_digest((unsigned char *)&live->active, sizeof(live->active), hashes[3]);
+    memcpy(hashes[4], live->source->binding, sizeof(hashes[4]));
+    package_digest((unsigned char *)hashes, sizeof(hashes), digest);
+}
+
+static enum repo_availability browser_state(struct live *live, const struct repo_target *target,
+                                            char installed[48]) {
+    const struct srv_package_identity *release = &target->package;
+    const struct package *current = find_package(&live->before, release->id);
+    if (current) {
+        const struct srv_package_identity *old = &current->receipt.package;
+        snprintf(installed, 48, "%s-%u", old->version, old->revision);
+        int order = srv_package_compare_release(release, old);
+        if (order < 0) return NEWER_LOCAL;
+        if (!order) return strcmp(target->hash, current->receipt.archive) ? SUSPENDED : CURRENT;
+    }
+    const struct entry *entry = find_entry(&live->active, release->id);
+    if (entry) {
+        int order = srv_package_compare_release(release, &entry->highest);
+        if (order < 0 || (!order && strcmp(target->hash, entry->floor))) return SUSPENDED;
+    }
+    if (srv_package_held(live->store, release->id)) return HELD;
+    return current ? CAN_UPDATE : CAN_INSTALL;
+}
+
+static const char *browser_load(struct live *live) {
+    const char *error = source_open(live, "upgrade", NULL, CLOCK_CHECK);
+    if (!error) error = preflight(live, &live->before, &live->before, 0);
+    if (error) return error;
+    struct repo_browser *view = live->browser;
+    view->catalog = live->source->catalog;
+    strcpy(view->origin, live->source->docs.origin);
+    browser_digest(live, view->digest);
+    for (unsigned i = 0; i < view->catalog.count; ++i) {
+        view->availability[i] = browser_state(live, view->catalog.items + i, view->installed[i]);
+        if (view->availability[i] == CAN_UPDATE) ++view->updates;
+    }
+    return NULL;
+}
+
+static const char *browser_recheck(struct live *live) {
+    const struct repo_browser *view = live->browser;
+    unsigned index = live->selected;
+    char digest[65], installed[48] = {0};
+    browser_digest(live, digest);
+    if (memcmp(digest, view->digest, sizeof(digest)) || index >= live->source->catalog.count)
+        return "System catalog or installed packages changed. Refresh and review again.";
+    const struct repo_target *target = live->source->catalog.items + index;
+    enum repo_availability state = browser_state(live, target, installed);
+    if (state == HELD) return "System package is held.";
+    const struct repo_target *shown = view->catalog.items + index;
+    if (state != view->availability[index] || strncmp(installed, view->installed[index], sizeof(installed)) ||
+        strncmp(target->package.id, shown->package.id, sizeof(target->package.id)) ||
+        strncmp(target->hash, shown->hash, sizeof(target->hash)))
+        return "System package changed. Refresh and review again.";
+    return NULL;
+}
+
 static const char *finish_selection(struct live *live, int plan) {
     if (!changes(live)) { puts("No live system changes."); return NULL; }
     return plan ? NULL : commit(live);
 }
 
-static const char *automatic_finish(struct live *live, int plan) {
+static const char *guarded_finish(struct live *live, int plan) {
     int lock = store_lock(live->store, "auto-update.lock");
     if (lock < 0) return "Cannot lock automatic system update policy.";
     const char *error = NULL;
-    if (read_policy(live) != live->mode) error = "Automatic system update policy changed.";
+    if (live->mode && read_policy(live) != live->mode) error = "Automatic system update policy changed.";
+    struct package *downloads[LIVE_ACTIVE];
+    unsigned count = 0;
     /* Admins can add holds while the writer waits on the mirror. Check
      * every changed package, including newly resolved dependencies. */
     for (unsigned i = 0; !error && i < live->after.count; ++i) {
-        struct package *pkg = live->after.items[i];
+        struct package *pkg = live->after.order[i];
         const char *id = pkg->receipt.package.id;
-        if (pkg != find_package(&live->before, id) && srv_package_held(live->store, id))
-            error = "System package held during download.";
+        if (pkg == find_package(&live->before, id)) continue;
+        if (srv_package_held(live->store, id)) error = "System package held during download.";
+        downloads[count++] = pkg;
     }
+    if (!error && live->browser)
+        error = repo_review_packages(&live->browser->review, downloads, count, plan);
     if (!error) error = finish_selection(live, plan);
     close(lock);
     return error;
@@ -954,6 +1030,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     }
     if (recover) { puts("No pending system change."); return NULL; }
     if (clean) return clean_archives(live);
+    if (list && live->browser) return browser_load(live);
     if (list || check) {
         if (check && (error = preflight(live, &live->before, &live->before, 0))) return error;
         printf("Live system generation %u.\n", live->active.generation);
@@ -971,6 +1048,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     }
     if (remote || upgrade) {
         error = source_open(live, upgrade ? "upgrade" : action, NULL, plan ? CLOCK_CHECK : CLOCK_ADVANCE);
+        if (!error && live->browser) error = browser_recheck(live);
         if (!error) error = resolve(live, upgrade, upgrade ? 0 : argc - 2, upgrade ? NULL : argv + 2);
         if (error) return error;
     }
@@ -996,7 +1074,7 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     error = select_packages(live, &live->next, &live->after);
     if (!error) error = preflight(live, &live->before, &live->after, 0);
     if (error) return error;
-    return auto_update ? automatic_finish(live, plan) : finish_selection(live, plan);
+    return auto_update || live->browser ? guarded_finish(live, plan) : finish_selection(live, plan);
 }
 
 static const char *run_system(struct live *live, int argc, char **argv) {
@@ -1044,9 +1122,11 @@ static const char *run_system(struct live *live, int argc, char **argv) {
     return error;
 }
 
-const char *package_system(int argc, char **argv) {
+static const char *execute_system(int argc, char **argv, struct repo_browser *browser, unsigned index) {
     struct live *live = calloc(1, sizeof(*live));
     if (!live) return "Not enough memory for live system selection.";
+    live->browser = browser;
+    live->selected = index;
     live->etc = live->volume = live->store = -1;
     const char *error = run_system(live, argc, argv);
     for (unsigned i = 0; i < live->count; ++i) {
@@ -1058,5 +1138,29 @@ const char *package_system(int argc, char **argv) {
     if (live->store >= 0) close(live->store);
     if (live->volume >= 0) close(live->volume);
     free(live);
+    return error;
+}
+
+const char *package_system(int argc, char **argv) {
+    return execute_system(argc, argv, NULL, 0);
+}
+
+const char *repo_system_browse(struct repo_browser *view) {
+    memset(view, 0, sizeof(*view));
+    char *args[] = {"list", NULL};
+    return execute_system(1, args, view, 0);
+}
+
+const char *repo_system_apply(struct repo_browser *view, unsigned index, int preview) {
+    if (preview) view->review.count = 0;
+    else if (!view->review.count) return "Review the system installation first.";
+    if (index >= REPO_ITEMS || index >= view->catalog.count ||
+        (view->availability[index] != CAN_INSTALL && view->availability[index] != CAN_UPDATE)) {
+        view->review.count = 0;
+        return "Choose an available system package or update.";
+    }
+    char *args[] = {preview ? "plan" : "install", "--repo", view->catalog.items[index].package.id, NULL};
+    const char *error = execute_system(3, args, view, index);
+    if (error || !preview) view->review.count = 0;
     return error;
 }

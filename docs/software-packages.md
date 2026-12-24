@@ -1367,6 +1367,23 @@ srvpkg system update --recover-clock
 srvpkg system rotate-root 2 --recover-clock
 ```
 
+### System packages in the desktop browser
+
+Open **Packages** in an administrative session with the boot publisher
+pin and repository policy installed. Select **System** to switch away
+from the profile catalog. The system catalog is labeled **All users**.
+Use **Refresh** to fetch it for the first time. Search by name or ID
+and choose **Review** to verify the package and its dependencies.
+Check the list of releases, publisher fingerprints and installed sizes
+before choosing **Install** or **Update**. Use Escape to cancel.
+Select **Profile** to return to the original profile source.
+
+The browser honors system holds. A change to the system selection,
+catalog, trust policy or reviewed plan requires a new review. Each
+action checks administrator access without requesting elevation.
+Use the administrative CLI for holds, source rotation, recovery,
+rollback, removal and scheduled update enrollment.
+
 ### Automatic live system updates
 
 A new volume starts with automatic updates off and the `system-update`

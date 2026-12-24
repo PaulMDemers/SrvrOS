@@ -1,4 +1,4 @@
-/* Browse one pinned profile catalog at a time. File-open review remains a
+/* Browse one pinned profile or system catalog at a time. File-open review remains a
  * separate flow. The UI thread owns the visible snapshot and all widgets. */
 #include "repository.h"
 
@@ -12,12 +12,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
+#include <unistd.h>
 
-enum action { FILTER = 1, TABLE, PRIMARY, BACK, UPDATES, REFRESH, SOURCE };
+enum action { FILTER = 1, TABLE, PRIMARY, BACK, UPDATES, REFRESH, SCOPE, SOURCE };
 enum job { IDLE, LOAD, SYNC, REVIEW, APPLY };
 
 static const struct desk_table_column catalog_columns[] = {
-    {"Application", 0, 0, 0}, {"Installed", 135, 0, 0}, {"Available", 135, 0, 0}, {"Status", 124, 0, 0}
+    {"Package", 0, 0, 0}, {"Installed", 135, 0, 0}, {"Available", 135, 0, 0}, {"Status", 124, 0, 0}
 };
 static const struct desk_table_column review_columns[] = {
     {"Package", 0, 0, 0}, {"Release", 120, 0, 0}, {"Publisher", 160, 0, 0}, {"Bytes", 114, 1, 0}
@@ -29,7 +30,7 @@ struct browser {
     struct desk_ui ui;
     struct desk_table table;
     struct desk_table_row rows[REPO_ITEMS];
-    struct desk_button primary, back, updates, refresh, source;
+    struct desk_button primary, back, updates, refresh, scope, source;
     struct desk_edit filter;
     struct desk_text_buffer text;
     char query[80], history[80], versions[REPO_ITEMS][48], sizes[SRV_PACKAGE_GROUP_MAX][16];
@@ -37,16 +38,21 @@ struct browser {
     struct package_sources sources;
     const char *home;
     unsigned selected_source, selected_target;
-    int only_updates, confirming, quit;
+    int only_updates, confirming, quit, admin, all_users;
     struct repo_browser visible, pending;
     pthread_t worker;
     atomic_int done;
     enum job job;
     const char *error;
+    int applied;
 };
 
 static const char *source_name(const struct browser *b) {
-    return b->sources.names[b->selected_source];
+    return b->all_users ? "system" : b->sources.names[b->selected_source];
+}
+
+static int has_source(const struct browser *b) {
+    return b->all_users || b->sources.count;
 }
 
 static int selected(const struct browser *b) {
@@ -110,14 +116,20 @@ static void layout(struct browser *b) {
     if (filter_width < 40) filter_width = 40;
     desk_table_configure(&b->table, (struct desk_rect){margin, top, width - 2 * margin, height - top - 133}, ready);
     desk_edit_configure(&b->filter, b->confirming ? (struct desk_rect){0} : (struct desk_rect){margin + 62, bar, filter_width, 31}, theme.body, browse);
-    desk_button_configure(&b->updates, b->confirming ? (struct desk_rect){0} : (struct desk_rect){right - 253, bar, 139, 31}, browse && b->sources.count);
-    desk_button_configure(&b->refresh, b->confirming ? (struct desk_rect){0} : (struct desk_rect){right - 105, bar, 105, 31}, browse && b->sources.count);
-    desk_button_configure(&b->source, b->confirming || b->sources.count < 2 ? (struct desk_rect){0} : (struct desk_rect){right - 134, 15, 134, 31}, browse && b->sources.count > 1);
+    desk_button_configure(&b->updates, b->confirming ? (struct desk_rect){0} : (struct desk_rect){right - 253, bar, 139, 31}, browse && has_source(b));
+    desk_button_configure(&b->refresh, b->confirming ? (struct desk_rect){0} : (struct desk_rect){right - 105, bar, 105, 31}, browse && has_source(b));
+    int multi = !b->all_users && b->sources.count > 1;
+    desk_button_configure(&b->source, b->confirming || !multi ? (struct desk_rect){0} :
+                          (struct desk_rect){right - 134, 15, 134, 31}, browse && multi);
+    int scope_left = right - (multi ? 248 : 105);
+    desk_button_configure(&b->scope, b->confirming || !b->admin ? (struct desk_rect){0} :
+                          (struct desk_rect){scope_left, 15, 105, 31}, browse && b->admin);
+    b->ui.controls[SCOPE - 1].label = b->all_users ? "Profile" : "System";
     desk_button_configure(&b->primary, (struct desk_rect){right - 121, footer, 121, 32},
                           ready && (b->confirming || available(b)));
     desk_button_configure(&b->back, (struct desk_rect){right - 220, footer, 90, 32}, ready);
     snprintf(b->update_label, sizeof(b->update_label), "Updates (%u)", b->visible.updates);
-    b->ui.controls[UPDATES - 1].label = b->only_updates ? "All apps" : b->update_label;
+    b->ui.controls[UPDATES - 1].label = b->only_updates ? "Show all" : b->update_label;
     b->ui.controls[BACK - 1].label = b->confirming ? "Back" : "Close";
     b->ui.controls[PRIMARY - 1].label = !b->confirming ? "Review..." :
         b->visible.availability[b->selected_target] == CAN_UPDATE ? "Update" : "Install";
@@ -132,19 +144,25 @@ static void *work(void *context) {
     struct browser *b = context;
     const char *name = source_name(b);
     b->error = NULL;
+    b->applied = 0;
     if (b->job == SYNC) {
         char *args[] = {"srvpkg", "update", NULL};
-        b->error = package_repository_for(b->home, 2, args, name);
+        b->error = b->all_users ? package_system(1, args + 1) : package_repository_for(b->home, 2, args, name);
     }
-    if (!b->error && (b->job == REVIEW || b->job == APPLY))
-        b->error = repo_browser_apply(b->home, name, &b->pending, b->selected_target, b->job == REVIEW);
-    if (!b->error && b->job != REVIEW) b->error = repo_browse(b->home, name, &b->pending);
+    if (!b->error && (b->job == REVIEW || b->job == APPLY)) {
+        int preview = b->job == REVIEW;
+        b->error = b->all_users ? repo_system_apply(&b->pending, b->selected_target, preview)
+                                : repo_browser_apply(b->home, name, &b->pending, b->selected_target, preview);
+    }
+    b->applied = b->job == APPLY && !b->error;
+    if (!b->error && b->job != REVIEW)
+        b->error = b->all_users ? repo_system_browse(&b->pending) : repo_browse(b->home, name, &b->pending);
     atomic_store_explicit(&b->done, 1, memory_order_release);
     return NULL;
 }
 
 static void start(struct browser *b, enum job job) {
-    if (b->job != IDLE || !b->sources.count) return;
+    if (b->job != IDLE || !has_source(b)) return;
     static const char *const messages[] = {"", "Reading the signed catalog...", "Refreshing the catalog...",
         "Verifying publishers and dependencies...", "Applying verified packages..."};
     if (job == REVIEW) {
@@ -169,16 +187,21 @@ static void finish(struct browser *b) {
     b->confirming = job == REVIEW && !b->error;
     if (!b->error) b->visible = b->pending;
     if (b->error) {
-        snprintf(b->status, sizeof(b->status), "%s", b->error);
+        if (b->applied) {
+            memset(&b->visible, 0, sizeof(b->visible));
+            strcpy(b->status, "Changes applied. Refresh to reload the catalog.");
+        } else snprintf(b->status, sizeof(b->status), "%s", b->error);
         desk_log("srvpkg: browser error %s\n", b->error);
     } else if (b->confirming) {
         unsigned count = b->visible.review.count;
-        snprintf(b->status, sizeof(b->status), "%u verified package%s for this profile.", count, count == 1 ? "" : "s");
+        snprintf(b->status, sizeof(b->status), "%u verified package%s for %s.", count, count == 1 ? "" : "s",
+                 b->all_users ? "all users on this system" : "this profile");
         desk_log("srvpkg: browser reviewed %s packages=%u\n",
                  b->visible.catalog.items[b->selected_target].package.id, b->visible.review.count);
     } else {
-        snprintf(b->status, sizeof(b->status), "%s", job == APPLY ? "Changes applied to this profile." :
-                 job == SYNC ? "Catalog refreshed." : "Choose an app to review.");
+        snprintf(b->status, sizeof(b->status), "%s", job == APPLY ?
+                 (b->all_users ? "Changes applied to this system." : "Changes applied to this profile.") :
+                 job == SYNC ? "Catalog refreshed." : "Choose a package to review.");
         desk_log("srvpkg: browser %s source=%s generation=%u updates=%u\n",
                  job == APPLY ? "applied" : "ready", source_name(b), b->visible.catalog.version, b->visible.updates);
     }
@@ -207,7 +230,19 @@ static void action(struct browser *b, struct desk_action event) {
     else if (!b->confirming) {
         if (event.id == TABLE || event.id == FILTER) start(b, REVIEW);
         else if (event.id == REFRESH) start(b, SYNC);
-        else if (event.id == SOURCE && b->sources.count > 1) {
+        else if (event.id == SCOPE && b->admin) {
+            b->all_users ^= 1;
+            b->only_updates = 0;
+            desk_text_buffer_set(&b->text, "", 0);
+            memset(&b->visible, 0, sizeof(b->visible));
+            populate(b);
+            if (has_source(b)) start(b, LOAD);
+            else {
+                strcpy(b->status, "No repositories configured for this profile.");
+                layout(b);
+                desk_ui_focus(&b->ui, FILTER);
+            }
+        } else if (event.id == SOURCE && !b->all_users && b->sources.count > 1) {
             b->selected_source = (b->selected_source + 1) % b->sources.count;
             memset(&b->visible, 0, sizeof(b->visible));
             populate(b);
@@ -234,15 +269,18 @@ static void draw(struct browser *b, struct desk_canvas *canvas) {
     char text[416];
     desk_fill(canvas, (struct desk_rect){0, 0, width, height}, theme.surface);
     const char *title = b->only_updates ? "Available updates" : "Applications";
+    if (b->all_users) title = b->only_updates ? "System updates" : "System packages";
     if (b->confirming) {
         const char *verb = v->availability[b->selected_target] == CAN_UPDATE ? "Update" : "Install";
-        snprintf(text, sizeof(text), "%s %s", verb, v->catalog.items[b->selected_target].name);
+        snprintf(text, sizeof(text), "%s %s%s", verb, v->catalog.items[b->selected_target].name,
+                 b->all_users ? " for all users" : "");
         title = text;
     }
-    label(canvas, 18, 8, width - 185, &desk_font_20, title, theme.text);
-    if (b->sources.count) {
-        snprintf(text, sizeof(text), "%s    %s", source_name(b), v->origin);
-        label(canvas, 18, 34, width - 183, theme.body, text, theme.muted);
+    int header = width - (b->admin && !b->all_users && b->sources.count > 1 ? 300 : 185);
+    label(canvas, 18, 8, header, &desk_font_20, title, theme.text);
+    if (has_source(b)) {
+        snprintf(text, sizeof(text), "%s    %s", b->all_users ? "All users" : source_name(b), v->origin);
+        label(canvas, 18, 34, header, theme.body, text, theme.muted);
     }
     if (!b->confirming) label(canvas, 18, 66, 62, theme.body, "Search", theme.text);
     desk_ui_draw(canvas, &b->ui, &theme);
@@ -256,12 +294,13 @@ static void draw(struct browser *b, struct desk_canvas *canvas) {
         const struct repo_target *target = v->catalog.items + index;
         snprintf(text, sizeof(text), "%s    %u bytes", target->package.id, target->length);
         label(canvas, 18, height - 124, width - 36, theme.body, text, theme.text);
-        snprintf(text, sizeof(text), "%d of %u apps    Catalog %u", b->table.body.count, v->catalog.count, v->catalog.version);
+        snprintf(text, sizeof(text), "Showing %d of %u    Catalog %u", b->table.body.count, v->catalog.count, v->catalog.version);
         label(canvas, 18, height - 99, width - 36, theme.body, text, theme.muted);
     } else {
         const char *empty = b->only_updates ? "No matching updates." : "No matching applications.";
-        if (!b->sources.count) empty = "Set up a repository in Terminal with srvpkg update.";
-        else if (!v->catalog.count) empty = "No catalog loaded.";
+        if (!has_source(b)) empty = "Set up a repository in Terminal with srvpkg update.";
+        else if (!v->catalog.count) empty = b->all_users ? "Use Refresh to load the system catalog." : "No catalog loaded.";
+        else if (b->all_users && !b->only_updates) empty = "No matching packages.";
         label(canvas, 32, 168, width - 64, theme.body, empty, theme.muted);
     }
     label(canvas, 18, height - 73, width - 36, theme.body, b->status, theme.text);
@@ -294,14 +333,18 @@ int package_browser(const char *home) {
     struct browser *b = calloc(1, sizeof(*b));
     if (!b) return 1;
     b->home = home;
+    /* This only controls discovery. The live installer independently checks
+     * both identities and trusted files on every operation. */
+    b->admin = !getuid() && !geteuid() && !access("/etc/srvpkg-system.conf", R_OK) &&
+               !access("/etc/srvpkg-system.pub", R_OK);
     desk_ui_init(&b->ui);
     desk_text_buffer_init(&b->text, b->query, b->history, sizeof(b->query));
     desk_edit_init(&b->filter, &b->text, 0);
     desk_table_init(&b->table);
     desk_ui_add(&b->ui, FILTER, DESK_CONTROL_EDIT, &b->filter, NULL);
     desk_ui_add(&b->ui, TABLE, DESK_CONTROL_TABLE, &b->table, NULL);
-    struct desk_button *buttons[] = {&b->primary, &b->back, &b->updates, &b->refresh, &b->source};
-    const char *labels[] = {"Review...", "Close", "Updates", "Refresh", "Next source"};
+    struct desk_button *buttons[] = {&b->primary, &b->back, &b->updates, &b->refresh, &b->scope, &b->source};
+    const char *labels[] = {"Review...", "Close", "Updates", "Refresh", "System", "Next source"};
     for (unsigned i = 0; i < sizeof(buttons) / sizeof(*buttons); ++i) {
         desk_button_centered(buttons[i], 1);
         desk_ui_add(&b->ui, PRIMARY + i, DESK_CONTROL_BUTTON, buttons[i], labels[i]);
@@ -316,6 +359,7 @@ int package_browser(const char *home) {
         if (!strcmp(b->sources.names[i], "default")) b->selected_source = i;
     populate(b);
     layout(b);
+    if (b->admin) desk_log("srvpkg: browser system available\n");
     if (b->sources.count) start(b, LOAD);
     while (!b->quit && !b->window.failed && !b->window.closed) {
         if (b->job != IDLE && atomic_load_explicit(&b->done, memory_order_acquire)) finish(b);
