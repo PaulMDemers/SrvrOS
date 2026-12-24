@@ -9,6 +9,7 @@
  * only reads scalar state or queues a generation-checked eject request. */
 struct removable {
     struct block_device *root,*view;
+    struct block_device checked;
     uint32_t generation,state;
     char path[16];
 };
@@ -25,9 +26,25 @@ static bool equal(const char *a,const char *b) {
     return *a==*b;
 }
 
+static bool checked_mount(struct removable *m) {
+    return m->view==&m->checked && m->root && m->root->sync_view==m->view;
+}
+
 static bool candidate(struct removable *m,struct block_device *d) {
     const struct fs_driver *driver=fs_probe(d);
     if(!driver)return false;
+    if(d==m->root && driver->removable_writes && equal(driver->name,"fat12") &&
+       usb_storage_checked_open(d,&m->checked)) {
+        if(fs_mount_block(driver,m->path,&m->checked,FS_REMOVABLE)) {
+            m->view=&m->checked;
+            m->state=fs_is_writable(m->path)?SRV_USB_RW:SRV_USB_RO;
+            if(m->state==SRV_USB_RO)m->view->write=NULL;
+            else console_printf("usb-checked: mounted %s sectors=%u readback only, no hardware flush\n",
+                                m->path,m->view->block_count);
+            return true;
+        }
+        if(!usb_storage_checked_close(&m->checked))return false;
+    }
     bool writable=driver->removable_writes && usb_storage_enable_volume_writes(d);
     if(!fs_mount_block(driver,m->path,d,FS_REMOVABLE)) {
         if(writable)usb_storage_disable_volume_writes(d);
@@ -78,6 +95,8 @@ bool usb_media_remove(struct block_device *root) {
         if(m->state==SRV_USB_SAFE)safe_removals++;
         m->state=0;
         if(m->view && !fs_unmount(m->path))return false;
+        m->view=NULL;
+        if(m->checked.used && !usb_storage_checked_close(&m->checked))return false;
         console_printf("usb-media: removed %s\n",m->path);
         *m=(struct removable){0};
     }
@@ -88,14 +107,19 @@ void usb_media_service(void) {
     for(unsigned i=0;i<SRV_USB_VOLUMES;i++) {
         struct removable *m=&media[i];
         if(m->state!=SRV_USB_EJECTING || !block_device_online(m->root))continue;
-        if(!block_claim_available(m->root,m->view) || process_has_open_vfs_prefix(m->path)) {
+        /* The checked view already holds an exclusive whole-disk lease. */
+        bool checked=checked_mount(m);
+        if((!checked && !block_claim_available(m->root,m->view)) || process_has_open_vfs_prefix(m->path)) {
             m->state=SRV_USB_BUSY;
-        } else if(m->view->write && (!m->root->flush || !m->root->flush(m->root))) {
+        } else if(checked ? !usb_storage_checked_verify(m->view) :
+                  m->view->write && (!m->root->flush || !m->root->flush(m->root))) {
             m->state=SRV_USB_ERROR;
         } else if(!fs_unmount(m->path)) {
             m->state=SRV_USB_BUSY;
         } else {
-            m->state=usb_storage_disable_volume_writes(m->view)?SRV_USB_SAFE:SRV_USB_ERROR;
+            bool closed=checked ? usb_storage_checked_close(m->view) :
+                                usb_storage_disable_volume_writes(m->view);
+            m->state=closed?SRV_USB_SAFE:SRV_USB_ERROR;
             m->view=NULL;
         }
         console_printf("usb-media: eject %s state=%u\n",m->path,(uint64_t)m->state);
@@ -118,6 +142,7 @@ int64_t usb_media_control(uint64_t index,uint64_t generation) {
     if(!generation)requested=true;
     struct removable *m=&media[index];
     if(!m->state || !block_device_online(m->root))return generation?SRV_ERR_INVAL:0;
+    if(checked_mount(m) && m->view->offline)m->state=SRV_USB_ERROR;
     if(generation) {
         if(generation!=m->generation || !m->view)return SRV_ERR_INVAL;
         m->state=SRV_USB_EJECTING;

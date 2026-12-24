@@ -628,6 +628,4 @@ bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,boo
 #include "usb_install.inc"
 #endif
 
-#ifdef SRVROS_USB_WRITE_TRIAL
-#include "../../diagnostics/usb_checked_trial.inc"
-#endif
+#include "usb_checked.inc"

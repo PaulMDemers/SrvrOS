@@ -40,6 +40,18 @@ Portable exFAT volumes neither import account metadata nor create
 path-dependent SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
 See [filesystem drivers](filesystem-drivers.md) for other formats and limits.
 
+The 480 MiB General UDisk 5.00 has a 1,440 KiB FAT12 filesystem. When
+the matched device rejects all four cache commands, Files and the shell
+can still write to that filesystem at startup or after insertion. The
+driver exclusively leases the disk, keeps the raw device read-only and
+limits writes to sectors 1 through 2,879. It reserves a copy of each
+sector per mount, reads each write back directly, rechecks changes at
+filesystem checkpoints and compares every written sector on eject.
+Allocation failure or an unexpected filesystem layout leaves this
+fallback unavailable. A mismatch stops writes and prevents safe eject.
+**Readback cannot guarantee persistence after sudden power loss.**
+Keep a backup and wait for **Safe to remove** before unplugging.
+
 Close files and leave the drive's directory in any shell before clicking
 **Eject**. Wait for **Safe to remove**. If the drive is in use, close the
 remaining handles and retry. A failed flush is not a successful eject.
@@ -64,7 +76,8 @@ For boot-only diagnostics use `srvros.usb-hotplug=off`. See the
   SYNCHRONIZE CACHE. The probe tests the usual 10-byte command, complete
   10-byte ranges, then the 16-byte command with implicit or explicit length.
   Every accepted method covers the whole disk. If all are unsupported, keep
-  the medium read-only. Malformed status, transport faults or media changes
+  the raw medium read-only. Only the FAT12 view described above can write.
+  Malformed status, transport faults or media changes
   stop attachment. After publication a failed flush quarantines the drive
   without retrying or switching commands.
 - Malformed responses, phase errors, stalls and timeouts quarantine that device

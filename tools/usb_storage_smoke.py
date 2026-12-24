@@ -24,6 +24,8 @@ def make_iso(root, temp, writable, extra_cmdline="", *, trial_request=None, no_s
         shutil.copyfile(root/"build/air72-usb-writes"/kernel,tree/"boot/srvros.elf")
         shutil.copyfile(root/"build/initramfs.tar",tree/"boot/initramfs.tar")
         add_usb_write_trial(tree/"boot/initramfs.tar",trial_request)
+    elif no_sync:
+        shutil.copyfile(root/"build/air72-usb-writes/checked-monitor.elf",tree/"boot/srvros.elf")
     (tree / 'boot/limine/limine.conf').write_text(
         'timeout: 0\nserial: yes\n/srvros\n    protocol: limine\n'
         '    path: boot():/boot/srvros.elf\n'

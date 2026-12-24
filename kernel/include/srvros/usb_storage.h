@@ -118,6 +118,11 @@ void usb_storage_install(struct block_device *device, uint32_t sectors);
 #endif
 bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
+/* The checked FAT12 view is private to a removable mount. The caller owns
+ * its descriptor through unmount, including on physical removal. */
+bool usb_storage_checked_open(struct block_device *root,struct block_device *view);
+bool usb_storage_checked_verify(struct block_device *view);
+bool usb_storage_checked_close(struct block_device *view);
 bool usb_storage_enable_volume_writes(struct block_device *device);
 bool usb_storage_disable_volume_writes(struct block_device *device);
 bool usb_storage_attach(struct usb_storage *, void *, usb_bulk_fn, bool writable);

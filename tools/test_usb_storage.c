@@ -14,7 +14,9 @@ static bool irq_enabled, foreign, boot;
 static uint64_t usb_test_irq_save(void) { bool f=irq_enabled; irq_enabled=false; return f; }
 static void usb_test_irq_restore(uint64_t f) { irq_enabled=f; }
 #define SRVROS_USB_STORAGE_HOST_TEST
-#define SRVROS_USB_WRITE_TRIAL
+#include <stdlib.h>
+void *kmalloc(size_t n) { return malloc(n); }
+void kfree(void *p) { free(p); }
 #define SRVROS_COMMIT_WAIT_HOST_TEST
 #include "../kernel/src/drivers/usb_storage.c"
 static uint64_t status_hooks,successful_status_hooks;
@@ -478,40 +480,64 @@ uint64_t block_claim_raw(struct block_device *d,struct block_device *v) {
 bool block_claim_release(uint64_t token) {
     assert(token==42 && leased);leased=false;return true;
 }
-void block_forget(struct block_device *d) { assert(d==&block || d==&checked.view); }
+void block_forget(struct block_device *d) { assert(d==&block || d->backing==&block); }
 
 static void test_checked_udisk(void) {
     for(unsigned failure=0;failure<=3;failure++) {
         reset();
-        memset(&checked,0,sizeof checked);
+        struct block_device view={0},*v=&view;
         udisk=storage.check_udisk_sync=true;
         accepted_sync=USB_SYNC_UNAVAILABLE;
         assert(usb_storage_attach(&storage,&storage,bulk,false));
-        assert(usb_trial_no_sync(&block) && !block.write && !block.flush);
+        assert(!block.write && !block.flush && !usb_storage_checked_open(&block,v));
+        const uint8_t bpb[]={0,2,1,1,0,2,224,0,64,11,240,9,0};
+        memcpy(disk+11,bpb,sizeof bpb);
+        put_le32(disk+32,2880);
+        disk[510]=0x55;disk[511]=0xaa;
+        disk[13]=2;
+        assert(!usb_storage_checked_open(&block,v));
+        disk[13]=1;
+        storage.check_udisk_sync=false;
+        assert(!usb_storage_checked_open(&block,v));
+        storage.check_udisk_sync=true;
         unsigned probes=sync_attempts;
         claim_busy=failure==1;
-        struct block_device *v=usb_trial_open(&block);
+        bool opened=usb_storage_checked_open(&block,v);
         claim_busy=false;
-        if(failure==1) {assert(!v && !leased && !writes); continue;}
+        if(failure==1) {assert(!opened && !v->used && !leased && !writes); continue;}
         uint8_t bytes[512]={1};
-        assert(v && leased && !usb_trial_open(&block));
+        assert(opened && leased && block.sync_view==v && !usb_storage_checked_open(&block,v));
+        struct checked_volume *c=v->private_data;
+        block_write_fn saved_write=v->write;
         assert(!v->write(v,0,bytes,512) && !v->write(v,512,bytes,511));
         assert(!v->write(v,2880*512,bytes,512) && !v->write(v,513,bytes,512) && !writes);
         assert(v->write(v,512,bytes,512) && writes==1 && v->flush(v));
         bytes[30]=77;
-        assert(v->write(v,512,bytes,512) && writes==2 && checked.count==1);
+        assert(v->write(v,512,bytes,512) && writes==2 && c->count==1);
         assert(!memcmp(bytes,disk+512,512) && v->flush(v));
+        if(!failure) {
+            for(unsigned i=2;i<=100;i++) {
+                bytes[0]=i;
+                assert(v->write(v,512*i,bytes,512));
+            }
+            assert(c->count==100 && v->flush(v) && usb_storage_checked_verify(v));
+        }
         if(failure==2) {
             disk[531]^=1;
-            assert(!v->flush(v) && !v->write(v,1024,bytes,512));
+            assert(!usb_storage_checked_verify(v) && v->offline && !v->flush(v) && !v->write(v,1024,bytes,512));
         }
         if(failure==3) {
             fault=10;
             assert(!v->write(v,1024,bytes,512) && storage.failed && block.offline);
             assert(!v->write(v,1024,bytes,512) && writes==3);
         }
-        assert(usb_trial_close(v)==!failure && !leased && sync_attempts==probes);
-        assert(!block.write && !block.flush && !v->write(v,512,bytes,512) && !v->flush(v));
+        assert(usb_storage_checked_close(v) && !leased && sync_attempts==probes);
+        assert(!block.write && !block.flush && !block.sync_view && !saved_write(v,512,bytes,512));
+        if(!failure) {
+            assert(usb_storage_checked_open(&block,v));
+            assert(!((struct checked_volume *)v->private_data)->count);
+            assert(usb_storage_checked_close(v));
+        }
     }
     puts("usb-checked: PASS unsupported sync, bounded lease, sector verification, mismatch, failed write and revocation");
 }

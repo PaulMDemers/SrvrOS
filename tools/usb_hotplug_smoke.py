@@ -37,15 +37,19 @@ def digest(path):
     return result.digest()
 
 
-def tree_devices(folder, disk):
-    from test_fat import create
-    fat12, fat32 = folder/"fat12.img", folder/"fat32.img"
-    create(fat12, 12)
+def expand_fat12(fat12):
     # The small stick exposes more sectors than its FAT12 BPB describes.
     with fat12.open("r+b") as stream:
         stream.seek(32)
         stream.write(struct.pack("<I", 2880))
         stream.truncate(480*1024*1024)
+
+
+def tree_devices(folder, disk):
+    from test_fat import create
+    fat12, fat32 = folder/"fat12.img", folder/"fat32.img"
+    create(fat12, 12)
+    expand_fat12(fat12)
     create(fat32, 32)
     partition(fat32, folder/"card.img", 0x0c)
     work = folder/"workspace.img"
@@ -96,6 +100,13 @@ def write_tree(found, command, wait, remove, add):
         assert "\ninitial-content\n" in command(f"cat {path}/proof.txt"," $ ")
         command(f"echo proof-{kind} > {path}/proof.txt"," $ ")
         assert f"\nproof-{kind}\n" in command(f"cat {path}/proof.txt"," $ ")
+    # Touch more sectors than the former one-file diagnostic could track.
+    path = found["fat12"]
+    command(f"mkdir {path}/more"," $ ")
+    for i in range(5):
+        command(f"cp {path}/DATA.BIN {path}/more/file{i}.bin"," $ ")
+    command(f"mv {path}/more/file0.bin {path}/more/moved.bin"," $ ")
+    command(f"rm {path}/more/file1.bin"," $ ")
     command("exit")
     devices = [("fat12","small","1.4.2"), ("fat32","card","3"), ("exfat","large","2")]
     for number, (kind, name, port) in enumerate(devices, 4):
@@ -142,8 +153,9 @@ def check_trial(boot, command, wait, mode):
         if mode=="trial-checked":
             assert "usb-storage: fixture barrier=unavailable" in log
             assert "usb-checked: FAT12 sector readback only, no hardware flush" in log
-            assert re.search(r"usb-media: inserted usb[0-9]+ path=/usb[0-9]+ state=2",log)
-        assert re.search(r"usb-checked: sectors=[1-9]\d* writes=[1-9]\d* checkpoints=[1-9]\d* failed=0",log), log[-1000:]
+            assert "usb-checked: mounted " in log
+        else:
+            assert "usb-checked:" not in log
         for kind in ("fat12","fat32","exfat"):
             flush = int(mode!="trial-checked" or kind!="fat12")
             match = re.search(rf"usb-write: verified {kind} (/usb[0-9]+/SR123456.TXT) bytes=42 flush={flush} remount=1",log)
@@ -176,15 +188,21 @@ def check_written_images(folder, originals, trial=False):
             continue
         assert subprocess.check_output(["mtype","-i",image,"::proof.txt"])==f"proof-{kind}\n".encode()
         assert subprocess.check_output(["mtype","-i",image,"::again.txt"])==b"reinserted\n"
+    if not trial:
+        expected = bytes((17*i+3)&255 for i in range(9001))
+        for name in ("moved","file2","file3","file4"):
+            assert subprocess.check_output(["mtype","-i",small,f"::more/{name}.bin"])==expected
+        listing = subprocess.check_output(["mdir","-b","-i",small,"::more"]).splitlines()
+        assert len(listing)==4, listing
     print("PASS FAT checks, FAT12 tail and workspace unchanged")
 
 
-def check_tree(boot, command, wait, remove, add, writes):
+def check_tree(boot, command, wait, remove, add, mode):
     # Boot logging can interleave with the first publication. Observe
     # the worker through its actual mount results.
     assert "workspace: ready at /work/srvros-work" in boot
     if "path=/usb3 state=" not in boot:
-        wait("path=/usb3 state=", 60, prefix=boot)
+        boot = wait("path=/usb3 state=", 60, prefix=boot)
     rows = command("usbmedia")
     paths = re.findall(r"path=(/usb[0-9]+) state=([12])", rows)
     assert len(paths)==3, rows
@@ -198,7 +216,10 @@ def check_tree(boot, command, wait, remove, add, writes):
     assert set(found)=={"fat12","fat32","exfat"}, found
     for kind in ("fat12","fat32"):
         assert "nested" in command(f"cat {found[kind]}/NEST/Long File Name.txt")
-    if writes:
+    if mode.startswith("checked-"):
+        assert "usb-checked: mounted "+found["fat12"]+" " in boot
+        assert "usb-write:" not in boot and "usb-trial:" not in rows
+    if mode in ("writes","checked-writes"):
         return write_tree(found, command, wait, remove, add)
     old = found["fat12"]
     remove("smallstick")
@@ -222,13 +243,15 @@ def check_tree(boot, command, wait, remove, add, writes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","trial","trial-checked","trial-mismatch","trial-existing"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
     parser.add_argument("--desktop", action="store_true")
+    parser.add_argument("--desktop-checked", action="store_true", help="exercise Files with the no-sync FAT12 fixture")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     args = parser.parse_args()
+    args.desktop |= args.desktop_checked
     if args.tree and (args.desktop or args.hub or args.surprise):
         parser.error("run --tree alone")
     if args.cycles < (3 if args.surprise else 2) or (args.desktop and (args.hub or args.surprise)):
@@ -240,7 +263,8 @@ def main():
         folder = Path(tmp)
         if args.desktop:
             from displayd_resolution_smoke import build_iso
-            image = build_iso(str(root),str(folder),1280,800,os.environ.copy())
+            kernel = root/"build/air72-usb-writes/checked-monitor.elf" if args.desktop_checked else None
+            image = build_iso(str(root),str(folder),1280,800,os.environ.copy(),kernel_path=kernel)
         volume = folder/"test.exfat"
         with volume.open("wb") as f:
             f.truncate(32*1024*1024)
@@ -250,7 +274,13 @@ def main():
         subprocess.run(["mkfs.exfat", *geometry, "-L", "TEST", str(volume)],
                        check=True, stdout=subprocess.DEVNULL)
         disk = folder/"usb.img"
-        partition(volume, disk, 7)
+        if args.desktop_checked:
+            with disk.open("wb") as stream:
+                stream.truncate(1440*1024)
+            subprocess.run(["mkfs.fat","-F","12","-s","1",disk],check=True)
+            expand_fat12(disk)
+        else:
+            partition(volume, disk, 7)
         if args.tree:
             uuid, devices, originals = tree_devices(folder, disk)
             options = f" srvros.workspace-volume={uuid}" if args.tree!="monitor" else ""
@@ -261,7 +291,7 @@ def main():
                     subprocess.run(["mcopy","-i",small,folder/"payload","::SR123456.TXT"],check=True)
                     originals[small]=digest(small)
                 request = trial_request(folder,disk,args.tree)
-            image = make_iso(root, folder, False, options, trial_request=request, no_sync=args.tree=="trial-checked")
+            image = make_iso(root, folder, False, options, trial_request=request, no_sync=args.tree in ("trial-checked","checked-writes","checked-unplug"))
         elif not args.desktop:
             image = make_iso(root, folder, False)
         with socket.socket() as reserve:
@@ -280,7 +310,7 @@ def main():
             name = "tree" if args.tree=="workspace" else "tree-"+args.tree
             cmd.extend(devices)
         if args.desktop:
-            name = "desktop"
+            name = "desktop-checked" if args.desktop_checked else "desktop"
             shutil.copyfile(root/"build/srvros.exfat",folder/"system.img")
             cmd.extend(["-drive",f"if=none,id=disk,file={folder/'system.img'},format=raw",
                         "-device","ich9-ahci,id=ahci","-device","ide-hd,drive=disk,bus=ahci.0",
@@ -355,7 +385,7 @@ def main():
                 elif args.tree and args.tree.startswith("trial"):
                     check_trial(boot,command,wait,args.tree)
                 elif args.tree:
-                    check_tree(boot, command, wait, remove, add, args.tree=="writes")
+                    check_tree(boot, command, wait, remove, add, args.tree)
                 else:
                     assert "usb-hotplug: enabled=1" in boot
                 if args.desktop:
@@ -380,7 +410,9 @@ def main():
                     qmp.call("blockdev-add",{"driver":"raw","node-name":"media",
                         "file":{"driver":"file","filename":str(disk)}})
                     add("usb-storage","stick",3,drive="media")
-                    wait("desktools: usb slot=0 generation=1 state=1",30)
+                    inserted = wait("desktools: usb slot=0 generation=1 state=1",30)
+                    if args.desktop_checked:
+                        assert "usb-checked: mounted /usb1 " in inserted
                     shot("inserted")
                     click(308,235)
                     wait("files-location path=/usb1 ")
@@ -535,12 +567,17 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
-        if args.tree in ("writes","trial","trial-checked"):
-            check_written_images(folder, originals, args.tree!="writes")
+        if args.tree in ("writes","checked-writes","trial","trial-checked"):
+            check_written_images(folder, originals, args.tree.startswith("trial"))
         elif args.tree:
             for path, original in originals.items():
                 assert digest(path)==original, path
             print("PASS all four disposable disks unchanged")
+        if args.desktop_checked:
+            subprocess.run(["fsck.fat","-n",disk],check=True)
+            listing = subprocess.check_output(["mdir","-b","-i",disk,"::"]).splitlines()
+            assert len(listing)==1 and listing[0].endswith(b"/"),listing
+            return
         with disk.open("rb") as f, volume.open("wb") as target:
             f.seek(2048*512)
             shutil.copyfileobj(f,target)

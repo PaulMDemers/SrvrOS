@@ -3706,6 +3706,15 @@ a host block device. Run the following variants individually after `make all`.
   the contents under new mount numbers and creates a second file. It
   verifies both FAT volumes with mtools, runs read-only filesystem checks
   on all three images and checks the workspace hash and unused FAT12 tail.
+* After `make all usb-checked-monitor`, run `python3 tools/usb_hotplug_smoke.py`
+  with each of `--tree checked-writes`, `--tree checked-unplug` and
+  `--desktop-checked`. The disposable monitor simulates the UDisk after
+  cache command rejection and links the ordinary removable media code.
+  Check creation, replacement, a directory, copies spanning over 64 sectors,
+  rename, deletion, safe eject, reinsertion and unexpected hub removal.
+  The desktop case creates a folder in Files and checks it with mtools.
+  No diagnostic request is installed. Run `make test-usb-storage test-usb-retire-block`
+  for actual command rejection, exclusive access and failed verification.
 * `python3 tools/usb_hotplug_smoke.py --surprise` inserts a keyboard,
   relative mouse and MBR exFAT drive after boot. It checks actual input,
   persists a marker across insertions and uses QMP disk counters to cut a
@@ -3947,8 +3956,8 @@ kernel and a monitor for disposable QEMU tests. Ordinary kernels omit the
 trial. It requires the local BCM4360 package. After `make all`, run
 `python3 tools/usb_hotplug_smoke.py --tree trial`, then repeat with
 `trial-checked`, `trial-mismatch` and `trial-existing`. The latter two must
-leave every disk unchanged. Only the disposable `trial-checked` monitor
-simulates a disk without cache commands. Check the real command rejection
+leave every disk unchanged. The disposable `trial-checked` monitor
+simulates a disk without cache commands during a diagnostic run. Check the real command rejection
 and failure paths separately with `make test-usb-storage`. Use `python3 tools/desktop_apps_smoke.py --air72-usb-writes`
 to rehearse the Text instructions without enabling writes.
 
@@ -3967,16 +3976,14 @@ Booting the trial with the matching media creates one file per drive.
 The worker checks all three matches, filename availability and supported
 flushes before writing. It stops on failure. Earlier writes may remain.
 
-The 480 MiB UDisk with a 2,880-sector FAT12 filesystem has a special
-diagnostic path. Back up that entire filesystem before the trial. When
-the firmware rejects all four flush forms, ordinary access stays read-only.
-The trial takes an exclusive lease and temporarily mounts a restricted
-view for one creation. It checks each 512-byte write against a direct
-read, rechecks changed sectors at each journal checkpoint, releases the
-view and remounts the original disk. It reports `flush=0`. Readback does
-not establish persistence after unexpected loss of power. Keep AC connected
-and verify the file independently in Ubuntu. FAT32 and exFAT require
-`flush=1`. Never relax the ordinary filesystem admission checks.
+Back up the entire 2,880-sector FAT12 filesystem before the trial. The
+480 MiB UDisk uses the [ordinary checked mount](usb-storage-2026-10-17.md)
+when its firmware rejects all four flush forms. The trial rechecks all
+written sectors before remounting under the same lease and reports
+`flush=0`. Check the sector counts and `failed=0` at eject. Readback
+does not establish persistence after unexpected loss of power. Keep AC
+connected and verify the file independently in Ubuntu. FAT32 and exFAT
+require `flush=1`. Never relax the ordinary filesystem admission checks.
 
 Verify
 three distinct `usb-write: verified` file receipts, the completion line,

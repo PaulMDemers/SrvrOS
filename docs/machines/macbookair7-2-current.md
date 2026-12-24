@@ -3,6 +3,36 @@
 Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 23 ordinary FAT12 writes
+
+Branch `device/macbookair7-2/usb-writes` starts this change at `86f343751`.
+The matched pins are unchanged. Checked `origin/main` at `a26ab96ac` and
+the open device work. No overlapping storage work was found. Can Files
+and the shell write to the verified UDisk on startup and hotplug without
+the diagnostic request? Scope covers the USB storage and media drivers,
+block synchronization, hotplug fixtures and the ordinary Air Home image.
+Keep the raw device read-only and limit checked writes to the validated
+FAT12 filesystem. Require sector readback, fail closed on mismatch,
+preserve FAT admission and release the mount on eject or removal.
+
+The normal removable mount now holds a private, bounded view for each
+matching no-flush UDisk, with no fixed port, mount number or volume ID.
+The lease excludes other mounts. Direct comparison covers each write,
+changed sectors at checkpoints and all touched sectors at eject.
+A mismatch blocks further I/O and safe eject. Hot removal discards the
+view without further I/O. Readback cannot guarantee power-loss safety.
+
+Host storage, lease, Files, sanitizer and 443 boot tests passed. In QEMU,
+the ordinary mount wrote 103 distinct sectors, survived reinsertion and
+passed independent checks of file contents, allocation, the unused tail
+and the workspace. Files created a folder and reopened the drive. Hub
+replacement, stale eject and all four diagnostic cases passed. The
+initial host compiler warning about the boot buffer was resolved by
+zero-initializing it. Local logs and the exact release handoff belong in
+`evidence/usb-hotplug/fat12-home-20261223`. Native acceptance is pending.
+The next native checkpoint is an ordinary Home file operation followed
+by a clean return and independent read-only verification in Ubuntu.
+
 ## December 23 checked FAT12 trial
 
 **All three physical file writes survived a clean restart.** Release
@@ -21,7 +51,7 @@ passed offline UDisks checks and were left unmounted.
 
 The FAT12 trial verified the private pre-boot backup and used a single
 temporary writable view of the 2,880-sector filesystem. Ordinary access
-to this UDisk stays read-only. No durability claim covers power loss.
+to this UDisk stayed read-only in that release. No durability claim covers power loss.
 All three volumes reached safe eject and Home closed the media service.
 The automatic collector flagged 21 Wi-Fi receive drops with no lease
 loss. The zero-drop Wi-Fi check failed. The USB checks passed independently.
