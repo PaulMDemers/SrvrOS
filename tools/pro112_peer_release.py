@@ -202,7 +202,8 @@ def after_stop(report, paths, observation, text):
     return result
 
 
-def verify(root, payloads, screen=None):
+def review(root, payloads, screen=None):
+    """Return the verified inputs with their report for paired offline comparisons."""
     def read(name):
         return json.loads((root / (name + ".json")).read_text())
 
@@ -216,12 +217,17 @@ def verify(root, payloads, screen=None):
     require(screen is None or verifier in (pro112_usb_dma, pro112_usb_stop), "screen requires a terminal USB return")
     result = verifier.verify_return(root, payloads)
     after = read("peers-after")
-    report = obligations(result["observation"], read("peers-before"), after,
+    before = read("peers-before")
+    report = obligations(result["observation"], before, after,
                          run["prior_boot_id"], read("ubuntu-after")["boot_id"])
     if screen is not None:
         report["terminal"] = after_stop(report, after["paths"]["report"], result["observation"],
                                         screen.read_text())
-    return report
+    return dict(run=run, before=before, after=after, observation=result["observation"], report=report)
+
+
+def verify(root, payloads, screen=None):
+    return review(root, payloads, screen)["report"]
 
 
 if __name__ == "__main__":

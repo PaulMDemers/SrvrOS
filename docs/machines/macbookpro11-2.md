@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB bus mastering disabled after halt · 24 December 2026
+
+Release `6ce209621f981601` from `e05e006ec` passed on this Mac. After
+unmount and verified shutdown the diagnostic changed xHCI Command
+from 0x0006 to 0x0002 with one PCI write. Six checks over 56,830 µs
+found all 63 issued pages unchanged. All 128 pages stayed pinned.
+The photo matched the saved session. Both releases, 25 receipts,
+four logs, 484 prior files and Ubuntu recovery verified. Two hub
+children still failed descriptor reads. No boot is outstanding.
+
+Can the [two witnessed runs](macbookpro11-2-bcm4360-reset-trial.md#witnessed-usb-dma-check--24-december-2026)
+isolate the xHCI change and distinguish VT-d drain capability from
+completion? Scope is offline comparison of the adjacent stop and DMA
+returns, peer report, tests and handoff. Keep the archived source
+and pins through #741 for replay. Main has advanced through #743.
+No new device access, release, translation change or WLAN attachment.
+Next require an independently observed drain or containment of old
+work while preserving SATA, USB recovery and shared interrupt owners.
+
 ### Outstanding USB DMA after halt · 24 December 2026
 
 Can the halted logger stop bus mastering without a change to the

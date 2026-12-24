@@ -1614,6 +1614,50 @@ paths. Include the WLAN port, BCM4360, SMBus and its active LPC sibling
 when accounting for shared GSI 18. The sibling shares a group with
 SMBus. This does not imply it drives that interrupt.
 
+#### Witnessed USB DMA check · 24 December 2026
+
+Release `6ce209621f981601` from `e05e006ec` passed on this Mac. The
+photograph matches one new session and all four saved logs. The two
+hub children at slots 4 and 5 still failed descriptor reads. The
+enumeration baseline was 242 events. At the last saved check the
+counters were 7,571 events and 7,329 logger requests. The screen
+showed 7,894 and 7,652 respectively. All 323 additional requests
+during save and unmount had matching completions.
+
+The controller halted in the three-store sequence. EINT, IP and IE
+were clear over six checks spanning 50,978 µs. One subsequent PCI
+write disabled xHCI bus mastering. Six checks over 56,830 µs found
+Command 0x0002, intact PCI and interrupt holds and 63 stable issued
+pages. All 128 pages stayed pinned. Ubuntu recovered with the same
+PCI bindings, default boot and GRUB configuration. Both payloads,
+25 receipts, all 484 prior files and the clean exFAT return verified.
+
+The [paired verifier](../../tools/pro112_dma_retirement.py) replays
+the earlier stop and this DMA return independently. Provide both
+private archives and their respective screen transcriptions.
+
+```sh
+python3 -B tools/pro112_dma_retirement.py "$stop_run" "$dma_run" \
+  --payloads "$payloads" --stop-screen "$stop_screen" --dma-screen "$dma_screen"
+```
+
+The two runs share the intervening Ubuntu boot and identical peer
+evidence at that boundary. Across the four corresponding censuses all
+22 device records matched. Only 00:14.0 changed bus-master state
+between the terminal results. The other 14 enabled functions include
+the SATA recovery controller. Keep the 11 with clear pending samples
+and the three without the field in scope.
+
+The include-all remapper advertised both read and write drain support
+in CAP [bits 55 and 54](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.h#L158-L159).
+The last register reads ended 6,470 and 6,498 µs before the respective
+first WLAN fence checks. Translation, queued invalidation and interrupt
+remapping were disabled at each sample. No drain completion was
+observed. A live invalidation would require ownership of the remapper
+and preservation of all peer mappings and interrupt routes. The quiet
+window gives no authority to reuse pages, reset a peer or attach WLAN.
+Independent stall recovery and firmware exclusion remain unresolved.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with
