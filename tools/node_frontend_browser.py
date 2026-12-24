@@ -1,4 +1,4 @@
-"""Optional local Chromium check for Vite's reload and Vue's hot update."""
+"""Optional local Chromium check for Vite's reload and Vue and React hot updates."""
 from contextlib import contextmanager
 from http.client import HTTPConnection
 import json
@@ -24,7 +24,7 @@ def command(port, path, body=None):
 
 
 @contextmanager
-def browser(binary, port, vue, *, update=True, title=None):
+def browser(binary, port, vue, *, update=True, title=None, react=False):
     driver = binary.with_name('chromedriver')
     if not driver.is_file():
         driver = shutil.which('chromedriver')
@@ -79,9 +79,14 @@ def browser(binary, port, vue, *, update=True, title=None):
                 if not update:
                     return
                 heading('Edited on SrvrOS')
-                if evaluate('return window.beforeEdit === true') != vue:
-                    raise RuntimeError('Expected a page reload for Vanilla and a hot update for Vue')
-                print('Chromium verified', 'Vue hot update' if vue else 'Vanilla reload', flush=True)
+                if evaluate('return window.beforeEdit === true') != (vue or react):
+                    raise RuntimeError('Unexpected page lifetime after the edit')
+                if react:
+                    if evaluate('return ' + button + '.textContent').lower() != 'count is 2':
+                        raise RuntimeError('React state lost during Fast Refresh')
+                    print('Chromium verified React Fast Refresh with retained state', flush=True)
+                else:
+                    print('Chromium verified', 'Vue hot update' if vue else 'Vanilla reload', flush=True)
             finally:
                 command(driver_port, path)
         finally:

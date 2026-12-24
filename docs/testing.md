@@ -403,6 +403,7 @@ make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
 make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-incremental # TypeScript watch, stdio LSP, type-aware Oxlint and Vite edits
 make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
 make -j2 test-node-rolldown # Vite 8, Rolldown, Lightning CSS, React and TypeScript
 make -j2 test-node-scaffold # interactive npm init, npx and npm create from the public registry
@@ -648,6 +649,11 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs the [M35 suite](node-port.md#incremental-development-m35). It
+  checks compiler watch and project references, stdio language service
+  requests, type-aware Oxlint, Vite reload and React Fast Refresh.
+  Without Chromium it checks the guest edits and transformed HTTP output.
 - `make -j1 test-node-typescript NODE_APP_FLAGS=--kvm` runs the
   [M34 suite](node-port.md#native-typescript-7-and-oxlint-m34). It checks
   real compiler and linter diagnostics, fresh vanilla-ts and react-ts

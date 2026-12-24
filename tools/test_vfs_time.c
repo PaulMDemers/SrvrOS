@@ -40,6 +40,11 @@ int main(void) {
     assert(!vfs_lookup("/init/invalid") && !vfs_lookup("relative") && !vfs_lookup("/invalid") && !vfs_lookup("/double"));
     const struct vfs_node *motd=vfs_lookup("/etc/motd");const uint8_t *bytes;uint64_t length;
     assert(motd && vfs_read_all(motd,&bytes,&length) && length==7 && !memcmp(bytes,"welcome",7));
+    assert(vfs_register_null_device());
+    const struct vfs_node *sink = vfs_lookup("/dev/null");
+    assert(sink && sink->immutable && sink->metadata.mode == (VFS_MODE_IFCHR | 0666));
+    assert(vfs_read_all(sink, &bytes, &length) && !length);
+    assert(!vfs_register_file("/dev/null", 3, NULL, read_test));
     assert(vfs_register_file("/early",3,NULL,read_test));
     const struct vfs_node *early=vfs_lookup("/early");assert(early && !early->metadata.mtime);
     wall=1792326896123456LL;assert(vfs_register_file("/test",3,NULL,read_test));

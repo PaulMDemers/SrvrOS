@@ -1745,6 +1745,32 @@ static void capture_write_identity_regression(void) {
     current_subject=NULL;capture_writes=(struct capture_write_snapshot){0};clear_process(&subject);
     puts("capture-write-identity: PASS opt-in once, exact immutable executable, active/allocated identity, copied per-PID accounting; no admission change");
 }
+static void null_device_regression(void) {
+    clear_process(&subject);
+    static const struct vfs_node device = {
+        .used = true, .type = VFS_NODE_FILE, .path = "/dev/null",
+        .metadata = {.mode = VFS_MODE_IFCHR | 0666, .nlink = 1},
+    };
+    assert(open_null_device(&subject, &device, SRV_OPEN_READ | SRV_OPEN_DIRECTORY) == SRV_ERR_NOTDIR);
+    assert(open_null_device(&subject, &device, SRV_OPEN_WRITE | SRV_OPEN_CREATE | SRV_OPEN_EXCL) == SRV_ERR_EXIST);
+    long input = open_null_device(&subject, &device, SRV_OPEN_READ | SRV_OPEN_CLOEXEC);
+    long output = open_null_device(&subject, &device, SRV_OPEN_WRITE);
+    assert(input >= 0 && output >= 0 && input != output);
+    uint8_t data[] = "discard";
+    assert(process_file_read(&subject, input, data, sizeof(data)) == 0);
+    assert(process_file_write(&subject, input, data, sizeof(data)) == SRV_ERR_BADF);
+    assert(process_file_read(&subject, output, data, sizeof(data)) == SRV_ERR_BADF);
+    assert(process_file_get_fd_flags(&subject, input) == SRV_FD_CLOEXEC);
+    assert(process_file_poll(&subject, input, SRV_POLLIN) == SRV_POLLIN);
+    assert(process_file_dup2(&subject, output, input) == input);
+    assert(!process_file_close(&subject, output));
+    assert(!process_file_get_fd_flags(&subject, input));
+    assert(process_file_get_flags(&subject, input) == SRV_FD_WRITE);
+    assert(process_file_poll(&subject, input, SRV_POLLOUT) == SRV_POLLOUT);
+    assert(process_file_write(&subject, input, data, sizeof(data)) == (long)sizeof(data));
+    assert(!process_file_close(&subject, input));
+}
+
 int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"teardown")) { teardown_regression();return 0; }
     pipe_mapping_commit_regression();
@@ -1753,6 +1779,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "unknown process-output cycle case\n");
         return 2;
     }
+    null_device_regression();
     capture_write_identity_regression();
     watch_regression();
     rename_failure_regression();

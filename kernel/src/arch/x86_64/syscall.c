@@ -655,7 +655,7 @@ static int64_t write_buffer(uint64_t fd, const char *buffer, uint64_t length, bo
         return console_write_checked(fd,buffer,length,owned);
     }
 #ifndef SRVROS_SIGNAL_EXPERIMENTAL_INFO
-    if(file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
+    if(file->type==PROCESS_FILE_NULL || file->type==PROCESS_FILE_VFS_WRITE || file->type==PROCESS_FILE_PTY_MASTER || file->type==PROCESS_FILE_PTY_SLAVE)
         return process_file_write(process_current(),fd,(const uint8_t *)buffer,length);
 #endif
     if(syscall_pipe_write_type(file->type))
@@ -932,7 +932,7 @@ static int64_t read_buffer(uint64_t fd, char *buffer, uint64_t length, bool owne
     return SRV_ERR_NOTSUP;
 #else
     if (file->type != PROCESS_FILE_VFS && file->type != PROCESS_FILE_VFS_WRITE &&
-        file->type != PROCESS_FILE_PTY_MASTER && file->type != PROCESS_FILE_PTY_SLAVE) {
+        file->type != PROCESS_FILE_NULL && file->type != PROCESS_FILE_PTY_MASTER && file->type != PROCESS_FILE_PTY_SLAVE) {
         return SRV_ERR_BADF;
     }
 

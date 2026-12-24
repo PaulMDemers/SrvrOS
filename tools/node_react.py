@@ -48,7 +48,10 @@ def seed(args, tmp, volume):
         if args.typescript7:
             (config / 'reject.ts').write_text('export const n: number = "bad"\ndebugger\n')
         check = 'rolldown.mjs' if args.vite8 else 'check.cjs'
-        for script in ('prepare.mjs', check):
+        scripts = ['prepare.mjs', check]
+        if args.incremental:
+            scripts.extend(['watch.mjs', 'editor.mjs', 'live.mjs', 'type-aware.mjs'])
+        for script in scripts:
             shutil.copyfile(args.app / script, config / script)
     else:
         shutil.copytree(args.app, config)
@@ -86,7 +89,7 @@ def scaffold(serial, args):
     markers = ['TypeScript templates verified']
     if args.fresh:
         markers.append('Fresh workspaces without lockfiles or overrides')
-    shell(serial, 'node config/prepare.mjs').finish(0, *markers)
+    shell(serial, 'node config/prepare.mjs' + (' --incremental' if args.incremental else '')).finish(0, *markers)
     monitor(serial, 'sync', b'sync: complete')
 
 
@@ -106,7 +109,13 @@ def project_lock(volume, args):
         return json.loads((args.app / 'package-lock.json').read_bytes())
     manifest = json.loads(read(volume, '/package.json'))
     lock = json.loads(read(volume, '/package-lock.json'))
-    if set(manifest) != {'name', 'private', 'workspaces'} or lock['lockfileVersion'] != 3:
+    keys = {'name', 'private', 'workspaces'}
+    if args.incremental:
+        keys.add('devDependencies')
+        extra = {'oxlint-tsgolint': '7.1.2000'}
+        if manifest.get('devDependencies') != extra or lock['packages'][''].get('devDependencies') != extra:
+            raise RuntimeError('unexpected type-aware dependency')
+    if set(manifest) != keys or lock['lockfileVersion'] != 3:
         raise RuntimeError('unexpected workspace policy or generated lockfile')
     packages = lock['packages']
     for name in TITLES:
@@ -149,6 +158,8 @@ def check_resolution(volume, log, args):
         clients = VITE8_CLIENTS if args.vite8 else CLIENTS
         if args.typescript7:
             clients += ('oxlint',)
+        if args.incremental:
+            clients += ('oxlint-tsgolint',)
         for name in clients:
             check_metadata(volume, log, name, lock['packages']['node_modules/' + name])
     downloads(log, lock)
@@ -242,9 +253,13 @@ def test(args):
         if args.vite8 and not vite.startswith('8.'):
             raise RuntimeError(f'expected Vite 8, got {vite}')
         with mounted(args, tmp, image, volume) as (serial, qmp):
-            if args.typescript7:
-                native_tools(serial, packages)
-            projects(serial, qmp, args.chromium, vite)
+            if args.incremental:
+                from node_incremental import workflows
+                workflows(serial, qmp, args.chromium, vite, development)
+            else:
+                if args.typescript7:
+                    native_tools(serial, packages)
+                projects(serial, qmp, args.chromium, vite)
         verify(volume, args)
         if (args.registry or args.fresh) and not args.vite8 and not args.from_workspace:
             standalone(args, tmp, image)
@@ -370,6 +385,8 @@ def projects(serial, qmp, chromium, vite='6.3.5'):
 def check_binary(volume, args, directory, client, version):
     if client in ('rollup', 'rolldown', 'lightningcss', 'oxlint'):
         main = binary = client + '.srvros-x64.node'
+    elif client == 'oxlint-tsgolint':
+        main = binary = 'tsgolint'
     elif client == 'typescript':
         main, binary = 'lib/tsc', 'tsc'
     else:
@@ -402,11 +419,16 @@ def verify(volume, args):
     if args.typescript7:
         verify_templates(volume)
         clients += ('typescript', 'oxlint')
+        if args.incremental:
+            clients += ('oxlint-tsgolint',)
         roots = {'app': {'../../src/App.tsx', '../../src/main.tsx'}, 'node': {'../../vite.config.ts'}}
         for name, inputs in roots.items():
             info = json.loads(read(volume, f'/react-app/node_modules/.tmp/tsconfig.{name}.tsbuildinfo'))
-            if (info['version'] != packages['node_modules/typescript']['version']
-                    or set(info['root']) != inputs):
+            # Incremental records encode these roots as one-based file IDs.
+            actual = info['root']
+            if args.incremental:
+                actual = [info['fileNames'][i - 1] for i in actual]
+            if info['version'] != packages['node_modules/typescript']['version'] or set(actual) != inputs:
                 raise RuntimeError(f'incorrect {name} build info')
         print('Verified TypeScript app and node build records')
     for client in clients:

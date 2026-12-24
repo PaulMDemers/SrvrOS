@@ -2731,6 +2731,112 @@ passed read-only fsck.exfat.
   files matched byte for byte across installations. The lockfile SHA-256
   was `1d6d2d44cca57869bfcb43ebba08b0754714fbaa83d00a3435dda25cf4c8ef5e`.
 
+## Incremental development (M35)
+
+Use the [M34 prerequisites](#native-typescript-7-and-oxlint-m34) on
+x86-64 Linux. The registry image now includes a native
+[tsgolint](../ports/srvros/tsgolint/PORT.md) helper. Use one Make job
+on small hosts. The first build compiles two versions of the TypeScript
+checker, one with tsgolint's project-service patches.
+
+```sh
+make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --workspace build/node-linux/edits.ext2 --chromium /path/to/chrome"
+```
+
+Choose an unused path for the optional ext2 disk. For a repeat run,
+replace `--workspace` with `--from-workspace` to exercise a copy of
+a retained M35 installation. Omit `--chromium` for guest and HTTP
+checks only. Browser checks use a matching ChromeDriver on Linux
+and a loopback port forwarded by QEMU. Both Vite servers, all edits
+and the Node client of the language server run inside SrvrOS.
+
+The [runner](../tools/node_incremental.py) reuses the M34 scaffold,
+public registry, archive, template and binary checks. It adds only
+`oxlint-tsgolint@7.1.2000` to the root development dependencies.
+The generated projects retain their own manifests and configuration.
+
+- Run `../node_modules/.bin/tsc --watch --noEmit` from the vanilla
+  workspace. The [watch test](../ports/srvros/node/linux/runtime/npm/react/watch.mjs)
+  launches the compiler resolved by the installed client directly so
+  it can stop that process. The SDK maps Go's inotify, pipe and poll
+  calls to the native event interfaces. In one compiler process, edit
+  a source file, save its correction by rename, add a file and delete it.
+  Verify the incremental rebuilds and TS2322 diagnostics.
+- For editor integration launch `node_modules/.bin/tsc --lsp --stdio`
+  from the workspace root. The [Node client](../ports/srvros/node/linux/runtime/npm/react/editor.mjs)
+  uses Content-Length framed JSON-RPC and a real parent process ID.
+  It opens an unsaved buffer, checks hover, definition and completion,
+  applies versioned range edits, pulls diagnostics, closes the document
+  and shuts the server down. The source file on disk must stay unchanged.
+- Run `npm run lint -- --type-aware` in the React workspace. The
+  [rule check](../ports/srvros/node/linux/runtime/npm/react/type-aware.mjs)
+  also invokes Oxlint on a vanilla project file. The same call
+  expression must trigger `typescript/no-floating-promises` when it
+  returns a Promise and pass when it returns a number.
+- Run both production builds. Check React's two project references
+  with `tsc -b --incremental --verbose`. Add and remove an app
+  input and repeat with no changes. Use explicit incremental mode for
+  this test. Plain `tsc -b` on these `noEmit` templates looks for missing
+  JavaScript outputs on the next invocation. The [Vite launcher](../ports/srvros/node/linux/runtime/npm/react/live.mjs)
+  loads each project's normal config, changes the heading on disk
+  and restores the file on shutdown. Chromium must reload the vanilla
+  page and apply React Fast Refresh in place with the counter still at two.
+
+The kernel registers `/dev/null` as a character device at boot.
+Ignored child stdin now opens successfully through the same spawn
+actions as shell redirection. The watch fixture checks metadata, EOF
+and discarded writes. The SDK loader exports the process, pipe and
+file-action functions used by [Oxlint's adapter](../ports/srvros/oxlint/abi.c).
+npm links `.bin/tsgolint` directly to the verified native provider.
+This keeps an intermediate Node process out of Oxlint's pipes while
+retaining the client manifest, public lockfile and JS entry point.
+
+The language server scope is stdio in a TypeScript workspace with
+dependencies already installed. Automatic npm type acquisition, external
+language service plugins and the separate Oxlint language server are
+outside the test. Go signal-handler cancellation remains unavailable.
+The compiler overlay preserves the exit notification's EOF cause across
+dispatch cancellation. TypeScript may log `error handling method 'exit': EOF`
+on stderr even after a successful shutdown response. The client checks
+both the shutdown response and a zero exit status.
+
+### M35 verification
+
+Linux x86-64 and Q35/KVM with 2 GiB of guest memory used SrvrOS
+`42e501994b15447a98afe096f400e0883d17956f` and SrvrPorts
+`5c1466a6e3891fe7dafbb2075920bab943b11bf8` plus the M35 changes.
+The kernel was rebuilt and Node was relinked against the refreshed
+SDK using the existing matching Node and V8 objects. The registry
+image passed read-only exFAT checks. All 90 required dynamic imports
+of Oxlint matched the SDK and Node exports.
+
+- With no application cache or lockfile, public create-vite 9.4.2
+  generated vanilla-ts and react-ts. npm 11.13.0 added 27 packages.
+  Linux verified 25 distinct public dependency archives, Vite 8.4.6,
+  React and React DOM 19.3.1, @vitejs/plugin-react 6.4.0, 30 template
+  files, both TypeScript build records and all five SDK binaries.
+- The watcher reported 0, 1, 0, 1 and 0 errors across startup and four
+  changes, then terminated on SIGTERM. The Node client verified
+  TypeScript 7.1.2, hover, definition, completions, three diagnostic
+  responses, shutdown and unchanged on-disk source.
+- Oxlint 1.99.0 and tsgolint 7.1.2000 ran 111 rules on the Promise
+  fixture, then 131 on the three React files with zero findings.
+  The production builds transformed nine and 20 modules respectively.
+  The explicit incremental check rebuilt only the app project on
+  addition and removal and skipped both on the unchanged runs.
+- The first run used plain build mode for its repeat-build assertion
+  and found the missing-output behavior described above. With the
+  explicit incremental check, the complete application phase passed
+  on a copy of that fresh installation. The production builds took
+  20.77 and 26.45 seconds in Vite. All 11 HTTP checks passed.
+  Linux Chromium observed a vanilla reload and React Fast Refresh
+  with the original window and both counter clicks preserved.
+  The final read-only ext2 check passed.
+- Linux host targets `test-vfs-time`, `test-vfs-metadata-restore`,
+  `test-process-output`, `test-file-stream` and `test-fd-io-restart`
+  passed, including the null device registration, access mode,
+  polling, descriptor replacement and close tests.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

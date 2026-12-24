@@ -71,7 +71,10 @@ The expected output is `startup: dependencies ready before main`.
   to share selected functions or data. The SDK also provides the libc
   symbols listed in `main_symbol`, including thread creation and joining,
   directory streams, descriptor-relative filesystem calls, epoll, eventfd,
-  `getuid`, `getpwuid_r`, `exit` and selected math functions. Libraries must use
+  `pipe2`, `posix_spawn`, `posix_spawnp`, spawn file actions (init, destroy,
+  dup2 and close), `kill`, `waitpid`, `getuid`, `getpwuid_r`, `exit` and
+  selected math functions. The [Oxlint bridge](../ports/srvros/oxlint/abi.c)
+  uses the SDK's process and file action types across the Rust boundary. Libraries must use
   the SDK record layouts or translate them at the boundary. The [Rolldown adapter](../ports/srvros/rolldown/abi.c)
   demonstrates this for directory entries and file metadata. For startup-linked
   executables, use LLD's `--export-dynamic-symbol` for additional public

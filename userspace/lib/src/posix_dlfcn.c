@@ -11,6 +11,8 @@
 #include <math.h>
 #include <pthread.h>
 #include <pwd.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -463,6 +465,10 @@ static void *main_symbol(const char *name) {
     EXPORT(epoll_create1); EXPORT(epoll_ctl); EXPORT(epoll_wait); EXPORT(eventfd);
     EXPORT(getauxval); EXPORT(pause);
     EXPORT(getuid); EXPORT(getpwuid_r); EXPORT(exit);
+    EXPORT(pipe2); EXPORT(kill); EXPORT(waitpid);
+    EXPORT(posix_spawn); EXPORT(posix_spawnp);
+    EXPORT(posix_spawn_file_actions_init); EXPORT(posix_spawn_file_actions_destroy);
+    EXPORT(posix_spawn_file_actions_adddup2); EXPORT(posix_spawn_file_actions_addclose);
     EXPORT(pow); EXPORT(log10); EXPORT(powf); EXPORT(logf); EXPORT(expf);
     EXPORT(sinf); EXPORT(cosf); EXPORT(sincosf); EXPORT(tanf); EXPORT(hypotf);
     EXPORT(asinf); EXPORT(acosf); EXPORT(atanf); EXPORT(atan2f);

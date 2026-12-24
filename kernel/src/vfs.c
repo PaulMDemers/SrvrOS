@@ -772,6 +772,26 @@ bool vfs_bind_file_alias(const char *path,const char *existing,uint64_t links) {
     return ok;
 }
 
+static bool null_read_all(const struct vfs_node *node, const uint8_t **data, uint64_t *size) {
+    (void)node;
+    *data = NULL;
+    *size = 0;
+    return true;
+}
+
+/* Register at boot, outside the initramfs. No writable backing file is
+ * needed, and reads, redirections and stat all resolve the same node. */
+bool vfs_register_null_device(void) {
+    if (!vfs_register_directory("/dev")) return false;
+    uint64_t flags = vfs_view_write_begin();
+    struct vfs_metadata metadata = {.mode = VFS_MODE_IFCHR | 0666, .nlink = 1};
+    bool ok = !mutable_lookup("/dev/null") && vfs_register_file_with_metadata_impl(
+        "/dev/null", 0, NULL, null_read_all, NULL, &metadata, false, false);
+    if (ok) mutable_lookup("/dev/null")->immutable = true;
+    vfs_view_write_end(flags);
+    return ok;
+}
+
 bool vfs_register_readonly_file(const char *path,uint64_t size,const void *private_data,
     vfs_read_all_fn read_all,vfs_release_data_fn release_data) {
     uint64_t flags=vfs_view_write_begin();

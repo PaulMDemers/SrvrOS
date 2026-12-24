@@ -28,6 +28,7 @@ enum process_file_type {
     PROCESS_FILE_PTY_MASTER,
     PROCESS_FILE_PTY_SLAVE,
     PROCESS_FILE_INOTIFY,
+    PROCESS_FILE_NULL,
 };
 
 struct process_file {

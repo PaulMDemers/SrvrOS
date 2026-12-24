@@ -3070,6 +3070,7 @@ void kmain(void) {
     test_heap();
     /* VFS imports may grow beyond the bootstrap node block. */
     vfs_init();
+    if (!vfs_register_null_device()) console_write("vfs: /dev/null unavailable\n");
     scheduler_init();
     workqueue_init();
     if (!scheduler_start_idle_worker()) {
