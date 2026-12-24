@@ -30,12 +30,14 @@ at `/usbN`. **Next** cycles through multiple devices. An insertion
 receives a new number even on the same port. Four media records are
 available, subject to free filesystem mount slots.
 
-Removable FAT12, FAT16 and FAT32 mounts are read-only. Clean portable
-exFAT volumes can be written when the driver can validate allocation
-ownership. Multi-cluster allocation bitmaps, recovery flags, conflicting
-SrvrOS metadata or a missing write/flush path prevent writable admission.
-Portable volumes neither import account metadata nor create path-dependent
-SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
+Clean FAT12, FAT32 and portable exFAT volumes can be written when the
+driver validates allocation ownership and has write and flush callbacks.
+Check `df /usbN` for the actual mode. FAT16 stays read-only on insertion.
+A pending FAT journal requires explicit recovery. Discovery leaves it on
+disk. exFAT follows the bitmap's FAT chain across cluster boundaries.
+Recovery flags or conflicting SrvrOS metadata prevent automatic exFAT writes.
+Portable exFAT volumes neither import account metadata nor create
+path-dependent SrvrOS sidecars. The driver does not format disks. UAS remains unsupported.
 See [filesystem drivers](filesystem-drivers.md) for other formats and limits.
 
 Close files and leave the drive's directory in any shell before clicking

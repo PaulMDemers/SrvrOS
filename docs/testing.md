@@ -1208,11 +1208,14 @@ sector atomicity, exfatprogs repair or journaled crash-atomic rename.
 
 
 `make test-exfat-boot` (included in `test-core`) runs the file-backed driver
-against 29 portable boot/system-stream cases. The matrix covers 512, 1024, 2048
+against portable boot and system stream cases. The matrix covers 512, 1024, 2048
 and 4096-byte sectors, healthy mutation/remount, backup-only read-only fallback,
 damaged/conflicting backups, both-copy refusal, stale backup flags and ambiguous
-backup candidates. It also checks read-only multi-cluster bitmap admission,
-explicit checker refusal and complete contiguous/fragmented bitmap statistics.
+backup candidates. It also checks allocation, statistics, mutation and
+remount with contiguous and fragmented multi-cluster bitmaps. A leaked
+allocation in the second cluster blocks writes. A truncated chain fails
+admission. `make test-exfat-bitmap-span` exercises allocation and release
+across nonadjacent 128 KiB bitmap clusters and a failed second write.
 The default output is `build/review/boot-system/sector-matrix/`.
 
 The import modes additionally test every checksum word, boot signatures and
@@ -3698,6 +3701,11 @@ a host block device. Run the following variants individually after `make all`.
   without selecting a workspace. It checks that the monitor can still
   start with only the system mounted before `usbmedia` requests all four volumes,
   then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree writes` creates and replaces a
+  file on each spare. It safely ejects and reconnects each device, reads
+  the contents under new mount numbers and creates a second file. It
+  verifies both FAT volumes with mtools, runs read-only filesystem checks
+  on all three images and checks the workspace hash and unused FAT12 tail.
 * `python3 tools/usb_hotplug_smoke.py --surprise` inserts a keyboard,
   relative mouse and MBR exFAT drive after boot. It checks actual input,
   persists a marker across insertions and uses QMP disk counters to cut a

@@ -3,6 +3,47 @@
 Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 23 removable writes
+
+Branch `device/macbookair7-2/usb-writes` builds on `f29329487` and the
+same companion pins. Scope covers automatic FAT12 and FAT32 write
+admission, exFAT allocation across bitmap clusters, and USB hotplug tests.
+The selected workspace remains separate. Automatic writes require clean
+ownership, write and flush support and no pending recovery.
+
+A local host harness used read-only UDisks handles with the SrvrOS
+filesystem drivers. It advertised write and flush callbacks that reject
+and count every request. All three passed writable admission with zero
+write or flush requests. This checks filesystem compatibility only.
+
+| Medium | Observed layout | Write handling |
+| --- | --- | --- |
+| 480 MiB FAT12 | 2,847 clusters of 512 bytes | Both BPB counts specify 2,880 sectors. Use only that 1,440 KiB filesystem. |
+| 29.3 GiB FAT32 | 1,918,848 clusters of 16 KiB | Paired boot and FSInfo sectors pass journaled write admission. |
+| 230.6 GiB exFAT | 1,889,200 clusters of 128 KiB | The 236,150-byte allocation bitmap occupies two FAT-linked clusters. |
+
+The matched build with FAT `93be69117`, exFAT `92066dffe` and USB tests
+`fe2d4bed6` passed the [mixed media checks](../testing.md#usb-hot-plug-and-files).
+The workspace and monitor discovery cases preserved all four image hashes.
+The write case created and replaced a file on each spare, safely ejected
+and reinserted each, verified the new contents and wrote a second file.
+A separate local run used sparse media with the observed capacities and
+cluster sizes, formatted independently. Both runs passed read-only
+`fsck.fat` and `fsck.exfat` checks. The FAT12 tail was untouched and the
+workspace hash was unchanged. Desktop Files, surprise removal and hub
+replacement also passed. Local logs are in `build/review/usb-writes/`.
+
+Host fixtures covered pending FAT journals without replay, conflicting
+sector counts, lost clusters, missing flush, a fragmented exFAT bitmap,
+a partial bitmap failure and stream round trips with 128 KiB clusters.
+The exFAT fault suite still shows a rename interruption can leave a
+duplicate destination that offline repair truncates. Always eject before
+removing a drive.
+
+Native writes remain untested. The installed discovery release and Ubuntu
+recovery are unchanged. The read-only acceptance below applies only to
+the earlier release.
+
 ## December 23 USB hub and media discovery
 
 Branch `device/macbookair7-2/usb-tree` starts at main `6d20cf0cf` with
@@ -24,7 +65,7 @@ SCSI transparent bulk-only transport. The AX88179 sibling on the first
 SuperSpeed branch advertises the existing optional ECM configuration 3.
 Network provider selection is unchanged.
 
-| Ubuntu route | Drive | Layout | Expected SrvrOS use |
+| Ubuntu route | Drive | Layout | Discovery release use |
 | --- | --- | --- | --- |
 | 1-1.4.2 | `abcd:1234` | FAT12, whole device | Read-only removable |
 | 1-2.4.3 | `13fe:6700` | MBR exFAT | Prepared workspace |
