@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Corrected peer hold passed · 24 December 2026
+
+Release `aa1eaa8e42018e81` from `60a60bac0` held all 22 PCI claims
+and 24 interrupt inputs through USB startup and exit. Only the Wi-Fi
+Command changed. The graphics client stayed blocked. All four logs,
+both release archives, 444 prior files and Ubuntu recovery verified.
+These are software guards. Hardware isolation remains open.
+
+Next scope on the same branch and pins is the
+[active xHCI logger](macbookpro11-2-bcm4360-reset-trial.md#corrected-hold-and-usb-logging-path--24-december).
+In a private RAM trial, pin and account for its DMA allocations,
+compare with retained driver fields and check an unpublished four-level
+map before and after saving the boot log. Keep the existing peer hold
+and single Command change. No new register access, remapper activation,
+WLAN attachment or changes to normal controller allocation.
+
 ### Peer hold refused at exit · 24 December 2026
 
 Release `15cf8bed06a98fb6` from `f222a6bfc` failed its last check.

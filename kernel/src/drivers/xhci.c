@@ -5521,10 +5521,10 @@ static bool wifi_scan_diagnosis_requested;
 #include "pro121_dma_audit.h"
 /* Mirror the boot controller's retained allocation fields, including
  * retired transfer rings. Never walk transfer descriptors or device links. */
-bool pro121_xhci_pages(pro121_dma_visit visit) {
+static bool xhci_retained_pages(pro121_dma_visit visit, uint16_t controller, bool require_logger) {
     uint64_t flags=event_irq_save();
     bool ok=visit && xhci.operational && xhci.controller_owned && !xhci.stopping &&
-        !xhci.stopped && xhci.pci && xhci.pci->vendor_id==0x8086 && xhci.pci->device_id==0x9cb1 &&
+        !xhci.stopped && xhci.pci && xhci.pci->vendor_id==0x8086 && xhci.pci->device_id==controller &&
         !xhci.pci->bus && xhci.pci->device==20 && !xhci.pci->function &&
         xhci.scratchpad_count==16 && xhci.scratchpads_allocated==16 && xhci.scratchpad_array_pages==1 &&
         visit(xhci.dcbaa_phys,1) && visit(xhci.command_ring_phys,1) &&
@@ -5534,8 +5534,12 @@ bool pro121_xhci_pages(pro121_dma_visit visit) {
         ok=array!=NULL;
         for(unsigned i=0;ok && i<16;i++) ok=visit(array[i],1);
     }
+    bool logger=false;
     for(unsigned i=0;ok && i<XHCI_MAX_DEVICES;i++) {
         const struct xhci_device *d=&xhci.devices[i];
+        if(require_logger && d->present && d->configured && !d->removed && d->storage.block &&
+           !d->storage.failed && !d->bulk_failed && d->vendor_id==0x13fe && d->product_id==0x6700 &&
+           d->bulk_buffer_phys && d->bulk_ep[0].ring_phys && d->bulk_ep[1].ring_phys) logger=true;
         if(d->network || d->firmware.attempted) {ok=false;break;}
         const uint64_t pages[]={
             d->input_context_phys,d->output_context_phys,d->ep0_ring_phys,d->descriptor_buffer_phys,
@@ -5547,8 +5551,17 @@ bool pro121_xhci_pages(pro121_dma_visit visit) {
             if(pages[j]) ok=visit(pages[j],1);
     }
     event_irq_restore(flags);
-    return ok;
+    return ok && (!require_logger || logger);
 }
+
+bool pro121_xhci_pages(pro121_dma_visit visit) {
+    return xhci_retained_pages(visit,0x9cb1,false);
+}
+#ifdef SRVROS_PRO112_USBPLAN
+bool pro112_usb_retained(pro121_dma_visit visit) {
+    return xhci_retained_pages(visit,0x8c31,true);
+}
+#endif
 #include "xhci_hotplug.inc"
 
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)

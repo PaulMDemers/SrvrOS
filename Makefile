@@ -7947,9 +7947,10 @@ build/pro112-peerhold/main.o: kernel/src/main.c
 build/pro112-peerhold/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
 build/pro112-peerhold/hold.o: kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_peer_hold.inc
 build/pro112-peerhold/census.o: kernel/diagnostics/pro112_census.c
+PRO112_PEERHOLD_FLAGS := -DSRVROS_PRO112_PEERHOLD -DSRVROS_PRO112_CENSUS -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
 $(PRO112_PEERHOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO112_PEERHOLD -DSRVROS_PRO112_CENSUS -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(firstword $(filter %.c,$^)) -o $@
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
 -include $(PRO112_PEERHOLD_OBJ:.o=.d)
 pro112-peerhold: build/pro112-peerhold/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 build/pro112-peerhold/srvros.elf: $(PRO112_PEERHOLD_OBJ) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
@@ -7957,6 +7958,35 @@ build/pro112-peerhold/srvros.elf: $(PRO112_PEERHOLD_OBJ) $(PRO112_HOLD)/ioapic.o
         build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
         $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: pro112-usbplan test-pro112-usbplan
+PRO112_USBPLAN_OBJ := $(addprefix build/pro112-usbplan/,main.o xhci.o plan.o)
+build/pro112-usbplan/main.o: kernel/src/main.c
+build/pro112-usbplan/xhci.o: kernel/src/drivers/xhci.c
+build/pro112-usbplan/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_USBPLAN_OBJ): kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_USBPLAN_OBJ:.o=.d)
+pro112-usbplan: build/pro112-usbplan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbplan/srvros.elf: $(PRO112_USBPLAN_OBJ) $(filter-out %/main.o,$(PRO112_PEERHOLD_OBJ)) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbplan$(HOST_EXE): tools/test_pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-usb-retained$(HOST_EXE): tools/test_pro112_usb_retained.c kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usb-retained$(HOST_EXE).d
+test-pro112-usbplan: build/tests/pro112-usbplan$(HOST_EXE) build/tests/pro112-usb-retained$(HOST_EXE) build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	build/tests/pro112-usb-retained$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_plan.py
 
 # Link the same freestanding object to a test transport. Never part of a boot image.
 .PHONY: test-pro112-isolation test-pro112-isolation-q35

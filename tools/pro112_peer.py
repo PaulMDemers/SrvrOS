@@ -31,7 +31,8 @@ def translation(rows):
     return status, ("requester_context_unverified" if enabled else "translation_disabled_at_samples")
 
 
-def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False):
+def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False):
+    require(not usbplan or peerhold, "USB plan requires peer hold")
     require(not peerhold or (sample and not vtd_state and not census), "wrong peer hold profile")
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
@@ -40,6 +41,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-usbplan:" in log) == usbplan, "unexpected USB plan profile")
         require(("pro112-census:" in log) == (census or peerhold) and
                 ("pro112-peerhold:" in log) == peerhold, "unexpected PCI census profile")
         require([line for line in log.splitlines() if line.startswith("pro112-vtdstate:")] ==
@@ -86,6 +88,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if peerhold:
         from pro112_peer_hold import check
         check(boot, final, report)
+    if usbplan:
+        from pro112_usb_plan import receipts
+        report["usb_plan"] = receipts(boot, final)
     return report
 
 

@@ -118,6 +118,9 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_PRO112_USBPLAN
+#include "../diagnostics/pro112_usb_plan.h"
+#endif
 #ifdef SRVROS_PRO112_CENSUS
 extern bool pro112_census(unsigned);
 #endif
@@ -1431,6 +1434,9 @@ static void retina_desktop_trial(const char *cmdline) {
             launch=false;
 #ifdef SRVROS_PRO112_FENCE
             extern void pro112_fence_exit(void);
+#ifdef SRVROS_PRO112_USBPLAN
+            pro112_usb_check(1);
+#endif
             pro112_fence_exit();
 #endif
 #ifdef SRVROS_PRO112_PEERHOLD
@@ -3477,7 +3483,11 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_PRO112_PEERHOLD
         pro112_fence_once(peers_checked, cmdline);
+#ifdef SRVROS_PRO112_USBPLAN
+        if (peers_checked && pro112_census(2)) pro112_usb_begin();
+#else
         if (peers_checked) (void)pro112_census(2);
+#endif
 #else
         pro112_fence_once(retired, cmdline);
 #endif
@@ -4037,6 +4047,9 @@ void kmain(void) {
     if (retina_ecam) {
         extern void pro112_peer_after_usb(void);
         pro112_peer_after_usb();
+#ifdef SRVROS_PRO112_USBPLAN
+        pro112_usb_check(0);
+#endif
     }
 #endif
     if(air_wifi) {

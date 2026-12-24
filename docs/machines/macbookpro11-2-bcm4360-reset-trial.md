@@ -1015,6 +1015,63 @@ Ubuntu returned with matching headers, routes, driver, both storage
 paths, recovery release and 440 unchanged prior files. Two hub children
 still failed to enumerate. A corrected physical pass is pending.
 
+#### Corrected hold and USB logging path · 24 December
+
+Release `aa1eaa8e42018e81` from `60a60bac0` passed the corrected peer
+hold. The blocked policy reported zero clients. xHCI skipped the
+redundant Command write and the guard survived USB startup and exit.
+All four paired observations covered 22 claims and 24 I/O APIC inputs.
+Only the serial input was unmasked. GSI 18 stayed masked at the four
+checks and neither port nor card had MSI enabled at those checks.
+
+| Paired PCI sample (µs) | Masters | Position |
+| --- | ---: | --- |
+| 113197–113669 | 16 | Before temporary mappings |
+| 305690–306207 | 16 | After both 12-read windows retired |
+| 327294–327761 | 15 | After the delayed fence check |
+| 3120978–3121494 | 15 | After writing the USB snapshots |
+
+Only the card changed, with one Command write from 0x0006 to 0x0402.
+The check at 327291 µs followed one pending poll and 20202 µs of delay.
+The last check at 3120965 µs still reported a held fence. All four
+logs, both release archives, 444 existing files, Ubuntu binding, boot
+selection and storage paths verified. Two hub children still failed
+enumeration. The logger and keyboard worked.
+
+**The remaining 15 enabled masters still need an ownership decision.**
+There was no enabled message interrupt or observed pending transaction
+in the pairs. Five functions including xHCI lack the sampled pending
+field. Both remapper samples precede the fence. They showed translation
+and interrupt remapping disabled. This establishes neither continuous
+isolation nor a drain. Firmware release, whole-module reset and an
+independent escape from a stalled transaction remain open.
+
+The private `pro112-usbplan` build retains this fence and checks the
+active log controller before any proposal to change translation.
+After the third PCI pair it reserves 128 pinned frames below 4 GiB.
+Only xHCI uses that pool. Every issued page must occur exactly once
+in the retained controller and device fields, including scratchpads,
+retired rings and storage buffers. Require the identified logger,
+the same visit order and unchanged tags after the boot log is saved.
+A drop, unsupported allocation, late allocation or failed walk refuses
+the result. No pinned pages are recycled. An unavailable pool leaves
+ordinary logging available with no valid plan.
+
+The [private check](../../kernel/diagnostics/pro112_usb_plan.c)
+builds one unpublished four-level image using synthetic table links.
+An independent walk compares every word twice. Only the issued pages
+for 00:14.0 are represented, at identity addresses. All other contexts,
+interrupt entries and spare leaves must be absent. This checks the
+software allocation set only. It cannot establish the controller's
+actual fetches, outstanding work or safe publication. No additional
+register access, table publication, DMA grant or WLAN attachment.
+
+Run `make test-pro112-usbplan test-vtd-legacy` and verify the private
+return with [the USB plan auditor](../../tools/pro112_usb_plan.py)
+using `--payloads ARCHIVE RUN`. Require both receipts in order around
+durable logging and all earlier guard and recovery evidence. Physical
+USB plan verification is pending.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

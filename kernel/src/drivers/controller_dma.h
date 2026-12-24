@@ -4,7 +4,14 @@
 /* Driver fields suffixed _phys are controller addresses. Only legacy
  * builds use the same number as a CPU physical address. Keep the
  * conversion here, including for scratchpads and optional USB clients. */
-#ifndef SRVROS_TRANSLATED_STORAGE
+#ifdef SRVROS_PRO112_USBPLAN
+#include "../../diagnostics/pro112_usb_plan.h"
+#define controller_page() pro112_usb_pages(1)
+#define controller_pages(n) pro112_usb_pages(n)
+#define controller_cpu(address) pmm_phys_to_virt(address)
+#define controller_drop(address) pro112_usb_drop(address,1)
+#define controller_drop_range(address,count) pro112_usb_drop(address,count)
+#elif !defined(SRVROS_TRANSLATED_STORAGE)
 #define controller_pages(n) pmm_alloc_frames_tagged((n),PMM_FRAME_DMA)
 #define controller_page() pmm_alloc_frame_tagged(PMM_FRAME_DMA)
 #define controller_cpu(address) pmm_phys_to_virt(address)
