@@ -11,18 +11,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Save origin, pinned root and all three signed documents as one transaction.
+/* Save origin, pinned root and all signed documents as one transaction.
  * HTTPS records end in either the explicit PEM or a system trust marker.
  * Original HTTP-only records end immediately after the targets line. */
 #define SYSTEM_CA_MARKER "system-ca\n"
-#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
+#define CACHE_BYTES (sizeof(CLOCK_MARKER) + REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + 2 * REPO_INDEX + REPO_CA + 7)
 /* The unnamed layout is the original profile repository. All sources share
  * the profile lock, installation records and one enrollment per package. */
 struct channel {
     int dir;
     char name[PACKAGE_SOURCE_LENGTH];
     char active[PACKAGE_SOURCE_LENGTH + 8], refresh[PACKAGE_SOURCE_LENGTH + 14];
-    char prefix[PACKAGE_SOURCE_LENGTH + 2];
+    char prefix[PACKAGE_SOURCE_LENGTH + 2], clock[PACKAGE_SOURCE_LENGTH + 7];
 };
 
 static int source_valid(const char *name) {
@@ -38,10 +38,12 @@ static void select_channel(struct channel *ch, int dir, const char *name) {
     if (!strcmp(name, "default")) {
         strcpy(ch->active, "active");
         strcpy(ch->refresh, "auto-refresh");
+        strcpy(ch->clock, "clock");
         ch->prefix[0] = 0;
     } else {
         snprintf(ch->active, sizeof(ch->active), "active-%s", name);
         snprintf(ch->refresh, sizeof(ch->refresh), "auto-refresh-%s", name);
+        snprintf(ch->clock, sizeof(ch->clock), "clock-%s", name);
         snprintf(ch->prefix, sizeof(ch->prefix), "@%s\n", name);
     }
 }
@@ -98,6 +100,7 @@ const char *package_sources(const char *home, struct package_sources *list, int 
 }
 
 struct state {
+    enum clock_action clock_action;
     struct repo_browser *browser;
     struct channel channel;
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
@@ -145,6 +148,19 @@ static int split(char *record, struct repo_documents *docs) {
         *end = 0;
         record = end + 1;
     }
+    /* The optional compact child precedes the PEM or system CA marker.
+     * Neither legacy trust suffix starts with a JSON object. */
+    docs->extras = NULL;
+    if (*record == '{') {
+        char *end = strchr(record, '\n');
+        if (!end || end - record > REPO_INDEX) return 0;
+        *end = 0;
+        docs->extras = record;
+        record = end + 1;
+    }
+    /* Once a source is upgraded, losing its checkpoint must fail closed. */
+    docs->clock_required = !strncmp(record, CLOCK_MARKER, sizeof(CLOCK_MARKER) - 1);
+    if (docs->clock_required) record += sizeof(CLOCK_MARKER) - 1;
     docs->ca = *record ? record : NULL;
     if (!!docs->ca != !strncmp(docs->origin, "https://", 8) || strlen(record) > REPO_CA) return 0;
     return repo_origin_valid(docs->origin) && strlen(docs->root) <= REPO_ROOT &&
@@ -166,6 +182,53 @@ int repo_save_record(int dir, const char *name, const char *data, size_t length,
 
 int repo_save(int dir, const char *data, size_t length, mode_t mode) {
     return repo_save_record(dir, "active", data, length, mode);
+}
+
+/* Separate from active so checking an unchanged catalog does not replace it.
+ * The digest detects damage, not deliberate changes by the profile owner.
+ * Callers hold the same writer lock used for the associated metadata. */
+#define CLOCK_BYTES (20 + 1 + 64 + 1)
+int repo_clock_write(int dir, const char *name, const char *now, mode_t mode) {
+    char record[CLOCK_BYTES + 1], digest[65];
+    package_digest((const unsigned char *)now, 20, digest);
+    int n = snprintf(record, sizeof(record), "%s\n%s\n", now, digest);
+    return n == CLOCK_BYTES && repo_save_record(dir, name, record, CLOCK_BYTES, mode);
+}
+
+const char *repo_clock_check(int dir, const char *name, int required, enum clock_action action,
+                             char now[21], mode_t mode) {
+    if (!repo_utc_now(now)) return "A working UTC clock is required.";
+    /* Recovery only samples UTC here. It must not replace the checkpoint
+     * until a strictly newer authenticated catalog has been published. */
+    if (action == CLOCK_RECOVER) return NULL;
+    struct stat st;
+    if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (required || errno != ENOENT) return "Missing or inaccessible repository clock checkpoint.";
+    } else {
+        char record[CLOCK_BYTES + 1], digest[65];
+        if (!package_read_record(dir, name, record, sizeof(record)) ||
+            strlen(record) != CLOCK_BYTES || record[20] != '\n' || record[CLOCK_BYTES - 1] != '\n')
+            return "Invalid repository clock checkpoint.";
+        package_digest((const unsigned char *)record, 20, digest);
+        if (memcmp(record + 21, digest, 64)) return "Invalid repository clock checkpoint.";
+        int order = memcmp(now, record, 20);
+        if (order < 0) return "UTC clock moved backwards. Correct the clock before using this source.";
+        if (!order) return NULL;
+    }
+    if (action == CLOCK_ADVANCE && !repo_clock_write(dir, name, now, mode)) return "Cannot save repository clock checkpoint.";
+    return NULL;
+}
+
+/* Successful previews never change the profile. Remember authenticated
+ * expiry even on a failed preview, so a later clock correction cannot
+ * resurrect a catalog already seen to expire. */
+static const char *verify_cached(struct state *state, const struct repo_documents *docs, const char *now) {
+    const char *error = repo_verify(docs, &state->catalog, now);
+    if (error && *now && state->clock_action == CLOCK_CHECK &&
+        !repo_verify(docs, &state->catalog, "") &&
+        !repo_clock_write(state->channel.dir, state->channel.clock, now, 0600))
+        return "Cannot save repository clock checkpoint.";
+    return error;
 }
 
 /* Consent covers one HTTPS origin, pinned root and TLS trust choice. */
@@ -201,7 +264,7 @@ uint32_t repo_version_number(const char *value) {
  * trust setting and generation floor in the same atomic cache record, even
  * when the next hop or the final metadata cannot yet be fetched. */
 static const char *rotate(struct state *state, const struct repo_documents *docs, char *root,
-                          const char *requested, const char *ca, int pending) {
+                          const char *requested, const char *ca, int pending, int delegated) {
     uint32_t current = repo_root_version(root), target = repo_version_number(requested);
     if (!current || !target || target < current || (target == current && !pending) || target - current > 64)
         return "Expected a newer root version within 64 steps, or the pending version.";
@@ -213,10 +276,14 @@ static const char *rotate(struct state *state, const struct repo_documents *docs
         if (!n || memchr(candidate, 0, n) || memchr(candidate, '\n', n)) return "Root download failed.";
         candidate[n] = 0;
         if (!repo_root_step(root, candidate)) return "Invalid repository root transition.";
+        char now[21];
+        const char *error = repo_clock_check(state->channel.dir, state->channel.clock, 1, state->clock_action, now, 0600);
+        if (error) return error;
         strcpy(root, candidate);
         char *end = root + n;
         size_t left = sizeof(state->next) - (size_t)(end - state->next);
-        int length = snprintf(end, left, "\nrotation\n%u\npending\n%s", state->catalog.version, ca ? ca : "");
+        int length = snprintf(end, left, "\nrotation\n%u\n%s\n" CLOCK_MARKER "%s", state->catalog.version,
+                              delegated ? "pending-extras" : "pending", ca ? ca : "");
         if (length < 0 || (size_t)length >= left) return "Cannot stage repository root.";
         root[-1] = '\n';
         int ok = repo_save_record(state->channel.dir, state->channel.active, state->next,
@@ -233,8 +300,8 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
                           int background_fd, const char *baseline) {
     const struct channel *ch = &state->channel;
     int automatic = background_fd >= 0;
+    int recover = state->clock_action == CLOCK_RECOVER;
     if (automatic) {
-        if (!policy(ch, old, 0)) return "Automatic catalog refresh is disabled for this source.";
         /* Do not hold the profile lock across a slow network request. */
         if (!set_lock(background_fd, F_UNLCK)) return "Could not release repository lock.";
     }
@@ -270,11 +337,12 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     char *cursor = root + strlen(root) + 1;
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
-    const char *trust = resolve_trust(state, &docs, automatic ? CA_READ : CA_UPDATE);
+    const char *trust = resolve_trust(state, &docs, automatic || recover ? CA_READ : CA_UPDATE);
     if (trust) return trust;
     int rotation = !strcmp(argv[1], "rotate-root");
+    int delegated = old->extras || (old->targets && !strcmp(old->targets, "pending-extras"));
     if (rotation) {
-        const char *error = rotate(state, &docs, root, argv[2], ca, !strcmp(old->timestamp, "rotation"));
+        const char *error = rotate(state, &docs, root, argv[2], ca, !strcmp(old->timestamp, "rotation"), delegated);
         if (error) return error;
         cursor = root + strlen(root) + 1;
         docs.timestamp = cursor;
@@ -288,29 +356,54 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     docs.snapshot = docs.timestamp + strlen(docs.timestamp) + 1;
     docs.targets = docs.snapshot + strlen(docs.snapshot) + 1;
-    const char *error = repo_verify(&docs, &state->catalog, 1);
-    if (error) return error;
-    uint32_t version = state->catalog.version;
-    if (version < floor || (version == floor && (rotation || strcmp(docs.timestamp, old->timestamp))))
-        return "Refusing a repository rollback or changed generation.";
-    for (char *p = next; p < cursor; p++) if (!*p) *p = '\n';
-    if (ca) {
-        size_t size = strlen(ca);
-        memcpy(cursor, ca, size);
-        cursor += size;
-    }
+    /* The hint can only request this fixed path on the configured origin.
+     * Verification below binds the complete set before a cache is published. */
+    if (strstr(docs.snapshot, "\"extras.json\":")) {
+        size_t n = repo_get(&docs, "metadata/extras.json", (unsigned char *)cursor, REPO_INDEX);
+        if (!n || memchr(cursor, 0, n) || memchr(cursor, '\n', n)) return "Delegated metadata download failed.";
+        cursor[n] = 0;
+        docs.extras = cursor;
+        cursor += n + 1;
+    } else if (delegated) return "Refusing removal of delegated snapshot metadata.";
     if (automatic) {
         /* The foreground may have updated or disabled this source meanwhile.
-         * All fields needed from old have been copied into next at this point. */
+         * Restore the parsed fields after comparing the raw cache digest. */
         char current[65];
         if (!set_lock(background_fd, F_WRLCK) || !policy(ch, old, 0) ||
             !package_read_record(dir, ch->active, state->saved, sizeof(state->saved)))
             return "Catalog refresh canceled. Repository busy or settings changed.";
         package_digest((const unsigned char *)state->saved, strlen(state->saved), current);
-        if (strcmp(current, baseline)) return "Catalog changed during automatic refresh.";
-        if (version == floor) return NULL;
+        if (strcmp(current, baseline) || !split(state->saved, old)) return "Catalog changed during automatic refresh.";
+        ca = old->ca;
+    }
+    /* Recheck the clock after any unlocked transfer. Use this same sample
+     * for every signed role, including delegated metadata. */
+    char now[21];
+    if (floor) {
+        const char *error = repo_clock_check(dir, ch->clock, 1, state->clock_action, now, 0600);
+        if (error) return error;
+    } else if (!repo_utc_now(now)) return "A working UTC clock is required.";
+    const char *error = repo_verify(&docs, &state->catalog, now);
+    if (error) return error;
+    uint32_t version = state->catalog.version;
+    if (recover && version <= floor) return "Clock recovery requires a newer repository generation.";
+    if (version < floor || (version == floor && (rotation || strcmp(docs.timestamp, old->timestamp))))
+        return "Refusing a repository rollback or changed generation.";
+    /* Publish the floor first unless explicitly recovering. A failed recovery
+     * must never lower the floor while the previous catalog is still active. */
+    if (!floor && !repo_clock_write(dir, ch->clock, now, 0600)) return "Cannot save repository clock checkpoint.";
+    if (automatic && version == floor && old->clock_required) return NULL;
+    for (char *p = next; p < cursor; p++) if (!*p) *p = '\n';
+    memcpy(cursor, CLOCK_MARKER, sizeof(CLOCK_MARKER) - 1);
+    cursor += sizeof(CLOCK_MARKER) - 1;
+    if (ca) {
+        size_t size = strlen(ca);
+        memcpy(cursor, ca, size);
+        cursor += size;
     }
     if (!repo_save_record(dir, ch->active, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
+    if (recover && !repo_clock_write(dir, ch->clock, now, 0600))
+        return "New catalog saved but clock recovery failed. Check the repository directory.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
     return NULL;
 }
@@ -671,7 +764,11 @@ static const char *fetch_update(struct update_source *u, const struct repo_targe
         return "App update canceled. Repository busy or settings changed.";
     char current[65];
     package_digest((const unsigned char *)state->next, strlen(state->next), current);
-    if (strcmp(current, u->baseline) || repo_verify(u->docs, &state->catalog, 1))
+    char now[21];
+    const char *clock_error = repo_clock_check(u->dir, state->channel.clock, u->docs->clock_required,
+                                          state->clock_action, now, 0600);
+    if (clock_error) return clock_error;
+    if (strcmp(current, u->baseline) || verify_cached(state, u->docs, now))
         return u->manual ? "Catalog changed or expired during upgrade." :
             "Catalog changed or expired during automatic update.";
     return NULL;
@@ -948,6 +1045,13 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     int automatic = settings && !strcmp(argv[2], "check");
     int rotation = !strcmp(argv[1], "rotate-root");
     int refresh = rotation || !strcmp(argv[1], "update");
+    int recover = refresh && argc == (rotation ? 4 : 3) && !strcmp(argv[argc - 1], "--recover-clock");
+    if (recover) --argc;
+    int fresh = !refresh && !settings && !(apps && !strcmp(argv[2], "status"));
+    int read_only = plan || (manual && !strcmp(argv[2], "--plan")) || upgradable ||
+        !strcmp(argv[1], "plan") || !strcmp(argv[1], "browse") ||
+        !strcmp(argv[1], "search") || !strcmp(argv[1], "source");
+    state->clock_action = recover ? CLOCK_RECOVER : read_only ? CLOCK_CHECK : CLOCK_ADVANCE;
     char baseline[65] = {0};
     if (settings && !strcmp(argv[2], "disable")) {
         if (unlinkat(dir, ch->refresh, 0) && errno != ENOENT)
@@ -962,17 +1066,24 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
             return "Cannot read the repository cache.";
         if (automatic || upgrade || manual || state->browser) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
-        if (!strcmp(old.timestamp, "rotation") && !strcmp(old.targets, "pending")) {
+        char now[21] = {0};
+        if (automatic && !policy(ch, &old, 0)) return "Automatic catalog refresh is disabled for this source.";
+        if (fresh || refresh || automatic) {
+            const char *error = repo_clock_check(dir, ch->clock, old.clock_required, state->clock_action, now, 0600);
+            if (error) return error;
+            if (state->clock_action == CLOCK_ADVANCE) old.clock_required = 1;
+        }
+        if (!strcmp(old.timestamp, "rotation") && !old.extras &&
+            (!strcmp(old.targets, "pending") || !strcmp(old.targets, "pending-extras"))) {
             uint32_t pinned = repo_root_version(old.root);
             state->catalog.version = repo_version_number(old.snapshot);
             if (!pinned || !state->catalog.version) return "Invalid pending root.";
-            if (!rotation) {
+            if (!rotation && !recover) {
                 printf("Pending root version %u.\n", pinned);
                 return "Catalog unavailable. Retry rotate-root VERSION.";
             }
         } else {
-            int fresh = !refresh && !settings && !(apps && !strcmp(argv[2], "status"));
-            const char *error = repo_verify(&old, &state->catalog, fresh);
+            const char *error = verify_cached(state, &old, fresh ? now : "");
             if (error) return error;
         }
     } else if (errno != ENOENT || !refresh || argc < 4) {
@@ -997,7 +1108,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
             else if (manual) {
                 int start = argc == 3 ? 2 : 3;
                 struct update_source source = {dir, fd, state, &old, old, home, baseline, 1};
-                error = manual_upgrade(&source, inventory, argc - start, argv + start, !strcmp(argv[2], "--plan"));
+                error = manual_upgrade(&source, inventory, argc - start, argv + start, read_only);
             } else if (plan) error = update_plan(ch, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
             else if (upgrade) error = upgrade_apps(dir, fd, state, &old, home, inventory, baseline);
             else error = app_settings(ch, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
@@ -1020,6 +1131,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
                old.origin, hash, state->catalog.version, state->catalog.count);
         printf("Root version: %u\n", repo_root_version(old.root));
+        if (old.extras) puts("Delegated role: extras");
         if (system_trust(old.ca)) {
             printf("System CA bundle: %s\n", system_ca_path());
         } else if (old.ca) {
@@ -1129,7 +1241,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
     return NULL;
 }
 
-static const char *list_holds(int dir) {
+const char *repo_list_holds(int dir) {
     int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     DIR *stream = fd >= 0 ? fdopendir(fd) : NULL;
     if (!stream) {
@@ -1215,9 +1327,12 @@ static const char *preferred_source(int dir, struct state *state, const char *id
         if (priority < 0) return "Invalid stored source priority.";
         if (!priority) continue;
         struct repo_documents docs = {0};
+        char now[21];
         select_channel(&state->channel, dir, name);
         if (!package_read_record(dir, state->channel.active, state->saved, sizeof(state->saved)) ||
-            !split(state->saved, &docs) || (error = repo_verify(&docs, &state->catalog, 1))) {
+            !split(state->saved, &docs) ||
+            (error = repo_clock_check(dir, state->channel.clock, docs.clock_required, CLOCK_CHECK, now, 0600)) ||
+            (error = verify_cached(state, &docs, now))) {
             fprintf(stderr, "[%s] %s\n", name, error ? error : "Invalid catalog.");
             return "Cannot determine preferred source. Refresh catalogs or select a source explicitly.";
         }
@@ -1273,7 +1388,7 @@ static const char *execute_repository(const char *home, int argc, char **argv, c
         else if (name && !strcmp(argv[1], "cache") &&
                  (!strcmp(argv[2], "--list") || !strcmp(argv[2], "--clean")))
             error = repo_cache_manage(dir, name, !strcmp(argv[2], "--clean"));
-        else if (holds) error = list_holds(dir);
+        else if (holds) error = repo_list_holds(dir);
         else if (change) error = change_hold(dir, home, argv[1], argv[2]);
         else if (maintenance) {
             int crashes = argc == 5 || (argc == 4 && !strcmp(argv[3], "--on-crash"));

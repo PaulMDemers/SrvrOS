@@ -5,9 +5,12 @@
 #define nanosleep simulated_sleep
 #include "../userspace/ca-refresh/main.c"
 #undef main
+#define main system_update_main
+#include "../userspace/system-update/main.c"
+#undef main
 #undef nanosleep
 
-static unsigned step, attempts;
+static unsigned step, attempts, interrupted;
 static const unsigned delays[] = {
     15, 15, 15, 15,                 /* offline */
     15, 30, 60, 120, 240, 480, 960, 1920, 3600, 3600,
@@ -27,8 +30,12 @@ const char *repo_load_ca(char **bundle, enum ca_action action) {
     return ++attempts == 11 ? NULL : "Simulated failure.";
 }
 
+const char *package_system(int argc, char **argv) {
+    assert(step >= 4 && argc == 2 && !strcmp(argv[0], "auto-update") && !strcmp(argv[1], "check"));
+    return ++attempts == 11 ? NULL : "Simulated failure.";
+}
+
 int simulated_sleep(const struct timespec *request, struct timespec *remaining) {
-    static int interrupted;
     if (step == 14 && !interrupted) {
         assert(request->tv_sec == 21600);
         remaining->tv_sec = 9000;
@@ -46,5 +53,9 @@ int main(void) {
     assert(ca_refresh_main() == 1);
     assert(attempts == 12 && step == sizeof(delays) / sizeof(delays[0]));
     puts("ca-refresh: PASS network readiness, client-only link, bounded retries, interruption and reset");
+    step = attempts = interrupted = 0;
+    assert(system_update_main() == 1);
+    assert(attempts == 12 && step == sizeof(delays) / sizeof(delays[0]));
+    puts("system-update: PASS automatic check dispatch and scheduling");
     return 0;
 }

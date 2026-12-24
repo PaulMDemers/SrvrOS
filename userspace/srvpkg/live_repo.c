@@ -33,12 +33,32 @@ static int download_text(struct repo_documents *docs, const char *path, char *ou
     return 1;
 }
 
+/* All callers hold the live store lock. Use only the administrative
+ * checkpoint. No profile setting or enrollment can change this floor. */
+static const char *system_clock(struct live_source *src, int dir, char now[21]) {
+    if (trusted_file(dir, "clock") < 0) return "Unsafe system clock checkpoint.";
+    const char *error = repo_clock_check(dir, "clock", src->docs.clock_required, src->clock_action, now, 0600);
+    if (!error && src->clock_action == CLOCK_ADVANCE) src->docs.clock_required = 1;
+    return error;
+}
+
+const char *live_source_recheck(struct live_source *src, int dir) {
+    char now[21];
+    const char *error = system_clock(src, dir, now);
+    if (error) return error;
+    error = repo_verify_system(&src->docs, &src->catalog, now);
+    if (error && src->clock_action == CLOCK_CHECK && !repo_verify_system(&src->docs, &src->catalog, "") &&
+        !repo_clock_write(dir, "clock", now, 0600))
+        return "Cannot save system clock checkpoint.";
+    return error;
+}
+
 static const char *refresh(struct live_source *src, int dir, const char *binding,
                            uint32_t floor, uint32_t root, int rotated) {
     char *record = malloc(sizeof(src->cached));
     if (!record) return "Cannot allocate system catalog.";
     struct repo_documents next = src->docs;
-    int header = snprintf(record, 96, "%s\n%u\n", binding, root);
+    int header = snprintf(record, 96, "%s\n%u\n" CLOCK_MARKER, binding, root);
     char *cursor = record + header;
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     const char **fields[] = {&next.timestamp, &next.snapshot, &next.targets};
@@ -48,17 +68,35 @@ static const char *refresh(struct live_source *src, int dir, const char *binding
         *fields[i] = cursor;
         cursor += strlen(cursor) + 1;
     }
-    error = repo_verify_system(&next, &src->catalog, 1);
+    char now[21];
+    if (src->docs.timestamp) {
+        error = system_clock(src, dir, now);
+        if (error) goto done;
+    } else if (!repo_utc_now(now)) {
+        error = "A working UTC clock is required.";
+        goto done;
+    }
+    error = repo_verify_system(&next, &src->catalog, now);
     if (error) goto done;
     uint32_t version = src->catalog.version;
+    int recover = src->clock_action == CLOCK_RECOVER;
+    if (recover && version <= floor) {
+        error = "Clock recovery requires a newer system catalog generation.";
+        goto done;
+    }
     if (version < floor || (version == floor && src->docs.timestamp &&
             (rotated || strcmp(next.timestamp, src->docs.timestamp)))) {
         error = "Refusing a system catalog rollback or changed generation.";
         goto done;
     }
     for (char *p = record + header; p < cursor - 1; ++p) if (!*p) *p = '\n';
-    if (!repo_save(dir, record, (size_t)(cursor - record - 1), 0600))
+    /* Only lower a mistaken floor after retiring the old catalog. */
+    if (!src->docs.timestamp && !repo_clock_write(dir, "clock", now, 0600))
+        error = "Cannot save system clock checkpoint.";
+    else if (!repo_save(dir, record, (size_t)(cursor - record - 1), 0600))
         error = "Cannot save verified system catalog.";
+    else if (recover && !repo_clock_write(dir, "clock", now, 0600))
+        error = "New system catalog saved but clock recovery failed.";
     else printf("System repository generation %u, root %u, %u package(s).\n", version, root, src->catalog.count);
 done:
     free(record);
@@ -67,11 +105,11 @@ done:
 
 const char *live_source_open(struct live_source *src, int etc, int dir, const char *action, const char *arg) {
     int rotate = !strcmp(action, "rotate-root"), update = rotate || !strcmp(action, "update");
-    int search = !strcmp(action, "search");
+    int search = !strcmp(action, "search"), status = !strcmp(action, "auto-status");
     const char *file = "srvpkg-system.conf";
     if (trusted_file(etc, file) != 1 || !package_read_record(etc, file, src->policy, sizeof(src->policy)))
         return "Missing or unsafe system repository policy.";
-    char binding[65];
+    char *binding = src->binding;
     package_digest((unsigned char *)src->policy, strlen(src->policy), binding);
     char *cursor = src->policy;
     struct repo_documents *docs = &src->docs;
@@ -92,18 +130,27 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
         char *pin = line(&cursor, 64);
         char *number = line(&cursor, 10);
         cached_root = number ? repo_version_number(number) : 0;
+        docs->clock_required = !strncmp(cursor, CLOCK_MARKER, sizeof(CLOCK_MARKER) - 1);
+        if (docs->clock_required) cursor += sizeof(CLOCK_MARKER) - 1;
         docs->timestamp = line(&cursor, REPO_META);
         docs->snapshot = line(&cursor, REPO_META);
         docs->targets = cursor;
         if (!pin || strcmp(pin, binding) || cached_root < initial || cached_root - initial > MAX_ROTATIONS ||
             !docs->timestamp || !docs->snapshot || !*cursor || strlen(cursor) > REPO_INDEX || strchr(cursor, '\n'))
             return "Invalid system catalog or changed boot policy.";
-    } else if (!update) return "Run srvpkg system update first.";
+    } else if (!update || src->clock_action == CLOCK_RECOVER) return "Run srvpkg system update first.";
+    if (update) {
+        if (cached) {
+            char now[21];
+            const char *error = system_clock(src, dir, now);
+            if (error) return error;
+        } else if (trusted_file(dir, "clock") < 0) return "Unsafe system clock checkpoint.";
+    }
 
     uint32_t requested = rotate ? repo_version_number(arg) : 0;
     if (rotate && (requested <= initial || requested - initial > MAX_ROTATIONS))
         return "Expected a system root version within 64 steps of the boot pin.";
-    if (!search) {
+    if (!search && !status) {
         const char *error = repo_load_ca(&src->ca, CA_READ);
         if (error) return error;
         docs->ca = src->ca;
@@ -115,7 +162,8 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
     char candidate[REPO_ROOT + 1];
     for (;;) {
         if (cached && current == cached_root) {
-            const char *error = repo_verify_system(docs, &src->catalog, !update);
+            const char *error = update || status ? repo_verify_system(docs, &src->catalog, "") :
+                live_source_recheck(src, dir);
             if (error) return error;
             if (src->catalog.version < floor) return "System catalog is older than the boot minimum.";
             floor = src->catalog.version;
@@ -133,6 +181,11 @@ const char *live_source_open(struct live_source *src, int etc, int dir, const ch
             if (!download_text(docs, path, candidate, REPO_ROOT)) return "System root download failed.";
         }
         if (!repo_root_step(src->root, candidate)) return "Invalid system root transition.";
+        if (!saved && cached) {
+            char now[21];
+            const char *error = system_clock(src, dir, now);
+            if (error) return error;
+        }
         if (!saved && !repo_save_record(dir, name, candidate, strlen(candidate), 0600))
             return "Cannot retain verified system root.";
         strcpy(src->root, candidate);

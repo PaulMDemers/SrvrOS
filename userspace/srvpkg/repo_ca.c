@@ -10,13 +10,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define CA_RECORD (3 * (REPO_META + 1) + SYSTEM_CA_MAX + 1)
+#define CA_RECORD (sizeof(CLOCK_MARKER) + 3 * (REPO_META + 1) + SYSTEM_CA_MAX + 1)
 struct ca_state {
     char policy[REPO_ORIGIN + REPO_ROOT + 12];
     char previous[REPO_META + 1], record[CA_RECORD];
     struct repo_documents docs;
     struct ca_release active;
     uint32_t minimum;
+    enum clock_action clock_action;
 };
 
 static char *field(char **cursor, size_t limit) {
@@ -62,12 +63,23 @@ static const char *load(int dir, struct ca_state *s, char *pem, int refresh) {
     if (!package_read_record(dir, "active", s->record, sizeof(s->record)))
         return "Cannot read system CA update.";
     char *cursor = s->record;
+    s->docs.clock_required = !strncmp(cursor, CLOCK_MARKER, sizeof(CLOCK_MARKER) - 1);
+    if (s->docs.clock_required) cursor += sizeof(CLOCK_MARKER) - 1;
+    char now[21];
+    const char *error = repo_clock_check(dir, "clock", s->docs.clock_required, s->clock_action, now, 0644);
+    if (error) return error;
     s->docs.timestamp = field(&cursor, REPO_META);
     s->docs.snapshot = field(&cursor, REPO_META);
     s->docs.targets = field(&cursor, REPO_META);
     if (!s->docs.timestamp || !s->docs.snapshot || !s->docs.targets ||
-        repo_verify_ca(&s->docs, &s->active, !refresh) || !matches(&s->active, cursor))
+        repo_verify_ca(&s->docs, &s->active, refresh ? "" : now) || !matches(&s->active, cursor))
         return "Invalid or expired stored CA update.";
+    /* Readers need no write access. Avoid combining the previous bundle
+     * with a corrected clock if a writer published during this read. */
+    struct stat current;
+    if (!refresh && (fstatat(dir, "active", &current, AT_SYMLINK_NOFOLLOW) ||
+                     current.st_dev != st.st_dev || current.st_ino != st.st_ino))
+        return "System CA update changed during verification.";
     if (s->active.version < s->minimum) {
         /* A newer image supersedes this old record. Bootstrap from the image. */
         s->active.version = 0;
@@ -85,10 +97,22 @@ static size_t metadata(const struct repo_documents *docs, const char *path, char
     return n;
 }
 
+static const char *verify_next(int dir, struct ca_state *s, int cached, struct ca_release *next, char now[21]) {
+    if (cached) {
+        const char *error = repo_clock_check(dir, "clock", 1, s->clock_action, now, 0644);
+        if (error) return error;
+    } else if (!repo_utc_now(now)) return "A working UTC clock is required.";
+    return repo_verify_ca(&s->docs, next, now);
+}
+
 static const char *refresh_store(int dir, struct ca_state *s, char *pem) {
     struct repo_documents *docs = &s->docs;
+    int cached = docs->timestamp != NULL;
+    int recover = s->clock_action == CLOCK_RECOVER;
+    if (recover && !cached) return "Clock recovery requires an installed CA update.";
     docs->ca = pem;
-    char *cursor = s->record;
+    memcpy(s->record, CLOCK_MARKER, sizeof(CLOCK_MARKER) - 1);
+    char *cursor = s->record + sizeof(CLOCK_MARKER) - 1;
     const char *paths[] = {"trust/metadata/timestamp.json", "trust/metadata/snapshot.json",
                            "trust/metadata/targets.json"};
     const char **fields[] = {&docs->timestamp, &docs->snapshot, &docs->targets};
@@ -99,12 +123,15 @@ static const char *refresh_store(int dir, struct ca_state *s, char *pem) {
         cursor += n + 1;
     }
     struct ca_release next;
-    const char *error = repo_verify_ca(docs, &next, 1);
+    char now[21];
+    const char *error = verify_next(dir, s, cached, &next, now);
     if (error) return error;
+    if (recover && next.version <= s->active.version)
+        return "Clock recovery requires a newer CA generation.";
     if (next.version < s->minimum || next.version < s->active.version ||
         (next.version == s->active.version && strcmp(s->previous, docs->timestamp)))
         return "Refusing CA rollback or changed generation.";
-    if (next.version == s->active.version) return NULL;
+    if (next.version == s->active.version && docs->clock_required) return NULL;
     if (s->active.version && !strcmp(next.hash, s->active.hash)) {
         strcpy(cursor, pem);
     } else {
@@ -118,10 +145,17 @@ static const char *refresh_store(int dir, struct ca_state *s, char *pem) {
         docs->ca = cursor;
         if (!metadata(docs, paths[0], s->previous) || strcmp(s->previous, docs->timestamp))
             return "New CA bundle cannot confirm the update source.";
+        error = verify_next(dir, s, cached, &next, now);
+        if (error) return error;
     }
     for (char *p = s->record; p < cursor; p++) if (!*p) *p = '\n';
+    /* All profiles can read the public CA record and its checkpoint.
+     * Retire the previous bundle before lowering a mistaken checkpoint. */
+    if (!cached && !repo_clock_write(dir, "clock", now, 0644)) return "Cannot save CA clock checkpoint.";
     if (!repo_save(dir, s->record, (size_t)(cursor - s->record) + next.length, 0644))
         return "Cannot activate the CA update.";
+    if (recover && !repo_clock_write(dir, "clock", now, 0644))
+        return "New CA update saved but clock recovery failed.";
     strcpy(pem, cursor);
     printf("Activated system CA generation %u.\n", next.version);
     return NULL;
@@ -129,17 +163,18 @@ static const char *refresh_store(int dir, struct ca_state *s, char *pem) {
 
 const char *repo_system_ca(char *pem, enum ca_action action) {
     int refresh = action != CA_READ;
+    int policy_required = action == CA_BACKGROUND || action == CA_RECOVER;
     const char *policy = "/etc/ssl/ca-update.conf", *store = "/fat/var/srvpkg-ca";
 #ifdef SRVPKG_HOST
     /* Host tests must never modify the machine's trust store. */
     policy = getenv("SRVPKG_TEST_CA_POLICY");
     store = getenv("SRVPKG_TEST_CA_STORE");
-    if (!policy) return action == CA_BACKGROUND ? "No CA update policy." : NULL;
+    if (!policy) return policy_required ? "No CA update policy." : NULL;
     if (!store) return "Missing host CA test store.";
 #else
     struct stat st;
     if (fstatat(AT_FDCWD, policy, &st, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT && action != CA_BACKGROUND ? NULL : "Cannot inspect CA update policy.";
+        return errno == ENOENT && !policy_required ? NULL : "Cannot inspect CA update policy.";
 #endif
     struct ca_state *s = calloc(1, sizeof(*s));
     const char *error = "Invalid CA update policy.";
@@ -147,7 +182,8 @@ const char *repo_system_ca(char *pem, enum ca_action action) {
     if (!s || !package_read_record(AT_FDCWD, policy, s->policy, sizeof(s->policy)) ||
         !configure(s)) goto done;
     error = "Cannot open system CA update store.";
-    if (refresh && mkdir(store, 0755) && errno != EEXIST) goto done;
+    s->clock_action = action == CA_RECOVER ? CLOCK_RECOVER : refresh ? CLOCK_ADVANCE : CLOCK_CHECK;
+    if (refresh && action != CA_RECOVER && mkdir(store, 0755) && errno != EEXIST) goto done;
     dir = open(store, O_RDONLY | O_NOFOLLOW | O_DIRECTORY);
     if (dir < 0) {
         if (!refresh && errno == ENOENT) error = "Run srvpkg update to initialize system CA trust.";

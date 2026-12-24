@@ -549,6 +549,43 @@ package identity. Local file installation and download still handle a single
 archive. To upgrade, refresh the catalog and repeat `srvpkg install --repo PACKAGE-ID`. The existing
 list, rollback, remove and clean commands apply.
 
+### Recover from a clock correction
+
+Each profile source keeps a UTC checkpoint alongside its catalog. Refresh,
+rotation and package operations advance the checkpoint, including an
+unchanged background refresh. Successful searches and previews only read
+it. If a signed catalog has expired, even a failed search records the
+observation so setting the clock back cannot revive that catalog.
+
+When UTC goes backwards past the checkpoint, the source stops accepting
+catalogs and serving cached packages. This includes offline installs,
+Packages confirmations and automatic checks. You can still disable
+automatic checks. Correct the system clock first. If it reaches the
+checkpoint, retry the original command.
+
+If the recorded time was ahead of the correct UTC time, verify the time
+independently before using one of these commands. The second example
+also completes a publisher's root rotation for a named source.
+
+```sh
+srvpkg update --recover-clock
+srvpkg --source extras rotate-root 3 --recover-clock
+```
+
+Recovery contacts the pinned origin with its saved trust settings. It
+requires a strictly newer signed catalog that passes all expiry checks
+at the corrected time. If the generation has not advanced, ask the
+publisher for a fresh release. Accepted root steps remain pinned even
+if a later step fails. Only after saving the new catalog can recovery
+replace the checkpoint. Automatic checks never do this.
+
+Older catalogs remain readable. Their next successful refresh marks
+the checkpoint as required. Keep the whole repository directory together
+when backing it up. A missing or damaged required checkpoint also needs
+explicit recovery. This guards against local clock rollback. It cannot
+establish trusted time, detect a stopped clock, or protect against
+someone who can restore or edit the profile files.
+
 ### Upgrade selected packages in the foreground
 
 ```sh
@@ -989,11 +1026,25 @@ before upgrading a pinned dependency to a different release.
 ### Reference protocol limits
 
 The reference profile accepts compact canonical TUF 1.0.31 JSON, four
-distinct Ed25519 role keys with threshold one, a provisioned initial
-root, no delegations or consistent snapshots, and a shared positive version
-for timestamp, snapshot and targets. Each target is `pool/<sha256>.srvpkg`
-with custom fields `id`, `name`, `revision` and `version`. The targets file
-has at most 128 unique package IDs and 64 KiB.
+distinct top-level Ed25519 role keys with threshold one, a provisioned
+initial root and a shared positive version for timestamp, snapshot and
+targets. Consistent snapshots are disabled. Each target is
+`pool/<sha256>.srvpkg` with custom fields `id`, `name`, `revision` and
+`version`. A catalog supports 128 unique package IDs across all roles,
+with a 64 KiB limit per targets document.
+
+A profile mirror can delegate exact archive paths to one terminating role
+called `extras`. The parent lists the paths in sorted order and authorizes
+a separate Ed25519 key. The child must cover exactly that list, carry the
+same generation, and pass its own expiry and signature checks. The snapshot
+binds both documents by hash, length and version. The client rejects duplicate
+IDs and paths, wildcards, nested roles and missing delegated metadata. Once a
+source uses `extras`, keep publishing the role even when its list is empty.
+
+The client caches both indexes together and resolves packages and dependencies
+from their combined catalog. `srvpkg source` reports an active delegation.
+Publisher trust still applies to every archive. Live system and CA catalogs
+do not accept delegated roles.
 
 Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
 default port is 443. The TLS 1.2/1.3 client checks the chain, validity dates
@@ -1067,6 +1118,31 @@ Provision a fresh image with a current policy and minimum generation before
 reinitializing damaged state. This path has no hardware rollback counter or
 online TUF root rotation.
 
+The CA store keeps a separate UTC checkpoint in
+`/fat/var/srvpkg-ca/clock`. Foreground and background CA refreshes advance
+it under the same writer lock. Read-only users of the shared bundle check
+it without modifying the trust store. Earlier records acquire a required
+checkpoint at the next successful CA refresh. Like the profile and live
+repository checkpoints, it cannot supply trusted time or survive a
+rollback of the entire store.
+
+A clock behind the CA checkpoint blocks use of the shared bundle.
+Correct UTC first. If the checkpoint itself was ahead of the correct
+time, verify UTC independently and run
+
+```sh
+srvpkg ca-update --recover-clock
+```
+
+Use this command before recovering a profile or live repository that
+needs system trust. It requires an existing CA update, the image policy
+and a strictly newer signed CA generation valid at the corrected time.
+The normal HTTPS and replacement-bundle checks still apply. Recovery
+cannot substitute a different origin, supply an alternate CA file or
+refresh an application catalog. If the signing root has expired or the
+installed trust can no longer reach its update server, follow the image
+recovery procedure above.
+
 Run `make vm-auto-ca` in the paired SrvrAppRepo checkout to exercise two
 generations with disposable policy and signing keys.
 
@@ -1108,7 +1184,7 @@ temporary outage, recovery and disable flow.
 
 An image administrator selects a dedicated offline store and explicitly
 supplies the trusted **system publisher** public key in PEM form. Profile
-trust and background updates cannot install system packages. The image
+trust and profile updates cannot install system packages. The image
 builder stages add-ons for every user of the resulting volume. It leaves the
 running host, live guest, base development image and boot slots alone.
 
@@ -1258,8 +1334,7 @@ signed archives, reuse compatible installed dependencies and fetch missing
 or incompatible prerequisites from the same catalog. The plan leaves the
 selection and archive cache unchanged. `upgrade` considers all live IDs
 offered by the system catalog and skips absent or older releases. Review
-the plan before upgrading, including after a manual rollback. No background
-worker runs these commands.
+the plan before upgrading, including after a manual rollback.
 
 The boot policy, cached metadata and root history are independent of all
 profile sources. Only explicitly system-scoped targets are eligible. HTTPS,
@@ -1272,3 +1347,140 @@ or repeat `rotate-root` for an unfinished sequence. A boot pin supports up
 to 64 steps. Keep the policy unchanged across boots of the same volume.
 Use a fresh store on a new volume for a different policy. Local archive
 management and rollback work independently of network availability.
+
+The live store keeps its own UTC checkpoint in
+`/fat/var/srvpkg/repository/clock`. The [clock correction rules](#recover-from-a-clock-correction)
+apply here independently of every profile. A backwards clock blocks
+repository installs and automatic updates. You can still check local
+packages, disable updates and complete interrupted transactions. If the
+checkpoint has the wrong owner or allows writes by group or others, ask
+an administrator to repair the permissions.
+
+After verifying UTC independently, use the first command below if the
+stored checkpoint is ahead of the correct time. Use the second if the
+publisher also rotated the root to version 2. Both commands require a
+fresh catalog above the stored generation and preserve the boot policy
+and root history. Neither command installs packages.
+
+```sh
+srvpkg system update --recover-clock
+srvpkg system rotate-root 2 --recover-clock
+```
+
+### System packages in the desktop browser
+
+Open **Packages** in an administrative session with the boot publisher
+pin and repository policy installed. Select **System** to switch away
+from the profile catalog. The system catalog is labeled **All users**.
+Use **Refresh** to fetch it for the first time. Search by name or ID
+and choose **Review** to verify the package and its dependencies.
+Check the list of releases, publisher fingerprints and installed sizes
+before choosing **Install** or **Update**. Use Escape to cancel.
+Select **Profile** to return to the original profile source.
+
+The browser honors system holds. A change to the system selection,
+catalog, trust policy or reviewed plan requires a new review. Each
+action checks administrator access without requesting elevation.
+Use the administrative CLI for holds, source rotation, recovery,
+rollback, removal and scheduled update enrollment.
+
+### Automatic live system updates
+
+A new volume starts with automatic updates off and the `system-update`
+service disabled. Only an administrator can enroll the system. Verify the
+boot policy, publisher pin and first catalog before choosing an update scope.
+
+```sh
+srvpkg system update
+srvpkg system auto-update status
+srvpkg system auto-update refresh-only
+srvpkg system auto-update check
+srvpkg system upgrade --plan
+```
+
+`refresh-only` allows signed catalog updates without installing packages.
+Each `check` must fetch and verify fresh metadata. A failed refresh stops
+the check even if the previous catalog is still valid. To allow upgrades
+of installed packages, including already installed dependencies, run
+
+```sh
+srvpkg system auto-update enable
+srvpkg system auto-update plan
+srvpkg system auto-update check
+```
+
+`plan` previews the enrolled scope using the current cached catalog. For
+upgrades it downloads, verifies and preflights the entire proposed selection
+without retaining archives or activating files. A later check may see a newer
+release. If any upgrade needs an additional package, the whole check stops.
+To authorize new dependencies from the same catalog, use
+`srvpkg system auto-update enable --with-dependencies`. This still skips
+unrelated new packages. No automatic operation removes packages or rotates
+the repository root.
+
+The enrollment in `/fat/var/srvpkg/auto-update` binds the selected scope
+to the boot policy, current signed root and system publisher. A damaged
+record or changed identity blocks automatic updates. A manual `rollback`
+or `rotate-root` clears enrollment before it changes state, even if the
+operation later fails. Review the result and enroll again explicitly.
+Automatic upgrades share the live writer lock, running application and
+file checks, release floors, and transaction journal. A pending transaction
+blocks the next check until recovery. Close affected applications and
+resolve local file changes before retrying.
+
+#### Holding individual system packages
+
+To exclude selected IDs from automatic upgrades while keeping the rest
+of the enrollment active, use the administrative hold commands.
+
+```sh
+srvpkg system hold example.system-hello
+srvpkg system holds
+srvpkg system auto-update plan
+srvpkg system unhold example.system-hello
+```
+
+System holds are independent of profile holds. A hold can precede installation
+and survives package removal, manual upgrades, rollback and reenrollment.
+Only `system unhold` clears it. A hold grants no update permissions.
+Explicit `system install`, `system upgrade`, removal and recovery remain
+available to the administrator.
+
+Automatic plans and checks skip held packages. A compatible installed
+dependency can still satisfy a requirement. If an upgrade requires a
+held dependency to be installed or replaced, the whole selection stays
+unchanged. Administrators can add holds during downloads. The updater
+rechecks every changed ID before preview or commit. A hold requested
+after commit starts waits until that transaction finishes.
+
+#### Scheduling system checks
+
+To schedule checks, enroll first and then enable the independent boot
+service on a volume that includes the worker and its service file.
+
+```sh
+service system-update check-config
+service enable system-update
+service system-update status
+service system-update tail 20
+```
+
+The supervisor `svscan` runs `/fat/bin/system-update` without a desktop
+login. The worker waits for network readiness, polling every 15 seconds.
+It runs the same check immediately when online and six hours after each
+success. After an error it retries after 15 seconds, doubling up to one hour.
+A restart resets the timer. Service output goes to
+`/fat/var/log/system-update.log` with a 16 KiB rotation limit.
+
+To stop updates, revoke the enrollment before stopping the worker.
+
+```sh
+srvpkg system auto-update disable
+service disable system-update
+```
+
+Revocation can proceed during downloads or with a pending journal.
+An in-flight refresh may still save verified metadata. The installer
+rechecks consent before starting a commit. Revocation waits for an
+already started commit to finish. Disabling the service alone preserves
+the enrollment for manual checks.
