@@ -9,6 +9,7 @@ import runpy
 
 import pro112_fence
 import pro112_reset_audit
+import pro112_route_hold
 from pro112_binding import require
 
 
@@ -154,6 +155,11 @@ def verify(root, payloads=None):
     verdict = ubuntu(run, read("ubuntu-before.json"), after, before,
                      service[0] if service else None)
     row = pro112_fence.verify(folder)
+    route = "pro112-route:" in run.get("expected_receipts", [])
+    seen = any(b"pro112-route:" in logs[name] for name in ("boot.log", "exit.log"))
+    require(route == seen, "unexpected or missing route diagnostic")
+    if route:
+        row["route"] = pro112_route_hold.receipts(logs["boot.log"].decode(), logs["exit.log"].decode())
     require(row["sample"]["session"] == session, "wrong native session")
     if payloads is not None:
         payloads.record(run, after["boot_id"], logs, live["observed_receipts"], replay["observed_receipts"])
@@ -174,6 +180,9 @@ def audit(roots, archive=None):
                   service_receipts=dict(verdicts), last_remapper_read_to_fence_entry_us=[min(gaps), max(gaps)],
                   last_remapper_read_to_exit_check_us=[min(elapsed), max(elapsed)],
                   post_fence_remapper_observed=False, independent_reset_observed=False)
+    routes = [r["route"] for r in records if "route" in r]
+    if routes:
+        result["route_holds"] = routes
     if payloads is not None:
         result["payloads"] = payloads.report()
     return result

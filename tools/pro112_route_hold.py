@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -77,21 +78,40 @@ def ubuntu(directory):
 
 
 def receipts(boot, final):
-    pro112_fence.states(boot, final)
+    times = pro112_fence.states(boot, final)["checked_us"]
     apic = "ioapic: id=2 max_redir=23 phys=0x00000000fec00000 gsi_base=0"
     for log, count in ((boot, 3), (final, 4)):
-        rows = [s for s in log.splitlines() if s.startswith(("ioapic: id=", "pro112-route", "pro112-fence"))]
-        expected = [apic]
+        rows = [s for s in log.splitlines() if s.startswith(
+            ("irq:", "acpi: ioapic", "ioapic:", "pro112-route", "pro112-fence",
+             "xhci: firmware handoff=", "workspace-log: snapshot=boot.log ",
+             "workspace-log: durable snapshot=boot.log "))]
+        expected = ["irq: pic masked", "acpi: ioapic id=2 addr=0x00000000fec00000 gsi_base=0",
+                    apic, "ioapic: irq=4 gsi=4 vector=36 flags=0x0000000000000000"]
+        snapshots = [s for s in rows if s.startswith("workspace-log: snapshot=boot.log ")]
+        require(len(snapshots) == 1, "boot snapshot count")
+        match = re.fullmatch(r"workspace-log: snapshot=boot.log monotonic_us=([1-9][0-9]*) "
+                             r"total_before=[1-9][0-9]* tail_limit=262144", snapshots[0])
+        require(match and times[2] < int(match[1]) < times[3], "boot snapshot outside hold")
+        if count == 3:
+            snapshot = snapshots[0]
+            saved = int(match[1])
+        else:
+            require(snapshot == snapshots[0], "changed boot snapshot")
         for phase in range(count):
             route = f"pro112-route: phase={phase} gsi=18 masked=1 msi=0 rp_msi=0 denied=0"
             fence = next(s for s in rows if s.startswith(f"pro112-fence-state: phase={phase} "))
             expected.extend([route, fence] if phase else [fence, route])
             if phase == 2:
-                expected.append(next(s for s in rows if s.startswith("pro112-fence: ")))
+                expected.extend([next(s for s in rows if s.startswith("pro112-fence: ")),
+                                 "xhci: firmware handoff=OS-owned", "irq: enabling interrupts", snapshot])
+                if count == 4:
+                    expected.append(f"workspace-log: durable snapshot=boot.log monotonic_us={saved}")
         if count == 4:
             expected.append(next(s for s in rows if s.startswith("pro112-fence-end: ")))
         require(rows == expected, "missing, changed or reordered route receipt")
-    return dict(gsi=18, masked_samples=4, continuous_dma_proven=False, continuous_irq_proven=False)
+    return dict(gsi=18, masked_samples=4, boot_snapshot_us=saved,
+                hold_to_exit_us=times[3]-times[2], interrupt_enable_inside_hold=True,
+                continuous_dma_proven=False, continuous_irq_proven=False)
 
 
 def verify(folder):

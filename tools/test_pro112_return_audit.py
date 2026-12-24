@@ -89,6 +89,11 @@ class ReturnAudit(unittest.TestCase):
             self.assertFalse(result["post_fence_remapper_observed"] or result["independent_reset_observed"])
             with self.assertRaisesRegex(ValueError, "repeated native session"):
                 audit.audit([d, d])
+            self.assertNotIn("route_holds", result)
+            (d / "run.json").write_text(json.dumps(dict(self.run, expected_receipts=["pro112-route:"])))
+            with self.assertRaisesRegex(ValueError, "missing route diagnostic"):
+                audit.audit([d])
+            (d / "run.json").write_text(json.dumps(self.run))
             (logs / "boot.log").write_bytes(b"exit.log")
             with self.assertRaisesRegex(ValueError, "changed archived"):
                 audit.audit([d])

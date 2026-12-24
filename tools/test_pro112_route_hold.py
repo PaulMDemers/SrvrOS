@@ -30,10 +30,22 @@ class RouteHold(unittest.TestCase):
     def test_route_receipts(self):
         fence = subprocess.check_output(["build/tests/pro112-fence", "normal"], text=True).splitlines()
         route = [f"pro112-route: phase={i} gsi=18 masked=1 msi=0 rp_msi=0 denied=0" for i in range(4)]
-        rows = ["ioapic: id=2 max_redir=23 phys=0x00000000fec00000 gsi_base=0", fence[0],
-                route[0], route[1], fence[1], route[2], fence[2], fence[3], route[3], *fence[4:]]
-        boot = "\n".join(rows[:8])
+        fence[4] = fence[4].replace("us=20004", "us=30000")
+        prefix = ["irq: pic masked", "acpi: ioapic id=2 addr=0x00000000fec00000 gsi_base=0",
+                  "ioapic: id=2 max_redir=23 phys=0x00000000fec00000 gsi_base=0",
+                  "ioapic: irq=4 gsi=4 vector=36 flags=0x0000000000000000", fence[0],
+                  route[0], route[1], fence[1], route[2], fence[2], fence[3],
+                  "xhci: firmware handoff=OS-owned", "irq: enabling interrupts",
+                  "workspace-log: snapshot=boot.log monotonic_us=25000 total_before=30000 tail_limit=262144"]
+        rows = [*prefix, "workspace-log: durable snapshot=boot.log monotonic_us=25000", route[3], *fence[4:]]
+        boot = "\n".join(prefix)
         report = receipts(boot, "\n".join(rows))
+        self.assertEqual((report["hold_to_exit_us"], report["boot_snapshot_us"]), (9997, 25000))
+        for bad in (20003, 30000):
+            with self.assertRaises(ValueError):
+                receipts(boot.replace("25000", str(bad)), "\n".join(rows).replace("25000", str(bad)))
+        with self.assertRaises(ValueError):
+            receipts(boot, "\n".join(rows[:12] + ["ioapic: irq=9 gsi=18 vector=41"] + rows[12:]))
         self.assertFalse(report["continuous_irq_proven"] or report["continuous_dma_proven"])
         for i, row in enumerate(rows):
             for replacement in ([], [row, row], [row + "x"]):
