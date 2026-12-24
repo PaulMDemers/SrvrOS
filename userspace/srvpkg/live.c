@@ -46,6 +46,9 @@ struct live {
     int volume, store, etc;
     struct live_source *source;
     unsigned char key[32];
+    char pin[SRV_FEED_LIMIT + 1];
+    int following;
+    const char *policy;
     char path[512];
     struct catalog active, next, prior;
     struct selection before, after;
@@ -289,7 +292,9 @@ static const char *open_archive(struct live *live, int dir, const char *path, in
         if (pkg) {
             live->packages[live->count++] = pkg;
             pkg->system_key = live->key;
+            pkg->system_policy = live->policy;
             error = package_envelope(pkg, data, st.st_size, NULL);
+            if (!error && pkg->revoked && dir != live->store) error = "Revoked system package.";
             if (!error && dir == live->store && strcmp(path, pkg->receipt.archive))
                 error = "Stored system archive digest mismatch.";
             if (!error && pkg->tar_size > LIVE_BYTES - live->bytes)
@@ -677,9 +682,11 @@ static const char *request(struct live *live, const struct repo_target *target) 
     unsigned index = live->count++;
     live->packages[index] = pkg;
     pkg->system_key = live->key;
+    pkg->system_policy = live->policy;
     live->incoming[index].size = target->length;
     const char *error = repo_download(&live->source->docs, target, NULL, pkg, &live->incoming[index].data);
     if (error) return error;
+    if (pkg->revoked) return "Revoked system package.";
     if (pkg->tar_size > LIVE_BYTES - live->bytes) return "Live transaction exceeds 64 MiB expanded.";
     live->bytes += pkg->tar_size;
     live->compressed += target->length;
@@ -694,9 +701,15 @@ static const char *resolve(struct live *live, int upgrade, int count, char **ids
             struct package *pkg = live->before.items[i];
             if (live->mode && srv_package_held(live->store, pkg->receipt.package.id)) {
                 describe("Held", pkg);
+                if (pkg->revoked) return "Revoked system package is held.";
                 continue;
             }
             const struct repo_target *target = target_for(live, pkg->receipt.package.id);
+            if (pkg->revoked) {
+                describe("Revoked", pkg);
+                if (!target || srv_package_compare_release(&target->package, &pkg->receipt.package) <= 0)
+                    return "Revoked system package has no newer replacement.";
+            }
             if (!target || srv_package_compare_release(&target->package, &pkg->receipt.package) < 0) continue;
             if ((error = request(live, target))) return error;
         }
@@ -748,6 +761,7 @@ static const char *source_open(struct live *live, const char *action, const char
     live->source = calloc(1, sizeof(*live->source));
     if (!live->source) return "Cannot allocate system source.";
     live->source->clock_action = clock_action;
+    if (live->following) live->source->feed = live->pin;
     int dir = directory(live->store, "repository", 1, 0700);
     if (dir < 0) return "Cannot open system repository state.";
     const char *error = live_source_open(live->source, live->etc, dir, action, arg);
@@ -1015,6 +1029,8 @@ static const char *transaction(struct live *live, int argc, char **argv) {
         enum clock_action mode = correct_clock ? CLOCK_RECOVER : !strcmp(action, "search") ? CLOCK_CHECK : CLOCK_ADVANCE;
         return source_open(live, action, argc == 2 ? argv[1] : NULL, mode);
     }
+    if (live->following && !(recover || remove || clean || list) && !repo_feed_valid(live->pin, 1, 1))
+        return "Expired system publisher feed. Run srvpkg system update.";
     error = select_packages(live, &live->active, &live->before);
     if (error) return error;
     if (recovery == FINISH) {
@@ -1032,10 +1048,12 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     if (clean) return clean_archives(live);
     if (list && live->browser) return browser_load(live);
     if (list || check) {
+        if (check) for (unsigned i = 0; i < live->before.count; i++)
+            if (live->before.items[i]->revoked) return "Revoked system package.";
         if (check && (error = preflight(live, &live->before, &live->before, 0))) return error;
         printf("Live system generation %u.\n", live->active.generation);
         for (unsigned i = 0; i < live->before.count; ++i)
-            describe(check ? "Checked" : "Installed", live->before.items[i]);
+            describe(live->before.items[i]->revoked ? "Revoked" : check ? "Checked" : "Installed", live->before.items[i]);
         return NULL;
     }
     live->next = live->active;
@@ -1072,9 +1090,40 @@ static const char *transaction(struct live *live, int argc, char **argv) {
     }
     if (verify) return NULL;
     error = select_packages(live, &live->next, &live->after);
+    if (!error) for (unsigned i = 0; i < live->after.count; i++)
+        if (live->after.items[i]->revoked) return "Revoked system package.";
     if (!error) error = preflight(live, &live->before, &live->after, 0);
     if (error) return error;
     return auto_update || live->browser ? guarded_finish(live, plan) : finish_selection(live, plan);
+}
+
+/* A trusted boot pin starts enrollment. A reboot with an older image must
+ * keep the most recent signed policy, including while offline. Only an
+ * independently provisioned newer boot pin may change authority. */
+static int load_feed(struct live *live) {
+    int dir = directory(live->store, "repository", live->following, 0700);
+    if (dir < 0) return !live->following && errno == ENOENT;
+    struct stat st;
+    const char *name = "publisher.feed";
+    int saved = !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW);
+    int ok = saved ? live->following && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                     !(st.st_mode & 0022) : errno == ENOENT;
+    if (ok && saved) {
+        char *text = malloc(sizeof(live->pin));
+        ok = text && package_read_record(dir, name, text, sizeof(live->pin));
+        if (ok && repo_feed_follows(live->pin, text, 1, 0, 0)) strcpy(live->pin, text);
+        else if (ok) ok = repo_feed_follows(text, live->pin, 1, 1, 1) &&
+            repo_save_record(dir, name, live->pin, strlen(live->pin), 0600) && sync_directory(dir);
+        free(text);
+    } else if (ok) {
+        ok = fstatat(dir, "publisher-required", &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+        if (ok && live->following)
+            ok = repo_save_record(dir, name, live->pin, strlen(live->pin), 0600) && sync_directory(dir);
+    }
+    if (ok && live->following && fstatat(dir, "publisher-required", &st, AT_SYMLINK_NOFOLLOW))
+        ok = errno == ENOENT && repo_save_record(dir, "publisher-required", "1", 1, 0600) && sync_directory(dir);
+    close(dir);
+    return ok;
 }
 
 static const char *run_system(struct live *live, int argc, char **argv) {
@@ -1088,15 +1137,21 @@ static const char *run_system(struct live *live, int argc, char **argv) {
     const char *root = "/";
     strcpy(live->path, "/fat");
 #endif
-    char key[66];
+    char *key = live->pin;
     int base = trusted_dir(open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
     if (base < 0) return "Cannot access trusted system root.";
     int etc = directory(base, "etc", 0, 0);
     struct stat st;
     int pinned = etc >= 0 && !fstatat(etc, "srvpkg-system.pub", &st, AT_SYMLINK_NOFOLLOW) &&
         S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 0022) &&
-        package_read_record(etc, "srvpkg-system.pub", key, sizeof(key)) &&
-        (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
+        package_read_record(etc, "srvpkg-system.pub", key, sizeof(live->pin));
+    live->following = pinned && !strncmp(key, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1);
+    if (pinned && (live->following || !strncmp(key, "srvpkg-policy-v1 ", 17))) {
+        struct srv_publisher_selection policy;
+        pinned = repo_feed_valid(key, 1, 0) && srv_package_policy_select(key, 1, NULL, &policy) &&
+            package_unhex(policy.owner, live->key, 32);
+        live->policy = key;
+    } else pinned = pinned && (strlen(key) == 64 || (strlen(key) == 65 && key[64] == '\n')) && package_unhex(key, live->key, 32);
     live->etc = etc;
     if (pinned) live->volume = directory(base, "fat", 0, 0);
     close(base);
@@ -1114,7 +1169,8 @@ static const char *run_system(struct live *live, int argc, char **argv) {
     int lock = store_lock(live->store, "lock");
     const char *error = "Cannot lock live system store.";
     if (lock >= 0) {
-        if (!unlinkat(live->store, LIVE_TEMP, 0) || errno == ENOENT)
+        if (!load_feed(live)) error = "Missing or conflicting system publisher feed.";
+        else if (!unlinkat(live->store, LIVE_TEMP, 0) || errno == ENOENT)
             error = transaction(live, argc, argv);
         else error = "Cannot clear system staging file.";
     }

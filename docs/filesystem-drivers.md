@@ -4,8 +4,28 @@ See the [filesystem roadmap](filesystem-roadmap.md) for current limits and media
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
 The registry includes exFAT, FAT12, FAT16, FAT32, ext2, ext3, ext4 and ISO 9660. Lookup, directory enumeration and
-ordinary reads still use VFS nodes. User programs keep their syscall numbers,
-stream tokens, mount snapshot layout and paths.
+ordinary reads still use VFS nodes. The shared limit is ten mounted or
+pending volumes. That leaves eight removable slots with both `/fat` and
+`/work` active. The version 3 mount snapshot holds fifteen entries including
+the base VFS and four installed projections. The syscall also accepts
+version 1 (nine entries) and version 2 (eleven entries) buffers. It returns
+the matching version when the visible list fits. Otherwise it returns
+`SRV_ERR_OVERFLOW` and leaves the caller's buffer unchanged. Entry layout, syscall number and paths are unchanged.
+
+## Automatic USB writes
+
+At startup and on insertion, Files and the shell can write to clean FAT12,
+FAT16, FAT32, portable exFAT, ext2, ext3 and ext4 volumes. The removable
+media service checks the transport and asks the driver to validate the
+volume. Readable volumes that fail the additional write checks stay
+read-only. Use `df /usbN` to check the mode and eject before unplugging.
+See [USB storage](usb-storage-2026-10-17.md) for device limits and the
+specific FAT12 exception for a device without cache synchronization.
+
+Discovery never performs journal recovery or orphan cleanup. A validated
+pending FAT or ext2 transaction can expose its committed view read-only.
+Ext3 and ext4 volumes that need recovery are refused. Explicit writable
+mounts can perform recovery and may change the device during mount.
 
 ## Storage commands at the `srv>` monitor
 
@@ -37,8 +57,8 @@ The monitor uses the storage owner throughout each command. It rejects projected
 mount targets and conflicting claims. Automatic selection stops on ambiguous
 primary signatures or probe I/O errors. If all primary probes report no match,
 a manual request can recognize a validated exFAT backup boot region. Recovery
-from a damaged primary remains read-only. Automatic USB insertion keeps its
-original signature and removable-media policy.
+from a damaged primary remains read-only. Automatic USB discovery requires
+a primary signature and uses the removable-media policy.
 
 `sync` does not eject media. For a managed USB volume, `unmount` queues an eject.
 Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
@@ -117,7 +137,7 @@ and close the token. Reads stop at EOF. Sparse holes and unwritten blocks
 return zeroes. The driver retains a lease on the file and prevents a
 conflicting mutation or unmount while it is open.
 
-On explicitly writable FAT12/16/32 and ext2/3/4 mounts, use
+On writable FAT12/16/32 and ext2/3/4 mounts, use
 `SRV_FILE_STREAM_CREATE_APPEND` with a new pathname and creation mode,
 then send `SRV_FILE_STREAM_APPEND` requests of up to 64 KiB. Check the
 returned byte count, sync and close. Close also releases a failed handle.
@@ -173,9 +193,9 @@ cat /vol/README
 unmount /vol
 ```
 
-Both normal and removable mounts are read-only, including on write-enabled
-devices. The driver provides no repair, boot-image or workspace
-hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
+Manual mounts default to read-only. Removable ext2 mounts can be
+writable after transport and ownership checks. The driver provides no
+repair, boot-image or workspace hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
 `SRV_MOUNT_READONLY` for read-only mounts. Free blocks come from the volume.
 Available blocks are zero unless the mount accepts writes.
 
@@ -200,7 +220,7 @@ directory data and 1,048,576 mapped logical blocks including holes. The mountpoi
 in 1,023 bytes. The ext3 and ext4 mount limit remains 4,096 nodes.
 The four-volume budget is shared across all drivers.
 
-### Opt-in ext2 writes
+### Ext2 writes and explicit recovery
 
 Use a disposable volume on a device with writes enabled and reliable parent
 flushes. A writable mount replays a pending SrvrOS transaction before use.
@@ -311,12 +331,12 @@ cat /vol/README
 unmount /vol
 ```
 
-Normal and removable mounts always report `type=ext3 mode=ro`.
-They never replay or clear a journal. If the volume needs recovery,
-they refuse the mount. The mount snapshot uses `SRV_MOUNT_EXT3` and
+Manual mounts default to read-only. Removable ext3 mounts can be
+writable with a clean internal journal. Neither discovery nor an ordinary
+manual mount replays or clears an existing journal. The mount snapshot uses `SRV_MOUNT_EXT3` and
 sets `SRV_MOUNT_READONLY` for read-only mounts.
 
-### Opt-in writes and recovery
+### Ext3 writes and explicit recovery
 
 On a write-enabled device use an explicit writable mount to allow
 recovery and mutation. This may change the disk during the mount.
@@ -463,7 +483,7 @@ checks read-only disk hashes, recovery, writes and remounts in QEMU.
 
 ## Ext4 media
 
-SrvrOS mounts clean ext4 volumes read-only by default. Select the driver with
+Manual ext4 mounts default to read-only. Select the driver with
 `mount ext4 usb0 /vol` or use automatic detection with `mount usb0 /vol`.
 
 ```text
@@ -474,8 +494,9 @@ cat /vol/README
 unmount /vol
 ```
 
-Normal and removable mounts stay read-only on write-enabled devices.
-These mounts report zero available blocks and refuse media requiring
+Automatic USB writes require a clean internal journal and successful
+validation. Supported ext4 volumes without a journal stay read-only.
+Read-only mounts report zero available blocks and refuse media requiring
 recovery. Boot image and authenticated workspace admission remain unsupported.
 
 ### Writable ext4 and recovery
@@ -769,7 +790,7 @@ length. Validation covers reachable objects and does not repair lost chains.
 Allocation counts come from the retained table. On read-only mounts `df`
 reports zero available blocks. Driver-specific `fsck` is unavailable.
 
-The shared four-volume budget includes exFAT and ext2. Each FAT volume supports up to
+FAT mounts count against the shared six-volume budget. Each FAT volume supports up to
 4,096 nodes including its root, 65,536 scanned directory slots, a 16 MiB
 allocation table and 64 KiB clusters. Whole-file reads are limited to 64 MiB
 and available heap. A mountpoint must fit 159 bytes, a component 255 bytes and
@@ -777,10 +798,15 @@ a full VFS path 1,023 bytes. The filesystem has no trusted local account
 metadata, so the access guard denies non-root access. Boot, installed root and
 managed workspace selection remain exFAT-specific.
 
-### Opt-in FAT writes
+### FAT writes
 
-Automatic USB insertion and ordinary FAT mounts stay read-only. For a disposable
-volume on a device already enabled for writes, use the matching type, for example
+At startup and after insertion, USB discovery requests write access to
+clean FAT12, FAT16 and FAT32 volumes. A readable volume that fails the
+stricter write checks stays read-only. Manual FAT mounts default to
+read-only. Check the resulting mode with `df /usbN`.
+
+For an explicit writable mount on a device already enabled for writes,
+use the matching type. A disposable FAT16 session might begin with
 
 ```text
 mount -w fat16 usb0 /vol
@@ -794,6 +820,9 @@ least 512 bytes and divide the FAT logical sector size evenly. For example,
 a 4096-byte FAT sector can span eight 512-byte device blocks. Admission
 requires one allocation table or two matching mirrored tables, no unclaimed
 allocated clusters, valid long-name sequences and clean FAT16/32 status.
+If a FAT12 boot sector reports both a 16-bit and a 32-bit sector count,
+they must match. The filesystem ends at the declared sector count even
+when the USB disk reports more space.
 FAT32 requires matching full boot sectors at 0 and 6 with FSInfo at 1 and 7.
 A single FAT32 table may explicitly select table zero. A two-table volume
 with mirroring disabled remains read-only.
@@ -830,7 +859,9 @@ SrvrOS automatically journals FAT12, FAT16 and FAT32 changes on volumes
 that pass writable admission and have at least 32 clusters. Logical sector
 sizes of 512, 1024, 2048 and 4096 bytes work with one or two FATs.
 No formatting, boot sector edits, permanent file or free root directory slot
-is needed for the journal. Automatic USB mounts remain read-only.
+is needed for the journal. USB discovery never replays a transaction.
+It presents a validated pending journal as a read-only overlay. Only
+an explicit writable mount may apply that journal.
 
 **After an interruption, open the volume in SrvrOS first.** Until recovery
 finishes, keep other writers and repair tools away. They may reuse free
@@ -875,7 +906,7 @@ numbers and sectors 11–250 hold before and after images.
 | Monitor result | Meaning |
 | --- | --- |
 | `journal=clean` | No committed operation needs recovery. |
-| `journal=pending-read-only` | A normal mount presents the committed view without writing to disk. |
+| `journal=pending-read-only` | A normal or removable mount presents the committed view without writing to disk. |
 | `journal=replayed` | An explicit writable mount applied and flushed the committed changes and cleared the marker. |
 
 To persist pending recovery, unmount the read-only view, then request the
@@ -929,7 +960,7 @@ and controllers that lose previously flushed data remain outside the guarantee.
 | `FS_BOOT_IMAGE` | Read-only block image with boot-local identities |
 | `FS_CLEAN` | Refuse recovery requirements and avoid writes during admission |
 | `FS_AUTHENTICATED` | Also require complete validated metadata for the installed root |
-| `FS_REMOVABLE` | Existing portable media rules and removable write restrictions |
+| `FS_REMOVABLE` | Validate portable ownership and write/flush capabilities. Refuse automatic writes on recovery flags or managed sidecars |
 | `FS_REQUIRE_WRITE` | Rejected by exFAT. The FAT and ext families support this explicit policy. |
 
 An unsupported or failed admission must fail without retrying a weaker policy.

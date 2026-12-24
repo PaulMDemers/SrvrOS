@@ -24,6 +24,8 @@ struct package {
     struct srv_package_receipt receipt;
     /* Only the administrative installer supplies a boot-pinned public key. */
     const unsigned char *system_key;
+    const char *system_policy;
+    int revoked;
     char name[97], application[SRV_BUNDLE_ID], app_path[256], payload_hash[65], publisher[64];
     unsigned count, signatures;
     uint32_t compressed_size, unpacked_size;
@@ -33,6 +35,7 @@ struct package {
     unsigned char *payload;
 };
 
+const char *package_policy(const char *home, const char *path, const char *expected);
 const char *package_system(int argc, char **argv);
 int package_unhex(const char *in, unsigned char *out, size_t length);
 void package_digest(const unsigned char *data, size_t size, char hex[65]);

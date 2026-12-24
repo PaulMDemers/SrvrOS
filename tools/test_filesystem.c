@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <srvros/block.h>
+#include <srvros/mount_snapshot.h>
 #include <srvros/fs_driver.h>
 #include <srvros/vfs.h>
 #include <srvros/syscall_numbers.h>
@@ -34,6 +35,9 @@ static struct fs_volume volumes[]={
     {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
 static bool spare;
+static unsigned extra;
+static const char *const paths[]={"/six","/seven","/eight","/nine","/ten"};
+_Static_assert(5+sizeof paths/sizeof paths[0]==SRV_MOUNT_VOLUME_MAX,"exercise the full volume table");
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
     if(spare && (i==1 || i==3)) return false;
@@ -41,7 +45,12 @@ static bool volume(unsigned i,struct fs_volume *out) {
     return true;
 }
 static bool other_volume(unsigned i,struct fs_volume *out) {
-    assert(!i);
+    assert(i<SRV_MOUNT_VOLUME_MAX-4);
+    if(i) {
+        if(i>extra)return false;
+        *out=(struct fs_volume){paths[i-1],"extra",true,true,0,0};
+        return true;
+    }
     *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
     return true;
 }
@@ -89,7 +98,7 @@ static const struct fs_driver alpha={
     .write=write_fixture,.rename=rename_fixture,.replace=replace_fixture
 };
 static const struct fs_driver beta={
-    .name="beta",.slots=1,.volume=other_volume,.probe=second,.mount=mount_fixture,
+    .name="beta",.slots=SRV_MOUNT_VOLUME_MAX-4,.volume=other_volume,.probe=second,.mount=mount_fixture,
     .recognize_backup=backup,.streams=&streams
 };
 const struct fs_driver *const fs_drivers[]={&alpha,&beta,NULL};
@@ -109,7 +118,12 @@ int main(void) {
     b=FS_PROBE_ERROR;assert(!fs_probe(&device));
     b=FS_NO_MATCH;assert(fs_probe(&device)==&alpha);
     assert(!mounts && !writes);
+    assert(fs_mountpoint_free("/new")); /* Five live or pending volumes. */
+    extra=SRV_MOUNT_VOLUME_MAX-6;
+    assert(fs_mountpoint_free("/new"));
+    extra++;
     assert(!fs_mount_block(&alpha,"/new",&device,FS_CLEAN) && !mounts);
+    extra=0;
     spare=true;
     const char *bad[]={NULL,"","/","rel","/a/","/a/./x","/a//x","/a/..","/vol",
                        "/vol/nested","/pending","/other","/other/fs/nested"};

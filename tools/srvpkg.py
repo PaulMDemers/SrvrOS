@@ -16,6 +16,8 @@ import tarfile
 import tempfile
 import zlib
 
+import srvpkg_policy
+
 
 BLOCK = 512
 CHUNK = 64 * 1024
@@ -315,8 +317,22 @@ def sign(data, keys, directory):
     return signatures
 
 
-def verify_signatures(data, signatures, keys, directory):
-    trusted = dict(public_key(key, public=True) for key in keys)
+def verify_signatures(data, signatures, keys, directory, manifest, archive):
+    trusted = {}
+    owner = None
+    for key in keys:
+        with open(key, "rb") as pin:
+            raw = pin.read(srvpkg_policy.FEED_LIMIT + 1)
+        if raw.startswith((srvpkg_policy.PREFIX, srvpkg_policy.FEED)):
+            require(len(keys) == 1, "a publisher policy must be the sole pin")
+            policy = (srvpkg_policy.Feed(raw, manifest["scope"]).fresh().policy if raw.startswith(srvpkg_policy.FEED)
+                      else srvpkg_policy.Policy(raw, manifest["scope"]))
+            der = ED25519_SPKI_PREFIX + policy.select(manifest, archive)
+            owner = hashlib.sha256(ED25519_SPKI_PREFIX + bytes.fromhex(policy.owner)).hexdigest()
+            trusted[hashlib.sha256(der).hexdigest()] = der
+        else:
+            fingerprint, der = public_key(key, public=True)
+            trusted[fingerprint] = der
     message, key_file, signature = (directory / name for name in ("message", "key.der", "signature"))
     message.write_bytes(DOMAIN + data)
     for item in signatures:
@@ -328,7 +344,7 @@ def verify_signatures(data, signatures, keys, directory):
         result = openssl("pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
                          "-inkey", os.fspath(key_file), "-in", os.fspath(message), "-sigfile", os.fspath(signature))
         if result.returncode == 0:
-            return item["key_id"]
+            return owner or item["key_id"]
     raise PackageError("no valid signature from a trusted key for this installation scope")
 
 
@@ -518,7 +534,13 @@ def read_package(args, scratch):
                               "verified": False}, indent=2, sort_keys=True))
             return
         keys = args.system_key if manifest["scope"] == "system" else args.trusted_key + args.system_key
-        signer = verify_signatures(data, signatures, keys, scratch)
+        offset = package.tell()
+        package.seek(0)
+        digest = hashlib.sha256()
+        for block in iter(lambda: package.read(CHUNK), b""):
+            digest.update(block)
+        package.seek(offset)
+        signer = verify_signatures(data, signatures, keys, scratch, manifest, digest.hexdigest())
         with tempfile.TemporaryFile() as tar:
             unpack_payload(package, manifest["payload"], size, tar)
             payload_members(tar, manifest, scratch, args.bundle_validator)
@@ -549,7 +571,7 @@ def main():
                 pack(args, scratch)
             else:
                 read_package(args, scratch)
-    except (PackageError, OSError, zlib.error) as error:
+    except (ValueError, OSError, zlib.error) as error:
         print(f"srvpkg: {error}", file=sys.stderr)
         return 1
     return 0

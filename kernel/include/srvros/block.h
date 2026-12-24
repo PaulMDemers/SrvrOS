@@ -37,6 +37,9 @@ struct block_device {
      * Immutable while mounted/leased. NULL identifies an independent medium. */
     struct block_device *backing;
     uint64_t backing_offset;
+    /* A private writable view exclusively leased from a read-only disk.
+     * Include its checkpoints in global sync without granting raw writes. */
+    struct block_device *sync_view;
 };
 
 void block_init(void);
@@ -74,6 +77,9 @@ bool block_device_online(struct block_device *device);
 uint64_t block_claim_mount(struct block_device *device);
 uint64_t block_claim_raw(struct block_device *device, struct block_device *allowed_view);
 bool block_claim_release(uint64_t token);
+/* Whole-device handoff under the storage owner. Only the listed filesystem
+ * views may be mounted. An overlapping raw claim always prevents handoff. */
+bool block_claim_group_available(struct block_device *device,struct block_device *const *mounts,unsigned count);
 /* Handoff preflight: ignore only the named existing filesystem mount. */
 bool block_claim_available(struct block_device *device, struct block_device *except_mount);
 /* Discard clean write-through cache entries for all aliases after bypass I/O. */

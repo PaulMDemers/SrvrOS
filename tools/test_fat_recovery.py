@@ -270,6 +270,7 @@ def check(driver, folder, bits, ordinary, sector=512, copies=2):
             count += 1
         assert pending is not None
         restore(pending)
+        assert attempt("pending-usb") == (0, 0, 1) and snapshot() == pending
         rw, rf, committed = verify()
         assert committed and rw and rf
         for fault, at, status in boundaries(rw, rf):

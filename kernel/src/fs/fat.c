@@ -1,5 +1,5 @@
 /* FAT12/16/32. Validate the allocation graph before publishing any VFS
- * nodes. Only explicit write admission permits changes to the retained FAT. */
+ * nodes. Only explicit writable mounts may replay a pending journal. */
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/fs_driver.h>
@@ -446,22 +446,22 @@ static bool publish(struct volume *v) {
     return true;
 }
 
-static bool mount_fat(const char *path,struct block_device *d,enum fs_admission policy,
-                      unsigned bits,const char *name) {
-    if(policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) return false;
-    if(length(path)>=sizeof mounts[0].path) return false;
-    struct fs_scope scope;
-    if(!fs_scope_enter(&scope)) return false;
+static bool mount_attempt(const char *path,struct block_device *d,unsigned bits,
+                          const char *name,enum fs_admission policy,bool try_writes) {
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=&mounts[i];
         if(v->device) continue;
         *v=(struct volume){.device=d,.name=name,.bits=bits,.claim=block_claim_mount(d)};
-        v->writable=policy==FS_REQUIRE_WRITE;
+        v->writable=policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
         copy(v->path,path);
         uint8_t *scratch=kmalloc(4096);
         ok=v->claim && scratch && geometry(d,&v->g)==FS_MATCH && v->g.bits==bits &&
-           journal_open(v,scratch) && load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
+           journal_open(v,scratch);
+        /* Discovery must never replay a transaction. Only explicit writable
+         * admission may commit the validated overlay back to the medium. */
+        if(policy==FS_REMOVABLE && v->pending) v->writable=false;
+        if(ok) ok=load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
         /* A pending read-only view gets the same bounded directory walk
          * and strict allocation checks as writable admission. */
         unsigned budget=SLOT_LIMIT;
@@ -478,6 +478,21 @@ static bool mount_fat(const char *path,struct block_device *d,enum fs_admission 
         if(!ok) discard(v);
         break;
     }
+    return ok;
+}
+
+static bool mount_fat(const char *path,struct block_device *d,enum fs_admission policy,
+                      unsigned bits,const char *name) {
+    if(policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) return false;
+    if(length(path)>=sizeof mounts[0].path) return false;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    bool automatic=policy==FS_REMOVABLE;
+    bool ok=mount_attempt(path,d,bits,name,policy,automatic);
+    /* A removable mount can still offer a read-only view. Discard all
+     * writable state before re-scanning with the read-only name rules. */
+    if(!ok && automatic && block_device_online(d))
+        ok=mount_attempt(path,d,bits,name,policy,false);
     fs_scope_leave(&scope);
     return ok;
 }
@@ -532,6 +547,7 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
         return mount_fat(path,d,policy,N,"fat" #N); \
     } \
     const struct fs_driver fat##N##_driver={ \
+        .removable_writes=true, \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
         .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat,.streams=&read_streams, \
         .replace=replace_fat,.replace_empty_directory=true, \

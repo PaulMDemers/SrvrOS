@@ -61,6 +61,41 @@ static int fail(const char *step) {
     return 1;
 }
 
+static int check_mount_snapshot(void) {
+    struct srv_mount_snapshot mounts;
+    struct {
+        uint32_t version,count;
+        struct srv_mount_entry entries[SRV_MOUNT_SNAPSHOT_V1_MAX];
+        uint64_t canary;
+    } old = {.canary=SYSABI_CANARY};
+    size_t bytes = sizeof old - sizeof old.canary;
+    if(srv_get_mount_snapshot(&mounts) || mounts.version!=SRV_MOUNT_SNAPSHOT_VERSION ||
+       !mounts.count || mounts.count>SRV_MOUNT_SNAPSHOT_MAX ||
+       srv_syscall2(SYS_MOUNT_SNAPSHOT,(long)&old,bytes-1)!=SRV_ERR_INVAL)
+        return fail("mount-snapshot");
+    long status=srv_syscall2(SYS_MOUNT_SNAPSHOT,(long)&old,bytes);
+    if(old.canary!=SYSABI_CANARY)return fail("mount-overrun");
+    if(mounts.count>SRV_MOUNT_SNAPSHOT_V1_MAX) {
+        if(status!=SRV_ERR_OVERFLOW || old.version || old.count)return fail("mount-overflow");
+    } else if(status || old.version!=1 || old.count!=mounts.count ||
+              memcmp(old.entries,mounts.entries,old.count*sizeof old.entries[0]))
+        return fail("mount-legacy");
+    struct {
+        uint32_t version,count;
+        struct srv_mount_entry entries[SRV_MOUNT_SNAPSHOT_V2_MAX];
+        uint64_t canary;
+    } v2 = {.canary=SYSABI_CANARY};
+    long second=srv_syscall2(SYS_MOUNT_SNAPSHOT,(long)&v2,sizeof v2-sizeof v2.canary);
+    if(v2.canary!=SYSABI_CANARY)return fail("mount-v2-overrun");
+    if(mounts.count>SRV_MOUNT_SNAPSHOT_V2_MAX) {
+        if(second!=SRV_ERR_OVERFLOW || v2.version || v2.count)return fail("mount-v2-overflow");
+    } else if(second || v2.version!=2 || v2.count!=mounts.count ||
+              memcmp(v2.entries,mounts.entries,v2.count*sizeof v2.entries[0]))
+        return fail("mount-v2");
+    printf("sysabi: mount snapshot entries=%u legacy=%s\n",mounts.count,status?"overflow":"ok");
+    return 0;
+}
+
 static int check_user_address(void) {
     uint8_t byte = 0;
     void *alias = (void *)((uintptr_t)&byte | (UINT64_C(1) << 48));
@@ -353,6 +388,7 @@ int namespace_workspace_verify(int system_only);
 int namespace_test_persistence(int verify);
 
 int main(int argc, char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--mounts")) return check_mount_snapshot();
     if(argc==2 && !strcmp(argv[1],"--managed-salvage-save")) return managed_salvage_launch();
     if(argc==2 && !strncmp(argv[1],"--managed-salvage-",18)) return managed_salvage_test(argv[1]+18);
     if(argc==2 && !strcmp(argv[1],"--destination-open")) return destination_open_test();
@@ -390,6 +426,7 @@ int main(int argc, char **argv) {
     puts("sysabi: faulting process and worker reaped");
     if (check_stat() != 0 ||
         check_statfs() != 0 ||
+        check_mount_snapshot() != 0 ||
         check_process() != 0 ||
         check_console() != 0 ||
         check_gfx() != 0 ||

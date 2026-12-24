@@ -1,5 +1,114 @@
 # MacBookAir6,1 — local bring-up
 
+## Modern GCC
+
+On December 24, 2026 the clean offline Q35/KVM run built GCC 14.4.0
+inside one SrvrOS session. Code revisions were SrvrOS `187899183` on
+`a7f16849e`, Ports `6559d7ab7` on `51ae0ce1b`, Apps `6815962d0` and
+Widgets `290014624`. See the [bootstrap profile](../../ports/srvros/gcc14/PORT.md)
+and [guest harness](../../tools/gcc14_smoke.py). This is a compiler test
+only. No physical media or installed OS was changed.
+
+The older live kernel's 65,536-page ceiling prevented the build. The
+test used a disposable copy of the previous `aa65de743` guest-built USB
+image with its original initramfs and a host-built `a7f16849e` kernel
+compiled with SRVROS_SELFHOST. The read-only test image SHA-256 is
+`25a1deeef8fdb273e67074504584414f5e034d75dcdaf8dba4b0c1628b5d9921`.
+Use a kernel with growable page tracking and 4 GiB of guest RAM.
+
+The host verified and selected GCC and Binutils release sources and
+staged the recipes, the host-built SrvrOS Clang 14 seed and SDK, plus
+previously guest-built tools and libraries. The new volume had no GCC
+objects, binaries, generated tables or build directory. From the Linux
+checkout on this machine, repeat the automated test with a fresh
+output directory.
+
+```sh
+w=.local/devkit/modern
+v=.local/devkit/native-development/verified
+tools/host-env.sh make -j2 build/clang/clang++ srvros-sysroot
+tools/host-env.sh python3 -Bu tools/gcc14_smoke.py --kvm \
+    --math "$v/workspace/work.exfat" "$w/current.img" \
+    .local/devkit/gnu-native/boot3/work.exfat "$w/gcc-14.4.0.tar.xz" "$w/replay-run"
+```
+
+The guest ran the generators, split the 2,246 recognizer functions
+across eight units, compiled both front ends, rebuilt GNU ld for
+the large links and built the SrvrOS drivers. The developer allocator
+now accepts 256 exit handlers because the 16-entry table overflowed
+during GCC startup. The ordinary allocator retains its previous limit.
+
+- The clean run took about 64 minutes. It produced a 54,851,666-byte
+  cc1 and a 58,400,895-byte cc1plus.
+- Both boots compiled and ran the C17 and C++17 probes at -O2 with
+  GCC14_C_42, GCC14_CXX_42 and GCC14_NATIVE_OK. Both guest checks
+  reported 5,472 files and zero leaks, FAT discrepancies or errors.
+  Host fsck.exfat -n was clean. Logs and the resulting disk are under
+  `.local/devkit/modern/clean`. The local `.local/devkit/modern/run`
+  launcher uses a snapshot of that disk.
+- Host checks passed for the legacy GCC driver and GNU tools, the new
+  release profile, test-devkit-libc, test-portkit and check-docs.
+- GCC 4.2.4 is still the TinyCC bootstrap. GCC 14 uses a C++17-capable
+  seed and has no full libstdc++ build or GCC-to-GCC rebuild yet.
+
+## Native GNU compiler bootstrap
+
+Branch `device/macbookair6-1/gnu-bootstrap` starts at `c36849b3f` with
+Ports `63d048a28`. Work on the GCC port in `codex/gnu-bootstrap` and
+the matched OS guest harness. Replace host-generated instruction and
+collector tables with in-session source generation, then build and probe
+the front ends in an offline Q35 guest. Use disposable workspace copies.
+Keep physical media and the confirmed developer image unchanged.
+
+### Q35 compiler trials on December 24
+
+Use the 3 GiB Q35/KVM guest with networking disabled. The read-only
+boot image is the guest build below with SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The disposable source volume starts at OS `aa65de743`, Apps `6815962d0`,
+Widgets `290014624` and Ports `96d317dd7` (same tree as `63d048a28`).
+The host supplied the changed recipes and cached Binutils 2.24 release
+archive. A preparation boot copied and compared the recipes, then
+removed the old GCC generated source archive and its manifest. The
+volume had no installed tools. This tests the updated recipes on the
+previously verified SDK, without a new GitHub checkout or USB write.
+
+The first clean installation passed the GCC and G++ application tests.
+GNU as then ran out of memory assembling a large GCC unit. Relinking
+with the developer heap got past that unit, but partial links were slow.
+The live Binutils port now uses that heap and writes through SrvrOS
+file descriptors without committing the entire output at each stdio
+buffer boundary. A second installation reached the final links.
+Selecting GCC's portable bitmap counter and GNU C99 for the SrvrOS
+launchers let the second compiler finish and pass the probes in that
+same session. Both filesystems checked clean after the manual retry.
+
+### Unattended bootstrap and readback
+
+The final run used [SrvrPorts #32](https://github.com/PaulMDemers/SrvrPorts/pull/32)
+at `6d31fd3fe1cbea6323cf54851ac2b135bd75a406`. All eleven changed live
+inputs on the guest disk matched that commit byte for byte. The standard
+[package harness](../../tools/portkit/README.md) ran with
+`--kvm --suite bootstrap --cached` from 07:07 to 07:51 local time.
+
+* The first boot built Binutils, SQLite, zlib, Python, Byacc and Awk.
+  TinyCC built the generators and GCC 4.2.4. The new GCC compiled the
+  same 325 C sources using GNU as and ld, including the C++ front end.
+  The second compiler passed the multi-file C, C++ template, vector and
+  GNU-linked C checks and reported `GCC_STAGE2_OK`.
+* The second boot checked receipts, ran the Python debugger and used
+  the installed first compiler to build and run new C and C++ programs
+  on the persistent workspace. The second compiler stayed in RAM.
+* The third boot ran the saved programs and printed `GCC_NATIVE_42` and
+  `CXX_VECTOR_42`. All three guest disk checks reported zero errors.
+  The host verified the exFAT volume and installed file digests.
+  The harness reported `SRVRPORTS_GUEST_OK`.
+
+Host checks passed for `make test-portkit check-docs`, the Awk smoke
+test, GCC manifests, drivers and live sources, and live Binutils. The
+GCC host test compares selected newly generated files with the reference
+snapshot and checks both compiler passes against the offline unit list.
+
 ## Persistent kernel build cache
 
 Branch `device/macbookair6-1/persistent-build-cache` starts at `5ed78897e`

@@ -1864,7 +1864,7 @@ $(SRVPKG_TLS_GUEST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk $(ZIG) $(USER_
 		CC="$(CC)" AR="$(AR)" CFLAGS="$(USER_CFLAGS) -Os -Wno-error" sdk="$(ZIG) $(USER_SYSROOT_HEADERS)"
 
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+SRVPKG_CORE := userspace/srvpkg/publisher_feed.c userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
 	userspace/srvpkg/main.c userspace/srvpkg/live.c userspace/srvpkg/live_repo.c userspace/srvpkg/installed.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
@@ -1945,7 +1945,7 @@ endif
 # A separate, opt-in image never replaces the normal development disk.
 .PHONY: system-package-image FORCE_SYSTEM_PACKAGES
 system-package-image: build/srvros-addons.exfat
-build/srvros-addons.exfat: FORCE_SYSTEM_PACKAGES build/tools/srvapp-host$(HOST_EXE) tools/srvpkg_system.py tools/srvpkg.py
+build/srvros-addons.exfat: FORCE_SYSTEM_PACKAGES build/tools/srvapp-host$(HOST_EXE) tools/srvpkg_system.py tools/srvpkg.py tools/srvpkg_policy.py
 build/srvros-addons.exfat: DEV_ARGS += --system-store="$(SYSTEM_PACKAGE_STORE)" $(foreach key,$(SYSTEM_PACKAGE_KEYS),--system-key="$(key)")
 
 build/srvros-addons.exfat $(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE) initramfs/etc/ssl $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
@@ -2689,14 +2689,20 @@ interrupt-smoke: $(IMAGE) $(EXFAT_IMAGE) test-core
 
 .PHONY: usb-hotplug-smoke
 usb-hotplug-smoke: all
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree monitor
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree fat16-ext
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree partitions
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree writes
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop-fs partitions
 
 .PHONY: test-usb-storage usb-storage-smoke
 test-usb-storage: build/tests/usb-storage-host$(HOST_EXE)
 	$<
-build/tests/usb-storage-host$(HOST_EXE): tools/test_usb_storage.c tools/test_usb_content.inc kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS)
+build/tests/usb-storage-host$(HOST_EXE): tools/test_usb_storage.c tools/test_usb_content.inc kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
 test-core: test-usb-storage
@@ -6530,7 +6536,7 @@ build/tests/salvage-host$(HOST_EXE): tools/test_salvage.c userspace/lib/src/salv
 test-core: test-usb-retire-block
 test-usb-retire-block: build/tests/usb-retire-block$(HOST_EXE)
 	$<
-build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/usb_media.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/usb_media.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 USER_SALVAGE := build/userspace/salvage.elf
@@ -10801,9 +10807,36 @@ AIR72_RADIO_OBJECTS := $(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANO
 $(BCM4360_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_DIM -Wframe-larger-than=2048 -c $< -o $@
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+AIR72_BCM_DEPS := $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+$(BCM4360_DIR)/srvros.elf: $(AIR72_BCM_DEPS)
 	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(BCM4360_DIR)/trial-key.o
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(BCM4360_DIR)/trial-key.o -o $@ && chmod 600 $@
+
+# The opt-in trial object never enters the normal Home kernel or ISO.
+build/kernel/src/drivers/usb_storage.c.o: kernel/src/drivers/usb_checked.inc
+USB_TRIAL_DIR := build/air72-usb-writes
+.PHONY: air72-usb-writes
+air72-usb-writes: air72-bcm4360 $(USB_TRIAL_DIR)/srvros.elf $(USB_TRIAL_DIR)/monitor.elf $(USB_TRIAL_DIR)/no-sync.elf
+$(USB_TRIAL_DIR)/media.o: kernel/src/usb_media.c kernel/diagnostics/usb_write_trial.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_USB_WRITE_TRIAL -Wframe-larger-than=2048 -c $< -o $@
+USB_TRIAL_REPLACE := build/kernel/src/usb_media.c.o
+USB_TRIAL_OBJECTS := $(USB_TRIAL_DIR)/media.o
+$(USB_TRIAL_DIR)/monitor.elf: $(filter-out $(USB_TRIAL_REPLACE),$(KERNEL_OBJ)) $(USB_TRIAL_OBJECTS) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+# Only this disposable QEMU monitor simulates firmware without a flush.
+.PHONY: usb-checked-monitor
+usb-checked-monitor: $(USB_TRIAL_DIR)/checked-monitor.elf
+$(USB_TRIAL_DIR)/checked-monitor.elf: $(filter-out build/kernel/src/drivers/usb_storage.c.o,$(KERNEL_OBJ)) $(USB_TRIAL_DIR)/no-sync.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(USB_TRIAL_DIR)/no-sync.o: tools/usb_no_sync_fixture.c kernel/src/drivers/usb_storage.c kernel/src/drivers/usb_checked.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(USB_TRIAL_DIR)/no-sync.elf: $(filter-out $(USB_TRIAL_REPLACE) build/kernel/src/drivers/usb_storage.c.o,$(KERNEL_OBJ)) $(USB_TRIAL_DIR)/media.o $(USB_TRIAL_DIR)/no-sync.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(USB_TRIAL_DIR)/srvros.elf: $(filter-out $(USB_TRIAL_REPLACE),$(AIR72_BCM_DEPS)) $(USB_TRIAL_OBJECTS)
+	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(USB_TRIAL_DIR)/trial-key.o
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(USB_TRIAL_DIR)/trial-key.o -o $@ && chmod 600 $@
 
 # MP requests are private to the two explicit connected comparisons.
 PARK_DIR := build/air72-park

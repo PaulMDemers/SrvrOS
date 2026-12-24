@@ -14,6 +14,9 @@ static bool irq_enabled, foreign, boot;
 static uint64_t usb_test_irq_save(void) { bool f=irq_enabled; irq_enabled=false; return f; }
 static void usb_test_irq_restore(uint64_t f) { irq_enabled=f; }
 #define SRVROS_USB_STORAGE_HOST_TEST
+#include <stdlib.h>
+void *kmalloc(size_t n) { return malloc(n); }
+void kfree(void *p) { free(p); }
 #define SRVROS_COMMIT_WAIT_HOST_TEST
 #include "../kernel/src/drivers/usb_storage.c"
 static uint64_t status_hooks,successful_status_hooks;
@@ -35,6 +38,9 @@ static uint32_t tag, length, done;
 static unsigned data_calls, fault_chunk, checkpoints;
 static unsigned phase, calls, writes, syncs, senses, tur_failures, fault;
 static bool empty, claim_busy,retire_during_attach;
+static bool udisk,wrong_revision,bad_sync_tag;
+static unsigned accepted_sync,sync_attempts,sense_key,sense_asc,range_end,fail_at;
+static uint32_t udisk_sectors;
 static uint32_t sector_bytes=512;
 static unsigned diagnosed;
 static void diagnose(void *ctx) { assert(ctx==&storage);diagnosed++; }
@@ -62,6 +68,8 @@ static bool bulk(void *ctx,bool in,void *data,uint32_t n,uint32_t *actual) {
         assert(!in && n==31 && le32(data)==0x43425355);
         uint8_t *b=data; tag=le32(b+4); length=le32(b+8);
         assert(b[13]==0 && b[14]>0 && b[14]<=16);
+        if(udisk && (b[15]==0x35 || b[15]==0x91))
+            assert(!length && !b[12] && b[14]==(b[15]==0x35?10:16));
         memcpy(cdb,b+15,16); phase=length?1:2;done=0;data_calls=0;
         if(fault==2) *actual=30;
         return true;
@@ -70,9 +78,22 @@ static bool bulk(void *ctx,bool in,void *data,uint32_t n,uint32_t *actual) {
         data_calls++;
         assert(n==(length-done>USB_STORAGE_BULK_BYTES?USB_STORAGE_BULK_BYTES:length-done));
         if(fault==13 && data_calls==fault_chunk){*actual=0;return false;}
-        if(cdb[0]==0x12) { assert(in); memset(data,0,n); }
+        if(cdb[0]==0x12) {
+            assert(in); memset(data,0,n);
+            if(udisk) {
+                static const uint8_t inquiry[]="\0\x80\2\2\x1f\0\0\0" "General UDisk           5.00";
+                assert(n==sizeof(inquiry)-1);
+                memcpy(data,inquiry,n);
+                if(wrong_revision)((uint8_t *)data)[35]='1';
+            }
+        }
+        else if(cdb[0]==3 && udisk) {
+            assert(in && n==18);
+            const uint8_t sense[18]={0x70,0,sense_key,0,0,0,0,10,0,0,0,0,sense_asc};
+            memcpy(data,sense,n);senses++;
+        }
         else if(cdb[0]==3) { assert(in); memset(data,0,n); ((uint8_t *)data)[0]=0x70; ((uint8_t *)data)[2]=empty?2:6; senses++; }
-        else if(cdb[0]==0x25) { assert(in); put_be32(data,sizeof(disk)/sector_bytes-1); put_be32((uint8_t *)data+4,sector_bytes); }
+        else if(cdb[0]==0x25) { assert(in); put_be32(data,udisk?udisk_sectors-1:sizeof(disk)/sector_bytes-1); put_be32((uint8_t *)data+4,sector_bytes); }
         else {
             assert((cdb[0]==0x28 && in)||(cdb[0]==0x2a && !in));
             uint32_t count=((uint32_t)cdb[7]<<8)|cdb[8];
@@ -94,6 +115,22 @@ static bool bulk(void *ctx,bool in,void *data,uint32_t n,uint32_t *actual) {
     if(fault==9) put_le32((uint8_t *)data+8,1);
     if(cdb[0]==0 && tur_failures) { tur_failures--; ((uint8_t *)data)[12]=1; }
     if(fault==17) ((uint8_t *)data)[12]=1;
+    if(udisk && (cdb[0]==0x35 || cdb[0]==0x91)) {
+        if(bad_sync_tag)put_le32((uint8_t *)data+4,tag+1);
+        sync_attempts++;
+        bool ten=cdb[0]==0x35;
+        uint32_t count=ten?((uint32_t)cdb[7]<<8)|cdb[8]:be32(cdb+10);
+        unsigned method=ten?(count?USB_SYNC10_RANGE:USB_SYNC10):(count?USB_SYNC16_RANGE:USB_SYNC16);
+        assert(!cdb[1] && !cdb[6] && !cdb[9] && !cdb[14] && !cdb[15]);
+        if(method==USB_SYNC10_RANGE) {
+            assert(be32(cdb+2)==range_end && range_end+count<=udisk_sectors);
+            range_end+=count;
+        } else {
+            assert(!be32(cdb+2) && !be32(cdb+6));
+            assert(!count || count==udisk_sectors);
+        }
+        if(method!=accepted_sync || sync_attempts==fail_at)((uint8_t *)data)[12]=1;
+    }
     if(cdb[0]==0x35) syncs++;
     phase=0; return true;
 }
@@ -101,6 +138,9 @@ static void reset(void) {
     memset(&storage,0,sizeof(storage)); memset(&block,0,sizeof(block));
     memset(disk,0x69,sizeof(disk)); phase=calls=writes=syncs=senses=tur_failures=fault=depth=0;
     gpt_scans=mbr_scans=gpt_found=0;
+    udisk=wrong_revision=bad_sync_tag=false;
+    accepted_sync=sync_attempts=range_end=fail_at=0;
+    sense_key=5;sense_asc=0x24;udisk_sectors=983040;
     empty=foreign=false; irq_enabled=true;done=data_calls=fault_chunk=0;
     sector_bytes=512;
 }
@@ -384,7 +424,127 @@ static void test_validated_owner_command(void) {
     }
     puts("usb-owner-command: PASS exact CDB/block/phase/CSW context, original full validation failures, explicit absent phases, unchanged callback and clock counts");
 }
+static void test_udisk(void) {
+    for(unsigned method=USB_SYNC10;method<=USB_SYNC_UNAVAILABLE;method++) {
+        reset();udisk=storage.check_udisk_sync=true;
+        accepted_sync=method;
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        assert((unsigned)storage.sync_method==method && senses==method && !storage.failed && !writes);
+        if(method==USB_SYNC_UNAVAILABLE) {
+            assert(!usb_storage_enable_volume_writes(&block) && !block.flush && !block.write);
+            assert(block.read(&block,0,disk+512,512));
+            continue;
+        }
+        if(method==USB_SYNC10_RANGE)assert(range_end==udisk_sectors);
+        assert(usb_storage_enable_volume_writes(&block));
+        sync_attempts=range_end=0;
+        assert(block.flush(&block) && !writes && senses==method);
+        assert(sync_attempts==(method==USB_SYNC10_RANGE?16u:1u));
+        if(method==USB_SYNC10_RANGE)assert(range_end==udisk_sectors);
+        sync_attempts=range_end=0;fail_at=method==USB_SYNC10_RANGE?2:1;
+        assert(!block.flush(&block) && storage.failed && block.offline);
+        assert(sync_attempts==fail_at && senses==method && !writes);
+    }
+    for(unsigned i=0;i<4;i++) {
+        reset();udisk=storage.check_udisk_sync=true;
+        if(i==0)storage.check_udisk_sync=false;
+        if(i==1)wrong_revision=true;
+        if(i==2)udisk_sectors--;
+        if(i==3)sector_bytes=4096;
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        assert(!sync_attempts && storage.sync_method==USB_SYNC10);
+    }
+    for(unsigned i=0;i<3;i++) {
+        reset();udisk=storage.check_udisk_sync=true;accepted_sync=USB_SYNC16;
+        if(i==0)sense_key=6;
+        if(i==1)sense_key=3;
+        if(i==2)sense_asc=0x26;
+        assert(!usb_storage_attach(&storage,&storage,bulk,false));
+        assert(!storage.block && sync_attempts==1 && senses==1 && !writes);
+    }
+    reset();udisk=storage.check_udisk_sync=bad_sync_tag=true;
+    assert(!usb_storage_attach(&storage,&storage,bulk,false));
+    assert(!storage.block && storage.failed && sync_attempts==1 && !senses && !writes);
+    reset();udisk=storage.check_udisk_sync=true;accepted_sync=USB_SYNC_UNAVAILABLE;
+    assert(usb_storage_attach(&storage,&storage,bulk,true) && !block.flush && !block.write);
+    assert(!usb_storage_enable_volume_writes(&block) && !writes);
+    puts("usb-udisk: PASS sync discovery, exact full-disk ranges, read-only fallback, identity and error isolation");
+}
+
+static bool leased;
+uint64_t block_claim_raw(struct block_device *d,struct block_device *v) {
+    assert(d==&block && v->backing==d && !leased && v->block_count==2880);
+    if(claim_busy)return 0;
+    leased=true;return 42;
+}
+bool block_claim_release(uint64_t token) {
+    assert(token==42 && leased);leased=false;return true;
+}
+void block_forget(struct block_device *d) { assert(d==&block || d->backing==&block); }
+
+static void test_checked_udisk(void) {
+    for(unsigned failure=0;failure<=3;failure++) {
+        reset();
+        struct block_device view={0},*v=&view;
+        udisk=storage.check_udisk_sync=true;
+        accepted_sync=USB_SYNC_UNAVAILABLE;
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        assert(!block.write && !block.flush && !usb_storage_checked_open(&block,v));
+        const uint8_t bpb[]={0,2,1,1,0,2,224,0,64,11,240,9,0};
+        memcpy(disk+11,bpb,sizeof bpb);
+        put_le32(disk+32,2880);
+        disk[510]=0x55;disk[511]=0xaa;
+        disk[13]=2;
+        assert(!usb_storage_checked_open(&block,v));
+        disk[13]=1;
+        storage.check_udisk_sync=false;
+        assert(!usb_storage_checked_open(&block,v));
+        storage.check_udisk_sync=true;
+        unsigned probes=sync_attempts;
+        claim_busy=failure==1;
+        bool opened=usb_storage_checked_open(&block,v);
+        claim_busy=false;
+        if(failure==1) {assert(!opened && !v->used && !leased && !writes); continue;}
+        uint8_t bytes[512]={1};
+        assert(opened && leased && block.sync_view==v && !usb_storage_checked_open(&block,v));
+        struct checked_volume *c=v->private_data;
+        block_write_fn saved_write=v->write;
+        assert(!v->write(v,0,bytes,512) && !v->write(v,512,bytes,511));
+        assert(!v->write(v,2880*512,bytes,512) && !v->write(v,513,bytes,512) && !writes);
+        assert(v->write(v,512,bytes,512) && writes==1 && v->flush(v));
+        bytes[30]=77;
+        assert(v->write(v,512,bytes,512) && writes==2 && c->count==1);
+        assert(!memcmp(bytes,disk+512,512) && v->flush(v));
+        if(!failure) {
+            for(unsigned i=2;i<=100;i++) {
+                bytes[0]=i;
+                assert(v->write(v,512*i,bytes,512));
+            }
+            assert(c->count==100 && v->flush(v) && usb_storage_checked_verify(v));
+        }
+        if(failure==2) {
+            disk[531]^=1;
+            assert(!usb_storage_checked_verify(v) && v->offline && !v->flush(v) && !v->write(v,1024,bytes,512));
+        }
+        if(failure==3) {
+            fault=10;
+            assert(!v->write(v,1024,bytes,512) && storage.failed && block.offline);
+            assert(!v->write(v,1024,bytes,512) && writes==3);
+        }
+        assert(usb_storage_checked_close(v) && !leased && sync_attempts==probes);
+        assert(!block.write && !block.flush && !block.sync_view && !saved_write(v,512,bytes,512));
+        if(!failure) {
+            assert(usb_storage_checked_open(&block,v));
+            assert(!((struct checked_volume *)v->private_data)->count);
+            assert(usb_storage_checked_close(v));
+        }
+    }
+    puts("usb-checked: PASS unsupported sync, bounded lease, sector verification, mismatch, failed write and revocation");
+}
+
 int main(void) {
+    test_checked_udisk();
+    test_udisk();
     test_content_commands();
     test_validated_owner_command();
     test_retire();
@@ -462,6 +622,9 @@ void latency_usb(uint64_t bytes,uint8_t opcode) { (void)bytes; (void)opcode; }
 
 void scheduler_io_checkpoint(void) { assert(!depth || storage.busy);checkpoints++;clock_us+=checkpoint_delay; }
 
+bool block_claim_group_available(struct block_device *device,struct block_device *const *mounts,unsigned count) {
+    (void)device;(void)mounts;(void)count;return !claim_busy;
+}
 bool block_claim_available(struct block_device *d,struct block_device *except) { (void)d;(void)except;return !claim_busy; }
 
 void block_invalidate(struct block_device *d) { assert(d==&block);d->offline=true; }

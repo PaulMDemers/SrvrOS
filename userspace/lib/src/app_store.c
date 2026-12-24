@@ -319,9 +319,121 @@ static enum srv_bundle_result find_profile(const char *home, const char *id, str
     return open_generation(app, id, state->current, out);
 }
 
+/* The policy is a local trust pin. A keep line binds precisely one archive
+ * to the signer that was current immediately before a rotation. */
+/* Only srvpkg writes enrolled pins. Keep enforced revocations on launch
+ * even if a signed feed has since expired or the host is offline. */
+const char *srv_package_policy_body(const char *text) {
+    if (!strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) {
+        const char *sig = strchr(text, '\n');
+        const char *header = sig ? strchr(sig + 1, '\n') : NULL;
+        if (!header || header - text >= 640) return NULL;
+        text = header + 1;
+    }
+    return strlen(text) <= SRV_PUBLISHER_LIMIT ? text : NULL;
+}
+
+int srv_package_policy_select(const char *text, int system, const struct srv_package_receipt *receipt,
+                              struct srv_publisher_selection *out) {
+    text = srv_package_policy_body(text);
+    if (!text) return 0;
+    const char *prefix = system ? "srvpkg-policy-v1 system " : "srvpkg-policy-v1 profile ";
+    size_t length = strlen(prefix);
+    if (strncmp(text, prefix, length)) return 0;
+    const char *first = text + length;
+    if (strspn(first, "0123456789abcdef") != 64 || first[64] != '\n') return 0;
+    memset(out, 0, sizeof(*out));
+    memcpy(out->owner, first, 64);
+    const char *active = first, *chosen = NULL;
+    int pending = 0;
+    for (const char *p = first + 65; *p; ) {
+        const char *end = strchr(p, '\n');
+        if (!end) return 0;
+        if (!strncmp(p, "revoke ", 7)) {
+            char fields[112];
+            if (pending || end - p <= 7 || (size_t)(end - p - 7) >= sizeof(fields)) return 0;
+            memcpy(fields, p + 7, end - p - 7);
+            fields[end - p - 7] = 0;
+            char *version = strchr(fields, ' ');
+            if (!version) return 0;
+            *version++ = 0;
+            char *revision = strchr(version, ' ');
+            if (!revision) return 0;
+            *revision++ = 0;
+            if (!srv_bundle_id_valid(fields) || !srv_package_version_valid(version) ||
+                !*revision || *revision == '0' || strlen(revision) > 10 ||
+                revision[strspn(revision, "0123456789")]) return 0;
+            unsigned long number = strtoul(revision, NULL, 10);
+            if (number > INT32_MAX) return 0;
+            if (receipt && !strcmp(fields, receipt->package.id) &&
+                !strcmp(version, receipt->package.version) && number == receipt->package.revision)
+                out->revoked = 1;
+        } else {
+            int keep = !strncmp(p, "keep ", 5);
+            if (!keep && strncmp(p, "rotate ", 7)) return 0;
+            const char *key = p + (keep ? 5 : 7);
+            if (end - key != 64 || strspn(key, "0123456789abcdef") != 64) return 0;
+            if (!keep && !memcmp(first, key, 64)) return 0;
+            for (const char *q = first + 65; q < p; q = strchr(q, '\n') + 1)
+                if (!strncmp(q, p, end - p) && q[end - p] == '\n') return 0;
+            if (keep) {
+                if (receipt && !memcmp(key, receipt->archive, 64)) chosen = active;
+            } else active = key;
+            pending = keep;
+        }
+        p = end + 1;
+    }
+    memcpy(out->key, chosen ? chosen : active, 64);
+    return !pending;
+}
+
+/* Losing the signed record must never silently re-enable a raw key. */
+int srv_package_feed_required(int keys, const char *owner) {
+    char marker[80];
+    struct stat st;
+    snprintf(marker, sizeof(marker), "%.64s.signed", owner);
+    return !fstatat(keys, marker, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT;
+}
+
+static int policy_allowed(const char *home, const struct srv_package_receipt *receipt) {
+    int keys = srv_package_key_directory(home, 0);
+    if (keys < 0) return errno == ENOENT;
+    char name[80];
+    snprintf(name, sizeof(name), "%s.policy", receipt->signer);
+    int fd = openat(keys, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    int missing = fd < 0 && errno == ENOENT;
+    int required = srv_package_feed_required(keys, receipt->signer);
+    close(keys);
+    if (fd < 0) return missing && !required;
+    struct stat st;
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+        st.st_size <= SRV_FEED_LIMIT;
+    char *text = ok ? malloc(st.st_size + 1) : NULL;
+    size_t used = 0;
+    while (text && used < (size_t)st.st_size) {
+        ssize_t n = read_retry(fd, text + used, st.st_size - used);
+        if (n <= 0) break;
+        used += n;
+    }
+    close(fd);
+    struct srv_publisher_selection selection;
+    if (text) text[used] = 0;
+    ok = text && used == (size_t)st.st_size && !memchr(text, 0, used) &&
+        (!required || !strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) &&
+        srv_package_policy_select(text, 0, receipt, &selection) && !selection.revoked;
+    free(text);
+    return ok;
+}
+
+static int read_receipt(const char *bundle, struct srv_package_receipt *receipt);
+
 enum srv_bundle_result srv_bundle_find_profile(const char *home, const char *id, struct srv_bundle *out) {
     struct activation state;
-    return find_profile(home, id, out, &state);
+    enum srv_bundle_result result = find_profile(home, id, out, &state);
+    if (result != SRV_BUNDLE_OK) return result;
+    struct srv_package_receipt receipt;
+    int owned = read_receipt(out->root, &receipt);
+    return owned < 0 || (owned && !policy_allowed(home, &receipt)) ? SRV_BUNDLE_INVALID : result;
 }
 
 enum srv_bundle_result srv_bundle_catalog_documents(const char *home, const char *path,
@@ -495,7 +607,6 @@ static int commit_group(int store, const struct group_record *record) {
     return 1;
 }
 
-static int read_receipt(const char *bundle, struct srv_package_receipt *receipt);
 
 enum srv_bundle_result srv_bundle_install(const char *home, const struct srv_bundle *source,
                                           struct srv_bundle *installed) {
@@ -688,7 +799,7 @@ static enum srv_package_store_result package_scan(const char *home, const char *
          * its already authenticated receipt may stand in for that bundle. */
         enum srv_bundle_result found = SRV_BUNDLE_OK;
         if (failed && !strcmp(item->d_name, failed->id)) bundle = *failed;
-        else found = srv_bundle_find_profile(home, item->d_name, &bundle);
+        else found = find_profile(home, item->d_name, &bundle, &(struct activation){0});
         if (found == SRV_BUNDLE_MISSING) continue;
         if (found != SRV_BUNDLE_OK) {
             result = SRV_PACKAGE_STORAGE;
@@ -760,7 +871,7 @@ static enum srv_package_store_result package_scan(const char *home, const char *
 static int package_paths(const char *home, const char *application, const struct srv_package_receipt *receipt,
     char store[SRV_BUNDLE_PATH]) {
     return home && strcmp(home, "/") && allowed_id(application) && receipt_valid(receipt) &&
-        profile_root(store, home);
+        policy_allowed(home, receipt) && profile_root(store, home);
 }
 
 enum srv_package_store_result srv_package_check(const char *home, const char *application,
@@ -1103,7 +1214,7 @@ static enum srv_package_store_result change_group(const char *home, const char *
              * appeared while the updater was downloading a missing pin. */
             const struct srv_package_receipt *added = changes[i].receipt;
             if (preview || previous || *item->previous || found != SRV_BUNDLE_MISSING ||
-                !added || !receipt_valid(added) || strcmp(added->package.id, item->package.id) ||
+                !added || !receipt_valid(added) || !policy_allowed(home, added) || strcmp(added->package.id, item->package.id) ||
                 strcmp(added->signer, item->signer)) return SRV_PACKAGE_CONFLICT;
             continue;
         }
@@ -1124,7 +1235,7 @@ static enum srv_package_store_result change_group(const char *home, const char *
             strcpy(entry->current, active.previous);
         }
         const struct srv_package_receipt *r = changes[i].receipt;
-        if (!r || !receipt_valid(r) || strcmp(r->package.id, item->package.id) ||
+        if (!r || !receipt_valid(r) || !policy_allowed(home, r) || strcmp(r->package.id, item->package.id) ||
             strcmp(r->signer, item->signer) ||
             (failed && srv_package_compare_release(&r->package, &item->package) >= 0) ||
             (!previous && srv_package_compare_release(&r->package, &item->package) <= 0))
@@ -1521,7 +1632,7 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
         } else if (!*state.previous) {
             result = SRV_PACKAGE_NO_ROLLBACK;
         } else if (!generation_receipt(app_path, owner, state.previous, &receipt) ||
-                   strcmp(id, receipt.package.id)) {
+                   !policy_allowed(home, &receipt) || strcmp(id, receipt.package.id)) {
             result = SRV_PACKAGE_INVALID;
         } else {
             char confirmed_owner[SRV_BUNDLE_ID] = {0};
@@ -1724,7 +1835,7 @@ static int recover_locked(const char *home, const char *store, int directory, in
             recover_group(home, store, directory, repo, &rejected, &record, watch != NULL);
     }
     if (!generation_receipt(path, application, state.previous, &retained) ||
-        strcmp(failed.package.id, retained.package.id) || strcmp(failed.signer, retained.signer) ||
+        !policy_allowed(home, &retained) || strcmp(failed.package.id, retained.package.id) || strcmp(failed.signer, retained.signer) ||
         srv_package_compare_release(&failed.package, &retained.package) <= 0) return 0;
     char owner[SRV_BUNDLE_ID] = {0};
     int unchanged = 0;

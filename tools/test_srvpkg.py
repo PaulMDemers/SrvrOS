@@ -2,6 +2,7 @@
 """Host contract checks for SrvrOS packages and signing."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 import io
@@ -147,6 +148,43 @@ class PackageTest(unittest.TestCase):
         der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", self.public_key, "-outform", "DER"])
         key.write_text(der[-32:].hex() + "\n")
         self.assertIn(hashlib.sha256(der).hexdigest(), self.native("trust", key, "Test Publisher"))
+
+    def test_signed_publisher_policy(self):
+        self.pack()
+        self.trust_native()
+        owner = (self.root / "publisher.hex").read_text().strip()
+        key = self.untrusted.with_name("other.pem")
+        authority = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", self.untrusted,
+                                             "-outform", "DER"])[-32:].hex()
+        pin = self.root / "publisher.feed"
+        issued = datetime.now(timezone.utc) - timedelta(minutes=1)
+        msg = self.root / "message"
+
+        def envelope(seq, days=2, extra=""):
+            end = issued + timedelta(days=days)
+            msg.write_text(f"srvpkg-update-v1 {authority} {seq} {issued:%Y-%m-%dT%H:%M:%SZ} "
+                           f"{end:%Y-%m-%dT%H:%M:%SZ} https://apps.example\n"
+                           f"srvpkg-policy-v1 profile {owner}\n{extra}")
+            sig = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", msg])
+            return b"srvpkg-feed-v1 " + sig.hex().encode() + b"\n" + msg.read_bytes()
+
+        def enroll(data, failure=None):
+            pin.write_bytes(data)
+            self.native("publisher-policy", pin, hashlib.sha256(data).hexdigest(), failure=failure)
+
+        first = envelope(1)
+        enroll(first)
+        self.cli("verify", self.output, "--trusted-key", pin)
+        self.native("verify", self.output)
+        for bad in (envelope(0), envelope(2, 8), first.replace(b"apps.example", b"test.example")):
+            enroll(bad, "Invalid")
+            with self.assertRaises(ValueError):
+                srvpkg.srvpkg_policy.Feed(bad, "profile")
+        enroll(envelope(2, extra="revoke org.example.sketch-tools 1.2.0 1\n"))
+        self.native("verify", self.output, failure="trusted publisher")
+        enroll(first, "rollback")
+        enroll(envelope(3), "rollback")
+        enroll(msg.read_bytes().partition(b"\n")[2], "rollback")
 
     def test_native_review_contract_and_interrupted_upgrade(self):
         self.pack()

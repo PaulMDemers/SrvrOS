@@ -16,6 +16,7 @@ static bool bcm_home_framebuffer,bcm_home_opened,bcm_home_ready,bcm_home_safe=tr
 static bool home_services;
 #ifndef SRVROS_AIR71_WIFI_HOME
 static bool bcm_battery_started,home_hotplug;
+static bool home_media_ok=true,home_audio_ok=true,home_battery_ok=true,home_display_ok=true;
 #endif
 
 /* The early radio path bypasses the general monitor's service startup.
@@ -52,6 +53,8 @@ static bool home_services_finish(void) {
     struct gui_light_stats keys=gui_light_stop();
     bool audio_ok=audio_home_finish();
     bool media_ok=!home_hotplug || xhci_hotplug_finish();
+    home_media_ok=media_ok;
+    home_audio_ok=audio_ok;
     struct srv_audio_status audio;
     audio_status(&audio);
     struct srv_thermal_status thermal;
@@ -76,6 +79,7 @@ static bool bcm_battery_finish(void) {
     return !home_services || smc_quiesce();
 #else
     bool stopped=!bcm_battery_started || smc_quiesce();
+    home_battery_ok=stopped;
     struct smc_power_trace trace;
     struct battery_service_status state;
     smc_power_trace_read(&trace);
@@ -187,6 +191,9 @@ static bool bcm_desktop_stop(void) {
         console_printf("air-bcm4360: boot_framebuffer_closed=%u\n",(uint64_t)display_closed);
         xhci_print_input_summary();
     } else if(display_closed && bcm_home_opened)display_closed=home_close();
+#ifndef SRVROS_AIR71_WIFI_HOME
+    home_display_ok=display_closed;
+#endif
     bcm_home_safe=services_closed && display_closed;
     if(bcm_home_safe)console_set_framebuffer_muted(false);
     console_printf("air-bcm4360: desktop_ready=%u exited=%u status=%u display_closed=%u\n",

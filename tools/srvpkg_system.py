@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 import srvpkg as pkg
+import srvpkg_policy
 from srvpkg import require
 
 MAX_PACKAGES = 128
@@ -77,7 +78,7 @@ def verify(data, keys, scratch):
     stream = io.BytesIO(data)
     raw, manifest, signatures, expected = pkg.read_envelope(stream)
     require(manifest["scope"] == "system", "expected a system package")
-    signer = pkg.verify_signatures(raw, signatures, keys, scratch)
+    signer = pkg.verify_signatures(raw, signatures, keys, scratch, manifest, hashlib.sha256(data).hexdigest())
     with tempfile.TemporaryFile() as tar:
         pkg.unpack_payload(stream, manifest["payload"], expected, tar)
         pkg.payload_members(tar, manifest, scratch, pkg.DEFAULT_VALIDATOR, stage_system=True)
@@ -145,11 +146,32 @@ def materialize(store, entries, keys, root, staged=None):
     return manifests
 
 
+def effective_keys(store, keys, work):
+    """Use a verified successor of the independently provisioned image pin."""
+    try:
+        source = pkg.read_json(read_regular(store / "repository/verified/source.json", 256 << 10))
+    except FileNotFoundError:
+        return keys
+    require(isinstance(source, dict), "invalid system package source")
+    if "publisher_feed" not in source:
+        return keys
+    require(len(keys) == 1 and isinstance(source["publisher_feed"], str), "expected a signed system publisher pin")
+    initial = srvpkg_policy.Feed(read_regular(keys[0], srvpkg_policy.FEED_LIMIT), "system")
+    current = srvpkg_policy.Feed(source["publisher_feed"].encode("ascii"), "system", initial.policy.owner)
+    require(current.origin == source.get("origin") and current.policy.data.decode() == source.get("publisher_policy"),
+            "conflicting system publisher policy")
+    current.follows(initial).fresh()
+    path = work / "publisher.feed"
+    path.write_bytes(current.data)
+    return [path]
+
+
 def transaction(store, keys, action, inputs):
     with locked(store, True), tempfile.TemporaryDirectory(dir=store) as work:
         catalog = read_catalog(store, create=action == "install")
         proposed = catalog["active"].copy()
         staged = Path(work)
+        keys = effective_keys(store, keys, staged)
         if action == "rollback":
             require(catalog["previous"] is not None, "no previous system generation")
             proposed = catalog["previous"]
@@ -194,7 +216,8 @@ def transaction(store, keys, action, inputs):
 
 
 def load(store, keys, root):
-    with locked(store):
+    with locked(store), tempfile.TemporaryDirectory() as work:
+        keys = effective_keys(store, keys, Path(work))
         catalog = read_catalog(store)
         manifests = materialize(store, catalog["active"], keys, root)
         return catalog, manifests

@@ -13,7 +13,10 @@ long srv_stat(const char *path,struct srv_stat *info) {
     probes++;
     memset(info,0,sizeof(*info));
     if (!strcmp(path,"/out/local/bin/git") || !strcmp(path,"/fat/bin/git") ||
-        !strcmp(path,"/fat/bin/cc")) return 0;
+        !strcmp(path,"/fat/bin/cc")) {
+        info->mode=0755;
+        return 0;
+    }
     if (!strcmp(path,"/out/local/bin/cc")) { info->type=1; return 0; }
     return -1;
 }

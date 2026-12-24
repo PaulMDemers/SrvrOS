@@ -1,11 +1,12 @@
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
-#include "package.h"
+#include "repository.h"
 #include "vendor/monocypher-ed25519.h"
 
 #include <srvros/sha256.h>
 #include <srvros/path_limits.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -156,6 +157,109 @@ static int trusted_key(int directory, const char *id, unsigned char raw[32], cha
     return 1;
 }
 
+const char *package_policy(const char *home, const char *path, const char *expected) {
+    char *text = malloc(SRV_FEED_LIMIT + 1), *old = malloc(SRV_FEED_LIMIT + 1);
+    char digest[65], id[65], name[80], publisher[64];
+    unsigned char raw[32];
+    int keys = -1, lock = -1;
+    const char *error = "Invalid profile publisher policy.";
+    struct srv_publisher_selection selection;
+    if (!text || !old || !package_read_record(AT_FDCWD, path, text, SRV_FEED_LIMIT + 1)) goto done;
+    package_digest((unsigned char *)text, strlen(text), digest);
+    if (strcmp(expected, digest) || !repo_feed_valid(text, 0, 1) || !srv_package_policy_select(text, 0, NULL, &selection) ||
+        !package_unhex(selection.owner, raw, 32)) goto done;
+    key_id(raw, id);
+    keys = srv_package_key_directory(home, 0);
+    if (keys < 0 || !trusted_key(keys, id, raw, publisher)) {
+        error = "Trust the original publisher before applying its policy.";
+        goto done;
+    }
+    error = "Cannot save publisher policy.";
+    lock = openat(keys, ".policy-lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    if (lock < 0 || fcntl(lock, F_SETLKW, &writer)) goto done;
+    snprintf(name, sizeof(name), "%s.policy", id);
+    struct stat st;
+    if (!fstatat(keys, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!package_read_record(keys, name, old, SRV_FEED_LIMIT + 1) || !repo_feed_follows(old, text, 0, 1, 1)) {
+            error = "Publisher policy rollback or fork refused.";
+            goto done;
+        }
+    } else if (errno != ENOENT) goto done;
+    if (!strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) {
+        char marker[80];
+        snprintf(marker, sizeof(marker), "%s.signed", id);
+        if (!repo_save_record(keys, marker, "1", 1, 0600)) goto done;
+    } else if (srv_package_feed_required(keys, id)) goto done;
+    if (!repo_save_record(keys, name, text, strlen(text), 0600)) goto done;
+#ifdef SRVPKG_HOST
+    if (fsync(keys)) goto done;
+#endif
+    error = NULL;
+done:
+    if (lock >= 0) close(lock);
+    if (keys >= 0) close(keys);
+    free(text);
+    free(old);
+    return error;
+}
+
+/* Policies are indexed by stable owner, not by the changing signer.
+ * Never fall back to a raw key after its policy has retired it. */
+static int profile_key(int keys, const char *signer, const struct srv_package_receipt *receipt,
+                       unsigned char raw[32], char publisher[64], char owner[65]) {
+    int fd = openat(keys, ".", O_DIRECTORY | O_RDONLY);
+    DIR *dir = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!dir) {
+        if (fd >= 0) close(fd);
+        return 0;
+    }
+    int found = 0, ok = 1;
+    char *text = NULL;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) ok = 0;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strlen(name) != 71 || strcmp(name + 64, ".policy")) continue;
+        if (!text) text = malloc(SRV_FEED_LIMIT + 1);
+        struct srv_publisher_selection policy;
+        unsigned char key[32];
+        char id[65], fingerprint[65];
+        if (!text || !package_read_record(keys, name, text, SRV_FEED_LIMIT + 1) ||
+            !srv_package_policy_select(text, 0, receipt, &policy) || !package_unhex(policy.owner, key, 32)) {
+            ok = 0;
+            break;
+        }
+        key_id(key, id);
+        if (memcmp(name, id, 64)) { ok = 0; break; }
+        int member = !strcmp(signer, id);
+        for (const char *p = strchr(srv_package_policy_body(text), '\n') + 1; !member && *p; p = strchr(p, '\n') + 1) {
+            if (strncmp(p, "rotate ", 7)) continue;
+            if (!package_unhex(p + 7, key, 32)) { ok = 0; break; }
+            key_id(key, fingerprint);
+            member = !strcmp(signer, fingerprint);
+        }
+        if (!member) continue;
+        if (found || policy.revoked || !repo_feed_valid(text, 0, 1) ||
+            (srv_package_feed_required(keys, id) && strncmp(text, SRV_FEED_PREFIX, sizeof(SRV_FEED_PREFIX) - 1)) ||
+            !trusted_key(keys, id, raw, publisher) ||
+            !package_unhex(policy.key, raw, 32)) { ok = 0; break; }
+        key_id(raw, fingerprint);
+        if (strcmp(signer, fingerprint)) { ok = 0; break; }
+        strcpy(owner, id);
+        found = 1;
+    }
+    free(text);
+    closedir(dir);
+    if (!ok || found) return ok;
+    strcpy(owner, signer);
+    return !srv_package_feed_required(keys, signer) && trusted_key(keys, signer, raw, publisher);
+}
+
 static const char *authenticate(struct package *pkg, const char *home, const unsigned char *manifest,
                                 size_t length) {
     const char *error = "No valid signature from a trusted publisher.";
@@ -171,18 +275,25 @@ static const char *authenticate(struct package *pkg, const char *home, const uns
     for (unsigned i = 0; i < pkg->signatures; i++) {
         const struct package_signature *signature = pkg->signatures_by_key + i;
         unsigned char public_key[32], signed_value[64];
-        char publisher[64];
+        char publisher[64], owner[65];
         if (pkg->system_key) {
             char fingerprint[65];
             memcpy(public_key, pkg->system_key, sizeof(public_key));
+            key_id(public_key, owner);
+            if (pkg->system_policy) {
+                struct srv_publisher_selection policy;
+                if (!srv_package_policy_select(pkg->system_policy, 1, &pkg->receipt, &policy) ||
+                    !package_unhex(policy.key, public_key, 32)) continue;
+                pkg->revoked = policy.revoked;
+            }
             key_id(public_key, fingerprint);
             if (strcmp(fingerprint, signature->key)) continue;
             strcpy(publisher, "System publisher");
-        } else if (!trusted_key(fd, signature->key, public_key, publisher)) continue;
+        } else if (!profile_key(fd, signature->key, &pkg->receipt, public_key, publisher, owner)) continue;
         if (!package_unhex(signature->value, signed_value, sizeof(signed_value))) continue;
         if (crypto_ed25519_check(signed_value, public_key, message, sizeof(domain) + length)) continue;
         strcpy(pkg->publisher, publisher);
-        strcpy(pkg->receipt.signer, signature->key);
+        strcpy(pkg->receipt.signer, owner);
         error = NULL;
         break;
     }
@@ -346,11 +457,11 @@ const char *package_envelope(struct package *pkg, const unsigned char *snapshot,
     const unsigned char *payload = member(&archive, "payload.tar.gz", 0644, 0, &size, pkg->compressed_size);
     if (!payload || size != pkg->compressed_size || !end(&archive)) return "Invalid compressed payload member.";
     if (!home && !pkg->system_key) return NULL;
+    package_digest(snapshot, length, pkg->receipt.archive);
     error = authenticate(pkg, home, manifest, manifest_size);
     if (error) return error;
     error = extract(pkg, payload);
     if (error) return error;
-    package_digest(snapshot, length, pkg->receipt.archive);
     return NULL;
 }
 

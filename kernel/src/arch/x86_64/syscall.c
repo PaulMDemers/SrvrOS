@@ -1942,12 +1942,19 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
 }
 
 static int64_t syscall_mount_snapshot(struct srv_mount_snapshot *out, uint64_t size) {
-    if (size != sizeof(*out)) return SRV_ERR_INVAL;
+    /* Older callers supply a shorter array with the same entry layout. */
+    unsigned version=SRV_MOUNT_SNAPSHOT_VERSION, capacity=SRV_MOUNT_SNAPSHOT_MAX;
+    if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V1_MAX])) {
+        version=1; capacity=SRV_MOUNT_SNAPSHOT_V1_MAX;
+    } else if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V2_MAX])) {
+        version=2; capacity=SRV_MOUNT_SNAPSHOT_V2_MAX;
+    } else if (size != sizeof(*out)) return SRV_ERR_INVAL;
     if (!user_buffer_ok(out, size, true)) return SRV_ERR_FAULT;
-    struct srv_mount_snapshot snapshot = {.version = SRV_MOUNT_SNAPSHOT_VERSION};
+    struct srv_mount_snapshot snapshot = {.version = version};
     struct process_credentials credentials = process_get_credentials(process_current());
     int64_t result = fs_mount_snapshot(&snapshot, credentials.uid, credentials.gid);
     if (result < 0) return result;
+    if (snapshot.count > capacity) return SRV_ERR_OVERFLOW;
     uint64_t irq = irq_save();
     bool copied = user_buffer_ok(out, size, true) && copy_to_user(out, &snapshot, size);
     irq_restore(irq);

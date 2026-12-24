@@ -18,7 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EXFAT_MAX_VOLUMES 4
+#define EXFAT_MAX_VOLUMES SRV_MOUNT_VOLUME_MAX
 /* Files and directories draw from the same VFS budget. The blocks below
  * are allocated on demand. Neither type has a separate per-volume quota. */
 #define EXFAT_MAX_PATH SRV_PATH_MAX
@@ -2402,52 +2402,67 @@ static void bitmap_clear_bit(uint8_t *bitmap, uint64_t index) {
     bitmap[index / 8] &= (uint8_t)~(1u << (index % 8));
 }
 
+/* Bound both the bitmap scratch and the independent ownership map.
+ * Larger volumes can still be inspected and counted a cluster at a time. */
+#define EXFAT_BITMAP_MAX_BYTES (1024u*1024u)
 static uint64_t allocation_bitmap_bytes(const struct exfat_volume *volume) {
-    if (volume == NULL) {
-        return 0;
-    }
-
-    uint64_t bytes = (volume->cluster_count + 7) / 8;
-    if (volume->allocation_bitmap_size != 0 && volume->allocation_bitmap_size < bytes) {
-        bytes = volume->allocation_bitmap_size;
-    }
-    if (bytes > volume->cluster_size) {
-        bytes = volume->cluster_size;
-    }
+    if (!volume || !volume->cluster_size) return 0;
+    uint64_t bytes = ((uint64_t)volume->cluster_count + 7) / 8;
+    if (bytes > volume->allocation_bitmap_size ||
+        (bytes > EXFAT_BITMAP_MAX_BYTES && bytes > volume->cluster_size)) return 0;
     return bytes;
 }
 
-/* Only declared bitmap bytes contain allocation bits. The writable layout
- * already requires that bitmap to fit one cluster; slack is not ownership. */
 static uint64_t allocation_bitmap_io_bytes(const struct exfat_volume *volume) {
     uint64_t bytes=allocation_bitmap_bytes(volume);
-    if(!bytes || bytes>volume->cluster_size)return 0;
+    if(!bytes)return 0;
 #if defined(SRVROS_EXFAT_HOST_TEST) && (defined(SRVROS_EXFAT_BITMAP_CLUSTER_READS) || defined(SRVROS_EXFAT_BITMAP_SPAN_OFF))
-    /* A full-cluster write control also needs full, initialized scratch. */
-    return volume->cluster_size; /* Original read/scratch work for comparison. */
+    uint64_t block=volume->cluster_size;
 #else
     uint64_t block=volume->device?volume->device->block_size:0;
-    /* One aligned request avoids splitting the final physical sector. Its
-     * padding stays outside the bit count and is never treated as ownership. */
+#endif
+    /* Padding stays outside the bit count and is never treated as ownership. */
     if(block && block<=volume->cluster_size && !(volume->cluster_size%block))
         bytes+=(block-bytes%block)%block;
     return bytes;
-#endif
 }
 
-/* Only bitmap bytes covering changed bits are published. block_write retains
- * its partial-sector read/modify/write protection for neighbouring bits/sectors.
- * The owner still holds the same mutation, FAT ordering and flush boundaries. */
-static bool write_bitmap_span(struct exfat_volume *volume, uint64_t offset,
+/* System streams are FAT-linked even if they look physically contiguous.
+ * Walk from the first cluster to locate a logical byte range. The mount
+ * check validates chain length and exclusive ownership before mutation. */
+static bool bitmap_transfer(struct exfat_volume *v, uint8_t *dst, const uint8_t *src,
+                            uint64_t first, uint64_t end) {
+    uint32_t cluster=v->allocation_bitmap_cluster;
+    for(uint64_t pos=0;pos<end;pos+=v->cluster_size) {
+        uint64_t offset;
+        if((pos && !next_cluster(v,cluster,&cluster)) || !cluster_offset(v,cluster,&offset))
+            return false;
+        uint64_t limit=pos+v->cluster_size;
+        if(limit<=first) continue;
+        if(limit>end) limit=end;
+        uint64_t start=first>pos?first:pos;
+        offset+=start-pos;
+        if(src) {
+            if(!volume_write(v,offset,src+start,limit-start)) return false;
+        } else if(!volume_read(v,offset,dst+start,limit-start)) return false;
+    }
+    return true;
+}
+
+/* Only publish changed bytes. Preserve the existing sector read/modify/write
+ * and quarantine even if a FAT lookup fails between two partial writes. */
+static bool write_bitmap_span(struct exfat_volume *volume,
     const uint8_t *bitmap, uint64_t first_bit, uint64_t last_bit) {
     uint64_t bytes=allocation_bitmap_bytes(volume);
-    if (!bytes || first_bit>last_bit || last_bit/8>=bytes) return false;
+    if (!bytes || !bitmap || first_bit>last_bit || last_bit>=volume->cluster_count) return false;
 #if defined(SRVROS_EXFAT_HOST_TEST) && defined(SRVROS_EXFAT_BITMAP_SPAN_OFF)
-    return volume_write(volume,offset,bitmap,volume->cluster_size);
+    uint64_t first=0, end=allocation_bitmap_io_bytes(volume);
 #else
-    uint64_t first=first_bit/8, last=last_bit/8;
-    return volume_write(volume,offset+first,bitmap+first,last-first+1);
+    uint64_t first=first_bit/8, end=last_bit/8+1;
 #endif
+    if(bitmap_transfer(volume,NULL,bitmap,first,end)) return true;
+    volume->write_blocked=true;
+    return false;
 }
 
 static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint64_t count,
@@ -2463,9 +2478,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(bitmap);
         return false;
     }
@@ -2489,7 +2502,7 @@ static bool allocate_contiguous_clusters_impl(struct exfat_volume *volume, uint6
                 for (uint64_t i = 0; i < count; i++) bitmap_set_bit(bitmap, run_start + i);
                 uint32_t first = (uint32_t)(run_start + 2);
                 if ((initialize_fat && !fill_fat_range(volume, first, count, 0xffffffffu)) ||
-                    !write_bitmap_span(volume,bitmap_offset,bitmap,run_start,run_start+count-1)) {
+                    !write_bitmap_span(volume,bitmap,run_start,run_start+count-1)) {
                     /* A failed write blocks further mutation, as before. The
                      * dirty volume must be recovered before it can be reused. */
                     kfree(bitmap);
@@ -2559,9 +2572,7 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(clusters);
         kfree(bitmap);
         return false;
@@ -2591,7 +2602,7 @@ static bool allocate_fragmented_clusters_impl(struct exfat_volume *volume,
             return false;
         }
     }
-    if (!write_bitmap_span(volume,bitmap_offset,bitmap,clusters[0]-2,clusters[count-1]-2)) {
+    if (!write_bitmap_span(volume,bitmap,clusters[0]-2,clusters[count-1]-2)) {
         clear_fat_entries(volume, clusters, count);
         kfree(clusters);
         kfree(bitmap);
@@ -2665,9 +2676,7 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
         return false;
     }
 
-    uint64_t bitmap_offset;
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) ||
-        !volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         kfree(bitmap);
         return false;
     }
@@ -2718,7 +2727,7 @@ static bool free_file_clusters_impl(struct exfat_file *file) {
 #endif
     /* NoFatChain FAT entries are invalid by format; freeing the bitmap is the
      * same ownership publication without rewriting ignored stale cells. */
-    bool ok = write_bitmap_span(volume,bitmap_offset,bitmap,first_bit,last_bit);
+    bool ok = write_bitmap_span(volume,bitmap,first_bit,last_bit);
     kfree(bitmap);
     return ok;
 }
@@ -3613,10 +3622,9 @@ static void check_bitmap_leaks(struct exfat_check_result *result,
  * do not interpret an unreferenced free cluster's old FAT value as ownership. */
 static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *result) {
     struct exfat_volume *volume = &mount->volume;
-    uint64_t bitmap_offset = 0;
     uint64_t bitmap_bytes = allocation_bitmap_bytes(volume);
     uint64_t bitmap_bits = bitmap_bytes * 8;
-    uint64_t seen_bytes = (volume->cluster_count + 7) / 8;
+    uint64_t seen_bytes = bitmap_bytes;
     uint8_t *bitmap = NULL;
     uint8_t *seen = NULL;
     bool ok = true;
@@ -3630,15 +3638,6 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
         check_error(result, mount->mountpoint, "missing allocation bitmap");
         return false;
     }
-    if (volume->allocation_bitmap_size > volume->cluster_size) {
-        check_error(result,mount->mountpoint,"multi-cluster bitmap checking unsupported");
-        return false;
-    }
-    if (!cluster_offset(volume, volume->allocation_bitmap_cluster, &bitmap_offset) || bitmap_bytes == 0) {
-        check_error(result, mount->mountpoint, "allocation bitmap out of range");
-        return false;
-    }
-
     uint64_t io_bytes=allocation_bitmap_io_bytes(volume);
     if(!io_bytes){check_error(result,mount->mountpoint,"unsupported allocation bitmap size");ok=false;goto out;}
     bitmap = kmalloc(io_bytes);
@@ -3648,7 +3647,7 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
         ok = false;
         goto out;
     }
-    if (!volume_read(volume, bitmap_offset, bitmap, io_bytes)) {
+    if (!bitmap_transfer(volume,bitmap,NULL,0,io_bytes)) {
         check_error(result, mount->mountpoint, "could not read allocation bitmap");
         ok = false;
         goto out;
@@ -4457,8 +4456,6 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         clear_mount(mount);
         return false;
     }
-    if (mount->volume.allocation_bitmap_size > mount->volume.cluster_size)
-        mount->volume.write_blocked = true;
     /* Before sidecar recovery or any user mutation, establish allocation
      * ownership. Unsupported or inconsistent media remains available read-only. */
     if (!mount->volume.write_blocked) {
