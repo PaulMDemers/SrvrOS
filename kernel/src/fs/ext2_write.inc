@@ -667,23 +667,25 @@ static bool ext_metadata_changed(const char *path,const struct vfs_metadata *m) 
 }
 
 static bool change(enum operation op,const char *path,const char *to,const uint8_t *data,
-                   uint64_t size,uint64_t mode,bool *retryable,bool *published) {
+                   uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid,
+                   bool *retryable,bool *published) {
     if(!path || length(path)>=SRV_PATH_MAX || size>READ_LIMIT || (!data && size) ||
        ((op==RENAME || op==HARDLINK) && (!to || length(to)>=SRV_PATH_MAX))) return false;
     if(mode==UINT64_MAX) mode=op==MKDIR?0755:0644;
-    if(mode&~0777ull) return false;
+    if((mode&~0777ull) || uid>UINT32_MAX || gid>UINT32_MAX) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(!can_write(v) || v->active || !under(path,v->path) || (to && !under(to,v->path))) continue;
+        if((uid || gid) && !v->credential_mount) break;
         if(reader_busy(path,true) || (to && reader_busy(to,true))) break;
         v->active=true;
         uint8_t *buf=kmalloc(2*v->unit);
         if(buf) ok=op==HARDLINK?add_name(v,path,to,buf):
                     op==RENAME?move_entry(v,path,to,published,buf):
-                              mutate(v,op,path,data,size,mode,0,0,retryable,buf);
+                              mutate(v,op,path,data,size,mode,uid,gid,retryable,buf);
         if(ok) refresh_metadata(v);
         kfree(buf);v->active=false;break;
     }
@@ -692,23 +694,23 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
 }
 static bool write_ext2(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,
                        uint64_t uid,uint64_t gid,bool *retryable) {
-    return !uid && !gid && change(WRITE,path,NULL,data,size,mode,retryable,NULL);
+    return change(WRITE,path,NULL,data,size,mode,uid,gid,retryable,NULL);
 }
 static bool mkdir_ext2(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
-    return !uid && !gid && change(MKDIR,path,NULL,NULL,0,mode,NULL,NULL);
+    return change(MKDIR,path,NULL,NULL,0,mode,uid,gid,NULL,NULL);
 }
 static bool hardlink_ext(const char *from,const char *to) {
-    return change(HARDLINK,from,to,NULL,0,0,NULL,NULL);
+    return change(HARDLINK,from,to,NULL,0,0,0,0,NULL,NULL);
 }
 static bool symlink_ext(const char *target,const char *path) {
     if(!target || !*target || length(target)>=SRV_PATH_MAX) return false;
-    return change(SYMLINK,path,NULL,(const uint8_t *)target,length(target),0777,NULL,NULL);
+    return change(SYMLINK,path,NULL,(const uint8_t *)target,length(target),0777,0,0,NULL,NULL);
 }
-static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,NULL,NULL); }
-static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,NULL,NULL); }
-static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,NULL,NULL); }
+static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,0,0,NULL,NULL); }
+static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,0,0,NULL,NULL); }
+static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,0,0,NULL,NULL); }
 static bool replace_ext2(const char *path,const char *to,bool *published) {
-    return published && change(RENAME,path,to,NULL,0,0,NULL,published);
+    return published && change(RENAME,path,to,NULL,0,0,0,0,NULL,published);
 }
 
 static int64_t stream_new(struct volume *v,char *path,unsigned mode,uint64_t uid,uint64_t gid) {

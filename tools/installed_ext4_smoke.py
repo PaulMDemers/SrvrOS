@@ -57,7 +57,12 @@ def verify_signin(out, args):
             vm.finish()
         signin.copy_esp(stage / 'image.img', disk)
         with signin.VM(disk, out, 'signin', args, 'local', fs='ext4') as vm:
-            vm.attempt('alpha', signin.PASSWORDS['alpha'], 1001, diagnostic=False)
+            vm.attempt('alpha', signin.PASSWORDS['alpha'], 1001, diagnostic=False,
+                       session=lambda session: session.session_files('alpha', 1001, setup=True))
+            vm.finish()
+        with signin.VM(disk, out, 'signed-in-reboot', args, 'local', fs='ext4') as vm:
+            vm.attempt('alpha', signin.PASSWORDS['alpha'], 1001, diagnostic=False,
+                       session=lambda session: session.session_files('alpha', 1001))
             vm.finish()
         _, data = proof.partitions(disk)
         volume = Path(tmp) / 'login.ext4'
