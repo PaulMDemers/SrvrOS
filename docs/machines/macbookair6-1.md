@@ -1,5 +1,63 @@
 # MacBookAir6,1 — local bring-up
 
+## Native GNU compiler bootstrap
+
+Branch `device/macbookair6-1/gnu-bootstrap` starts at `c36849b3f` with
+Ports `63d048a28`. Work on the GCC port in `codex/gnu-bootstrap` and
+the matched OS guest harness. Replace host-generated instruction and
+collector tables with in-session source generation, then build and probe
+the front ends in an offline Q35 guest. Use disposable workspace copies.
+Keep physical media and the confirmed developer image unchanged.
+
+### Q35 compiler trials on December 24
+
+Use the 3 GiB Q35/KVM guest with networking disabled. The read-only
+boot image is the guest build below with SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The disposable source volume starts at OS `aa65de743`, Apps `6815962d0`,
+Widgets `290014624` and Ports `96d317dd7` (same tree as `63d048a28`).
+The host supplied the changed recipes and cached Binutils 2.24 release
+archive. A preparation boot copied and compared the recipes, then
+removed the old GCC generated source archive and its manifest. The
+volume had no installed tools. This tests the updated recipes on the
+previously verified SDK, without a new GitHub checkout or USB write.
+
+The first clean installation passed the GCC and G++ application tests.
+GNU as then ran out of memory assembling a large GCC unit. Relinking
+with the developer heap got past that unit, but partial links were slow.
+The live Binutils port now uses that heap and writes through SrvrOS
+file descriptors without committing the entire output at each stdio
+buffer boundary. A second installation reached the final links.
+Selecting GCC's portable bitmap counter and GNU C99 for the SrvrOS
+launchers let the second compiler finish and pass the probes in that
+same session. Both filesystems checked clean after the manual retry.
+
+### Unattended bootstrap and readback
+
+The final run used [SrvrPorts #32](https://github.com/PaulMDemers/SrvrPorts/pull/32)
+at `6d31fd3fe1cbea6323cf54851ac2b135bd75a406`. All eleven changed live
+inputs on the guest disk matched that commit byte for byte. The standard
+[package harness](../../tools/portkit/README.md) ran with
+`--kvm --suite bootstrap --cached` from 07:07 to 07:51 local time.
+
+* The first boot built Binutils, SQLite, zlib, Python, Byacc and Awk.
+  TinyCC built the generators and GCC 4.2.4. The new GCC compiled the
+  same 325 C sources using GNU as and ld, including the C++ front end.
+  The second compiler passed the multi-file C, C++ template, vector and
+  GNU-linked C checks and reported `GCC_STAGE2_OK`.
+* The second boot checked receipts, ran the Python debugger and used
+  the installed first compiler to build and run new C and C++ programs
+  on the persistent workspace. The second compiler stayed in RAM.
+* The third boot ran the saved programs and printed `GCC_NATIVE_42` and
+  `CXX_VECTOR_42`. All three guest disk checks reported zero errors.
+  The host verified the exFAT volume and installed file digests.
+  The harness reported `SRVRPORTS_GUEST_OK`.
+
+Host checks passed for `make test-portkit check-docs`, the Awk smoke
+test, GCC manifests, drivers and live sources, and live Binutils. The
+GCC host test compares selected newly generated files with the reference
+snapshot and checks both compiler passes against the offline unit list.
+
 ## Persistent kernel build cache
 
 Branch `device/macbookair6-1/persistent-build-cache` starts at `5ed78897e`
