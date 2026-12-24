@@ -1240,3 +1240,85 @@ python3 tools/pro121_hybrid_trial.py --replay \
   ../hardware-macbookpro12-1/hybrid-7ccfd60833f6eb64/session-0006635a117e873b-00 \
   7ccfd60833f6eb64
 ```
+
+### Recorded desktop damage replay
+
+The `srvros.pro121-select=damage` diagnostic uses the ordered physical
+rectangles of the fourth-tier session `000663519677c4da-00`. The
+[fixture verifier](../../tools/pro121_damage.py) checks the archived
+receipt and hashes, reruns the original desktop decoder and reconstructs
+625 updates from 933 rectangles. The remaining-rectangle counter in
+each upload identifies boundaries. Timestamp gaps and strip counts
+are unnecessary for grouping. The fixture contains geometry and
+independent expected coverage only. It excludes pixels, input events
+and timing. The trial uses generated pixels with a distinct 16-bit
+generation for each change and different sentinels for each slot.
+
+Begin with the captured full repaint. Append all rectangles of an
+update to both slots, then consume only the selected slot. Alternate
+slots starting with zero. After the last recorded update, drain the
+remaining damage in slot 1. Both slots thus receive 313 updates.
+Run the entire sequence once with hybrid tracking, restore both
+patterns after the stress cases and repeat with whole tiles. The
+fixed order preserves dependencies across the trace. Timing on one
+boot can include order and thermal effects. These are CPU costs for a
+prepared raster, with no claim about real presentation or input latency.
+
+The independent scanline unions predict these counts of 64-byte
+lines, including pending damage. The fragmented group includes every
+recorded update containing two or more rectangles.
+
+| Recorded group | Updates | Hybrid lines | Whole-tile lines | Bytes avoided |
+| --- | ---: | ---: | ---: | ---: |
+| One rectangle | 480 | 38,079,628 | 40,501,184 | 154,979,584 |
+| Multiple rectangles | 145 | 7,133,818 | 7,706,048 | 36,622,720 |
+| All recorded | 625 | 45,213,446 | 48,207,232 | 191,602,304 |
+| All plus final drain | 626 | 45,213,674 | 48,207,872 | 191,628,672 |
+
+The largest captured partial rectangle covered 65.17% of the panel.
+Including previous damage, the largest selective footprint needed
+204,096 lines (79.725% of the image). The analysis groups selective
+work by the percentage of lines needed inside touched tiles. The
+bucket label gives the inclusive lower bound. Of 623 selective
+updates, 28 needed every line in the touched tiles. The initial full
+repaint and its catch-up are reported separately.
+
+Each sweep also includes four **synthetic** pressure cases, each
+followed by a drain on the other slot. They do not count toward the
+recorded totals. Sixteen horizontal bands cover the full image
+without triggering the single-rectangle full-repaint rule.
+
+| Stress case | Rectangles | Hybrid lines per slot | Touched tiles |
+| --- | ---: | ---: | ---: |
+| Top 1,440 rows | 1 | 230,400 | 3,600 |
+| Eight vertical strips with 16-pixel gaps | 8 | 243,200 | 4,000 |
+| All but the last row | 1 | 255,840 | 4,000 |
+| Sixteen bands of 100 rows | 16 | 256,000 | 4,000 |
+
+The kernel checks expected counts, lease continuity, all pixels and
+padding at every update. It retains the 250 ms guard including source
+preparation and verification. The Q35 harness allows 360 seconds per
+disposable guest for the 1,272-step workload. Its independent reader
+copies only flushed lines. The native profile still uses two CPU
+inventories, four mapping walks and a sealed ring. Neither private
+buffer is bound. No GPU wake, reset, reader retirement, VT-d change
+or live scanout is part of the replay.
+
+Run sequentially from the SrvrOS checkout. The source archive check
+requires this machine's external evidence directory. The host and
+guest fixture tests work without the external desktop session.
+
+```sh
+python3 tools/pro121_damage.py ../hardware-macbookpro12-1
+make test-pro121-damage
+make pro121-damage
+make vm-pro121-damage
+release=$(python3 tools/pro121_damage_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --damage
+```
+
+Replay the matching archived snapshots after the native return.
+
+```sh
+python3 tools/pro121_damage_trial.py --replay SESSION_DIRECTORY RELEASE
+```

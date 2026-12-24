@@ -114,12 +114,17 @@ _Noreturn void pro121_held_vm_start(void) {
             unsigned expected=cut<=7?MODEL_LINE_START+cut-1:SEL_TOTAL;
 #ifdef SRVROS_PRO121_PATHS
             if(cut>=10) {
+#ifdef SRVROS_PRO121_DAMAGE
+                expected=cut==10?SEL_STEPS+1:cut==11?2:1;
+                if(cut==12)assert(sel.step[1].whole && !sel.pending.full[0] && sel.pending.full[1]);
+#else
                 expected=cut==10?3:12;
 #ifdef SRVROS_PRO121_HYBRID
                 if(cut==12) {
                     expected=17;
                     assert(sel.step[17].whole && sel.pending.full[0] && !sel.pending.full[1]);
                 }
+#endif
 #endif
                 assert(!path_active && sel.failed && sel.step[expected].rows==2 &&
                        sel.step[expected].flushed && sel.step[expected].flushed<44124);
@@ -151,7 +156,16 @@ _Noreturn void pro121_held_vm_start(void) {
            t.phase==6 && frees==6 && t.returned==6 && pair_retired(&t) && pair.restored==8320);
 #ifdef SRVROS_PRO121_SELECT
     assert(sel.done==SEL_TOTAL && !sel.failed && select_seen==SEL_TOTAL);
-#ifdef SRVROS_PRO121_BALANCED
+#ifdef SRVROS_PRO121_DAMAGE
+    assert(!path_active && !sel.pending.full[0] && !sel.pending.full[1]);
+    assert(SEL_TOTAL==1272 && sel.step[1].whole && !sel.step[632].whole);
+    for(unsigned i=0;i<SEL_STEPS;i++) {
+        const struct sel_step *a=sel.step+i,*b=a+SEL_STEPS;
+        assert(a->precise && !b->precise && a->flushed<=b->flushed &&
+               a->tiles==b->tiles && a->rows==b->rows);
+    }
+    stop(16,"PASS 1272 damage updates, two policies, six returns\n");
+#elif defined(SRVROS_PRO121_BALANCED)
     assert(SEL_COMPARE==378);
     for(unsigned i=0;i<SEL_COMPARE;i++)
         assert(sel.step[i].precise==(i%36>=9 && i%36<27));

@@ -233,6 +233,26 @@ static void negative(const char *mode) {
 }
 #ifdef SRVROS_PRO121_SELECT
 static void check_selective(void) {
+#ifdef SRVROS_PRO121_DAMAGE
+    assert(sel.done==1272 && !sel.failed && !sel_trial(&t));
+    assert(!sel.pending.full[0] && !sel.pending.full[1]);
+    unsigned rectangles=0,fragmented=0;
+    for(unsigned i=0;i<SEL_STEPS;i++) {
+        const struct sel_step *a=&sel.step[i],*b=a+SEL_STEPS;
+        assert(a->precise && !b->precise && !b->whole && a->lines<=b->lines &&
+               a->tiles==b->tiles && a->rows==b->rows);
+        if(i<625) {
+            rectangles+=sel_count(i);
+            fragmented+=sel_count(i)>1;
+        }
+    }
+    assert(rectangles==933 && fragmented==145);
+    assert(sel.step[1].whole && sel.step[628].lines==243200 && sel.step[628].tiles==4000);
+    assert(sel.step[630].lines==255840 && sel.step[631].lines==255840);
+    assert(!sel.step[632].whole && sel.step[632].lines==256000);
+    for(unsigned j=0;j<SEL_WORDS;j++)assert(!sel.version[j]);
+    puts("PASS 625 updates, 933 rectangles, 145 fragmented updates, four pressure cases, two policies");
+#else
     static const unsigned counts[9][2]={{48,8},{94,12},{99,15},{44124,767},{46510,784},
         {45898,778},{0,0},{256000,4000},{256000,4000}};
 #ifdef SRVROS_PRO121_HYBRID
@@ -330,6 +350,7 @@ static void check_selective(void) {
 #endif
     printf("PASS selective CPU coverage, %u updates, 512 rectangle unions and independent slots\n",
            (unsigned)SEL_TOTAL);
+#endif
 }
 #endif
 

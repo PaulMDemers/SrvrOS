@@ -3,7 +3,22 @@
 #if !defined(SRVROS_PRO121_PUBLISH) || !defined(SRVROS_PRO121_CACHE_INVENTORY)
 #error Selective publication requires both passive checks
 #endif
-enum { SEL_STEPS=9, SEL_TILES=4000, SEL_WORDS=4096000 };
+enum { SEL_TILES=4000, SEL_WORDS=4096000 };
+struct sel_rect { unsigned x,y,w,h; };
+#ifdef SRVROS_PRO121_DAMAGE
+#if !defined(SRVROS_PRO121_HYBRID) || !defined(SRVROS_PRO121_PATHS)
+#error Recorded damage requires both complete update paths
+#endif
+static const struct {
+    unsigned lines,tiles,rows,full,count;
+    struct sel_rect rect[16];
+} sel_trace[]={
+#include "pro121_damage.inc"
+};
+enum { SEL_STEPS=sizeof(sel_trace)/sizeof(sel_trace[0]), SEL_TOTAL=2*SEL_STEPS };
+_Static_assert(SEL_STEPS==636,"wrong damage trace length");
+#else
+enum { SEL_STEPS=9 };
 #ifdef SRVROS_PRO121_BALANCED
 /* First pair warms up the exact workload. Pairs 1..20 alternate BA/AB. */
 enum { SEL_PAIRS=21 };
@@ -19,7 +34,7 @@ enum { SEL_TOTAL=SEL_COMPARE+6 };
 #else
 enum { SEL_TOTAL=SEL_COMPARE };
 #endif
-struct sel_rect { unsigned x,y,w,h; };
+#endif
 struct sel_step {
     unsigned lines,tiles,flushed;
 #ifdef SRVROS_PRO121_PATHS
@@ -43,8 +58,12 @@ static struct {
     struct sel_step step[SEL_TOTAL];
     unsigned done;
     bool failed;
-    /* Reference raster. One version byte per pixel, no device address. */
+    /* Reference raster. Keep distinct generations above 255 in a long trace. */
+#ifdef SRVROS_PRO121_DAMAGE
+    uint16_t version[SEL_WORDS];
+#else
     uint8_t version[SEL_WORDS];
+#endif
 } sel;
 
 #ifdef SRVROS_PRO121_HYBRID
@@ -66,6 +85,17 @@ static bool sel_add(struct sel_damage *d,struct sel_rect r) {
 }
 
 #endif
+
+#ifdef SRVROS_PRO121_DAMAGE
+static unsigned sel_count(unsigned step) {
+    return sel_trace[step%SEL_STEPS].count;
+}
+
+static struct sel_rect sel_rect_at(unsigned step,unsigned i) {
+    return sel_trace[step%SEL_STEPS].rect[i];
+}
+#else
+static unsigned sel_count(unsigned step) { (void)step;return 3; }
 
 /* Cursor straddling both tile axes and a band boundary, clipped
  * corners, overlapping window positions, reversal, catch-up, no-op,
@@ -91,7 +121,13 @@ static struct sel_rect sel_rect_at(unsigned step,unsigned i) {
     return sel_updates[step%SEL_STEPS][i];
 }
 
+#endif
+
 static bool sel_mark(unsigned step) {
+#ifdef SRVROS_PRO121_DAMAGE
+    if(sel_count(step)>16)return false;
+    unsigned version=step%SEL_STEPS==SEL_STEPS-2?0:step%SEL_STEPS+1;
+#else
     /* Every balanced sweep starts and finishes with the baseline raster.
      * Reuse the same version bytes in both orders, even past step 255. */
 #ifdef SRVROS_PRO121_BALANCED
@@ -102,7 +138,8 @@ static bool sel_mark(unsigned step) {
 #else
     unsigned version=step==SEL_TOTAL-2?0:step+1;
 #endif
-    for(unsigned i=0;i<3;i++) {
+#endif
+    for(unsigned i=0;i<sel_count(step);i++) {
         struct sel_rect r=sel_rect_at(step,i);
         if(!r.w)continue;
 #ifndef SRVROS_PRO121_PATHS
@@ -130,7 +167,11 @@ static bool sel_live(struct private_trial *t,unsigned slot,const struct scanout_
 static bool sel_update(struct private_trial *t,unsigned step,const struct scanout_memory_cpu leases[3]) {
     unsigned k=step%SEL_STEPS,slot=k%2;
     unsigned sweep=step/SEL_STEPS;
+#ifdef SRVROS_PRO121_DAMAGE
+    bool precise=sweep==0;
+#else
     bool precise=step>=SEL_COMPARE || ((sweep%2)^(sweep/2%2));
+#endif
     if(step>=SEL_TOTAL || step!=sel.done || !sel_live(t,slot,leases))return false;
     volatile uint32_t *p[3];
     for(unsigned i=0;i<3;i++) {
@@ -195,8 +236,15 @@ static bool sel_update(struct private_trial *t,unsigned step,const struct scanou
     for(unsigned i=1200*1024;i<1360*1024;i++)if(p[2][i])return false;
     r->end=now(NULL);
 #ifdef SRVROS_PRO121_PATHS
-    if(r->end-prepare>250000 || r->marked<r->begin || r->fenced<r->marked ||
-       (sweep && step<SEL_COMPARE && (r->tiles!=sel.step[k].tiles || r->rows!=sel.step[k].rows)))return false;
+    if(r->end-prepare>250000 || r->marked<r->begin || r->fenced<r->marked)return false;
+#ifdef SRVROS_PRO121_DAMAGE
+    /* Independent expected unions include damage still pending for this slot. */
+    if(r->whole!=(precise && sel_trace[k].full) || r->tiles!=sel_trace[k].tiles ||
+       r->rows!=sel_trace[k].rows || r->flushed!=r->lines ||
+       r->lines!=(precise?sel_trace[k].lines:64*r->tiles))return false;
+#else
+    if(sweep && step<SEL_COMPARE && (r->tiles!=sel.step[k].tiles || r->rows!=sel.step[k].rows))return false;
+#endif
 #else
     if(r->marked<r->begin || r->filled<r->marked || r->fenced<r->filled ||
        (sweep && (r->lines!=sel.step[k].lines || r->tiles!=sel.step[k].tiles)))return false;
@@ -231,7 +279,19 @@ static bool sel_trial(struct private_trial *t) {
 
 #ifndef PRO121_PRIVATE_TEST
 static void sel_report(bool ok) {
-#ifdef SRVROS_PRO121_PATHS
+#ifdef SRVROS_PRO121_DAMAGE
+    /* Keep both complete ordered traces in the bounded workspace snapshot.
+     * Times following begin are relative to it, in microseconds. */
+    console_printf("pro121-damage: complete=%u steps=%u recorded=625 stress=4 device_reads=0 grants=0\n",
+        (uint64_t)(ok && !sel.failed && sel.done==SEL_TOTAL),(uint64_t)sel.done);
+    for(unsigned i=0;i<sel.done;i++) {
+        const struct sel_step *r=&sel.step[i];
+        console_printf("p121d: %u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            (uint64_t)i,(uint64_t)(i%2),(uint64_t)(r->whole?2:r->precise),
+            (uint64_t)r->flushed,(uint64_t)r->tiles,(uint64_t)r->rows,
+            r->begin,r->marked-r->begin,r->fenced-r->begin,r->end-r->begin);
+    }
+#elif defined(SRVROS_PRO121_PATHS)
 #ifdef SRVROS_PRO121_HYBRID
 #define PATH_TAG "pro121-hybrid: "
 #else

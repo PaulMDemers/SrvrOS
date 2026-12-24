@@ -9,6 +9,9 @@ if [[ ${1:-} == --select ]]; then dir=build/pro121-select-vm; fi
 if [[ ${1:-} == --balance ]]; then dir=build/pro121-balance-vm; fi
 if [[ ${1:-} == --paths ]]; then dir=build/pro121-paths-vm; fi
 if [[ ${1:-} == --hybrid ]]; then dir=build/pro121-hybrid-vm; fi
+# Bound the VM process separately for the longer 1,272-update RAM fixture.
+guest_limit=120
+if [[ ${1:-} == --damage ]]; then dir=build/pro121-damage-vm; guest_limit=360; fi
 memory=512M
 pair=0
 if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
@@ -56,7 +59,7 @@ trial() {
     local cpus=$1 expected=$2 marker=$3 status=0
     cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
     cp "$tmp/table" "$tmp/ggtt"
-    timeout 120 qemu-system-x86_64 -machine "$machine" "${accel[@]}" -smp "$cpus" -m "$memory" \
+    timeout "$guest_limit" qemu-system-x86_64 -machine "$machine" "${accel[@]}" -smp "$cpus" -m "$memory" \
         -nodefaults -device VGA -display none -nic none -no-reboot \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
         -drive if=pflash,format=raw,file="$tmp/vars" \
@@ -193,15 +196,17 @@ if [[ $dir == build/pro121-pat-vm ]]; then
     done
     exit 0
 fi
-if [[ $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm || $dir == build/pro121-hybrid-vm ]]; then
+if [[ $dir == build/pro121-damage-vm || $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm || $dir == build/pro121-hybrid-vm ]]; then
     cuts=(0 1 2 3 4 5 6 7 8 9)
     if [[ $dir == build/pro121-paths-vm ]]; then cuts+=(a b); fi
-    if [[ $dir == build/pro121-hybrid-vm ]]; then cuts+=(a b c); fi
+    if [[ $dir == build/pro121-hybrid-vm || $dir == build/pro121-damage-vm ]]; then cuts+=(a b c); fi
     for cut in "${cuts[@]}"; do
         sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
         mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
         echo "selective case $cut"
-        if [[ $cut == 0 && $dir == build/pro121-hybrid-vm ]]; then
+        if [[ $cut == 0 && $dir == build/pro121-damage-vm ]]; then
+            trial 1 33 'PASS 1272 damage updates, two policies, six returns'
+        elif [[ $cut == 0 && $dir == build/pro121-hybrid-vm ]]; then
             trial 1 33 'PASS 378 paired updates, six hybrid transitions, six returns'
         elif [[ $cut == 0 && $dir == build/pro121-paths-vm ]]; then
             trial 1 33 'PASS 378 complete updates, both slots, six returns'

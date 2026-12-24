@@ -21,11 +21,16 @@ static bool path_held(void) {
     if(!c || !sel_live(c->trial,c->slot,c->leases))return false;
     ++c->record->rows;
 #ifdef PRO121_SELECT_MODEL
+#ifdef SRVROS_PRO121_DAMAGE
+    if(c->record->rows==2 && ((select_cut==10 && sel.done==SEL_STEPS+1) ||
+       (select_cut==11 && sel.done==2) || (select_cut==12 && sel.done==1)))return false;
+#else
 #ifdef SRVROS_PRO121_HYBRID
     if(select_cut==12 && sel.done==17 && c->record->rows==2)return false;
 #endif
     if(c->record->rows==2 && ((select_cut==10 && sel.done==3) ||
                               (select_cut==11 && sel.done==12)))return false;
+#endif
 #endif
     return true;
 }
@@ -114,7 +119,7 @@ static bool path_run(struct private_trial *t,unsigned slot,const struct scanout_
     bool ok=true;
     uint64_t tiles=0;
     r->begin=now(NULL);
-    for(unsigned i=0;i<3;i++) {
+    for(unsigned i=0;i<sel_count(sel.done);i++) {
         struct sel_rect d=sel_rect_at(sel.done,i);
         if(!d.w)continue;
         if(!(r->precise?sel_add(&sel.pending,d):

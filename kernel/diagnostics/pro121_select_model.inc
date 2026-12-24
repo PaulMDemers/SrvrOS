@@ -1,7 +1,10 @@
 /* Q35-only simulated consumer. No implicit propagation of CPU stores.
  * Start from the last independently checked full-image generation. */
 static unsigned select_cut,select_seen;
-#ifdef SRVROS_PRO121_BALANCED
+#ifdef SRVROS_PRO121_DAMAGE
+/* The trace starts with hybrid, including a full catch-up on slot 1. */
+enum { MODEL_LINE_START=0 };
+#elif defined(SRVROS_PRO121_BALANCED)
 /* Inject faults during the first reversed pair after warm-up. */
 enum { MODEL_LINE_START=18 };
 #else
