@@ -5,21 +5,43 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## December 23 checked FAT12 trial
 
+**All three physical file writes survived a clean restart.** Release
+`da4416656c7dee1b` at `5896d8ad5` passed both exact-stage VM paths.
+On the Air, session `session-000663591a30819f-00` created a fresh 42-byte
+file on each spare. SrvrOS discarded cached data, remounted and compared
+each file. Ubuntu independently matched all three format-specific payloads
+using read-only mounts. The three spares and separate exFAT workspace
+passed offline UDisks checks and were left unmounted.
+
+| Drive | Path this boot | Native evidence |
+| --- | --- | --- |
+| FAT12, 480 MiB | `/usb1` | 14 writes across 12 sectors, 5 checkpoints, `flush=0` |
+| FAT32, 29.3 GiB | `/usb2` | `flush=1` and exact readback |
+| exFAT, 230.6 GiB | `/usb3` | `flush=1` and exact readback |
+
+The FAT12 trial verified the private pre-boot backup and used a single
+temporary writable view of the 2,880-sector filesystem. Ordinary access
+to this UDisk stays read-only. No durability claim covers power loss.
+All three volumes reached safe eject and Home closed the media service.
+The automatic collector flagged 21 Wi-Fi receive drops with no lease
+loss. The zero-drop Wi-Fi check failed. The USB checks passed independently.
+
+The changed Ubuntu boot ID, one new session, six archive hashes, EFI
+trace, installed pair and retained recovery `ae7b5048c0683033` verified.
+Ubuntu remains the default with no pending one-shot selection. The
+installed SrvrOS release is a diagnostic image. Keep its test files
+in place. Local evidence is in `evidence/usb-hotplug/usb-readback-20261223`
+and `evidence/automatic/20261223-224751-da4416656c7dee1b` beside the checkout.
+The installed release is archived under `recovery/da4416656c7dee1b`.
+
+### Preparation and scope
+
 The Ubuntu launcher refused `b6689b2d8def8a14` before installation.
 The 480 MiB spare rejected every cache command with 05/24/00, including
 one sector, the entire FAT12 extent and the 16-byte form. Both MODE SENSE
 requests returned a descriptor without a cache page. TEST UNIT READY
 succeeded. Neither readiness nor Linux's write-through assumption proves
-power-loss durability. The boot ID and installed releases are unchanged.
-
-The next question is whether one new file survives a clean restart on
-each of the three drives. Scope is the dedicated trial kernel, checker,
-launcher and disposable transport tests. Back up the complete 2,880-sector
-FAT12 filesystem locally before boot. Restrict the temporary write path to
-the identified, unmounted FAT12 spare, compare each sector directly and
-return to read-only access before leaving the worker. Keep normal kernels
-and the other drives on the existing flush policy. Stop on any readback
-failure. Retain the files for independent read-only verification in Ubuntu.
+power-loss durability. That refusal left the installed releases unchanged.
 
 The host fixture passed lease denial, sector and extent limits, mismatch,
 failed-write quarantine and access revocation with sanitizers. The disposable
@@ -28,7 +50,7 @@ checked the FAT12 writes across five checkpoints. FAT12 reported `flush=0`,
 the larger disks reported `flush=1`, and the disk checks passed. Normal
 flush, preexisting filename and wrong-device rehearsals also passed.
 The last two preserved all four disk hashes. The checklist opened in Text.
-No native acceptance follows from the simulated results.
+The physical results above came from the subsequent attended run.
 
 ## December 23 USB cache commands
 
@@ -39,8 +61,7 @@ sense 05/24/00 for the same all-zero arguments. This reproduces a
 barrier failure before the first file creation. The missing exit log
 prevents a direct attribution of the earlier halt.
 
-The next question on this branch is which cache command the FAT12
-device can honor. Scope covers USB bulk storage, removable admission,
+The cache probe tested which command this FAT12 device can honor. Scope covers USB bulk storage, removable admission,
 the isolated three-drive trial and fault tests. Keep the workspace and
 other spares on their existing barriers. Do not recover from an
 ambiguous write by retrying it. At `origin/main` `a26ab96ac` no other
@@ -52,7 +73,7 @@ support never grants write access. The host fixture covers the observed
 rejection, all four command forms, full range coverage, mismatched firmware,
 unavailable flushes and quarantine after publication. The matched VM passed
 the three-drive trial, both refusal controls and eject/reinsert persistence.
-These are simulated results. Check the real cache responses before boot.
+The launcher subsequently checked the physical cache responses before boot.
 The current recovery and the failed trial are both archived locally.
 
 ## December 23 removable writes
@@ -116,12 +137,8 @@ The updated shutdown report retained the trial step and count in QEMU.
 The three-drive rehearsal reported three verified files. Mismatched
 identity and existing-file cases reported their distinct refusal steps
 and kept all four image hashes unchanged. Host storage and media
-retirement checks passed. The new report has no physical result yet.
-
-Do not repeat the installed trial. Check whether each spare accepts
-SYNCHRONIZE CACHE before a new run. Preserve the flush requirement,
-the separate workspace and the existing-file refusal. Physical writes
-and clean shutdown with writable spares remain unverified.
+retirement checks passed. The [subsequent physical trial](#december-23-checked-fat12-trial)
+used the restricted FAT12 path. The original failed session remains archived.
 
 ## December 23 USB hub and media discovery
 
