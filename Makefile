@@ -2725,6 +2725,7 @@ interrupt-smoke: $(IMAGE) $(EXFAT_IMAGE) test-core
 usb-hotplug-smoke: all
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree monitor
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree writes
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop

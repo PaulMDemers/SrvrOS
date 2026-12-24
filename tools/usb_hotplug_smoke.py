@@ -43,6 +43,8 @@ def tree_devices(folder, disk):
     create(fat12, 12)
     # The small stick exposes more sectors than its FAT12 BPB describes.
     with fat12.open("r+b") as stream:
+        stream.seek(32)
+        stream.write(struct.pack("<I", 2880))
         stream.truncate(480*1024*1024)
     create(fat32, 32)
     partition(fat32, folder/"card.img", 0x0c)
@@ -67,31 +69,77 @@ def tree_devices(folder, disk):
                            for p in (fat12, work, disk, folder/"card.img")}
 
 
-def eject(command, wait, path):
-    marker = f"eject {path} state=5"
-    if marker not in command("eject "+path):
-        wait(marker)
+def eject(command, path):
+    # The worker can finish just after the prompt, even in the same
+    # serial packet. Match the complete response in a single receive loop.
+    command("eject "+path, f"eject {path} state=5")
 
 
 def check_monitor_tree(boot, command, wait):
     assert "workspace: ready" not in boot and "usb-media: inserted" not in boot
     assert "mount snapshot entries=6 legacy=ok" in command("run /sysabi --mounts")
-    if "path=/usb4 state=" not in command("usbmedia"):
-        wait("path=/usb4 state=", 60)
+    initial = command("usbmedia")
+    if "path=/usb4 state=" not in initial:
+        wait("path=/usb4 state=", 60, prefix=initial)
     rows = command("usbmedia")
     paths = re.findall(r"path=(/usb[0-9]+) state=([12])", rows)
-    assert sorted(state for _, state in paths)==["1","2","2","2"], rows
+    assert sorted(state for _, state in paths)==["1"]*4, rows
     for path, _ in paths:
-        eject(command, wait, path)
+        eject(command, path)
     print("PASS bare monitor discovery on demand and four ejections")
 
 
-def check_tree(boot, command, wait, remove, add):
+def write_tree(found, command, wait, remove, add):
+    command("run /fat/bin/sh"," $ ")
+    for kind, path in found.items():
+        command(f"echo initial-content > {path}/proof.txt"," $ ")
+        assert "\ninitial-content\n" in command(f"cat {path}/proof.txt"," $ ")
+        command(f"echo proof-{kind} > {path}/proof.txt"," $ ")
+        assert f"\nproof-{kind}\n" in command(f"cat {path}/proof.txt"," $ ")
+    command("exit")
+    devices = [("fat12","small","1.4.2"), ("fat32","card","3"), ("exfat","large","2")]
+    for number, (kind, name, port) in enumerate(devices, 4):
+        eject(command, found[kind])
+        remove(name+"stick")
+        add("usb-storage","new"+name,port,drive=name)
+        path = f"/usb{number}"
+        wait(f"path={path} state=1",60)
+        assert "type="+kind+" " in command("df "+path)
+        assert f"\nproof-{kind}\n" in command("cat "+path+"/proof.txt")
+        command("run /fat/bin/sh"," $ ")
+        command(f"echo reinserted > {path}/again.txt"," $ ")
+        assert "\nreinserted\n" in command(f"cat {path}/again.txt"," $ ")
+        command("exit")
+        eject(command, path)
+    assert "state=ready" in command("workspace status")
+    assert "unmounted" in command("workspace unmount")
+    print("PASS three writable spares, persistence across eject and reinsertion")
+
+
+def check_written_images(folder, originals):
+    work = folder/"work.img"
+    assert digest(work)==originals[work]
+    small = folder/"fat12.img"
+    with small.open("rb") as f:
+        f.seek(1440*1024)
+        assert all(chunk==bytes(len(chunk)) for chunk in iter(lambda:f.read(1024*1024),b""))
+    card = folder/"fat32.img"
+    with (folder/"card.img").open("rb") as f, card.open("wb") as target:
+        f.seek(2048*512)
+        shutil.copyfileobj(f,target)
+    for kind, image in (("fat12",small), ("fat32",card)):
+        subprocess.run(["fsck.fat","-n",image],check=True)
+        assert subprocess.check_output(["mtype","-i",image,"::proof.txt"])==f"proof-{kind}\n".encode()
+        assert subprocess.check_output(["mtype","-i",image,"::again.txt"])==b"reinserted\n"
+    print("PASS FAT checks, FAT12 tail and workspace unchanged")
+
+
+def check_tree(boot, command, wait, remove, add, writes):
     # Boot logging can interleave with the first publication. Observe
     # the worker through its actual mount results.
     assert "workspace: ready at /work/srvros-work" in boot
     if "path=/usb3 state=" not in boot:
-        wait("path=/usb3 state=", 60)
+        wait("path=/usb3 state=", 60, prefix=boot)
     rows = command("usbmedia")
     paths = re.findall(r"path=(/usb[0-9]+) state=([12])", rows)
     assert len(paths)==3, rows
@@ -100,11 +148,13 @@ def check_tree(boot, command, wait, remove, add):
     for path, state in paths:
         info = command("df "+path)
         kind = re.search(r"type=(fat12|fat32|exfat) ", info)
-        assert kind and state=="2" and "mode=ro" in info, info
+        assert kind and state=="1" and "mode=rw" in info, info
         found[kind[1]] = path
     assert set(found)=={"fat12","fat32","exfat"}, found
     for kind in ("fat12","fat32"):
         assert "nested" in command(f"cat {found[kind]}/NEST/Long File Name.txt")
+    if writes:
+        return write_tree(found, command, wait, remove, add)
     old = found["fat12"]
     remove("smallstick")
     remove("inner")
@@ -114,11 +164,11 @@ def check_tree(boot, command, wait, remove, add):
     add("usb-hub","newhub","1.4")
     wait("attached=1")
     add("usb-storage","newstick","1.4.2",drive="small")
-    wait("path=/usb4 state=2", 45)
+    wait("path=/usb4 state=1", 45)
     assert "nested" in command("cat /usb4/NEST/Long File Name.txt")
     assert "unknown USB volume" in command("eject "+old)
     for path in ("/usb4", found["fat32"], found["exfat"]):
-        eject(command, wait, path)
+        eject(command, path)
     assert "unmounted" in command("workspace unmount")
     assert "mount snapshot entries=6 legacy=ok" in command("run /sysabi --mounts")
     print("PASS boot media, workspace isolation, nested hub replacement, stale eject and clean release")
@@ -127,7 +177,7 @@ def check_tree(boot, command, wait, remove, add):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
@@ -150,7 +200,7 @@ def main():
         with volume.open("wb") as f:
             f.truncate(32*1024*1024)
         # A small cluster reproduces the large spare's multi-cluster
-        # allocation bitmap and consequent read-only admission.
+        # allocation bitmap.
         geometry = ["-c", "512"] if args.tree else []
         subprocess.run(["mkfs.exfat", *geometry, "-L", "TEST", str(volume)],
                        check=True, stdout=subprocess.DEVNULL)
@@ -158,7 +208,7 @@ def main():
         partition(volume, disk, 7)
         if args.tree:
             uuid, devices, originals = tree_devices(folder, disk)
-            options = f" srvros.workspace-volume={uuid}" if args.tree=="workspace" else ""
+            options = f" srvros.workspace-volume={uuid}" if args.tree!="monitor" else ""
             image = make_iso(root, folder, False, options)
         elif not args.desktop:
             image = make_iso(root, folder, False)
@@ -175,7 +225,7 @@ def main():
             cmd.extend(["-device","usb-hub,id=hub,bus=usb.0,port=1"])
         name = "hub" if args.hub else "root"
         if args.tree:
-            name = "tree" if args.tree=="workspace" else "tree-monitor"
+            name = "tree" if args.tree=="workspace" else "tree-"+args.tree
             cmd.extend(devices)
         if args.desktop:
             name = "desktop"
@@ -191,8 +241,8 @@ def main():
                 serial.settimeout(.1)
                 qmp = QMP(folder/"qmp")
 
-                def wait(marker, timeout=15, after=""):
-                    result = ""
+                def wait(marker, timeout=15, after="", prefix=""):
+                    result = prefix
                     until = time.monotonic()+timeout
                     while time.monotonic()<until:
                         try:
@@ -251,7 +301,7 @@ def main():
                 if args.tree=="monitor":
                     check_monitor_tree(boot, command, wait)
                 elif args.tree:
-                    check_tree(boot, command, wait, remove, add)
+                    check_tree(boot, command, wait, remove, add, args.tree=="writes")
                 else:
                     assert "usb-hotplug: enabled=1" in boot
                 if args.desktop:
@@ -431,13 +481,15 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
-        if args.tree:
+        if args.tree=="writes":
+            check_written_images(folder, originals)
+        elif args.tree:
             for path, original in originals.items():
                 assert digest(path)==original, path
             print("PASS all four disposable disks unchanged")
-        with disk.open("rb") as f:
+        with disk.open("rb") as f, volume.open("wb") as target:
             f.seek(2048*512)
-            volume.write_bytes(f.read())
+            shutil.copyfileobj(f,target)
         print(check_clean_image(volume),end="")
 
 
