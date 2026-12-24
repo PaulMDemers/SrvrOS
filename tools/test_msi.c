@@ -57,6 +57,27 @@ static void setup(struct endpoint *e,unsigned n) {
     assert(msi_reserve(&e->route,&e->request));
     assert(!msi_reserve(&e->route,&e->request) && msi_live(&e->route));
     assert(!pci_claim_detach(&e->claim,&e->domain));
+    volatile uint32_t *cfg=pci_ecam_config32(p->bus,p->device,p->function,0);
+    cfg[0]=(uint32_t)p->device_id<<16 | p->vendor_id;
+    cfg[1]=0x10u<<16 | 0x402;
+    cfg[0x34/4]=0x40;
+    cfg[0x40/4]=0x800005;
+    cfg[0x44/4]=0xfee00010+32*n;
+    struct pci_device alias=*p;
+    assert(!pci_claim_msi_switch(&e->claim,&e->route,&alias,n,true));
+    const unsigned words[]={0,1,0x34/4,0x40/4,0x44/4,0x48/4,0x4c/4};
+    for (unsigned i=0;i<sizeof words/sizeof *words;i++) {
+        unsigned j=words[i];
+        uint32_t old=cfg[j];
+        cfg[j]^=1;
+        assert(!pci_claim_msi_switch(&e->claim,&e->route,p,n,true));
+        assert(cfg[j]==(old^1));
+        cfg[j]=old;
+    }
+    assert(msi_switch(&e->route,p,true) && cfg[0x40/4]==0x810005);
+    assert(!msi_switch(&e->route,p,true));
+    assert(msi_switch(&e->route,p,false) && cfg[0x40/4]==0x800005);
+    assert(!msi_switch(&e->route,p,false));
     struct msi_route copy=e->route;
     assert(!msi_live(&copy) && !msi_quiesce(&copy));
 }

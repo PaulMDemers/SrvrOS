@@ -40,6 +40,7 @@ static void config_unlock(uint64_t flags) {
 #endif
 }
 #include "pci_claim.inc"
+#include "msi_pci.h"
 
 static uint32_t legacy_address(uint8_t bus,uint8_t device,uint8_t function,uint8_t offset) {
     return (1u<<31)|((uint32_t)bus<<16)|((uint32_t)device<<11)|((uint32_t)function<<8)|(offset&0xfc);
@@ -146,6 +147,38 @@ bool pci_claim_master(struct pci_claim *key,const struct dma_domain *binding,
     }
     config_unlock(flags);
     return ok;
+}
+
+bool pci_claim_msi_switch(struct pci_claim *key,const struct msi_route *route,
+                          const struct pci_device *d,uint8_t index,bool enable) {
+    if (!valid_bdf(d) || !route || (d->header_type&0x7f)) return false;
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=r && r->state==PCI_ATTACHED && r->route==route && r->ids[0]==requester_id(d);
+    registry_unlock(flags);
+    if (!ok) return false;
+    bool exact=false;
+    for (unsigned i=0;i<device_count;i++) if (d==devices+i) exact=true;
+    if (!exact) return false;
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_pci_blocked(d)) return false;
+#endif
+    uint32_t identity=(uint32_t)d->device_id<<16 | d->vendor_id;
+    uint8_t at=pci_read_config8(d,0x34);
+    uint32_t expected=(enable ? 0x800005 : 0x810005);
+    if (at<0x40 || at>0xf0 || (at&3)) return false;
+    for (unsigned pass=0;pass<2;pass++) {
+        if (pci_read_config32(d,0)!=identity || pci_read_config16(d,4)!=0x402 ||
+            !(pci_read_config16(d,6)&0x10) || pci_read_config8(d,0x34)!=at ||
+            pci_read_config32(d,at)!=expected || pci_read_config32(d,at+4)!=0xfee00010+32u*index ||
+            pci_read_config32(d,at+8) || pci_read_config16(d,at+12) ||
+            pci_claim_state(key)!=PCI_ATTACHED) return false;
+        if (!pass) {
+            expected^=0x10000;
+            pci_write16_raw(d->bus,d->device,d->function,at+2,expected>>16);
+        }
+    }
+    return true;
 }
 
 static uint8_t pci_read8(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {

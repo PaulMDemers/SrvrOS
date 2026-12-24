@@ -1,4 +1,4 @@
-#include <srvros/msi.h>
+#include "msi_pci.h"
 #include "../../pci_claim_internal.h"
 #include "lapic.h"
 
@@ -8,6 +8,7 @@ struct slot {
     struct msi_request request;
     uint64_t generation;
     enum state state;
+    bool enabled;
 };
 static struct slot slots[MSI_COUNT];
 static bool busy;
@@ -66,7 +67,7 @@ bool msi_reserve(struct msi_route *key,const struct msi_request *r) {
     if (!pci_claim_pin_msi(r->claim,key)) return false;
     struct slot *s=&slots[v-MSI_FIRST];
     key->generation=v-MSI_FIRST+1;
-    *s=(struct slot){key,*r,key->generation,ACTIVE};
+    *s=(struct slot){key,*r,key->generation,ACTIVE,false};
     if (!attached(s) || !apic(v,0)) return retain(s);
     return true;
 }
@@ -75,6 +76,21 @@ bool msi_live(const struct msi_route *key) {
     if (!masked()) return false;
     struct slot *s=lookup(key);
     return s && s->state==ACTIVE && attached(s);
+}
+
+bool msi_switch(struct msi_route *key,const struct pci_device *device,bool enable) {
+    if (busy || !msi_live(key)) return false;
+    struct slot *s=lookup(key);
+    if (s->enabled==enable) return false;
+    const struct msi_request *r=&s->request;
+    busy=true;
+    bool ok=apic(r->target.vector,0) &&
+            pci_claim_msi_switch(r->claim,key,device,r->target.interrupt_index,enable) &&
+            s->state==ACTIVE && attached(s) && apic(r->target.vector,0);
+    busy=false;
+    if (!ok) return retain(s);
+    s->enabled=enable;
+    return true;
 }
 
 void msi_dispatch(uint8_t vector) {
@@ -111,7 +127,7 @@ static bool transition(struct msi_route *key,bool retire) {
     uint8_t v=r->target.vector;
     s->state=CHECKING;
     busy=true;
-    bool ok=attached(s) && apic(v,0) && (retire ? completed(r) : fresh(r->ticket)) &&
+    bool ok=!s->enabled && attached(s) && apic(v,0) && (retire ? completed(r) : fresh(r->ticket)) &&
             r->stopped(r->ctx) && s->state==CHECKING && masked() && attached(s) &&
             apic(v,0) && (retire ? completed(r) : fresh(r->ticket));
     busy=false;
