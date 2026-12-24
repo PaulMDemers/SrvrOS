@@ -17,7 +17,7 @@ short and put new trial details in the matching record.
 | MacBookPro11,2 | [Unit](macbookpro11-2.md) | Retina 2× Home, pointer timing and sustained input |
 | MacBookAir6,2 | [Unit](macbookair6-2.md) | Tear-free USB Home with continuous input, power monitoring, lighting and audio. Private BCM4360 passed DHCP and ping. Saved startup was simulated. SSD is opt-in and read-only. |
 | MacBookAir7,1 | [Unit](macbookair7-1.md) | Saved Wi-Fi, lighting and trackpad timing |
-| MacBookPro12,1 | [Unit](macbookpro12-1.md) | USB workspace through a hub, input and scanout investigation |
+| MacBookPro12,1 | [Unit](macbookpro12-1.md) | Offline 2× USB Home, trackpad gestures, seven hotkeys and scanline scheduling with occasional tearing |
 | MacBookPro11,3 | [Plan](macbookpro11-3.md) | Awaiting local inventory |
 | Macmini7,1 | [Plan](macmini7-1.md) | Awaiting local inventory |
 
