@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Peer hold refused at exit · 24 December 2026
+
+Release `15cf8bed06a98fb6` from `f222a6bfc` failed its last check.
+The first three PCI pairs showed 16, 16 and 15 masters. Only the
+Wi-Fi Command changed, once to `0x0402`. Both mapping retirements and
+the delayed check completed. The exit record said `held=0`, with
+no fourth route receipt and a refused final census. Ubuntu recovered
+with unchanged headers, routes, binding and all 440 prior files. Both
+release archives and all four logs verified. The trial remains failed.
+
+During the hold the ordinary Intel graphics initializer claimed the
+separate GPU and requested a PCI Command write. The private guard
+rejects every such request except a checked USB no-op. Next scope is
+a host reproduction with the actual initializer, the blocked graphics
+policy for this dedicated RAM trial, a post-USB check and strict
+receipt verification. Keep the PCI and interrupt rejection rules,
+fence and reset boundary unchanged. Limit edits to the private guard,
+kernel entry, tests, Makefile, verifier and unit docs. No native
+remapper writes or WLAN attachment. Same main and companion pins as
+below. Fetched main `7ee349d83` and checked active work for overlap.
+
 ### Native PCI census returned · 24 December 2026
 
 Release `963854d190ffb5e2` from `e4c1a160f` recorded 16 enabled bus
