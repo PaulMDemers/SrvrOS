@@ -28,6 +28,14 @@ def storage_image(controller, source=0xff00):
 
 class Shared(Low, StorageMachine):
     shared_storage = True
+    level_count = 2
+    invalid_cases = ("missing-eoi", "wrong-sector", "bad-tag")
+
+    def storage_plan(self):
+        return [], []
+
+    def release_storage(self):
+        pass
 
     def setup(self):
         wait_for(lambda: self.c("readl", 0x500) == 1, "missing interrupt ROM")
@@ -144,13 +152,17 @@ class Shared(Low, StorageMachine):
         assert self.pending() == {113} and not self.c("readl", 0x520)
         self.c("writel", EXTRA+0x64, 1)
         assert self.sources(0, 0) and self.held(2)
+        self.release_storage()
         self.in_service = False
         if self.case == "missing-eoi":
             return
-        self.c("writel", 0x52c, 2)
+        self.c("writel", 0x52c, self.level_count)
+        self.wait_for_usb()
+
+    def wait_for_usb(self):
         wait_for(lambda: self.c("readl", 0x520) == 1, "disk interrupt was not serviced")
         wait_for(lambda: not self.pending() and not self.pending("ISR"), "missing EOI")
-        assert self.c("readl", 0x530) == 2 and self.c("readl", WINDOW) == LEVEL
+        assert self.c("readl", 0x530) == self.level_count and self.c("readl", WINDOW) == LEVEL
         assert self.c("readl", 0x51c) == 1 << 17
         if self.case == "bad-tag":
             self.c("writel", LDATA+PAGE+0xa04, 16)
@@ -171,7 +183,7 @@ class Shared(Low, StorageMachine):
         wait_for(lambda: self.c("readl", 0x520) == 2, "second disk interrupt missing")
         wait_for(lambda: not self.pending() and not self.pending("ISR"), "second EOI missing")
         assert self.count == 12 and self.disk_bytes() == self.cmd+self.events
-        assert self.c("readl", 0x51c) == 1 << 17 and self.c("readl", 0x530) == 2
+        assert self.c("readl", 0x51c) == 1 << 17 and self.c("readl", 0x530) == self.level_count
         assert self.buffers() == self.finished and not self.q.plan and not self.q.lost
 
     def completion(self):
@@ -180,6 +192,7 @@ class Shared(Low, StorageMachine):
         return super().completion()
 
     def after_handoff(self):
+        last = self.level_count + 1
         # Recheck the line with only the surviving source, including
         # while the retired source is asserted behind its INTx mask.
         # Return all twelve event credits. Leave the disk configured
@@ -188,17 +201,17 @@ class Shared(Low, StorageMachine):
         self.c("writeq", XBAR+0x1038, EVT+12*16+8)
         assert self.c("readq", XBAR+0x1038) == EVT+12*16 and not self.q.plan
         self.q.plan = [("writel", addr, value) for addr, value in
-                       ((BAR+0x60, 1), (EXTRA+0x60, 1), (EXTRA+0x64, 1), (0x52c, 3), (BAR+0x64, 1))]
+                       ((BAR+0x60, 1), (EXTRA+0x60, 1), (EXTRA+0x64, 1), (0x52c, last), (BAR+0x64, 1))]
         self.c("writel", BAR+0x60, 1)
         assert self.c("readl", BAR+0x24) == 1 and self.c("readl", WINDOW) == LEVEL
-        assert not self.pending("ISR") and self.c("readl", 0x528) == 2
+        assert not self.pending("ISR") and self.c("readl", 0x528) == self.level_count
         self.c("writel", EXTRA+0x60, 1)
-        wait_for(lambda: self.held(3), "shared line lost after retirement")
+        wait_for(lambda: self.held(last), "shared line lost after retirement")
         self.c("writel", EXTRA+0x64, 1)
-        self.c("writel", 0x52c, 3)
-        wait_for(lambda: self.c("readl", 0x530) == 3, "shared EOI missing")
+        self.c("writel", 0x52c, last)
+        wait_for(lambda: self.c("readl", 0x530) == last, "shared EOI missing")
         assert self.c("readl", WINDOW) == LEVEL and not self.pending("ISR")
-        assert self.c("readl", 0x528) == 3 and self.c("readl", BAR+0x24) == 1
+        assert self.c("readl", 0x528) == self.level_count+1 and self.c("readl", BAR+0x24) == 1
         self.c("writel", BAR+0x64, 1)
         assert self.c("readl", BAR+0x24) == 0 and not self.q.plan and self.guarded(False)
 
@@ -213,7 +226,7 @@ class Shared(Low, StorageMachine):
             self.msi(LIVE_MSI+32*(index-1), 0, False)
             self.fault(0x26, index << 48)
         assert self.q.lost and self.image() == drained and not self.pending() and not self.pending("ISR")
-        assert self.c("readl", 0x528) == 3 and self.c("readl", 0x520) == 2
+        assert self.c("readl", 0x528) == self.level_count+1 and self.c("readl", 0x520) == 2
         assert self.disk_bytes() == self.cmd+self.events and self.buffers() == self.finished
         self.step(expected=False)
 
@@ -250,16 +263,19 @@ class Shared(Low, StorageMachine):
                        ("writel", OTHER+0x60, 1), ("writel", EXTRA+0x60, 1),
                        ("writel", XBAR+0x2000, 0), control, out_ep, in_ep,
                        ("writel", LDATA+0x81c, 0x421), out_ep]
+        issue, release = self.storage_plan()
+        self.q.plan += issue
         self.q.plan += [("writeq", ROOT+off, 0) for off in self.offsets]
         self.q.plan += [DOORBELL, ("writel", LDATA+0x71c, 0x421), in_ep,
                         ("writel", OTHER+0x64, 1), ("writel", 0x52c, 1),
-                        ("writel", EXTRA+0x64, 1), ("writel", 0x52c, 2)]
+                        ("writel", EXTRA+0x64, 1)]
+        self.q.plan += release + [("writel", 0x52c, self.level_count)]
         if case == "missing-eoi":
             self.q.plan.pop()
         if case == "bad-tag":
             self.q.plan.append(("writel", LDATA+PAGE+0xa04, 16))
         delayed = case in ("lost-ack", "block-tail")
-        invalid = case in ("missing-eoi", "wrong-sector", "bad-tag")
+        invalid = case in self.invalid_cases
         success = not (delayed or invalid or case == "mask-pulse")
         self.step(retire=True, epoch=self.epoch, expected=success)
         assert self.stages == [0, 1, 2] and self.stopped and self.buffers() == self.finished
@@ -283,17 +299,7 @@ class Shared(Low, StorageMachine):
             assert self.polls == 4 and self.samples == (1 if invalid else 4)
         assert not self.q.plan and self.image() == drained and self.count == 9
         if invalid:
-            if case == "missing-eoi":
-                assert self.held(2) and self.pending() == {113} and self.sources(0, 0)
-                assert self.c("readl", 0x520) == 0
-            else:
-                expected = self.cmd+self.events
-                if case == "wrong-sector":
-                    expected[PAGE+0x800:PAGE+0xa00] = bytes(512)
-                else:
-                    struct.pack_into("<I", expected, PAGE+0xa04, 16)
-                assert self.disk_bytes() == expected and self.c("readl", 0x520) == 1
-            self.reject(drained, 128)
+            self.check_invalid(case, drained)
             return
         self.second_read()
         self.after_handoff()
@@ -304,6 +310,19 @@ class Shared(Low, StorageMachine):
         self.step()
         if case in ("disk-msi", "shared-msi", "old-dma"):
             self.challenge(case, drained)
+
+    def check_invalid(self, case, drained):
+        if case == "missing-eoi":
+            assert self.held(2) and self.pending() == {113} and self.sources(0, 0)
+            assert self.c("readl", 0x520) == 0
+        else:
+            expected = self.cmd+self.events
+            if case == "wrong-sector":
+                expected[PAGE+0x800:PAGE+0xa00] = bytes(512)
+            else:
+                struct.pack_into("<I", expected, PAGE+0xa04, 16)
+            assert self.disk_bytes() == expected and self.c("readl", 0x520) == 1
+        self.reject(drained, 128)
 
 
 CASES = ("shared", "alternate-sid", "absent-route", "wrong-sector", "bad-tag", "missing-eoi", "mask-pulse",

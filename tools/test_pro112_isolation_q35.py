@@ -66,6 +66,7 @@ class Machine:
     dma_mask = 0xffffffff
     handoff_action = 3
     shared_storage = False
+    sata = False
 
     def __init__(self, q, monitor, owner, image):
         self.q, self.c, self.monitor, self.owner = q, q.command, monitor, owner
@@ -974,6 +975,8 @@ def run(qemu, controller, image, case, machine=Machine):
             disk.write_bytes(bytes(512) + payload + SECOND + bytes(1024*1024-1536))
             args.extend(["-drive", f"if=none,id=disk,format=raw,readonly=on,file={disk}",
                          "-device", "usb-storage,drive=disk"])
+        if machine.sata:
+            args.extend(machine.sata_args(path, case))
         with (path/"log").open("w+") as log, subprocess.Popen(args, stdout=log, stderr=log) as vm:
             try:
                 with socket.socket(socket.AF_UNIX) as test, socket.socket(socket.AF_UNIX) as mon:

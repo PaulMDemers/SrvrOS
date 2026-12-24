@@ -56,8 +56,8 @@ struct pro112_deny_io {
     uint64_t (*guard)(void *);
     bool (*read)(void *, uint32_t reg, uint32_t *word);
     bool (*write)(void *, uint32_t reg, uint32_t word);
-    /* Inherited phases require an independent comparison of all twelve
-     * or fourteen pinned pages, including the batch and its status. */
+    /* Inherited phases require an independent comparison of every pinned
+     * page (12, 14 or 19), including the batch and its status. */
     bool (*pages)(void *, uint32_t base, enum pro112_image);
     /* Optional, dedicated Q35 storage profiles only. Verify slot disable,
      * event consumption, halt, MSI and BME off throughout retirement.
