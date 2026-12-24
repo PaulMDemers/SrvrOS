@@ -202,6 +202,7 @@ int main(int argc,char **argv) {
     assert(exfat_stream_pread((uint64_t)stale,buf,1,0)<0);assert(exfat_stream_close((uint64_t)h)==0);
     assert(exfat_unmount("/vol"));
     assert(mount_volume("/vol",&d));h=exfat_stream_open_read("/vol/stream.bin");assert(h>0);
+    if(large)assert(!vfs_lookup("/vol/.srvros"));
     for(at=0;at<count;) {
         uint64_t n=count-at;if(n>65536)n=65536;
         assert(exfat_stream_pread((uint64_t)h,buf,n,at)==(int64_t)n);

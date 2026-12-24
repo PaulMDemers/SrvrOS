@@ -423,7 +423,10 @@ and stream preflight follow the bitmap FAT chain, including fragmented
 extents. Writable admission bounds the required allocation bits to the
 larger of one cluster and 1 MiB. Larger maps remain read-only. statfs
 counts the complete bitmap under storage ownership. File streams accept
-clusters through 128 KiB and transfer up to 64 KiB per request. Rebuild old
+clusters through 128 KiB and transfer up to 64 KiB per request. Before a
+stream write, the space check allows for a metadata replacement bounded by
+the mount's reserved serialization buffer. Portable mounts omit this cost
+because they never create the SrvrOS metadata sidecar. Rebuild old
 repository-generated images with missing boot checksums or zero upcase tables.
 
 

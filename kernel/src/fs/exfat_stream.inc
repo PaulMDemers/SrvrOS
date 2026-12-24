@@ -106,7 +106,10 @@ static int stream_preflight(struct exfat_mount *m,const char *path,uint64_t payl
     uint64_t max=allocation_bitmap_bytes(v)*8;if(max>v->cluster_count)max=v->cluster_count;
     uint64_t free=0;for(uint64_t i=0;i<max;i++)if(!bitmap_bit_is_set(bits,i))free++;
     kfree(bits);
-    uint64_t need=clusters_for_size(v,EXFAT_METADATA_MAX_BYTES)+8+
+    /* reserve_mutation sized this mount's serialization buffer for the
+     * pending change. Portable mounts have no sidecar. The VFS-wide limit
+     * can exceed the entire capacity of a small volume. */
+    uint64_t need=clusters_for_size(v,m->metadata_capacity)+8+
         clusters_for_size(v,payload)+1;
     return free<need ? STREAM_NOSPC : 0;
 }
