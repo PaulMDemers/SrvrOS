@@ -20,10 +20,14 @@ def records():
 def insert(log, rows):
     result = []
     for line in log.splitlines():
+        if line.startswith("pro112-irqquiet: phase=3 "):
+            if idle.WORKSPACE not in log:
+                result.append(idle.WORKSPACE)
+            result.append(rows[3])
         if line.startswith(events.PREFIX):
             continue
         if line.startswith(span.PREFIX):
-            offset = 3 if "phase=1" in line else 0
+            offset = 4 if "phase=1" in line else 0
             result.extend(rows[offset:offset+3])
         else:
             result.append(line)
@@ -36,7 +40,7 @@ class UsbIdleTests(unittest.TestCase):
         source = fixture.IrqQuietTests
         source.setUpClass()
         rows = records()
-        cls.first, cls.last = rows[0], rows[3]
+        cls.first, cls.last = rows[0], rows[4]
         cls.boot = insert(source.boot, rows)
         cls.final = insert(source.final.replace("ticks=2 int80=1", "ticks=7 int80=1"), rows)
         submitted = span.submissions(cls.boot, cls.final, plan.receipts(cls.boot, cls.final))
@@ -46,9 +50,22 @@ class UsbIdleTests(unittest.TestCase):
 
     def test_window(self):
         result = idle.receipts(self.boot, self.final, self.report)
+        self.assertTrue(result["hotplug_blocked"])
         self.assertEqual((result["elapsed_us"], result["logger_doorbells"]), (50000, 150))
         self.assertFalse(any(result[k] for k in ("controller_stopped", "hardware_drain_proven", "tables_published",
                                                  "memory_reuse_authorized", "takeover_authorized")))
+
+    def test_late_startup(self):
+        marker = idle.LOGGER
+        for change in ["", "usb-hotplug: enabled=1", marker+"\nusb-hotplug: enabled=1",
+                       marker+"\n"+marker, marker.replace("hotplug=0", "hotplug=1")]:
+            for boot, final in [(self.boot.replace(marker, change), self.final),
+                                (self.boot, self.final.replace(marker, change))]:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    idle.receipts(boot, final, self.report)
+        misplaced = self.final.replace(idle.WORKSPACE+"\n"+marker, marker+"\n"+idle.WORKSPACE)
+        with self.assertRaises(ValueError):
+            idle.receipts(self.boot, misplaced, self.report)
 
     def test_mutations(self):
         for before, after in [

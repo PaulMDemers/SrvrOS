@@ -11,6 +11,11 @@
 struct xhci_device;
 static uint32_t xhci_test_read32(uint64_t offset) { (void)offset; abort(); }
 #ifdef SRVROS_PRO112_USBIDLE
+#include <srvros/scheduler.h>
+/* Count the actual startup requests without running a kernel thread. */
+static unsigned hid_spawns, hotplug_spawns;
+#define scheduler_spawn_io_service(name,fn,arg,ready) ((void)(fn),(void)(ready),++hid_spawns,true)
+#define scheduler_spawn(name,fn,arg) ((void)(fn),++hotplug_spawns,true)
 static unsigned bell_writes;
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
     assert(offset==8 && (value==2 || value==3));
@@ -50,7 +55,7 @@ void pmm_free_frame_range(uint64_t address, uint64_t count) { (void)address; (vo
 void console_write(const char *s) { (void)s; abort(); }
 void console_printf(const char *fmt, ...) {
 #ifdef SRVROS_PRO112_USBSPAN
-    if (fixture && (strstr(fmt,"pro112-usbspan:") || strstr(fmt,"pro112-usbevents:") || strstr(fmt,"pro112-usbidle:"))) {
+    if (fixture && (strstr(fmt,"pro112-usbspan:") || strstr(fmt,"pro112-usbevents:") || strstr(fmt,"pro112-usbidle:") || strstr(fmt,"pro112-logger:"))) {
         va_list ap;
         va_start(ap,fmt);
         for (;*fmt;fmt++) {

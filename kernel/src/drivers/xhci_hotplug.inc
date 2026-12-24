@@ -197,6 +197,9 @@ bool xhci_hotplug_finish(void) {
 }
 
 bool xhci_hotplug_start(void) {
+#ifdef SRVROS_PRO112_USBIDLE
+    if(idle_block_hotplug())return false;
+#endif
     if(hotplug_enabled || hotplug_finishing || !xhci.operational || !xhci.controller_owned || xhci.stopping)return false;
     if(!xhci_poll_worker_started)
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid",xhci_poll_worker,0,xhci_io_service_ready);

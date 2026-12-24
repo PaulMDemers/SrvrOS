@@ -46,6 +46,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        # Report a late worker startup before its downstream USB plan refusal.
+        require(not usbidle or "usb-hotplug:" not in log, "unexpected hotplug during USB idle trial")
+        require(usbidle or "pro112-logger:" not in log, "unexpected USB logger profile")
         require(("pro112-usbidle:" in log) == usbidle, "unexpected USB idle profile")
         require(("pro112-usbevents:" in log) == usbevents, "unexpected USB event profile")
         require(("pro112-irqquiet:" in log) == irqquiet and ("pro112-serial:" in log) == irqquiet,

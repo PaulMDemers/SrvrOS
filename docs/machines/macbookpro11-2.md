@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB idle check refused · 24 December 2026
+
+Release `7405aeb111b916d6` from `41f03b429` failed before the first
+idle sample. The initial worker check passed. After the workspace
+mounted, hotplug started the input worker again. The doorbell guard
+refused a request. Keyboard and trackpad records were pending at
+exit. Four logs, 464 prior files, both payloads, the single PCI
+fence, interrupt observations and Ubuntu recovery verified separately.
+The idle interval and revoked model have no native acceptance.
+
+Next scope is to enforce the same private logger reservation at
+hotplug startup and before input polling. Exercise the exact late
+startup path in a host test and require an explicit worker refusal
+in both snapshots. Keep the previous checks, automatic return and
+one-write limit. No new device accesses, live tables, WLAN BAR or
+input changes outside this unattended trial. Same branch and pins.
+Inspected open work and main `5ed78897e`. Keep parallel xHCI and
+hotplug changes separate. Preserve the failed run.
+
 ### USB completion matching passed · 24 December 2026
 
 Release `4a2f026ff4f609e9` from `450550f11` reconciled all 8096

@@ -10,7 +10,9 @@ from pro112_usb_events import MARKERS as EVENT_MARKERS, PREFIX as EVENT
 from pro112_vtd_state import inventory_return
 
 PREFIX = "pro112-usbidle:"
-MARKERS = (*EVENT_MARKERS, PREFIX)
+LOGGER = "pro112-logger: slot=2 hotplug=0 worker=0"
+WORKSPACE = "workspace: ready at /work/srvros-work"
+MARKERS = (*EVENT_MARKERS, PREFIX, "pro112-logger:")
 ENTRY = PREFIX + " phase=0 worker=0 logger=2 pending=0 bells=0"
 ROW = re.compile(PREFIX + r" phase=1 worker=0 logger=2 pending=0 bells=([1-9][0-9]{0,9}) "
                  r"in=([1-9][0-9]{0,9}) out=([1-9][0-9]{0,9}) samples=6 begin=([1-9][0-9]{0,18}) "
@@ -20,6 +22,14 @@ ROW = re.compile(PREFIX + r" phase=1 worker=0 logger=2 pending=0 bells=([1-9][0-
 def receipts(boot, final, report):
     for phase, log in enumerate((boot, final)):
         lines = log.splitlines()
+        require([s for s in lines if "pro112-logger:" in s or "usb-hotplug:" in s] == [LOGGER],
+                "missing logger reservation or hotplug restarted")
+        anchors = [ENTRY, "irq: enabling interrupts", WORKSPACE, LOGGER, "pro112-irqquiet: phase=3 "]
+        previous = -1
+        for anchor in anchors:
+            positions = [i for i, line in enumerate(lines) if line.startswith(anchor)]
+            require(len(positions) == 1 and positions[0] > previous, "misplaced USB worker check")
+            previous = positions[0]
         indices = [i for i, line in enumerate(lines) if PREFIX in line]
         require(len(indices) == phase+1 and lines[indices[0]] == ENTRY, "missing or mixed idle records")
         for i, index in enumerate(indices):
@@ -42,7 +52,8 @@ def receipts(boot, final, report):
             report["usb_submissions"]["delta"]["transfers"] == bells,
             "non-logger work or unmatched doorbell")
     return dict(begin_us=start, end_us=end, elapsed_us=end-start, ticks=ticks, empty_samples=6,
-                logger_doorbells=bells, modeled_context_absent=True, tables_published=False,
+                logger_doorbells=bells, hotplug_blocked=True, modeled_context_absent=True,
+                tables_published=False,
                 controller_stopped=False, hardware_drain_proven=False,
                 memory_reuse_authorized=False, takeover_authorized=False)
 

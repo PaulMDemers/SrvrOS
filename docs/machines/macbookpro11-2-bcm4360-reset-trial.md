@@ -1285,11 +1285,47 @@ the logger path to save the exit record and unmount. A mismatch
 refuses the result. Never reclaim or publish either image.
 
 Replay the [idle verifier](../../tools/pro112_usb_idle.py) with
-`--payloads ARCHIVE RUN` and the peer comparison. Physical verification
-is pending. The observations cover the software path through the
+`--payloads ARCHIVE RUN` and the peer comparison. The observations cover the software path through the
 pause. They cannot establish a halted controller, drained hardware
 writes, firmware exclusion, isolation through reset or an independent
 exit. The existing one-write fence remains the only PCI change.
+
+#### Refused idle window and hotplug startup · 24 December 2026
+
+Release `7405aeb111b916d6` from `41f03b429` **failed**. The first
+checkpoint found no worker or pending requests. After the workspace
+mounted, `usb-hotplug: enabled=1` appeared before logging. Startup
+had a second path to create the input worker. Withholding the worker
+during enumeration alone left that path open.
+
+The doorbell guard latched fault 2. The second check reported 7076
+logger doorbells and zero idle samples. Transfer entries advanced
+by 7081 and consumed events by 7076. The five extra entries are
+consistent with two input polls and a three-stage hub status request.
+The exit snapshot showed both keyboard and trackpad pending. The
+failure record cannot identify the first refused endpoint. Neither
+the idle interval nor the revoked model was verified.
+
+The single card Command change held through 3281595 µs. Five CPU0
+checks recorded no unexpected dispatch through 126 timer and 306
+vector 128 entries. Both remapper windows retired before the fence.
+Four logs, 464 prior files, both releases, the PCI binding and Ubuntu
+boot selection verified independently. The original failed receipt
+remains a refusal. Two hub children again failed enumeration.
+
+**Correction awaiting native verification.** A host case calls the
+real [hotplug startup](../../kernel/src/drivers/xhci_hotplug.inc)
+after the first USB checkpoint and counts scheduler requests. Before
+the correction this requested both the HID and hotplug workers. The
+private gate now blocks that call and guards direct input polling
+before it can enqueue work. Outside the reservation, ordinary startup
+still requests both workers. Require exactly one
+`pro112-logger: slot=2 hotplug=0 worker=0` line after workspace readiness
+and before the pre-log interrupt check in each saved snapshot. Reject
+hotplug startup, a missing or repeated check, any pending request or
+a change in the original logger, timing and recovery requirements.
+Use the same private target and idle verifier. This introduces no
+additional controller operation or change in release authority.
 
 #### Ubuntu peer inventory and reset scope
 

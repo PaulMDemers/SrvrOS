@@ -4120,6 +4120,14 @@ void xhci_pro121_poll_audit(bool start) {
 
 static void poll_hid_events_once(void) {
     uint64_t flags = event_irq_save();
+#ifdef SRVROS_PRO112_USBIDLE
+    /* Refuse before building input or hub TRBs, including direct probes. */
+    if (logger_window.logger) {
+        idle_refuse(11);
+        event_irq_restore(flags);
+        return;
+    }
+#endif
     if(xhci.stopping) {event_irq_restore(flags);return;}
     xhci.poll_users++;
     for (uint64_t i = 0; i < XHCI_MAX_DEVICES; i++) {

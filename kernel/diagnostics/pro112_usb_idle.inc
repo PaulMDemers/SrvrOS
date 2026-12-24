@@ -4,7 +4,7 @@
 static struct {
     struct xhci_device *logger;
     unsigned fault, samples;
-    bool closed;
+    bool closed, hotplug_checked;
     uint64_t start, end, ticks, bells, incoming, outgoing, initial_in, initial_out;
     uint64_t next[2];
 } logger_window;
@@ -17,16 +17,35 @@ static bool idle_refuse(unsigned cause) {
 /* Only the board-specific allocator can establish usb_trace.base. A VM
  * or a failed native preflight keeps ordinary recovery behaviour. */
 static bool idle_reserve(void) {
+    if (logger_window.logger) {
+        idle_refuse(9);
+        return true;
+    }
     if (!usb_trace.base) return false;
     struct xhci_device *d=device_by_slot(2);
     if (!d || d->vendor_id!=0x13fe || d->product_id!=0x6700 || !d->storage.block ||
-        network_count || xhci_poll_worker_started || logger_window.logger ||
+        network_count || xhci_poll_worker_started || hotplug_enabled ||
         usb_trace.failure || event_trace.fault || usb_trace.count!=SPAN_RINGS)
         return idle_refuse(1);
     for (unsigned i=0;i<2;i++) logger_window.next[i]=d->bulk_ep[i].enqueue;
     logger_window.logger=d;
     logger_window.initial_in=usb_trace.logger_in;
     logger_window.initial_out=usb_trace.logger_out;
+    return true;
+}
+
+/* The desktop starts hotplug after mounting the workspace. Hotplug
+ * would create a new input service even if enumeration skipped it. */
+static bool idle_block_hotplug(void) {
+    if (!logger_window.logger) return false;
+    if (logger_window.hotplug_checked || usb_trace.next!=1 ||
+        xhci_poll_worker_started || hotplug_enabled || xhci.poll_users ||
+        logger_window.logger!=device_by_slot(2) || logger_window.fault) {
+        idle_refuse(10);
+        return true;
+    }
+    logger_window.hotplug_checked=true;
+    console_printf("pro112-logger: slot=2 hotplug=0 worker=0\n");
     return true;
 }
 
@@ -72,6 +91,7 @@ static bool idle_doorbell(uint64_t index,uint32_t value) {
 static bool idle_sample(void) {
     struct event_totals n;
     if (!logger_window.logger || logger_window.fault || !logger_window.closed ||
+        !logger_window.hotplug_checked || hotplug_enabled || hotplug_enumerating ||
         xhci_poll_worker_started || xhci.poll_users || xhci.diagnostic_users ||
         xhci.storage_sync_owner || !xhci.operational || xhci.stopping || !span_roots() ||
         !event_snapshot(&n) || n.hub || n.keyboard || n.pad || n.input ||

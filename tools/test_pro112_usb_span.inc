@@ -183,6 +183,9 @@ int main(int argc,char **argv) {
 #endif
     pro112_usb_check(0);
     assert(accepted==1 && !refused);
+#ifdef SRVROS_PRO112_USBIDLE
+    idle_fixture_hotplug();
+#endif
     for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
     assert(usb_trace.wraps==2);
 #if defined(SRVROS_PRO112_USBEVENTS) && !defined(SRVROS_PRO112_USBIDLE)

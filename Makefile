@@ -8047,6 +8047,9 @@ test-pro112-usbidle: build/tests/pro112-usbidle$(HOST_EXE) test-pro112-usbevents
 	$< timer
 	$< head
 	$< stalled
+	$< missing
+	$< repeated
+	$< restarted
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_idle.py
 
 build/tests/pro112-irqquiet$(HOST_EXE): tools/test_pro112_peer_hold.c tools/test_pro112_irq_quiet.inc kernel/diagnostics/pro112_irq_quiet.c kernel/diagnostics/pro112_irq_quiet.h kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
