@@ -6258,12 +6258,6 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 # Third-party source preparation and target compilation belong to SrvrPorts.
 include tools/dl/build.mk
 include ports/srvros/node/build.mk
-# The Node addon compiler and the native development kit pin separate
-# TinyCC trees. Keep deferred recipe expansion paired with its prerequisites.
-NODE_TCC_TARGETS := $(TCC_BUILD)/tcc node-gyp-image node-cxx-image node-registry-image \
-                    node-sqlite-image node-better-sqlite3-image
-$(NODE_TCC_TARGETS): private TCC_BUILD := $(TCC_BUILD)
-$(NODE_TCC_TARGETS): private TCC_PORT := $(TCC_PORT)
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk
