@@ -4655,6 +4655,7 @@ static bool enumerate_storage(struct xhci_device *d) {
     d->configured=true; xhci.configured_devices++;
     d->stage="storage-probe";
     d->storage.diagnose=storage_bulk_diagnostics;
+    d->storage.check_udisk_sync=d->vendor_id==0xabcd && d->product_id==0x1234;
     d->storage.transfer_timing=storage_bulk_timing;
     bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,!hotplug_enumerating && storage_writable);
     d->media_pending=ready && hotplug_enumerating;

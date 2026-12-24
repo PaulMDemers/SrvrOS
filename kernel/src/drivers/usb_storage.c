@@ -424,13 +424,66 @@ static bool read_blocks(struct block_device *d,uint64_t off,void *buf,uint64_t l
 static bool write_blocks(struct block_device *d,uint64_t off,const void *buf,uint64_t len) {
     return transfer(d,off,(void *)buf,len,true);
 }
+/* Choose a command before publishing the disk. Once mounted, a failed
+ * barrier is final, including a failure partway through a ranged sync. */
+static int synchronize(struct usb_storage *s) {
+    uint8_t cdb[16]={0};
+    switch(s->sync_method) {
+    case USB_SYNC10:
+        cdb[0]=0x35;
+        return command(s,cdb,10,false,NULL,0);
+    case USB_SYNC10_RANGE:
+        cdb[0]=0x35;
+        for(uint64_t lba=0;lba<s->sectors;) {
+            uint32_t count=s->sectors-lba>UINT16_MAX?UINT16_MAX:(uint32_t)(s->sectors-lba);
+            put_be32(cdb+2,(uint32_t)lba);
+            cdb[7]=(uint8_t)(count>>8);cdb[8]=(uint8_t)count;
+            int status=command(s,cdb,10,false,NULL,0);
+            if(status)return status;
+            lba+=count;
+        }
+        return 0;
+    case USB_SYNC16:
+    case USB_SYNC16_RANGE:
+        cdb[0]=0x91;
+        if(s->sync_method==USB_SYNC16_RANGE)put_be32(cdb+10,(uint32_t)s->sectors);
+        return command(s,cdb,16,false,NULL,0);
+    default:return -1;
+    }
+}
+
 static bool flush(struct block_device *d) {
     struct usb_storage *s=d?d->private_data:NULL; uint64_t flags;
-    if(!s)return false;
-    if(!begin(s,&flags)) return false;
-    uint8_t cdb[10]={0x35};
-    bool ok=command(s,cdb,10,false,0,0)==0;
+    if(!s || !begin(s,&flags))return false;
+    bool ok=synchronize(s)==0;
     end(s,flags); return ok;
+}
+
+/* abcd:1234 is also used on unrelated hardware. Match the inquiry and
+ * geometry before probing this firmware's zero-count rejection. */
+static bool udisk_inquiry(const uint8_t *data) {
+    static const uint8_t id[]="General UDisk           5.00";
+    if(data[1]!=0x80 || data[2]!=2 || data[3]!=2 || data[4]!=31)return false;
+    for(unsigned i=0;i<sizeof(id)-1;i++)if(data[8+i]!=id[i])return false;
+    return true;
+}
+
+static bool check_udisk_sync(struct usb_storage *s) {
+    /* No WRITE has been sent and no block device exists. Only an explicit
+     * current ILLEGAL REQUEST for the opcode or CDB field permits another
+     * form. In particular never consume media changes as a feature probe. */
+    if(s->block || !s->initializing)return false;
+    for(;s->sync_method!=USB_SYNC_UNAVAILABLE;s->sync_method++) {
+        int status=synchronize(s);
+        if(status==0)break;
+        uint8_t sense[6]={3,0,0,0,18,0};
+        if(status!=1 || command(s,sense,6,true,s->data,18)!=0 ||
+           s->data[0]!=0x70 || s->data[2]!=5 || s->data[7]<6 ||
+           (s->data[12]!=0x24 && s->data[12]!=0x20) || s->data[13])return false;
+    }
+    static const char *const names[]={"sync10","range10","sync16","range16","unavailable"};
+    console_printf("usb-storage: udisk barrier=%s\n",names[s->sync_method]);
+    return true;
 }
 /* Preserve failure/durability visibility without retaining a transport context. */
 static bool retired_read(struct block_device *d,uint64_t off,void *data,uint64_t len) {
@@ -485,7 +538,7 @@ bool usb_storage_enable_volume_writes(struct block_device *device) {
     if(!usb_storage_is_device(device)) {restore_irq(flags);return false;}
     struct block_device *parent = block_parent(device);
     struct usb_storage *storage = parent->private_data;
-    if(!storage || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
+    if(!storage || storage->sync_method==USB_SYNC_UNAVAILABLE || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
     parent->write = write_blocks;
     parent->flush = flush;
     bool ok=block_enable_partition_writes(device);restore_irq(flags);return ok;
@@ -511,9 +564,10 @@ bool usb_storage_disable_volume_writes(struct block_device *device) {
 static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
     /* Published callbacks, geometry and aliases belong to this boot lifetime. */
     if(!s || !bulk || s->block || s->failed || s->busy)return false;
-    s->context=context; s->bulk=bulk;
+    s->context=context; s->bulk=bulk; s->sync_method=USB_SYNC10;
     uint8_t inquiry[6]={0x12,0,0,0,36,0};
     if(command(s,inquiry,6,true,s->data,36)!=0 || (s->data[0]&0x1f)!=0 || (s->data[0]>>5)!=0) return false;
+    bool check_sync=s->check_udisk_sync && udisk_inquiry(s->data);
 #ifdef SRVROS_SELFHOST
     s->removable=(s->data[1]&0x80)!=0;
 #endif
@@ -536,6 +590,10 @@ static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,
     /* READ(10)/WRITE(10) only, sector sizes supported by the block cache. */
     if(last==UINT32_MAX || bytes<512 || bytes>4096 || (bytes&(bytes-1))) return false;
     s->sectors=(uint64_t)last+1; s->sector_size=bytes;
+    if(check_sync && bytes==512 && s->sectors==983040) {
+        if(!check_udisk_sync(s))return false;
+        if(s->sync_method==USB_SYNC_UNAVAILABLE)writable=false;
+    }
     for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
         s->name[0]='u'; s->name[1]='s'; s->name[2]='b';
         unsigned pos=3; if(i>=10) s->name[pos++]='0'+i/10;

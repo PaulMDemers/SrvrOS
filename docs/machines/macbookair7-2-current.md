@@ -3,6 +3,31 @@
 Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 23 USB cache commands
+
+After the incomplete native session, Ubuntu checked all four unmounted
+filesystems without repair. The FAT32 and exFAT spares accepted
+SYNCHRONIZE CACHE(10). The FAT12 spare returned CHECK CONDITION with
+sense 05/24/00 for the same all-zero arguments. This reproduces a
+barrier failure before the first file creation. The missing exit log
+prevents a direct attribution of the earlier halt.
+
+The next question on this branch is which cache command the FAT12
+device can honor. Scope covers USB bulk storage, removable admission,
+the isolated three-drive trial and fault tests. Keep the workspace and
+other spares on their existing barriers. Do not recover from an
+ambiguous write by retrying it. At `origin/main` `a26ab96ac` no other
+open work covers this storage path. The matched pins remain unchanged.
+
+The [USB transport](../usb-storage-2026-10-17.md#implementation) now tests
+alternate full-disk flush forms before publishing this firmware. Unknown
+support never grants write access. The host fixture covers the observed
+rejection, all four command forms, full range coverage, mismatched firmware,
+unavailable flushes and quarantine after publication. The matched VM passed
+the three-drive trial, both refusal controls and eject/reinsert persistence.
+These are simulated results. Check the real cache responses before boot.
+The current recovery and the failed trial are both archived locally.
+
 ## December 23 removable writes
 
 Branch `device/macbookair7-2/usb-writes` builds on `f29329487` and the

@@ -58,6 +58,15 @@ For boot-only diagnostics use `srvros.usb-hotplug=off`. See the
   Attention responses, ignores empty readers, reads/writes sectors, and issues
   SYNCHRONIZE CACHE on flush. Supported sector sizes are 512–4096 bytes; capacity
   must fit READ/WRITE(10). A failed command reports failure to the block layer.
+- The 480 MiB General UDisk 5.00 reports an invalid CDB field for a default
+  sync. Only its matched USB IDs, inquiry and capacity trigger a pre-publication
+  probe. An explicit unsupported opcode or field permits another form of
+  SYNCHRONIZE CACHE. The probe tests the usual 10-byte command, complete
+  10-byte ranges, then the 16-byte command with implicit or explicit length.
+  Every accepted method covers the whole disk. If all are unsupported, keep
+  the medium read-only. Malformed status, transport faults or media changes
+  stop attachment. After publication a failed flush quarantines the drive
+  without retrying or switching commands.
 - Malformed responses, phase errors, stalls and timeouts quarantine that device
   until reboot. No ambiguous write is retried. The controller's DMA buffers and
   rings remain allocated so late transfers cannot corrupt reused memory. Runtime

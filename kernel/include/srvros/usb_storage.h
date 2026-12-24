@@ -31,6 +31,9 @@ struct usb_storage {
     void (*diagnose)(void *);
     void (*transfer_timing)(void *, struct usb_bulk_timing *);
     bool failed, busy, services, retiring, retired, initializing;
+    /* The transport confirms any controller hint before publishing a disk. */
+    bool check_udisk_sync;
+    enum { USB_SYNC10, USB_SYNC10_RANGE, USB_SYNC16, USB_SYNC16_RANGE, USB_SYNC_UNAVAILABLE } sync_method;
 #ifdef SRVROS_SELFHOST
     bool removable;
 #endif
