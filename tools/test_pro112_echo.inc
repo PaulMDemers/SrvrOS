@@ -1,6 +1,6 @@
 /* Private STA query model. One fixed station, ChipControl input and
  * echo policy per process. No caller-supplied addresses or replies. */
-static void echo_case(int argc,char **argv) {
+static void echo_case(char **argv,const char *cut) {
     unsigned sprom,d4;
     read_ubuntu_pair(argv[2],&sprom,&d4);
     check_ubuntu_radio(argv[3]);
@@ -10,9 +10,9 @@ static void echo_case(int argc,char **argv) {
     bool empty=!strcmp(argv[5],"empty");
     query_ubuntu_chipcontrol=!strcmp(argv[6],"zero");
     suppress_echo=!strcmp(argv[7],"suppress");
-    if(argc==9) {
+    if(cut) {
         char extra;
-        assert(sscanf(argv[8],"%u%c",&query_cut,&extra)==1 && query_cut && query_cut<=QUERY_OPS);
+        assert(sscanf(cut,"%u%c",&query_cut,&extra)==1 && query_cut && query_cut<=QUERY_OPS);
     }
     struct query_dma isolated={0};
     const struct phy_input input={PRO_PHY_VERSION,PRO_RADIO_REV};
@@ -32,14 +32,17 @@ static void echo_case(int argc,char **argv) {
     assert(a.unchanged==1 && !a.denied_cfg && a.requests_d4==1);
     assert(bar_events==report.reads+report.writes+query->reads+query->writes+suppressed);
     assert(report.ring_count==report.ring_frees && report.ring_count==(empty?9u:10u));
-    assert(query_cc==118 && query_d11==(empty?70u:71u) && query_clock==(empty?14u:19u));
+    unsigned reads_skipped=synthetic_ht?10:0, stores_skipped=synthetic_ht?5:0;
+    unsigned omitted=omitted_pll_ops();
+    assert(omitted==reads_skipped+stores_skipped);
+    assert(query_cc+stores_skipped==118 && query_d11==(empty?70u:71u) && query_clock==(empty?14u:19u));
     assert(query_cr4==(empty?0u:5u) && query_detach==(empty?0u:3u));
     if(!empty) {
-        assert(bar_events==820 && report.reads==548 && report.writes+suppressed==213);
+        assert(bar_events+omitted==820 && report.reads+reads_skipped==548 && report.writes+suppressed+stores_skipped==213);
         assert(a.cfg_reads==34 && a.cfg_writes==131 && retirement.observed);
         compare_ubuntu_sta(argv[4]);
     } else {
-        assert(bar_events==785 && report.reads==524 && report.writes+suppressed==202);
+        assert(bar_events+omitted==785 && report.reads+reads_skipped==524 && report.writes+suppressed+stores_skipped==202);
         assert(a.cfg_reads==28 && a.cfg_writes==127);
         assert(!retirement.observed && !report.attached && !report.queried && report.error==22);
     }

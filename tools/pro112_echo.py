@@ -33,6 +33,10 @@ def check_boundary(events, words, empty, chip):
         base, wrapper = pair.split()
         prefix.extend([f"CFG 2 335 {39+2*i} 80 {base}", f"CFG 2 335 {40+2*i} 70 {wrapper}"])
     prefix.append(f"BAR 2 336 52 {common} R4 608 0")
+    for i, pair in enumerate((d11, common, common)):
+        base, wrapper = pair.split()
+        prefix.extend([f"CFG 2 336 {53+2*i} 80 {base}", f"CFG 2 336 {54+2*i} 70 {wrapper}"])
+    prefix.extend([f"BAR 2 337 58 {common} R4 1e0 0", f"BAR 2 338 58 {common} R4 3660 0"])
     i = events.index(start)
     require(events[i:i+len(prefix)] == prefix and events.count(prefix[-1]) == 1,
             "different R11, echo or post-echo sequence")
@@ -108,17 +112,53 @@ def compare(command, rom, words, cuts):
         print("PASS all 472 DMA probe interruptions matched the uninterrupted prefixes")
 
 
-def compare_pmu(command, rom, words, measured=None):
-    """Only the eight PMU values may differ from the verified zero trace."""
+def ht_trace(trace, fixed):
+    """Predict the HAVEHT trace from a checked clock-zero trace."""
+    bar = "18000000 18100000"
+    clock = trace.index(f"BAR 2 337 58 {bar} R4 1e0 0")
+    # Two PLL index/data pairs, then one PMU update. These are the
+    # only 15 accesses that can disappear before selector 59.
+    group = []
+    for index, data in ((2, 0xc31), (3, 0x100e)):
+        for offset, value in ((0x3660, index), (0x3664, data)):
+            group.extend((f"R4 {offset:x} 0", f"W4 {offset:x} {value:x}", f"R4 {offset:x} 0"))
+    for i, op in enumerate(group, 338):
+        require(trace[clock+i-337] == f"BAR 2 {i} 58 {bar} {op}", "unexpected PLL access")
+    require(trace[clock+16] == "CFG 2 352 59 80 18001000", "missing selector after PLL update")
+    result = trace[:clock] + [f"BAR 2 337 58 {bar} R4 1e0 20000"]
+    for line in trace[clock+16:]:
+        fields = line.split()
+        if fields[0] in ("BAR", "CFG", "PCI"):
+            number = int(fields[2])
+            # The first fixed-page update never happened in this model.
+            if fields[0] == "BAR" and number == 359:
+                fields[-1] = f"{fixed:x}"
+            fields[2] = str(number - 15)
+        elif fields[0] == "END":
+            for i, delta in ((1, 15), (4, 10), (5, 5)):
+                fields[i] = str(int(fields[i]) - delta)
+        result.append(" ".join(fields))
+    return result
+
+
+def compare_pmu(command, rom, words, measured=None, status=None):
+    """Check both clock paths against independently predicted changes to the zero trace."""
     seeds = [0, 0xffffffff, 0xaaaaaaaa, 0x55555555]
     for bit in range(32):
         seeds.extend((1 << bit, 0xffffffff ^ (1 << bit)))
     inputs = list(enumerate(seeds)) if measured is None else [("warm", measured)]
     label = "68 synthetic inputs" if measured is None else f"warm input {measured:#010x}"
+    if status is not None:
+        require((measured, status) == (0x01770381, 0x2e), "unexpected PMU pair")
+        inputs = [("warm-status", measured)]
+        label += f" status {status:#010x} x 2 synthetic clock states"
     for station, policy in product(("synthetic", "empty"), ("store", "suppress")):
         args = command[2:] + [station, "zero", policy]
         baseline = run([command[0], "--echo", *args], rom)
         check_run(baseline, words, station == "empty", 0, policy == "suppress")
+        if status is not None:
+            row = "BAR 2 336 52 18000000 18100000 R4 608 0"
+            baseline[baseline.index(row)] = row[:-1] + f"{status:x}"
         positions = []
         for number, cfg, op, off, value in (
                 (334, 38, "R4", "600", "0"), (335, 38, "W4", "600", "200"),
@@ -138,6 +178,14 @@ def compare_pmu(command, rom, words, measured=None):
                 expected = baseline.copy()
                 for i, value in zip(positions, values):
                     expected[i] = baseline[i].rsplit(" ", 1)[0] + f" {value:x}"
-                actual = run([command[0], "--pmu-views", *args, mode, str(index)], rom)
+                base = [command[0], "--pmu-views", *args, mode]
+                actual = run([*base, str(index)], rom)
                 require(actual == expected, f"PMU trace drift at {station} {policy} {mode} {seed:#x}")
+                if status is not None:
+                    high = run([*base, "warm-ht"], rom)
+                    require(high == ht_trace(expected, fixed), f"HAVEHT trace drift at {station} {policy} {mode}")
+                    for key, trace in ((index, actual), ("warm-ht", high)):
+                        check_cuts([*base, key], rom, trace)
         print(f"PASS {station} {policy} 4 PMU models x {label}, full traces matched")
+    if status is not None:
+        print("PASS 1888 probe interruptions matched the corresponding clock and PMU prefixes")

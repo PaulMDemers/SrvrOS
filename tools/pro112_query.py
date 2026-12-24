@@ -8,6 +8,7 @@ import pro112_d11clock
 import pro112_echo
 import pro112_erom
 import pro112_pmuctl
+import pro112_pmustat
 from pro112_binding import require
 
 
@@ -35,7 +36,10 @@ def replay(args):
     if args.pmu_views or args.pmuctl:
         port = int(clock["boundaries"]["00:1c.2"]["before"]["device"], 16)
         value = pro112_pmuctl.replay_value(args.pmuctl, port) if args.pmuctl else None
+        status = pro112_pmustat.replay_value(args.pmustat, port, value) if args.pmustat else None
         pro112_echo.compare_pmu(command, rom, words, value)
+        if status is not None:
+            pro112_echo.compare_pmu(command, rom, words, value, status)
     elif args.compare_echo or args.echo_cuts:
         command[1] = "--echo"
         pro112_echo.compare(command, rom, words, args.echo_cuts)
@@ -65,4 +69,8 @@ if __name__ == "__main__":
     mode.add_argument("--echo-cuts", action="store_true", help="also interrupt each isolated DMA probe")
     mode.add_argument("--pmu-views", action="store_true", help="vary synthetic banked and fixed PMU control replies")
     mode.add_argument("--pmuctl", type=Path, help="compare PMU models with the warm fixed-page sample")
-    replay(parser.parse_args())
+    parser.add_argument("--pmustat", type=Path, help="also replay the matching warm PMU status")
+    args = parser.parse_args()
+    if args.pmustat and not args.pmuctl:
+        parser.error("--pmustat requires --pmuctl")
+    replay(args)

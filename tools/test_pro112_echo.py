@@ -1,6 +1,6 @@
 import unittest
 
-from pro112_echo import check_boundary, check_cuts, check_run
+from pro112_echo import check_boundary, check_cuts, check_run, ht_trace
 
 
 def fixture(empty=False, chip=0):
@@ -33,10 +33,34 @@ def fixture(empty=False, chip=0):
     for n in range(39, 53, 2):
         select(n, 335, 4096 if n in (39, 43, 47, 49) else 0)
     rows.append("BAR 2 336 52 18000000 18100000 R4 608 0")
+    select(53, 336, 4096)
+    select(55, 336, 0)
+    select(57, 336, 0)
+    rows.extend(["BAR 2 337 58 18000000 18100000 R4 1e0 0", "BAR 2 338 58 18000000 18100000 R4 3660 0"])
     return rows, words
 
 
 class EchoTrace(unittest.TestCase):
+    def test_ht_omits_only_first_update(self):
+        bank = "18000000 18100000"
+        ops = ["R4 1e0 0", "R4 3660 0", "W4 3660 2", "R4 3660 0",
+               "R4 3664 0", "W4 3664 c31", "R4 3664 0", "R4 3660 0",
+               "W4 3660 3", "R4 3660 0", "R4 3664 0", "W4 3664 100e", "R4 3664 0",
+               "R4 3600 1770381", "W4 3600 1770781", "R4 3600 1770781"]
+        rows = [f"BAR 2 {i} 58 {bank} {op}" for i, op in enumerate(ops, 337)]
+        rows.extend(["CFG 2 352 59 80 18001000", f"BAR 2 353 62 {bank} W4 620 6",
+                     f"BAR 2 359 62 {bank} R4 3600 1770781", f"BAR 2 360 62 {bank} W4 3600 1770781",
+                     "END 820 131 34 548 212 1 0 10 42 17"])
+        self.assertEqual(ht_trace(rows, 0x01770381), [
+            f"BAR 2 337 58 {bank} R4 1e0 20000", "CFG 2 337 59 80 18001000",
+            f"BAR 2 338 62 {bank} W4 620 6", f"BAR 2 344 62 {bank} R4 3600 1770381",
+            f"BAR 2 345 62 {bank} W4 3600 1770781", "END 805 131 34 538 207 1 0 10 42 17"])
+        for index in (*range(1, 13), 16):
+            changed = rows.copy()
+            changed[index] += "0"
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                ht_trace(changed, 0x01770381)
+
     def test_both_inputs_and_stations(self):
         for empty in (True, False):
             for chip in (0, 0x12340000):

@@ -31,5 +31,17 @@ def verify(folder):
     return result
 
 
+def replay_value(folder, clock_port, control):
+    """Require the warm status session and the independently checked control reply."""
+    evidence = verify(folder)
+    port = int(evidence["boundaries"]["00:1c.2"]["before"]["device"], 16)
+    sample = evidence["pmustat"]
+    require(port == clock_port == 0x11000e, "mismatched warm RP03 profile")
+    require(int(sample["control"], 16) == control == 0x01770381, "mismatched PMU control")
+    value = int(sample["value"], 16)
+    require(value == 0x2e, "unrecognized warm PMU status")
+    return value
+
+
 if __name__ == "__main__":
     print(json.dumps(verify(Path(sys.argv[1])), indent=2))

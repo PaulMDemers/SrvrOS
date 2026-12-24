@@ -12,6 +12,7 @@ import pro112_erom
 import pro112_fullrom
 import pro112_pciepi
 import pro112_pmuctl
+import pro112_pmustat
 import pro112_shadowid
 import pro112_inherited as history
 from pro112_binding import require
@@ -192,7 +193,10 @@ if __name__ == "__main__":
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     parser.add_argument("--after-echo", action="store_true", help="dedicated protected BAR continuation test")
     parser.add_argument("--pmuctl", type=Path, help="also replay the measured warm PMU control reply")
+    parser.add_argument("--pmustat", type=Path, help="also test the matching PMU status and both clock paths")
     args = parser.parse_args()
+    if args.pmustat and not args.pmuctl:
+        parser.error("--pmustat requires --pmuctl")
     if args.pmuctl and not args.after_echo:
         parser.error("--pmuctl requires --after-echo")
     if args.after_echo and (args.cuts or not args.shadow_product):
@@ -231,7 +235,11 @@ if __name__ == "__main__":
                     if args.pmuctl:
                         port = struct.unpack_from("<I", pci, 0x48)[0]
                         value = pro112_pmuctl.replay_value(args.pmuctl, port)
-                        batches.append((("--pmu-synthetic", "--pmu-empty"), image + struct.pack("<I", value)))
+                        warm = image + struct.pack("<I", value)
+                        batches.append((("--pmu-synthetic", "--pmu-empty"), warm))
+                        if args.pmustat:
+                            status = pro112_pmustat.replay_value(args.pmustat, port, value)
+                            batches.append((("--status-synthetic", "--status-empty"), warm + struct.pack("<I", status)))
                     for modes, data in batches:
                         for mode in modes:
                             run_case(args.executable, mode, data, cuts=None)

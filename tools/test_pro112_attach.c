@@ -405,7 +405,7 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
     if(write)return policy_reply(off,n,true,0);
     if(off==0x15c)value=t->cap;
     else if(off==0x3e0) {
-        if(phy_test)assert(result->reads+result->writes+suppressed==456 && t->phy==phy_test->version);
+        if(phy_test)assert(result->reads+result->writes+suppressed+omitted_pll_ops()==456 && t->phy==phy_test->version);
         value=t->phy;
     }
     else if(off==0x1804 && t->clear_at)value=0;
@@ -794,7 +794,7 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
         assert(d11_sequence[i-1].value==address);
         if(!(polling->radio.supplied&(1u<<address)))return false;
         if(phy_test) {
-            assert(result->reads+result->writes+suppressed==657+2*address);
+            assert(result->reads+result->writes+suppressed+omitted_pll_ops()==657+2*address);
             assert(polling->radio.word[address]==(address?PRO_RADIO_ID:phy_test->radio_revision));
         }
         memcpy(regs+0x3da,&polling->radio.word[address],2);
@@ -991,7 +991,7 @@ static bool attach_and_retire(void) {
 #ifdef PRO112_PRIVATE
     if(stage)permitted+=stage->accepted;
     if(scripted()) {
-        for(unsigned i=0;i<PREFIX_OPS;i++)permitted+=prefix_ops[i].write;
+        for(unsigned i=0;i<PREFIX_OPS;i++)if(!skip_pll(i))permitted+=prefix_ops[i].write;
         permitted+=access_test->writes;
     }
     if(probe_script)permitted+=probe_script->writes;
@@ -1468,7 +1468,7 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     unsigned reads=345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0)
                    +(desc?desc->reads:0);
     if(scripted()) {
-        for(unsigned i=0;i<PREFIX_OPS;i++)reads+=!prefix_ops[i].write;
+        for(unsigned i=0;i<PREFIX_OPS;i++)if(!skip_pll(i))reads+=!prefix_ops[i].write;
         /* Object selectors, reset/clock replies, MAC and PHY. */
         assert(access_test->reads==12+7+2 && access_test->reset_reads==1);
         reads+=access_test->reads;
@@ -1696,12 +1696,14 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
-    if(argc==10 && !strcmp(argv[1],"--pmu-views")) {
+    if((argc==10 || argc==11) && !strcmp(argv[1],"--pmu-views")) {
         const char *names[]={"split","frozen","shared","clear-update"};
         for(unsigned i=0;i<4;i++)
             if(!strcmp(argv[8],names[i]))pmu_view=(enum pmu_view)(i+1);
         assert(pmu_view);
-        if(!strcmp(argv[9],"warm"))pmu_value=0x01770381;
+        synthetic_ht=!strcmp(argv[9],"warm-ht");
+        warm_status=synthetic_ht || !strcmp(argv[9],"warm-status");
+        if(warm_status || !strcmp(argv[9],"warm"))pmu_value=0x01770381;
         else {
             unsigned seed;
             char extra;
@@ -1709,12 +1711,13 @@ int main(int argc,char **argv) {
             static const uint32_t patterns[]={0,UINT32_MAX,0xaaaaaaaa,0x55555555};
             pmu_value=seed<4?patterns[seed]:((1u<<((seed-4)/2))^(seed&1?UINT32_MAX:0));
         }
-        echo_case(8,argv);
-        assert(pmu_events==8);
+        assert(argc==10 || warm_status);
+        echo_case(argv,argc==11?argv[10]:NULL);
+        assert(pmu_events==(synthetic_ht?5u:8u));
         return 0;
     }
     if((argc==8 || argc==9) && !strcmp(argv[1],"--echo")) {
-        echo_case(argc,argv);
+        echo_case(argv,argc==9?argv[8]:NULL);
         return 0;
     }
     if((argc==5 || argc==6) && !strcmp(argv[1],"--query-only")) {

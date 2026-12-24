@@ -17,6 +17,26 @@ def fixture(value):
 
 
 class PmuStatus(unittest.TestCase):
+    @patch.object(pro112_pmustat, "verify")
+    def test_warm_status_replay(self, verify):
+        port = dict(device="0x11000e")
+        evidence = verify.return_value = dict(boundaries={"00:1c.2": dict(before=port, after=port)},
+                                             pmustat=pro112_pmustat.receipt(fixture(0x2e), True))
+        reply = pro112_pmustat.replay_value
+        self.assertEqual(reply(None, 0x11000e, 0x01770381), 0x2e)
+        for source, clock in (("0x11000e", 0x10000e), ("0x10000e", 0x11000e), ("0x10000e", 0x10000e)):
+            port["device"] = source
+            with self.subTest(source=source, clock=clock), self.assertRaisesRegex(ValueError, "RP03"):
+                reply(None, clock, 0x01770381)
+        port["device"] = "0x11000e"
+        for bit in range(32):
+            with self.subTest(control=bit), self.assertRaisesRegex(ValueError, "PMU control"):
+                reply(None, 0x11000e, 0x01770381 ^ (1 << bit))
+        for wrong in [0, 0x01770381, 0x10a22b11] + [0x2e ^ (1 << bit) for bit in range(32)]:
+            evidence["pmustat"] = pro112_pmustat.receipt(fixture(wrong), True)
+            with self.subTest(status=wrong), self.assertRaisesRegex(ValueError, "PMU status"):
+                reply(None, 0x11000e, 0x01770381)
+
     def test_bit_fields(self):
         for word in (0, 0x1ff, 0xfffffffe, *(1 << i for i in range(32))):
             sample = pro112_pmustat.receipt(fixture(word), True)
