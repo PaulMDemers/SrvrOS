@@ -10,6 +10,8 @@ static struct pro112_live_pages active;
 static unsigned calls,fail,stores;
 static uint32_t regs[64];
 static bool remote,stall,storage,halted;
+static unsigned stage,damage,corrupt_stage;
+static const uint32_t inherited_offsets[]={0x1000,0xb000,0x1008,0xb008,0x7000,0x7008,0x7010,0x6010,0x5000};
 static unsigned clears,drop,tick;
 enum fault { NONE, STUCK, NO_STATUS, OLD_STATUS, BAD_HEAD, LATE_FAULT };
 static enum fault fault;
@@ -58,6 +60,11 @@ static bool pages(void *ctx,uint32_t base,enum pro112_image phase) {
     assert(base==BASE);
     if(++calls==fail)return false;
     if(remote)return exchange("pages",base,phase)==1;
+    if(phase>=IMAGE_INHERITED) {
+        unsigned expected_clears=phase==IMAGE_INHERITED?0:9;
+        uint32_t status=phase==IMAGE_INHERITED_DRAINED?0x51494452:0;
+        return clears==expected_clears && active.usb.tables.completion[16]==status;
+    }
     return storage?memcmp(&active,&expected[phase],sizeof active)==0:phase<=IMAGE_ACTIVE;
 }
 static bool stopped(void *ctx) {
@@ -67,12 +74,28 @@ static bool stopped(void *ctx) {
 }
 static bool clear64(void *ctx,uint32_t address) {
     (void)ctx;
-    assert(address>=BASE && address<=BASE+sizeof active.usb-8 && !(address&7));
+    assert(address>=BASE && address<=BASE+12*4096-8 && !(address&7));
     if(remote)return exchange("clear",address,0)==1;
+    if(stage) {
+        assert(stage==OLD_HELD && clears<9 && address==BASE+inherited_offsets[clears]);
+        clears++;
+        return ++calls!=fail;
+    }
+    assert(address<=BASE+sizeof active.usb-8);
     if(++clears!=drop)memset((unsigned char *)&active+(address-BASE),0,8);
     return ++calls!=fail;
 }
-static const struct pro112_deny_io io={NULL,guard,read_word,write_word,pages,stopped,clear64};
+static uint64_t observe(void *ctx,enum pro112_stage step) {
+    (void)ctx;
+    if(++calls==fail)return 0;
+    if(remote)return exchange("observe",step,0);
+    static const unsigned flags[]={7,59,200,200};
+    assert(step==stage);
+    if(stage<OLD_HELD)stage++;
+    uint64_t result=(17ull<<32)|flags[step];
+    return step==corrupt_stage?result^damage:result;
+}
+static const struct pro112_deny_io io={NULL,guard,read_word,write_word,pages,stopped,clear64,observe};
 static void init(void) {
     memset(regs,0,sizeof regs);
     regs[0]=0x10;
@@ -224,8 +247,67 @@ static void retirement(bool live) {
     }
     printf("PASS %s: %u retirement interruptions, 9 dropped clears, failed halt, deadline, stale completion, queue and fault checks\n",live?"live peer":"USB only",total);
 }
+static void inherit(struct pro112_deny *o) {
+    /* Seed the predecessor's quiescent register image independently
+     * of the new owner. Queue completion is separate from device idle. */
+    init();
+    storage=true;
+    fault=NONE;
+    stall=false;
+    *o=(struct pro112_deny){0};
+    stage=damage=clears=fail=0;
+    active=expected[IMAGE_ACTIVE];
+    regs[0x1c/4]=0xc7000000;
+    regs[0x20/4]=BASE;
+    regs[0xb8/4]=BASE+0x1007;
+    regs[0x90/4]=BASE+0x2000;
+    regs[0x80/4]=regs[0x88/4]=64;
+}
+static void no_retry(struct pro112_deny *o) {
+    unsigned before=calls;
+    assert(!pro112_handoff_retire(o,io,17,10000));
+    retained(o);
+    assert(calls==before);
+}
+static void takeover(void) {
+    struct pro112_deny o;
+    inherit(&o);
+    assert(!pro112_handoff_retire(&o,io,0,10000) && !calls);
+    assert(pro112_handoff_retire(&o,io,17,10000) && pro112_deny_verify(&o));
+    assert(o.state==DENY_RETIRED && o.writes==1 && stores==1 && clears==9);
+    unsigned total=calls;
+    for(unsigned n=1;n<=total;n++) {
+        inherit(&o);
+        fail=n;
+        assert(!(pro112_handoff_retire(&o,io,17,10000) && pro112_deny_verify(&o)));
+        assert(calls==n && stores<=1);
+        no_retry(&o);
+    }
+    for(corrupt_stage=0;corrupt_stage<=OLD_HELD;corrupt_stage++)
+        for(unsigned bit=0;bit<32;bit++) {
+            inherit(&o);
+            damage=1u<<bit;
+            assert(!pro112_handoff_retire(&o,io,17,10000) && !stores && !clears);
+            no_retry(&o);
+        }
+    const unsigned critical[]={0x1c,0x20,0x24,0xb8,0xbc,0x80,0x84,0x88,0x8c,0x90,0x94,0x34};
+    for(unsigned i=0;i<sizeof critical/sizeof *critical;i++)for(unsigned bit=0;bit<32;bit++) {
+        inherit(&o);
+        regs[critical[i]/4]^=1u<<bit;
+        assert(!pro112_handoff_retire(&o,io,17,10000) && !stage && !stores && !clears);
+        no_retry(&o);
+    }
+    inherit(&o);
+    assert(!pro112_handoff_retire(&o,io,18,10000) && !clears && !stores);
+    no_retry(&o);
+    inherit(&o);
+    regs[2]=0x20660462; regs[3]=0xd20080; regs[4]=0xf010da; regs[7]=0x41000000;
+    assert(!pro112_handoff_retire(&o,io,17,10000) && !clears && !stores && !stage);
+    no_retry(&o);
+    printf("PASS %u handoff interruptions, 128 observation changes, 384 inherited register changes, stale epoch and Pro profile refused\n",total);
+}
 int main(int argc,char **argv) {
-    if(argc==1) { host(); retirement(false); retirement(true); }
+    if(argc==1) { host(); retirement(false); retirement(true); takeover(); }
     else if(argc==2 && !strcmp(argv[1],"--live-pages")) {
         memset(&active,0xff,sizeof active);
         assert(!pro112_live_prepare(NULL,BASE) && !pro112_live_prepare(&active,BASE+4096));
@@ -248,8 +330,19 @@ int main(int argc,char **argv) {
         unsigned action;
         remote=true;
         while(scanf("%u",&action)==1) {
-            assert(action<=2);
-            bool ok=action==2?pro112_storage_retire(&o):
+            assert(action<=4);
+            unsigned epoch=0;
+            if(action==3)assert(scanf("%u",&epoch)==1);
+            if(action==4) {
+                struct pro112_deny cold={0};
+                assert(!pro112_deny_install(&cold,io,BASE,30000));
+                assert(cold.state==DENY_REFUSED && !cold.writes);
+                printf("done 0 1 0\n");
+                fflush(stdout);
+                continue;
+            }
+            bool ok=action==3?pro112_handoff_retire(&o,io,epoch,30000):
+                    action==2?pro112_storage_retire(&o):
                     action?pro112_deny_verify(&o):pro112_deny_install(&o,io,BASE,30000);
             printf("done %u %u %u\n",(unsigned)ok,(unsigned)o.state,o.writes);
             fflush(stdout);

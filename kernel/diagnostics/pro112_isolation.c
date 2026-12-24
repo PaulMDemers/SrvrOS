@@ -124,6 +124,10 @@ static bool command(struct pro112_deny *o,uint32_t current,uint32_t bit) {
 }
 
 static bool pages(struct pro112_deny *o,enum pro112_image image) {
+    if(o->epoch) {
+        if(image==IMAGE_INITIAL)return false;
+        image=(enum pro112_image)(IMAGE_INHERITED+(image-IMAGE_ACTIVE));
+    }
     return guard(o) && o->io.pages(o->io.ctx,o->base,image);
 }
 
@@ -135,7 +139,18 @@ static bool valid(struct pro112_deny *o,uint32_t status,enum pro112_image image)
            check(o,FSTS,0) && check(o,GSTS,status) && guard(o);
 }
 
+static bool q35(struct pro112_deny *o) {
+    return check(o,VER,0x10) && check(o,CAP,0x22260206) && check(o,CAP+4,0x80d2008c) &&
+           pair(o,ECAP,0xf00f4a);
+}
+
+static bool witness(struct pro112_deny *o,enum pro112_stage stage,uint32_t flags) {
+    uint64_t expected=((uint64_t)o->epoch<<32)|flags;
+    return guard(o) && o->io.observe(o->io.ctx,stage)==expected && guard(o);
+}
+
 static bool stopped(struct pro112_deny *o) {
+    if(o->epoch)return witness(o,OLD_HELD,OLD_BYTES|OLD_SERVED|OLD_RELEASED);
     return guard(o) && o->io.stopped(o->io.ctx);
 }
 
@@ -151,20 +166,15 @@ bool pro112_deny_verify(struct pro112_deny *o) {
     return true;
 }
 
-bool pro112_storage_retire(struct pro112_deny *o) {
-    if(!o || o->self!=o || o->state!=DENY_INSTALLED)return false;
-    o->state=DENY_RETAINED;
-    if(o->base!=0x1000000 || !o->io.stopped || !o->io.clear64 ||
-       !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE))return false;
-
+static bool revoke(struct pro112_deny *o) {
     /* Remove present words before clearing the remaining fields. The
      * shared bus 00 root, any live peer context, its page tables and
      * adjacent interrupt entry stay intact. */
-    static const uint32_t offsets[]={
-        offsetof(struct pro112_usb_pages,tables.interrupts[0]),
-        offsetof(struct pro112_usb_pages,context[2*0xa0]),
-        offsetof(struct pro112_usb_pages,tables.interrupts[1]),
-        offsetof(struct pro112_usb_pages,context[2*0xa0+1]),
+    /* Only the inherited profile has a bus 02 context page. */
+    uint32_t context=o->epoch?11*PAGE:offsetof(struct pro112_usb_pages,context[2*0xa0]);
+    const uint32_t offsets[]={
+        offsetof(struct pro112_usb_pages,tables.interrupts[0]), context,
+        offsetof(struct pro112_usb_pages,tables.interrupts[1]), context+8,
         offsetof(struct pro112_usb_pages,leaves[0]),
         offsetof(struct pro112_usb_pages,leaves[1]),
         offsetof(struct pro112_usb_pages,leaves[2]),
@@ -174,7 +184,7 @@ bool pro112_storage_retire(struct pro112_deny *o) {
     for(unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) {
         if(!stopped(o) || !o->io.clear64(o->io.ctx,o->base+offsets[i]))return false;
     }
-    /* Require all eight pages, including an untouched second status
+    /* Require all pinned pages, including an untouched second status
      * word, before advancing the queue. Never replay a lost doorbell. */
     if(!valid(o,ACTIVE,IMAGE_REVOKED) || !stopped(o) || !put(o,IQT,END))return false;
     uint32_t previous=TAIL;
@@ -191,6 +201,31 @@ bool pro112_storage_retire(struct pro112_deny *o) {
     return false;
 }
 
+bool pro112_storage_retire(struct pro112_deny *o) {
+    if(!o || o->self!=o || o->state!=DENY_INSTALLED)return false;
+    o->state=DENY_RETAINED;
+    if(o->base!=0x1000000 || !o->io.stopped || !o->io.clear64 ||
+       !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE))return false;
+
+    return revoke(o);
+}
+
+bool pro112_handoff_retire(struct pro112_deny *o,struct pro112_deny_io io,
+                            uint32_t epoch,uint64_t deadline) {
+    if(!o || o->self || o->state!=DENY_UNUSED || !epoch || !deadline ||
+       !io.guard || !io.read || !io.write || !io.pages || !io.observe || !io.clear64)return false;
+    /* Inherited work is already exposed. Even a preflight failure
+     * retains the entire predecessor image and consumes this owner. */
+    *o=(struct pro112_deny){.self=o,.io=io,.state=DENY_RETAINED,.base=0x1000000,
+                            .epoch=epoch,.deadline=deadline};
+    if(!q35(o) || !valid(o,ACTIVE,IMAGE_ACTIVE) ||
+       !witness(o,OLD_BUSY,OLD_MASTER|OLD_MSI|OLD_RUNNING) ||
+       !witness(o,OLD_INTERRUPT,OLD_MASTER|OLD_MSI|OLD_BYTES|OLD_SOURCE|OLD_PENDING) ||
+       !witness(o,OLD_RELEASE,OLD_BYTES|OLD_SERVED|OLD_RELEASED) ||
+       !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE) || !stopped(o))return false;
+    return revoke(o);
+}
+
 bool pro112_deny_install(struct pro112_deny *o,struct pro112_deny_io io,
                          uint32_t base,uint64_t deadline) {
     if(!o || o->self || o->state!=DENY_UNUSED || !io.guard || !io.read ||
@@ -198,8 +233,7 @@ bool pro112_deny_install(struct pro112_deny *o,struct pro112_deny_io io,
     *o=(struct pro112_deny){.self=o,.io=io,.state=DENY_REFUSED,.base=base,.deadline=deadline};
     /* Exact cold Q35 profile, including QI, IR, DR and DW. A Pro starts
      * with firmware pointers already latched and must never enter here. */
-    if(!check(o,VER,0x10) || !check(o,CAP,0x22260206) || !check(o,CAP+4,0x80d2008c) ||
-       !pair(o,ECAP,0xf00f4a) || !check(o,GSTS,0) || !check(o,FSTS,0) ||
+    if(!q35(o) || !check(o,GSTS,0) || !check(o,FSTS,0) ||
        !pair(o,ROOT,0) || !pair(o,IRTA,0) || !pair(o,IQA,0) ||
        !pair(o,IQH,0) || !pair(o,IQT,0) || !pages(o,IMAGE_INITIAL))return false;
 

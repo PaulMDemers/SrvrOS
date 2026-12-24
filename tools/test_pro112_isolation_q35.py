@@ -33,6 +33,7 @@ class Witness(Qtest):
     stimuli = 0
     plan = None
     selector = None
+    handoff = False
 
     def command(self, opcode, *args):
         if self.sealed:
@@ -42,8 +43,12 @@ class Witness(Qtest):
                 self.selector = args[1]
             elif self.plan and self.plan[0] == (opcode, *args):
                 self.plan.pop(0)
-                if opcode == "outw" and self.selector != 0x80000000 | USB << 8 | (0x70 if args[0] == 0xcfe else 4):
-                    self.lost = True
+                if opcode == "outw":
+                    dev, msi = (CARD, 0x40) if self.handoff else (USB, 0x70)
+                    if self.selector != 0x80000000 | dev << 8 | (msi if args[0] == 0xcfe else 4):
+                        self.lost = True
+            elif self.handoff:
+                self.lost = True
             elif self.usb and opcode == "writel" and args == (XBAR+0x2000, 0):
                 self.stimuli += 1
             elif ((opcode == "writel" and args[0] in
@@ -188,15 +193,26 @@ class Machine:
     def publish_retirement(self):
         self.c("writel", VTD+0x88, 128)
 
-    def step(self, install=False, expected=True, retire=False):
+    def step(self, install=False, expected=True, retire=False, *, epoch=0, cold_probe=False):
         def send(v):
             self.owner.stdin.write(f"{v:x}\n")
             self.owner.stdin.flush()
 
-        send(2 if retire else 0 if install else 1)
+        if cold_probe:
+            send(4)
+        elif epoch:
+            assert retire and not install
+            send(3)
+            self.owner.stdin.write(f"{epoch}\n")
+            self.owner.stdin.flush()
+        else:
+            send(2 if retire else 0 if install else 1)
         for line in self.owner.stdout:
             op, *args = line.split()
             if op == "done":
+                if cold_probe:
+                    assert args == ["0", "1", "0"] and not self.writes
+                    return
                 if retire and expected:
                     self.retired = True
                 state = (4 if self.retired else 3) if expected else 2
@@ -206,11 +222,16 @@ class Machine:
             if op == "guard":
                 ok = self.guarded(install)
                 send(1 + int((time.monotonic()-self.start)*1000) if ok else 0)
+            elif op == "observe":
+                assert epoch or self.retired
+                if reg == 1 and self.retirement_case == "block-pending":
+                    return self.abort_blocked_owner()
+                send(self.observation(reg))
             elif op == "read":
                 send(self.c("readl", VTD+reg))
             elif op == "write":
                 assert ((install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)) or
-                        (retire and (reg, value) == (0x88, 128) and len(self.writes) == 9))
+                        (retire and (reg, value) == (0x88, 128) and len(self.writes) == (0 if epoch else 9)))
                 self.writes.append((reg, value))
                 if retire:
                     self.publish_retirement()
@@ -226,7 +247,7 @@ class Machine:
                 assert retire and self.stopped and not value
                 assert self.q.plan[0] == ("writeq", reg, 0)
                 self.clear_entry(reg)
-                if self.retirement_case == "block-clear" and reg == ROOT+0x4a00:
+                if self.retirement_case == "block-clear" and reg == ROOT+(0xb000 if epoch else 0x4a00):
                     return self.abort_blocked_owner()
                 send(int(self.c("readq", reg) == 0))
             elif op == "pages":
@@ -646,8 +667,8 @@ LIVE_MSI = REMAP + 32
 EDU_BUF = 0x40000
 
 
-class LiveMachine(StorageMachine):
-    pages = 11
+class PeerDMA:
+    """EDU transfers and guest receipts shared by the two live-peer fixtures."""
 
     def setup(self):
         wait_for(lambda: self.c("readl", 0x500) == 1, "missing interrupt ROM")
@@ -661,18 +682,6 @@ class LiveMachine(StorageMachine):
         self.target = bytearray(PAGE)
         self.c("write", LDATA, PAGE, "0x"+self.source.hex())
         self.c("write", LDATA+PAGE, PAGE, "0x"+self.target.hex())
-
-    def start_usb(self, command, event, storage=False):
-        super().start_usb(command, event, storage)
-        self.cfg(LIVE, 0x42, "w", 0x81)
-        self.cfg(LIVE, 4, "w", 0x406)
-
-    def peer_ready(self, install):
-        return (super().peer_ready(install)
-                and self.cfg(LIVE, 4, "w") == (0x402 if install else 0x406)
-                and self.cfg(LIVE, 0x42, "w") == (0x80 if install else 0x81)
-                and self.cfg(LIVE, 0x44) == LIVE_MSI and self.cfg(LIVE, 0x48) == 0
-                and self.cfg(LIVE, 0x4c, "w") == 0)
 
     @staticmethod
     def transfer(n):
@@ -704,10 +713,26 @@ class LiveMachine(StorageMachine):
     def check_buffers(self, count, challenged=False):
         assert self.c("read", LDATA, PAGE).to_bytes(PAGE, "big") == self.source
         assert self.c("read", LDATA+PAGE, PAGE).to_bytes(PAGE, "big") == self.target
-        assert self.buffers() == self.retained_usb
+        assert self.buffers() == self.protected_buffers
         receipt = struct.pack("<9I", 1, 1, 2, 1, 1 << 17, 1, 1, 1 << 17, count)
         assert self.c("read", 0x500, 36).to_bytes(36, "big") == receipt
         assert self.q.lost == challenged
+
+
+class LiveMachine(PeerDMA, StorageMachine):
+    pages = 11
+
+    def start_usb(self, command, event, storage=False):
+        super().start_usb(command, event, storage)
+        self.cfg(LIVE, 0x42, "w", 0x81)
+        self.cfg(LIVE, 4, "w", 0x406)
+
+    def peer_ready(self, install):
+        return (super().peer_ready(install)
+                and self.cfg(LIVE, 4, "w") == (0x402 if install else 0x406)
+                and self.cfg(LIVE, 0x42, "w") == (0x80 if install else 0x81)
+                and self.cfg(LIVE, 0x44) == LIVE_MSI and self.cfg(LIVE, 0x48) == 0
+                and self.cfg(LIVE, 0x4c, "w") == 0)
 
     def stopped_peer(self):
         # A halt bit does not suffice if an old completion changes memory.
@@ -736,7 +761,7 @@ class LiveMachine(StorageMachine):
             self.c("writel", DATA+PAGE+10*16+12, 0x01038001)
 
     def retire(self, case, vectors):
-        self.usb_snapshot = self.retained_usb = self.buffers()
+        self.usb_snapshot = self.protected_buffers = self.buffers()
         assert vectors == {81, 97} and self.c("read", 0x504, 32) == 0
         revoked = bytearray(self.images[1])
         for off, size in ((0x1000, 16), (0x4a00, 16), (0x5000, 3*PAGE)):
@@ -791,7 +816,7 @@ class LiveMachine(StorageMachine):
             struct.pack_into("<I", changed, PAGE+10*16+12, 0x01038001)
             assert self.buffers() == changed and not self.stopped_peer()
             # Preserve the anomalous bytes for the supervisor checks.
-            self.retained_usb = changed
+            self.protected_buffers = changed
         if not self.aborted:
             self.step(retire=True, expected=False)
             self.step(expected=False)
@@ -893,7 +918,7 @@ def run(qemu, controller, image, case, machine=Machine):
     with tempfile.TemporaryDirectory(prefix="pro112-") as tmp:
         path = Path(tmp)
         bios = path/"halt.bin"
-        if machine is LiveMachine or case in ("irq-service", "no-eoi"):
+        if issubclass(machine, PeerDMA) or case in ("irq-service", "no-eoi"):
             rom = Path("build/tests/pro112-irq.bin").read_bytes()
             assert len(rom) == 65536
             bios.write_bytes(rom)
@@ -911,7 +936,7 @@ def run(qemu, controller, image, case, machine=Machine):
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
         if issubclass(machine, UsbMachine):
             args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
-        if machine is LiveMachine:
+        if issubclass(machine, PeerDMA):
             args.extend(["-device", "edu,addr=0x6,dma_mask=0xffffffff"])
         if issubclass(machine, StorageMachine):
             disk = path/"disk.raw"

@@ -7869,6 +7869,7 @@ build/tests/pro112-irq.bin: tools/test_pro112_irq.S $(ZIG)
 	$(LD) -m elf_x86_64 -Ttext=0 --oformat=binary $@.o -o $@
 test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-irq.bin
 	$(PYTHON) tools/test_pro112_isolation_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_takeover_q35.py $(QEMU) $<
 
 test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
 	$<
