@@ -12886,6 +12886,11 @@ NATIVE_KERNEL_DISK ?= build/review/native-kernel/guest.exfat
 run-native-kernel: $(IMAGE)
 	$(PYTHON) tools/native_kernel_smoke.py --qemu "$(QEMU)" --run "$(NATIVE_KERNEL_DISK)"
 
+.PHONY: test-command-runtime
+test-core: test-command-runtime
+test-command-runtime:
+	$(PYTHON) tools/test_command_runtime.py
+
 # Fresh source staging keeps previous guest products out of the developer disk.
 .PHONY: system-dev-image native-system-sources smoke-native-system run-native-system
 native-system-sources: $(NATIVE_KERNEL_DIR)/.ready $(LIMINE_DIR)/.ready
