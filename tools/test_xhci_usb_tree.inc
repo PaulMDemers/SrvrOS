@@ -72,7 +72,7 @@ static const struct {
 };
 static unsigned tree_slots,tree_depths;
 static bool tree_nested_ss;
-static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, PREFIX_RUNTIME } tree_fault;
+static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, SLOW_RETRY, DEADLINE_RETRY, FROZEN_RETRY, PREFIX_RUNTIME } tree_fault;
 static unsigned tree_first_reads,tree_disables,tree_resets;
 static uint32_t tree_status[16][5];
 
@@ -88,6 +88,20 @@ static const uint8_t *tree_find(unsigned root,uint32_t route) {
     for(unsigned i=0;i<sizeof tree_nodes/sizeof tree_nodes[0];i++)
         if(tree_nodes[i].root==root && tree_nodes[i].route==route)return tree_nodes[i].descriptor;
     return NULL;
+}
+
+/* A completion beyond the ordinary poll limit is valid only inside
+ * the deferred boot window. Use the actual queued status TRB. */
+static struct xhci_device *tree_waiting;
+static uint64_t tree_wait_at;
+static void tree_late_reply(void) {
+    struct xhci_device *d=tree_waiting;
+    if(!d || test_time-tree_wait_at<1500000 || tree_fault!=SLOW_RETRY)return;
+    uint64_t ptr=d->control_td[d->control_td_count-1];
+    xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
+        .parameter_low=ptr,.parameter_high=ptr>>32,.status=1u<<24,
+        .control=(32u<<10)|(1u<<16)|((uint32_t)d->slot_id<<24)|xhci.event_cycle};
+    tree_waiting=NULL;
 }
 
 static void tree_doorbell(uint64_t offset,uint32_t value) {
@@ -138,6 +152,12 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
                         assert(len==(tree_first_reads==1?8u:18u));
                         if(tree_first_reads==1 && tree_fault!=FULL_TIMEOUT)return;
                         if(tree_fault==PREFIX_ALWAYS)return;
+                        if(tree_fault==SLOW_RETRY || tree_fault==DEADLINE_RETRY || tree_fault==FROZEN_RETRY) {
+                            tree_wait_at=test_time;
+                            tree_waiting=d;
+                            native_boundary_clock_hook=tree_late_reply;
+                            return;
+                        }
                         if(tree_fault==BAD_RETRY_PACKET)d->descriptor_buffer[7]=8;
                         if(tree_fault==SHORT_RETRY)cc=13;
                     } else {
@@ -225,10 +245,25 @@ static void test_usb_tree_retry(void) {
             *(uint32_t *)(registers+xhci.op_base+port_offset(1))=xhci.ports[1].portsc=state;
             assert(enumerate_port(1) && tree_slots==6 && xhci.devices[4].boot_media);
         }
+        bool timed=tree_fault==SLOW_RETRY || tree_fault==DEADLINE_RETRY || tree_fault==FROZEN_RETRY;
+        if(timed) {
+            test_time=1000;
+            test_time_step=tree_fault==FROZEN_RETRY?0:100000;
+            rtl_test_clock=true;
+        }
         retry_boot_hub_ports();
         retry_boot_hub_ports();
+        if(timed) {
+            assert(xhci.boot_descriptor_deadline==tree_wait_at+test_time_step+5000000);
+            if(tree_fault==SLOW_RETRY)assert(!tree_waiting && test_time<xhci.boot_descriptor_deadline);
+            if(tree_fault==DEADLINE_RETRY)assert(tree_waiting && test_time>=xhci.boot_descriptor_deadline &&
+                test_time<=xhci.boot_descriptor_deadline+test_time_step);
+            if(tree_fault==FROZEN_RETRY)assert(tree_waiting && test_time==tree_wait_at);
+            tree_waiting=NULL;native_boundary_clock_hook=NULL;
+            test_time_step=1000;rtl_test_clock=false;
+        } else assert(!xhci.boot_descriptor_deadline);
         assert(!xhci.devices[1].boot_retry_ports);
-        bool retried=tree_fault==PREFIX_ONCE || tree_fault==PREFIX_ALWAYS ||
+        bool retried=timed || tree_fault==PREFIX_ONCE || tree_fault==PREFIX_ALWAYS ||
                      tree_fault==BAD_RETRY_PACKET || tree_fault==SHORT_RETRY;
         bool disabled=retried || tree_fault==PORT_CHANGE || tree_fault==PARENT_CHANGE ||
                       tree_fault==POWER_LOST || tree_fault==DISCONNECTED;
@@ -236,12 +271,13 @@ static void test_usb_tree_retry(void) {
         assert(tree_first_reads==1u+retried && tree_resets==tree_first_reads && tree_slots==2+tree_first_reads+extra);
         assert(tree_disables==(unsigned)(disabled || tree_fault==DISABLE_LOST) && freed==(disabled?4u:0u));
         assert(xhci.addressed_devices==tree_slots-disabled && xhci.routed_devices==xhci.addressed_devices-1-sibling);
-        assert(xhci.hubs_seen==2u+2*sibling && xhci.configured_devices==2u+extra+sibling);
+        assert(xhci.hubs_seen==2u+2*sibling && xhci.configured_devices==2u+extra+sibling+(tree_fault==SLOW_RETRY));
         struct xhci_device *d=&xhci.devices[2+extra];
         if(sibling) {
             assert(d->boot_media && d->slot_id==7 && d->product_id==0x6300 && d->ep0_max_packet==64);
             assert(xhci.devices[4].boot_media && xhci.devices[4].product_id==0x6700);
         }
+        else if(tree_fault==SLOW_RETRY)assert(d->boot_media && d->product_id==0x6300);
         else if(tree_fault==BAD_RETRY_PACKET)assert(!d->configured && !d->boot_media && d->control_success==1);
         else if(tree_fault==SHORT_RETRY)assert(d->control_failed && !d->boot_media && d->control_completion==13);
         else if(disabled && !retried)assert(!d->present && !dcbaa[3]);
@@ -250,7 +286,7 @@ static void test_usb_tree_retry(void) {
         usb_tree_model=false;native_boundary_mmio_hook=NULL;
     }
     tree_fault=TREE_OK;
-    puts("xhci-usb-tree: PASS deferred HS retry, sibling reuse, port and parent changes, power loss, disconnect, bad packet, short completion, repeated timeout, port change, lost disable, late descriptor and runtime exclusion");
+    puts("xhci-usb-tree: PASS deferred HS retry, late completion, deadline, stalled clock, sibling reuse, path changes, disconnect, malformed and short replies, lost disable and runtime exclusion");
 }
 
 static void test_usb_tree(void) {

@@ -782,6 +782,7 @@ struct xhci_state {
     uint64_t hubs_seen;
     uint64_t hub_ports_powered;
     uint64_t hub_ports_reset;
+    uint64_t boot_descriptor_deadline;
     uint64_t routed_devices;
     uint64_t unsupported_devices;
     uint64_t transfer_events;
@@ -1946,8 +1947,29 @@ static int control_event_result(struct xhci_device *d,const struct xhci_trb *eve
     return cc==1 && !(event->status&0xffffff) && !d->control_short?1:-1;
 }
 static bool wait_transfer_completion(struct xhci_device *d,uint64_t *completion_out) {
-    for(uint64_t i=0;i<XHCI_TRANSFER_TIMEOUT;i++) {
+    /* The poll cap expired in 0.84-0.91 s on the Air. Share one
+     * five-second window across deferred boot descriptor reads. Keep
+     * the ordinary cap for all other transfers and as a clock watchdog. */
+    bool timed=d->retry_full_descriptor && !d->control_success &&
+        !hotplug_enumerating && timer_reference_ready();
+    uint64_t last=0,stalled=0;
+    if(timed) {
+        last=timer_monotonic_us();
+        if(!xhci.boot_descriptor_deadline)xhci.boot_descriptor_deadline=last+5000000;
+        timed=last<xhci.boot_descriptor_deadline;
+    }
+    for(uint64_t i=0;timed || i<XHCI_TRANSFER_TIMEOUT;i++) {
         if(xhci.stopping || device_removed(d))return false;
+        if(timed) {
+            if(i && !(i&63)) {
+                uint64_t now=timer_monotonic_us();
+                if(now<last || now>=xhci.boot_descriptor_deadline)return false;
+                stalled=now==last?stalled+64:0;
+                if(stalled>=XHCI_TRANSFER_TIMEOUT)return false;
+                last=now;
+            }
+            __asm__ volatile("pause");
+        }
         struct xhci_trb event;
         if(!poll_event(&event))continue;
         int result=control_event_result(d,&event);
@@ -4837,10 +4859,12 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     if (device->descriptor_buffer[0] != 18 || device->descriptor_buffer[1] != USB_DESC_DEVICE ||
         device->descriptor_buffer[7] != encoded) return false;
     parse_device_descriptor(device);
-    if(device->retry_full_descriptor)
-        console_printf("xhci: full descriptor recovered slot=%u route=%x vendor=%x product=%x\n",
+    if(device->retry_full_descriptor) {
+        uint64_t ended=started?timer_monotonic_us():0;
+        console_printf("xhci: full descriptor recovered slot=%u route=%x vendor=%x product=%x elapsed_us=%u\n",
             (uint64_t)device->slot_id,(uint64_t)device->route_string,
-            (uint64_t)device->vendor_id,(uint64_t)device->product_id);
+            (uint64_t)device->vendor_id,(uint64_t)device->product_id,ended>=started?ended-started:0);
+    }
 
     device->stage = "config-descriptor";
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, 9)) {

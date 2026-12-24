@@ -3696,7 +3696,10 @@ a host block device. Run the following variants individually after `make all`.
   The remaining root ports run before the retry. The fixture checks
   record reuse by a sibling, upstream replacement, loss of power and
   disconnection. The retry reads all 18 bytes with high-speed `13fe:6300`
-  descriptors. It rejects a short completion and an invalid packet size.
+  descriptors. When the reference clock is available, deferred first
+  reads share a five-second window for waiting beyond the poll limit.
+  The fixture checks a delayed reply, deadline expiry, a stalled clock,
+  a short completion and an invalid packet size.
   A repeated timeout, connection change, missing disable completion,
   failure on the full descriptor and runtime insertion exercise the
   limits of that retry. It stops at the SCSI transport boundary.
