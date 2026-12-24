@@ -13912,3 +13912,31 @@ host and disposable Q35 guests, then stage one automatic return trial.
 Preserve the previous recipe, CPU guards, original display, PSR, GPU
 mapping and wake state, reset and retirement blocks, VT-d, SSD, Wi-Fi
 fence, scheduler and USB timing.
+
+### 2026-12-23 · Alternating CPU flush trial ready
+
+Staged `4b2de416729cf788` from clean `38b3faf58` with widgets
+`4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [alternating experiment](macbookpro12-1-flip-evidence.md#alternating-flush-experiment)
+uses one warm-up pair and 20 measured pairs. Keep all 378 updates,
+including the unchanged control and both full repaint steps per sweep.
+Compare signed differences, order effects and tails after native return.
+
+The host passed 378 updates, 512 rectangle unions, all 32 Python tests,
+the prior selective host target and replay of ten archived captures.
+A synthetic cumulative receipt used 71,285 bytes in the 131,072-byte
+capture. Q35 verified both slots and six returns on success and retained
+both buffers in all nine fault cases. Exact-stage Q35 refused the
+physical probe, rendered timed Help, saved logs, unmounted and reset.
+The existing svscan warning did not prevent desktop readiness.
+
+The local launcher and collector are in
+`hardware-macbookpro12-1/balance-4b2de416729cf788`. The dry run
+verified USB 8ADF-57E0, staged files, prior archive, VM evidence,
+Ubuntu EFI, current `67797f99737744c2` and recovery `f9cbab44a38847a8`.
+GRUB printed the unprivileged disk lookup warning. Direct inspection
+confirmed empty next_entry, unchanged menu and no installation yet.
+The one-shot launcher reuses the archived `eb34a1772b059b4e` diagnostic
+slot only after its checks pass. After Ubuntu returns run collect.py in
+the new folder and replay the matching session. No GPU wake, binding,
+display programming or change to the previous safeguards.
