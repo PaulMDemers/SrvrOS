@@ -2451,7 +2451,7 @@ independent stall recovery for SrvrOS.
 
 Run `make pro112-eficlients test-pro112-eficlients`. Verify both exact
 Retina cases with the EFI helper before Limine and no native PCI fence.
-On the Mac require all 29 markers, the saved PCI and EFI records and
+On the Mac require all 30 current markers, the saved PCI and EFI records and
 the seven-line USB DMA and EFI photo. Replay with
 `python3 -B tools/pro112_eficlients.py RUN --payloads ARCHIVE --screen TRANSCRIPT`
 and the same arguments for `tools/pro112_peer_release.py`. The photo
@@ -2509,6 +2509,35 @@ retirement obligations matched the previous return. Both remapping
 functions were off at the four early observations. There was no fresh
 drain completion. Ubuntu recovered its PCI bindings, boot default and
 fallback. No independent physical recovery from a stall was exercised.
+
+### Checking for shared EFI agents before a handoff
+
+The next EFI client image uses a 208-byte mirrored record with a new
+magic value. The helper compares handles already captured in the two
+matching inventories. It makes no extra firmware calls. The
+`pro112-efilinks:` row is required alongside `links=1` in the header.
+The old 29-marker archive retains its original interpretation.
+Both current exact-image VM cases must include the new row, even
+when the Mac route is absent.
+
+- `drivers` counts WLAN driver records including driver-exclusive
+  opens. `children` counts child controller entries. `linked` counts
+  child entries with the same agent as a WLAN driver. `pci_children`
+  counts child entries whose controller is another PCI I/O handle.
+- `shared` counts other PCI functions with a driver, child or exclusive
+  open by a WLAN agent holding one of those modes. Only equal agent
+  handles count. Repeated opens on one peer count once. Incidental
+  handle, get and test opens are excluded.
+- `targets` identifies shared RP03, SMBus, xHCI, SATA and RP05 functions
+  in bits 1 through 5 respectively. The difference between `shared`
+  and the number of set bits counts peers outside the selected list.
+
+A shared agent on either recovery path needs explicit dependency
+review. Zero shared handles cannot exclude coordination between
+different agents or private firmware. No handle is exported and no
+disconnect is authorized. Continue to require an independent reset
+path, exclusion of other owners, continuous DMA and interrupt
+protection and completion of outstanding work.
 
 ### Silent submission and external recovery
 

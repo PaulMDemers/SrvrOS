@@ -12,24 +12,49 @@ from pro112_recovery_paths import RP05
 from pro112_vtd_state import inventory_return
 
 PREFIX = "pro112-eficlients:"
-MARKERS = (*fw.MARKERS, PREFIX, "pro112-efipci:")
+LEGACY_MARKERS = (*fw.MARKERS, PREFIX, "pro112-efipci:")
+LINKS = "pro112-efilinks:"
+MARKERS = (*LEGACY_MARKERS, LINKS)
+LINK_ROW = re.compile(LINKS + r" drivers=([0-9]{1,3}) children=([0-9]{1,3}) linked=([0-9]{1,3}) "
+                      r"pci_children=([0-9]{1,3}) shared=([0-9]{1,3}) targets=([0-9]{1,2})")
 TARGETS = (CARD, PORT, SMBUS, USB, SATA, RP05)
 HEADER = re.compile(PREFIX + r" release=0x([0-9a-f]{16}) checked=([0-9]{1,3}) closed=([0-9]{1,3}) "
-                    r"iommu=([0-9]{1,3}) watchdog=([0-9]{1,3}) authority=none")
+                    r"iommu=([0-9]{1,3}) watchdog=([0-9]{1,3})(?: links=1)? authority=none")
 ROW = re.compile(PREFIX + r" rid=([0-9]{1,5}) present=([01]) entries=([0-9]{1,3}) "
                  r"opens=([0-9]{1,10}) modes=([0-9]{1,2})")
 
 
 def extract(log):
     lines = log.splitlines()
-    indices = [i for i, line in enumerate(lines) if PREFIX in line or "pro112-efipci:" in line]
-    require(len(indices) == 8 and indices[-1]-indices[0] == 7, "incomplete or split EFI client inventory")
+    indices = [i for i, line in enumerate(lines) if PREFIX in line or LINKS in line or "pro112-efipci:" in line]
+    require(len(indices) in (8, 9) and indices[-1]-indices[0] == len(indices)-1, "incomplete or split EFI client inventory")
     return [lines[i] for i in indices]
+
+
+def relations(line, devices, checked):
+    match = LINK_ROW.fullmatch(line)
+    require(match, "malformed EFI agent relationships")
+    drivers, children, linked, pci_children, shared, targets = map(int, match.groups())
+    card = devices[CARD]
+    eligible = sum(1 << i for i, key in enumerate(TARGETS) if i and devices[key]["modes"] & 56)
+    unnamed = checked - sum(row["present"] for row in devices.values())
+    incidental = (card["modes"] & 7).bit_count() + int(card["exclusive"] and not drivers)
+    require(bool(drivers) == card["driver"] and bool(children) == card["child"] and
+            drivers + children + incidental <= card["entries"] and
+            linked <= children and (not linked or drivers) and pci_children <= children and
+            (not pci_children or checked > 1) and (not shared or card["modes"] & 56) and
+            not targets & ~eligible and targets.bit_count() <= shared <= targets.bit_count() + unnamed,
+            "inconsistent EFI agent relationships")
+    peers = [key for i, key in enumerate(TARGETS) if targets & (1 << i)]
+    return dict(driver_entries=drivers, child_entries=children, children_with_driver_agent=linked,
+                pci_child_entries=pci_children, shared_pci_functions=shared, shared_targets=peers,
+                other_shared_functions=shared-len(peers), disconnect_authorized=False)
 
 
 def inventory(rows):
     header = HEADER.fullmatch(rows[0])
     require(header and rows[-1].startswith("pro112-efipci: release=0x"+header[1]+" "), "EFI image mismatch")
+    require((" links=1 " in rows[0]) == (len(rows) == 9), "missing or unexpected EFI links")
     checked, closed, iommu, watchdog = map(int, header.groups()[1:])
     require(0 < checked == closed <= 128 and max(iommu, watchdog) <= 128, "unclosed EFI references")
     devices = {}
@@ -46,15 +71,19 @@ def inventory(rows):
                              driver=bool(modes & 16), child=bool(modes & 8), exclusive=bool(modes & 32))
     require(sum(v["present"] for v in devices.values()) <= checked and
             sum(v["entries"] for v in devices.values()) <= 512, "excess EFI clients")
-    return dict(release=header[1], checked=checked, own_references_closed=closed,
-                iommu_handles=iommu, watchdog_handles=watchdog, devices=devices,
-                firmware_release_proven=False, continuous_dma_proven=False, continuous_irq_proven=False,
-                independent_recovery_proven=False, native_takeover_authorized=False)
+    result = dict(release=header[1], checked=checked, own_references_closed=closed,
+                  iommu_handles=iommu, watchdog_handles=watchdog, devices=devices,
+                  firmware_release_proven=False, continuous_dma_proven=False, continuous_irq_proven=False,
+                  independent_recovery_proven=False, native_takeover_authorized=False)
+    if len(rows) == 9:
+        result["relationships"] = relations(rows[7], devices, checked)
+    return result
 
 
-def vm(log, release):
+def vm(log, release, *, legacy=False):
     pro112_efipci.vm(log, release)
     report = inventory(extract(log))
+    require(("relationships" in report) != legacy, "wrong EFI agent profile")
     require(report["release"] == release and not all(report["devices"][k]["present"] for k in (PORT, CARD))
             and fw.PREFIX not in log and "pro112-fence:" not in log, "unexpected Mac route on VM")
     return report
@@ -84,8 +113,10 @@ def session(folder):
 
 
 def verify_return(root, archive):
-    result = inventory_return(root, archive, MARKERS, session)
     run = json.loads((root / "run.json").read_text())
+    legacy = run.get("expected_receipts") == list(LEGACY_MARKERS)
+    result = inventory_return(root, archive, LEGACY_MARKERS if legacy else MARKERS, session)
+    require(("relationships" in result["observation"]["efi_clients"]) != legacy, "wrong EFI agent profile")
     require(result["observation"]["efi_clients"]["release"] == run["release"], "wrong EFI release")
     manifest = json.loads((archive / run["release"] / "manifest.json").read_text())
     require("loader/P112PCI.EFI" in manifest["sha256"], "missing EFI observer")

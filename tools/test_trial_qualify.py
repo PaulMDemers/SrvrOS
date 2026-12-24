@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -48,6 +49,8 @@ class QualificationTests(unittest.TestCase):
         path = run / operation / qualifier.RESULT
         path.parent.mkdir(parents=True)
         qualifier.write_json(path, result)
+        if hasattr(self, "serial"):
+            path.with_name("hardware-grub-serial.log").write_text(self.serial)
 
     def qualify(self):
         with patch.object(qualifier, "run_step", self.worker):
@@ -62,6 +65,25 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(passed)
         for case in ("present", "missing"):
             self.assertIn("hardware-grub-serial.log", report["cases"][case]["error"])
+
+    @patch.dict(os.environ, {"SRVROS_PRO112_EFICLIENTS": "1"})
+    def test_clients_require_the_new_inventory_in_both_cases(self):
+        from test_pro112_eficlients import log, RELEASE
+        self.release = RELEASE
+        self.serial = log(False)
+        _, passed, report = self.qualify()
+        self.assertFalse(passed)
+        self.assertIn("requires P112PCI.EFI", report["cases"]["present"]["error"])
+        self.manifest["sha256"]["loader/P112PCI.EFI"] = "0" * 64
+        _, passed, report = self.qualify()
+        self.assertTrue(passed)
+        for case in report["cases"].values():
+            self.assertEqual(case["efi_clients"]["relationships"]["shared_targets"], [])
+        self.serial = log(False, legacy=True)
+        _, passed, report = self.qualify()
+        self.assertFalse(passed)
+        for case in report["cases"].values():
+            self.assertIn("agent profile", case["error"])
 
     def test_one_stage_two_pinned_cases_isolated_on_repeat(self):
         path, passed, report = self.qualify()

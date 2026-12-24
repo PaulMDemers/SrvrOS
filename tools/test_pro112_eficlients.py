@@ -1,5 +1,6 @@
 """Synthetic pre-Limine records. A quiet inventory never authorizes a transfer."""
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,15 +15,17 @@ OBS = dict(boundaries={
                                header="0x13c10001", ue="0x8000", ce="0x2000"))})
 
 
-def log(native=True):
+def log(native=True, *, legacy=False):
     values = [0x11000e, 0x70110043, 0x08100006, 0x123c10, 0x10110143, 0x11000e, 0x13c10001, 0x8000, 0x2000]
     header = f"pro112-eficlients: release=0x{RELEASE} checked=21 closed=21 iommu=0 watchdog=1"
-    lines = [header+" authority=none"]
+    lines = [header+("" if legacy else " links=1")+" authority=none"]
     for rid, present, modes in [(512, native, 0), (226, native, 8), (251, False, 0), (160, True, 48),
                                 (1024, True, 16), (228, True, 2)]:
         flags = modes if present else 0
         lines.append(f"pro112-eficlients: rid={rid} present={int(present)} entries={int(bool(flags))} "
                      f"opens={int(bool(flags))} modes={flags}")
+    if not legacy:
+        lines.append("pro112-efilinks: drivers=0 children=0 linked=0 pci_children=0 shared=0 targets=0")
     lines.append(f"pro112-efipci: release=0x{RELEASE} valid={int(native)}"+
                  "".join(f" {k}=0x{v if native else 0:016x}" for k, v in zip(FIELDS, values))+
                  f" extended={int(native)}")
@@ -60,6 +63,43 @@ class Clients(unittest.TestCase):
         with self.assertRaises(ValueError):
             clients.receipts(log(), log().replace("iommu=0", "iommu=1"), OBS)
 
+    def test_relationships_and_shared_recovery_controllers(self):
+        example = log().replace("entries=0 opens=0 modes=0", "entries=4 opens=23 modes=27", 1).replace(
+            "drivers=0 children=0 linked=0 pci_children=0 shared=0 targets=0",
+            "drivers=1 children=1 linked=1 pci_children=0 shared=3 targets=24")
+        result = clients.receipts(example, example, OBS)["relationships"]
+        self.assertEqual(result["shared_targets"], [clients.USB, clients.SATA])
+        self.assertEqual(result["other_shared_functions"], 1)
+        self.assertEqual(result["children_with_driver_agent"], 1)
+        self.assertFalse(result["disconnect_authorized"])
+        for old, new in [("drivers=1", "drivers=2"), ("drivers=1", "drivers=0"),
+                         ("children=1", "children=0"), ("linked=1", "linked=2"),
+                         ("pci_children=0", "pci_children=2"), ("shared=3", "shared=1"),
+                         ("shared=3", "shared=19"), ("targets=24", "targets=1"),
+                         ("targets=24", "targets=4"), ("targets=24", "targets=64"),
+                         ("pro112-efilinks:", "pro112-efilinks:\npro112-efilinks:")]:
+            bad = example.replace(old, new)
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                clients.receipts(bad, bad, OBS)
+        with self.assertRaises(ValueError):
+            clients.receipts(example, example.replace("linked=1", "linked=0"), OBS)
+        with self.assertRaises(ValueError):
+            clients.vm(log(False).replace("shared=0", "shared=1"), RELEASE)
+
+    def test_prior_archive_stays_distinct(self):
+        legacy = log(legacy=True)
+        self.assertNotIn("relationships", clients.receipts(legacy, legacy, OBS))
+        with self.assertRaises(ValueError):
+            clients.receipts(legacy, log(), OBS)
+        for bad in (log().replace(" links=1", ""), legacy.replace(" authority", " links=1 authority")):
+            with self.assertRaisesRegex(ValueError, "unexpected EFI links"):
+                clients.receipts(bad, bad, OBS)
+        clients.vm(log(False, legacy=True), RELEASE, legacy=True)
+        with self.assertRaises(ValueError):
+            clients.vm(log(False, legacy=True), RELEASE)
+        with self.assertRaises(ValueError):
+            clients.vm(log(False), RELEASE, legacy=True)
+
     def test_vm_never_matches_card(self):
         self.assertEqual(clients.vm(log(False), RELEASE)["checked"], 21)
         for bad in [log(), log(False)+"\npro112-fence: writes=1", log(False).replace("closed=21", "closed=20")]:
@@ -69,17 +109,27 @@ class Clients(unittest.TestCase):
     def test_release_and_helper_required(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(clients, "inventory_return") as audit:
             d = Path(tmp)
-            (d / "run.json").write_text('{"release":"'+RELEASE+'"}')
+            run = d / "run.json"
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.MARKERS)))
             (d / RELEASE).mkdir()
             manifest = d / RELEASE / "manifest.json"
             manifest.write_text('{"sha256":{}}')
             record = dict(observation=dict(efi_clients=dict(release=RELEASE)))
             audit.return_value = record
+            with self.assertRaisesRegex(ValueError, "agent profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["relationships"] = {}
             with self.assertRaisesRegex(ValueError, "missing EFI"):
                 clients.verify_return(d, d)
             manifest.write_text('{"sha256":{"loader/P112PCI.EFI":"digest"}}')
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.LEGACY_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "agent profile"):
+                clients.verify_return(d, d)
+            del record["observation"]["efi_clients"]["relationships"]
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.LEGACY_MARKERS, clients.session)
             record["observation"]["efi_clients"]["release"] = "f"*16
             with self.assertRaisesRegex(ValueError, "wrong EFI release"):
                 clients.verify_return(d, d)

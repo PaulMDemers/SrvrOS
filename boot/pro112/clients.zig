@@ -19,12 +19,21 @@ const Counts = extern struct {
     opens: u32 = 0,
     modes: u32 = 0,
 };
+const Links = extern struct {
+    drivers: u32 = 0,
+    children: u32 = 0,
+    linked: u32 = 0,
+    pci_children: u32 = 0,
+    shared: u32 = 0,
+    targets: u32 = 0,
+};
 pub const Report = extern struct {
     checked: u32 = 0,
     released: u32 = 0,
     iommu_count: u32 = 0,
     watchdog_count: u32 = 0,
     rows: [selected.len]Counts = @splat(.{}),
+    links: Links = .{},
 };
 
 const Snapshot = struct {
@@ -79,6 +88,58 @@ fn compare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
     if (before.len != after.len) return error.Drift;
     for (before, after) |a, b| if (!std.meta.eql(a, b)) return error.Drift;
     return summarize(after, self);
+}
+
+fn driver(e: Entry) bool {
+    return e.attributes == .by_driver or e.attributes == .by_driver_exclusive;
+}
+
+fn manages(e: Entry) bool {
+    return driver(e) or e.attributes == .by_child_controller or e.attributes == .exclusive;
+}
+
+// Compare opaque handles only within the already checked snapshot. Count
+// child entries once each and shared PCI functions once regardless of opens.
+fn relations(devices: []const Snapshot, entries: []const Entry) !Links {
+    var result: Links = .{};
+    const card = for (devices) |s| {
+        if (s.rid == selected[0]) break s;
+    } else return result;
+    const wlan = entries[card.first..][0..card.count];
+    for (wlan) |e| {
+        if (driver(e)) result.drivers += 1;
+        if (e.attributes != .by_child_controller) continue;
+        const child = e.controller_handle orelse return error.NoChild;
+        if (child == card.handle) return error.SelfChild;
+        result.children += 1;
+        for (wlan) |other| {
+            if (driver(other) and other.agent_handle == e.agent_handle) {
+                result.linked += 1;
+                break;
+            }
+        }
+        for (devices) |s| {
+            if (s.handle == child) {
+                result.pci_children += 1;
+                break;
+            }
+        }
+    }
+    for (devices) |s| {
+        if (s.rid == card.rid) continue;
+        for (entries[s.first..][0..s.count]) |peer| {
+            if (!manages(peer)) continue;
+            for (wlan) |e| {
+                if (manages(e) and peer.agent_handle == e.agent_handle) break;
+            } else continue;
+            result.shared += 1;
+            for (selected, 0..) |rid, i| {
+                if (rid == s.rid) result.targets |= @as(u32, 1) << @intCast(i);
+            }
+            break;
+        }
+    }
+    return result;
 }
 
 fn closeAll(bs: *Services, comptime Pci: type, n: usize) bool {
@@ -140,6 +201,7 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
             report.rows[i] = row;
         };
     }
+    report.links = try relations(snapshots[0..handles.len], records[0..used]);
     report.checked = @intCast(handles.len);
     report.released = report.checked;
     return report;
@@ -168,5 +230,36 @@ test "driver ownership cannot be inferred from totals or a matching mode" {
     b[0] = e;
     b[0].open_count = 0xffffffff;
     try std.testing.expectError(error.Overflow, summarize(&.{ b[0], e }, me));
-    try std.testing.expectEqual(112, @sizeOf(Report));
+    try std.testing.expectEqual(136, @sizeOf(Report));
+}
+
+test "child agent and peer management use handle identity, excluding incidental opens" {
+    const card: Handle = @ptrFromInt(0x1000);
+    const usb: Handle = @ptrFromInt(0x2000);
+    const sata: Handle = @ptrFromInt(0x3000);
+    const agent: Handle = @ptrFromInt(0x4000);
+    const other: Handle = @ptrFromInt(0x5000);
+    const devs = [_]Snapshot{
+        .{ .handle = card, .rid = 0x200, .first = 0, .count = 2 },
+        .{ .handle = usb, .rid = 0xa0, .first = 2, .count = 2 },
+        .{ .handle = sata, .rid = 0x400, .first = 4, .count = 1 },
+    };
+    const d = Entry{ .agent_handle = agent, .controller_handle = card, .attributes = .by_driver_exclusive, .open_count = 3 };
+    var rows = [_]Entry{ d, d, d, d, d };
+    rows[1].attributes = .by_child_controller;
+    rows[1].controller_handle = usb;
+    rows[2].controller_handle = usb;
+    rows[3].attributes = .exclusive;
+    rows[4].attributes = .get_protocol;
+    try std.testing.expectEqual(Links{}, try relations(devs[1..], &rows));
+    try std.testing.expectEqual(Links{ .drivers = 1, .children = 1, .linked = 1, .pci_children = 1, .shared = 1, .targets = 8 }, try relations(&devs, &rows));
+    rows[1].agent_handle = other;
+    rows[1].controller_handle = other;
+    rows[4].agent_handle = other;
+    rows[4].attributes = .by_driver;
+    try std.testing.expectEqual(Links{ .drivers = 1, .children = 1, .shared = 2, .targets = 24 }, try relations(&devs, &rows));
+    rows[1].controller_handle = null;
+    try std.testing.expectError(error.NoChild, relations(&devs, &rows));
+    rows[1].controller_handle = card;
+    try std.testing.expectError(error.SelfChild, relations(&devs, &rows));
 }

@@ -52,13 +52,15 @@ struct record {
 #ifdef SRVROS_PRO112_EFICLIENTS
     uint32_t checked,released,iommu,watchdog;
     struct clients rows[6];
+    uint32_t drivers,children,linked,pci_children,shared,targets;
 #elif defined(SRVROS_PRO112_EFILOG)
     uint32_t selector[3], words[2][4], complete;
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000003ull
-_Static_assert(sizeof(struct record)==184 && offsetof(struct record,rows)==88, "EFI PCI client ABI");
+#define PCI_MAGIC 0x112bc43600000004ull
+_Static_assert(sizeof(struct record)==208 && offsetof(struct record,rows)==88 &&
+               offsetof(struct record,drivers)==184, "EFI PCI client ABI");
 #elif defined(SRVROS_PRO112_EFILOG)
 #define PCI_MAGIC 0x112bc43600000002ull
 _Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
@@ -114,6 +116,19 @@ static unsigned inspect(struct record *out) {
     }
     if (present>out->checked || entries>512 ||
         out->valid!=(out->rows[0].present && out->rows[1].present)) return 11;
+    const struct clients *card=&out->rows[0];
+    unsigned eligible=0;
+    for (unsigned i=1;i<6;i++)
+        if (out->rows[i].modes&56) eligible|=1u<<i;
+    unsigned named=(unsigned)__builtin_popcount(out->targets);
+    unsigned incidental=(unsigned)__builtin_popcount(card->modes&7u);
+    if ((card->modes&32) && !out->drivers) incidental++;
+    if (out->drivers>128 || out->children>128 || out->drivers+out->children+incidental>card->entries ||
+        (!!out->drivers!=!!(card->modes&16)) || (!!out->children!=!!(card->modes&8)) ||
+        out->linked>out->children || (out->linked && !out->drivers) ||
+        out->pci_children>out->children || (out->pci_children && out->checked<2) ||
+        (out->targets&~eligible) || named>out->shared || out->shared>named+out->checked-present ||
+        (out->shared && !(card->modes&56))) return 12;
 #elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
@@ -158,13 +173,16 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
         console_printf("pro112-eficlients: rid=%u present=%u entries=%u opens=%u modes=%u\n",
             (uint64_t)sources[i],(uint64_t)c->present,(uint64_t)c->entries,(uint64_t)c->opens,(uint64_t)c->modes);
     }
+    console_printf("pro112-efilinks: drivers=%u children=%u linked=%u pci_children=%u shared=%u targets=%u\n",
+        (uint64_t)r.drivers,(uint64_t)r.children,(uint64_t)r.linked,
+        (uint64_t)r.pci_children,(uint64_t)r.shared,(uint64_t)r.targets);
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,

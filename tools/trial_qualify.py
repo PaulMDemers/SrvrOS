@@ -115,9 +115,18 @@ def qualify(source, volume, parent, stage_parent, qemu):
                 run_step(case, source, stage, run, volume, qemu, release)
                 result = json.loads((run / case / RESULT).read_text())
                 validate_vm(case, result, staged)
-                if "loader/P112PCI.EFI" in staged["manifest"]["sha256"]:
-                    from pro112_efipci import vm
-                    vm((run / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace"), release)
+                helper = "loader/P112PCI.EFI" in staged["manifest"]["sha256"]
+                clients = os.environ.get("SRVROS_PRO112_EFICLIENTS") == "1"
+                if clients and not helper:
+                    raise ValueError("EFI client profile requires P112PCI.EFI")
+                if helper:
+                    serial = (run / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace")
+                    if clients:
+                        import pro112_eficlients
+                        result["efi_clients"] = pro112_eficlients.vm(serial, release)
+                    else:
+                        import pro112_efipci
+                        pro112_efipci.vm(serial, release)
                 if staged["manifest"].get("config_version","").startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
                     from pro112_broker import verify
                     serial = run / case / RESULT.with_name("hardware-grub-serial.log")
