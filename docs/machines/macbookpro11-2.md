@@ -10,6 +10,29 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### EFI agent observations and USB refusal · 24 December 2026
+
+Release `d69a1d1f7a7c6439` from `1b60fe020` returned to Ubuntu with
+one matching session. Both EFI records showed one WLAN driver and one
+child with the same agent. The child was outside the PCI I/O inventory.
+No other PCI function shared a management agent with WLAN. Keep
+exclusive release, remapping and independent stall recovery unproven.
+
+**Terminal USB shutdown refused.** Slot 5 enumerated as a mouse on
+the internal hub. Its interrupt ring and buffer account for the two
+extra pages. The 65-page plan failed the 63-page check before the
+logger reservation could be verified. Hotplug started. Five of the 30
+markers were absent. The screen confirmed fault 2 with zero terminal
+stores and zero USB PCI writes. All four archived logs matched and
+Ubuntu recovered its PCI bindings, boot default and fallback. No
+trial remains armed.
+
+Next on main through #748, keep optional HID children on the internal
+hub at endpoint zero in the private Pro11,2 DMA trial. Check the xHCI
+admission path and offline evidence against the existing 63-page,
+14-ring model. Preserve refusal on unexpected allocations, ordinary
+desktop input, USB recovery logging and the Ubuntu return.
+
 ### Firmware PCI clients on the Mac · 24 December 2026
 
 The [EFI client observer](macbookpro11-2-bcm4360-reset-trial.md#pci-clients-before-limine--24-december-2026)
