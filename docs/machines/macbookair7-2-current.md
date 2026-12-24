@@ -54,14 +54,35 @@ unique volume identifier and prepared marker.
   regressions passed. Local evidence is in `build/review/usb-tree/`
   and `build/review/usb-hotplug/`.
 
-No native acceptance for this change. The installed sleep trial
-`e4ad450a4ea51579` and fallback `ae7b5048c0683033` remain in place.
-For a future authorized Home run, rehearse the exact stage first. Check
-that all three removable volumes appear in Files and that the workspace
-does not. Leave the workspace and both hubs on its path connected.
-Eject the drives on the other branch before disconnecting it. Reconnect
-that branch, verify fresh removable numbers and sibling reads, then
-eject the spares and check the saved Home shutdown report in Ubuntu.
+### Native USB result
+
+**Passed on the reference Air7,2.** Release `e6bb3c537ddef50f` from
+`d48934eac` ran ordinary Home with the [USB checklist](../testing.md#air-bcm4360-in-ordinary-home)
+and built-in Wi-Fi. Both Q35 paths passed on the staged image.
+Native session `00066356851c7635-00` enumerated four high-speed and two
+SuperSpeed external hubs, all four drives and the separate internal hub.
+The prepared workspace mounted at `/work`. Files successfully listed each
+spare read-only and reported safe eject on all three.
+
+| Media | At boot | After reconnecting the non-workspace hub |
+| --- | --- | --- |
+| FAT12 | `/usb1` | `/usb5` |
+| Large exFAT | `/usb2` | `/usb4` |
+| FAT32 | `/usb3` | Remained ejected on the workspace branch |
+
+The two removed drives returned in reverse order. Files listed and safely
+ejected both, then returned to the workspace during the final ejections.
+The operator reported normal behavior. Home recorded `media_closed=1` and
+restored the display. The collector initially required a connected Wi-Fi
+Settings window, which this guide leaves closed. Replaying the archived
+logs with USB checks and the automatic connection checks passed. The Wi-Fi
+window, writes to the spares, surprise removal and disconnection of the
+workspace branch were outside this native check.
+
+The return verified all six archived hashes, the EFI trace and both
+installed images. Ubuntu remains the default with no pending boot.
+The current release and fallback `ae7b5048c0683033` have independent
+verified backups. The paused sleep trial remains separate.
 
 ## Unified Home on Air7,2
 
