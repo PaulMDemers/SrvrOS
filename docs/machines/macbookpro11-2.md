@@ -10,6 +10,46 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### SATA and USB takeover tests · 23 December 2026
+
+**The Q35 handoff preserved simultaneous SATA and USB reads.
+Native BCM4360 attachment, DMA and reset remain blocked.** Based
+on `36552f644` including main `a26ab96ac`. Companion revisions
+SrvrUI `290014624`, SrvrApps `6815962d0` and SrvrPorts `8ff22f690`
+match. Scope is the Pro fixtures, Ubuntu evidence tools and records.
+No change to the native storage drivers or boot configuration.
+
+At `72bd2991c` the [combined test](macbookpro11-2-bcm4360-reset-trial.md#simultaneous-sata-and-usb-takeover-in-q35)
+keeps commands outstanding on both controllers through the four-level
+invalidation. Domain 3 belongs to AHCI behind RP05. Its interrupt
+must still arrive after the two other level sources have cleared.
+The supervisor completes storage service after either loss of the
+owner. A late completion or persistent interrupt prevents acceptance
+even if the supervisor later restores service. An injected backend
+error leaves the SATA slot outstanding while USB completes. The
+101 prior cases and 13 combined cases agreed across regular and
+ASan/UBSan controllers. The final 13 were rerun separately after
+adding the backend error case. All 236 Pro Python tests passed,
+along with PCI, I/O APIC, ownership, attachment, preservation,
+Wi-Fi service, syscall, route guard and documentation checks.
+
+At `423da9f90` the [Ubuntu evidence](macbookpro11-2-bcm4360-reset-trial.md#simultaneous-ubuntu-recovery-reads)
+shows 4.1–4.8 ms of overlapping direct reads in each of three runs.
+All four USB return logs and the recovery archive matched. Both
+controller paths and all 39 IRQ assignments were stable at the
+boundaries. The keyboard, trackpad, external Wi-Fi and workspace
+share xHCI. The Ubuntu disk reports write-back caching. Preserve
+both controllers and verify drain separately. The archive replay
+matched all 31 held returns, including two incomplete marker sets.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise outstanding writes and flush completion in disposable media,
+including owner loss while a flush is pending. Native work needs
+firmware release, coverage of peers and aliases, visible tables and
+drained work, continuous DMA and interrupt containment including GSI
+18 and compatibility MSI, and independent evidence of stall exit and
+card reset. No physical trial pending.
+
 ### Shared interrupts and storage · 23 December 2026
 
 **Concurrent storage and shared interrupt tests passed in Q35.

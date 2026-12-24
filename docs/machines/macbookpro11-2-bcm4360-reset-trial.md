@@ -408,9 +408,11 @@ fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
-suite runs 101 cases, with 19 base cases, 12 No Op cases, 12 disk cases,
-ten selective retirements, 19 three-level takeovers, 17 four-level cases
-and 12 concurrent disk and shared interrupt cases. It builds a ROM for interrupt service.
+suite runs 114 cases, with 19 base cases, 12 No Op cases, 12 disk cases,
+ten selective retirements, 19 three-level takeovers, 17 four-level cases,
+12 concurrent USB and shared interrupt cases and 13 combined SATA
+and USB cases. It builds a ROM for interrupt service. The SATA tests
+also require `qemu-img` and QEMU's block debug support.
 No assigned device or persistent disk is involved.
 
 #### Retire USB DMA and interrupt entries in Q35
@@ -686,6 +688,59 @@ uses the invalid source sentinel for unspecified attributes and
 The successful deliveries cannot establish the Mac's source checks.
 They also cannot identify which device asserted a shared wire.
 
+#### Simultaneous SATA and USB takeover in Q35
+
+The [SATA fixture](../../tools/test_pro112_sata_q35.py) adds an
+emulated AHCI controller at 04:00.0 behind 00:1c.4. Its private
+four-level domain 3 uses the same low I/O addresses as domains 1
+and 2. Compare all 19 remapper pages through retirement. Check the
+controller's PCI state, command list, received FIS, sector buffers,
+command tables and unused bytes separately. The AHCI disk is a
+temporary qcow2 image. The USB disk is a read-only temporary image.
+
+1. Keep the USB READ(10) outstanding after the command transfer. Issue
+   SATA READ DMA EXT for LBA 1. Wait for the backend to stop at
+   [the qcow2 read](https://github.com/qemu/qemu/blob/v10.2.1/block/qcow2.c#L2268).
+   Check that slot 0 remains issued, its byte count is zero and the
+   destination is untouched through page publication and all four
+   queue polls. USB vector 113 is pending behind vector 145.
+2. After hardware queue progress, complete the USB transfers and drop
+   both EDU sources. Resume the SATA read with the second shared
+   handler still active. Require the full 512 bytes, the expected
+   D2H FIS, command completion and a third delivery of 145 from SATA
+   alone. Acknowledge port and host status before the final EOI.
+   Only then may the USB handler run.
+3. Park another SATA command in slot 1 across the second USB read.
+   Verify the second sectors, independent destinations, both USB
+   interrupts, twelve events and the fourth level delivery. The
+   surviving EDU alone causes delivery five with 0200 masked.
+   Both disks remain configured until the VM exits.
+
+A one-shot error rule initially returned good data. The final
+[block error rule](https://github.com/qemu/qemu/blob/v10.2.1/block/blkdebug.c#L202-L226)
+stays active. Require a reported SATA read error from QMP, the AHCI
+task file error interrupt, status 0x441 and the exact failed FIS.
+After interrupt acknowledgement the slot remains issued with zero
+bytes transferred and the destination unchanged. USB completes. The
+handoff fails with no retry or reuse of the outstanding slot.
+
+Wrong sectors on either disk, a short SATA byte count, a stale USB
+status tag, late SATA completion and a persistent interrupt each
+prevent acceptance. In the persistent case an extra EOI causes a
+fourth level entry while USB is still waiting. The supervisor can
+clear the cause and let USB run. In the late case USB can complete
+before SATA. Neither recovery reopens the rejected handoff. After a
+lost acknowledgement or blocked owner the supervisor delivers the
+one outstanding queue notification and verifies both reads on each
+disk. Separate VMs challenge the retired requester with DMA and
+both live interrupt entries. Retain every page and vector.
+
+This establishes overlapping commands in a supervised model. The
+new AHCI source shares Q35 input 16 with the two EDUs. The Mac's
+AHCI IRQ 16 and Wi-Fi/SMBus GSI 18 are distinct. The ROM and the
+block breakpoint cannot establish firmware release, native cache
+visibility, a physical bus drain or recovery from a stalled CPU.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with
@@ -788,6 +843,52 @@ attribute an interrupt to a particular request. Quiet GSI 18 samples
 cannot certify the shared source is isolated. The test measures
 Ubuntu activity and archived bytes only. No installed boot payload
 was changed and no independent stall recovery was exercised.
+
+#### Simultaneous Ubuntu recovery reads
+
+The [reader](../../tools/pro112_parallel_reads.py) requires the
+matching returned exFAT partition already mounted read-only. Check
+the UUID, USB ancestry, workspace marker and returned session against
+the verified archive. Run with private output paths.
+
+```sh
+python3 -B tools/pro112_parallel_reads.py --ubuntu "$acpi" "$trial" "$payloads" > "$capture"
+python3 -B tools/pro112_parallel_reads.py --replay "$capture"
+```
+
+Two workers read the regular recovery archive on Ubuntu and the four
+saved return logs on the flash drive with direct I/O. The reader
+checks sizes and SHA-256 digests and computes overlap from the
+individual read calls. It samples outstanding reads in root, USB,
+root order between the opening and closing counter inventories.
+
+On 23 December all three runs verified 146,442,240 archive bytes and
+385,134 USB bytes. The [controller inventory](../../tools/pro112_storage_owners.py)
+and 39 IRQ assignments agreed at both boundaries. All three partitions
+were idle at both counter snapshots. No workspace or EFI writes were
+observed. GSI 18 did not advance. The workspace was unmounted afterward.
+
+| Read overlap | Root reads | Workspace reads | AHCI IRQ 16 | xHCI IRQ 36 | All three queue samples busy |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4.581 ms | 280 | 11 | 280 | 118 | 10 of 35 |
+| 4.127 ms | 280 | 4 | 280 | 63 | 9 of 31 |
+| 4.770 ms | 280 | 4 | 281 | 106 | 10 of 30 |
+
+The samples are sequential and the counters include background work.
+Overlapping host calls cannot identify individual IRQs or prove
+simultaneous DMA. Ubuntu retained ownership throughout.
+
+**Recovery dependencies.** The SATA queue behind Ubuntu and EFI
+reported depth 32 and write-back caching. Both USB queues reported
+depth one and write-through caching. The second USB queue belongs
+to the empty card reader. The inventory checks their parent devices
+and tracks six non-root USB devices with eleven interfaces by port
+chain and driver. The workspace, card reader, external Wi-Fi, hub,
+Bluetooth and keyboard/trackpad all depend on xHCI. One Bluetooth
+interface had no driver. Preserve that controller and its routes.
+Local input and USB Wi-Fi cannot demonstrate independent recovery
+from its loss. Neither idle endpoints nor queue policy establishes
+that prior writes reached storage.
 
 ### Indirect PMU stores
 
