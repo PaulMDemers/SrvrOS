@@ -59,6 +59,31 @@ bool pro112_storage_prepare(struct pro112_usb_pages *p,uint32_t base) {
     return true;
 }
 
+_Static_assert(sizeof(struct pro112_live_pages)==11*PAGE,"Q35 peer layout");
+
+bool pro112_live_prepare(struct pro112_live_pages *p,uint32_t base) {
+    if(!p || !pro112_storage_prepare(&p->usb,base))return false;
+    for(unsigned i=0;i<512;i++)
+        p->directory_pointer[i]=p->directory[i]=p->leaves[i]=0;
+    /* EDU 00:06.0, domain 2. Reuse USB IOVAs with distinct backing. */
+    p->usb.context[2*0x30]=(base+8*PAGE)|1;
+    p->usb.context[2*0x30+1]=(2u<<8)|1;
+    p->directory_pointer[0]=(base+9*PAGE)|3;
+    p->directory[2]=(base+10*PAGE)|3;
+    p->leaves[0]=0x1900000|1;
+    p->leaves[1]=0x1901000|2;
+    struct pro112_deny_pages *t=&p->usb.tables;
+    t->interrupts[2]=(113u<<16)|1; /* IRTE 1, exact source */
+    t->interrupts[3]=(1u<<18)|0x30;
+
+    /* Installation remains global. Retirement targets only USB's
+     * requester (no function mask), domain with both drains, and IRTE 0. */
+    t->queue[8]=((uint64_t)0xa0<<32)|(1u<<16)|0x31;
+    t->queue[10]=(1u<<16)|0xe2;
+    t->queue[12]=0x14;
+    return true;
+}
+
 static bool guard(struct pro112_deny *o) {
     uint64_t now=o->io.guard(o->io.ctx);
     if(!now || now<o->last || now>o->deadline)return false;
@@ -133,8 +158,8 @@ bool pro112_storage_retire(struct pro112_deny *o) {
        !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE))return false;
 
     /* Remove present words before clearing the remaining fields. The
-     * original root still points to the now empty bus 00 context page.
-     * No other requester has an entry in this profile. */
+     * shared bus 00 root, any live peer context, its page tables and
+     * adjacent interrupt entry stay intact. */
     static const uint32_t offsets[]={
         offsetof(struct pro112_usb_pages,tables.interrupts[0]),
         offsetof(struct pro112_usb_pages,context[2*0xa0]),

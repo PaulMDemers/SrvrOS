@@ -6,14 +6,14 @@
 
 enum { BASE=0x1000000 };
 static struct pro112_deny_pages image;
-static struct pro112_usb_pages usb;
+static struct pro112_live_pages active;
 static unsigned calls,fail,stores;
 static uint32_t regs[64];
 static bool remote,stall,storage,halted;
 static unsigned clears,drop,tick;
 enum fault { NONE, STUCK, NO_STATUS, OLD_STATUS, BAD_HEAD, LATE_FAULT };
 static enum fault fault;
-static struct pro112_usb_pages expected[4];
+static struct pro112_live_pages expected[4];
 static uint64_t exchange(const char *op,unsigned reg,unsigned v) {
     unsigned long long answer;
     printf("%s %x %x\n",op,reg,v);
@@ -41,12 +41,12 @@ static bool write_word(void *ctx,uint32_t reg,uint32_t v) {
         else regs[reg/4]=v;
         if(reg==0x88) {
             regs[0x80/4]=v;
-            if(storage && v==64)usb.tables.completion[0]=0x5149444e;
+            if(storage && v==64)active.usb.tables.completion[0]=0x5149444e;
             if(storage && v==128) {
                 if(fault==STUCK)regs[0x80/4]=64;
                 else if(fault==BAD_HEAD)regs[0x80/4]=129;
-                else if(fault==OLD_STATUS)usb.tables.completion[16]=0x5149444e;
-                else if(fault!=NO_STATUS)usb.tables.completion[16]=0x51494452;
+                else if(fault==OLD_STATUS)active.usb.tables.completion[16]=0x5149444e;
+                else if(fault!=NO_STATUS)active.usb.tables.completion[16]=0x51494452;
                 if(fault==LATE_FAULT)regs[0x34/4]=2;
             }
         }
@@ -58,7 +58,7 @@ static bool pages(void *ctx,uint32_t base,enum pro112_image phase) {
     assert(base==BASE);
     if(++calls==fail)return false;
     if(remote)return exchange("pages",base,phase)==1;
-    return storage?memcmp(&usb,&expected[phase],sizeof usb)==0:phase<=IMAGE_ACTIVE;
+    return storage?memcmp(&active,&expected[phase],sizeof active)==0:phase<=IMAGE_ACTIVE;
 }
 static bool stopped(void *ctx) {
     (void)ctx;
@@ -67,9 +67,9 @@ static bool stopped(void *ctx) {
 }
 static bool clear64(void *ctx,uint32_t address) {
     (void)ctx;
-    assert(address>=BASE && address<=BASE+sizeof usb-8 && !(address&7));
+    assert(address>=BASE && address<=BASE+sizeof active.usb-8 && !(address&7));
     if(remote)return exchange("clear",address,0)==1;
-    if(++clears!=drop)memset((unsigned char *)&usb+(address-BASE),0,8);
+    if(++clears!=drop)memset((unsigned char *)&active+(address-BASE),0,8);
     return ++calls!=fail;
 }
 static const struct pro112_deny_io io={NULL,guard,read_word,write_word,pages,stopped,clear64};
@@ -143,7 +143,7 @@ static void start_storage(struct pro112_deny *o) {
     fault=NONE;
     clears=drop=fail=0;
     *o=(struct pro112_deny){0};
-    usb=expected[IMAGE_INITIAL];
+    active=expected[IMAGE_INITIAL];
     assert(run(o));
     calls=0;
 }
@@ -152,15 +152,22 @@ static void retained(struct pro112_deny *o) {
     assert(o->state==DENY_RETAINED && !pro112_storage_retire(o));
     assert(!pro112_deny_verify(o) && !run(o) && calls==before);
 }
-static void retirement(void) {
+static void retirement(bool live) {
     struct pro112_deny o;
-    assert(pro112_storage_prepare(&expected[IMAGE_INITIAL],BASE));
+    memset(expected,0,sizeof expected);
+    if(live)assert(pro112_live_prepare(&expected[IMAGE_INITIAL],BASE));
+    else assert(pro112_storage_prepare(&expected[IMAGE_INITIAL].usb,BASE));
     expected[IMAGE_ACTIVE]=expected[IMAGE_INITIAL];
-    expected[IMAGE_ACTIVE].tables.completion[0]=0x5149444e;
-    expected[IMAGE_REVOKED].tables=expected[IMAGE_ACTIVE].tables;
-    memset(expected[IMAGE_REVOKED].tables.interrupts,0,4096);
+    expected[IMAGE_ACTIVE].usb.tables.completion[0]=0x5149444e;
+    expected[IMAGE_REVOKED]=expected[IMAGE_ACTIVE];
+    struct pro112_usb_pages *u=&expected[IMAGE_REVOKED].usb;
+    u->tables.interrupts[0]=u->tables.interrupts[1]=0;
+    u->context[0x140]=u->context[0x141]=0;
+    memset(u->directory_pointer,0,sizeof u->directory_pointer);
+    memset(u->directory,0,sizeof u->directory);
+    memset(u->leaves,0,sizeof u->leaves);
     expected[IMAGE_DRAINED]=expected[IMAGE_REVOKED];
-    expected[IMAGE_DRAINED].tables.completion[16]=0x51494452;
+    expected[IMAGE_DRAINED].usb.tables.completion[16]=0x51494452;
     start_storage(&o);
     struct pro112_deny copy=o;
     assert(!pro112_storage_retire(&copy) && !calls);
@@ -190,7 +197,7 @@ static void retirement(void) {
     assert(!pro112_storage_retire(&o) && !clears);
     retained(&o);
     start_storage(&o);
-    usb.tables.completion[16]=0x51494452;
+    active.usb.tables.completion[16]=0x51494452;
     assert(!pro112_storage_retire(&o) && !clears);
     retained(&o);
     start_storage(&o);
@@ -199,14 +206,34 @@ static void retirement(void) {
     retained(&o);
     start_storage(&o);
     assert(pro112_storage_retire(&o));
-    usb.tables.interrupts[0]=1;
+    active.usb.tables.interrupts[0]=1;
     assert(!pro112_deny_verify(&o));
     retained(&o);
-    printf("PASS %u retirement interruptions, 9 dropped clears, failed halt, deadline, stale completion, queue and fault checks\n",total);
+    if(live) {
+        /* Each preserved word is independently checked after the wait. */
+        uint64_t *words[]={&active.usb.context[0x60],&active.usb.context[0x61],
+            &active.usb.tables.interrupts[2],&active.usb.tables.interrupts[3],
+            &active.directory_pointer[0],&active.directory[2],&active.leaves[0],&active.leaves[1]};
+        for(unsigned i=0;i<sizeof words/sizeof *words;i++) {
+            start_storage(&o);
+            assert(pro112_storage_retire(&o));
+            *words[i]^=1;
+            assert(!pro112_deny_verify(&o));
+            retained(&o);
+        }
+    }
+    printf("PASS %s: %u retirement interruptions, 9 dropped clears, failed halt, deadline, stale completion, queue and fault checks\n",live?"live peer":"USB only",total);
 }
 int main(int argc,char **argv) {
-    if(argc==1) { host(); retirement(); }
+    if(argc==1) { host(); retirement(false); retirement(true); }
+    else if(argc==2 && !strcmp(argv[1],"--live-pages")) {
+        memset(&active,0xff,sizeof active);
+        assert(!pro112_live_prepare(NULL,BASE) && !pro112_live_prepare(&active,BASE+4096));
+        assert(pro112_live_prepare(&active,BASE));
+        assert(fwrite(&active,sizeof active,1,stdout)==1);
+    }
     else if(argc==2 && (!strcmp(argv[1],"--usb-pages") || !strcmp(argv[1],"--storage-pages"))) {
+        struct pro112_usb_pages usb;
         memset(&usb,0xff,sizeof usb);
         assert(!pro112_usb_prepare(NULL,BASE) && !pro112_usb_prepare(&usb,BASE+4096));
         if(!strcmp(argv[1],"--storage-pages"))assert(pro112_storage_prepare(&usb,BASE));

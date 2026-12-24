@@ -25,6 +25,14 @@ bool pro112_usb_prepare(struct pro112_usb_pages *, uint32_t base);
  * tail. Only the stopped peer path below can publish this batch. */
 bool pro112_storage_prepare(struct pro112_usb_pages *, uint32_t base);
 
+/* The live peer shares the bus 00 context and interrupt tables but
+ * has its own directory tree. Compare all eleven pages at each phase. */
+struct pro112_live_pages {
+    struct pro112_usb_pages usb;
+    uint64_t directory_pointer[512], directory[512], leaves[512];
+};
+bool pro112_live_prepare(struct pro112_live_pages *, uint32_t base);
+
 enum pro112_deny_state { DENY_UNUSED, DENY_REFUSED, DENY_RETAINED, DENY_INSTALLED, DENY_RETIRED };
 enum pro112_image { IMAGE_INITIAL, IMAGE_ACTIVE, IMAGE_REVOKED, IMAGE_DRAINED };
 struct pro112_deny_io {
@@ -36,7 +44,7 @@ struct pro112_deny_io {
     bool (*read)(void *, uint32_t reg, uint32_t *word);
     bool (*write)(void *, uint32_t reg, uint32_t word);
     bool (*pages)(void *, uint32_t base, enum pro112_image);
-    /* Optional, dedicated Q35 storage transport only. Verify slot disable,
+    /* Optional, dedicated Q35 storage profiles only. Verify slot disable,
      * event consumption, halt, MSI and BME off throughout retirement.
      * clear64 must zero one aligned word and make the change visible. */
     bool (*stopped)(void *);

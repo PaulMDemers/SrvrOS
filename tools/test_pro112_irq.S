@@ -1,5 +1,5 @@
 /* Disposable single-CPU Q35 ROM only. The supervisor opens the gate
- * after the second VT-d wait. No access to PCI, USB or remapper pages. */
+ * at a test-specific checkpoint. No access to PCI, USB or remapper pages. */
 .code16
 .text
 .global _start
@@ -14,6 +14,7 @@ _start:
     outb %al, $0xa1
     movl $(0xf0000000 + control - _start), 81*4
     movl $(0xf0000000 + usb - _start), 97*4
+    movl $(0xf0000000 + peer - _start), 113*4
     movl $0xfee00000, %edi
     movl $0x1ff, 0xf0(%edi)
     movl $1, 0x500
@@ -35,6 +36,11 @@ usb:
     cmpl $2, 0x518              /* Negative control withholds USB EOI. */
     jne eoi
     iretw
+peer:
+    movl 0x130(%edi), %eax
+    movl %eax, 0x51c
+    incl 0x520
+    jmp eoi
 control:
     movl 0x120(%edi), %eax
     movl %eax, 0x510

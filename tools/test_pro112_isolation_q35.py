@@ -179,6 +179,15 @@ class Machine:
             return
         raise AssertionError("controller exited without the outstanding reply")
 
+    def stopped_peer(self):
+        return self.stopped and self.peer_ready(False)
+
+    def clear_entry(self, address):
+        self.c("writeq", address, 0)
+
+    def publish_retirement(self):
+        self.c("writel", VTD+0x88, 128)
+
     def step(self, install=False, expected=True, retire=False):
         def send(v):
             self.owner.stdin.write(f"{v:x}\n")
@@ -203,17 +212,20 @@ class Machine:
                 assert ((install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)) or
                         (retire and (reg, value) == (0x88, 128) and len(self.writes) == 9))
                 self.writes.append((reg, value))
-                self.c("writel", VTD+reg, value)
+                if retire:
+                    self.publish_retirement()
+                else:
+                    self.c("writel", VTD+reg, value)
                 if retire and self.retirement_case == "block-tail":
                     return self.abort_blocked_owner()
                 send(int(not (retire and self.retirement_case == "lost-ack")))
             elif op == "stopped":
                 assert retire or self.retired
-                send(int(self.stopped and self.peer_ready(False)))
+                send(int(self.stopped_peer()))
             elif op == "clear":
                 assert retire and self.stopped and not value
                 assert self.q.plan[0] == ("writeq", reg, 0)
-                self.c("writeq", reg, 0)
+                self.clear_entry(reg)
                 if self.retirement_case == "block-clear" and reg == ROOT+0x4a00:
                     return self.abort_blocked_owner()
                 send(int(self.c("readq", reg) == 0))
@@ -231,7 +243,8 @@ class Machine:
     def fault(self, reason, address, read=False, source=CARD, pasid=0):
         # No clearing or retries. Require the first fresh fault in this VM.
         assert self.c("readl", VTD+0x34) == 2
-        assert self.c("readq", VTD+0x220) == address
+        observed = self.c("readq", VTD+0x220)
+        assert observed == address, (hex(observed), hex(address))
         assert self.c("readq", VTD+0x228) == (1 << 63 | int(read) << 62 | pasid << 40 | reason << 32 | source)
 
     def qualify(self, case):
@@ -389,6 +402,7 @@ class UsbMachine(Machine):
         self.step(expected=False)
 
 
+USB_CLEARS = (0x1000, 0x4a00, 0x1008, 0x4a08, 0x7000, 0x7008, 0x7010, 0x6010, 0x5000)
 SECTOR = bytes((i*73+19) & 255 for i in range(512))
 
 
@@ -541,15 +555,14 @@ class StorageMachine(UsbMachine):
         struct.pack_into("<I", drained, 0x3040, 0x51494452)
         self.images.extend([revoked, drained])
         original = self.buffers()
-        offsets = (0x1000, 0x4a00, 0x1008, 0x4a08, 0x7000, 0x7008, 0x7010, 0x6010, 0x5000)
-        self.q.plan = [("writeq", ROOT+offset, 0) for offset in offsets]
+        self.q.plan = [("writeq", ROOT+offset, 0) for offset in USB_CLEARS]
         self.q.plan.append(("writel", VTD+0x88, 128))
         self.retirement_case = case
         self.step(retire=True, expected=case != "lost-ack")
         if case in ("block-clear", "block-tail"):
             assert self.aborted and not self.retired
             snapshot = bytearray(self.images[1])
-            for offset in offsets[:2]:
+            for offset in USB_CLEARS[:2]:
                 struct.pack_into("<Q", snapshot, offset, 0)
             tail = 64 if case == "block-clear" else 128
             if tail == 128:
@@ -626,6 +639,226 @@ class StorageMachine(UsbMachine):
         self.step(expected=False)
 
 
+# EDU 00:06.0 shares the USB context page and IR table. The same two
+# IOVAs map to different memory under domain 2. IRTE 1 selects vector 113.
+LIVE, LBAR, LDATA = 0x30, 0xb0000000, 0x1900000
+LIVE_MSI = REMAP + 32
+EDU_BUF = 0x40000
+
+
+class LiveMachine(StorageMachine):
+    pages = 11
+
+    def setup(self):
+        wait_for(lambda: self.c("readl", 0x500) == 1, "missing interrupt ROM")
+        super().setup()
+        assert self.cfg(LIVE, 0) == 0x11e81234 and self.cfg(LIVE, 0x40) == 0x800005
+        self.cfg(LIVE, 0x10, "l", LBAR)
+        self.cfg(LIVE, 4, "w", 0x402)
+        self.cfg(LIVE, 0x44, "l", LIVE_MSI)
+        self.cfg(LIVE, 0x4c, "w", 0)
+        self.source = bytes((i*37+11) & 255 for i in range(PAGE))
+        self.target = bytearray(PAGE)
+        self.c("write", LDATA, PAGE, "0x"+self.source.hex())
+        self.c("write", LDATA+PAGE, PAGE, "0x"+self.target.hex())
+
+    def start_usb(self, command, event, storage=False):
+        super().start_usb(command, event, storage)
+        self.cfg(LIVE, 0x42, "w", 0x81)
+        self.cfg(LIVE, 4, "w", 0x406)
+
+    def peer_ready(self, install):
+        return (super().peer_ready(install)
+                and self.cfg(LIVE, 4, "w") == (0x402 if install else 0x406)
+                and self.cfg(LIVE, 0x42, "w") == (0x80 if install else 0x81)
+                and self.cfg(LIVE, 0x44) == LIVE_MSI and self.cfg(LIVE, 0x48) == 0
+                and self.cfg(LIVE, 0x4c, "w") == 0)
+
+    @staticmethod
+    def transfer(n):
+        # Read into the EDU buffer, copy to a fresh offset and request
+        # one completion interrupt on the write leg only.
+        return [("writeq", LBAR+off, value) for src, dst, flags in
+                ((CMD+8*n, EDU_BUF, 1), (EDU_BUF, EVT+8*n, 7))
+                for off, value in ((0x80, src), (0x88, dst), (0x90, 8), (0x98, flags))] + [
+                    ("writel", LBAR+0x64, 0x100)]
+
+    def start_copy(self, n):
+        assert self.c("readl", 0x520) == n and not self.c("readl", LBAR+0x24)
+        assert not self.pending() and not self.pending("ISR")
+        for i, op in enumerate(self.transfer(n)[:-1]):
+            self.c(*op)
+            if i == 3:
+                wait_for(lambda: not self.c("readq", LBAR+0x98) & 1, "peer read stalled")
+
+    def finish_copy(self, n):
+        wait_for(lambda: not self.c("readq", LBAR+0x98) & 1, "peer write stalled")
+        wait_for(lambda: self.c("readl", 0x520) == n+1, "missing peer interrupt")
+        wait_for(lambda: not self.pending() and not self.pending("ISR"), "peer EOI missing")
+        assert self.c("readl", LBAR+0x24) == 0x100
+        self.c("writel", LBAR+0x64, 0x100)
+        assert not self.c("readl", LBAR+0x24)
+        self.target[8*n:8*n+8] = self.source[8*n:8*n+8]
+        self.check_buffers(n+1)
+
+    def check_buffers(self, count, challenged=False):
+        assert self.c("read", LDATA, PAGE).to_bytes(PAGE, "big") == self.source
+        assert self.c("read", LDATA+PAGE, PAGE).to_bytes(PAGE, "big") == self.target
+        assert self.buffers() == self.retained_usb
+        receipt = struct.pack("<9I", 1, 1, 2, 1, 1 << 17, 1, 1, 1 << 17, count)
+        assert self.c("read", 0x500, 36).to_bytes(36, "big") == receipt
+        assert self.q.lost == challenged
+
+    def stopped_peer(self):
+        # A halt bit does not suffice if an old completion changes memory.
+        return super().stopped_peer() and self.buffers() == self.usb_snapshot
+
+    def clear_entry(self, address):
+        super().clear_entry(address)
+        if address == ROOT+0x4a00:
+            # Both present bits are clear, but no invalidation yet.
+            self.intx(False)
+            self.intx(True, OTHER)
+            self.start_copy(1)
+            self.finish_copy(1)
+
+    def publish_retirement(self):
+        self.start_copy(2)
+        assert self.c("readq", LBAR+0x98) & 1
+        super().publish_retirement()
+        # Require the peer still busy with the new wait already visible.
+        assert self.c("readl", ROOT+0x3040) == 0x51494452
+        assert self.c("readq", LBAR+0x98) & 1
+        self.finish_copy(2)
+        if self.retirement_case == "late-event":
+            # Explicit synthetic late USB event. Permit only this test
+            # write so it is the buffer comparison that must reject it.
+            self.c("writel", DATA+PAGE+10*16+12, 0x01038001)
+
+    def retire(self, case, vectors):
+        self.usb_snapshot = self.retained_usb = self.buffers()
+        assert vectors == {81, 97} and self.c("read", 0x504, 32) == 0
+        revoked = bytearray(self.images[1])
+        for off, size in ((0x1000, 16), (0x4a00, 16), (0x5000, 3*PAGE)):
+            revoked[off:off+size] = bytes(size)
+        drained = bytearray(revoked)
+        struct.pack_into("<I", drained, 0x3040, 0x51494452)
+        self.images.extend([revoked, drained])
+        clears = [("writeq", ROOT+offset, 0) for offset in USB_CLEARS]
+        self.q.plan = ([("writel", 0x518, 1)] + self.transfer(0) +
+                       clears[:2] + self.transfer(1))
+        if case != "block-clear":
+            self.q.plan += (clears[2:] + self.transfer(2)[:-1] +
+                            [("writel", VTD+0x88, 128), self.transfer(2)[-1]])
+        if case == "late-event":
+            self.q.plan.append(("writel", DATA+PAGE+10*16+12, 0x01038001))
+        self.q.plan += self.transfer(2 if case == "block-clear" else 3)
+        self.c("writel", 0x518, 1)
+        wait_for(lambda: self.c("readl", 0x514) == 1, "pre-retirement IRQ missing")
+        wait_for(lambda: not self.pending() and not self.pending("ISR"), "USB EOI missing")
+        self.start_copy(0)
+        self.finish_copy(0)
+        self.step()
+        self.retirement_case = case
+        failed = case in ("lost-ack", "late-event", "block-clear", "block-tail")
+        self.step(retire=True, expected=not failed)
+        if failed:
+            self.check_retention(case, drained)
+            return
+        assert self.image() == drained and self.retired
+        self.start_copy(3)
+        self.finish_copy(3)
+        self.intx(True, OTHER)
+        self.intx(False)
+        assert not self.q.plan
+        self.step()
+        if case != "live":
+            self.challenge(case, drained)
+
+    def check_retention(self, case, drained):
+        # The supervisor never restarts the old owner. An independent
+        # peer can still run even if only the two present words cleared.
+        assert not self.retired and self.aborted == case.startswith("block-")
+        count, tail = 3, 128
+        snapshot = drained
+        if case == "block-clear":
+            count, tail = 2, 64
+            snapshot = bytearray(self.images[1])
+            for off in USB_CLEARS[:2]:
+                struct.pack_into("<Q", snapshot, off, 0)
+        if case == "late-event":
+            changed = bytearray(self.usb_snapshot)
+            struct.pack_into("<I", changed, PAGE+10*16+12, 0x01038001)
+            assert self.buffers() == changed and not self.stopped_peer()
+            # Preserve the anomalous bytes for the supervisor checks.
+            self.retained_usb = changed
+        if not self.aborted:
+            self.step(retire=True, expected=False)
+            self.step(expected=False)
+        for n in (count, count+1):
+            assert self.guarded(False) and self.image() == snapshot
+            assert self.c("readq", VTD+0x80) == self.c("readq", VTD+0x88) == tail
+            assert self.c("readl", VTD+0x1c) == 0xc7000000 and not self.c("readl", VTD+0x34)
+            self.check_buffers(n)
+            if n == count:
+                self.start_copy(count)
+                self.finish_copy(count)
+        assert not self.q.plan
+
+    def challenge(self, case, drained):
+        # Deliberately end the protected interval, once per VM. Require
+        # a new fault naming the right source, with no extra guest IRQ.
+        if case == "usb-fetch":
+            self.cfg(USB, 4, "w", 0x406)
+            self.c("writeq", XBAR+0x58, CMD | 1)
+            self.c("writel", XBAR+0x40, 1)
+            self.c("writel", XBAR+0x2000, 0)
+            self.fault(2, CMD, True, USB)
+        elif case == "peer-overrun":
+            self.q.dma(LBAR, EVT+PAGE, write=True)
+            self.fault(5, EVT+PAGE, False, LIVE, 0xffff)
+        else:
+            self.cfg(CARD, 4, "w", 0x406)
+            if case in ("usb-route", "peer-route"):
+                self.msi(REMAP if case == "usb-route" else LIVE_MSI, 0, False)
+                # Q35 puts the IRTE index in bits 63:48 of the low word.
+                if case == "usb-route":
+                    self.fault(0x22, 0)
+                else:
+                    self.fault(0x26, 1 << 48)
+            else:
+                assert case == "peer-dma"
+                self.q.dma(BAR, LDATA+PAGE, write=True)
+                self.fault(1, LDATA+PAGE)
+        assert self.q.lost and self.image() == drained
+        assert not self.pending() and not self.pending("ISR")
+        self.check_buffers(4, challenged=True)
+        self.step(expected=False)
+
+
+def live_image(controller):
+    # Rebuild every difference from the separately validated USB image.
+    img = subprocess.check_output([controller, "--live-pages"])
+    expected = bytearray(subprocess.check_output([controller, "--storage-pages"]) + bytes(3*PAGE))
+    for off, value in ((0x1010, 0x710001), (0x1018, 0x40030),
+                       (0x2040, 0xa000010031), (0x2050, 0x100e2), (0x2060, 0x14),
+                       (0x4300, ROOT+0x8001), (0x4308, 0x201), (0x8000, ROOT+0x9003),
+                       (0x9010, ROOT+0xa003), (0xa000, LDATA+1), (0xa008, LDATA+PAGE+2)):
+        struct.pack_into("<Q", expected, off, value)
+    assert img == expected
+    return img
+
+
+def live_tests(qemu, controller):
+    image = live_image(controller)
+    for case in ("peer-route", "usb-route", "peer-overrun", "peer-dma", "usb-fetch",
+                 "block-clear", "block-tail", "late-event", "lost-ack", "live"):
+        run(qemu, controller, image, case, LiveMachine)
+    print("PASS selective USB retirement with live domain 2 DMA, vector 113 and shared INTx")
+    print("PASS separate fault records for both IRTEs, peer bounds, 0200 and retired USB")
+    print("PASS retained tables and peer service after two stalls, late event and lost acknowledgement")
+
+
 def usb_tests(qemu, controller):
     image = subprocess.check_output([controller, "--usb-pages"])
     # Independently compare all 32 KiB, including unused contexts, leaves
@@ -660,7 +893,7 @@ def run(qemu, controller, image, case, machine=Machine):
     with tempfile.TemporaryDirectory(prefix="pro112-") as tmp:
         path = Path(tmp)
         bios = path/"halt.bin"
-        if case in ("irq-service", "no-eoi"):
+        if machine is LiveMachine or case in ("irq-service", "no-eoi"):
             rom = Path("build/tests/pro112-irq.bin").read_bytes()
             assert len(rom) == 65536
             bios.write_bytes(rom)
@@ -678,7 +911,9 @@ def run(qemu, controller, image, case, machine=Machine):
                 "-device", "ivshmem-plain,addr=0x10,memdev=peer"]
         if issubclass(machine, UsbMachine):
             args.extend(["-device", "qemu-xhci,addr=0x14,msi=on,msix=off"])
-        if machine is StorageMachine:
+        if machine is LiveMachine:
+            args.extend(["-device", "edu,addr=0x6,dma_mask=0xffffffff"])
+        if issubclass(machine, StorageMachine):
             disk = path/"disk.raw"
             payload = bytes(512) if case == "wrong-sector" else SECTOR
             disk.write_bytes(bytes(512) + payload + bytes(1024*1024-1024))
@@ -722,6 +957,7 @@ def main(qemu, controller):
     if not __debug__:
         raise RuntimeError("assertions required")
     usb_tests(qemu, controller)
+    live_tests(qemu, controller)
     image = subprocess.check_output([controller, "--pages"])
     run(qemu, controller, image, "held")
     print("PASS single-writer interval, 32 stimulus writes, shared INTx source live")
