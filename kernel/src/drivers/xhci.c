@@ -1060,6 +1060,10 @@ static void write_link_trb(struct xhci_trb *ring, uint64_t ring_phys, bool cycle
     };
 }
 
+#ifdef SRVROS_PRO112_USBSPAN
+#include "../../diagnostics/pro112_usb_span.inc"
+#endif
+
 static uint32_t port_speed(uint32_t portsc) {
     return (portsc >> 10) & 0xfu;
 }
@@ -1527,6 +1531,9 @@ static bool allocate_runtime_structures(void) {
 }
 
 static void program_rings(void) {
+#ifdef SRVROS_PRO112_USBSPAN
+    span_program();
+#endif
     op_write32(XHCI_OP_CONFIG, xhci.max_slots);
     op_write64(XHCI_OP_DCBAAP, xhci.dcbaa_phys);
     op_write64(XHCI_OP_CRCR, xhci.command_ring_phys | 1u);
@@ -1692,6 +1699,9 @@ static bool submit_command_trb(const struct xhci_trb *source, uint64_t expected_
     uint64_t command_phys = xhci.command_ring_phys + index * sizeof(struct xhci_trb);
     struct xhci_trb trb = *source;
     trb.control = (trb.control & ~1u) | (xhci.command_cycle ? 1u : 0u);
+#ifdef SRVROS_PRO112_USBSPAN
+    span_command(&trb, index);
+#endif
     copy_trb(&xhci.command_ring[index], &trb);
     xhci.command_enqueue++;
     if (xhci.command_enqueue == XHCI_TRB_COUNT - 1) {
@@ -1733,6 +1743,9 @@ static uint64_t ring_push_owned(struct xhci_trb *ring,
     uint64_t trb_phys = ring_phys + index * sizeof(struct xhci_trb);
     struct xhci_trb trb = *source;
     trb.control = (trb.control & ~1u) | ((*cycle != defer) ? 1u : 0u);
+#ifdef SRVROS_PRO112_USBSPAN
+    span_transfer(ring, ring_phys, index, &trb);
+#endif
     copy_trb(&ring[index], &trb);
     *enqueue = index + 1;
     if (*enqueue == XHCI_TRB_COUNT - 1) {

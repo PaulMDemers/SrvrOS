@@ -31,7 +31,8 @@ def translation(rows):
     return status, ("requester_context_unverified" if enabled else "translation_disabled_at_samples")
 
 
-def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False):
+def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False, usbspan=False):
+    require(not usbspan or usbplan, "USB submission check requires a USB plan")
     require(not usbplan or peerhold, "USB plan requires peer hold")
     require(not peerhold or (sample and not vtd_state and not census), "wrong peer hold profile")
     require(not census or vtd_state, "census requires extended register state")
@@ -41,6 +42,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-usbspan:" in log) == usbspan, "unexpected USB submission profile")
         require(("pro112-usbplan:" in log) == usbplan, "unexpected USB plan profile")
         require(("pro112-census:" in log) == (census or peerhold) and
                 ("pro112-peerhold:" in log) == peerhold, "unexpected PCI census profile")
@@ -91,6 +93,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbplan:
         from pro112_usb_plan import receipts
         report["usb_plan"] = receipts(boot, final)
+    if usbspan:
+        from pro112_usb_span import submissions
+        report["usb_submissions"] = submissions(boot, final, report["usb_plan"])
     return report
 
 

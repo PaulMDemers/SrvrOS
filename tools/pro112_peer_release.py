@@ -1,0 +1,108 @@
+"""Account for unreleased peers across a verified USB plan and two Ubuntu boots.
+
+This is a refusal report. Software claims and Linux driver bindings are
+never converted into device release, interrupt retirement or DMA grants.
+"""
+import argparse
+import json
+from pathlib import Path
+
+from pro112_binding import require
+from pro112_census import BRIDGES, PINS
+from pro112_peer_routes import CARD, IDENTITY, SATA, USB
+from pro112_recovery_paths import audit
+import pro112_usb_plan
+import pro112_usb_span
+
+
+AUDIO = {"0000:00:03.0", "0000:00:1b.0"}
+
+
+def ubuntu(snapshot, expected):
+    paths = snapshot["paths"]
+    evidence = paths["evidence"]
+    require(snapshot["boot"] == expected == evidence["returned_boot"] and
+            paths["report"] == audit(evidence), "unmatched Ubuntu ownership evidence")
+    route = evidence["routes"]
+    current = route["first"]
+    # Numeric IRQ and group assignments may change across boots. Compare
+    # source, hardware index, mode and handler, including unused allocations.
+    require(snapshot["headers"].keys() == IDENTITY.keys(), "incomplete Ubuntu headers")
+    bindings, audio = {}, set()
+    for name, dev in current["devices"].items():
+        header = snapshot["headers"][name]
+        node = route["route"]["ubuntu"]["devices"][name]
+        require(len(header) == 6 and header[:3] == [IDENTITY[name], int(name in BRIDGES), PINS.get(name, 1)] and
+                header[4] == node["command"].to_bytes(2, "little").hex(), "Ubuntu header mismatch")
+        messages = []
+        for number, mode in dev["vectors"].items():
+            irq = current["irqs"][number]
+            action = irq["actions"]
+            if name in AUDIO:
+                # Linux assigns ALSA card numbers in probe order. Require
+                # both labels exactly once, keeping the PCI binding intact.
+                require(dev["driver"] == "snd_hda_intel", "changed audio driver")
+                audio.add(action)
+                action = dev["driver"]
+            messages.append([mode, irq["index"], action])
+        bindings[name] = dict(driver=dev["driver"], members=dev["members"],
+                              reset=evidence["first"]["peers"][name]["reset"], messages=sorted(messages))
+    require(audio == {"snd_hda_intel:card0", "snd_hda_intel:card1"}, "ambiguous audio IRQ owners")
+    return bindings
+
+
+def obligations(observation, before, after, prior_boot, returned_boot):
+    require(prior_boot != returned_boot, "no Ubuntu transition")
+    bindings = ubuntu(before, prior_boot)
+    require(bindings == ubuntu(after, returned_boot), "changed driver, shared group or interrupt owner")
+    require(before["headers"] == after["headers"], "changed Ubuntu PCI headers")
+    phases = observation["census"]["phases"]
+    require(len(phases) == 4 and [len(p["masters"]) for p in phases] == [16, 16, 15, 15] and
+            all(not p["message_enabled"] and not p["pending_seen"] for p in phases),
+            "unexpected native master or message state")
+    plan = observation["usb_plan"]
+    require(plan["requester"] == USB and plan["published"] is False and plan["dma_granted"] is False and
+            plan["interrupt_entries"] == 0 and observation["fence"]["held_until_exit_check"] is True,
+            "unexpected controller or fence state")
+    rows = {}
+    for name in sorted(IDENTITY):
+        header = before["headers"][name]
+        native = [p["devices"][name] for p in phases]
+        buses = native[0]["buses"].to_bytes(3, "little").hex() if name in BRIDGES else "-"
+        require(header[5] == buses, "bridge scope differs from Ubuntu")
+        masters = [name in p["masters"] for p in phases]
+        require(masters == ([True, True, False, False] if name == CARD else [masters[0]]*4) and
+                all(row["master"] is enabled and row["pin"] == header[2]
+                    for row, enabled in zip(native, masters)), "native requester changed")
+        rows[name] = dict(ubuntu=bindings[name], native_master=masters[-1],
+                          native_pending_field=bool(native[-1]["pending"][0]),
+                          modeled_pages=plan["retained_pages"] if name == USB else 0,
+                          released=False)
+    active = {name for name, row in rows.items() if row["native_master"]}
+    require({USB, SATA} <= active and CARD not in active, "wrong recovery controller state")
+    return dict(requesters=rows, enabled_without_model=sorted(active-{USB}),
+                unbound_on_ubuntu_with_native_master=sorted(n for n in active if not bindings[n]["driver"]),
+                enabled_without_pending_field=sorted(n for n in active if not rows[n]["native_pending_field"]),
+                ubuntu_message_allocations=sum(len(b["messages"]) for b in bindings.values()),
+                shared_gsi18=before["paths"]["evidence"]["routes"]["report"]["gsi18"],
+                firmware_release_proven=False, prior_work_retired=False, independent_reset_proven=False,
+                native_takeover_authorized=False)
+
+
+def verify(root, payloads):
+    def read(name):
+        return json.loads((root / (name + ".json")).read_text())
+
+    run = read("run")
+    verifier = pro112_usb_span if list(pro112_usb_span.MARKERS) == run["expected_receipts"] else pro112_usb_plan
+    result = verifier.verify_return(root, payloads)
+    return obligations(result["observation"], read("peers-before"), read("peers-after"),
+                       run["prior_boot_id"], read("ubuntu-after")["boot_id"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--payloads", type=Path, required=True)
+    args = parser.parse_args()
+    print(json.dumps(verify(args.folder, args.payloads), indent=2))

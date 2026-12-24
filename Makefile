@@ -7969,11 +7969,36 @@ $(PRO112_USBPLAN_OBJ): kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROT
 	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -c $(firstword $(filter %.c,$^)) -o $@
 -include $(PRO112_USBPLAN_OBJ:.o=.d)
 pro112-usbplan: build/pro112-usbplan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-build/pro112-usbplan/srvros.elf: $(PRO112_USBPLAN_OBJ) $(filter-out %/main.o,$(PRO112_PEERHOLD_OBJ)) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+PRO112_USB_COMMON := $(filter-out %/main.o,$(PRO112_PEERHOLD_OBJ)) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
         $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
         build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
         $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-usbplan/srvros.elf: $(PRO112_USBPLAN_OBJ) $(PRO112_USB_COMMON)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: pro112-usbspan test-pro112-usbspan
+PRO112_USBSPAN_OBJ := build/pro112-usbspan/xhci.o build/pro112-usbspan/plan.o
+build/pro112-usbspan/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc
+build/pro112-usbspan/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_USBSPAN_OBJ): kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_USBSPAN_OBJ:.o=.d)
+pro112-usbspan: build/pro112-usbspan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbspan/srvros.elf: build/pro112-usbplan/main.o $(PRO112_USBSPAN_OBJ) $(PRO112_USB_COMMON)
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbspan$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbspan$(HOST_EXE).d
+test-pro112-usbspan: build/tests/pro112-usbspan$(HOST_EXE) test-pro112-usbplan
+	$< normal
+	$< low
+	$< high
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_span.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_peer_release.py
 
 build/tests/pro112-usbplan$(HOST_EXE): tools/test_pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)

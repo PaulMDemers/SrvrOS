@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB allocation coverage passed · 24 December 2026
+
+Release `6b590625615b2584` from `11e35ba56` retained 63 of 128 pinned
+pages in the driver. The nine-page, four-level model matched before
+and after logging. All PCI and input holds, four logs, both releases,
+448 existing files and Ubuntu recovery verified. No mapping was
+published. All 15 remaining masters still require an ownership decision.
+
+Next scope is the USB controller's
+[submission path](macbookpro11-2-bcm4360-reset-trial.md#returned-usb-plan-and-submission-checks--24-december). Keep its
+private pool out of the first 16 MiB, check controller and endpoint
+addresses and measure transfers through the log save. Compare the
+same-boot peer and recovery paths. Keep the existing one-write fence
+and native takeover refusal. No new register access or driver grant.
+Same branch and companion pins. Checked main `7ee349d83` and open
+work including USB adapter selection. Changes are confined to private
+diagnostics, their xHCI hooks, qualification and return checks.
+
 ### Corrected peer hold passed · 24 December 2026
 
 Release `aa1eaa8e42018e81` from `60a60bac0` held all 22 PCI claims

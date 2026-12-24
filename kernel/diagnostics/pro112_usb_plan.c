@@ -25,14 +25,29 @@ void pro112_usb_begin(void) {
         return;
     }
     plan.attempted = true;
+#ifdef SRVROS_PRO112_USBSPAN
+    /* Keep clear of the low LPC/SMBus reservation observed on Ubuntu,
+     * and below the previous firmware table extents on this unit. */
+    const uint64_t minimum = 1ull<<24, end = 0x7af7a000;
+    uint64_t base = pmm_alloc_frames_above_tagged(CAPACITY, minimum, PMM_FRAME_DMA_PINNED);
+#else
+    const uint64_t minimum = PAGE, end = 1ull<<32;
     uint64_t base = pmm_alloc_frames_tagged(CAPACITY, PMM_FRAME_DMA_PINNED);
-    if (!base || (base & (PAGE-1)) || base > (1ull<<32) - CAPACITY*PAGE ||
+#endif
+    if (base < minimum || (base & (PAGE-1)) || base > end - CAPACITY*PAGE ||
         !pmm_frames_have_tag(base, CAPACITY, PMM_FRAME_DMA_PINNED)) {
         plan.failed = true;
         return;
     }
     plan.base = base;
 }
+
+#ifdef SRVROS_PRO112_USBSPAN
+uint64_t pro112_usb_issued(uint64_t *pages) {
+    *pages = plan.pages;
+    return plan.base;
+}
+#endif
 
 uint64_t pro112_usb_pages(uint64_t count) {
     if (!plan.base) {
@@ -128,6 +143,9 @@ void pro112_usb_check(unsigned phase) {
         pmm_frames_have_tag(plan.base, CAPACITY, PMM_FRAME_DMA_PINNED) &&
         pro112_usb_retained(retained) && plan.visited == plan.pages;
     if (ok && !phase) plan.tables = construct();
+#ifdef SRVROS_PRO112_USBSPAN
+    ok = ok && plan.pages == 63 && pro112_usb_submissions(phase);
+#endif
     if (!ok || plan.failed || !exact_image()) {
         plan.failed = true;
         console_printf("pro112-usbplan: refused phase=%u pages=%u visited=%u tables=%u\n",

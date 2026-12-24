@@ -1,0 +1,154 @@
+/* Eight slots on the private Pro profile, including two that stop at EP0.
+ * Exercise the actual context constructors and ring writer in host RAM. */
+static void command(unsigned type, struct xhci_device *d) {
+    struct xhci_trb t={.control=type<<10};
+    if (d) {
+        t.parameter_low=d->input_context_phys;
+        t.control|=(unsigned)d->slot_id<<24;
+    }
+    span_command(&t,usb_trace.commands);
+    assert(!usb_trace.failure);
+}
+
+static void *new_page(uint64_t *phys) {
+    void *cpu;
+    assert(alloc_frame_zero(phys,&cpu));
+    return cpu;
+}
+
+static struct xhci_trb *new_ring(uint64_t *phys) {
+    struct xhci_trb *ring=new_page(phys);
+    write_link_trb(ring,*phys,true);
+    return ring;
+}
+
+static void push_bulk(struct xhci_device *d,unsigned in) {
+    struct xhci_bulk_endpoint *ep=&d->bulk_ep[in];
+    struct xhci_trb t={.parameter_low=d->bulk_buffer_phys,.status=4096,
+                       .control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
+    ring_push(ep->ring,ep->ring_phys,&ep->enqueue,&ep->cycle,&t);
+    assert(!usb_trace.failure);
+}
+
+static void populate(void) {
+    xhci.port_count=21;
+    command(XHCI_TRB_TYPE_NOOP,NULL);
+    for (unsigned slot=1;slot<=8;slot++) {
+        struct xhci_device *d=&xhci.devices[slot-1];
+        d->present=true;
+        d->speed=3;
+        d->port_id=slot;
+        d->slot_id=slot;
+        d->ep0_max_packet=64;
+        assert(allocate_device_runtime(d));
+        command(XHCI_TRB_TYPE_ENABLE_SLOT,NULL);
+        xhci.dcbaa[slot]=d->output_context_phys;
+        assert(setup_address_input_context(d));
+        command(XHCI_TRB_TYPE_ADDRESS_DEVICE,d);
+        struct xhci_trb setup={.status=8,.control=(2u<<10)|XHCI_TRB_IDT,.parameter_low=0x1000680};
+        ring_push_owned(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&setup,true);
+        struct xhci_trb data={.status=18,.control=3u<<10,.parameter_low=d->descriptor_buffer_phys};
+        ring_push(d->ep0_ring,d->ep0_ring_phys,&d->ep0_enqueue,&d->ep0_cycle,&data);
+        if (slot==2 || slot==8) {
+            d->vendor_id=slot==2 ? 0x13fe : 0x05ac;
+            d->product_id=slot==2 ? 0x6700 : 0x8406;
+            d->configured=true;
+            if (slot==2) d->storage.block=(void *)&ram;
+            for (unsigned j=0;j<2;j++) {
+                d->bulk_ep[j].dci=2+j;
+                d->bulk_ep[j].ring=new_ring(&d->bulk_ep[j].ring_phys);
+            }
+            d->bulk_buffer=new_page(&d->bulk_buffer_phys);
+            setup_bulk_input_context(d);
+            command(XHCI_TRB_TYPE_CONFIGURE_ENDPOINT,d);
+            push_bulk(d,0);
+            push_bulk(d,1);
+        }
+        if (slot==7) {
+            d->interrupt_dci=7;
+            d->interrupt_interval=1;
+            d->interrupt_ring=new_ring(&d->interrupt_ring_phys);
+            d->interrupt_buffer=new_page(&d->interrupt_buffer_phys);
+            setup_interrupt_input_context(d);
+            command(XHCI_TRB_TYPE_CONFIGURE_ENDPOINT,d);
+            d->trackpad.dci=3;
+            d->trackpad.interval=1;
+            d->trackpad.ring=new_ring(&d->trackpad.ring_phys);
+            d->trackpad.buffer=new_page(&d->trackpad.buffer_phys);
+            setup_trackpad_input_context(d);
+            command(XHCI_TRB_TYPE_CONFIGURE_ENDPOINT,d);
+        }
+    }
+}
+
+static void faults(void) {
+    struct xhci_device *d=&xhci.devices[1];
+    struct xhci_bulk_endpoint *ep=&d->bulk_ep[0];
+    struct xhci_trb t={.parameter_low=d->bulk_buffer_phys,.status=4096,.control=1u<<10};
+    struct xhci_trb cmd={.control=(12u<<10)|(2u<<24),.parameter_low=d->input_context_phys};
+    uint64_t *array=controller_cpu(xhci.scratchpad_array_phys);
+    for (unsigned i=0;i<18;i++) {
+        struct xhci_trb bad=t;
+        switch (i) {
+        case 0: bad.parameter_high=1; break;
+        case 1: bad.status++; break;
+        case 2: bad.status=0; break;
+        case 3: bad.parameter_low=xhci.devices[7].bulk_buffer_phys; break;
+        case 4: bad.control|=XHCI_TRB_IDT; break;
+        case 5: bad.control=3u<<10; break;
+        case 6: bad.parameter_low=TEST_BASE+63*4096; break;
+        case 7: bad.parameter_low=TEST_BASE-4096; break;
+        case 8: ep->ring[63].parameter_low^=16; break;
+        case 9: xhci.dcbaa[2]^=4096; assert(!span_roots()); xhci.dcbaa[2]^=4096; continue;
+        case 10: array[7]++; assert(!span_roots()); array[7]--; continue;
+        case 11: xhci.erst->ring_segment_size++; assert(!span_roots()); xhci.erst->ring_segment_size--; continue;
+        case 12: span_command(&cmd,usb_trace.commands); break; /* Duplicate DCI. */
+        case 13: cmd.parameter_high=1; span_command(&cmd,usb_trace.commands); cmd.parameter_high=0; break;
+        case 14: span_transfer(ep->ring,ep->ring_phys,63,&t); break;
+        case 15: span_transfer(d->ep0_ring,ep->ring_phys,ep->enqueue,&t); break;
+        case 16: span_transfer(ep->ring,ep->ring_phys,ep->enqueue+1,&t); break;
+        case 17: span_command(&cmd,usb_trace.commands+1); break;
+        }
+        if (i<=8) span_transfer(ep->ring,ep->ring_phys,ep->enqueue,&bad);
+        if (i==8) ep->ring[63].parameter_low^=16;
+        assert(usb_trace.failure);
+        uint64_t before=usb_trace.transfers;
+        span_transfer(ep->ring,ep->ring_phys,ep->enqueue,&t);
+        assert(usb_trace.failure && usb_trace.transfers==before);
+        usb_trace.failure=0; /* Fixture reset only. */
+    }
+}
+
+int main(int argc,char **argv) {
+    assert(argc==2);
+    fixture=!strcmp(argv[1],"--fixture");
+    if (!strcmp(argv[1],"low")) offered=0xfff000;
+    if (!strcmp(argv[1],"high")) offered=0x7af7a000-127*4096;
+    struct pci_device pci={.vendor_id=0x8086,.device_id=0x8c31,.device=20};
+    xhci.pci=&pci;
+    xhci.controller_owned=xhci.operational=true;
+    xhci.page_size=1;
+    xhci.hcs_params2=16u<<27;
+    pro112_usb_begin();
+    if (offered!=TEST_BASE) {
+        uint64_t n;
+        assert(!pro112_usb_issued(&n) && !n);
+        pro112_usb_check(0);
+        assert(!accepted && refused==1);
+        return 0;
+    }
+    assert(allocate_runtime_structures());
+    span_program();
+    assert(!usb_trace.failure);
+    populate();
+    assert(usb_trace.count==14 && usb_trace.slots==8);
+    if (!fixture) faults();
+    pro112_usb_check(0);
+    assert(accepted==1 && !refused);
+    for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
+    assert(usb_trace.wraps==2);
+    pro112_usb_check(1);
+    assert(accepted==2 && !refused);
+    if (!fixture) puts("Pro11,2 checked 63 pages, command contexts, transfer lengths and ring wraps");
+    return 0;
+}

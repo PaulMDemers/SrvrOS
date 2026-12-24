@@ -1072,6 +1072,63 @@ using `--payloads ARCHIVE RUN`. Require both receipts in order around
 durable logging and all earlier guard and recovery evidence. Physical
 USB plan verification is pending.
 
+#### Returned USB plan and submission checks · 24 December
+
+Release `6b590625615b2584` from `11e35ba56` passed. At both checkpoints
+all 63 allocated pages from the pinned 128-page pool were retained.
+The four-level image used nine pages, with no interrupt entries and
+no publication. The remaining 65 pages were absent. The boot snapshot
+was taken at 2865711 µs. The final fence still held at 3219668 µs,
+2892285 µs after the delayed check. The earlier two 12-read VT-d
+windows retired. All four PCI pairs held the same 22 claims and 24
+inputs with 16, 16, 15 and 15 masters. The only change was the single
+Wi-Fi Command fence. Four logs, 448 prior files, both release archives,
+the Ubuntu binding and one-shot cleanup verified. Two hub children
+still failed to enumerate.
+
+Run the [peer comparison](../../tools/pro112_peer_release.py) with
+`--payloads ARCHIVE RUN` on a complete USB plan or submission return.
+It replays the native receipt and both Ubuntu inventories, matching
+remapped interrupts by source, hardware index, mode and handler.
+Numeric IRQs moved and the HDA functions exchanged ALSA card numbers.
+Require the same two PCI functions and drivers and each label exactly
+once. These Linux allocations cannot describe native engine state.
+
+* Fourteen of the remaining 15 enabled functions have no modeled DMA
+  pages. The host bridge and camera had no bound Ubuntu PCI driver.
+  Four enabled functions lack the pending field, including xHCI.
+* The 37 Linux message allocations and the shared GSI 18 remain
+  accounted for separately. No requester has a release receipt.
+  The SATA recovery path and USB evidence path still share the unit.
+* The recorded scratchpad array was in the first 16 MiB. Linux lists
+  a direct-relaxable reservation there for the LPC and SMBus group.
+  The overlap is numerical. Neither an active mapping nor cross-device
+  access was observed.
+
+**Next private question.** Do the CPU's outgoing xHCI commands and
+transfers stay within those same 63 pages through saving the logs?
+The separate `pro112-usbspan` build moves the entire pool above the
+low reservation and below the previously observed table extents.
+The [observer](../../kernel/diagnostics/pro112_usb_span.inc) checks
+the initial controller pages, slot and endpoint context addresses,
+ring links and outgoing transfer addresses and lengths. Each page
+has one role, with the two bulk directions on a device sharing its
+own buffer. A fault invalidates the check and leaves logging available.
+The observer reads no transfer payload and follows no device-provided
+address. There is no new MMIO operation, live remapper change, WLAN
+BAR access, device reset or DMA grant.
+
+Run `make test-pro112-usbspan` and qualify only the dedicated Retina
+recipe with `SRVROS_PRO112_USBSPAN=1`. Require eight slots and fourteen
+transfer rings, traffic in both directions on the log device after
+the first checkpoint, ring wrap, unchanged command count and the
+original peer, plan and recovery checks. Verify the [submission
+return](../../tools/pro112_usb_span.py) with `--payloads ARCHIVE RUN`.
+The last checkpoint precedes writing the exit snapshot itself.
+The observations cover software submission, leaving actual controller
+fetches, earlier DMA, firmware exclusion, isolation through reset and
+independent recovery open. Physical submission verification is pending.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

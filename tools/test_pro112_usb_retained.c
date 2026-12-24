@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdarg.h>
 #define SRVROS_XHCI_TEST_MMIO
 #define SRVROS_PRO112_USBPLAN
 struct xhci_device;
@@ -18,6 +19,14 @@ static void xhci_test_control_publish(struct xhci_device *d, uint64_t addr, bool
 #define TEST_BASE 0x3ffff000ull
 static unsigned char ram[128][PMM_FRAME_SIZE] __attribute__((aligned(PMM_FRAME_SIZE)));
 static unsigned accepted, refused;
+#ifdef SRVROS_PRO112_USBSPAN
+static bool fixture;
+static uint64_t offered=TEST_BASE;
+uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t minimum,enum pmm_frame_tag tag) {
+    assert(minimum==0x1000000 && count==128 && tag==PMM_FRAME_DMA_PINNED);
+    return offered;
+}
+#endif
 uint64_t pmm_alloc_frames_tagged(uint64_t count, enum pmm_frame_tag tag) {
     assert(tag == PMM_FRAME_DMA_PINNED && count == 128);
     return TEST_BASE;
@@ -32,9 +41,27 @@ void *pmm_phys_to_virt(uint64_t address) {
 void pmm_free_frame_range(uint64_t address, uint64_t count) { (void)address; (void)count; abort(); }
 void console_write(const char *s) { (void)s; abort(); }
 void console_printf(const char *fmt, ...) {
+#ifdef SRVROS_PRO112_USBSPAN
+    if (fixture && strstr(fmt,"pro112-usbspan:")) {
+        va_list ap;
+        va_start(ap,fmt);
+        for (;*fmt;fmt++) {
+            if (*fmt!='%') putchar(*fmt);
+            else {
+                ++fmt;
+                assert(*fmt=='u');
+                printf("%llu",(unsigned long long)va_arg(ap,uint64_t));
+            }
+        }
+        va_end(ap);
+    }
+#endif
     if (strstr(fmt,"pro112-usbplan: phase=")) accepted++;
     if (strstr(fmt,"pro112-usbplan: refused")) refused++;
 }
+#ifdef SRVROS_PRO112_USBSPAN
+#include "test_pro112_usb_span.inc"
+#else
 static bool visit(uint64_t address, uint64_t count) {
     return count == 1 && address >= TEST_BASE && address-TEST_BASE < sizeof ram;
 }
@@ -74,3 +101,4 @@ int main(void) {
     assert(accepted == 2 && !refused);
     puts("Pro11,2 xHCI runtime and retained storage pages passed");
 }
+#endif
