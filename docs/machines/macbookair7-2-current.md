@@ -5,12 +5,24 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## December 24 default installed system
 
-Branch `device/macbookair7-2/ext4-install-default` starts at `daa8ce5c3`
-with Ports `6dceca0e9`, Apps `6815962d0` and UI `290014624`. Scope covers
-the fresh system image, installer plan, GPT selection and clean writable
-ext4 boot. Preserve explicit exFAT and live media. Coordinate with #550 on
-sign-in and #746 on packaged content. Next checkpoint is a disposable
-QEMU install, persistence across reboot, refusal cases and offline checks.
+**Host and QEMU only.** Tested `b4eb49fa6e595dc29fe35d691dbf1e96667a4baa`
+on `device/macbookair7-2/ext4-install-default` from `daa8ce5c3` with Ports
+`6dceca0e9`, Apps `6815962d0` and UI `290014624`. The new installer defaults
+to a clean journaled ext4 system partition. Existing exFAT installations
+remain bootable. Offline profile provisioning and export still use exFAT.
+
+Both formats passed desktop save, reboot and reopen with reversed disk
+order in QEMU TCG. The exFAT workspace stayed writable as the ext4 system
+grew. All five ext4 refusal cases preserved both disk hashes. Enrollment,
+sign-in and a second login preserved a private user file with mode 0600.
+All three offline ext4 checks passed. A KVM run stalled in firmware on
+the wrong-ID fixture. TCG passed the entire sequence. No hardware trial.
+
+All 14 volume cases, 26 focused installer and build-record tests, normal
+and sanitized root selection, VFS time and exFAT admission checks passed.
+The larger host suite was interrupted during profile export. See
+`evidence/ext4-install/20261224` in the parent workspace for `tcg.log`,
+`final-legacy.log`, `volumes.log`, `targeted.log` and the matching receipts.
 
 ## December 24 simultaneous removable partitions
 
