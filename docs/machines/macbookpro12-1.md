@@ -13838,3 +13838,35 @@ Broadwell strategy and full publication. Scope includes host and Q35
 fault tests, evidence replay and an exact staged boot. Leave shared
 desktop behavior, scheduling, USB timing, GPU wake, display programming,
 GGTT, GPU reset and retirement, VT-d, SSD and Wi-Fi state unchanged.
+
+### 2026-12-23 · Selective CPU flush trial ready for native timing
+
+Staged `eb34a1772b059b4e` from clean `b800ebffa` with widgets
+`4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [selective experiment](macbookpro12-1-flip-evidence.md#selective-cpu-flushing-in-the-unbound-pair)
+repeats nine alternating-buffer cases with whole-tile and individual
+line flushes over identical dirty regions. The cursor covers 48 lines
+versus 512 in its tiles. The drag covers 44,124 versus 49,088. Full
+repaint covers 256,000 image lines with either policy. These are line
+counts. Latency and guard overhead remain to be measured on this Pro.
+
+The host verified 18 updates and 512 rectangle unions including edge
+clipping and independent slot histories. AddressSanitizer and
+UndefinedBehaviorSanitizer passed. All 28 Python tests passed. The
+nine archived boots still grant no rights. A synthetic cumulative
+receipt passed the new replay and failed the older decoder as intended.
+The Q35 model passed one complete run and nine refusal cases, each
+retaining both allocations on failure. Exact-stage Q35 declined the
+physical probe, reached timed Help, saved logs, unmounted and reset.
+The existing missing svscan warning did not prevent init readiness.
+
+Verified the local launcher and collector in
+`hardware-macbookpro12-1/select-eb34a1772b059b4e`. The dry run
+checked USB, boot files, the previous archive and both normal releases.
+Unprivileged grub-editenv printed disk warnings. Direct inspection
+confirmed empty next_entry. No installation or boot selection yet.
+The launcher reuses archived diagnostic slot 20b7a3f05bfc12c0 and
+preserves Ubuntu, current 67797f99737744c2 and recovery f9cbab44a38847a8.
+After return use collect.py in the new run directory. The test has no
+native device readback, GPU binding, wake or display reprogramming.
+All prior safeguards remain in force.
