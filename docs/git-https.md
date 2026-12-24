@@ -13,9 +13,12 @@ the consolidated 1 GiB disk. The copy includes Mbed TLS 3.6.8, libcurl
 on the offline and online disks are independent.
 
 Use a trusted, nonempty SHA-1 repository. The network profile
-supports anonymous HTTPS and repository-specific credentials. It fetches
-one complete branch history at a time. New builds keep indexed packs and
-support pinned submodule clones. The existing combined
+supports anonymous HTTPS and repository-specific credentials. A clone
+downloads the selected history. On fetch and pull the current client
+can offer the previous remote-tracking tip of that branch so the server
+can omit objects already present. If the tip is missing or the server
+does not recognize it, allow space for another full pack. The client
+keeps indexed packs and supports pinned submodule clones. The existing combined
 disk has room for fewer than 1,000 additional files, including directories,
 Git objects, refs and checked-out files. A fresh HTTPS build volume has
 more file slots. For full source trees use the

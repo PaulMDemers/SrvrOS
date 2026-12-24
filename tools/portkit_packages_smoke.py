@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -97,6 +98,35 @@ def installed_roots(disk, names):
     return found
 
 
+def check_incremental_git(run):
+    """Use a public historical cJSON checkout to exercise one real GitHub update."""
+    old = "c859b25da02955fef659d658b8f324b5cde87be3"
+    run("dhcp", "dhcp: 10.0.2.15")
+    run("export old=" + old)
+    run("export client=/out/local/bin/git")
+    clone = run("$client clone --revision=$old https://github.com/DaveGamble/cJSON.git upstream",
+                timeout=900)
+    run("cd upstream")
+    run("$client rev-parse HEAD", old)
+    # A pinned clone is detached. Model a previously tracked public tip.
+    run("$client update-ref refs/remotes/origin/master $old")
+    update = run("$client fetch origin master", timeout=900)
+    def pack_size(lines):
+        sizes = [int(m[1]) for line in lines if (m := re.fullmatch(rb"Indexing (\d+) bytes", line))]
+        if len(sizes) != 1:
+            raise RuntimeError("expected one indexed Git pack")
+        return sizes[0]
+    before, after = pack_size(clone), pack_size(update)
+    if after >= before:
+        raise RuntimeError(f"expected a smaller cJSON update, received {after} after {before}")
+    run("$client pull --ff-only origin master", timeout=900)
+    run("$client rev-parse HEAD > current")
+    run("$client rev-parse refs/remotes/origin/master > remote")
+    run("cmp current remote")
+    run("$client merge-base --is-ancestor $old HEAD")
+    print(f"Guest GitHub clone {before} bytes, incremental fetch {after} bytes, pull passed", flush=True)
+
+
 def exercise(args):
     base = args.evidence.resolve()
     base.mkdir(parents=True)
@@ -118,7 +148,14 @@ def exercise(args):
         if UEFI_LOADER not in output:
             raise RuntimeError("expected source-built UEFI loader")
         command(serial, wait, "mount exfat virtio0 /out", b"type=exfat mode=rw", 240)
-        if suite is not None:
+        if suite == "github":
+            run = shell(wait, serial, output)
+            run("export PATH=/out/local/bin:/fat/bin:/")
+            run("cd /build")
+            check_incremental_git(run)
+            serial.sendall(b"exit\n")
+            wait(b"srv> ", 60)
+        elif suite is not None:
             program("/fat/bin/sh /out/os/tools/portkit/build.sh single",
                     [b"minigzip 1.3.2 requires zlib", b"flex 2.6.4 requires m4"])
             if network:
@@ -249,10 +286,12 @@ def exercise(args):
         sync_disks(serial, wait, ["/out"])
 
     sessions = [] if args.installed else list(groups)
-    for suite in sessions + [None]:
+    for suite in sessions + [None] + (["github"] if args.github else []):
         session = "reopen"
-        network = suite == "base" and args.fetch
-        if suite is not None:
+        network = suite == "github" or (suite == "base" and args.fetch)
+        if suite == "github":
+            session = suite
+        elif suite is not None:
             session = "install" if len(groups) == 1 else "install-" + suite
             existing = installed_roots(disk, packages)
         logs = base / session
@@ -289,9 +328,13 @@ if __name__ == "__main__":
     releases.add_argument("--cached", action="store_true", help="test the additional packages with /out/distfiles populated")
     parser.add_argument("--installed", action="store_true",
                         help="recheck a previously installed work disk, adding --cached for external packages")
+    parser.add_argument("--github", action="store_true",
+                        help="after the offline checks, test the installed Git on public cJSON over HTTPS")
     options = parser.parse_args()
     if options.suite and "base" not in options.suite and (options.fetch or options.cached):
         parser.error("optional external releases belong to the base suite")
     if options.installed and options.fetch:
         parser.error("--installed only runs offline checks")
+    if options.github and "network" not in (options.suite or []):
+        parser.error("--github requires --suite network")
     exercise(options)

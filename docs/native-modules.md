@@ -103,10 +103,13 @@ gcc -fuse-ld=bfd -shared -o plugin.so client.o
 ./check /out/dltest/add.so /out/dltest/client.so /out/dltest/plugin.so
 ```
 
-The expected markers match the TinyCC example. The GNU path has
-host validation with the adapted GCC 4.2.4 front end, GNU Binutils
-2.24 and the SrvrOS loader running with Linux mapping calls. The
-guest procedure above remains a separate check.
+The expected markers match the TinyCC example. The two-boot
+[guest probe](testing.md) accepts `PORTKIT_GNU_DISK` to copy a
+guest-built GCC 4.2.4 C front end and GNU Binutils 2.24 from a
+developer disk. It builds the driver, shared libraries and test
+program inside SrvrOS and checks them again after reboot. This
+uses the developer layout. The commands above use the live
+package installation layout.
 
 ## Contract and limits
 

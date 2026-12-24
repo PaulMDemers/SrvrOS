@@ -177,6 +177,10 @@ For the additional offline groups, use `--suite parsers`, `--suite python`,
 `--suite debug`, `--suite network`, `--suite autotools`, `--suite compiler`
 or `--suite cpp`. Each run uses its own new evidence directory.
 The network group compiles Git and checks a local repository offline.
+Add `--github` to run one more boot with networking. The installed
+client clones a historical cJSON revision, sets its tracking reference,
+fetches the current public master branch and fast-forwards. The test
+compares the two pack sizes. It does not push or use credentials.
 The Python and compiler groups include a scripted Python debugging
 session after reboot. The C++ group includes the compiler checks.
 
