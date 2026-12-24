@@ -463,7 +463,7 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
 static bool add_name(struct volume *v,const char *path,const char *to,uint8_t *buf) {
     struct entry *e=lookup(v,path);
     if(!e || e->inode->directory || e->inode->protected ||
-       e->inode->links>=65000 || lookup(v,to) || v->nodes>=NODE_LIMIT) return false;
+       e->inode->links>=65000 || lookup(v,to) || v->nodes>=tree_node_limit(v)) return false;
     const char *name;
     struct entry *parent=parent_of(v,to,&name);
     struct slot slot;
@@ -523,7 +523,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     bool staging=staged_write(v,count,flagged);
     if(v->mapped+count+grow-((op==WRITE || op==APPEND) && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
-       (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
+       (create && (v->nodes>=tree_node_limit(v) || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
     struct entry *added=NULL;
     if(create) {
         added=kcalloc(1,sizeof(*added)+SRV_PATH_MAX);

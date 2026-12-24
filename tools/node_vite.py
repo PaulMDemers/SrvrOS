@@ -40,7 +40,7 @@ def development(port, vue):
         get(port, '/src/style.css', b'updateStyle')
 
 
-def production(port, vue):
+def production(port, title):
     html = get(port, '/', b'/assets/')
     if b'/@vite/client' in html or b'/src/main.js' in html:
         raise RuntimeError('development HTML in preview')
@@ -48,11 +48,11 @@ def production(port, vue):
         asset = re.search(rb'"(/assets/index-[\w-]+\.' + ext.encode() + rb')"', html)
         if not asset:
             raise RuntimeError(f'missing {ext} in {html[:600]!r}')
-        marker = (b'You did it!' if vue else b'Hello Vite!') if ext == 'js' else b'{'
+        marker = title.encode() if ext == 'js' else b'{'
         get(port, asset[1].decode(), marker)
 
 
-def serve(serial, qmp, name, action, chromium):
+def serve(serial, qmp, name, action, chromium, *, title=None, check_dev=None):
     app = npm(serial, name, action)
     app.wait(b'to show help', timeout=420)
     dev = action == 'dev'
@@ -62,9 +62,15 @@ def serve(serial, qmp, name, action, chromium):
     port = expose_port(qmp, guest_port)
     try:
         vue = name == 'vue-app'
-        (development if dev else production)(port, vue)
+        if dev:
+            if check_dev:
+                check_dev(port, name)
+            else:
+                development(port, vue)
+        else:
+            production(port, title or ('You did it!' if vue else 'Hello Vite!'))
         if chromium:
-            with browser(chromium, port, vue, update=False):
+            with browser(chromium, port, vue, update=False, title=title):
                 pass
         serial.sendall(b'q\r')
         app.finish(0, timeout=240)

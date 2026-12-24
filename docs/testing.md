@@ -400,6 +400,7 @@ make -j2 test-node-npm      # online registry, lifecycle scripts and Node-API
 make -j2 test-node-npm-exec # global packages and npx, online and disconnected boots
 make -j2 test-node-frontend # ICU, npm ci and Vite development servers
 make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
+make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-scaffold # interactive npm init, npx and npm create from the public registry
 make -j2 test-node-gyp      # online install, guest compilation and WebSocket feed
 make -j2 test-node-cxx      # online install, guest C++17 addon, CSV and HTTP
@@ -643,6 +644,11 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j2 test-node-react NODE_APP_FLAGS=--kvm` runs generated
+  TypeScript and React projects on Vite with native Rollup and esbuild.
+  Allow 2048 MiB guest RAM, registry access and the Linux toolchains
+  described in [M30](node-port.md#native-rollup-react-and-typescript-m30).
+  Add `--chromium /path/to/chrome` for interactive counter checks.
 - `make -j2 test-node-vite NODE_APP_FLAGS=--kvm` checks large Node
   buffers, V8 heap limits, both esbuild services, Vue dependency
   optimization and development and production HTTP responses. It uses

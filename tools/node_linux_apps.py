@@ -14,6 +14,7 @@ import signal
 import socket
 import socketserver
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -54,10 +55,8 @@ def stage_npm(source, root):
         return {"docs", "man", "test", "tap-snapshots"} if Path(path) == source else set()
 
     npm = Path(shutil.copytree(source, root / "npm.app", ignore=skip_docs))
-    # Several concurrent cold TLS connections can reset during a guest
-    # install. Set an npm builtin default so project and user settings win.
-    with (npm / "npmrc").open("a") as config:
-        config.write("\nmaxsockets=2\n")
+    adapter = Path(__file__).resolve().parents[1] / "ports/srvros/node/linux/runtime/npm/stage.py"
+    subprocess.run([sys.executable, adapter, npm], check=True)
     return npm
 
 

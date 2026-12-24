@@ -5511,7 +5511,7 @@ int64_t process_file_alloc(struct process *process,
     }
     if (free_index == PROCESS_MAX_OPEN_FILES) {
         vfs_release_data(node, data);
-        return -1;
+        return SRV_ERR_MFILE;
     }
 
     uint64_t handle = 0;
@@ -5523,7 +5523,7 @@ int64_t process_file_alloc(struct process *process,
     }
     if (handle == 0) {
         vfs_release_data(node, data);
-        return -1;
+        return SRV_ERR_NFILE;
     }
 
     struct process_file_content *content=content_acquire(node,node->path,data,size);
@@ -6387,8 +6387,7 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
         else if(!file_open_data(node,&data,&size)) result=SRV_ERR_IO;
         else {
             result=process_file_alloc(process,node,data,size);
-            if(result<0) result=SRV_ERR_MFILE;
-            else {
+            if(result>=0) {
                 (void)process_file_set_flags(process,result,((flags&SRV_OPEN_NONBLOCK)?SRV_FD_NONBLOCK:0)|((flags&SRV_OPEN_APPEND)?SRV_FD_APPEND:0));
                 (void)process_file_set_fd_flags(process,result,(flags&SRV_OPEN_CLOEXEC)?SRV_FD_CLOEXEC:0);
             }
@@ -6457,7 +6456,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         if (old_data != NULL) {
             vfs_release_data(node, old_data);
         }
-        return SRV_ERR_IO;
+        return SRV_ERR_NFILE;
     }
 
     struct process_write_file *write=write_file_at(handle);

@@ -276,6 +276,21 @@ def check(driver, folder, block, legacy, kind):
         print(f"{kind} {block} {op} {cases} interruption and replay cases PASS", flush=True)
 
 
+def large_tree(driver, folder):
+    root = folder / "tree"
+    for i in range(17):
+        package = root / f"p{i}"
+        package.mkdir(parents=True)
+        for j in range(256):
+            (package / f"f{j}").touch()
+    image = folder / "large.ext2"
+    subprocess.run(["mke2fs", "-q", "-t", "ext2", "-F", "-b", "4096", "-g", "4096",
+                    "-N", "8192", "-d", root, image, "64M"], check=True)
+    subprocess.run([driver, image, "normal", "0", "packages"], check=True)
+    subprocess.run(["e2fsck", "-fn", image], check=True)
+    print("ext2 large tree create, link, remount and unlink PASS", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", required=True)
@@ -283,6 +298,9 @@ if __name__ == "__main__":
     parser.add_argument("--ext4", action="store_true")
     args = parser.parse_args()
     kind = "ext4" if args.ext4 else "ext3" if args.ext3 else "ext2"
+    if kind == "ext2":
+        with tempfile.TemporaryDirectory(prefix="srvros-ext2-large-") as tmp:
+            large_tree(args.driver, Path(tmp))
     for size, legacy in ((1024, False), (2048, False), (4096, False), (1024, True)):
         if legacy and kind != "ext2":
             continue

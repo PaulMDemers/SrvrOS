@@ -13,6 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <strings.h>
+#include <poll.h>
+#include <sched.h>
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <srvros/sys.h>
@@ -445,6 +451,14 @@ static void *main_symbol(const char *name) {
     EXPORT(malloc); EXPORT(calloc); EXPORT(realloc); EXPORT(free); EXPORT(abort);
     EXPORT(gettimeofday); EXPORT(snprintf); EXPORT(printf); EXPORT(puts);
     EXPORT(open); EXPORT(close); EXPORT(read); EXPORT(write);
+    EXPORT(writev); EXPORT(poll); EXPORT(stat); EXPORT(fstat); EXPORT(lseek);
+    EXPORT(getcwd); EXPORT(getenv); EXPORT(sysconf); EXPORT(syscall); EXPORT(getrandom);
+    EXPORT(clock_gettime); EXPORT(sched_yield); EXPORT(strerror_r); EXPORT(bcmp);
+    EXPORT(posix_memalign); EXPORT(mmap); EXPORT(mprotect); EXPORT(munmap);
+    EXPORT(pthread_self); EXPORT(pthread_getattr_np); EXPORT(pthread_attr_getstack);
+    EXPORT(pthread_attr_init); EXPORT(pthread_attr_destroy);
+    EXPORT(pthread_key_create); EXPORT(pthread_key_delete); EXPORT(pthread_setspecific);
+    EXPORT(pthread_getspecific); EXPORT(dl_iterate_phdr);
     EXPORT(link); EXPORT(linkat); EXPORT(symlink); EXPORT(symlinkat);
     EXPORT(readlink); EXPORT(readlinkat); EXPORT(realpath);
     EXPORT(inotify_init); EXPORT(inotify_init1); EXPORT(inotify_add_watch); EXPORT(inotify_rm_watch);

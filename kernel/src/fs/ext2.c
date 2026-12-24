@@ -16,6 +16,7 @@
 #include "guard.h"
 
 #define NODE_LIMIT 4096u
+#define EXT2_NODE_LIMIT 16384u
 #define DESKTOP_NODE_LIMIT 8192u
 #define GROUP_LIMIT 1024u
 #define MAP_LIMIT (1024u*1024u)
@@ -84,6 +85,12 @@ struct volume {
 };
 static bool uses_jbd(const struct volume *v) { return v->ext3 || v->ext4; }
 static struct volume mounts[SRV_MOUNT_VOLUME_MAX];
+
+/* Classic ext2 entries are allocated on demand. Keep the existing bounds
+ * for journal recovery and ext4 inspection and desktop projections. */
+static unsigned tree_node_limit(const struct volume *v) {
+    return v->ext3 || v->ext4 ? NODE_LIMIT : EXT2_NODE_LIMIT;
+}
 
 static uint32_t le16(const uint8_t *p) { return p[0] | ((uint32_t)p[1]<<8); }
 static uint32_t le32(const uint8_t *p) { return le16(p) | (le16(p+2)<<16); }
@@ -396,7 +403,7 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
                 const uint8_t *name,unsigned len) {
     const char *base=parent?parent->path:v->path;
     unsigned n=length(base),total=n+(parent?len+1:0);
-    if(total>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT) return false;
+    if(total>=SRV_PATH_MAX || v->nodes>=tree_node_limit(v)) return false;
     struct entry *e=kcalloc(1,sizeof(*e)+(v->writable?SRV_PATH_MAX:total+1));
     if(!e) return false;
     copy(e->path,base);

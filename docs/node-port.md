@@ -2235,6 +2235,106 @@ again after installation.
   rechecked the disk and read all six generated files. The Vue HTML,
   CSS and JS matched a separate build on the M28 projects byte for byte.
 
+## Native Rollup, React and TypeScript (M30)
+
+Start on x86-64 Linux with the [M29 prerequisites](#native-esbuild-and-vite-workflows-m29),
+a host C compiler, Python 3.11+ with tarfile data filters and access to
+GitHub, static.rust-lang.org, crates.io and the public npm registry.
+
+```sh
+make -j2 node-rollup
+make -j2 test-node-react NODE_APP_FLAGS="--kvm --workspace build/node-linux/react.ext2 --chromium /path/to/chrome"
+```
+
+The second target builds both native tools and the npm CLI image.
+It boots Q35 with 2048 MiB RAM and a 384 MiB ext2 workspace.
+Use an unused path with `--workspace` or omit it for a disposable disk.
+Use `--from-workspace build/node-linux/react.ext2` to test a copy of
+a previously installed disk. Omit `--chromium` to run just the guest
+and HTTP checks. Browser tests require a matching ChromeDriver.
+
+### Platform packages
+
+The [Rollup port](../ports/srvros/rollup/PORT.md) compiles the original
+Rust Node-API parser and hashes into `build/rollup/rollup.srvros-x64.node`.
+The SDK supplies libc, pthread, TLS and unwinding symbols. A small adapter
+translates the pinned Rust toolchain's x86-64 data ABI. This profile
+aborts on Rust panic and is specific to the locked sources.
+
+The [packaging tool](../tools/node_platform.py) verifies the public
+archives against the [source lock](../ports/srvros/node/linux/runtime/npm/react/package-lock.json).
+It adds SrvrOS to the platform tables in private copies of Rollup 4.40.2
+and esbuild 0.25.12. The generated workspace uses four local archives
+with SHA-512 integrity, including two optional native dependencies
+`@rollup/rollup-srvros-x64` and `@esbuild/srvros-x64`. These packages
+are local to the workspace. A plain registry install elsewhere will
+still need the compatible clients and binaries.
+
+The [npm staging step](../ports/srvros/node/linux/runtime/npm/stage.py)
+recognizes `os=srvros`, `cpu=x64`, `libc=srvros` and limits Arborist to
+four concurrent extractions. With unbounded extraction, open files from
+unrelated packages could exhaust the shared file tables. The kernel
+reports EMFILE for per-process exhaustion and ENFILE for full system
+tables. Classic ext2 now allows 16,384 mounted entries, allocated as
+needed. Journaled filesystems retain their previous limits.
+
+### Guest workflow
+
+[The harness](../tools/node_react.py) runs public `create-vite@6.5.0`
+through npx with templates `vanilla-ts` and `react-ts`. The generated
+source, scripts, manifests and compiler settings stay intact. After
+checking the templates it installs the pinned workspace with
+`npm ci --offline --no-audit --no-fund --foreground-scripts` from
+the preloaded cache, including the esbuild postinstall. After reboot,
+[the guest check](../ports/srvros/node/linux/runtime/npm/react/check.cjs)
+tests platform filtering, the esbuild executable, native Rollup function
+identity, Unicode, JSX, parse errors, parallel parsing and all three
+hash encodings. This profile uses neither WebAssembly Rollup nor an
+esbuild path override.
+
+For each of `/vol/typed` and `/vol/react-app` the harness runs
+`npm run dev -- --host 0.0.0.0 --strictPort`, `npm run build` and
+`npm run preview -- --host 0.0.0.0 --strictPort`. Stop each server
+with q followed by Enter. Both use Vite 6.3.5 and TypeScript 5.8.3.
+React 19.1.0 uses plugin-react 4.4.1. The build scripts run `tsc`
+or `tsc -b` before Vite. HTTP requests through loopback QEMU forwards
+check transformed modules, React Refresh and production assets.
+The optional browser renders each page and clicks its counter twice.
+Linux checks the filesystem, installed package versions, binary contents
+and persisted production HTML.
+
+### M30 verification
+
+The Linux host used SrvrOS `4a2054fe0c05e4dbb89b72c2be725a12c57c1c88`
+with the M30 changes, SrvrPorts `5958c5913dea64fcc36f711cd6de6cea6cd64a4c`,
+Node `c7d10158bc31036de6783d66beaaaf551e3167aa`, apps
+`5f574c75f2f737fb4c2d35d5ba1de0093ce0d7db` and widgets
+`4c05fc09ce101ee503b26c2b84580a0916a1bded`. The guest used the
+production kernel and existing M17 initramfs. Node 24.16.0 reused
+the matching target archives with an updated addon object and SDK.
+The process output and teardown tests, the new large-tree ext2 test
+and read-only CLI image check passed.
+
+The initial Q35/KVM run generated both projects from public npm and
+encountered file exhaustion during extraction. After bounding concurrency
+the test reused those generated projects and registry cache on a fresh
+disk without the partial installation. npm 11.13.0 installed 189 packages
+in 11 minutes, including the esbuild postinstall. npm warned that the
+pinned ESLint 9.25.0 was out of support. Linux verified 183 distinct
+archive digests, 185 installed versions and both platform binaries.
+The disk passed read-only e2fsck with 7,123 inodes in use. On reboot
+the platform checks, native parser and hash tests passed.
+
+Both workspaces passed development, type checking, production build
+and preview. Vite reported seven modules in 21.95 seconds for TypeScript
+and 32 modules in 1 minute 22 seconds for React. The host checked 15
+HTTP responses including TS, TSX, React Refresh, JavaScript and CSS.
+Chromium rendered all four pages and verified two clicks on each.
+All four servers closed normally. After unmount, Linux checked the
+production output and read-only e2fsck passed with 7,171 inodes in use.
+Regenerating the npm adaptations, local archives and workspace manifests
+on Linux reproduced the inputs used by the guest byte for byte.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

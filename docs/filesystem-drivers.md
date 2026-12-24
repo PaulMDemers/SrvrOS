@@ -195,9 +195,10 @@ These checks cover reachable entries and do not replace an offline
 features, external attribute blocks, special files and names containing control bytes. Encountering any
 of these in the reachable tree refuses the entire mount.
 
-Each mount supports at most 1,024 block groups, 4,096 nodes, 16 MiB of
+Each classic ext2 mount supports at most 1,024 block groups, 16,384 nodes, 16 MiB of
 directory data and 1,048,576 mapped logical blocks including holes. The mountpoint must fit in 159 bytes and complete paths must fit
-in 1,023 bytes. The four-volume budget is shared across all drivers.
+in 1,023 bytes. The ext3 and ext4 mount limit remains 4,096 nodes.
+The four-volume budget is shared across all drivers.
 
 ### Opt-in ext2 writes
 

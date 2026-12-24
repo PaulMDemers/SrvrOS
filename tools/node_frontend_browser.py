@@ -24,7 +24,7 @@ def command(port, path, body=None):
 
 
 @contextmanager
-def browser(binary, port, vue, *, update=True):
+def browser(binary, port, vue, *, update=True, title=None):
     driver = binary.with_name('chromedriver')
     if not driver.is_file():
         driver = shutil.which('chromedriver')
@@ -53,7 +53,7 @@ def browser(binary, port, vue, *, update=True):
             def heading(expected):
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
-                    if evaluate("return document.querySelector('#app h1')?.textContent") == expected:
+                    if evaluate("return document.querySelector('#app h1, #root h1')?.textContent") == expected:
                         print('Chromium rendered', expected, flush=True)
                         return
                     time.sleep(0.5)
@@ -62,11 +62,17 @@ def browser(binary, port, vue, *, update=True):
 
             try:
                 command(driver_port, path + '/url', {'url': f'http://127.0.0.1:{port}/'})
-                heading('You did it!' if vue else 'Hello Vite!')
+                heading(title or ('You did it!' if vue else 'Hello Vite!'))
                 if not vue:
-                    if evaluate("const b = document.querySelector('#counter'); b.click(); "
-                                "b.click(); return b.textContent") != 'count is 2':
-                        raise RuntimeError('Vanilla counter did not handle clicks')
+                    # Let React flush state updates between events.
+                    button = "document.querySelector('#counter, #root button')"
+                    for count in (1, 2):
+                        evaluate(button + '.click()')
+                        deadline = time.monotonic() + 5
+                        while evaluate('return ' + button + '.textContent') != f'count is {count}':
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError('Counter did not handle clicks')
+                            time.sleep(0.05)
                     print('Chromium verified two counter clicks', flush=True)
                 evaluate('window.beforeEdit = true')
                 yield

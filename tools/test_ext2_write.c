@@ -206,6 +206,7 @@ int main(int argc,char **argv) {
     if(!strcmp(op,"links") || !strcmp(op,"indexed-link"))
         assert(vfs_reserve_nodes(1024)); /* Capacity survives unmount. */
     if(!strcmp(op,"many")) assert(vfs_reserve_nodes(4096));
+    if(!strcmp(op,"packages")) assert(vfs_reserve_nodes(5000));
     uint64_t base=live_bytes;
     if(!strcmp(mode,"orphan-ro")) {
         assert(!fs_mount_block(driver,"/vol",&d,FS_NORMAL) && !writes && !flushes && live_bytes==base);
@@ -294,6 +295,14 @@ int main(int argc,char **argv) {
                 assert(fs_unmount("/vol"));
             }
             assert(failed==!!at);
+        } else if(!strcmp(op,"packages")) {
+            assert(vfs_lookup("/vol/p16/f255"));
+            assert(fs_write_file("/vol/new",payload,sizeof payload-1));
+            assert(!fs_hardlink("/vol/new","/vol/alias"));
+            assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            equal("/vol/alias",payload,sizeof payload-1);
+            assert(fs_delete_file("/vol/new"));
+            equal("/vol/alias",payload,sizeof payload-1);
         } else if(!strcmp(mode,"permissions")) {
             const struct fs_stream_ops *ops=fs_stream_for("/vol/Hello");
             int64_t h=ops->open_read("/vol/Hello");

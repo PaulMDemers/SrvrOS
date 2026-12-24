@@ -545,6 +545,15 @@ static void open_flags_regression(void) {
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_ACCES);
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_TRUNC)==SRV_ERR_ACCES && !saves);
     fixture_node.immutable=false;
+    for(unsigned i=0;i<PROCESS_MAX_WRITE_FILES;i++) write_files[i].used=true;
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_NFILE);
+    memset(write_files,0,sizeof(write_files));
+    for(unsigned i=0;i<PROCESS_MAX_READ_FILES;i++) read_files[i].used=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_NFILE);
+    memset(read_files,0,sizeof(read_files));
+    for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) subject.files[i].used=true;
+    assert(process_file_alloc(&subject,&fixture_node,saved,saved_size)==SRV_ERR_MFILE);
+    clear_process(&subject);
     long fd=process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE);assert(fd==3);
     uint8_t byte;assert(process_file_read(&subject,fd,&byte,1)<0);
     assert(process_file_write(&subject,fd,(const uint8_t *)"X",1)==1 && process_file_close(&subject,fd)==0);
