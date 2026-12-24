@@ -67,7 +67,6 @@ static void fill_stat(struct stat *st, const struct srv_stat *info) {
 }
 
 int __posix_translate_open_flags(int flags, uint64_t *srv_flags) {
-    /* Enforcing O_NOFOLLOW requires kernel open admission support. */
     if(flags&~(O_ACCMODE|O_CREAT|O_EXCL|O_TRUNC|O_APPEND|O_NONBLOCK|O_NOFOLLOW|O_DIRECTORY|O_CLOEXEC)) { errno=EINVAL;return -1; }
     int access = flags & O_ACCMODE;
     uint64_t out = 0;
@@ -91,6 +90,7 @@ int __posix_translate_open_flags(int flags, uint64_t *srv_flags) {
     if ((flags & O_NONBLOCK) != 0) {
         out |= SRV_OPEN_NONBLOCK;
     }
+    if(flags&O_NOFOLLOW) out|=SRV_OPEN_NOFOLLOW;
     if(flags&O_EXCL) out|=SRV_OPEN_EXCL;
     if(flags&O_CLOEXEC) out|=SRV_OPEN_CLOEXEC;
     if(flags&O_DIRECTORY) out|=SRV_OPEN_DIRECTORY;
@@ -1055,10 +1055,10 @@ int unlink(const char *path) {
 }
 
 int link(const char *old_path, const char *new_path) {
-    (void)old_path;
-    (void)new_path;
-    errno = ENOSYS;
-    return -1;
+    if(!old_path || !new_path) { errno=EFAULT;return -1; }
+    long result=srv_path_context(SRV_PATH_HARDLINK,old_path,(char *)new_path,0);
+    if(result<0) { errno=(int)-result;return -1; }
+    return 0;
 }
 
 int symlink(const char *target, const char *link_path) {

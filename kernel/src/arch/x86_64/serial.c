@@ -30,9 +30,7 @@ static bool rx_data_ready(void) {
 }
 
 static void push_rx_char(char c) {
-    if (c == '\r') {
-        c = '\n';
-    }
+    /* Preserve CR for the TTY line discipline (ICRNL). */
     if (c == 3 && console_input_signals_enabled() && process_interrupt_foreground(SRV_SIGNAL_INT)) {
         keyboard_wake_waiters();
         return;

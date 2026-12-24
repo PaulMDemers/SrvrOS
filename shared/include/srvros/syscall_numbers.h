@@ -179,6 +179,49 @@
 #define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 #define SYS_POWEROFF 177
 #define SYS_PRO81_LID_STATE 178 /* Signed-in desktop owner. 0 open, 1 closed, negative unavailable. */
+#define SYS_DISCARD_PAGES 180 /* Private anonymous mapping or heap. */
+#define SYS_EVENT_CREATE 181
+#define SYS_EVENT_SET 182
+#define SYS_EVENT_WAIT 183
+#define SYS_EVENT_CLOSE 184
+#define SYS_WATCH_ADD 185
+#define SYS_WATCH_REMOVE 186
+#define SYS_WATCH_NEXT 187
+#define SYS_INOTIFY_INIT 188
+#define SYS_INOTIFY_ADD 189
+#define SYS_INOTIFY_REMOVE 190
+
+#define SRV_WATCH_RECURSIVE 1u
+#define SRV_WATCH_READY_FD (-3)
+#define SRV_WATCH_CHANGE 1u
+#define SRV_WATCH_CREATE 2u
+#define SRV_WATCH_DELETE 3u
+#define SRV_WATCH_FROM 4u
+#define SRV_WATCH_TO 5u
+#define SRV_WATCH_OVERFLOW 6u
+#define SRV_WATCH_DEPTH 1024u
+/* Extra producer information for Linux mask translation. */
+#define SRV_WATCH_ATTRIB 7u
+#define SRV_WATCH_OPEN 8u
+#define SRV_WATCH_ACCESS 9u
+#define SRV_WATCH_CLOSE_WRITE 10u
+#define SRV_WATCH_CLOSE_READ 11u
+#define SRV_WATCH_UNMOUNT 12u
+#define SRV_WATCH_DIRECTORY 0x100u
+struct srv_watch_event {
+    uint64_t watch;
+    uint32_t kind;
+    uint32_t reserved;
+    char name[SRV_PATH_MAX];
+};
+
+#define SRV_EVENT_BATCH 64
+struct srv_event {
+    uint64_t token;
+    int32_t fd;
+    uint16_t events;
+    uint16_t reserved;
+};
 #define SYS_USB_VOLUME 179 /* Slot index, expected generation (0 to query). */
 #define SRV_POWEROFF_QUERY 0
 #define SRV_POWEROFF_REQUEST 1
@@ -202,6 +245,8 @@ struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified; };
 #define SRV_PATH_RESOLVE_DIRECTORY 3
 #define SRV_PATH_LSTAT 4     /* Versioned stat output, final link preserved. */
 #define SRV_PATH_SYMLINK 6   /* Input link pathname, third argument target string. */
+#define SRV_PATH_HARDLINK 7  /* Existing name, new name. */
+#define SRV_PATH_REALPATH 8  /* Canonical absolute path of an existing entry. */
 #define SRV_PATH_READLINK 5  /* Raw target bytes, truncated to capacity. */
 #define SYS_AUDIO 126
 #define SYS_DEVICE_LIST 127
@@ -261,6 +306,7 @@ struct srv_file_change {
 #define SRV_OPEN_CLOEXEC 0x80
 #define SRV_OPEN_DIRECTORY 0x100
 #define SRV_OPEN_PERMISSIONS 0x200
+#define SRV_OPEN_NOFOLLOW 0x400
 #define SRV_OPEN_MODE_SHIFT 16
 #define SRV_OPEN_MODE_MASK (07777ull << SRV_OPEN_MODE_SHIFT)
 
@@ -373,6 +419,8 @@ struct srv_winsize {
 #define SRV_ERR_BUSY -16
 #define SRV_ERR_NOTEMPTY -39
 #define SRV_ERR_XDEV -18
+#define SRV_ERR_LOOP -40
+#define SRV_ERR_MLINK -31
 #define SRV_ERR_NAMETOOLONG -36
 #define SRV_ERR_RANGE -34
 #define SRV_ERR_NOLCK -37

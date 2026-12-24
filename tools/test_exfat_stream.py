@@ -92,6 +92,8 @@ def readcase(image,mode):
                      env={**os.environ,'STREAM_READ_FAULT_OFFSET':str(f.offset(first))})
     if p.returncode:raise RuntimeError(f'{mode}: {p.stdout} {p.stderr}')
     print(p.stdout.strip(),flush=True)
+readcase(fragment,'range-fragment')
+check_clean_image(work)
 readcase(fragment,'read-fragment')
 readcase(fragment,'read-nlink')
 readcase(fragment,'read-fault')

@@ -50,6 +50,70 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
+## Cached exFAT descriptors
+
+Ordinary descriptor I/O on block-backed exFAT files can exceed guest
+memory. The [process cache](../kernel/src/process_cache.inc) is shared
+across files and processes. Its 16 slots each cover a 1 MiB window with
+16 independently populated 64 KiB pages. Slots are allocated lazily and
+replaced in least-recently-used order. A separate 1 MiB zero buffer backs
+gap writes. This budget excludes the block cache, filesystem metadata,
+resident files, translation records, page tables and userspace buffers.
+
+Opening a qualifying file larger than 8 MiB skips the VFS snapshot.
+When an ordinary writer crosses the threshold, it commits the current
+prefix before switching all live descriptions to the cache. The kernel
+keeps offsets per open description and file size per live content object.
+Page fills read only the requested pages. Full-page writes skip the read.
+Partial writes preserve adjacent bytes. Dirty eviction, sync and last
+close drain runs in increasing offset order. Check write, sync and close
+results. A short transfer can precede an allocation or media error.
+
+The [range backend](../kernel/src/fs/exfat_range.inc) walks contiguous
+extents and fragmented FAT chains. For fragmented files the cursor stores
+up to 256 cluster numbers (1 KiB) per live file. It doubles the spacing
+between entries as the file grows and drops the index on shrink. Backward
+seeks can restart at the nearest recorded cluster.
+
+Extension uses the streaming allocator and orders data before length
+publication. Shrink publishes the reduced
+length before freeing the tail. Existing data pages are overwritten in
+place. Applications needing whole-file replacement should sync a temporary
+file and rename it. Cache eviction can persist part of a transaction before
+an explicit sync. The filesystem provides no transaction rollback for those
+writes. SQLite supplies its own journal and locking protocol.
+
+The cache requires a single-link ordinary file with no extent alias,
+fully initialized data and clusters up to 64 KiB. Internal metadata,
+explicit RAM reservations and unlinked files can use the resident path.
+Opening the first shared view on an eligible file also activates the
+cache below 8 MiB. This covers growing SQLite WAL indexes.
+
+### Demand-paged shared files
+
+The [fault handler](../kernel/src/process_demand.inc) uses the same cache
+as descriptors. Each slot has a supervisor window of dedicated physical
+frames. The kernel reserves the requested user range and retains the file
+without populating user page tables. It installs 4 KiB translations as
+the process touches data. A first store requires write permission and
+marks the corresponding 64 KiB cache page dirty.
+
+Each slot tracks its user translations across address spaces. Writeback
+revokes them before disk I/O so later stores fault again. Eviction removes
+all remaining aliases before reusing the frames. The CPU0 implementation
+invalidates active translations immediately. Switching address spaces
+reloads CR3. Removing the final alias in an otherwise empty user page
+table also retires that table from the address space. A sequential scan
+can therefore cross the 256-table tracking limit without keeping a table
+for every 2 MiB of file it visited. A child inherits the reservations and
+builds its own translations on access. Partial unmap and protection changes preserve
+file offsets. Closing a descriptor leaves its views valid.
+
+Open-file unlink and replacement of a live target can still require
+enough memory to pin the entire file. A private mapping copies only its
+requested range. Other drivers and the separate streaming API retain
+their existing behavior. See the [mapping limits](posix-supported-profile.md#shared-regular-file-mappings).
+
 ## Streaming files
 
 FAT12/16/32, ext2/3/4 and ISO 9660 implement the read side of
@@ -136,9 +200,10 @@ These checks cover reachable entries and do not replace an offline
 features, external attribute blocks, special files and names containing control bytes. Encountering any
 of these in the reachable tree refuses the entire mount.
 
-Each mount supports at most 1,024 block groups, 4,096 nodes, 16 MiB of
+Each classic ext2 mount supports at most 1,024 block groups, 16,384 nodes, 16 MiB of
 directory data and 1,048,576 mapped logical blocks including holes. The mountpoint must fit in 159 bytes and complete paths must fit
-in 1,023 bytes. The four-volume budget is shared across all drivers.
+in 1,023 bytes. The ext3 and ext4 mount limit remains 4,096 nodes.
+The four-volume budget is shared across all drivers.
 
 ### Opt-in ext2 writes
 

@@ -55,6 +55,8 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *file_actions,
     int newfd);
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *file_actions,
     int fd);
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *file_actions,
+    const char *path);
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *file_actions,
     int fd,
     const char *path,

@@ -148,6 +148,50 @@ static void expansions(void) {
           "refuse incomplete escape without writing beyond capacity");
 }
 
+long srv_stat(const char *path,struct srv_stat *info) {
+    if(!strcmp(path,"/first/report")) *info=(struct srv_stat){.mode=0644};
+    else if(!strcmp(path,"/dir/report")) *info=(struct srv_stat){.type=1,.mode=0755};
+    else if(!strcmp(path,"/project/node_modules/.bin/report")) *info=(struct srv_stat){.mode=0755};
+    else return -1;
+    return 0;
+}
+
+static void inherited_search_path(void) {
+    /* npm passes a search path longer than a shell input line. */
+    char search[CLI_PATH_MAX + 32];
+    memset(search, 'a', sizeof(search));
+    search[0] = '/';
+    strcpy(search + LINE_MAX + 8, ":/fat/bin");
+    set_path_list(search);
+    check(path_count == 2 && strlen(path_entries[0]) == LINE_MAX + 8 &&
+          !strcmp(path_entries[1], "/fat/bin"), "preserve inherited PATH tail");
+    memset(search, 'b', CLI_PATH_MAX);
+    strcpy(search + CLI_PATH_MAX, ":/fat/bin");
+    set_path_list(search);
+    check(path_count == 1 && !strcmp(path_entries[0], "/fat/bin"),
+          "skip overlong PATH components without truncation");
+    char found[CLI_PATH_MAX];
+    int quoted;
+    char command[] = "\"report\" 'west branch'";
+    char *tail = take_command_word(command,&quoted);
+    check(quoted && !strcmp(command,"report") && !strcmp(tail,"'west branch'"),
+          "remove command quotes without consuming npm arguments");
+    char by_path[] = "'/a b'/my\\ tool";
+    tail = take_command_word(by_path,&quoted);
+    check(quoted && !*tail && !strcmp(by_path,"/a b/my tool"),"quoted executable path without args");
+    char plain[] = "report 'data'";
+    tail = take_command_word(plain,&quoted);
+    check(!quoted && !strcmp(plain,"report") && !strcmp(tail,"'data'"),"plain command with quoted argument");
+    set_path_list("/first:/dir:/project/node_modules/.bin");
+    check(resolve_command(found,sizeof(found),"report") &&
+          !strcmp(found,"/project/node_modules/.bin/report"),"find executable after non-executable and directory");
+    set_path_list("/first:/dir");
+    check(resolve_command(found,sizeof(found),"report") &&
+          !strcmp(found,"/first/report"),"retain denied candidate for exit 126");
+    check(!resolve_command(found,sizeof(found),"missing"),"missing command returns 127");
+    set_path_list("/fat/bin:/:/fat");
+}
+
 static unsigned exec_calls;
 long srv_exec(const struct srv_exec_request *request) {
     exec_calls++;
@@ -244,6 +288,7 @@ int main(void) {
     check(path_count == 3 && !strcmp(path_entries[0], "/fat/bin") &&
           !strcmp(path_entries[2], "/fat") && !strcmp(getenv("PATH"), "/fat/bin:/:/fat"),
           "missing PATH supplies the shell default");
+    inherited_search_path();
     argument_limit();
     words(); scans(); expansions(); command_words();
     printf("shell-quoting: %s %u checks, %u failures\n",failures?"FAIL":"PASS",checks,failures);

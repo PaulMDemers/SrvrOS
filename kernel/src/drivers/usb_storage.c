@@ -626,6 +626,7 @@ bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,boo
 
 #ifdef SRVROS_SELFHOST
 #include "usb_install.inc"
+#include "usb_developer.inc"
 #endif
 
 #include "usb_checked.inc"

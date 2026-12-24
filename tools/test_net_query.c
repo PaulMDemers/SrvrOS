@@ -22,6 +22,7 @@ bool process_should_exit_current(void) { return exiting; }
 bool process_signal_pending_current(void) { return false; }
 void scheduler_yield(void) {}
 void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q; }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) {}
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg,uint64_t deadline) {
     (void)q;(void)fn;(void)arg;

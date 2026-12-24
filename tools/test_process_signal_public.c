@@ -30,7 +30,8 @@ bool fpu_validate_user_trap(const struct isr_frame *f) {
 bool vmm_user_exec_current(uint64_t address,uint64_t root) {assert(!post_store && root==0x2000);return exec_ok && (address==0x400000 || address==0x500000 || address==0x600000);}
 bool fpu_snapshot_user_trap(const struct isr_frame *f,struct fpu_user_snapshot *out) {
     assert(!post_store && f);if(!snapshot_ok || consumed)return false;
-    for(unsigned i=0;i<512;i++)out->bytes[i]=(uint8_t)(i^0x5a);return true;
+    for(unsigned i=0;i<512;i++)out->bytes[i]=(uint8_t)(i^0x5a);
+    return true;
 }
 bool fpu_prepare_user_trap_commit(const struct isr_frame *f,const struct fpu_user_snapshot *restore,struct fpu_user_trap_commit *out) {
     assert(!post_store && f);if(!commit_prepare_ok || consumed)return false;
@@ -63,10 +64,10 @@ bool vmm_copy_user_frame_extended_current(uint64_t root,uint64_t dst,const struc
     assert(!post_store && root==0x2000 && frame && length && length<=1024 && dst>=0x1000 && dst+length<=0x3000);
     assert(stack->frames==32 && user==observation.user_fpu && kernel==&kernel_fpu && count>=1 && count<=2);
     struct process *p=observation.process;struct process_user_thread *worker=observation.user_thread;
-    assert(n==10 && ex[0].address==(uint64_t)(uintptr_t)(worker?&worker->signal_state:&p->main_signal_state));
+    assert(n==PROCESS_MAX_USER_THREADS+2 && ex[0].address==(uint64_t)(uintptr_t)(worker?&worker->signal_state:&p->main_signal_state));
     assert(ex[0].length==sizeof(struct signal_thread_state));
     assert(ex[1].address==(uint64_t)(uintptr_t)p && ex[1].length==offsetof(struct process,main_signal_state));
-    for(size_t i=0;i<8;i++)assert(ex[i+2].address==(uint64_t)(uintptr_t)&p->user_threads[i].signal_mask && ex[i+2].length==16);
+    for(size_t i=0;i<PROCESS_MAX_USER_THREADS;i++)assert(ex[i+2].address==(uint64_t)(uintptr_t)&p->user_threads[i].signal_mask && ex[i+2].length==16);
     (void)pages;copies++;if(!copy_ok)return false;
     memcpy(destination_bytes+(dst-0x1000),source->bytes,length);post_store=true;return true;
 }
@@ -80,7 +81,7 @@ static void init_case(struct process *p,bool worker) {
         .handler=0x400000,.trampoline=0x500000,.mask=1ull<<12};
     p->usr1_action_generation=4;p->signal_catch_mask=1ull<<SRV_SIGNAL_USR1;
     if(worker) {
-        struct process_user_thread *w=&p->user_threads[0];*w=(struct process_user_thread){.used=true,.active=true,.tid=2,.owner=p};
+        struct process_user_thread *w=&p->user_threads[PROCESS_MAX_USER_THREADS-1];*w=(struct process_user_thread){.used=true,.active=true,.tid=2,.owner=p};
         observation.user_thread=w;observation.user_fpu=&w->fpu;
         worker_stack=(struct scheduler_user_worker_stack){7,0xffff800004000000ull,0x4000000,32,observation.kernel_stack_top};
         w->pending_signals=1ull<<SRV_SIGNAL_USR1;w->signal_mask=1ull<<5;
@@ -134,13 +135,13 @@ static int64_t suspend_request(struct isr_frame *f,uint64_t op,uint64_t a,uint64
 static void suspend_cases(bool worker) {
     const uint64_t usr1=UINT64_C(1)<<SRV_SIGNAL_USR1;
     struct process *p=&processes[0];init_case(p,worker);struct isr_frame frame=make_frame();
-    uint64_t *mask=worker?&p->user_threads[0].signal_mask:&p->main_signal_mask;
-    uint64_t *pending=worker?&p->user_threads[0].pending_signals:&p->main_pending_signals;
+    uint64_t *mask=worker?&p->user_threads[PROCESS_MAX_USER_THREADS-1].signal_mask:&p->main_signal_mask;
+    uint64_t *pending=worker?&p->user_threads[PROCESS_MAX_USER_THREADS-1].pending_signals:&p->main_pending_signals;
     *mask=0x20;unsigned oldwait=wait_calls;
     int64_t ticket=suspend_request(&frame,SRV_SIGNAL_SUSPEND_BEGIN,0,frame.rsp+16);
     assert(ticket>0 && *mask==0 && wait_calls==oldwait && io_wait_calls && safe_calls);
     assert(process_signal_deliver_private(&frame)==PROCESS_SIGNAL_DELIVERED);
-    struct signal_thread_state *state=worker?&p->user_threads[0].signal_state:&p->main_signal_state;
+    struct signal_thread_state *state=worker?&p->user_threads[PROCESS_MAX_USER_THREADS-1].signal_state:&p->main_signal_state;
     assert(state->stack.records[0].wait_mode==SIGNAL_WAIT_MASK_OVERRIDE && state->stack.records[0].mask==0x20);
     uint64_t address=frame.rsp;post_store=consumed=false;
     assert(process_signal_return_private(&frame,1,address)==PROCESS_SIGNAL_RETURN_RESTORED && *mask==0x20);
@@ -443,10 +444,18 @@ int main(void) {
     observation.thread_identity=8;assert(process_signal_public_complete(&frame)==UINT64_MAX);
     assert(p->main_signal_state.request.sequence==staged);observation.thread_identity=7;
     finish(&frame,0,0);
-    init_case(p,false);frame=make_frame();assert(process_signal_deliver_private(&frame)==PROCESS_SIGNAL_DELIVERED);
-    uint64_t address=frame.rsp;post_store=consumed=false;memset(bytes,0,sizeof bytes);uint64_t args[2]={1,address};memcpy(bytes,args,sizeof args);
-    assert(process_signal_public_stage(&frame,SIGNAL_REQUEST_RETURN,1,bytes,0,0)==0);
-    assert(process_signal_public_complete(&frame)==PROCESS_SIGNAL_RETURN_RESTORED && consumed);post_store=false;
+    /* Exercise rollback and staged return on main and the last worker. */
+    uint64_t args[2];
+    for(unsigned worker=0;worker<2;worker++) {
+        init_case(p,worker);frame=make_frame();
+        copy_ok=false;reject_delivery(p,&frame,PROCESS_SIGNAL_FATAL);copy_ok=true;
+        assert(process_signal_deliver_private(&frame)==PROCESS_SIGNAL_DELIVERED);
+        uint64_t address=frame.rsp;post_store=consumed=false;
+        reject_return(p,&frame,1,address+16);
+        memset(bytes,0,sizeof bytes);args[0]=1;args[1]=address;memcpy(bytes,args,sizeof args);
+        assert(process_signal_public_stage(&frame,SIGNAL_REQUEST_RETURN,1,bytes,0,0)==0);
+        assert(process_signal_public_complete(&frame)==PROCESS_SIGNAL_RETURN_RESTORED && consumed);post_store=false;
+    }
     init_case(p,false);frame=make_frame();memset(bytes,0,sizeof bytes);args[0]=4;args[1]=0x2000;memcpy(bytes,args,sizeof args);
     assert(process_signal_public_stage(&frame,SIGNAL_REQUEST_RETURN,1,bytes,0,0)==0);
     assert(process_signal_public_complete(&frame)==UINT64_MAX);

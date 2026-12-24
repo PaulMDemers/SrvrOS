@@ -39,6 +39,7 @@ uint64_t timer_monotonic_us(void){return us;}
 bool process_should_exit_current(void){return false;}
 bool process_signal_pending_current(void){return false;}
 struct process *process_current(void){return (struct process *)&process_token;}
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void){}
 void console_printf(const char *fmt,...){(void)fmt;assert(!"no live console");}
 void console_write(const char *s){(void)s;assert(!"no live console");}

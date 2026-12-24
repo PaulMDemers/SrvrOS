@@ -5,6 +5,21 @@
 #include <srvros/block.h>
 #include <srvros/fs_driver.h>
 #include <srvros/vfs.h>
+#include <srvros/syscall_numbers.h>
+
+static unsigned notices;
+const struct vfs_node *vfs_lookup(const char *path) {
+    (void)path;
+    return NULL;
+}
+const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL; }
+static void observe(const char *path,uint32_t kind,const char *to) {
+    assert(!strcmp(path,"/vol/x"));
+    if(!notices) assert(kind==SRV_WATCH_CREATE && !to);
+    else if(notices<3) assert(kind==SRV_WATCH_FROM && to && !strcmp(to,"/vol/y"));
+    else assert(kind==SRV_WATCH_ATTRIB && !to);
+    notices++;
+}
 
 static bool (*access_hook)(const char *);
 static vfs_metadata_changed_fn metadata_hook;
@@ -134,6 +149,7 @@ int main(void) {
     assert(!fs_probe(&device) && !backups);
     assert(fs_mount_request(NULL,"/new",&device)==&beta && backups==1);
     spare=false;
+    fs_set_observer(observe);
     assert(fs_is_writable("/vol") && !fs_is_writable("/vol/x"));
     assert(!fs_can_symlink("/vol/link") && !fs_symlink("target","/vol/link"));
     assert(!fs_is_writable("/pending") && !fs_same_mount("/pending","/pending/x"));
@@ -149,9 +165,12 @@ int main(void) {
     assert(!fs_replace_file("/vol/x","/vol/y",&published) && published && renames==2);
     assert(fs_stream_for("/other/fs/x")==&streams && !fs_stream_for("/vol/x"));
     assert(fs_stream_busy("/",true) && !fs_stream_busy("/",false));
+    assert(notices==3 && metadata_hook("/vol/x",&metadata));
+    assert(!metadata_hook("/vol/y",&metadata) && notices==4);
     volumes[0].writable=false;
     assert(!fs_rename("/vol/x","/vol/y") && renames==2);
     volumes[0].ready=false;
     assert(!fs_same_mount("/vol/x","/vol/y"));
+    assert(notices==4);
     puts("filesystem dispatch: PASS");
 }

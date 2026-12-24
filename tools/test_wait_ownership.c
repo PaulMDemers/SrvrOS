@@ -5,6 +5,8 @@
 #include "../kernel/src/process.c"
 /* These fixtures have no live owned scope; cancellation must stay unused. */
 void net_process_wake(struct process *p) { (void)p;assert(0); }
+/* No event streams are allocated by this fixture. */
+void kfree(void *p) { (void)p;assert(0); }
 static struct process *caller;
 static unsigned wakes;
 void scheduler_wake_all(struct scheduler_wait_queue *q) { assert(q==&process_wait_queue);wakes++; }

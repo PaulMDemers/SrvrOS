@@ -34,6 +34,7 @@ uint64_t net_device_poll(uint64_t budget,bool verbose) {
     (void)budget;(void)verbose;assert(!"finite API polled");return 0;
 }
 void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q; }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) {}
 void console_printf(const char *fmt,...) { (void)fmt; }
 void *kmalloc(size_t size) { return malloc(size); }

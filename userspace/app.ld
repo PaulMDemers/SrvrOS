@@ -4,10 +4,11 @@ ENTRY(_start)
 
 PHDRS
 {
-    text PT_LOAD FLAGS(5);
+    text PT_LOAD FILEHDR PHDRS FLAGS(5);
     rodata PT_LOAD FLAGS(4);
     data PT_LOAD FLAGS(6);
     tls PT_TLS FLAGS(4);
+    unwind PT_GNU_EH_FRAME FLAGS(4);
 }
 
 SECTIONS
@@ -23,6 +24,10 @@ SECTIONS
     {
         *(.rodata*)
     } :rodata
+
+    .eh_frame_hdr : { *(.eh_frame_hdr) } :rodata :unwind
+    .eh_frame : { KEEP(*(.eh_frame)) } :rodata
+    .gcc_except_table : { *(.gcc_except_table*) } :rodata
 
     .data : ALIGN(0x1000)
     {

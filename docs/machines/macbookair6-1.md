@@ -1,5 +1,144 @@
 # MacBookAir6,1 — local bring-up
 
+## Native GNU compiler bootstrap
+
+Branch `device/macbookair6-1/gnu-bootstrap` starts at `c36849b3f` with
+Ports `63d048a28`. Work on the GCC port in `codex/gnu-bootstrap` and
+the matched OS guest harness. Replace host-generated instruction and
+collector tables with in-session source generation, then build and probe
+the front ends in an offline Q35 guest. Use disposable workspace copies.
+Keep physical media and the confirmed developer image unchanged.
+
+### Q35 compiler trials on December 24
+
+Use the 3 GiB Q35/KVM guest with networking disabled. The read-only
+boot image is the guest build below with SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The disposable source volume starts at OS `aa65de743`, Apps `6815962d0`,
+Widgets `290014624` and Ports `96d317dd7` (same tree as `63d048a28`).
+The host supplied the changed recipes and cached Binutils 2.24 release
+archive. A preparation boot copied and compared the recipes, then
+removed the old GCC generated source archive and its manifest. The
+volume had no installed tools. This tests the updated recipes on the
+previously verified SDK, without a new GitHub checkout or USB write.
+
+The first clean installation passed the GCC and G++ application tests.
+GNU as then ran out of memory assembling a large GCC unit. Relinking
+with the developer heap got past that unit, but partial links were slow.
+The live Binutils port now uses that heap and writes through SrvrOS
+file descriptors without committing the entire output at each stdio
+buffer boundary. A second installation reached the final links.
+Selecting GCC's portable bitmap counter and GNU C99 for the SrvrOS
+launchers let the second compiler finish and pass the probes in that
+same session. Both filesystems checked clean after the manual retry.
+
+### Unattended bootstrap and readback
+
+The final run used [SrvrPorts #32](https://github.com/PaulMDemers/SrvrPorts/pull/32)
+at `6d31fd3fe1cbea6323cf54851ac2b135bd75a406`. All eleven changed live
+inputs on the guest disk matched that commit byte for byte. The standard
+[package harness](../../tools/portkit/README.md) ran with
+`--kvm --suite bootstrap --cached` from 07:07 to 07:51 local time.
+
+* The first boot built Binutils, SQLite, zlib, Python, Byacc and Awk.
+  TinyCC built the generators and GCC 4.2.4. The new GCC compiled the
+  same 325 C sources using GNU as and ld, including the C++ front end.
+  The second compiler passed the multi-file C, C++ template, vector and
+  GNU-linked C checks and reported `GCC_STAGE2_OK`.
+* The second boot checked receipts, ran the Python debugger and used
+  the installed first compiler to build and run new C and C++ programs
+  on the persistent workspace. The second compiler stayed in RAM.
+* The third boot ran the saved programs and printed `GCC_NATIVE_42` and
+  `CXX_VECTOR_42`. All three guest disk checks reported zero errors.
+  The host verified the exFAT volume and installed file digests.
+  The harness reported `SRVRPORTS_GUEST_OK`.
+
+Host checks passed for `make test-portkit check-docs`, the Awk smoke
+test, GCC manifests, drivers and live sources, and live Binutils. The
+GCC host test compares selected newly generated files with the reference
+snapshot and checks both compiler passes against the offline unit list.
+
+## Persistent kernel build cache
+
+Branch `device/macbookair6-1/persistent-build-cache` starts at `5ed78897e`
+after #737. Keep validated incremental kernel objects on the developer
+workspace between boots. Scope covers the guest build driver and launcher
+in `tools/developer`, host regression tests, the Q35 developer USB smoke
+test and guide. Reuse the existing dependency files and SHA-256 receipts.
+Check cold reuse, invalidation and recovery on disposable images only.
+
+### Q35 cache trial on December 24
+
+The host branch uses Apps `6815962d0`, Widgets `290014624` and Ports
+`63d048a28`. For the VM test, copy the confirmed offline slot A disk
+described below. Supply the three updated driver files in a test directory
+on that copy and copy them into the workspace from the guest. The VM ran
+with 3 GiB, KVM, one removable disk and no network. The checkout and
+embedded SDK remain those of the earlier trial.
+
+| Kernel command in the guest | Compiled | Reused | Seconds |
+| --- | ---: | ---: | ---: |
+| First build | 253 | 0 | 167.3 |
+| Repeat in RAM | 0 | 253 | 6.9 |
+| Second boot | 0 | 253 | 57.1 |
+| Append a comment to the staged workspace.c | 1 | 252 | 10.5 |
+| Third boot without the RAM edit | 1 | 252 | 60.0 |
+| Fourth boot | 0 | 253 | 48.1 |
+
+Times cover the build command only. The 5,529,448-byte kernel matched
+the original after the second and third boots. The 8,023,332-byte cache
+changed after the edit and returned to its original SHA-256 after the
+next boot. Sketch and the GCC receipt passed. All four sessions passed
+guest and offline exFAT checks and preserved the first 620 MiB. The saved
+test image has SHA-256
+`12deedd6171eab12bf65a4bd7b2a44764d4c163d7989b7144a6fb8f892e0d9ce`.
+
+On another disposable copy, `developer_usb_smoke.py --kvm --kernel --catalog`
+verified the 33 package receipts and tool probes, forced a clean build,
+compared the kernel across reboots, and checked single-source invalidation.
+The six `make test-developer-cache` cases passed, including malformed
+snapshots, failed compilation, failed linking and a failed rename.
+No physical drive was tested.
+
+## Single-drive development trial
+
+Branch `device/macbookair6-1/developer-usb` starts at `982163034`.
+Combine the guest-built UEFI payload and a copy of the native tools disk
+on one disposable GPT image. Exercise the existing USB workspace mount,
+native build and recovery across cold boots in QEMU. Keep the accepted
+physical media and Ubuntu recovery unchanged. Scope includes developer
+image tooling, the self-host workspace and USB writer, shell command
+lookup, native build scripts and VM tests.
+
+### Q35 trial on December 24
+
+The guest-built selector loaded recovery on a five-partition, file-backed
+USB disk. The single-stick session had no second drive or network. The
+saved native workspace used OS `aa65de743`, Apps `6815962d0`, Widgets
+`290014624` and Ports `96d317dd7`. The test staged the six hub-related
+inputs and nine development changes as a local overlay. The guest
+copied and compared them and edited the workspace status string. This
+was an offline checkout test, with host preparation of the initial disk.
+
+The guest staged 3,603 inputs and built a 208 MiB UEFI image. Both
+manifests matched the serial compilation records (253 kernel objects and
+134 userspace commands). The monitor verified the inactive slot before
+publishing the trial. On a disposable copy, damaging the ELF signature
+produced a Limine refusal. A cold boot then selected recovery and retained
+the workspace. The intact trial booted the edited kernel, committed
+slot A, and booted that slot again. Offline GPT, FAT and exFAT checks
+passed. Confirmed image SHA-256 was
+`a98cdeb1589b41b4ddc96dc9066b7190275e05491fc006de90ac785173ec2c9d`.
+
+Another disposable copy checked 33 installed package receipts and ran
+C, C++, GNU Binutils, GDB, Ninja, CMake, Python and Sketch tests. The
+kernel rebuilt 253, zero and one object respectively on a fresh pass,
+a repeat and a one-file change. An independent restart ran the saved
+executable and inspected the Sketch bundle. Normal development did not
+change the boot partitions. See [developer USB](../developer-usb.md)
+for the workflow. The evidence applies to QEMU only. Both physical sticks
+and Ubuntu recovery remain unchanged.
+
 ## Attended USB boot through Ubuntu GRUB
 
 ### Physical return on December 24

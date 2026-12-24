@@ -4753,6 +4753,7 @@ void exfat_print_costs(void) {
 }
 
 #include "exfat_stream.inc"
+#include "exfat_range.inc"
 
 static bool exfat_volume_at(unsigned i,struct fs_volume *out) {
     if(i>=EXFAT_MAX_VOLUMES || !mounts[i].used) return false;
