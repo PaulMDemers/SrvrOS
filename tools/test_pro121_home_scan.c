@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <srvros/scheduler.h>
+static uint64_t thread;
+uint64_t scheduler_current_thread_id(void){return thread;}
 static struct scheduler_stats counters;
 void scheduler_snapshot(struct scheduler_stats *out){*out=counters;}
 #ifdef HOME_SCAN_VM
@@ -32,7 +34,25 @@ bool pro121_home_clock(void){return clock_ok;}
 bool bcm43602_exit_fenced(void){return true;}
 static void pro121_upload_open(void){upload.active=true;}
 static bool pro121_upload_close(void){upload.active=false;return true;}
+#ifdef HOME_SCAN_VM
 static void console_printf(const char *s,...){(void)s;}
+#else
+#include <stdarg.h>
+#include <inttypes.h>
+#include <string.h>
+static bool output;
+static void console_printf(const char *s,...) {
+    if(!output)return;
+    va_list ap;
+    va_start(ap,s);
+    for(;*s;s++) {
+        if(*s!='%')putchar(*s);
+        else if(*++s=='s')fputs(va_arg(ap,const char *),stdout);
+        else {assert(*s=='u');printf("%" PRIu64,va_arg(ap,uint64_t));}
+    }
+    va_end(ap);
+}
+#endif
 static bool upload_stamp(struct upload_stamp *s) {
     ++calls;
     unsigned pos=line+(unsigned)((tick-100000)*537/5440);
@@ -71,6 +91,8 @@ int blitrect(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *p,uint6
 static void reset(unsigned start) {
     home_scan=(__typeof__(home_scan)){0};
     home_wait=(__typeof__(home_wait)){0};
+    home_fallback=(__typeof__(home_fallback)){0};
+    thread=11;
     counters=(struct scheduler_stats){0};
     outbound=reentry=probe=0;
     upload.a.cr3=7;
@@ -160,10 +182,93 @@ static void exercise_wait(void) {
     assert(!pro121_home_try(3,0,160,1400,1120));
     pro121_home_done(3);
     assert(pro121_home_close() && home_wait.peak.missing==1 && home_wait.peak.unknown==1);
-    assert(home_wait.peak.floor==6484 && !home_wait.peak.worst.request);
+    assert(home_wait.peak.floor==6484 && home_wait.peak.worst.fault==HOME_CLOCK_ORDER);
     check_charge();
 }
+/* Reproduce the 10,708 us peak with the actual kernel accounting. */
+static void replay_thread(unsigned mode) {
+    reset(339);
+    assert(!pro121_home_begin(3,2));
+    assert(pro121_home_try(3,0,160,1400,1120)==9644);
+    if(mode!=1)pro121_home_wait_event(3,false,tick);
+    thread=mode==2?17:11;
+    if(mode==2 || mode==3)pro121_home_wait_event(3,false,tick);
+    if(mode==2)pro121_home_wait_event(3,true,0);
+    thread=11;
+    if(mode!=1)pro121_home_wait_event(3,true,0);
+    tick+=10704;
+    counters.switches=4;
+    if(mode!=1 && mode!=4)pro121_home_wait_event(3,false,tick);
+    if(mode==5)thread=23;
+    assert(!pro121_home_try(3,0,160,1400,1120));
+    tick+=100;pro121_home_done(3);
+    assert(!pro121_home_try(3,0,0,16,16));
+    tick+=100;pro121_home_done(3);
+    assert(pro121_home_close());
+    check_charge();
+    const struct home_charge *c=&home_wait.peak;
+    const struct home_retry *r=&c->worst;
+    assert(c->requested==9644 && c->charged==10708 && c->probes==3);
+    assert(r->thread==11 && r->return_thread==thread && r->counters.switches==4);
+    assert(r->hint_at==100001 && r->recheck==110706 && home_wait.closed==1);
+    unsigned fault[]={0,HOME_NO_CLOCK,0,HOME_UNPAIRED_CLOCK,HOME_PENDING,HOME_OTHER_WRITER};
+    assert(r->fault==fault[mode] && c->missing==!!r->fault);
+    assert(r->siblings==(mode==2?2:0) && r->last_sibling==(mode==2?17:0));
+    if(r->fault) {
+        assert(c->unknown==10705 && home_wait.invalid==1 && !c->loop);
+        assert(home_wait.failed[0].fault==r->fault && home_wait.failed[0].request==9644);
+    } else assert(!c->unknown && c->loop==10704 && r->clocks==2 && r->markers==1);
+}
+
+static void exercise_trace(void) {
+    for(unsigned i=0;i<6;i++)replay_thread(i);
+    reset(600);torn=true;
+    assert(!pro121_home_begin(3,1));
+    for(unsigned i=0;i<8;i++) {
+        assert(pro121_home_try(3,0,160,1400,1120)==20);
+        tick+=30+i;
+    }
+    assert(!pro121_home_try(3,0,160,1400,1120) && pro121_home_close());
+    assert(home_wait.invalid==8 && home_wait.closed==8);
+    assert(home_wait.failed[0].attempt==1 && home_wait.failed[2].attempt==3);
+    assert(home_wait.failed[3].attempt==8 && home_wait.peak.worst.attempt==8);
+    assert(home_fallback.reason[HOME_TRIES].unstable==1);
+    check_charge();
+
+    reset(600);thread=0;
+    assert(!pro121_home_begin(3,1) && pro121_home_try(3,0,160,1400,1120)>0);
+    assert(!pro121_home_close() && home_wait.closed==1);
+    assert(home_wait.failed[0].fault==(HOME_NO_THREAD|HOME_NO_CLOCK|HOME_NO_RECHECK));
+    reset(600);
+    assert(!pro121_home_begin(3,1) && pro121_home_try(3,0,160,1400,1120)>0);
+    pro121_home_wait_event(3,true,0);
+    pro121_home_wait_event(3,false,tick-2);
+    valid=false;
+    assert(!pro121_home_try(3,0,160,1400,1120) && !pro121_home_hints());
+    assert(home_wait.failed[0].offending==100000);
+    assert(home_wait.failed[0].fault==(HOME_UNPAIRED_YIELD|HOME_NO_CLOCK|HOME_CLOCK_ORDER|HOME_PENDING|HOME_NO_RECHECK));
+    assert(pro121_home_close() && home_wait.closed==1);
+
+    reset(0);
+    assert(!pro121_home_begin(3,5));
+    assert(!pro121_home_try(3,0,0,2560,1600));
+    assert(!pro121_home_try(3,0,0,1200,1121));
+    assert(!pro121_home_try(3,0,0,1652,1120));
+    assert(!pro121_home_try(3,0,0,1700,1121));
+    assert(!calls && home_scan.sizes==4 && home_fallback.updates==1);
+    for(unsigned i=0;i<HOME_TRIES;i++) {
+        assert(home_fallback.reason[i].multi==1 && home_fallback.reason[i].count==1);
+        assert(home_fallback.reason[i].near==(i!=HOME_FULL));
+    }
+    assert(!pro121_home_try(3,0,0,1400,1120));
+    assert(home_fallback.reason[HOME_LONG].count==1 && home_fallback.updates==1);
+    assert(pro121_home_close());
+    reset(339);probe=10000;
+    assert(!pro121_home_begin(3,1) && !pro121_home_try(3,0,160,1400,1120));
+    assert(home_fallback.reason[HOME_EMPTY].count==1 && pro121_home_close());
+}
 static void exercise(void) {
+    exercise_trace();
     exercise_wait();
     _Static_assert(GFX_FLAG_PRO112_DESKTOP==0x80 && GFX_FLAG_SCANLINE_HINT==0x100,"graphics ABI");
     struct gfx_info info={.width=2560,.height=1600,.pitch=10240,.bpp=32};
@@ -190,6 +295,11 @@ static void exercise(void) {
         assert(home_scan.tall+home_scan.limits==1 && pro121_home_close());
         check_charge();
         assert(!home_wait.late && !home_wait.peak.missing);
+        assert(home_wait.closed==home_scan.delays && !home_wait.invalid);
+        assert(home_fallback.updates==home_scan.limits);
+        uint64_t total=home_fallback.admitted_pixels;
+        for(unsigned j=0;j<HOME_REASONS;j++)total+=home_fallback.reason[j].pixels;
+        assert(total==1400*1120);
     }
     reset(160);
     assert(pro121_home_begin(0,1)<0 && pro121_home_begin(3,17)<0 && pro121_home_begin(3,0)<0);
@@ -202,6 +312,7 @@ static void exercise(void) {
     pro121_home_done(3);
     assert(!pro121_home_try(3,0,785,1200,600));
     assert(home_scan.limits==1 && home_scan.delays==1 && !home_scan.left);
+    assert(home_fallback.reason[HOME_SHORT].count==1);
     reset(1200);
     assert(!pro121_home_begin(3,2));
     assert(!pro121_home_try(3,0,0,1652,1120) && !pro121_home_try(3,0,0,1200,1121));
@@ -256,5 +367,25 @@ _Noreturn void home_scan_start(void) {
     finish(16,MESSAGE);
 }
 #else
-int main(void){exercise();printf(MESSAGE);return 0;}
+int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--trace")) {
+        output=true;
+        for(unsigned i=0;i<6;i++) {
+            replay_thread(i);
+            puts("deskd: exited frames=1 fb_bytes=6273024");
+        }
+        reset(0);
+        assert(!pro121_home_begin(3,5));
+        assert(!pro121_home_try(3,0,0,2560,1600));
+        assert(!pro121_home_try(3,0,0,1200,1121));
+        assert(!pro121_home_try(3,0,0,1652,1120));
+        assert(!pro121_home_try(3,0,0,1700,1121));
+        assert(!pro121_home_try(3,0,0,1400,1120));
+        assert(pro121_home_close());
+        printf("deskd: exited frames=1 fb_bytes=%d\n",
+            4*(2560*1600+1200*1121+1652*1120+1700*1121+1400*1120));
+        return 0;
+    }
+    exercise();printf(MESSAGE);return 0;
+}
 #endif

@@ -12,6 +12,7 @@ static struct {
     uint64_t updates,admitted,delays,limits,sizes,overruns,tall,peak;
 } home_scan;
 #include "pro121_home_wait.inc"
+#include "pro121_home_fallback.inc"
 
 bool pro121_home_hints(void) {
     return upload.active && !upload.failed && !home_scan.disabled;
@@ -29,6 +30,7 @@ bool pro121_home_close(void) {
     bool complete=!home_scan.left && !home_scan.copying && !home_scan.retries;
     bool clean=pro121_upload_close();
     home_wait_report();
+    home_fallback_report();
     console_printf("pro121-home-scan: updates=%u admitted=%u waits=%u limit=%u size=%u tall=%u peak_us=%u overrun=%u disabled=%u complete=%u clean=%u\n",
         home_scan.updates,home_scan.admitted,home_scan.delays,home_scan.limits,
         home_scan.sizes,home_scan.tall,home_scan.peak,home_scan.overruns,
@@ -49,6 +51,7 @@ int pro121_home_begin(uint64_t pid,unsigned count) {
 }
 
 static int home_drop_hints(void) {
+    home_wait_end(0);
     home_scan.disabled=true;
     home_scan.left=home_scan.retries=0;
     home_scan.copying=false;
@@ -64,6 +67,7 @@ int pro121_home_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
     unsigned budget=launch_budget(w,h);
     if(!budget && h<=HOME_ROWS && w*h<=FOURTH_PIXELS)budget=FOURTH_ORDER;
     if(!budget) {
+        home_size_refusal(w,h);
         home_scan.sizes++;
         home_scan.left--;
         return 0;
@@ -99,6 +103,8 @@ int pro121_home_try(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
     home_wait.current.floor+=elapsed-(s.end-home_scan.first);
     home_wait.current.charged=home_scan.spent;
     if(home_scan.spent>home_scan.peak)home_scan.peak=home_scan.spent;
+    if(delay)home_timing_refusal(delay,s.frame!=s.after || s.end-s.begin>5);
+    else home_fallback.admitted_pixels+=w*h;
     home_scan.retries=0;
     home_scan.left--;
     if(delay) {

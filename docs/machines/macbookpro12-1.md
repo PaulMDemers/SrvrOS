@@ -5997,3 +5997,42 @@ and session logs changed. The one-shot entry cleared and the EFI and
 recovery files verified. The isolated collector needed an explicit
 local decoder import. The archived exit snapshot already contained
 the incomplete timing record. Keep both review findings open.
+
+### 2026-12-24 · Thread identity and fallback causes
+
+Continue on `device/macbookpro12-1/home-acceptance` at `788a158ed`
+with the exact desktop from `72c3607c8f632acb`. The newer integration
+head `7c6200c96` has unrelated storage and pin changes. Isolate the
+Pro Home recorder, its decoder and test fixtures. Bind each hint to
+the issuing scheduler thread, preserve failed sequences and distinguish
+size limits from timing decisions without changing admission. Check
+the previous peak in simulation and rehearse the new kernel with the
+same Home and loader before a new one-shot trial.
+
+The observer uses the scheduler's boot-lifetime thread ID at the hint
+and recheck. Only that thread can supply phase samples. Other calls
+under the same PID contribute to a sibling count. The peak keeps its
+largest excess even for an invalid sequence. Session storage keeps the
+first three failures and the largest subsequent excess, with retained
+and omitted counts. A missing recheck has no inferred end time.
+Run `python3 tools/pro121_home_trace.py EXIT_LOG` on one verified
+exit snapshot. Rejected sequences remain unclassified. Review any
+nonzero fault or late count independently of desktop cleanup.
+
+The previous 2,914 ordinary rectangles comprise 1,803 oversize and
+1,111 timing decisions. That session has no shape or per-cause data.
+The new size counters separate full screen, height alone, area alone
+and both limits. Timing causes in priority order are retry cap,
+exhausted update, delay plus re-entry above 10 ms, then insufficient
+remaining allowance. Each reason records pixels, multi-region and
+retried counts, unstable probes and the largest example. Near size
+misses are within 64 rows and 5% of the area cap. Near timing misses
+require up to 250 µs beyond the remaining allowance. These thresholds
+only describe the samples. Pixel totals include overlapping writes.
+
+A deterministic 1,646-phase sweep with 5 µs yields and one rectangle
+at y=160 found 453 long waits at 1,651 × 1,120. Adding one column
+made the area 1,850,240 pixels and bypassed timing at all phases.
+At 1,400 × 1,121 only the height limit applied. These are examples,
+not a reconstruction of the native shapes. Across 16,460 synthetic
+comparisons, the admission, copy and retry decisions matched #671.
