@@ -4009,6 +4009,14 @@ build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) 
 
 DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
+.PHONY: test-vtd-dmar
+test-core: test-vtd-dmar
+test-vtd-dmar: build/tests/vtd-dmar$(HOST_EXE)
+	$<
+build/tests/vtd-dmar$(HOST_EXE): tools/test_vtd_dmar.c kernel/src/arch/x86_64/vtd_dmar.c kernel/include/srvros/vtd_dmar.h kernel/diagnostics/pro112_dmar.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
 VTD_LEGACY := kernel/src/arch/x86_64/vtd_legacy.c kernel/src/arch/x86_64/vtd_queue.c
 .PHONY: test-vtd-legacy test-vtd-legacy-q35
 test-core: test-vtd-legacy
@@ -7877,10 +7885,14 @@ $(PRO112_HOLD)/hold.o: kernel/diagnostics/pro112_route_hold.c
 $(PRO112_HOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+$(PRO112_HOLD)/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/pro112_dmar.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_DMAR -c $< -o $@
+-include $(PRO112_HOLD)/fw-adapter.d
 -include $(PRO112_HOLD_OBJ:.o=.d)
 $(PRO112_HOLD)/srvros.elf: $(PRO112_HOLD_OBJ) build/pro112-fence/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
         $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
-        build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
         $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
