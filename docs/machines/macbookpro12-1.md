@@ -14050,3 +14050,37 @@ Use a separate passive Pro diagnostic, host tests and disposable Q35
 guests before staging the one-shot trial. Leave the desktop, PSR, GPU
 mappings, wake, reset, retirement, VT-d, scheduling, USB timing, SSD
 and Wi-Fi fence unchanged.
+
+### 2026-12-23 · Hybrid CPU update handoff
+
+Staged release `7ccfd60833f6eb64` from clean `ab1f502fb` with widgets
+`4c05fc09ce10`, apps `0f24b0aacbbc` and ports `d1868d11259b`.
+The [comparison](macbookpro12-1-flip-evidence.md#hybrid-cpu-update-comparison)
+uses selective masks for partial updates and the shared whole-tile
+routine for full repaints. Both private surfaces remain unbound.
+The standard kernel has no hybrid profile. No change to production
+scheduling, USB timing, display, PSR, SSD, Wi-Fi fencing, VT-d,
+GPU wake, mappings, reset or retirement.
+
+Host checks passed 1,296 tile spans, 512 rectangle unions and all
+384 updates. The 41 replay and related tests, original selective
+checks and twelve archived captures passed with no grants. After
+rebuilding the standard kernel required by one staging test, all
+397 boot tests passed. The synthetic final snapshot used 70,543
+bytes. Ubuntu performance testing was skipped by request. Native
+timing remains pending with the same 250 ms limit.
+
+The independent Q35 fixture finished all 378 comparisons, six
+transitions and six returns. All twelve injected failures retained
+both buffers, including interruption of full catch-up. The exact
+staged image on Q35 refused the physical probe, ran timed Help,
+saved logs, unmounted and reset despite the existing svscan warning.
+
+The launcher and return collector are in
+`hardware-macbookpro12-1/hybrid-7ccfd60833f6eb64`. The dry run
+verified the payload, VM receipt, USB 8ADF-57E0, Ubuntu EFI, normal
+67797f99737744c2 and recovery f9cbab44a38847a8. The launcher checks
+the archived ac4aeecf98cb8298 before replacing only that diagnostic.
+GRUB reported the unprivileged disk lookup warning. Direct inspection
+confirmed empty next_entry. No installation or boot selection yet.
+Run collect.py from the trial folder after automatic Ubuntu return.
