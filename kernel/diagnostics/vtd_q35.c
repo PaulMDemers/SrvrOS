@@ -27,11 +27,13 @@ static bool scenario(const char *s) {
     return !*p && !*s;
 }
 
-static void inventory(void) {
+#include "vtd_q35_dma.inc"
+
+static void inventory(bool run) {
     uint32_t a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1u),"c"(0u));
     CHECK(c&(1u<<31));
-    CHECK(scenario("srvros.vtd-test=inventory"));
+    CHECK(run || scenario("srvros.vtd-test=inventory"));
     static const uint16_t ids[]={0,8,0x28,0x30,0x38,0xf8,0xfa,0xfb};
     static const uint32_t devices[]={0x29c08086,0x11111234,0x10011af4,0x11e81234,
                                      0x11e81234,0x29188086,0x29228086,0x29308086};
@@ -71,8 +73,9 @@ static void inventory(void) {
     const uint64_t addr=0xffffc00522000000ull;
     uint64_t frame;
     CHECK(!vmm_virt_to_phys(addr,&frame) &&
-          vmm_map_page(addr,0xfed90000,VMM_PAGE_PRESENT|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE));
-    const volatile uint32_t *reg=(const volatile uint32_t *)addr;
+          vmm_map_page(addr,0xfed90000,VMM_PAGE_PRESENT|(run ? VMM_PAGE_WRITABLE : 0)|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE));
+    unit=(volatile uint32_t *)addr;
+    const volatile uint32_t *reg=unit;
     for (unsigned pass=0;pass<2;pass++) {
         CHECK(reg[0]==0x10 && reg[2]==0x222f0606 && reg[3]==0x80d2008c &&
               reg[4]==0xf00f4a && !reg[5]);
@@ -87,6 +90,12 @@ static void inventory(void) {
 void __wrap_pci_init(void) {
     __real_pci_init();
     __asm__ volatile("cli":::"memory");
-    inventory();
+    dropped=scenario("srvros.vtd-test=lost-ack");
+    hidden=scenario("srvros.vtd-test=hidden");
+    bool retire=dropped || hidden || scenario("srvros.vtd-test=retire");
+    bool run=retire || scenario("srvros.vtd-test=domains");
+    inventory(run);
+    if (run) run_domains();
+    if (retire) retire_first();
     finish(true);
 }

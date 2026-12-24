@@ -1,0 +1,322 @@
+/* Q35 only. No physical device is assigned to the VM. The supervisor
+ * terminates the guest after any refusal. No reset, root replacement,
+ * retry, power transition or reclamation of remapper pages in this test. */
+#include "../src/arch/x86_64/msi_pci.h"
+#include <srvros/timer.h>
+#include "../src/arch/x86_64/lapic.h"
+
+enum { PAGE=4096, PAGES=13, WORDS=PAGES*PAGE/8,
+       INPUT=0x400000, OUTPUT=INPUT+PAGE, DATA=0x40000, TOKEN=0x51494452 };
+static struct endpoint {
+    struct pci_claim claim;
+    struct dma_domain domain;
+    struct dma_buffer input,output;
+    struct msi_route route;
+    struct vtd_ticket ticket;
+    const struct pci_device *device;
+    volatile uint32_t *bar;
+    volatile unsigned served;
+    unsigned n,maps;
+    bool master,switching,enabled;
+} dev[2];
+static const struct vtd_requester targets[]={{0x30,1,97,0},{0x38,2,98,1}};
+static struct vtd_range ranges[4];
+static uint64_t root;
+static volatile uint64_t *actual;
+static uint64_t before[WORDS] __attribute__((aligned(PAGE)));
+static uint64_t after[WORDS] __attribute__((aligned(PAGE)));
+static volatile uint32_t *unit;
+static bool active,retired;
+static uint64_t deadline;
+
+static uint32_t rd(unsigned reg) { return unit[reg/4]; }
+static void wr(unsigned reg,uint32_t value) {
+    __asm__ volatile("mfence":::"memory");
+    unit[reg/4]=value;
+    CHECK(!rd(0x34));
+}
+static bool equal(const uint64_t *image) {
+    for (unsigned i=0;i<WORDS;i++) if (image[i]!=actual[i]) return false;
+    return true;
+}
+static bool stable(void) {
+    return rd(0x1c)==0xc7000000 && !rd(0x34) && rd(0x20)==root && !rd(0x24) &&
+        rd(0xb8)==root+PAGE+7 && !rd(0xbc) && rd(0x90)==root+2*PAGE && !rd(0x94);
+}
+static void make_image(uint64_t *image,bool remove) {
+    struct vtd_layout l={image,root,PAGES,48,targets,2,ranges,4};
+    CHECK((remove ? vtd_legacy_revoked(&l,targets[0].source) : vtd_legacy_build(&l))==PAGES);
+    for (unsigned i=0;i<2;i++) {
+        struct vtd_batch b;
+        CHECK(vtd_legacy_batch(&b,i ? targets : NULL,root+3*PAGE+i*64,i ? TOKEN : 0x5149444e));
+        for (unsigned j=0;j<8;j++) image[2*PAGE/8+i*8+j]=b.words[j];
+    }
+}
+static void install(void) {
+    root=pmm_alloc_frames_tagged(PAGES,PMM_FRAME_DMA_PINNED);
+    CHECK(root && root+PAGES*PAGE<0x20000000 && pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED));
+    actual=pmm_phys_to_virt(root);
+    CHECK(actual);
+    make_image(before,false);
+    make_image(after,true);
+    for (unsigned i=0;i<WORDS;i++) actual[i]=before[i];
+    CHECK(equal(before));
+    for (unsigned i=0;i<8;i++) CHECK(!(pci_read_config16(pci_device_at(i),4)&4));
+    CHECK(!rd(0x1c) && !rd(0x34) && !rd(0x20) && !rd(0xb8) && !rd(0x90) && !rd(0x80) && !rd(0x88));
+    wr(0x20,root);
+    wr(0x18,0x40000000);
+    CHECK(rd(0x1c)==0x40000000 && rd(0x20)==root);
+    wr(0xb8,root+PAGE+7);
+    wr(0x18,0x01000000);
+    CHECK(rd(0x1c)==0x41000000 && rd(0xb8)==root+PAGE+7);
+    wr(0x90,root+2*PAGE);
+    wr(0x18,0x04000000);
+    CHECK(rd(0x1c)==0x45000000 && rd(0x90)==root+2*PAGE);
+    CHECK(!rd(0x80) && !rd(0x88) && equal(before));
+    wr(0x88,64);
+    for (unsigned i=0;i<256 && rd(0x80)!=64;i++) __asm__ volatile("pause");
+    before[3*PAGE/8]=after[3*PAGE/8]=0x5149444e;
+    CHECK(rd(0x80)==64 && rd(0x88)==64 && equal(before));
+    wr(0x18,0x06000000);
+    CHECK(rd(0x1c)==0x47000000);
+    wr(0x18,0x86000000);
+    CHECK(stable() && equal(before));
+    active=true;
+    console_write("vtd-guest: four-level translation, queued invalidation and interrupt remapping active\n");
+}
+
+static bool idle(struct endpoint *p) {
+    return !p->bar[0x24/4] && !(p->bar[0x98/4]&1);
+}
+static bool grant_ok(void *ctx,uint16_t id) {
+    struct endpoint *p=ctx;
+    const struct pci_device *d=p->device;
+    uint16_t cmd=pci_read_config16(d,4);
+    return targets[p->n].source==id && timer_monotonic_us()<deadline &&
+        pci_read_config32(d,0)==0x11e81234 && pci_read_config32(d,0x10)==d->bar[0] &&
+        (cmd==0x402 || cmd==0x406) && (p->switching || !!(cmd&4)==p->master) &&
+        pci_read_config32(d,0x44)==0xfee00010+32*p->n && !pci_read_config32(d,0x48) &&
+        !pci_read_config16(d,0x4c) && pci_read_config16(d,0x42)==(0x80u+p->enabled) &&
+        (active ? stable() : (!rd(0x1c) && !rd(0x34)));
+}
+static bool attach(void *ctx,uint16_t id) { return !active && grant_ok(ctx,id) && idle(ctx); }
+static bool map(void *ctx,const struct dma_mapping *m) {
+    struct endpoint *p=ctx;
+    if (active || p->maps>=2 || m->bytes!=PAGE || m->physical>=0x20000000 ||
+        m->iova!=(p->maps ? OUTPUT : INPUT) || m->direction!=(p->maps ? DMA_FROM_DEVICE : DMA_TO_DEVICE))
+        return false;
+    ranges[2*p->n+p->maps++]=(struct vtd_range){targets[p->n].source,*m};
+    return true;
+}
+static bool sync(void *ctx,const struct dma_mapping *m,bool device) {
+    (void)m;
+    __asm__ volatile("mfence":::"memory");
+    return idle(ctx) && (device || active);
+}
+static bool change_master(struct endpoint *p,bool enable) {
+    p->switching=true;
+    bool ok=dma_provider_master(&p->domain,p->device,enable);
+    p->switching=false;
+    if (ok) p->master=enable;
+    return ok;
+}
+static bool start(void *ctx) {
+    struct endpoint *p=ctx;
+    if (!active || p->maps!=2 || !equal(before) || !idle(p) ||
+        !msi_switch(&p->route,p->device,true)) return false;
+    p->enabled=true;
+    return change_master(p,true);
+}
+static bool stopped(void *ctx) {
+    struct endpoint *p=ctx;
+    return !p->master && !p->enabled && idle(p) && grant_ok(p,targets[p->n].source);
+}
+static bool drain(void *ctx) {
+    struct endpoint *p=ctx;
+    if (p->n || p->served!=1 || !idle(p) || !change_master(p,false) ||
+        !msi_switch(&p->route,p->device,false)) return false;
+    p->enabled=false;
+    return msi_quiesce(&p->route);
+}
+static bool unmap(void *ctx,const struct dma_mapping *m) {
+    struct endpoint *p=ctx;
+    return !p->n && retired && m->bytes==PAGE && stopped(p) && equal(after);
+}
+static bool detach(void *ctx) { return retired && stopped(ctx) && equal(after); }
+
+static bool serve(void *ctx) {
+    struct endpoint *p=ctx;
+    if (!p->master || p->bar[0x24/4]!=0x100 || (p->bar[0x98/4]&1)) return false;
+    p->bar[0x64/4]=0x100;
+    if (!idle(p)) return false;
+    p->served=p->served+1;
+    return true;
+}
+static void setup_endpoint(unsigned n) {
+    struct endpoint *p=&dev[n];
+    const struct pci_device *d=edu[n];
+    p->device=d;
+    p->n=n;
+    const uint64_t va=0xffffc00522100000ull+n*PAGE;
+    uint64_t frame;
+    CHECK((d->bar[0]&0xffefffff)==0x81000000 && edu[0]->bar[0]!=edu[1]->bar[0]);
+    CHECK(!vmm_virt_to_phys(va,&frame) && vmm_map_page(va,d->bar[0],
+          VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE));
+    p->bar=(volatile uint32_t *)va;
+    CHECK(p->bar[0]==0x010000ed && idle(p));
+    pci_write_config32(d,0x44,0xfee00010+32*n);
+    pci_write_config32(d,0x48,0);
+    pci_write_config16(d,0x4c,0);
+    CHECK(pci_claim_open(&p->claim,&d,1));
+    const struct dma_provider io={p,grant_ok,attach,map,sync,start,drain,unmap,detach};
+    CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
+    struct msi_request r={&p->claim,targets[n],&p->ticket,p,serve,stopped};
+    CHECK(msi_reserve(&p->route,&r));
+    CHECK(dma_alloc_buffer(&p->domain,&p->input,INPUT,PAGE,DMA_TO_DEVICE));
+    CHECK(dma_alloc_buffer(&p->domain,&p->output,OUTPUT,PAGE,DMA_FROM_DEVICE));
+    uint64_t *src=dma_cpu_address(&p->domain,&p->input);
+    CHECK(src);
+    src[0]=0x636f707900ull+n;
+    src[1]=0x7361666500ull+n;
+    CHECK(dma_sync_for_device(&p->domain,&p->input) && dma_sync_for_device(&p->domain,&p->output));
+}
+
+static void issue(struct endpoint *p,unsigned offset,bool write) {
+    CHECK(idle(p) && msi_live(&p->route) && dma_domain_state(&p->domain)==DMA_RUNNING);
+    volatile uint64_t *r=(volatile uint64_t *)p->bar;
+    r[0x80/8]=write ? DATA : INPUT+offset;
+    r[0x88/8]=write ? OUTPUT+offset : DATA;
+    r[0x90/8]=8;
+    r[0x98/8]=write ? 7 : 1;
+    CHECK(r[0x98/8]&1);
+}
+static void wait_complete(struct endpoint *p,unsigned count) {
+    uint64_t limit=timer_monotonic_us()+2000000;
+    for (unsigned i=0;i<5000000;i++) {
+        if (!(p->bar[0x98/4]&1) && p->served==count) {
+            CHECK(stable() && idle(p) && msi_live(&p->route));
+            return;
+        }
+        CHECK(timer_monotonic_us()<limit);
+        __asm__ volatile("sti; nop; nop; cli":::"memory");
+    }
+    CHECK(false);
+}
+static void verify_copy(struct endpoint *p,unsigned count) {
+    CHECK(dma_sync_for_cpu(&p->domain,&p->output));
+    const uint64_t *dst=dma_cpu_address(&p->domain,&p->output);
+    CHECK(dst && dst[0]==0x636f707900ull+p->n);
+    for (unsigned i=1;i<PAGE/8;i++)
+        CHECK(dst[i]==(i==1 && count==2 ? 0x7361666500ull+p->n : 0));
+    if (dma_domain_state(&p->domain)==DMA_RUNNING)
+        CHECK(dma_sync_for_device(&p->domain,&p->output));
+}
+static void run_domains(void) {
+    CHECK(timer_reference_ready());
+    deadline=timer_monotonic_us()+15000000;
+    for (unsigned i=0;i<8;i++) {
+        const struct pci_device *d=pci_device_at(i);
+        uint16_t cmd=d==edu[0] || d==edu[1] ? 0x402 : 0x403;
+        pci_write_config16(d,4,cmd);
+        CHECK(pci_read_config16(d,4)==cmd);
+    }
+    setup_endpoint(0);
+    setup_endpoint(1);
+    install();
+    CHECK(dma_domain_start(&dev[0].domain));
+    CHECK(dma_domain_start(&dev[1].domain));
+    for (unsigned i=0;i<2;i++) issue(&dev[i],0,false);
+    for (unsigned i=0;i<2;i++) wait_complete(&dev[i],0);
+    for (unsigned i=0;i<2;i++) issue(&dev[i],0,true);
+    for (unsigned i=0;i<2;i++) wait_complete(&dev[i],1);
+    for (unsigned i=0;i<2;i++) verify_copy(&dev[i],1);
+    CHECK(equal(before));
+    console_write("vtd-guest: distinct DMA payloads at identical IOVAs and two MSI handlers verified\n");
+}
+
+static bool dropped,hidden;
+static uint64_t lease(void *ctx) {
+    struct endpoint *p=ctx;
+    if (!stopped(p) || !dev[1].master || !grant_ok(&dev[1],targets[1].source) ||
+        !msi_live(&dev[1].route) || !pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED))
+        return 0;
+    return timer_monotonic_us();
+}
+static bool read32(void *ctx,uint32_t reg,uint32_t *value) {
+    if (ctx!=dev || reg>0xbc || (reg&3)) return false;
+    *value=rd(reg);
+    return true;
+}
+static bool verify(void *ctx,const struct vtd_job *job,const struct vtd_batch *batch,bool done) {
+    if (ctx!=dev || job->root!=root || job->queue!=root+2*PAGE || job->completion!=root+3*PAGE+64 ||
+        job->interrupts!=root+PAGE || job->tail!=64 || job->token!=TOKEN) return false;
+    for (unsigned i=0;i<8;i++) if (batch->words[i]!=after[2*PAGE/8+8+i]) return false;
+    return after[3*PAGE/8+8]==(done?TOKEN:0) && equal(after);
+}
+static bool publish(void *ctx,uint32_t tail) {
+    if (ctx!=dev || tail!=128 || rd(0x88)!=64 || !equal(after)) return false;
+    wr(0x88,tail);
+    after[3*PAGE/8+8]=TOKEN;
+    return !dropped;
+}
+static bool sample(void *ctx,uint64_t address,uint32_t *value) {
+    if (ctx!=dev || address!=root+3*PAGE+64) return false;
+    __asm__ volatile("mfence":::"memory");
+    *value=actual[3*PAGE/8+8];
+    return true;
+}
+static void retire_first(void) {
+    struct endpoint *p=dev;
+    CHECK(dma_domain_drain(&p->domain) && stopped(p));
+    verify_copy(p,1);
+    CHECK(dma_sync_for_cpu(&p->domain,&p->input));
+    CHECK(equal(before));
+    /* Queue a second transfer on the peer. Start the write leg before
+     * touching the retiring context and leave the interrupt enabled. */
+    issue(dev+1,8,false);
+    wait_complete(dev+1,1);
+    issue(dev+1,8,true);
+    CHECK(lease(p));
+    unsigned clears=0;
+    for (unsigned i=0;i<WORDS;i++) {
+        if (before[i]==after[i]) continue;
+        CHECK(!after[i] && actual[i]==before[i] && lease(p));
+        if (!hidden || clears) actual[i]=0;
+        clears++;
+    }
+    __asm__ volatile("mfence":::"memory");
+    CHECK(clears==9 && !!(dev[1].bar[0x98/4]&1));
+    const struct vtd_job job={targets[0],root,root+PAGE,root+2*PAGE,root+3*PAGE+64,
+                              deadline,TOKEN,64};
+    const struct vtd_queue_io io={p,lease,read32,verify,publish,sample};
+    bool ok=vtd_queue_submit(&p->ticket,&job,&io);
+    CHECK(!vtd_queue_submit(&p->ticket,&job,&io));
+    CHECK(p->ticket.attempts==!hidden && ok==(!dropped && !hidden));
+    if (!ok) {
+        CHECK(p->ticket.state==VTD_RETAINED && !msi_retire(&p->route));
+        CHECK(dma_domain_state(&p->domain)==DMA_QUARANTINED);
+        CHECK(!dma_unmap_buffer(&p->domain,&p->input) && !pci_claim_release(&p->claim));
+        if (dropped) CHECK(rd(0x80)==128 && rd(0x88)==128 && equal(after));
+        if (hidden) CHECK(rd(0x80)==64 && rd(0x88)==64 && !equal(after));
+        for (unsigned i=0;i<2;i++)
+            CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_DMA_PINNED));
+        console_write("vtd-guest: uncertain invalidation, claim quarantined and both frames retained\n");
+    } else {
+        CHECK(msi_retire(&p->route) && p->ticket.state==VTD_CONFIRMED);
+        retired=true;
+        CHECK(dma_unmap_buffer(&p->domain,&p->input) && dma_unmap_buffer(&p->domain,&p->output));
+        CHECK(dma_domain_close(&p->domain) && pci_claim_release(&p->claim));
+        for (unsigned i=0;i<2;i++) CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_FREE));
+        console_write("vtd-guest: selective invalidation confirmed, handler retired and both frames released\n");
+    }
+    CHECK(dev[1].bar[0x98/4]&1);
+    wait_complete(dev+1,2);
+    verify_copy(dev+1,2);
+    CHECK(p->served==1 && stopped(p) && stable());
+    struct lapic_vector_state irq;
+    CHECK(lapic_vector_snapshot(targets[0].vector,&irq) && !irq.bits);
+    CHECK(lapic_vector_snapshot(targets[1].vector,&irq) && !irq.bits);
+    for (unsigned i=2;i<4;i++)
+        CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_DMA_PINNED));
+    console_write("vtd-guest: peer DMA spanned retirement, second MSI handled and both vectors idle\n");
+}

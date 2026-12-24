@@ -7,7 +7,12 @@ import sys
 import tempfile
 
 
+CASES = ("inventory", "domains", "retire", "lost-ack", "hidden")
+
+
 def trial(qemu, kernel, case):
+    if case not in CASES:
+        raise ValueError(case)
     ovmf = Path(os.getenv("OVMF_DIR", "/usr/share/OVMF"))
     with tempfile.TemporaryDirectory(prefix="vtd-kernel-") as temporary:
         folder = Path(temporary)
@@ -37,7 +42,16 @@ def trial(qemu, kernel, case):
             print((exc.stdout or b"")[-1500:].decode(errors="replace"))
             raise
         log = p.stdout.decode(errors="replace").replace("\r", "")
-        if p.returncode != 33 or log.count("vtd-guest: result=pass") != 1:
+        markers = ["cold remapper verified twice"]
+        if case != "inventory":
+            markers += ["four-level translation", "distinct DMA payloads"]
+        if case in ("retire", "lost-ack", "hidden"):
+            markers += ["selective invalidation confirmed" if case == "retire" else "uncertain invalidation",
+                        "peer DMA spanned retirement"]
+        markers.append("result=pass")
+        indices = [log.find("vtd-guest: "+marker) for marker in markers]
+        if (p.returncode != 33 or indices != sorted(indices) or "vtd-guest: refused" in log or
+                any(log.count("vtd-guest: "+marker) != 1 for marker in markers)):
             print(log[-2800:])
             raise RuntimeError(f"guest exit {p.returncode}")
         print("\n".join(row for row in log.splitlines() if "vtd-guest:" in row))
@@ -45,5 +59,5 @@ def trial(qemu, kernel, case):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[3:] or ("inventory",):
+    for name in sys.argv[3:] or CASES:
         trial(sys.argv[1], sys.argv[2], name)
