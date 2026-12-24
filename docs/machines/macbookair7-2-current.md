@@ -5,11 +5,30 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## December 24 removable FAT16 and ext writes
 
-On `device/macbookair7-2/usb-fat16-ext` from `9fc3ef082`, extend the
-normal USB mount policy in the FAT and ext drivers to clean FAT16 and
-ext2/3/4 volumes. Keep journal recovery explicit. Verify writable mounts,
-ejection, reinsertion and offline integrity on disposable xHCI disks in
-QEMU. No companion repository changes or native staging are planned.
+**QEMU and host evidence only.** Branch `device/macbookair7-2/usb-fat16-ext`
+from `9fc3ef082` passed the four-format QEMU test at `c215e28b0` with
+Ports `51ae0ce1b`, Apps `6815962d0` and UI `290014624`. No physical
+drive was formatted or written and no new boot payload was installed.
+
+* `tools/usb_hotplug_smoke.py --tree fat16-ext` tested writable automatic
+  mounts of FAT16 and ext4 partitions alongside whole-disk ext2 and ext3.
+  The guest wrote, renamed, ejected, reconnected, read back and wrote again.
+  Independent filesystem checks and content comparisons passed. The exFAT
+  workspace and a journal-free ext4 control disk retained their hashes.
+  The control mounted read-only and rejected a write.
+* `--desktop-fs` passed separately for all four formats. Files created
+  a folder, ejected, reopened and handled removal. Host tools confirmed
+  the new directory and checked each filesystem.
+* `make usb-hotplug-smoke` passed all seven QEMU cases, including the
+  original FAT12, FAT32 and exFAT drives, hub replacement, keyboard and
+  pointer input, surprise removal and Files. The kernel and initramfs
+  hashes matched after the run.
+* The host FAT and ext write, recovery and orphan tests passed. Pending
+  journal cases verified that USB discovery leaves repair to explicit recovery.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-20261224` in the parent workspace. A
+physical test of these four formats remains a separate checkpoint.
 
 ## December 24 merged Home return and delayed hub insertion
 
