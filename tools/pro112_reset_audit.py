@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 import pro112_fence
+import pro112_peer
 from pro112_binding import require
 
 PORT, CARD = "00:1c.2", "02:00.0"
@@ -55,21 +56,27 @@ def check_isolation_samples(record):
             "unexpected inherited bus master or command fence")
     sample = record["sample"]
     passes = sample.get("raw_samples", [])
-    # In-memory samples contain tuples. Saved JSON contains lists.
-    def bracket(pair):
-        return isinstance(pair, (list, tuple)) and tuple(pair) == (0x1c, 0x41000000)
-
-    require(record.get("unit") == "0xfed91000" and len(passes) == 2 and
-            all(len(rows) == 12 and bracket(rows[0]) and bracket(rows[-1]) for rows in passes),
-            "missing or changed include-all GSTS bracket")
-    status = sample.get("include_all", {}).get("sampled_status", {})
-    require(status.get("translation_enabled") is False and
-            status.get("interrupt_remapping_enabled") is False and
-            status.get("queued_invalidation_enabled") is False, "unexpected VT-d enable state")
+    require(record.get("unit") == "0xfed91000" and
+            isinstance(passes, (tuple, list)) and len(passes) == 2,
+            "missing include-all samples")
+    # Keep the GSTS diagnosis distinct from CAP, ECAP and RTADDR brackets.
+    for rows in passes:
+        require(isinstance(rows, (tuple, list)) and len(rows) == 12 and
+                all(isinstance(pair, (tuple, list)) and tuple(pair) == (0x1c, 0x41000000)
+                    for pair in (rows[0], rows[-1])), "missing or changed include-all GSTS bracket")
+    first, second = (pro112_peer.translation(rows)[0] for rows in passes)
+    # Compare the saved JSON types too. Numeric zero is not a decoded
+    # boolean and must not replace an explicit disabled status.
+    require(first == second and json.dumps(first, sort_keys=True) ==
+            json.dumps(sample.get("include_all"), sort_keys=True), "inconsistent include-all samples")
+    root = int(first["raw"]["RTADDR"], 16)
+    require(root and not root & 0xfff, "unexpected inherited pointer profile")
+    return root, first["capabilities"]
 
 
 def summarize(records):
     seen, intervals, exit_gaps, polls = set(), [], [], []
+    roots = set()
     profiles = {"0x10": 0, "0x11": 0}
     for r in records:
         session = r["sample"]["session"]
@@ -82,7 +89,8 @@ def summarize(records):
         for key in (PORT, CARD):
             require(not int(r["baseline"][key]["device_status"], 16) & 0x20,
                     "native pending")
-        check_isolation_samples(r)
+        root, capabilities = check_isolation_samples(r)
+        roots.add(root)
         profiles[r["baseline"][PORT]["device_status"]] += 1
         card = r["baseline"][CARD]
         # The Air pool_owned() status gate rejects bit 1 in this profile.
@@ -100,6 +108,13 @@ def summarize(records):
     # work, or a reset epoch. Never synthesize an admission token from them.
     return dict(sessions=len(seen), max_polls=max(polls), rp03_device_status=profiles,
                 gsts_brackets=2 * len(seen), interrupt_remapping_enabled_at_samples=False,
+                inherited=dict(distinct_root_register_values=len(roots),
+                               maximum_guest_address_bits=capabilities["maximum_guest_address_bits"],
+                               adjusted_guest_widths=capabilities["known_adjusted_guest_widths"],
+                               page_walk_coherent=capabilities["page_walk_coherent"],
+                               unsampled_registers=["IRTA", "IQA", "IQH", "IQT", "FSTS"],
+                               cold_install_eligible=False, cooperative_handoff_proven=False,
+                               prior_work_retired=False),
                 endpoint_msi_enabled_at_inventory=False, intx_masked_at_fence_checks=True,
                 exclusive_ownership_proven=False, interrupt_isolation_proven=False,
                 dma_isolation_proven=False, independent_stall_exit_proven=False,

@@ -1,5 +1,6 @@
 import unittest
 
+from haswell_vtd_capability_audit import OFFSETS, decode_sample
 from pro112_reset_audit import CARD, PORT, inventory, summarize
 
 
@@ -32,9 +33,10 @@ def record(session):
     baseline[CARD].update(pmcsr="0x4108", aer_uncorrectable="0x8000", aer_correctable="0x2000")
     baseline[PORT]["msi_enabled"] = False
     baseline[CARD].update(command="0x6", bus_master=True, msi_enabled=False, irq_pin=1, irq_line=0)
-    status = dict(translation_enabled=False, interrupt_remapping_enabled=False, queued_invalidation_enabled=False)
-    passes = [[[0x1c, 0x41000000]] + [[0, 0]] * 10 + [[0x1c, 0x41000000]] for _ in range(2)]
-    sample = dict(session=session, raw_samples=passes, include_all=dict(sampled_status=status))
+    values = (0x41000000, 0x10, 0xd20080, 0x20660462, 0xd20080, 0, 0xf010da, 0,
+              0, 0x12345000, 0, 0x41000000)
+    passes = [[list(row) for row in zip(OFFSETS, values)] for _ in range(2)]
+    sample = dict(session=session, raw_samples=passes, include_all=decode_sample(passes[0]))
     return dict(sample=sample, baseline=baseline, unit="0xfed91000",
                 dma_isolation="translation_disabled_at_samples",
                 fence=dict(command_before="0x0006", writes=1, held_until_exit_check=True, command_after="0x0402", attach=False,
@@ -123,7 +125,46 @@ class ResetAudit(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         summarize([r])
         for key in ("translation_enabled", "interrupt_remapping_enabled", "queued_invalidation_enabled"):
+            for value in (True, 0, None):
+                r = record("one")
+                r["sample"]["include_all"]["sampled_status"][key] = value
+                with self.assertRaises(ValueError):
+                    summarize([r])
+
+    def test_inherited_profile(self):
+        second = record("second")
+        sample = second["sample"]
+        for rows in sample["raw_samples"]:
+            rows[9][1] += 4096
+        sample["include_all"] = decode_sample(rows)
+        result = summarize([record("first"), second])["inherited"]
+        self.assertEqual(result["distinct_root_register_values"], 2)
+        self.assertEqual(result["maximum_guest_address_bits"], 39)
+        self.assertEqual(result["adjusted_guest_widths"], [48])
+        self.assertIn("IQT", result["unsampled_registers"])
+        for key in ("page_walk_coherent", "cold_install_eligible", "cooperative_handoff_proven",
+                    "prior_work_retired"):
+            self.assertFalse(result[key])
+
+    def test_changed_inherited_sample(self):
+        for i in (0, 1):
+            for j in range(12):
+                for field in (0, 1):
+                    r = record("one")
+                    r["sample"]["raw_samples"][i][j][field] ^= 4096
+                    with self.subTest(i=i, j=j, field=field), self.assertRaises(ValueError):
+                        summarize([r])
+        for status in (0, 0xc7000000, 0x40000000):
             r = record("one")
-            r["sample"]["include_all"]["sampled_status"][key] = True
-            with self.assertRaises(ValueError):
+            for rows in r["sample"]["raw_samples"]:
+                rows[0][1] = rows[-1][1] = status
+            r["sample"]["include_all"] = decode_sample(rows)
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                summarize([r])
+        for index, value in ((9, 0), (9, 0x12345001), (6, 0xf010db), (3, 0x20660262)):
+            r = record("one")
+            for rows in r["sample"]["raw_samples"]:
+                rows[index][1] = value
+            r["sample"]["include_all"] = decode_sample(rows)
+            with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 summarize([r])
