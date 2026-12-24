@@ -17,6 +17,15 @@ static void test_free(void *p) { if (p) live--; free(p); }
 #include <unistd.h>
 #include <stdio.h>
 int main(void) {
+    static const struct { const char *text; size_t index; } headers[] = {
+        {"@@ -0,0 +1 @@\n", 0}, {"@@ -59,0 +60 @@\n", 59},
+        {"@@ -59 +59,2 @@\n", 58}, {"@@ -3,2 +2,0 @@\n", 2}
+    };
+    for (size_t i = 0; i < sizeof(headers) / sizeof(headers[0]); i++) {
+        struct text_line header = {headers[i].text, strlen(headers[i].text)};
+        size_t index;
+        if (!parse_hunk_header(&header, &index) || index != headers[i].index) return 8;
+    }
     FILE *file = tmpfile();
     if (!file) return 1;
     for (unsigned i = 0; i < 20000; i++)
