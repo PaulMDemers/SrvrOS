@@ -35,10 +35,23 @@ static bool publish_entry(struct entry *e) {
     bool rw=e->volume->writable && !e->inode->protected;
     const struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|(rw?0755:0555),.nlink=2};
 
-    if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,rw?&e->inode->metadata:&dir);
-    bool ok=e->inode->link?vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size):
-               rw?vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&e->inode->metadata):
-               vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
+    bool ok;
+    if(e->volume->credential_mount && rw && !e->inode->link) {
+        /* Native inode numbers are local to this filesystem. Allocate the
+         * VFS identity in the boot range so a growing system cannot occupy
+         * a saved /work sidecar ID before the workspace is mounted. */
+        ok=e->inode->directory?vfs_register_boot_directory(e->path):
+           vfs_register_boot_file(e->path,e->inode->size,e,read_all,release);
+        if(!ok) return false;
+        struct vfs_metadata m=e->inode->metadata;
+        m.inode=vfs_lookup(e->path)->metadata.inode;
+        ok=vfs_set_metadata(e->path,&m);
+    } else {
+        if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,rw?&e->inode->metadata:&dir);
+        ok=e->inode->link?vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size):
+           rw?vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&e->inode->metadata):
+           vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
+    }
     if(!ok || e->owner) return ok;
     for(struct entry *a=e->volume->head;a && a!=e;a=a->next)
         if(a->inode==e->inode && a->owner)

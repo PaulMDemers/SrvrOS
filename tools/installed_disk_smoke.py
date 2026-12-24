@@ -401,7 +401,7 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
                             raise RuntimeError(f'Canonical command failed: {line}')
                         return response
                     work_device = 'ahci0p2' if reverse else 'ahci1p2'
-                    command(f'mount {work_device} /work', f'{work_device} on /work type=exfat'.encode())
+                    command(f'mount {work_device} /work', f'{work_device} on /work type=exfat mode=rw'.encode())
                     if workspace_lifecycle:
                         for hold in ('file', 'directory', 'cwd'):
                             # Each numbered boot starts with no lifecycle fixture.
@@ -416,7 +416,7 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
                             command('run /bin/sh -c sync', b'exited status=0')
                             command('unmount /work', b'exfat: unmounted /work')
                             command('run /bin/sysabi --workspace-system', b'workspace-lifecycle: verify PASS')
-                            command(f'mount {work_device} /work', f'{work_device} on /work type=exfat'.encode())
+                            command(f'mount {work_device} /work', f'{work_device} on /work type=exfat mode=rw'.encode())
                             command('run /bin/sysabi --workspace-verify', b'workspace-lifecycle: verify PASS')
                         command('run /bin/sh -c "rm /work/.namespace-lifecycle"', b'exited status=0')
                     command('run /bin/true', b'exited status=0')
