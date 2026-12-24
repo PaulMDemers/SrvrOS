@@ -1,5 +1,8 @@
 """Deterministic geometry, order and receipt tests. No host timings."""
 import unittest
+from unittest.mock import patch
+
+import pro121_flip_evidence as report
 
 from pro121_damage import STEPS, coverage, fixture
 from pro121_damage_trial import damage
@@ -62,6 +65,38 @@ class Shapes(unittest.TestCase):
                 self.assertEqual([p['first'] for p in row['pairs']].count('tiles'), 3)
                 self.assertEqual(len(row['pairs']), 6)
             self.assertEqual(levels[-1]['result'], 'already_whole' if name in ('rows','columns') else 'tiles')
+
+    def test_aligned_history(self):
+        whole = ((128, 8, 256, 16),)
+        for partial in ((1, 8, 256, 16), (128, 9, 256, 16), (128, 8, 255, 16), (128, 8, 256, 15)):
+            groups = [whole, whole+(partial,), whole, whole, (partial,), (), whole]
+            self.assertEqual(list(report.aligned_updates(groups)), [True, False, False, True, False, False, True])
+
+    def test_archive(self):
+        cache = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7], grants=0,
+                     gpu_visibility_verified=False, flip_allowed=False)
+        observed = dict(self.data, cache=cache)
+        args = ('session', {}, 'release', {'shapes': observed})
+        with patch.object(report, 'shapes_replay', return_value=observed):
+            result = report.shapes_evidence(*args)
+            self.assertEqual(result['selective_same_lines']['count'], 28)
+            self.assertEqual(result['aligned_selective']['count'], 24)
+            self.assertEqual(result['aligned_selective']['copied_bytes_saved'], 0)
+            self.assertEqual(result['fewer_lines']['count'], 595)
+            self.assertEqual(result['pressure_only']['count'], 8)
+            self.assertFalse(result['flip_allowed'] or result['continuous_exclusion_proven'])
+            choices = result['line_choice']
+            self.assertEqual(choices['whole']['count'], 90)
+            self.assertEqual(choices['selective']['count'], 138)
+            self.assertEqual(choices['whole']['wins'], 30)
+            with patch.dict(observed['measurements'][0], route='selective'), self.assertRaises(ValueError):
+                report.shapes_evidence(*args)
+            pair = observed['matched']['by_shape']['rows'][0]['pairs'][0]
+            for bad in (dict(first='hybrid'), dict(lines=256001), dict(tiles_saved_us=7)):
+                with patch.dict(pair, bad), self.assertRaises(ValueError):
+                    report.shapes_evidence(*args)
+            with patch.dict(observed, grants=1), self.assertRaises(ValueError):
+                report.shapes_evidence(*args)
 
     def test_order_effect(self):
         samples = [dict(row) for row in self.data['measurements']]

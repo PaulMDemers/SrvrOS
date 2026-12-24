@@ -14250,3 +14250,30 @@ contains the exact stage, evidence, guarded one-shot launcher and
 compare the reversed trace with `d870fe48f73f6717`. Report the paired
 results by shape before considering any switch. Native results pending.
 All work stays in private RAM with the inherited display unchanged.
+
+### 2026-12-24 · Tiles-first and matched shapes returned
+
+Release `9c3c012beb99385f` returned automatically from Help. The
+collector verified session `0006635bd52e1ec0-00`, all three cumulative
+snapshots, the installed trial, Ubuntu files, standard and recovery
+payloads and the empty one-shot selection. Unprivileged GRUB lookup
+warned again. The environment file confirmed `next_entry=`. The
+workspace added one session and only updated existing metadata.
+
+All 2,234 updates passed. The [matched results](macbookpro12-1-flip-evidence.md#native-matched-shape-result)
+show hybrid saved 4.47% on recorded geometry and 5.30% on fragmented
+updates, consistent with 4.42% and 5.23% in the opposite order. No
+universal area threshold emerged. Whole tiles won 90/90 matched
+comparisons where tracking saved no lines. Checking pending rectangle
+alignment offline identified 24 recorded opportunities without extra
+lines. Their aggregate advantage was under 0.6 ms in each boot before
+decision overhead. No change to the desktop policy.
+
+Both private buffers remained unbound, all 8,320 shadow entries were
+restored and all six allocations returned. No GPU wake, writes,
+retirement, reset, VT-d activation or changes to PSR, USB timing or
+scheduling. Both SSD engines were running with no commands in flight
+in both samples. Wi-Fi stayed fenced. The offline review now verifies
+15 distinct boots with zero grants. Device visibility, reader retirement
+and continuous ownership remain unproven.
+All 54 related offline replay and refusal tests passed.

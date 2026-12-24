@@ -10,7 +10,7 @@ from intel_display_capture import pro121_page, pro121_session
 from pro121_exclusion import coverage
 from pro121_balance_trial import distribution, replay_logs as balance_replay
 from pro121_cache_trial import replay_logs as cache_replay
-from pro121_damage import RECORDED, STEPS as DAMAGE_STEPS
+from pro121_damage import RECORDED, STEPS as DAMAGE_STEPS, fixture as damage_fixture
 from pro121_damage_trial import replay_logs as damage_replay, summary as damage_summary
 from pro121_held_trial import replay_logs as held_replay
 from pro121_hybrid_trial import replay_logs as hybrid_replay
@@ -20,6 +20,8 @@ from pro121_efi_report import FILES, verify_snapshots
 from pro121_queue_review import compare, review_logs
 from pro121_reader_report import replay as reader_replay
 from pro121_select_trial import CASES, replay_logs as select_replay
+from pro121_shapes import CASES as SHAPE_CASES, ROUNDS, TOTAL as SHAPE_STEPS
+from pro121_shapes_trial import replay_logs as shapes_replay
 
 # Pin the cumulative exit snapshots from this review independently of the
 # workspace manifest. A new profile or new evidence needs a separate review.
@@ -30,6 +32,7 @@ CAPTURES = {
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'publish': ('20b7a3f05bfc12c0', '4830e35fff2121dd55d53b48da164da251a5c823cda5628f36fe979d417c8de5'),
+    'shapes': ('9c3c012beb99385f', '3b1d6b3cade5e904ce6218599f124bae324ee9fca954b17089994b722431839d'),
     'damage': ('d870fe48f73f6717', 'e3c52106a5fa5f97da203d1393e517a56f8bcc8f628aff0435171e6c829697f5'),
     'hybrid': ('7ccfd60833f6eb64', '4179be83d92371289817c2f360536c21c569c8d047d8333adbf88378f3eafced'),
     'paths': ('ac4aeecf98cb8298', '0ef5da20390efa4e10f749c4b4340c7c9c022671ec189a75edd1feaf736acaeb'),
@@ -41,7 +44,7 @@ CAPTURES = {
 }
 
 
-PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths', 'hybrid', 'damage')
+PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance', 'paths', 'hybrid', 'damage', 'shapes')
 PAIR_PROFILES = ('fourth', *PASSIVE_PROFILES, 'held', 'pat')
 
 
@@ -164,8 +167,55 @@ def flush_summary(observed, saved, expected_steps):
 
 def damage_evidence(session, logs, release, receipt):
     result = flush_summary(damage_replay(session, logs, release), receipt.get('damage'), 2*DAMAGE_STEPS)
+    return trace_evidence(result, tiles_first=False)
+
+
+def shapes_evidence(session, logs, release, receipt):
+    result = flush_summary(shapes_replay(session, logs, release), receipt.get('shapes'), SHAPE_STEPS)
+    result['line_choice'] = line_choice(result['matched'])
+    return trace_evidence(result, tiles_first=True)
+
+
+def line_choice(matched):
+    """Score the no-line-saving rule offline. Omit the two existing full routes."""
+    choices = {'whole': [], 'selective': []}
+    cases = [case for levels in matched['by_shape'].values() for case in levels]
+    if len(cases) != SHAPE_CASES or matched['policy_changed']:
+        raise ValueError('unexpected matched replay')
+    for case in cases:
+        pairs = case['pairs']
+        if len(pairs) != ROUNDS or sorted(p['first'] for p in pairs) != ['hybrid']*3+['tiles']*3:
+            raise ValueError('unbalanced shape comparison')
+        if case['result'] == 'already_whole':
+            continue
+        for p in pairs:
+            if not 0 < p['lines'] <= 64*p['tiles'] or p['tiles_saved_us'] != p['hybrid_us']-p['tiles_us']:
+                raise ValueError('inconsistent matched pair')
+            if p['lines'] == 64*p['tiles']:
+                choices['whole'].append(p['tiles_saved_us'])
+            else:
+                choices['selective'].append(-p['tiles_saved_us'])
+    if sum(map(len, choices.values())) != (SHAPE_CASES-2)*ROUNDS:
+        raise ValueError('unexpected full route count')
+    return {policy: dict(count=len(deltas), wins=sum(d > 0 for d in deltas), ties=deltas.count(0),
+                         saved_vs_other_us=sum(deltas), lost_on_misses_us=-sum(d for d in deltas if d < 0))
+            for policy, deltas in choices.items()}
+
+
+def aligned_updates(groups):
+    """Conservative, per-slot estimate without scanning line masks."""
+    aligned = [True, True]
+    for i, group in enumerate(groups):
+        if any(x%128 or w%128 or y%8 or h%8 for x, y, w, h in group):
+            aligned = [False, False]
+        yield aligned[i%2]
+        aligned[i%2] = True
+
+
+def trace_evidence(result, *, tiles_first):
     rows = result['measurements']
-    pairs = list(zip(rows[:DAMAGE_STEPS], rows[DAMAGE_STEPS:]))
+    a, b = rows[:DAMAGE_STEPS], rows[DAMAGE_STEPS:2*DAMAGE_STEPS]
+    pairs = list(zip(b, a) if tiles_first else zip(a, b))
     for i, (h, t) in enumerate(pairs):
         if (h['index'] != i or t['index'] != i or h['slot'] != i%2 or t['slot'] != i%2 or
                 h['route'] not in ('full', 'selective') or t['route'] != 'tiles' or h['lines'] > t['lines']):
@@ -179,6 +229,13 @@ def damage_evidence(session, logs, release, receipt):
     # Keep the last drain, stress cases and pattern restoration outside the trace.
     result['fewer_lines'] = damage_summary([(h, t) for h, t in recorded if h['lines'] < t['lines']])
     result['same_lines'] = damage_summary([(h, t) for h, t in recorded if h['lines'] == t['lines']])
+    result['selective_same_lines'] = damage_summary(
+        [(h, t) for h, t in recorded if h['route'] == 'selective' and h['lines'] == t['lines']])
+    aligned = [(h, t) for (h, t), whole in zip(recorded, aligned_updates(damage_fixture()[:RECORDED]), strict=True)
+               if whole and h['route'] == 'selective']
+    if any(h['lines'] != t['lines'] for h, t in aligned):
+        raise ValueError('aligned decision would copy extra lines')
+    result['aligned_selective'] = damage_summary(aligned)
     result['pressure_only'] = damage_summary(pairs[RECORDED+1:-2])
     return result
 
@@ -381,7 +438,7 @@ def audit(root):
             decode = {'cache': cache_evidence, 'publish': publish_evidence,
                       'select': select_evidence, 'balance': balance_evidence,
                       'paths': paths_evidence, 'hybrid': hybrid_evidence,
-                      'damage': damage_evidence}[profile]
+                      'damage': damage_evidence, 'shapes': shapes_evidence}[profile]
             evidence = decode(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile in ('held', 'pat'):

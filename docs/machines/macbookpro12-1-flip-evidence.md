@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The fourteen-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The fifteen-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `shapes-9c3c012beb99385f`, session `0006635bd52e1ec0-00` | [Tiles-first and matched replay](#native-matched-shape-result) checked 2,234 updates. | Private CPU updates only. No universal screen-area threshold. |
 | `damage-d870fe48f73f6717`, session `0006635b5a15e5eb-00` | [Recorded desktop replay](#native-recorded-damage-result) on both slots. All 1,272 updates checked. | Hybrid ran first. Separate synthetic stress cases. No live presentation. |
 | `hybrid-7ccfd60833f6eb64`, session `0006635a117e873b-00` | [Hybrid CPU timings](#native-hybrid-update-result) include six additional slot transitions. | No scanout from either private buffer. |
 | `paths-ac4aeecf98cb8298`, session `0006635977f0b42b-00` | [Complete CPU update timings](#native-complete-update-result) include tracking, copying and flushing. | Both images unbound. No live presentation or GPU readback. |
@@ -1449,3 +1450,72 @@ python3 tools/pro121_defer_smoke.py "$release" --shapes
 # After collecting the native session
 python3 tools/pro121_shapes_trial.py --replay "$session" "$release"
 ```
+
+### Native matched shape result
+
+The Pro completed all 2,234 updates and released all six allocations.
+It reached Help and returned automatically. The 262,144-byte limit
+preserved all three snapshots. The USB archive and the Ubuntu and
+SrvrOS recovery files verified.
+
+Hybrid saved 170,060 µs over 625 recorded updates with tiles first
+(4.47%, previously 4.42%). Median savings stayed at 243 µs per
+update. For the 145 fragmented updates the savings were 32,688 µs
+(5.30%, previously 5.23%). The replay saved 191,602,304 copied bytes
+in each order. Both boots measured CPU work on unbound private RAM.
+
+The table shows median time saved by whole tiles in µs for an update
+and its catch-up together. Positive values favor whole tiles. Negative
+values favor selective copying. Each cell covers six paired comparisons.
+A single 100% rectangle already takes the whole-tile path in hybrid mode.
+
+| Screen coverage | Top rectangle | Left rectangle | Eight bands | Eight strips |
+| ---: | ---: | ---: | ---: | ---: |
+| 75% | +37 | +48 | -259.5 | -6774 |
+| 80% | +43.5 | +52.5 | +46 | -5552.5 |
+| 85% | +51.5 | +61 | -995 | -3874.5 |
+| 90% | +51.5 | +59.5 | -624.5 | -1606 |
+| 92.5% | +49 | -614.5 | -1157 | -571.5 |
+| 95% | +49 | +57.5 | -245.5 | +347 |
+| 97.5% | +81 | -596.5 | -792 | +149.5 |
+| 98.75% | -24 | -215.5 | -352 | +156 |
+| 99.375% | +11.5 | -49 | -84.5 | -34 |
+| 100% | already whole | already whole | +54.5 | +76.5 |
+
+The 99.375% top rectangle split by order (−3 and +17 µs). All
+other partial cases agreed in the two order medians. Eight strips
+switched back to selective at 99.375% after favoring tiles at 95,
+97.5 and 98.75%. At 95%, the stripes touched 4,000 tiles and the
+bands 3,840, although each needed 243,200 lines per slot. Even with
+identical line and tile totals at 97.5%, columns and bands favored
+selective while strips favored whole tiles. Neither screen area nor
+tile density alone captures this difference. The paired data support
+no lower continuous cutoff for either rectangle and only 100% for
+the two eight-piece shapes.
+
+**Candidate for a diagnostic fast path.** For one slot, consider
+whole tiles when every touched tile needs all 64 cache lines. Across
+the 228 pairs where the hybrid method actually used line tracking,
+this condition held 90 times. Tiles won all 90, saving 5,000 µs
+combined. For the other 138 pairs, selective won 115. Of the 23
+exceptions, 18 came from the three strip coverages above. Keep
+these exceptions in the next comparison.
+
+On recorded geometry, selective won 595/595 when it saved lines
+(previously 593 wins and one tie). With equal line counts and
+excluding the two existing full routes, tiles won 27/28 (previously
+23 wins and one tie). Substituting those 28 measured tile times
+would save only 574 µs across the entire trace, previously 246 µs.
+An extra scan costing even 1 µs per recorded update would exceed
+both savings. Test a cheap sufficient condition during damage
+tracking before changing policy. This offline comparison excludes
+the cost of making that decision and supplies no GPU permission.
+
+The offline `aligned_selective` check keeps one flag per slot. An
+unaligned rectangle clears both flags. Consuming a slot resets only
+its own flag. Exact 128 × 8 alignment of every pending rectangle
+identified 24 of the 28 equal-work updates with zero extra lines
+on both boots. Four other unions filled complete tiles despite
+individual unaligned inputs. The 24 substitutions would save 530 µs
+with tiles first and 178 µs with hybrid first, before overhead.
+Keep the existing full-repaint shortcut and selective default for now.
