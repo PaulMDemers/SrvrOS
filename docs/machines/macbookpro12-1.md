@@ -13682,3 +13682,17 @@ activation. No production timing changes. The next investigation is the
 read-only access and cache policy needed for the Broadwell graphics PAT
 registers. The CPU cache observations alone cannot establish GPU pixel
 visibility, continuous exclusion or reader retirement.
+
+### 2026-12-23 · Broadwell cache register qualification scope
+
+Starting from e691eecc3 on the device branch after collecting the held
+trial. Reviewed origin/main 894b2c67f and open device work including
+#672, #671 and #669. Keep this checkout's matched gitlinks. Review
+Intel's Broadwell register definitions and Linux i915 wake and cache
+policy. Scope is the Pro-only early diagnostic, synthetic register and
+cache tests, isolated boot recipe, VM refusal, replay and documentation.
+Require the same held-pair checks. No GPU writes beyond the already
+bounded cooperative wake handshake, no extra MMIO aliases, GPU mapping
+changes, submission, reset, retirement, PSR changes, VT-d, scheduler or
+USB changes, SSD operations or Wi-Fi activation. Stop before installation
+and physical reboot.
