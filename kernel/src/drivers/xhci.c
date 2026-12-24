@@ -129,6 +129,7 @@ static struct usb_counts *worker_pass;
 #define XHCI_TRB_TYPE_DATA_STAGE 3
 #define XHCI_TRB_TYPE_STATUS_STAGE 4
 #define XHCI_TRB_TYPE_ADDRESS_DEVICE 11
+#define XHCI_ADDRESS_BSR (1u << 9)
 #define XHCI_TRB_TYPE_CONFIGURE_ENDPOINT 12
 #define XHCI_TRB_TYPE_EVALUATE_CONTEXT 13
 #define XHCI_TRB_TYPE_RESET_ENDPOINT 14
@@ -1950,7 +1951,7 @@ static bool wait_transfer_completion(struct xhci_device *d,uint64_t *completion_
     /* The poll cap expired in 0.84-0.91 s on the Air. Share one
      * five-second window across deferred boot descriptor reads. Keep
      * the ordinary cap for all other transfers and as a clock watchdog. */
-    bool timed=d->retry_full_descriptor && !d->control_success &&
+    bool timed=d->retry_full_descriptor && d->addressed && d->control_success==1 &&
         !hotplug_enumerating && timer_reference_ready();
     uint64_t last=0,stalled=0;
     if(timed) {
@@ -2415,7 +2416,7 @@ static bool setup_address_input_context(struct xhci_device *device) {
     return true;
 }
 
-static bool address_device(struct xhci_device *device) {
+static bool enable_device_slot(struct xhci_device *device) {
     uint32_t tt;
     if(!device_tt_context(device,&tt))return false;
     uint64_t slot = 0;
@@ -2434,16 +2435,29 @@ static bool address_device(struct xhci_device *device) {
     xhci.last_slot_id = slot;
     xhci.dcbaa[device->slot_id] = device->output_context_phys;
 
+    return true;
+}
+
+static bool send_address_command(struct xhci_device *device,bool block_set_address) {
     if(!setup_address_input_context(device))return false;
+    /* After the address-zero read the first three TRBs are consumed.
+     * Never point the controller back at the completed request. */
+    if(device->ep0_enqueue) {
+        uint64_t next=device->ep0_ring_phys+device->ep0_enqueue*sizeof(struct xhci_trb);
+        context_write32(device->input_context,2,2,(uint32_t)next|device->ep0_cycle);
+        context_write32(device->input_context,2,3,(uint32_t)(next>>32));
+    }
     struct xhci_trb command = {
         .parameter_low = (uint32_t)device->input_context_phys,
         .parameter_high = (uint32_t)(device->input_context_phys >> 32),
         .status = 0,
-        .control = (XHCI_TRB_TYPE_ADDRESS_DEVICE << 10) | ((uint32_t)device->slot_id << 24),
+        .control = (XHCI_TRB_TYPE_ADDRESS_DEVICE << 10) | ((uint32_t)device->slot_id << 24) |
+                   (block_set_address?XHCI_ADDRESS_BSR:0),
     };
     if (!submit_command_trb(&command, XHCI_TRB_TYPE_ADDRESS_DEVICE, 0)) {
         return false;
     }
+    if(block_set_address)return true;
     device->addressed = true;
     xhci.addressed_devices++;
     /* Address Device completes SET_ADDRESS, but the device still needs its
@@ -2456,6 +2470,10 @@ static bool address_device(struct xhci_device *device) {
         return false;
     }
     return true;
+}
+
+static bool address_device(struct xhci_device *device) {
+    return enable_device_slot(device) && send_address_command(device,false);
 }
 
 /* Pro12,1 run 921394b7727d2164 verified Type 4 contacts and button frames.
@@ -4450,6 +4468,20 @@ static bool probe_hub_port(struct xhci_device *hub,uint8_t port,bool retry) {
     /* Retire immediately. Only the parent and port survive the first
      * scan. Other disks can use the old software record and slot. */
     if(!retry && retire_unanswered_prefix(child))hub->boot_retry_ports|=1u<<port;
+    if(retry && !child->addressed) {
+        /* A default-address child must not answer another port's setup.
+         * Disable only the unchanged downstream connection, never power.
+         * Leave changed ports to the hotplug worker. */
+        if(boot_retry_path_live(hub) && hub_get_port_status(hub,port,&status) &&
+           status==child->hub_port_status)
+            (void)hub_clear_port_feature(hub,port,USB_FEATURE_PORT_ENABLE);
+        if(child->slot_id && !xhci_retire_slot(child->slot_id))return false;
+        unsigned budget=4;
+        if(!reclaim_device_pages(child,&budget)) {
+            xhci.routed_devices--;
+            zero_bytes(child,sizeof *child);
+        }
+    }
     return false;
 }
 
@@ -4802,6 +4834,39 @@ static bool update_ep0_packet(struct xhci_device *device) {
     return true;
 }
 
+/* Only the deferred boot pass runs this sequence, with all other
+ * enumeration stopped. BSR creates EP0 without sending SET_ADDRESS.
+ * Ask for one high-speed packet and require a complete device descriptor
+ * plus a successful Status stage. Check the path again before resetting. */
+static bool retry_address_device(struct xhci_device *d,uint8_t identity[18]) {
+    struct xhci_device *hub=device_by_slot(d->parent_slot_id);
+    if(hotplug_enumerating || d->speed!=3 || d->ep0_max_packet!=64 || !hub ||
+       !enable_device_slot(d))return false;
+    d->stage="default-descriptor";
+    struct usb_setup_packet request={.request_type=0x80,.request=USB_REQ_GET_DESCRIPTOR,
+        .value=USB_DESC_DEVICE<<8,.length=64};
+    int actual=-1;
+    uint64_t start=timer_monotonic_us();
+    bool read=send_address_command(d,true) &&
+        control_transfer_internal(d,&request,d->descriptor_buffer_phys,64,true,&actual);
+    const uint8_t *b=d->descriptor_buffer;
+    bool valid=read && actual==18 && b[0]==18 && b[1]==USB_DESC_DEVICE && b[7]==64;
+    console_printf("xhci: default descriptor slot=%u route=%x bytes=%u valid=%u elapsed_us=%u\n",
+        (uint64_t)d->slot_id,(uint64_t)d->route_string,(uint64_t)(read?actual:0),
+        (uint64_t)valid,timer_monotonic_us()-start);
+    if(!valid)return false;
+    copy_bytes(identity,b,18);
+    uint32_t status;
+    uint8_t port=d->hub_port_id;
+    d->stage="default-reset";
+    if(!boot_retry_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
+       !hub_port_live(hub,status) || status!=d->hub_port_status ||
+       !reset_connected_hub_port(hub,port,status,&status,0) || !wait_microframes(80) ||
+       !boot_retry_path_live(hub) || !hub_get_port_status(hub,port,&status) ||
+       status!=d->hub_port_status || device_removed(d))return false;
+    return send_address_command(d,false);
+}
+
 static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_length) {
     if (device == 0) {
         return false;
@@ -4812,7 +4877,9 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     }
 
     device->stage = "address";
-    if (!allocate_device_runtime(device) || !address_device(device)) {
+    uint8_t identity[18]={0};
+    if (!allocate_device_runtime(device) || !(device->retry_full_descriptor ?
+        retry_address_device(device,identity) : address_device(device))) {
         console_printf("xhci: enumerate port%u route=%x address failed\n",
             (uint64_t)device->port_id,
             (uint64_t)device->route_string);
@@ -4858,6 +4925,10 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     uint16_t encoded = device->speed == 4 ? 9 : device->ep0_max_packet;
     if (device->descriptor_buffer[0] != 18 || device->descriptor_buffer[1] != USB_DESC_DEVICE ||
         device->descriptor_buffer[7] != encoded) return false;
+    if(device->retry_full_descriptor && !bytes_equal(identity,device->descriptor_buffer,18)) {
+        console_printf("xhci: descriptor changed after address slot=%u\n",(uint64_t)device->slot_id);
+        return false;
+    }
     parse_device_descriptor(device);
     if(device->retry_full_descriptor) {
         uint64_t ended=started?timer_monotonic_us():0;

@@ -3695,9 +3695,15 @@ a host block device. Run the following variants individually after `make all`.
   two high-speed hubs to check a single startup retry after Disable Slot.
   The remaining root ports run before the retry. The fixture checks
   record reuse by a sibling, upstream replacement, loss of power and
-  disconnection. The retry reads all 18 bytes with high-speed `13fe:6300`
-  descriptors. When the reference clock is available, deferred first
-  reads share a five-second window for waiting beyond the poll limit.
+  disconnection. The retry sets Block Set Address on the fresh slot
+  and requests 64 bytes at address zero. The model returns 18 bytes
+  from the high-speed `13fe:6300` descriptor, with a short Data stage
+  followed by Status. It checks a second reset, the new EP0 dequeue
+  position, and identical descriptor bytes after address assignment.
+  A 17-byte response, timeout, changed port and changed descriptor
+  must not expose storage. When the reference clock is available,
+  deferred reads after address assignment share a five-second window
+  for waiting beyond the poll limit.
   The fixture checks a delayed reply, deadline expiry, a stalled clock,
   a short completion and an invalid packet size.
   A repeated timeout, connection change, missing disable completion,
