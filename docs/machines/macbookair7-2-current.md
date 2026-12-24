@@ -3,6 +3,22 @@
 Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 23 ordinary Home hotplug plan
+
+Test the installed Home release `ff9e010eff2c915d` at `d3f30f772` with
+the matched pins. This is a hardware test on the USB branch after
+`735241273`. Checked `origin/main` at `a26ab96ac` and open device work.
+Scope is Files, xHCI hub replacement, removable media and the local Air
+observer. Leave sleep, wireless selection and the camera work untouched.
+
+Can Files list fresh writable mounts after safe ejection and reconnection
+of each spare and each populated external hub? Keep the live workspace
+connected. Test the hub with the FAT12 and exFAT spares first. To test
+the opposite hub, relocate the unmounted workspace in Ubuntu between
+runs and confirm the new topology first. Stop on missing, busy or failed
+media. Use Return to console and check workspace logs, drive contents
+and unmounted filesystems after each pass.
+
 ## December 23 ordinary FAT12 writes
 
 **Ordinary Home saved an edit on the physical FAT12 stick and the edit
