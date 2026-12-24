@@ -18,6 +18,7 @@ static void *measured_malloc(size_t n) {
 #undef block_read
 #undef block_write
 #include <srvros/exfat_stream.h>
+#include "../kernel/src/fs/file_range.h"
 #include <srvros/syscall_numbers.h>
 /* Fault only the bounded sidecar proof allocation after this append has
  * changed media. Equality can skip COW, so a global allocation ordinal no
@@ -63,6 +64,39 @@ int main(int argc,char **argv) {
     assert(vfs_register_file("/ram-file",0,NULL,ram_read));
     assert(exfat_stream_open_read("/ram-file")==SRV_ERR_NOTSUP && !ram_reads);
     assert(exfat_stream_open_read("/absent")==SRV_ERR_NOENT);
+    if(!strcmp(argv[3],"range-fragment")) {
+        const char *path="/vol/fixture/input";
+        const struct vfs_node *node=vfs_lookup(path);
+        assert(node && exfat_range_supported(node) && node->size==7000);
+        struct file_cursor cursor={0};
+        unsigned char data[8192],expected[8192];
+        for (unsigned i=0;i<7000;i++) expected[i]=pattern(i);
+        assert(!exfat_range(node,&cursor,RANGE_READ,0,data,7000));
+        assert(!memcmp(data,expected,7000));
+        /* Partial sectors straddle a noncontiguous FAT boundary. */
+        memset(expected+4000,0x81,200);
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,4000,expected+4000,200));
+        memset(expected+6900,0x72,1292);
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,6900,expected+6900,1292));
+        assert(node->size==8192 && !exfat_range(node,&cursor,RANGE_READ,0,data,8192));
+        assert(!memcmp(data,expected,8192));
+        /* Grow through a stride change. A backwards seek into the warmed
+         * chain needs one FAT link and one data read, independent of EOF. */
+        static unsigned char extra[1024*1024];
+        memset(extra,0x4f,sizeof(extra));
+        assert(!exfat_range(node,&cursor,RANGE_WRITE,8192,extra,sizeof(extra)));
+        assert(!exfat_range(node,&cursor,RANGE_READ,256*4096,data,1) && *data==0x4f);
+        assert(cursor.stride==2);
+        uint64_t before=read_calls;
+        assert(!exfat_range(node,&cursor,RANGE_READ,255*4096,data,1) && *data==0x4f);
+        assert(read_calls-before<=2);
+        assert(!exfat_range(node,&cursor,RANGE_SHRINK,4010,NULL,0));
+        assert(node->size==4010 && !cursor.cluster);
+        assert(!exfat_range(node,&cursor,RANGE_READ,0,data,4010) && !memcmp(data,expected,4010));
+        assert(exfat_range(node,&cursor,RANGE_READ,4010,data,1)<0);
+        assert(exfat_unmount("/vol"));
+        puts("range-fragment PASS");close(fd);return 0;
+    }
     if(!strcmp(argv[3],"read-fragment") || !strcmp(argv[3],"read-zero") || !strcmp(argv[3],"read-alias") || !strcmp(argv[3],"read-nlink") || !strcmp(argv[3],"read-fault")) {
         bool alias=!strcmp(argv[3],"read-alias"), zero=!strcmp(argv[3],"read-zero");
         if(!strcmp(argv[3],"read-nlink")) {
@@ -73,7 +107,7 @@ int main(int argc,char **argv) {
             printf("nlink PASS\n");close(fd);return 0;
         }
         int64_t rh=exfat_stream_open_read("/vol/fixture/input");
-        if(alias) { assert(rh<0);printf("alias PASS\n");close(fd);return 0; }
+        if(alias) { assert(!exfat_range_supported(vfs_lookup("/vol/fixture/input")));assert(rh<0);printf("alias PASS\n");close(fd);return 0; }
         assert(rh>0);unsigned char bytes[8192];
         if(!strcmp(argv[3],"read-fault")) {
             const char *target=getenv("STREAM_READ_FAULT_OFFSET");assert(target);

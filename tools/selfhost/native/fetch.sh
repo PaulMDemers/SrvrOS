@@ -22,6 +22,7 @@ git submodule update --init upstream/cjson
 git submodule update --init upstream/linenoise
 git submodule update --init upstream/zlib
 git submodule update --init upstream/lua
+git submodule update --init upstream/awk
 cd /out/ports/upstream/cjson
 git rev-parse HEAD
 cd /out/ports/upstream/linenoise
@@ -29,6 +30,8 @@ git rev-parse HEAD
 cd /out/ports/upstream/zlib
 git rev-parse HEAD
 cd /out/ports/upstream/lua
+git rev-parse HEAD
+cd /out/ports/upstream/awk
 git rev-parse HEAD
 cd $work
 git clone --revision=3a0526b700e356f0eac1b71a77697b3fd1c707a3 https://github.com/limine-bootloader/limine-protocol.git protocol

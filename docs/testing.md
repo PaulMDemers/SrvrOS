@@ -23,15 +23,29 @@ Use `python3 tools/test_devkit_metadata.py --full` to check the FAT,
 bitmap and inode layout on temporary 1 GiB developer and 1.5 GiB checkout volumes.
 
 Run `tools/host-env.sh make smoke-portkit SELFHOST_KVM=1` with a current
-`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test compiles and loads a self-contained module, checks a long
+`SELFHOST_USB_IMG` and a fresh `PORTKIT_EVIDENCE`. The offline test checks a standalone
+module, sibling imports and explicit global exports. It drives the
+[interactive C debugger](../tools/srvrdbg/README.md) on both boots, checks a long
 compiler argument list, and installs
 12,000 empty files on a disposable exFAT workspace, exercises /dev/null,
 writes and truncates a 24 MiB file, and uses a generated dependency file
 to rebuild a C program after changing its header. Check both boots, the
 persisted executable and the full output bytes. Use `make test-native-modules` for the
-Linux x86-64 loader and cross-link checks. Use
+Linux x86-64 loader and cross-link checks. Set `PORTKIT_GNU_DISK` to a
+guest-built developer volume with GCC and Binutils for a second module
+test. It copies only cc1, gas and gld from that file into the test
+volume, builds the GCC driver in the guest and repeats the GNU module
+load after reboot. The debugger host suite
+is `python3 tools/srvrdbg/test_host.py`. The firmware diagnostic test
+is `python3 tools/test_native_usb_boot.py`. For USB boot only, an explicit
+OVMF missing USB entry and no boot device before the loader can trigger
+one new launch. The first evidence is kept in `firmware-attempt-1`.
+Data-disk errors, loader failures, guest timeouts, private serial tests
+and USB destination trials do not qualify for automatic retries. Use
 `make smoke-git-selfhost-single` for the one-volume version of the live
 GitHub test below. Its boot image needs the larger exFAT file capacity.
+The [live package tests](../tools/portkit/README.md#tests-from-the-srvros-checkout)
+cover the package catalog, installation and offline use on one volume.
 
 For the [Git HTTPS client](git-https.md), run `python3 tools/test_git_https.py`
 on Linux and `tools/host-env.sh make smoke-git-https SELFHOST_KVM=1` with
@@ -45,7 +59,7 @@ The [live GitHub source build](git-https.md#building-srvros-from-github)
 is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
 with a self-hosted `SELFHOST_USB_IMG` containing `/fat/bin/git` and a
 new `GIT_SELFHOST_DIR`. Starting with two fresh exFAT volumes, the
-guest clones the published HEAD, seven matched gitlinks and three
+guest clones the published HEAD, eight matched gitlinks and three
 pinned upstream dependencies. It hashes the GCC, GDB and Python
 archives, builds the source preparation tool and rebuilds the USB image.
 Check both filesystems, project and submodule blobs, system trust and
@@ -438,10 +452,50 @@ python3 tools/a1466_rehearsal.py --qemu /ucrt64/bin/qemu-system-x86_64
 make a1466-emulator-smoke
 make libc-audit
 python3 tools/libc_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64
+make -j2 test-cxx-sdk   # Linux, static C++20, threads, TLS, RTTI and filesystem
+make -j2 test-node-cli  # Linux, pre-V8 CLI only
+make -j2 check-node-v8  # Linux host tools, SrvrOS archives and static SDK link
+make -j2 test-node-v8   # also run standalone JavaScript on Q35
+make -j2 test-dynamic-link  # SDK dlopen and startup dependencies
+make -j2 test-cxx-dynamic   # C++ unwinding, TLS and destructor order
+make test-event-queue       # targeted wakeups, ownership, retirement and coalescing
+make -j2 test-node-shebang  # workspace links, executable bins, lifecycle hooks and child processes
+make -j2 test-node-inotify  # Linux descriptors, Chokidar, readdirp and a native addon
+make -j2 test-node-watch    # native filesystem queue, recursive Node watches and stock report
+make -j2 test-node-events   # asynchronous file I/O and concurrent HTTP sessions
+make -j2 test-node-memory  # demand-zero pages, stack guards and two-process RSS
+make -j2 test-node-exceptions  # native C++ exceptions, workers and HTTP rollback
+make -j2 test-node-dynamic  # Node addons with transitive shared libraries
+make -j2 test-node-runtime  # Node startup, JavaScript and libuv on Q35
+make -j2 test-node-apps     # DNS, TCP, HTTP, file watching and exFAT readback
+make -j2 test-node-tls      # OpenSSL, HTTPS, WebCrypto and offline npm
+make -j2 test-node-npm      # online registry, lifecycle scripts and Node-API
+make -j2 test-node-npm-exec # global packages and npx, online and disconnected boots
+make -j2 test-node-frontend # ICU, npm ci and Vite development servers
+make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
+make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
+make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
+make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-incremental # TypeScript watch, stdio LSP, type-aware Oxlint and Vite edits
+make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
+make -j2 test-node-rolldown # Vite 8, Rolldown, Lightning CSS, React and TypeScript
+make -j2 test-node-scaffold # interactive npm init, npx and npm create from the public registry
+make -j2 test-node-gyp      # online install, guest compilation and WebSocket feed
+make -j2 test-node-cxx      # online install, guest C++17 addon, CSV and HTTP
+make -j2 test-node-registry # npm ci, two public C++ addons and MessagePack applications
+make -j2 test-node-sqlite   # native SQLite, static addon library and three cold boots
+make -j2 test-node-better-sqlite3  # registry install, guest C++ build and persistent orders
+make -j2 test-node-wal-host        # threaded SQLite and VFS checks on Linux
+make -j2 test-node-wal             # HTTP, QEMU crash and two recovery boots
+make -j2 test-node-large-wal       # shared growth and two WAL index regions
+make -j2 test-node-cached-wal      # database and WAL larger than guest RAM
+make -j2 test-node-mapped-wal      # demand paging and mapped SQLite fetches
+# Historical WSL runtime checks require the old build artifacts
 make node-unresolved-audit
 python3 tools/node_runtime_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64
 python3 tools/node_http_demo_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64 --skip-build
 python3 tools/node_express_demo_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64 --skip-build
+
 python3 tools/ports_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64
 python3 tools/uv_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64
 python3 tools/lua_smoke.py --qemu /ucrt64/bin/qemu-system-x86_64
@@ -648,9 +702,188 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   referrer objects, writes priority-preserving compile lists, and infers common
   V8 provider objects including generated Torque sources. It is a report tool
   rather than a QEMU harness.
-- `node_runtime_smoke.py`: boots QEMU with the stripped Node runtime exFAT image
-  produced by `make node-runtime-image`, runs `/fat/bin/node --version`, and
-  treats `v24.16.0` plus a clean process exit as the current executable Node
+- `make test-node-cli` runs the [Linux CLI checks](node-port.md#linux-cli-bootstrap)
+  on a freshly staged disk. The smoke waits for the monitor exit receipt for
+  the launched PID. The pre-V8 CLI cannot run application smokes.
+- `make check-node-v8` builds the [V8 toolsets](node-port.md#linux-v8-cross-build-m2),
+  checks archive contents and dependency paths, and links a standalone SDK
+  consumer. `make test-node-v8` runs the [standalone V8 checks](node-port.md#standalone-v8-in-qemu-m3)
+  in one Q35 guest. Require both isolates to pass in order, a syntax error
+  and a thrown error to exit 1, and the final expression to print `SRVROS`
+  and exit 0. See the [probe limitations](node-port.md#verification-and-limits).
+- `make test-node-runtime` boots a disposable Q35 guest with the
+  [integrated Node disk](node-port.md#integrated-node-runtime-m4). It checks
+  version reporting, arithmetic, an uncaught exception, module loading,
+  microtask order, immediates, timers, asynchronous file stat and shutdown.
+  Four concurrent JavaScript workers read their source, round-trip it
+  through gzip and wait for release before exiting with status zero.
+- `make -j2 test-dynamic-link DL_FLAGS=--kvm` checks the
+  [SDK loader](dynamic-linking.md) in a disposable Q35 guest.
+  `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
+  checks, loads two native addons in Node and verifies persisted invoices
+  over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs the [M35 suite](node-port.md#incremental-development-m35). It
+  checks compiler watch and project references, stdio language service
+  requests, type-aware Oxlint, Vite reload and React Fast Refresh.
+  Without Chromium it checks the guest edits and transformed HTTP output.
+- `make -j1 test-node-typescript NODE_APP_FLAGS=--kvm` runs the
+  [M34 suite](node-port.md#native-typescript-7-and-oxlint-m34). It checks
+  real compiler and linter diagnostics, fresh vanilla-ts and react-ts
+  workspaces, development servers, production builds and previews.
+- `make -j2 test-node-rolldown NODE_APP_FLAGS=--kvm` creates fresh Vite 8
+  applications and checks the native Rolldown and Lightning CSS packages,
+  development servers, builds and previews. See [M33](node-port.md#vite-8-with-native-rolldown-m33)
+  for the public registry, Linux toolchains and Chromium options.
+- `make -j2 test-node-fresh NODE_APP_FLAGS=--kvm` resolves the generated
+  TypeScript and React projects from their manifests through public npm,
+  checks the new lockfile and exercises Vite and native npm aliases.
+  See [M32](node-port.md#fresh-frontend-dependency-resolution-m32).
+- `make -j2 test-node-frontend-registry NODE_APP_FLAGS=--kvm` installs the
+  TypeScript and React projects over HTTPS with empty caches. It checks
+  registry downloads, native packages, production builds, servers and
+  an independent install without a lockfile. See the [M31 guide](node-port.md#direct-npm-installs-for-frontend-projects-m31)
+  for browser, disk and toolchain options.
+- `make -j2 test-node-react NODE_APP_FLAGS=--kvm` runs generated
+  TypeScript and React projects on Vite with native Rollup and esbuild.
+  Allow 2048 MiB guest RAM, registry access and the Linux toolchains
+  described in [M30](node-port.md#native-rollup-react-and-typescript-m30).
+  Add `--chromium /path/to/chrome` for interactive counter checks.
+- `make -j2 test-node-vite NODE_APP_FLAGS=--kvm` checks large Node
+  buffers, V8 heap limits, both esbuild services, Vue dependency
+  optimization and development and production HTTP responses. It uses
+  1792 MiB RAM, e2fsprogs, Python 3.11+, the Go module proxy and npm
+  registry. Add `--chromium /path/to/chrome` for browser checks.
+  See [M29](node-port.md#native-esbuild-and-vite-workflows-m29).
+- `make -j2 test-node-frontend NODE_APP_FLAGS=--kvm` exercises full
+  ICU, WebAssembly, the npm registry and locked dependency installation.
+  A second boot checks both Vite servers over HTTP and edits and restores
+  sources. Add `--chromium /path/to/chrome` to `NODE_APP_FLAGS` to
+  verify rendering, clicks, reload and Vue hot updates with a matching
+  ChromeDriver. Requires e2fsprogs and access to registry.npmjs.org.
+  See [M28](node-port.md#internationalization-and-frontend-development-m28).
+- `make -j2 test-node-scaffold NODE_APP_FLAGS=--kvm` drives readline,
+  npm init, npx install confirmation and Vite's selection menus on the
+  serial console. It downloads create-vite and create-vue, remounts
+  the ext2 workspace and runs npm test on the generated projects.
+  Requires e2fsprogs and access to registry.npmjs.org.
+  See [M27](node-port.md#interactive-project-creation-m27).
+- `make -j2 test-node-npm-exec NODE_APP_FLAGS=--kvm` boots disposable
+  disks with Q35 and 1536 MiB RAM. It installs semver globally and runs
+  JSON5 with npx from the public npm registry. A second boot with no
+  NIC checks offline reuse, npm exec, global command lookup and removal.
+  Requires e2fsprogs. See the [disk layout and commands](node-port.md#npm-exec-npx-and-global-packages-m26).
+- `make -j2 test-node-shebang NODE_APP_FLAGS=--kvm` runs the extended
+  `test-node-workspaces` target. It checks the [loader](../tools/shebang.c),
+  [links](../tools/links.c), two local npm workspaces, lifecycle hooks and
+  the bundled semver CLI offline. Requires e2fsprogs and a VirtIO-enabled
+  guest. The harness creates disposable exFAT and ext2 disks, remounts the
+  workspace, then runs Linux e2fsck and debugfs. See
+  [M25](node-port.md#shebangs-and-npm-lifecycle-scripts-m25).
+- `make -j2 test-node-inotify NODE_APP_FLAGS=--kvm` exercises the
+  [Linux API](../tools/inotify.c), Chokidar and readdirp over a 512-store
+  tree, and an SDK-linked native Node addon. The first run fetches two
+  integrity-pinned public npm archives. See [M23](node-port.md#linux-inotify-and-large-directory-trees-m23).
+- `make -j2 test-node-watch NODE_APP_FLAGS=--kvm` runs the
+  [SDK probe](../tools/watch.c), file and directory compatibility tests
+  and a two-process Node order importer. Linux checks the saved report
+  after QEMU exits. See [M22](node-port.md#native-filesystem-notifications-m22).
+- `make -j2 test-node-events NODE_APP_FLAGS=--kvm` verifies 96
+  concurrent HTTP clients, async positional reads and gzip responses.
+  It also runs the [event and file queue probe](../tools/events.c).
+  See [M21](node-port.md#event-delivery-and-asynchronous-io-m21)
+  to measure idle CPU against a saved M20 build.
+- `make -j2 test-node-memory NODE_APP_FLAGS=--kvm` runs the
+  [private memory probe](../tools/anonymous.c) and two Node processes
+  on a disposable VirtIO disk. Linux verifies the SQLite rows and gzip
+  report. See [M20](node-port.md#private-memory-and-guarded-stacks-m20)
+  for a paired run with a previous kernel and Node binary.
+- `make -j2 test-cxx-dynamic DL_FLAGS=--kvm` covers startup-linked
+  and runtime-loaded C++ libraries. `make -j2 test-node-exceptions
+  NODE_APP_FLAGS=--kvm` includes both probes and the
+  [native pricing application](node-port.md#c-exceptions-and-dynamic-tls-m19)
+  on a disposable 1 GiB guest. It checks concurrent workers, two HTTP
+  error responses and a successful commit with Linux SQLite readback.
+- `make test-node-apps` exercises the [mirror and journal](node-port.md#node-applications-m5)
+  with local DNS and TCP fixtures and an HTTP forward bound to host loopback.
+  The harness checks the responses, PID-specific statuses and the contents
+  of the disposable disk after QEMU shuts down. Run this separately from
+  other VM harnesses.
+- `make test-node-tls` runs the [HTTPS applications](node-port.md#openssl-https-and-npm-m6)
+  with ephemeral local certificates and the pinned npm tree. It checks both
+  TLS directions, certificate failures, package integrity, the offline CLI
+  and startup without entropy. Install the host OpenSSL CLI. Run separately
+  from other QEMU tests. Pass `NODE_APP_FLAGS=--kvm` for KVM acceleration.
+- `make test-node-npm` runs the [npm application](node-port.md#public-registry-and-native-addons-m7)
+  from an empty guest package cache with a 1 GiB VirtIO guest.
+  Allow QEMU DNS and HTTPS access to
+  registry.npmjs.org. It runs lifecycle scripts, loads a cross-built C
+  addon and checks the lockfile and report after shutdown. Run separately
+  from the other QEMU suites. Pass `NODE_APP_FLAGS=--kvm` for acceleration.
+- `make test-node-gyp` runs [guest compilation](node-port.md#building-addons-in-srvros-m8)
+  with 1,280 MiB, virtio-rng and a fresh exFAT copy. The host fetches
+  the pinned TinyCC archive once. Allow guest registry access. Run
+  separately with `NODE_APP_FLAGS=--kvm` for acceleration. The optional
+  host parser check is `node ports/srvros/node/linux/runtime/gyp/test.js`.
+- `make -j2 test-node-cxx NODE_APP_FLAGS=--kvm` runs the
+  [C++ addon test](node-port.md#c-native-addons-in-srvros-m9) in a
+  separate Q35 VM with 1,536 MiB. Install g++-15, static GNU runtime
+  archives, objcopy and dpkg-deb alongside the M8 tools. The build
+  downloads pinned Debian LLVM archives. The guest requires access to
+  the public npm registry. The test checks the native build, CSV report,
+  HTTP responses and exFAT files after shutdown.
+- `make -j2 test-node-registry NODE_APP_FLAGS=--kvm` runs the
+  [registry addon test](node-port.md#registry-addons-m10) with the M9
+  toolchain, a fresh 384 MiB disk and 1,792 MiB of guest RAM. Run it
+  separately with outbound guest DNS and HTTPS. It checks all seven
+  npm tarball transfers, two native builds, a MessagePack recorder,
+  HTTP requests and file contents after shutdown. The lockfile and
+  package sources must match the pinned inputs.
+- `make -j2 test-node-sqlite NODE_APP_FLAGS=--kvm` runs the
+  [stock ledger](node-port.md#native-sqlite-and-larger-addons-m11) offline
+  on three successive Q35 boots with 1,536 MiB each. It uses the M9
+  build tools and Python's SQLite deserialization and zlib support.
+  Test data stays on one disposable exFAT copy. Each boot includes
+  an independent host check of the database after the VM exits.
+- `make -j2 test-node-better-sqlite3 NODE_APP_FLAGS=--kvm` runs the
+  [orders workload](node-port.md#public-better-sqlite3-m12) on three
+  successive boots of one disposable disk. Use the M9 tools, M11
+  Python SQLite prerequisites, 1,792 MiB guest RAM and outbound DNS
+  and HTTPS. The first boot installs packages from the public registry
+  and builds the driver. The remaining boots test HTTP and read-only access.
+- `make -j2 test-node-wal-host` checks multiple SQLite connections,
+  threaded and multi-process contention and abrupt exit on Linux. Run
+  `make -j2 test-node-wal NODE_APP_FLAGS=--kvm` for [WAL and hot journal
+  recovery](node-port.md#shared-file-mappings-and-multiple-node-processes-m14).
+  The offline fixture uses 1536 MiB for two Node processes, 768 MiB for
+  each recovery guest and Python with SQLite
+  3.37 or newer. It forcibly kills the first VM after syncing two open
+  transactions. It operates only on a disposable copy of the test disk.
+- `make -j2 test-vmm-file-pages` checks that a first file access under
+  a process root preserves exact kernel PML4 equality and that a real
+  writable-bit change still fails validation. It also checks growable file backing, failure
+  rollback and supervisor page-table sharing on the host. Run
+  `make -j2 test-node-large-wal NODE_APP_FLAGS=--kvm` for the
+  [large SQLite archive](node-port.md#growing-shared-files-and-large-wal-workloads-m15).
+  The offline test uses a disposable 256 MiB disk and up to 2 GiB
+  of guest RAM. It requires Python SQLite 3.37 or newer.
+- `make -j2 test-node-cached-wal NODE_APP_FLAGS=--kvm` runs the
+  [warehouse service](node-port.md#bounded-file-io-and-page-caching-m16).
+  Both boots use a 1 GiB guest and a disposable 3 GiB VirtIO disk.
+  Allow 7 GiB of host workspace for the image and independent SQLite
+  checks. Run `make -j2 test-process-output test-syscall-io test-posix-heap`
+  for cache, scheduler admission and allocator coverage. Run
+  `make -j2 test-exfat-stream` for fragmented ranges and stream regressions.
+- `make -j2 test-node-mapped-wal NODE_APP_FLAGS=--kvm` runs the
+  [mapped warehouse](node-port.md#demand-paged-shared-file-mappings-m17)
+  with the same disk, RAM and host requirements. It requires SQLite
+  mapped fetches in both processes, writable eviction across fork,
+  a full WAL mapping and a cold read-only scan. Use the current bundled
+  SQLite library and VFS. Run `make -j2 test-user-fault test-process-output
+  test-process-private-lifecycle test-node-wal-host` for host coverage.
+- Historically, `node_runtime_smoke.py` booted QEMU with the full runtime image
+  produced by `make node-runtime-image`, ran `/fat/bin/node --version`, and
+  treated `v24.16.0` plus a clean process exit as the current executable Node
   milestone. It also supports alternate `--program` probes such as
   `/fat/bin/cxxprobe` and `/fat/bin/cxxstlprobe`, `--eval`, `--script-text`,
   repeated `--node-arg`, repeated `--expect`, and `--allow-boundary`.
@@ -1602,10 +1835,10 @@ sanitizers and guest evidence, and distinguishes modeled callbacks from real
 context switches and physical storage.
 
 
-`make test-process-service` also checks bulk protection and private-msync service
-windows, unsorted mapping records, coherent PTE/flags publication, sparse
-PROT_NONE reservations, inherited/foreign ownership, partial failure/retry and
-failed-mmap suffix rollback. The fixture checks operation counts and ownership,
+`make test-process-service` also checks bulk protection, region-based
+`msync` validation, unsorted mapping records, coherent PTE/flags publication,
+sparse anonymous reservations, inherited/foreign ownership, first-touch
+allocation failure and unmap retry. The fixture checks operation counts and ownership,
 not a hardware IRQ-latency deadline. `make test-futex-contracts` retains the
 protection-revocation regression against the private index-based update helper.
 
@@ -3693,6 +3926,13 @@ repeated silence, a rejected response, a changed peer and a late store
 to the pool. Each must stop before authentication.
 
 ### USB hot-plug and Files
+
+Run `make test-xhci` to replay the Air7,2 hub tree and the Air6,1
+dual-drive layout with modeled control transfers and controller events.
+Both startup and runtime insertion reach the SCSI transport boundary.
+The Air6,1 fixture checks separate routes for two identical SuperSpeed
+disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
+for Ubuntu launcher tests without attaching drives or modifying GRUB.
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
 The harness creates its own disks in a temporary directory. It never opens

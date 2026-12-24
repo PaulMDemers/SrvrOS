@@ -2,7 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/src/file_stream.c"
-static unsigned creates, opens, closes, appends;
+static unsigned creates, opens, closes, appends, notices;
+void process_watch_publish(const char *path,uint32_t kind,const char *to) {
+    assert(!strcmp(path,"x") && kind==SRV_WATCH_CREATE && !to);
+    notices++;
+}
 static int close_failure,close_busy,backend_error;
 static int64_t limit=65536;
 static uint64_t current_size, last_write;
@@ -30,7 +34,7 @@ int main(void){
     assert(file_stream_open(0,"x",false,0,10,20)==SRV_ERR_INVAL);
     assert(file_stream_open(1,"x",false,1,10,20)==SRV_ERR_INVAL);
     for(unsigned i=0;i<65;i++){int64_t t=file_stream_open(1,"x",true,0600,10,20);assert(t>0);h[i]=t;}
-    assert(file_stream_open(1,"x",true,0600,10,20)==SRV_ERR_MFILE && creates==65);
+    assert(file_stream_open(1,"x",true,0600,10,20)==SRV_ERR_MFILE && creates==65 && notices==65);
     assert(file_stream_append(2,h[0],data,1)==SRV_ERR_BADF);
     assert(file_stream_pread(1,h[0],data,1,0)==SRV_ERR_BADF);
     assert(file_stream_append(1,h[0],data,65537)==SRV_ERR_INVAL);

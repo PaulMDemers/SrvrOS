@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -850,10 +851,7 @@ int listen(int fd, int backlog) {
         socket->listening = 1;
         return 0;
     }
-    if (socket->port == 0) {
-        errno = EINVAL;
-        return -1;
-    }
+    /* A zero port delegates allocation to the kernel at listen time. */
     if (socket->listener_fd >= 0 && !socket->listening) {
         errno = EISCONN;
         return -1;
@@ -2634,6 +2632,12 @@ int srv_getaddrinfo_trace(const char *node,
     }
     if (node == 0 || (!numeric_only && node[0] == '\0')) {
         address.s_addr = 0;
+    } else if (!numeric_only && (!strcasecmp(node, "localhost") ||
+                                 !strcasecmp(node, "localhost."))) {
+        /* Never send the local host name to a network resolver. */
+        if (hints && hints->ai_family != AF_UNSPEC && hints->ai_family != AF_INET)
+            return EAI_FAMILY;
+        address.s_addr = htonl(INADDR_LOOPBACK);
     } else if (inet_pton(AF_INET, node, &address) != 1) {
         if (numeric_only) return EAI_NONAME;
         uint32_t resolved = 0;

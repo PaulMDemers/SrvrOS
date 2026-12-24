@@ -1,6 +1,284 @@
 # MacBookAir6,1 — local bring-up
 
+## Persistent kernel build cache
+
+Branch `device/macbookair6-1/persistent-build-cache` starts at `5ed78897e`
+after #737. Keep validated incremental kernel objects on the developer
+workspace between boots. Scope covers the guest build driver and launcher
+in `tools/developer`, host regression tests, the Q35 developer USB smoke
+test and guide. Reuse the existing dependency files and SHA-256 receipts.
+Check cold reuse, invalidation and recovery on disposable images only.
+
+### Q35 cache trial on December 24
+
+The host branch uses Apps `6815962d0`, Widgets `290014624` and Ports
+`63d048a28`. For the VM test, copy the confirmed offline slot A disk
+described below. Supply the three updated driver files in a test directory
+on that copy and copy them into the workspace from the guest. The VM ran
+with 3 GiB, KVM, one removable disk and no network. The checkout and
+embedded SDK remain those of the earlier trial.
+
+| Kernel command in the guest | Compiled | Reused | Seconds |
+| --- | ---: | ---: | ---: |
+| First build | 253 | 0 | 167.3 |
+| Repeat in RAM | 0 | 253 | 6.9 |
+| Second boot | 0 | 253 | 57.1 |
+| Append a comment to the staged workspace.c | 1 | 252 | 10.5 |
+| Third boot without the RAM edit | 1 | 252 | 60.0 |
+| Fourth boot | 0 | 253 | 48.1 |
+
+Times cover the build command only. The 5,529,448-byte kernel matched
+the original after the second and third boots. The 8,023,332-byte cache
+changed after the edit and returned to its original SHA-256 after the
+next boot. Sketch and the GCC receipt passed. All four sessions passed
+guest and offline exFAT checks and preserved the first 620 MiB. The saved
+test image has SHA-256
+`12deedd6171eab12bf65a4bd7b2a44764d4c163d7989b7144a6fb8f892e0d9ce`.
+
+On another disposable copy, `developer_usb_smoke.py --kvm --kernel --catalog`
+verified the 33 package receipts and tool probes, forced a clean build,
+compared the kernel across reboots, and checked single-source invalidation.
+The six `make test-developer-cache` cases passed, including malformed
+snapshots, failed compilation, failed linking and a failed rename.
+No physical drive was tested.
+
+## Single-drive development trial
+
+Branch `device/macbookair6-1/developer-usb` starts at `982163034`.
+Combine the guest-built UEFI payload and a copy of the native tools disk
+on one disposable GPT image. Exercise the existing USB workspace mount,
+native build and recovery across cold boots in QEMU. Keep the accepted
+physical media and Ubuntu recovery unchanged. Scope includes developer
+image tooling, the self-host workspace and USB writer, shell command
+lookup, native build scripts and VM tests.
+
+### Q35 trial on December 24
+
+The guest-built selector loaded recovery on a five-partition, file-backed
+USB disk. The single-stick session had no second drive or network. The
+saved native workspace used OS `aa65de743`, Apps `6815962d0`, Widgets
+`290014624` and Ports `96d317dd7`. The test staged the six hub-related
+inputs and nine development changes as a local overlay. The guest
+copied and compared them and edited the workspace status string. This
+was an offline checkout test, with host preparation of the initial disk.
+
+The guest staged 3,603 inputs and built a 208 MiB UEFI image. Both
+manifests matched the serial compilation records (253 kernel objects and
+134 userspace commands). The monitor verified the inactive slot before
+publishing the trial. On a disposable copy, damaging the ELF signature
+produced a Limine refusal. A cold boot then selected recovery and retained
+the workspace. The intact trial booted the edited kernel, committed
+slot A, and booted that slot again. Offline GPT, FAT and exFAT checks
+passed. Confirmed image SHA-256 was
+`a98cdeb1589b41b4ddc96dc9066b7190275e05491fc006de90ac785173ec2c9d`.
+
+Another disposable copy checked 33 installed package receipts and ran
+C, C++, GNU Binutils, GDB, Ninja, CMake, Python and Sketch tests. The
+kernel rebuilt 253, zero and one object respectively on a fresh pass,
+a repeat and a one-file change. An independent restart ran the saved
+executable and inspected the Sketch bundle. Normal development did not
+change the boot partitions. See [developer USB](../developer-usb.md)
+for the workflow. The evidence applies to QEMU only. Both physical sticks
+and Ubuntu recovery remain unchanged.
+
+## Attended USB boot through Ubuntu GRUB
+
+### Physical return on December 24
+
+The operator reported a successful build and write through the Genesys
+Logic SuperSpeed hub and clean tests booting each drive separately.
+The one-shot GRUB trial used launcher `8d583b1c9`. It booted the local
+self-hosting image with the five hub driver changes from `1d000c37b`
+and the corresponding TinyCC adaptation. The image SHA-256 was
+`289cca43116e797be0f35900e10c6eed86d70709748d593a3445359c4604af67`.
+This result applies to the trial build on this unit. Booting through
+the Apple Option picker remains unverified.
+
+Ubuntu matched the launch to a new boot ID. The original on hub port 4
+and the second stick on port 3 had exchanged Linux names. The second
+stick was blank across the write ranges before the trial. On return,
+both 121145344-sector sticks matched all 218,103,808 written bytes of
+the capacity-adjusted image, including both GPTs. Both FAT checks passed.
+The EFI loader, kernel, initramfs and Limine configuration on each drive
+matched the reference. The physical boot observations are the operator's.
+No guest serial capture was available. The GRUB selection cleared, the
+matching trial include was removed, Ubuntu remained first and both
+internal release manifests passed. Local evidence in `usb-hub-20261224`
+includes `20261224-013352-834169.json`, `return-013352-020243.json`
+and `post-return-check.log`.
+
+The launcher now identifies the two roles by serial and reports hub
+ports. Both sticks may be attached for collection. Only one matching
+EFI volume is allowed when starting a new trial.
+
+### Integrating the tested sources
+
+On base `7ee349d83`, commit `c107f1353` included the five driver inputs
+from Air7,2 and the matching TinyCC patch. The six file hashes matched
+the trial. Regenerating the SDK from that checkout produced the same
+3,601 input files byte for byte as the physically tested image. Pins were
+SrvrPorts `63d048a28`, SrvrApps `6815962d0` and SrvrUI `290014624`.
+The integration includes the controller model for each hub layout.
+The Air7,2 mount capacity and removable filesystem write work remains
+separate.
+
+The BIOS and UEFI image builds and the xHCI, storage and retirement
+host tests passed. The first QEMU hotplug run reached guest removal
+while QEMU still held its block node. After the harness waited for
+release, the unplug, hub, desktop and persistence checks passed.
+
+### Earlier attempt and rehearsal
+
+The December 24 Option-based launcher verified both drives but did not
+create a GRUB USB entry. The operator saw only the internal choices and
+returned to Ubuntu without confirming an external boot.
+
+The [updated launcher](../../tools/selfhost_pair_trial.py) was rehearsed
+with the installed Ubuntu GRUB EFI binary, the host's custom include and
+recovery menu snippets, a disposable environment block and an Ubuntu
+default marker in QEMU. Explicitly setting the GRUB root to the USB
+partition fixed a Limine missing-entry panic in this fixture. The
+one-shot boot reached the monitor with two virtual disks. The next boot
+selected the default marker. A missing disk produced a diagnostic.
+Manual selection with the guest-written second stick alone reached the
+monitor too. The live generated menu requires a privileged check from
+Ubuntu Terminal. No live one-shot was armed in this rehearsal.
+
 ## Self-hosted developer tools
+
+### GitHub rebuild and complete package checks
+
+SrvrOS `aa65de743` pins SrvrPorts `96d317dd7`, Apps `6815962d0` and
+widgets `290014624`. The December 23–24 Q35/KVM run used the two native
+development test branches. No physical disks were attached.
+
+A fresh GitHub transfer encountered interrupted streams. For the
+completed run, SrvrOS used a private copy of an earlier guest checkout
+and guest-built Git 2.56.1 from a read-only package disk. It fetched
+892,072 bytes for SrvrOS and 204,411 bytes for SrvrPorts, checked out
+the branch tips and cloned the new awk submodule. Both indexes matched
+HEAD. The host independently compared 12,105 files against Git blobs
+before and after the build and checked 117 protocol, bzip2 and XZ files.
+The TCP receive regression test reproduces a preemption race without
+the guard. Its connection to the interrupted transfers is unconfirmed.
+
+A separate offline boot used only the seed USB and checkout disk.
+The guest prepared the 3,601 SDK inputs, rebuilt TinyCC twice, compiled
+Git, curl, both Limine loaders, 253 kernel inputs and 134 userspace
+commands, and packaged the initramfs and USB image. The exported
+218,103,808 bytes have SHA-256
+`f6bc7fcfab27e7b834a0f90c78679f56ae0c41e59cd86d2ef4d96415bf4ad8c6`.
+The first offline attempt lacked entropy for curl startup. The QEMU
+launchers now supply virtio-rng even with networking disabled. All SDK
+files still match the reference after these launcher changes.
+
+That USB booted by itself, rebuilt an image with the same length and
+POSIX checksum (`1473644556`), and passed Terminal and Sketch checks.
+A separate boot without a data disk cloned cJSON, compared curl's
+download with the checkout and rejected an unrelated CA. One OVMF USB
+miss before Limine needed a retry. In 16 additional firmware trials
+alternating USB device order, 15 reached Limine. Enumeration remains
+intermittent. The harness saves the first failure and retries only the
+specific pre-loader miss once.
+
+The exported image passed the interactive C checkpoint, 12,083-file
+persistence and shared module probes across boots. The GNU module
+probe reused a previously guest-built compiler, assembler and linker.
+The TinyCC probe used the onboard compiler.
+
+The guest built GDB, Perl, Autoconf, Automake and CMake on separate
+test volumes. CMake compiled 85 units, generated Makefiles and ran the
+demo. For the combined check the host collected prior and new guest
+builds onto one test disk, verifying all 1,582 product hashes across
+33 receipts. The seven external source archives came from the existing
+cache. This run tested the installed set across boots. It did not
+compile every package from scratch in the same session.
+
+On the GitHub-built image the installed tools passed the
+[combined checks](../../tools/portkit/README.md). Ninja, CMake, Meson
+with Samurai, and Autotools generated or built working programs.
+GCC and G++ wrote executables to exFAT that ran again after reboot.
+GDB inspected local ELF symbols and disassembly, and addr2line resolved
+`probe.c:2`. The earlier intermittent compiler I/O error did not recur.
+The installed Git client cloned 2,742,567 bytes from GitHub, fetched
+a 52,694-byte update and fast-forwarded to the public cJSON tip.
+
+Finally, on a copy of the GitHub checkout, SrvrOS rebuilt the package
+manager and imported the verified products, receipts and seven archives
+from the read-only test disk. The guest checked all 33 receipts and
+verified all 33 sets of source inputs. The checkout and exported USB
+image remained unchanged. With just the USB and a private copy of
+that 14,003-file workspace, the complete installed suite passed again,
+including the C and C++ reboot checks, public GitHub update and guest
+and host exFAT checks.
+
+### Native development follow-up
+
+On December 23, [SrvrPorts #30](https://github.com/PaulMDemers/SrvrPorts/pull/30)
+merged at `8ff22f690`. [SrvrOS #732](https://github.com/PaulMDemers/SrvrOS/pull/732)
+merged at `a26ab96ac` with that pin, Apps `6815962d0` and widgets
+`290014624`. It includes the runtime and package browser fixes from
+SrvrOS #733. Tests used Q35/KVM with one guest per isolated staging
+directory and disposable disks. No physical device trial was run.
+
+Starting with a host-staged snapshot of those merged sources, SrvrOS
+compiled both compiler passes, the HTTPS clients, both Limine targets,
+253 kernel inputs and 134 userspace commands. The 208 MiB USB export
+had SHA-256 `84803cdfb2ec0540a428c85b166627302cfe5ee308c85d399a73b443dbd36ca7`.
+All 3,601 SDK inputs matched the independent source reference. The image
+booted offline through Terminal and Sketch. A boot without a data disk
+cloned cJSON, matched the license using curl and rejected an unrelated CA.
+
+The one-volume GitHub run started at `1d7e108ab` before the merge.
+After the dependencies finished, a fresh session fetched the eight
+changed files from GitHub at `a26ab96ac` with curl and checked their
+Git blob IDs. Its detached HEAD still identifies the original revision.
+The guest prepared all 3,601 SDK inputs. After shutdown all 11,603 files
+across the OS and matched submodules agreed with the merged trees, and
+the 117 additional protocol, bzip2 and XZ files matched their pins.
+The reassembled checkout passed guest and host exFAT checks. The
+complete image above came from the separate snapshot run.
+
+A separate guest build with the development ELF loader and TinyCC
+changes exported SHA-256
+`d8b7a46332fa685fc781099c8450e231271f8a7de5cb55f8170eb16c9c41276b`.
+OVMF missed the boot USB once before the loader started. The harness
+preserved the failed attempt and booted the same bytes on its single
+retry. The underlying enumeration problem remains open. New and
+reopened sessions loaded shared objects with function and data imports
+from TinyCC and GNU GCC/Binutils. The GNU probe reused the guest-built
+front end, assembler and linker from the earlier developer disk. The
+interactive C checkpoint demo and the 12,083-file persistence test
+passed on both boots. These programs use a statically linked loader.
+
+The live package catalog grew to 33 recipes. All source digests were
+checked on the host. Separate guest tests on selected source fixtures
+built Byacc, Awk, jq, M4 and Bison, then generated a parser after
+reboot. Python with SQLite and zlib, Samurai, Meson and Git with HTTPS
+shared one volume. On reboot the debugger stepped through Python code
+and Meson and Samurai rebuilt the demo. With a historical cJSON checkout
+as the tracking reference, the guest fetched 52,694 bytes from GitHub
+after a 2,742,567-byte clone and fast-forwarded to the remote tip.
+The Linux HTTPS fixture also passed with a pack over 128 MiB.
+
+The guest compiled GCC, G++, uClibc++ and Ninja. Unchanged copies of
+the volume taken after uClibc++ and again after Ninja passed fresh-boot
+receipt checks, a two-input C link and a C++ vector test. The latter
+also built and ran Ninja's example. The original intermittent
+temporary-file I/O error has no
+confirmed cause. The driver now identifies the operation and filename.
+
+The Python build exposed an off-by-one error for empty old ranges in
+unified diffs. The patch command has a host regression test. The recipe
+anchors the insertion on a context line for older images. Nested shells
+also ignored inherited PATH for command lookup. With the recipe search
+path refreshed on the existing image, Perl regenerated all four static
+extensions and passed its smoke test. Autoconf froze its macros and
+generated a working configure script. The shell startup change passed
+208 host checks and a TinyCC cross-link. These follow-up tests used
+separate package fixtures during development through SrvrOS
+`3613da445` and SrvrPorts `96d317d`. The two main branches still
+select the merged versions above.
 
 ### Native development foundation
 

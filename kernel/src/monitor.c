@@ -617,6 +617,7 @@ static void render_stress(void) {
 
 static void print_help(void) {
 #ifdef SRVROS_SELFHOST
+    console_write("developer workspace: workspace install | workspace commit (both unmount)\n");
     console_write("usbwrite <usbN> <512-byte sector count> ERASE  (blank removable drive only, see block)\n");
 #endif
     console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
@@ -963,7 +964,7 @@ static void command_unmount(const char *mountpoint) {
         console_write(usb_media_eject(mountpoint)?"eject: queued\n":"eject: device unavailable\n");
         return;
     }
-    if (streq(mountpoint, "/work") && workspace_active()) {
+    if (streq(mountpoint, workspace_mountpoint()) && workspace_active()) {
         workspace_unmount();
         return;
     }
@@ -984,10 +985,20 @@ static void command_workspace(char *args) {
     char *uuid = action ? next_token(&cursor) : NULL;
     if (!action || (streq(action, "status") && !uuid)) workspace_status();
     else if (streq(action, "mount") && uuid && !next_token(&cursor)) workspace_mount(uuid);
+#ifdef SRVROS_SELFHOST
+    else if (streq(action, "install") && !uuid) {
+        console_write(workspace_deploy(false) ? "developer: trial ready, reboot to test\n" :
+            "developer: installation failed or refused, check workspace status\n");
+    } else if (streq(action, "commit") && !uuid) {
+        console_write(workspace_deploy(true) ? "developer: trial committed\n" :
+            "developer: commit failed or refused, check workspace status\n");
+    }
+#endif
     else if (streq(action, "shell") && !uuid) {
-        if (!workspace_active() || !fs_is_writable("/work"))
+        if (!workspace_active() || !fs_is_writable(workspace_mountpoint()))
             console_write("workspace: mount a writable workspace first\n");
-        else process_run_elf_args("/fat/bin/sh", "--workspace /work/srvros-work");
+        else process_run_elf_args("/fat/bin/sh", streq(workspace_mountpoint(), "/out") ?
+            "--workspace /out/srvros-work" : "--workspace /work/srvros-work");
     }
     else if (streq(action, "sync") && !uuid) {
         if (!workspace_sync()) console_write("workspace: sync failed\n");

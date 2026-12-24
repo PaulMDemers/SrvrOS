@@ -64,10 +64,10 @@ bool vmm_copy_user_frame_extended_current(uint64_t root,uint64_t dst,const struc
     assert(stack->frames==32 && user==observation.user_fpu && kernel==&kernel_fpu && count==2);
     assert(pages[0].virtual_address==0x1000 && pages[1].virtual_address==0x2000);
     struct process *p=observation.process;struct process_user_thread *worker=observation.user_thread;
-    assert(n==10 && ex[0].address==(uint64_t)(uintptr_t)(worker?&worker->signal_state:&p->main_signal_state));
+    assert(n==PROCESS_MAX_USER_THREADS+2 && ex[0].address==(uint64_t)(uintptr_t)(worker?&worker->signal_state:&p->main_signal_state));
     assert(ex[0].length==sizeof(struct signal_thread_state));
     assert(ex[1].address==(uint64_t)(uintptr_t)p && ex[1].length==offsetof(struct process,main_signal_state));
-    for(size_t i=0;i<8;i++) {
+    for(size_t i=0;i<PROCESS_MAX_USER_THREADS;i++) {
         assert(ex[i+2].address==(uint64_t)(uintptr_t)&p->user_threads[i].signal_mask);
         assert(ex[i+2].length==16);
     }

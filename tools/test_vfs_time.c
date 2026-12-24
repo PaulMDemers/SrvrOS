@@ -259,7 +259,18 @@ int main(void) {
     check_path_index();
     for(uint64_t i=0;i<vfs_count();i++) assert(vfs_node_at(i) && vfs_node_at(i)->used);
     assert(!vfs_node_at(vfs_count()));
+    /* A reader paused after entry 1 must still reach every later odd
+     * entry when another thread removes earlier and intervening slots. */
+    uint64_t cookie=0;
+    const struct vfs_node *item;
+    do { item=vfs_next_node(&cookie);assert(item); } while(strcmp(item->path,names[1]));
     for(unsigned i=0;i<6000;i+=2) assert(vfs_unregister_path(names[i]));
+    for(unsigned i=3;i<6000;i+=2) {
+        item=vfs_next_node(&cookie);
+        assert(item && !strcmp(item->path,names[i]));
+    }
+    cookie=VFS_MAX_NODES;
+    assert(!vfs_next_node(&cookie));
     check_path_index();
     for(unsigned i=0;i<6000;i+=2) assert(vfs_register_file(names[i],3,NULL,read_test));
     assert(vfs_lookup("/test")==retained);

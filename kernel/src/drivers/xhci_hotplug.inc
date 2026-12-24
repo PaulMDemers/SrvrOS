@@ -95,6 +95,7 @@ static bool hotplug_root(unsigned i,uint64_t now) {
 static bool hotplug_hub(struct xhci_device *hub,uint64_t now) {
     if(!hub->present || !hub->hub_insertions || hub->removed || hub->control_failed ||
        hub->control_pending || hub->tt_cleanup_owner || now<hub->hub_insert_after)return false;
+    hub->hub_powering=false;
     for(unsigned port=1;port<=hub->hub_ports;port++) {
         if(!(hub->hub_insertions&(1u<<port)))continue;
         if(hotplug_child(hub,port)) {
@@ -104,22 +105,10 @@ static bool hotplug_hub(struct xhci_device *hub,uint64_t now) {
         }
         if(!drain_replacement_events() || hub->removed || hub->control_pending)return false;
         hub->hub_insertions&=~(1u<<port);
-        uint32_t status=0,route=child_route_string(hub->route_string,port);
-        if(route==UINT32_MAX || !hub_get_port_status(hub,port,&status))return true;
-        if(!(status&USB_HUB_PORT_CONNECTION)) {
-            clear_hub_port_changes(hub,port,status);
-            return true;
-        }
-        struct xhci_device *d=allocate_device_record();
-        if(!d || !reset_connected_hub_port(hub,port,status,&status,0))return true;
-        *d=(struct xhci_device){.present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
-            .hub_port_id=port,.speed=hub_status_speed(status),.hub_port_status=status,
-            .ep0_max_packet=default_ep0_packet_for_speed(hub_status_speed(status)),
-            .route_string=route,.slot_type=root_port_slot_type(hub->port_id)};
-        xhci.routed_devices++;
         hotplug_enumerating=true;
-        bool ok=enumerate_device(d);
+        bool ok=enumerate_hub_port(hub,port);
         hotplug_enumerating=false;
+        if(hub->control_failed)quarantine_subtree(hub);
         console_printf("usb-hotplug: hub=%u port=%u attached=%u\n",
             (uint64_t)hub->slot_id,(uint64_t)port,(uint64_t)ok);
         return true;
@@ -141,7 +130,14 @@ static void hotplug_step(void) {
         if(hotplug_retire(&xhci.devices[i]))return;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
-        if(d->media_pending && !d->removed) {
+        /* Workspace selection precedes the worker. In a bare monitor keep
+         * boot disks available for manual mounts until Files or usbmedia
+         * asks for them. Never adopt the active or parked workspace. */
+        if(d->boot_media && (workspace_active() || usb_media_requested())) {
+            d->boot_media=false;
+            d->media_pending=!workspace_references_disk(d->storage.block);
+        }
+        if(d->media_pending && !d->removed && !d->retiring && !d->slot_disabled) {
             d->media_pending=false;
             usb_media_insert(d->storage.block);
             return;

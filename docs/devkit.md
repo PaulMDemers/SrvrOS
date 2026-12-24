@@ -1,5 +1,8 @@
 # Persistent developer disk
 
+For the experimental single-drive setup with persistent tools and alternating
+system slots, see the [developer USB guide](developer-usb.md).
+
 Pair a UEFI [self-hosting image](selfhost.md) containing `/fat/bin/ar`
 and `/fat/bin/gmake` with one writable exFAT volume. The OS image
 is read-only. The additional drive holds editable sources, guest-built

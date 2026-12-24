@@ -16,7 +16,7 @@ const char *linenoiseHistoryGet(size_t index);
 #define LINE_MAX 256
 #define EXPANDED_LINE_MAX 512
 #define ARG_EXPANDED_MAX 512
-#define PATH_MAX_ENTRIES 8
+#define PATH_MAX_ENTRIES 32
 #define PIPELINE_MAX_COMMANDS 6
 #define SHELL_MAX_ALIASES 16
 #define SHELL_MAX_FUNCTIONS 16
@@ -1163,29 +1163,20 @@ static int resolve_command(char *out, size_t capacity, const char *command) {
         cli_copy(out, capacity, command);
         return 1;
     }
+    /* A package bin directory is usually a tree of symlinks. Resolve
+     * candidates directly and skip directories and non-executable files.
+     * Retain a denied candidate for status 126 if nothing else matches. */
+    char denied[CLI_PATH_MAX]={0};
     for (size_t i = 0; i < path_count; i++) {
-        if (!cli_join_path(out, capacity, path_entries[i], command)) {
+        struct srv_stat info;
+        if (!cli_join_path(out, capacity, path_entries[i], command) || srv_stat(out,&info)<0)
             continue;
-        }
-        for (uint64_t index = 0;; index++) {
-            char listed[CLI_PATH_MAX];
-            uint64_t size = 0;
-            long result = srv_list(index, listed, sizeof(listed), &size);
-            if (result <= 0) {
-                break;
-            }
-            if (cli_streq(listed, out)) {
-                (void)size;
-                return 1;
-            }
-        }
-        long fd = srv_open(out);
-        if (fd >= 0) {
-            srv_close((int)fd);
-            return 1;
-        }
+        if (info.type==0 && (info.mode&0111)) return 1;
+        if (!denied[0]) cli_copy(denied,sizeof(denied),out);
     }
-    return 0;
+    if (!denied[0]) return 0;
+    cli_copy(out,capacity,denied);
+    return 1;
 }
 
 static int glob_match(const char *pattern, const char *text) {
@@ -3825,27 +3816,33 @@ static void clear_path(void) {
 }
 
 static void set_path_list(const char *value) {
-    char work[LINE_MAX];
-    char *entry = work;
     clear_path();
-    cli_copy(work, sizeof(work), value);
-    for (char *cursor = work; ; cursor++) {
-        if (*cursor == ':' || *cursor == '\0') {
-            char done = *cursor;
-            *cursor = '\0';
-            entry = cli_trim(entry);
-            if (entry[0] != '\0' && path_count < PATH_MAX_ENTRIES) {
-                cli_copy(path_entries[path_count++], CLI_PATH_MAX, entry);
-            }
-            if (done == '\0') {
-                break;
-            }
-            entry = cursor + 1;
+    /* An inherited PATH can be longer than a shell input line. Never
+     * resolve a command against a truncated directory name. */
+    while (value && *value && path_count < PATH_MAX_ENTRIES) {
+        size_t length = strcspn(value, ":");
+        if (length && length < CLI_PATH_MAX) {
+            char entry[CLI_PATH_MAX];
+            memcpy(entry, value, length);
+            entry[length] = '\0';
+            char *directory = cli_trim(entry);
+            if (*directory) cli_copy(path_entries[path_count++], CLI_PATH_MAX, directory);
         }
+        value += length;
+        if (*value) value++;
     }
     if (path_count == 0) {
         cli_copy(path_entries[path_count++], CLI_PATH_MAX, "/fat/bin");
     }
+}
+
+static void initialize_path(void) {
+    const char *value = getenv("PATH");
+    if (!value) {
+        value = "/fat/bin:/:/fat";
+        setenv("PATH", value, 1);
+    }
+    set_path_list(value);
 }
 
 static void print_env(void) {
@@ -7011,9 +7008,7 @@ int main(int argc, char **argv) {
         shell_argc = 1;
     }
 
-    if (getenv("PATH") == 0) {
-        setenv("PATH", "/fat/bin:/:/fat", 1);
-    }
+    initialize_path();
     if (getenv("PS1") == 0) {
         setenv("PS1", "\\w $ ", 1);
     }

@@ -2,8 +2,15 @@
  * Bound compiler batches and archive updates to fit the live shell. */
 #define GIT "system/git/"
 #define CURL "system/curl/"
+#ifdef SRVRPORTS_GIT
+#define NETCC "/build/portkit-bin/cc"
+#define NETAR "/fat/bin/ar"
+#define GIT_RUNTIME " /build/devkit-alloc.o /build/devkit-stdio.o"
+#else
 #define NETCC "/build/sdk/net/cc"
 #define NETAR "/build/sdk/ar/ar"
+#define GIT_RUNTIME ""
+#endif
 #include "git-lists.h"
 
 static void archive_units(struct list *script,const char *lib,const char *prefix,int start,int end,int step)
@@ -138,7 +145,7 @@ static void prepare_git(void)
     add(&script,"$cc -o git");
     for (int i=0;i<combined;i++) add(&script," combined%d.o",i);
     add(&script," ../curl/libcurl.a ../mbedtls/libmbedtls.a ../mbedtls/libmbedx509.a "
-        "../mbedtls/libmbedcrypto.a libz.a\n./git --version\n");
+        "../mbedtls/libmbedcrypto.a libz.a" GIT_RUNTIME "\n./git --version\n");
     put(GIT "build.sh",script.data);
 }
 

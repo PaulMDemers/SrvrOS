@@ -181,6 +181,7 @@ uint64_t timer_ticks(void) { return simulated_us/10000; }
 void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *ptr) { free(ptr); }
 void process_file_poll_wake(void) {}
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 bool process_should_exit_current(void) { return false; }
 /* Run the actual production worker until its next sleep. A worker
  * turn cannot resume the supervisor through any radio escape. */

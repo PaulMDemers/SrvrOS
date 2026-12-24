@@ -1,5 +1,9 @@
-/* Trusted, self-contained x86-64 ET_DYN modules for statically linked hosts.
- * No search paths, implicit imports, constructors or executable stack. */
+/* The native bootstrap compiler uses the self-contained sibling loader. */
+#if !defined(__TINYC__) && !defined(SRVROS_BOOTSTRAP_LOADER)
+#include "sdk_loader.inc"
+#else
+/* Trusted x86-64 ET_DYN modules for statically linked hosts. Resolve
+ * sibling libraries eagerly, without host exports or system search paths. */
 #include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
@@ -25,9 +29,13 @@ enum {
     DL_R = 4, DL_W = 2, DL_X = 1,
     DL_EH_FRAME = 0x6474e550, DL_STACK = 0x6474e551, DL_RELRO = 0x6474e552,
     DL_PROPERTY = 0x6474e553,
-    DL_HASH = 4, DL_STRTAB, DL_SYMTAB, DL_RELA, DL_RELASZ, DL_RELAENT,
+    DL_NEEDED = 1, DL_PLTRELSZ, DL_PLTGOT, DL_HASH, DL_STRTAB, DL_SYMTAB,
+    DL_RELA, DL_RELASZ, DL_RELAENT,
     DL_STRSZ, DL_SYMENT, DL_SONAME = 14,
-    DL_GNU_HASH = 0x6ffffef5, DL_RELACOUNT = 0x6ffffff9
+    DL_PLTREL = 20, DL_JMPREL = 23, DL_BIND_NOW, DL_FLAGS = 30,
+    DL_GNU_HASH = 0x6ffffef5, DL_RELACOUNT = 0x6ffffff9, DL_FLAGS_1 = 0x6ffffffb,
+    DL_ABS64 = 1, DL_GLOB_DAT = 6, DL_JUMP_SLOT, DL_RELATIVE,
+    DL_OBJECT = 1, DL_FUNC = 2
 };
 struct dl_dynamic { uint64_t tag, value; };
 struct dl_rela { uint64_t offset, info; int64_t addend; };
@@ -38,9 +46,20 @@ struct dl_symbol {
     uint64_t value, size;
 };
 
+/* The first declared entries form the DT_NEEDED search scope. Extra
+ * entries retain providers used for explicit RTLD_GLOBAL bindings. */
+struct module_list {
+    struct module *items[DL_MAX_MODULES];
+    unsigned count;
+};
+
 struct module {
     void *handle;
-    unsigned references;
+    uintptr_t global_order;
+    unsigned references, opens;
+    int loading;
+    struct module_list dependencies;
+    unsigned declared;
     char *path;
     unsigned char *base;
     size_t size;
@@ -54,6 +73,9 @@ struct layout {
     unsigned count;
     const Elf64_Phdr *dynamic, *relro;
     size_t size;
+    uint64_t tags[DL_JMPREL + 1], relative_count;
+    uint64_t needed[DL_MAX_MODULES];
+    unsigned nneeded;
 };
 
 static struct module modules[DL_MAX_MODULES];
@@ -179,11 +201,64 @@ static int readonly_table(const struct layout *layout, uint64_t address, uint64_
     return p && !(p->p_flags & DL_W);
 }
 
-static int exported(const struct dl_symbol *s) {
-    return (s->info == 0x12 || s->info == 0x22) && !(s->other & 3);
+static void read_symbol(const struct module *m, unsigned i, struct dl_symbol *s) {
+    memcpy(s, m->symbols + i * sizeof(*s), sizeof(*s));
 }
 
-static int load_symbols(struct module *m, const struct layout *layout, const uint64_t *tags) {
+static int visible(const struct dl_symbol *s) {
+    unsigned bind = s->info >> 4;
+    return (bind == 1 || bind == 2) && !(s->other & 3);
+}
+
+static int exported(const struct dl_symbol *s) {
+    unsigned type = s->info & 15;
+    return s->section && visible(s) && (type == DL_FUNC || type == DL_OBJECT);
+}
+
+static int contains(const struct module_list *list, const struct module *m) {
+    for (unsigned i = 0; i < list->count; ++i)
+        if (list->items[i] == m) return 1;
+    return 0;
+}
+
+/* Breadth-first, in DT_NEEDED order, with one visit per table slot. The
+ * global scope starts with explicitly promoted handles in promotion order. */
+static void search_scope(struct module_list *list, struct module *root) {
+    list->count = 0;
+    if (root) list->items[list->count++] = root;
+    else for (unsigned i = 0; i < DL_MAX_MODULES; ++i) {
+        struct module *m = &modules[i];
+        if (!m->global_order) continue;
+        unsigned j = list->count++;
+        while (j && list->items[j-1]->global_order > m->global_order) {
+            list->items[j] = list->items[j-1];
+            --j;
+        }
+        list->items[j] = m;
+    }
+    for (unsigned i = 0; i < list->count; ++i) {
+        struct module *m = list->items[i];
+        for (unsigned j = 0; j < m->declared; ++j) {
+            struct module *dep = m->dependencies.items[j];
+            if (!contains(list, dep)) list->items[list->count++] = dep;
+        }
+    }
+}
+
+static struct module *lookup(const struct module_list *scope, const char *name,
+                             struct dl_symbol *s) {
+    for (unsigned j = 0; j < scope->count; ++j) {
+        struct module *m = scope->items[j];
+        for (unsigned i = 1; i < m->count; ++i) {
+            read_symbol(m, i, s);
+            if (exported(s) && !strcmp(m->strings + s->name, name)) return m;
+        }
+    }
+    return NULL;
+}
+
+static int load_symbols(struct module *m, const struct layout *layout) {
+    const uint64_t *tags = layout->tags;
     uint32_t hash[2];
     if (tags[DL_SYMENT] != sizeof(struct dl_symbol) || !tags[DL_STRSZ] ||
         !readonly_table(layout, tags[DL_HASH], sizeof(hash)) ||
@@ -203,19 +278,22 @@ static int load_symbols(struct module *m, const struct layout *layout, const uin
         memcmp(m->symbols, &undefined, sizeof(undefined))) return -1;
     for (unsigned i = 1; i < m->count; ++i) {
         struct dl_symbol s;
-        memcpy(&s, m->symbols + i * sizeof(s), sizeof(s));
-        if (!s.section || s.name >= tags[DL_STRSZ] || (s.info & 15) > 4) return -1;
-        if (exported(&s)) {
-            const Elf64_Phdr *p = segment(layout, s.value, s.size ? s.size : 1, 1);
-            if (!p || !(p->p_flags & DL_X) || s.section >= 0xff00 || !m->strings[s.name])
-                return -1;
+        read_symbol(m, i, &s);
+        unsigned type = s.info & 15;
+        if (s.name >= tags[DL_STRSZ] || type > 4) return -1;
+        if (!s.section) {
+            if (s.value || type > DL_FUNC || !visible(&s) || !m->strings[s.name]) return -1;
+        } else if (exported(&s)) {
+            const Elf64_Phdr *p = segment(layout, s.value, s.size ? s.size : 1, type == DL_FUNC);
+            if (!p || (type == DL_FUNC && !(p->p_flags & DL_X)) ||
+                s.section >= 0xff00 || !m->strings[s.name]) return -1;
         }
     }
     return 0;
 }
 
-static int relocate(struct module *m, const struct layout *layout) {
-    uint64_t tags[DL_SYMENT + 1] = {0}, relative_count = 0;
+static int read_dynamic(struct module *m, struct layout *layout) {
+    uint64_t *tags = layout->tags;
     unsigned seen = 0;
     const Elf64_Phdr *d = layout->dynamic;
     size_t pos;
@@ -223,98 +301,168 @@ static int relocate(struct module *m, const struct layout *layout) {
         struct dl_dynamic entry;
         memcpy(&entry, m->base + d->p_vaddr + pos, sizeof(entry));
         if (!entry.tag) break;
-        if (entry.tag >= DL_HASH && entry.tag <= DL_SYMENT) {
+        if (entry.tag == DL_NEEDED) {
+            if (layout->nneeded == DL_MAX_MODULES) return -1;
+            layout->needed[layout->nneeded++] = entry.value;
+        } else if ((entry.tag >= DL_PLTRELSZ && entry.tag <= DL_SYMENT) ||
+                   entry.tag == DL_SONAME || entry.tag == DL_PLTREL || entry.tag == DL_JMPREL) {
             if (seen & (1u << entry.tag)) return -1;
             seen |= 1u << entry.tag;
             tags[entry.tag] = entry.value;
         } else if (entry.tag == DL_RELACOUNT) {
-            relative_count = entry.value;
-        } else if (entry.tag != DL_SONAME && entry.tag != DL_GNU_HASH) {
-            /* Allow SONAME and a supplemental GNU hash. No dependencies,
-             * PLT, init/fini routines, text relocations or symbol versions. */
+            layout->relative_count = entry.value;
+        } else if (entry.tag == DL_FLAGS) {
+            if (entry.value & ~8ull) return -1;  /* DF_BIND_NOW */
+        } else if (entry.tag == DL_FLAGS_1) {
+            if (entry.value & ~1ull) return -1;  /* DF_1_NOW */
+        } else if (entry.tag != DL_BIND_NOW && entry.tag != DL_GNU_HASH) {
+            /* No paths, init/fini routines, text relocations or symbol versions. */
             return -1;
         }
     }
     if (pos == d->p_filesz || !tags[DL_HASH] || !tags[DL_SYMTAB] || !tags[DL_STRTAB] ||
-        load_symbols(m, layout, tags)) return -1;
-    uint64_t bytes = tags[DL_RELASZ];
-    /* TinyCC emits a complete RELA triple with zero address and length
-     * when there is nothing to relocate. GNU ld may omit it entirely. */
-    if (!bytes && !tags[DL_RELA] && !relative_count &&
-        (!tags[DL_RELAENT] || tags[DL_RELAENT] == sizeof(struct dl_rela))) return 0;
-    if (!bytes || !tags[DL_RELA] ||
-        tags[DL_RELAENT] != sizeof(struct dl_rela) || bytes % sizeof(struct dl_rela) ||
-        bytes > DL_MAX_RELA * sizeof(struct dl_rela) ||
-        relative_count > bytes / sizeof(struct dl_rela) ||
-        !readonly_table(layout, tags[DL_RELA], bytes)) return -1;
+        tags[DL_SONAME] >= tags[DL_STRSZ] || load_symbols(m, layout)) return -1;
+    if (tags[DL_PLTGOT]) {
+        const Elf64_Phdr *p = segment(layout, tags[DL_PLTGOT], 8, 0);
+        if (!p || !(p->p_flags & DL_W)) return -1;
+    }
+    return 0;
+}
 
-    for (pos = 0; pos < bytes; pos += sizeof(struct dl_rela)) {
+struct binding {
+    unsigned char *address;
+    uint64_t size;
+    unsigned type;
+};
+
+/* Resolve each import once, even if the module contains many references.
+ * The loader never substitutes a null address for an unresolved import. */
+static int bind_symbols(struct module *m, struct binding *values) {
+    struct module_list local, global;
+    search_scope(&local, m);
+    search_scope(&global, NULL);
+    for (unsigned i = 1; i < m->count; ++i) {
+        struct dl_symbol s;
+        read_symbol(m, i, &s);
+        struct module *provider = m;
+        if (!s.section) {
+            const char *name = m->strings + s.name;
+            unsigned type = s.info & 15;
+            provider = lookup(&local, name, &s);
+            if (!provider) {
+                provider = lookup(&global, name, &s);
+                if (!provider) return ENOEXEC;
+                if (!contains(&m->dependencies, provider)) {
+                    if (provider->references == UINT_MAX) return EOVERFLOW;
+                    ++provider->references;
+                    m->dependencies.items[m->dependencies.count++] = provider;
+                }
+            }
+            if (type && type != (s.info & 15)) return ENOEXEC;
+        } else if (!exported(&s)) continue;
+        values[i].address = provider->base + s.value;
+        values[i].size = s.size;
+        values[i].type = s.info & 15;
+    }
+    return 0;
+}
+
+static int relocate_table(struct module *m, const struct layout *layout,
+                          const struct binding *values, uint64_t addr, uint64_t bytes, int plt) {
+    const Elf64_Phdr *d = layout->dynamic;
+    if (!bytes) return addr ? ENOEXEC : 0;
+    if (!addr || bytes % sizeof(struct dl_rela) || !readonly_table(layout, addr, bytes))
+        return ENOEXEC;
+    for (size_t pos = 0; pos < bytes; pos += sizeof(struct dl_rela)) {
         struct dl_rela r;
-        memcpy(&r, m->base + tags[DL_RELA] + pos, sizeof(r));
+        memcpy(&r, m->base + addr + pos, sizeof(r));
         const Elf64_Phdr *p = segment(layout, r.offset, sizeof(uint64_t), 0);
-        /* R_X86_64_RELATIVE, symbol zero, aligned writable destination. */
-        if (r.info != 8 || !p || !(p->p_flags & DL_W) || r.offset % 8 ||
-            (r.offset < d->p_vaddr + d->p_filesz && d->p_vaddr < r.offset + 8) ||
-            r.addend < 0 || !segment(layout, r.addend, 1, 0)) return -1;
-        uintptr_t value = (uintptr_t)(m->base + r.addend);
+        if (!p || !(p->p_flags & DL_W) || r.offset % 8 ||
+            (r.offset < d->p_vaddr + d->p_filesz && d->p_vaddr < r.offset + 8)) return ENOEXEC;
+        uint32_t type = (uint32_t)r.info, index = r.info >> 32;
+        if (plt && type != DL_JUMP_SLOT) return ENOEXEC;
+        if (!plt && pos / sizeof(r) < layout->relative_count && type != DL_RELATIVE)
+            return ENOEXEC;
+        uintptr_t value;
+        if (type == DL_RELATIVE) {
+            if (index || r.addend < 0 || !segment(layout, r.addend, 1, 0)) return ENOEXEC;
+            value = (uintptr_t)(m->base + r.addend);
+        } else {
+            if (index >= m->count || !values[index].address) return ENOEXEC;
+            const struct binding *b = &values[index];
+            if (type == DL_ABS64) {
+                if (r.addend && (b->type != DL_OBJECT || r.addend < 0 ||
+                                 (uint64_t)r.addend >= b->size)) return ENOEXEC;
+            } else if (r.addend || (type != DL_GLOB_DAT &&
+                       (type != DL_JUMP_SLOT || b->type != DL_FUNC))) return ENOEXEC;
+            value = (uintptr_t)(b->address + r.addend);
+        }
         memcpy(m->base + r.offset, &value, sizeof(value));
     }
     return 0;
 }
 
-/* Only the loader owns this reservation. Leave holes inaccessible and
- * publish no handle until every permission transition has succeeded. */
-static int map_module(struct module *m, const unsigned char *file, size_t length) {
-    struct layout layout = {0};
-    if (read_layout(file, length, &layout)) return ENOEXEC;
-    m->size = layout.size;
-    m->base = mmap(NULL, m->size, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    if (m->base == MAP_FAILED) return errno;
-
-    int error = 0;
-    for (unsigned i = 0; i < layout.count; ++i) {
-        const Elf64_Phdr *p = &layout.ph[i];
-        if (p->p_type != PT_LOAD || !p->p_memsz) continue;
-        size_t start = page_start(p->p_vaddr);
-        if (mprotect(m->base + start, p->p_vaddr + p->p_memsz - start,
-                     PROT_READ | PROT_WRITE)) {
-            error = errno;
-            goto fail;
-        }
-        /* Anonymous pages supply the zero-filled tail, including BSS. */
-        memcpy(m->base + p->p_vaddr, file + p->p_offset, p->p_filesz);
-    }
-    if (relocate(m, &layout)) {
-        error = ENOEXEC;
-        goto fail;
-    }
-    for (unsigned i = 0; i < layout.count; ++i) {
-        const Elf64_Phdr *p = &layout.ph[i];
-        if (p->p_type != PT_LOAD || !p->p_memsz || (p->p_flags & DL_W)) continue;
-        size_t start = page_start(p->p_vaddr);
-        int flags = PROT_READ | ((p->p_flags & DL_X) ? PROT_EXEC : 0);
-        if (mprotect(m->base + start, p->p_vaddr + p->p_memsz - start, flags)) {
-            error = errno;
-            goto fail;
-        }
-    }
-    if (layout.relro) {
-        const Elf64_Phdr *r = layout.relro;
-        size_t start = page_start(r->p_vaddr);
-        if (mprotect(m->base + start, r->p_vaddr + r->p_memsz - start, PROT_READ)) {
-            error = errno;
-            goto fail;
-        }
-    }
-    return 0;
-fail:
-    /* Retain a failed rollback as an unpublished slot for later cleanup. */
-    if (!munmap(m->base, m->size)) m->base = NULL;
+static int relocate(struct module *m, const struct layout *layout) {
+    const uint64_t *tags = layout->tags;
+    uint64_t bytes = tags[DL_RELASZ], plt = tags[DL_PLTRELSZ];
+    /* TinyCC emits a zero-length RELA table for pure code and keeps PLT
+     * slots in the main table. GNU ld can use a separate DT_JMPREL. */
+    if (bytes > DL_MAX_RELA * sizeof(struct dl_rela) ||
+        plt > DL_MAX_RELA * sizeof(struct dl_rela) - bytes ||
+        (bytes && tags[DL_RELAENT] != sizeof(struct dl_rela)) ||
+        (!bytes && tags[DL_RELAENT] && tags[DL_RELAENT] != sizeof(struct dl_rela)) ||
+        layout->relative_count > bytes / sizeof(struct dl_rela) ||
+        ((plt || tags[DL_PLTREL]) && tags[DL_PLTREL] != DL_RELA)) return ENOEXEC;
+    struct binding *values = calloc(m->count, sizeof(*values));
+    if (!values) return ENOMEM;
+    int error = bind_symbols(m, values);
+    if (!error) error = relocate_table(m, layout, values, tags[DL_RELA], bytes, 0);
+    if (!error) error = relocate_table(m, layout, values, tags[DL_JMPREL], plt, 1);
+    free(values);
     return error;
 }
 
-static int load_file(struct module *m, const char *path) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+/* Only the loader owns this reservation. Leave holes inaccessible and
+ * publish no handle until every permission transition has succeeded. */
+static int map_module(struct module *m, struct layout *layout,
+                      const unsigned char *file, size_t length) {
+    if (read_layout(file, length, layout)) return ENOEXEC;
+    m->size = layout->size;
+    m->base = mmap(NULL, m->size, PROT_NONE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    if (m->base == MAP_FAILED) {
+        m->base = NULL;
+        return errno;
+    }
+    for (unsigned i = 0; i < layout->count; ++i) {
+        const Elf64_Phdr *p = &layout->ph[i];
+        if (p->p_type != PT_LOAD || !p->p_memsz) continue;
+        size_t start = page_start(p->p_vaddr);
+        if (mprotect(m->base + start, p->p_vaddr + p->p_memsz - start,
+                     PROT_READ | PROT_WRITE)) return errno;
+        /* Anonymous pages supply the zero-filled tail, including BSS. */
+        memcpy(m->base + p->p_vaddr, file + p->p_offset, p->p_filesz);
+    }
+    return read_dynamic(m, layout) ? ENOEXEC : 0;
+}
+
+static int seal_module(struct module *m, const struct layout *layout) {
+    for (unsigned i = 0; i < layout->count; ++i) {
+        const Elf64_Phdr *p = &layout->ph[i];
+        if (p->p_type != PT_LOAD || !p->p_memsz || (p->p_flags & DL_W)) continue;
+        size_t start = page_start(p->p_vaddr);
+        int flags = PROT_READ | ((p->p_flags & DL_X) ? PROT_EXEC : 0);
+        if (mprotect(m->base + start, p->p_vaddr + p->p_memsz - start, flags)) return errno;
+    }
+    if (layout->relro) {
+        const Elf64_Phdr *r = layout->relro;
+        size_t start = page_start(r->p_vaddr);
+        if (mprotect(m->base + start, r->p_vaddr + r->p_memsz - start, PROT_READ)) return errno;
+    }
+    return 0;
+}
+
+static int load_file(struct module *m, struct layout *layout) {
+    int fd = open(m->path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return errno;
     struct stat st;
     int error = 0;
@@ -336,7 +484,7 @@ static int load_file(struct module *m, const char *path) {
         }
     }
     if (close(fd) && !error) error = errno;
-    if (!error) error = map_module(m, file, (size_t)st.st_size);
+    if (!error) error = map_module(m, layout, file, (size_t)st.st_size);
     free(file);
     return error;
 }
@@ -347,75 +495,134 @@ static struct module *find_handle(void *handle) {
     return NULL;
 }
 
+/* Acyclic edges and one slot per path bound both load and release depth.
+ * References cover direct opens plus dependencies. Only direct opens get
+ * public tokens, so a provider can outlive its last application handle. */
+static void release(struct module *m) {
+    if (--m->references) return;
+    for (unsigned i = 0; i < m->dependencies.count; ++i) release(m->dependencies.items[i]);
+    free(m->path);
+    /* Keep failed unmaps in unpublished slots for retry on the next load. */
+    if (m->base && !munmap(m->base, m->size)) m->base = NULL;
+    *m = (struct module){.base = m->base, .size = m->size};
+}
+
+static int sibling_path(const struct module *m, const char *name, char *path) {
+    /* DT_NEEDED is a basename in the caller's trusted directory. Refuse
+     * all separators, traversal, drive prefixes and path substitutions. */
+    if (!*name || *name == '.') return ENOEXEC;
+    size_t prefix = strrchr(m->path, '/') + 1 - m->path;
+    size_t length = strnlen(name, PATH_MAX - prefix);
+    if (length == PATH_MAX - prefix) return ENAMETOOLONG;
+    for (size_t i = 0; i < length; ++i) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '+' || c == '.'))
+            return ENOEXEC;
+    }
+    memcpy(path, m->path, prefix);
+    memcpy(path + prefix, name, length + 1);
+    return 0;
+}
+
+/* The caller holds module_lock. Reuse one path buffer across all levels
+ * and free each input file before following dependencies. */
+static int acquire(const char *name, char *scratch, struct module **result) {
+    struct module *slot = NULL;
+    for (unsigned i = 0; i < DL_MAX_MODULES; ++i) {
+        struct module *m = &modules[i];
+        if (!m->path) {
+            if (m->base && munmap(m->base, m->size)) continue;
+            m->base = NULL;
+            slot = m;
+        } else if (!strcmp(m->path, name)) {
+            if (m->loading) return ELOOP;
+            if (m->references == UINT_MAX) return EOVERFLOW;
+            ++m->references;
+            *result = m;
+            return 0;
+        }
+    }
+    if (!slot) return EMFILE;
+    if (!(slot->path = strdup(name))) return ENOMEM;
+    slot->references = 1;
+    slot->loading = 1;
+    struct layout *layout = calloc(1, sizeof(*layout));
+    int error = layout ? load_file(slot, layout) : ENOMEM;
+    for (unsigned i = 0; !error && i < layout->nneeded; ++i) {
+        if (layout->needed[i] >= layout->tags[DL_STRSZ]) {
+            error = ENOEXEC;
+            break;
+        }
+        error = sibling_path(slot, slot->strings + layout->needed[i], scratch);
+        if (error) break;
+        struct module *dep;
+        error = acquire(scratch, scratch, &dep);
+        if (!error) {
+            if (contains(&slot->dependencies, dep)) release(dep);
+            else slot->dependencies.items[slot->dependencies.count++] = dep;
+        }
+    }
+    slot->declared = slot->dependencies.count;
+    if (!error) error = relocate(slot, layout);
+    if (!error) error = seal_module(slot, layout);
+    free(layout);
+    if (error) release(slot);
+    else {
+        slot->loading = 0;
+        *result = slot;
+    }
+    return error;
+}
+
 void *dlopen(const char *filename, int flags) {
-    if (!filename || filename[0] != '/' || flags != (RTLD_NOW | RTLD_LOCAL)) {
-        set_dlerror(ENOSYS, "expected absolute module path and RTLD_NOW | RTLD_LOCAL");
+    if (!filename || filename[0] != '/' ||
+        (flags != RTLD_NOW && flags != (RTLD_NOW | RTLD_GLOBAL))) {
+        set_dlerror(ENOSYS, "expected absolute module path and RTLD_NOW");
         return NULL;
     }
     if (strnlen(filename, PATH_MAX) == PATH_MAX) {
         set_dlerror(ENAMETOOLONG, "module path too long");
         return NULL;
     }
+    char scratch[PATH_MAX];
     pthread_mutex_lock(&module_lock);
-    struct module *slot = NULL;
-    int error = 0;
-    for (unsigned i = 0; i < DL_MAX_MODULES; ++i) {
-        struct module *m = &modules[i];
-        if (!m->handle) {
-            if (m->base && munmap(m->base, m->size)) continue;
-            m->base = NULL;
-            slot = m;
+    struct module *m;
+    int error = serial == UINTPTR_MAX ? EOVERFLOW : acquire(filename, scratch, &m);
+    void *handle = NULL;
+    if (!error) {
+        /* Never dereference caller-supplied handles or recycle a token. */
+        if (!m->opens++) m->handle = (void *)++serial;
+        if ((flags & RTLD_GLOBAL) && !m->global_order) {
+            if (m->opens > 1) ++serial;
+            m->global_order = serial;
         }
-        else if (!strcmp(m->path, filename)) {
-            slot = m;
-            break;
-        }
+        handle = m->handle;
     }
-    if (!slot) error = EMFILE;
-    else if (slot->handle) {
-        if (slot->references == UINT_MAX) error = EOVERFLOW;
-        else ++slot->references;
-    } else if (serial == UINTPTR_MAX) error = EOVERFLOW;
-    else if (!(slot->path = strdup(filename))) error = ENOMEM;
-    else {
-        error = load_file(slot, filename);
-        if (error) {
-            free(slot->path);
-            if (slot->base == MAP_FAILED) slot->base = NULL;
-            *slot = (struct module){.base = slot->base, .size = slot->size};
-        } else {
-            /* Never dereference caller-supplied handles or recycle a token. */
-            slot->handle = (void *)++serial;
-            slot->references = 1;
-        }
-    }
-    void *handle = error ? NULL : slot->handle;
     pthread_mutex_unlock(&module_lock);
-    if (error) set_dlerror(error, error == ENOEXEC ? "unsupported or invalid shared object" :
-                                                   "cannot open shared object");
+    if (error) set_dlerror(error, error == ENOEXEC ? "unsupported or unresolved shared object" :
+                                  error == ELOOP ? "cyclic module dependency" :
+                                                   "cannot open shared object or dependency");
     return handle;
 }
 
 void *dlsym(void *handle, const char *symbol) {
-    if (!handle) {
-        set_dlerror(ENOSYS, "global symbol lookup is unsupported");
-        return NULL;
-    }
     pthread_mutex_lock(&module_lock);
     struct module *m = find_handle(handle);
     void *result = NULL;
-    if (m && symbol && *symbol) {
-        for (unsigned i = 1; i < m->count; ++i) {
-            struct dl_symbol s;
-            memcpy(&s, m->symbols + i * sizeof(s), sizeof(s));
-            if (exported(&s) && !strcmp(m->strings + s.name, symbol)) {
-                result = m->base + s.value;
-                break;
-            }
-        }
+    if ((m || handle == RTLD_DEFAULT) && symbol && *symbol) {
+        struct module_list scope;
+        search_scope(&scope, m);
+        struct dl_symbol s;
+        struct module *owner = lookup(&scope, symbol, &s);
+        if (owner) result = owner->base + s.value;
     }
     pthread_mutex_unlock(&module_lock);
-    if (!result) set_dlerror(m ? ENOENT : EBADF, m ? "module function not found" : "invalid module handle");
+    if (!result) {
+        if (!handle) set_dlerror(ENOENT, "global symbol not found");
+        else if (!m) set_dlerror(EBADF, "invalid module handle");
+        else set_dlerror(ENOENT, "module symbol not found");
+    }
     return result;
 }
 
@@ -424,11 +631,14 @@ int dlclose(void *handle) {
     struct module *m = find_handle(handle);
     int error = 0;
     if (!m) error = handle ? EBADF : ENOSYS;
-    else if (m->references > 1) --m->references;
-    else if (munmap(m->base, m->size)) error = errno;
+    else if (m->references == 1 && munmap(m->base, m->size)) error = errno;
     else {
-        free(m->path);
-        memset(m, 0, sizeof(*m));
+        if (m->references == 1) m->base = NULL;
+        if (!--m->opens) {
+            m->handle = NULL;
+            m->global_order = 0;
+        }
+        release(m);
     }
     pthread_mutex_unlock(&module_lock);
     if (error) set_dlerror(error, m ? "cannot unmap shared object" : "invalid module handle");
@@ -445,3 +655,5 @@ int dladdr(const void *addr, Dl_info *info) {
     info->dli_saddr = 0;
     return 1;
 }
+
+#endif

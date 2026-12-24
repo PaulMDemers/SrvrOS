@@ -11,12 +11,7 @@ from devkit.git_fixture import fixture, PATH
 from devkit.https import sources
 from devkit_smoke import check_run
 from exfat_test_image import check_clean_image
-from selfhost_smoke import command, run_guest, ovmf_args, UEFI_LOADER
-
-
-def rng_devices():
-    return ["-object", "rng-random,id=rng0,filename=/dev/urandom",
-            "-device", "virtio-rng-pci,rng=rng0,disable-legacy=on"]
+from selfhost_smoke import command, run_guest, ovmf_args, rng_devices, UEFI_LOADER
 
 
 def devices(disk, kvm):

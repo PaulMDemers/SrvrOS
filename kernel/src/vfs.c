@@ -124,7 +124,18 @@ static void remove_slot(uint64_t slot) {
     for(uint64_t i=0;i<node_count;i++) if(live_slots[i]==slot) {
         unindex_path(slot);
         for(uint64_t j=i+1;j<node_count;j++) live_slots[j-1]=live_slots[j];
-        node_slot(slot)->used=false;node_count--;return;
+        struct vfs_node *node=node_slot(slot);
+        if(node->alias_next) {
+            struct vfs_node *prev=node->alias_next;
+            for(;;) {
+                if(prev->metadata.nlink>1) prev->metadata.nlink--;
+                if(prev->alias_next==node) break;
+                prev=prev->alias_next;
+            }
+            prev->alias_next=prev==node->alias_next ? NULL : node->alias_next;
+            node->alias_next=NULL;
+        }
+        node->used=false;node_count--;return;
     }
 }
 /* The boot archive has bounded paths and file count. Keep synthesized directory
@@ -228,7 +239,8 @@ static void observe_inode(uint64_t inode) {
 static struct vfs_metadata import_metadata(const struct vfs_metadata *metadata,
     const struct vfs_node *self) {
     struct vfs_metadata result = *metadata;
-    if (!result.inode || inode_in_use(result.inode, self)) result.inode = allocate_inode(false);
+    if (!result.inode || ((!self || self->metadata.inode!=result.inode) &&
+        inode_in_use(result.inode,self))) result.inode=allocate_inode(false);
     observe_inode(result.inode);
     return result;
 }
@@ -488,9 +500,29 @@ const struct vfs_node *vfs_node_at(uint64_t index) {
     return index < node_count ? node_slot(live_slots[index]) : NULL;
 }
 
+const struct vfs_node *vfs_next_node(uint64_t *slot) {
+    uint64_t next=*slot;
+    if(next>=node_capacity) return NULL;
+    if(!node_slot(next)->used) {
+        /* Unregister compacts live_slots, even for a different directory.
+         * Skip holes without scanning the high-water mark on every EOF. */
+        uint64_t lo=0,hi=node_count;
+        while(lo<hi) {
+            uint64_t mid=lo+(hi-lo)/2;
+            if(live_slots[mid]<next) lo=mid+1;
+            else hi=mid;
+        }
+        if(lo==node_count) return NULL;
+        next=live_slots[lo];
+    }
+    *slot=next+1;
+    return node_slot(next);
+}
+
 void vfs_set_link_resolver(vfs_links_fn resolve) { follow_links=resolve; }
 const char *vfs_follow_links(const char *path) {
-    return path && follow_links?follow_links(path,true):path;
+    const char *target=path && follow_links?follow_links(path,true):path;
+    return target && *target?target:NULL;
 }
 const struct vfs_node *vfs_link_node(const char *path) {
     const struct vfs_node *node=path?mutable_lookup(path):NULL;
@@ -830,6 +862,23 @@ bool vfs_register_file_with_metadata(const char *path, uint64_t size, const void
     uint64_t flags=vfs_view_write_begin();
     bool result=vfs_register_file_with_metadata_impl(path,size,private_data,read_all,release_data,metadata,false,false);
     vfs_view_write_end(flags);return result;
+}
+
+bool vfs_bind_file_alias(const char *path,const char *existing,uint64_t links) {
+    uint64_t flags=vfs_view_write_begin();
+    struct vfs_node *node=mutable_lookup(path),*source=mutable_lookup(existing);
+    bool ok=node && source && node!=source && !node->alias_next && links>=2 &&
+        node->type==source->type && (node->type==VFS_NODE_FILE || node->type==VFS_NODE_SYMLINK) &&
+        node->immutable==source->immutable && node->read_all==source->read_all;
+    if(ok) {
+        node->metadata.inode=source->metadata.inode;
+        node->metadata.nlink=links;
+        node->alias_next=source->alias_next?source->alias_next:source;
+        source->alias_next=node;
+        for(struct vfs_node *a=node->alias_next;a!=node;a=a->alias_next) a->metadata.nlink=links;
+    }
+    vfs_view_write_end(flags);
+    return ok;
 }
 
 bool vfs_register_readonly_file(const char *path,uint64_t size,const void *private_data,

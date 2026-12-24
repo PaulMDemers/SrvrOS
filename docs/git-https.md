@@ -13,9 +13,12 @@ the consolidated 1 GiB disk. The copy includes Mbed TLS 3.6.8, libcurl
 on the offline and online disks are independent.
 
 Use a trusted, nonempty SHA-1 repository. The network profile
-supports anonymous HTTPS and repository-specific credentials. It fetches
-one complete branch history at a time. New builds keep indexed packs and
-support pinned submodule clones. The existing combined
+supports anonymous HTTPS and repository-specific credentials. A clone
+downloads the selected history. On fetch and pull the current client
+can offer the previous remote-tracking tip of that branch so the server
+can omit objects already present. If the tip is missing or the server
+does not recognize it, allow space for another full pack. The client
+keeps indexed packs and supports pinned submodule clones. The existing combined
 disk has room for fewer than 1,000 additional files, including directories,
 Git objects, refs and checked-out files. A fresh HTTPS build volume has
 more file slots. For full source trees use the
@@ -137,7 +140,9 @@ the same libcurl and Mbed TLS stack. This is a small GET/POST probe.
 The separate live image builds `/fat/bin/curl` with the same TLS library.
 The CLI defaults to `/etc/ssl/certs/ca-certificates.crt` and accepts
 `--cacert FILE` for a specific trust bundle. With this profile, curl
-initialization needs entropy even for `curl -q --version`.
+initialization needs entropy even for `curl -q --version`. The QEMU
+self-host targets supply virtio-rng for this check even when the
+guest has no network adapter.
 
 Headers, static archives, notices and a C example are installed in
 `/devkit/sdk/curl` and `/devkit/sdk/mbedtls`. See the
@@ -207,9 +212,9 @@ sh /devkit/os/tools/selfhost/native/fetch.sh
 
 Wait for `NATIVE_FETCH_READY`. The checkout can be quiet for many minutes.
 [fetch.sh](../tools/selfhost/native/fetch.sh) follows the parent gitlinks
-for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise, zlib and Lua. It also clones
+for SrvrApps, SrvrUI, SrvrPorts, cJSON, linenoise, zlib, Lua and One True Awk. It also clones
 the pinned Limine protocol header, libarchive/bzip2 and XZ Embedded
-from GitHub. Only the dependencies required to build the image are needed.
+from GitHub. The Lua and Awk trees supply native package recipes.
 Use trusted repositories. The guest compiles and executes their contents.
 
 On a fresh boot with these checkouts already present, start here.

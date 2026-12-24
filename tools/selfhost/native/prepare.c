@@ -239,6 +239,15 @@ int main(int argc, char **argv)
     if (chdir(argv[4])) fail("chdir",argv[4]);
     buf=space(FILE_LIMIT);
     scratch=space(FILE_LIMIT);
+#ifdef SRVRPORTS_GIT
+    /* Reuse the live image's source selections and patch validation.
+     * The package has its own empty work directory and uses the live SDK. */
+    tls_objects();
+    prepare_curl();
+    prepare_git();
+    puts("GIT_SOURCES_READY");
+    return 0;
+#endif
     if (!access("bootstrap/cc",F_OK)) fail("start a fresh live session","bootstrap/cc");
     WORDS(p,"answer.s check.c check.sh rebuild.sh toolchain.sh")
         copy(fmt("tools/selfhost/%s",p),p);

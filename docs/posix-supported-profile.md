@@ -30,11 +30,15 @@ shutdown; it is not the full upstream libuv implementation or test suite.
 | --- | --- | --- |
 | Error state and workers | Thread-local errno/TLS, mutexes, realtime/monotonic condition variables, read/write locks, thread keys/destructors | Bounded worker/key slots; checked supplied-stack bounds and semaphore counts; remaining restrictions below; no real-time scheduling or pthread cancellation API |
 | Regular files | Shared contents across opens, separate open-description offsets, dup-shared offsets/status, positioned and vectored I/O, append/exclusive create, truncate, open-unlinked lifetime, record locks | exFAT metadata is root-only; filesystem size/allocation limits still apply |
-| Descriptor lifecycle | Unified standard/native FD table, atomic pipe2/dup3/F_DUPFD_CLOEXEC, ordered spawn open/close/dup actions | 67 native descriptors; socket/eventfd pseudo-descriptors have separate namespaces and restrictions |
+| Descriptor lifecycle | Unified standard/native FD table, atomic pipe2/dup3/F_DUPFD_CLOEXEC, ordered spawn open/close/dup/chdir actions | 128 native descriptors; socket/eventfd pseudo-descriptors have separate namespaces and restrictions |
 | Streams | Buffered file/pipe I/O, fdopen, global flush and concurrent retirement, descriptor printf, C-locale binary64 formatting | No complete locale/wide-character/extended-precision formatting; NULL-pathname freopen mode changes are rejected with EINVAL and close the stream |
-| Namespace | Kernel process CWD, openat/fchdir, directory streams, file replacement and timestamps | No hard links or symlinks; directory subtree/replacement rename and open-directory lifetime are unfinished |
-| Processes | POSIX spawn/exec with argument/environment budgets, single-thread CLI fork, wait selectors and exit/signal status, popen/system | Fork refuses live or unreaped worker slots and unsupported pseudo-FD cases; no shared mmap, dynamic linker or full shell job control |
+| Namespace | Kernel process CWD, openat/fchdir, directory streams, file replacement and timestamps | [Links on ext volumes](#filesystem-links) only, directory moves with open descendants remain restricted |
+| Processes | POSIX spawn/exec with [interpreter lines](#script-execution) and argument/environment budgets, single-thread CLI fork, wait selectors and exit/signal status, popen/system | Fork refuses live or unreaped worker slots and unsupported pseudo-FD cases; no full shell job control |
+| [Dynamic linking](dynamic-linking.md) | SDK startup dependencies, dlopen/dlsym/dlclose, dlerror, dladdr, dl_iterate_phdr, C++ unwinding, dynamic TLS and per-library cleanup | Trusted SrvrOS x86-64 objects, eager binding, general/local dynamic TLS for libraries, no external ELF interpreter |
+| [Private memory](#private-memory) | Demand-zero anonymous mmap and sbrk, guarded pthread stacks, MADV_DONTNEED | 4 KiB pages, no swap or physical reservation guarantee |
+| File mappings | Private snapshots and shared regular files with fork inheritance, protection changes, partial unmap and synchronous writeback | Shared views require readable files and an existing range. Eligible exFAT views fault on demand. Anonymous shared mappings remain unsupported |
 | Signals and time | Thread/process pending masks, supported dispositions at libc checkpoints, interrupted sleeps, absolute deadlines, CPU accounting | No general asynchronous signal frames, altstack or siginfo; stop/continue and unsupported flags fail explicitly |
+| [SrvrOS events](#persistent-events-and-file-completions) | Persistent level-triggered readiness, child exits, ordered async file completions | 128 native descriptors per process, 64 events per batch, 16 requests per file queue |
 | Readiness | Native poll and select masks, invalid-FD/error handling, interruption and checked timeouts | At most 64 poll interests; select FD_SETSIZE=1024; separate native GUI wait accepts up to eight nonblocking pipe/PTY interests; GUI is not a POSIX descriptor |
 | Sockets | Selected IPv4 TCP/UDP and local stream/socketpair operations | No IPv6 or complete BSD socket semantics; pseudo-socket inheritance and duplicate operations remain restricted |
 | Limits | sysconf/pathconf report selected actual bounds; file-size limits are enforced | Unsupported finite resource/scheduler policies fail; not a multi-user permission model |
@@ -51,14 +55,109 @@ Large vectored transfers may return a 256 KiB prefix; callers must handle short
 I/O. These are implementation limits, not claims that every optional POSIX
 facility is supported.
 
-`open()`, `openat()` and spawn open actions accept `O_NOFOLLOW` in the
-current link-free VFS. Initramfs skips archive link entries, and exFAT
-registers regular files and directories. An omitted archive link yields
-`ENOENT` with either ordinary or no-follow open. The SDK exports `ELOOP`
-and its error text. A link-capable backend must enforce `O_NOFOLLOW` during
-kernel open admission, before creation or truncation.
+The SDK copies the path for `posix_spawn_file_actions_addchdir()`.
+The kernel changes the child's working directory at that point in the
+action list, so later relative open actions use it. Executable lookup
+still takes place in the parent context before these actions. This
+extension applies to POSIX descriptor inheritance only.
+
+### Directory streams
+
+Directory positions are opaque cookies shared by duplicated descriptors.
+Removing a file in another directory no longer shifts the next entry of
+an open stream. New or removed entries in the directory being read can
+still affect enumeration.
+
+An open directory descriptor alone does not block removal of an empty
+directory. A removed directory reports its original identity with zero
+links to `fstat`. Its stream returns EOF. Relative lookup through the old
+descriptor and `fchdir` fail with `ENOENT`, even if the path is reused.
+Current working directories and active filesystem streams still prevent
+removal. See [npm cleanup](node-port.md#npm-exec-npx-and-global-packages-m26).
+
+### Script execution
+
+The kernel accepts ELF images and executable scripts in monitor launches,
+`execve`, POSIX spawn and the shell. An interpreter line starts with
+`#!` at byte zero and names an absolute path. Spaces and tabs may follow
+the marker. The remaining text after the interpreter becomes one optional
+argument. The kernel passes the invoked script path (including a symlink
+name), then the original arguments after `argv[0]`. Each step checks
+execute permission. Expansion counts against both exec limits above.
+
+The first line must fit in 255 bytes before LF. CRLF and short files
+without a newline work. Embedded NUL, missing or relative interpreter
+names and truncated lines return `ENOEXEC`. More than four script layers
+return `ELOOP`. A failed exec replacement leaves the old process intact.
+
+On the standard filesystem view, `/bin/sh` and `/usr/bin/env` are the
+programs in `/fat/bin`. Include both executables on custom media.
+`env` uses PATH and replaces itself with the selected program. A leading
+`-S` splits a string using spaces, tabs, quotes and backslash escapes.
+GNU env variable expansion and its full escape syntax are outside this
+subset. See the [QEMU checks](node-port.md#shebangs-and-npm-lifecycle-scripts-m25).
+
+### Filesystem links
+
+Use a writable ext2, ext3 or ext4 volume and root credentials for link
+creation. The SDK exposes `link`, `linkat`, `symlink`, `symlinkat`,
+`readlink`, `readlinkat`, `lstat`, `fstatat` and `realpath`. Hard links
+share inode identity, link count, open contents and locks within a mount.
+Directories cannot be hard-linked. `linkat` accepts `AT_SYMLINK_FOLLOW`.
+Otherwise the new entry names the symlink itself. Inode numbers are local
+to a mount session. The separate streaming append interface still requires
+one link. Initramfs skips archive links and exFAT has no link support.
+
+Relative targets start at the containing directory. Absolute targets
+restart within the volume. Both `/vol/file` and `/file` refer to the
+volume's top-level file on a mount at `/vol`. Cross-volume symlinks are
+outside this profile. Expansion stops at 40 links with `ELOOP`. The
+kernel enforces `O_NOFOLLOW` before creation or truncation. Exclusive
+creation returns `EEXIST` even for a dangling final link. See the
+[workspace test](node-port.md#filesystem-links-and-npm-workspaces-m24).
+
+## Private memory
+
+The [process VM](../kernel/src/process.c) tracks virtual reservations
+separately from resident frames. `MAP_PRIVATE | MAP_ANONYMOUS` and upward
+`sbrk` reserve addresses. A [first access](../kernel/src/process_demand.inc)
+allocates a zeroed 4 KiB frame after checking the requested permissions.
+System calls can use untouched ordinary anonymous buffers. Invalid addresses
+and guard pages fail validation. File-cache buffers retain their separate
+I/O and writeback rules. Single-threaded `fork` copies resident private
+frames and inherits the permissions of cold ranges.
+
+`mprotect` changes access to both present and future pages. `PROT_NONE`
+preserves bytes. `MAP_FIXED` anonymous `PROT_NONE` replacement decommits
+the range. `madvise(MADV_DONTNEED)` releases private anonymous or break
+pages while retaining permissions. Its start must be page aligned and
+the end rounds up. Unsupported ranges return `EINVAL`. Shrinking the
+break releases complete trailing pages. The [SDK heap](../userspace/lib/src/posix_alloc.c)
+discards whole interior pages of freed blocks of at least 256 KiB,
+uses the same operation for sparse `calloc` and can resize in place
+when a free neighbour fits. Free blocks stay available for reuse.
+
+The mmap window spans `0x10000000` to `0x70000000` exclusive. The process
+has 2,048 region slots. Frame tracking starts at 65,536 entries shared
+with executable, stack, TLS and heap pages and grows in chunks of 1,024. The kernel charges RSS and high-water usage
+when installing tracked frames. Reservation success does not guarantee
+that every future access can be backed. A failed user fault results in
+`SIGSEGV`. File-cache aliases and kernel bookkeeping are outside this RSS.
+
+The [pthread implementation](../userspace/lib/src/posix_pthread.c) reserves
+one additional inaccessible page below SDK-owned stacks by default.
+`pthread_attr_setguardsize` accepts zero to opt out. Positive requests are
+rounded up to pages when creating the worker. `pthread_getattr_np` reports
+usable stack bounds and the effective guard separately. Caller-owned stacks
+retain their exact range and have no automatic guard. The initial process
+stack retains its kernel-provided 2 MiB mapping and lower guard page.
 
 ## Deliberate exclusions
+
+`PTHREAD_THREADS_MAX` and `sysconf(_SC_THREAD_THREADS_MAX)` count the
+initial thread and 32 auxiliary slots. Runtime-created workers and
+unreaped threads consume those slots. Available stack memory and global
+scheduler resources can limit creation earlier.
 
 The [October 25 synchronization audit](synchronization-audit-2026-10-25.md)
 found six defects now corrected on the PR175 branch. Caller-supplied pthread
@@ -158,6 +257,13 @@ error paths retain their output behavior. These corrections add no layout or
 syscall change. Reference/fallback and extreme boundaries are host-tested;
 ordinary VM tests cover fast, long and nested-sleep handlers.
 
+The Linux compatibility entry point for `SYS_futex` takes an absolute
+deadline for `FUTEX_WAIT_BITSET`. The default clock is monotonic.
+`FUTEX_CLOCK_REALTIME` selects wall time. A tick timeout rechecks the
+selected clock before returning `ETIMEDOUT`. The guest `threadstress futex`
+case covers both clock modes with an all-ones mask. The compatibility
+layer has no selective bitset wake support.
+
 Kernel futex entries now remain bound to their process/address while any wait
 syscall owns them, including before parking and after wake. Worker-initiated
 process exit preserves those bindings until sibling wait continuations retire.
@@ -189,7 +295,119 @@ wait API is declared. The libuv adapter's separate mutex/condition semaphore doe
 not establish libc `sem_*` support. Process sharing and full blocking semantics
 remain outside the validated profile.
 
-The Linux-oriented `epoll`, `eventfd`, inotify and other Node compatibility
+### Persistent events and file completions
+
+The [native queue API](../userspace/lib/include/srvros/sys.h) uses
+`srv_event_create`, `srv_event_set`, `srv_event_wait` and `srv_event_close`.
+Queue IDs belong to a single process image and are separate from file
+descriptors. The kernel has 64 queue slots. A forked child needs its own
+queue. Exec and exit retire registrations. Errors are negative SRV_ERR
+values. The ordinary syscall admission rules still apply.
+
+Set a native fd with `SRV_POLLIN`, `SRV_POLLOUT` or both and a 64-bit
+token. Setting it again replaces the interest and token. Use zero to
+remove it. TCP, UDP, local listeners, pipes, PTYs and console descriptors
+support readiness. A console input event means a keyboard or UART byte
+is available. Another reader may consume it first. A nonblocking
+noncanonical read then returns `EAGAIN`. Canonical reads can still wait
+for the line terminator. With `ICRNL` clear, the TTY passes Return as CR
+and preserves LF as a separate byte. Kernel monitor input continues to
+treat Return as newline.
+
+A wait returns up to 64 records and rotates continuously ready descriptors.
+A negative timeout blocks indefinitely, zero probes once, and positive
+values use a monotonic millisecond deadline. Hangup and error are implicit.
+A closed or replaced fd reports `SRV_POLLNVAL` once with its old token
+unless removed or registered again. Register fd -1 with `SRV_POLLIN`
+before spawning to receive coalesced child exits. Drain the relevant
+children with `waitpid` and `WNOHANG`. Delivery does not reap them.
+POSIX status checks serialize with other I/O. Contention alone cannot
+produce a zero result after the consumer drains an exit event.
+
+The [SDK file queue](../userspace/lib/include/srvros/aio.h) owns a pthread
+and a nonblocking pipe. Watch the borrowed `srv_aio_fd` for reads and
+call `srv_aio_take` until it returns -1 with `errno == EAGAIN`.
+Submissions duplicate the file descriptor and complete in order.
+Keep the buffers alive and unmodified until completion. Each result
+includes the supplied token, syscall result and error. Short transfers
+are possible. At 16 unreaped requests submission fails with `EAGAIN`.
+Reap all results before destruction or expect `EBUSY`. Queues use
+ordinary SDK thread and descriptor limits. Cancellation, priority and
+cross-process queue sharing are unsupported.
+
+### Filesystem notifications
+
+Call `srv_watch_add(queue, path, flags)` on an existing file or directory.
+It resolves the caller's current directory and namespace once and returns
+a positive watch ID. Use zero flags for the entry itself and immediate
+children of a directory, or `SRV_WATCH_RECURSIVE` to include descendants.
+The subscription covers new subdirectories without a scan. These calls
+share the ordinary native event queue admission restrictions.
+
+When `srv_event_wait` returns `SRV_WATCH_READY_FD` with `SRV_POLLIN`, call
+`srv_watch_next(queue, &record)` until it returns zero. One means a record
+was copied. Negative results are SRV_ERR values. A failed copy leaves
+the head pending. The level stays asserted until drained. Records carry
+the watch ID, kind and a NUL-terminated name relative to the watched
+directory, or the basename for an event on the watched entry itself.
+
+* `SRV_WATCH_CHANGE` covers content and metadata. Several records can
+  describe one operation. Notification does not guarantee durable data.
+* `SRV_WATCH_CREATE` and `SRV_WATCH_DELETE` describe namespace changes.
+  A rename reports `SRV_WATCH_FROM` and `SRV_WATCH_TO` where visible.
+  Watches follow moved sources. Deletion or replacement detaches a watch
+  from that name. Remove the old watch to release its ID.
+* Native watches and inotify share 4,096 watch slots, 32 streams and
+  a pool of up to 4,096 pending records. Each stream holds up to 1,024
+  records. Storage grows in 64-entry blocks at registration time and
+  returns to the kernel heap on last stream close. If either limit on
+  pending records is reached, delivery to that stream pauses until the
+  preserved records and one `SRV_WATCH_OVERFLOW` with ID zero are read.
+  Rescan affected state after overflow. Registration exhaustion returns
+  `SRV_ERR_NOSPC`.
+
+`srv_watch_remove(queue, id)` also discards unread records for that ID.
+Closing a queue, dropping credentials, replacing the process image or
+exiting releases its watches. See the [guest probe](../tools/watch.c)
+and [Node tests](node-port.md#native-filesystem-notifications-m22).
+
+### Linux inotify
+
+The [SDK header](../userspace/lib/include/sys/inotify.h) exposes
+`inotify_init`, `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch`
+and the Linux `struct inotify_event` layout. The returned descriptor
+supports blocking reads, `IN_NONBLOCK`, `IN_CLOEXEC`, `readv`, `FIONREAD`,
+`poll`, the epoll adapter and the native event queue. A duplicated
+descriptor shares pending records, watches and nonblocking status.
+Last close releases the stream. Normal syscall admission applies.
+
+Register a directory to observe its direct children. Use one registration
+per directory for a whole tree, or the recursive SDK API above. A repeated
+registration of a resolved path replaces the mask and returns the existing
+watch descriptor. `IN_MASK_ADD` merges masks and `IN_MASK_CREATE` rejects
+duplicates. `IN_ONLYDIR`, `IN_DONT_FOLLOW` and `IN_ONESHOT` are supported.
+A removal leaves queued records intact and appends `IN_IGNORED`.
+
+Reads return at most 64 complete records at a time. Advance by
+`sizeof(struct inotify_event) + event->len`. A child name includes NUL
+padding to a 16-byte boundary. Self events have zero name length.
+A short first buffer fails with `EINVAL`, and a nonblocking empty read
+fails with `EAGAIN`. Match visible move pairs by nonzero cookie. Consecutive
+identical unread records can coalesce. On `IN_Q_OVERFLOW` with `wd == -1`,
+reconcile state and registrations from disk.
+
+This is source compatibility for local filesystems. Identity follows
+resolved SrvrOS paths across renames. Direct watches on hard-link aliases
+share a watch descriptor within an instance. Removing one name keeps the
+watch on a surviving alias. `IN_DONT_FOLLOW` selects the symlink itself.
+Individual mapped stores, out-of-band media changes and exact Linux event
+ordering are outside this profile. Last-name removal detaches watches
+immediately even without `IN_EXCL_UNLINK`. Attribute and writeback operations can yield additional
+events. See the [guest tests](node-port.md#linux-inotify-and-large-directory-trees-m23).
+
+### Linux compatibility adapters
+
+The Linux-oriented `epoll`, `eventfd` and other Node compatibility
 symbols remain experimental adapters. The [event-adapter audit](event-adapter-audit-2026-10-26.md)
 corrects libc-managed epoll lifetime through close, native dup/dup2/dup3/F_DUPFD*,
 final-alias retirement and descriptor reuse. Host/guest regressions cover native
@@ -497,6 +715,12 @@ failure and frees the buffered content. These are helper-level host regressions,
 not exhaustive concurrent fork/exec or process-kill fault coverage.
 
 
+IPv4 TCP listeners with port zero receive an available port in
+49152–60999 from the same allocator as outbound TCP connections. Selection
+takes place at `listen()`. Use `getsockname()` on the listening descriptor
+to retrieve the assigned port. The allocator skips existing listeners
+and active or closing connections. This does not add local TCP loopback.
+
 Native TCP descriptors retain their existing sharing restrictions. On final
 close, remaining retransmission and FIN state survives creator exit under the
 protocol's bounded timers. A surviving inherited listener retains its completed
@@ -634,6 +858,10 @@ needs one spare FD (EMFILE on exhaustion); closing the original raw FD does not
 cancel the retained accept. The [DNS/socket audit](dns-socket-audit-2026-10-28.md)
 records the original parser and per-call I/O evidence.
 
+The IPv4 `getaddrinfo()` resolver answers `localhost` and `localhost.`
+case-insensitively as 127.0.0.1 without network traffic. Numeric-only
+requests still reject these names.
+
 Each libc IPv4 DNS query gets up to three UDP sends. After each send, libc
 gives replies two seconds on the monotonic clock. A malformed, truncated or
 foreign datagram and a readiness race returning `EAGAIN` use the remaining
@@ -732,7 +960,7 @@ concurrent mutation of libc-owned objects or future SMP safety.
 
 Selected synchronous faults from ring 3 terminate the affected process through
 normal exit/retirement: invalid instructions report `SIGILL`, arithmetic faults
-`SIGFPE`, and ordinary protection/page faults `SIGSEGV`. A faulted worker also
+`SIGFPE`, and unresolvable page or protection faults `SIGSEGV`. A faulted worker also
 terminates the process when its initial thread has already called
 `pthread_exit`. These are fatal status reports, not synchronous signal-handler
 frames; adding `SIGILL`/`SIGFPE` constants does not add their cooperative libc
@@ -747,3 +975,40 @@ or remainder of the minimum value by minus one. Direct minimum-value literals
 and formatting work. Logical `&&`/`||` parse skipped branches without evaluating
 them, so skipped division errors do not fail; malformed syntax still does.
 The shell remains a bounded parser rather than a complete POSIX shell.
+
+## Shared regular-file mappings
+
+Create or resize the file before mapping it. Use a page-aligned offset,
+a nonzero length within the file and a readable descriptor. Writable
+shared views require a read/write descriptor, including upgrades through
+`mprotect`. The mapping retains the live file after close. Overlapping
+views, inherited mappings and positional I/O access the same bytes.
+`MAP_PRIVATE` views retain their own copies.
+
+Use `ftruncate`, `pwrite` or `write` to extend a file while views are
+live. Existing views keep their lengths and offsets. Map the new
+range separately to access it. The kernel rejects shrinking and
+truncating opens while mapped. Release all views before shrinking.
+
+Regular descriptor writes have no fixed 16 MiB ceiling. Large eligible
+[exFAT files](filesystem-drivers.md#cached-exfat-descriptors) use a
+bounded cache and can exceed RAM. Signed file offsets, process limits
+and filesystem capacity still apply. Gaps read as zeroes and consume
+disk space on writeback.
+
+Eligible exFAT shared views reserve virtual space and fault in cache
+pages on access. The 1.5 GiB process mmap arena must contain a contiguous
+free range. Up to 2,048 mapping regions can be live, including splits for
+partial protection changes and unmaps. A fault that cannot load or map
+the page terminates the process with `SIGSEGV`. Descriptor I/O can report
+a short count or an error instead. Ordinary scalar file reads and writes
+with demand-mapped buffers stage up to 64 KiB at a time. Other syscall
+interfaces can still require already accessible user pages.
+
+Use `msync` with `MS_SYNC` or `fsync` to check persistence. Sync drains
+dirty cache runs for the entire shared file, including changes made by
+other processes. Even `MS_ASYNC` can block. Shared views on other backends
+retain resident file backing and whole-file writeback. Removing an open
+file or replacing a mapped target can require RAM for the entire file.
+The kernel releases the backing on the last file or mapping reference.
+Applications must coordinate concurrent writes and sync themselves.

@@ -31,7 +31,12 @@
 #define CACHE "/out/distfiles"
 #endif
 #ifndef TOOLPATH
-#define TOOLPATH "/fat/bin:/"
+#define TOOLPATH "/build/portkit-bin:/fat/bin:/"
+#endif
+#ifdef DUAL_WORKSPACE
+#define OS_ROOT "/devkit/os"
+#else
+#define OS_ROOT "/out/os"
 #endif
 extern char **environ;
 
@@ -41,25 +46,36 @@ struct package {
     const char *name, *version, *requires, *directory;
     const char *archive, *sha256;
     const struct source *files;
-    struct product outputs[9];
+    const struct product *outputs;
     const char *origin, *max_bytes;
 };
 #include "catalog.h"
 #define COUNT (sizeof(catalog) / sizeof(catalog[0]))
 
 static char build_root[] = WORK "/ports-XXXXXX";
-static char rollback[9][PATH_MAX];
-static int created;
+struct pending {
+    struct pending *previous;
+    char path[];
+};
+static struct pending *created;
+
+static void finish(int undo)
+{
+    while (created) {
+        struct pending *item = created;
+        created = item->previous;
+        if (undo && unlink(item->path))
+            fprintf(stderr, "srvrports: could not remove %s\n", item->path);
+        free(item);
+    }
+}
 static char download[PATH_MAX];
 
 static void fail(const char *message, const char *detail)
 {
     fprintf(stderr, "srvrports: %s: %s\n", message, detail);
     if (*download) unlink(download);
-    while (created) {
-        const char *path = rollback[--created];
-        if (unlink(path)) fprintf(stderr, "srvrports: could not remove %s\n", path);
-    }
+    finish(1);
     exit(1);
 }
 
@@ -80,8 +96,25 @@ static void join(char *path, const char *root, const char *file)
 static void directory(const char *path)
 {
     struct stat st;
-    if (mkdir(path, 0755) && (errno != EEXIST || stat(path, &st) || !S_ISDIR(st.st_mode)))
+    if (mkdir(path, 0755) && (errno != EEXIST || lstat(path, &st) || !S_ISDIR(st.st_mode)))
         fail("cannot create directory", path);
+}
+
+/* The root was created by the caller. Create nested parents for catalog
+ * files, treating a conflicting directory entry as a hard failure. */
+static void parents(char *path, const char *root)
+{
+    char *part = path + strlen(root) + 1;
+    for (;;) {
+        char *slash = strchr(part, '/');
+        if (slash) *slash = 0;
+        if (!*part || !strcmp(part, ".") || !strcmp(part, ".."))
+            fail("invalid catalog path", path);
+        if (!slash) return;
+        directory(path);
+        *slash = '/';
+        part = slash + 1;
+    }
 }
 
 static int run(char **args)
@@ -104,9 +137,21 @@ static void execute(char **args)
 
 static int create(const char *path, int executable, int installing)
 {
+    struct pending *item = NULL;
+    if (installing) {
+        item = malloc(sizeof(*item) + strlen(path) + 1);
+        if (!item) fail("cannot reserve rollback entry", path);
+        strcpy(item->path, path);
+    }
     int fd = open(path, O_WRONLY | O_EXCL | O_CREAT, executable ? 0755 : 0644);
-    if (fd < 0) fail("cannot create new file", path);
-    if (installing) strcpy(rollback[created++], path);
+    if (fd < 0) {
+        free(item);
+        fail("cannot create new file", path);
+    }
+    if (item) {
+        item->previous = created;
+        created = item;
+    }
     return fd;
 }
 
@@ -122,6 +167,12 @@ static void write_all(int fd, const void *data, size_t size, const char *path)
     }
 }
 
+static int executable(const char *path)
+{
+    return !strncmp(path, PREFIX "/bin/", sizeof(PREFIX "/bin/")-1) ||
+           !strncmp(path, PREFIX "/libexec/", sizeof(PREFIX "/libexec/")-1);
+}
+
 /* Hash and optionally copy the same bytes, including short reads. */
 static void transfer(const char *src, const char *dst, int installing, char digest[65])
 {
@@ -131,8 +182,7 @@ static void transfer(const char *src, const char *dst, int installing, char dige
     unsigned char bytes[32];
     int in = open(src, O_RDONLY);
     if (in < 0) fail("cannot read", src);
-    int out = dst ? create(dst, installing && !strncmp(dst, PREFIX "/bin/", sizeof(PREFIX "/bin/")-1),
-                           installing) : -1;
+    int out = dst ? create(dst, installing && executable(dst), installing) : -1;
     sha256_start(&hash);
     for (;;) {
         ssize_t n = read(in, buffer, sizeof(buffer));
@@ -188,7 +238,7 @@ static void fetch(const struct package *p)
     if (strcmp(hash, p->sha256)) fail("download digest mismatch", url);
     transfer(download, src, 1, hash);
     if (strcmp(hash, p->sha256)) fail("cache copy mismatch", src);
-    created = 0;
+    finish(0);
     if (unlink(download)) fail("cannot remove temporary download", download);
     *download = 0;
 }
@@ -223,13 +273,13 @@ static void sources(const struct package *p, char *dest)
         /* Supplements to an archive are relative to the upstream tree. */
         if (p->archive) strcpy(base, PORTS "/upstream");
         for (const struct source *s = p->files; s->name; s++) {
-            join(src, base, s->name);
+            /* Generated source tables from the adaptation tree have their
+             * own digest alongside the upstream release supplements. */
+            const char *from = p->archive && !strncmp(s->name, "srvros/", 7) ? PORTS : base;
+            join(src, from, s->name);
             if (dest) {
                 join(path, dest, s->name);
-                char *slash = strrchr(path, '/');
-                *slash = 0;
-                directory(path);
-                *slash = '/';
+                parents(path, dest);
             }
             transfer(src, dest ? path : NULL, 0, hash);
             if (strcmp(hash, s->sha256)) fail("source digest mismatch", src);
@@ -245,6 +295,7 @@ static void build(const struct package *p, char *dest)
     if (!started) {
         if (!mkdtemp(build_root)) fail("cannot create build directory", WORK);
         if (setenv("PATH", TOOLPATH, 1)) fail("cannot set PATH", TOOLPATH);
+        if (setenv("SRVROS_OS", OS_ROOT, 1)) fail("cannot set SRVROS_OS", OS_ROOT);
         started = 1;
     }
     join(dest, build_root, p->name);
@@ -256,7 +307,11 @@ static void build(const struct package *p, char *dest)
     execute(args);
     for (const struct product *o = p->outputs; o->name; o++) {
         struct stat st;
-        if (stat(o->name, &st) || !S_ISREG(st.st_mode) || !st.st_size) fail("missing product", o->name);
+        size_t n = strlen(o->name);
+        /* Python namespace markers may legitimately be empty. */
+        if (lstat(o->name, &st) || !S_ISREG(st.st_mode) ||
+            (!st.st_size && (n < 3 || strcmp(o->name+n-3, ".py"))))
+            fail("missing product", o->name);
     }
     printf("built %s in %s\n", p->name, dest);
 }
@@ -265,47 +320,74 @@ static void build(const struct package *p, char *dest)
  * installs, are never overwritten. No directory rename is required. */
 static void receipt(const struct package *p, const char *path, const char *src)
 {
-    char expected[2048], file[PATH_MAX], target[PATH_MAX], digest[65];
-    int len = snprintf(expected, sizeof(expected), "%s %s\n", p->name, p->version);
-    if (len < 0 || (size_t)len >= sizeof(expected)) fail("invalid version", p->name);
+    char file[PATH_MAX], target[PATH_MAX], digest[65];
+    /* Count the header, one SHA-256 line per product and the trailing NUL.
+     * Keep large manifests off the guest stack. */
+    size_t size = strlen(p->name) + strlen(p->version) + 3;
+    for (const struct product *o = p->outputs; o->name; o++)
+        size += 67 + strlen(o->dest);
+    char *expected = malloc(size);
+    if (!expected) fail("cannot allocate receipt", p->name);
+    int len = snprintf(expected, size, "%s %s\n", p->name, p->version);
+    if (len < 0 || (size_t)len >= size) fail("invalid version", p->name);
     for (const struct product *o = p->outputs; o->name; o++) {
         join(target, PREFIX, o->dest);
         if (src) {
+            parents(target, PREFIX);
             join(file, src, o->name);
             transfer(file, target, 1, digest);
         } else {
+            struct stat st;
+            if (lstat(target, &st) || !S_ISREG(st.st_mode) ||
+                (executable(target) && access(target, X_OK)))
+                fail("invalid installed file", target);
             transfer(target, NULL, 0, digest);
         }
-        int n = snprintf(expected + len, sizeof(expected) - len, "%s  %s\n", digest, o->dest);
-        if (n < 0 || (size_t)n >= sizeof(expected) - len) fail("receipt too long", p->name);
+        int n = snprintf(expected + len, size - len, "%s  %s\n", digest, o->dest);
+        if (n < 0 || (size_t)n >= size - len) fail("receipt too long", p->name);
         len += n;
     }
     if (src) {
         int fd = create(path, 0, 1);
         write_all(fd, expected, len, path);
         if (close(fd)) fail("receipt close failed", path);
-        created = 0;
+        finish(0);
         printf("installed %s %s\n", p->name, p->version);
     } else {
-        char actual[sizeof(expected)];
+        char *actual = malloc(size);
         FILE *f = fopen(path, "rb");
-        if (!f || fread(actual, 1, sizeof(actual), f) != (size_t)len || ferror(f) ||
+        if (!actual || !f || fread(actual, 1, size, f) != (size_t)len || ferror(f) ||
             memcmp(actual, expected, len) || fclose(f)) fail("invalid install receipt", path);
+        free(actual);
         printf("checked %s %s\n", p->name, p->version);
     }
+    free(expected);
 }
 
 enum action { FETCH, VERIFY, BUILD, INSTALL, CHECK };
 
-static void process(const struct package *p, enum action action, int dependency, unsigned depth)
+static void process(const struct package *p, enum action action, int dependency)
 {
     char path[PATH_MAX], dest[PATH_MAX];
     struct stat st;
-    if (depth >= COUNT) fail("dependency cycle", p->name);
+    static enum { NEW, ACTIVE, INSPECTED, DONE } state[COUNT];
+    size_t index = p - catalog;
+    if (state[index] == ACTIVE) fail("dependency cycle", p->name);
+    if (state[index] == DONE || (state[index] == INSPECTED && action == CHECK)) return;
+    state[index] = ACTIVE;
     join(path, PREFIX "/receipts", p->name);
     int existing = action == INSTALL && !stat(path, &st);
     if (existing && !dependency) action = CHECK;
-    if (p->requires) process(lookup(p->requires), action, 1, depth+1);
+    if (p->requires) {
+        char *names = strdup(p->requires), *cursor = NULL;
+        if (!names) fail("cannot read dependencies", p->name);
+        for (char *name = strtok_r(names, " ", &cursor); name; name = strtok_r(NULL, " ", &cursor))
+            process(lookup(name), action, 1);
+        free(names);
+    }
+    /* A receipt check alone does not populate a sibling build directory.
+     * A later root may still require this installation as a build input. */
+    state[index] = action == CHECK ? INSPECTED : DONE;
     if (action == FETCH && p->origin) fetch(p);
     if (action == VERIFY || action == FETCH) {
         sources(p, NULL);
@@ -329,16 +411,17 @@ int main(int argc, char **argv)
         return 0;
     }
     enum action action;
-    if (argc == 3 && !strcmp(argv[1], "fetch")) action = FETCH;
-    else if (argc == 3 && !strcmp(argv[1], "verify")) action = VERIFY;
-    else if (argc == 3 && !strcmp(argv[1], "build")) action = BUILD;
-    else if (argc == 3 && !strcmp(argv[1], "install")) action = INSTALL;
-    else if (argc == 3 && !strcmp(argv[1], "check")) action = CHECK;
+    if (argc >= 3 && !strcmp(argv[1], "fetch")) action = FETCH;
+    else if (argc >= 3 && !strcmp(argv[1], "verify")) action = VERIFY;
+    else if (argc >= 3 && !strcmp(argv[1], "build")) action = BUILD;
+    else if (argc >= 3 && !strcmp(argv[1], "install")) action = INSTALL;
+    else if (argc >= 3 && !strcmp(argv[1], "check")) action = CHECK;
     else {
-        fprintf(stderr, "usage: srvrports list | fetch|verify|build|install|check PACKAGE\n");
+        fprintf(stderr, "usage: srvrports list | fetch|verify|build|install|check PACKAGE...\n");
         return 2;
     }
-    const struct package *p = lookup(argv[2]);
+    /* Catch misspelled roots before any side effects. */
+    for (int i = 2; i < argc; ++i) (void)lookup(argv[i]);
     if (action == INSTALL) {
         directory(PREFIX);
         directory(PREFIX "/receipts");
@@ -347,6 +430,6 @@ int main(int argc, char **argv)
         directory(PREFIX "/include");
         directory(PREFIX "/licenses");
     }
-    process(p, action, 0, 0);
+    for (int i = 2; i < argc; ++i) process(lookup(argv[i]), action, 0);
     return 0;
 }

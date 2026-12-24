@@ -3,10 +3,29 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#define SRVROS_NET_IRQ_HOST_TEST
+static uint64_t net_test_irq_save(void);
+static void net_test_irq_restore(uint64_t flags);
 #ifndef SRVROS_NET_LIFETIME_SOURCE
 #define SRVROS_NET_LIFETIME_SOURCE "../kernel/src/net.c"
 #endif
 #include SRVROS_NET_LIFETIME_SOURCE
+
+static uint64_t irq_flags=0x200;
+static struct tcp_connection *observe_rx;
+static uint32_t published_sequence;
+static uint64_t net_test_irq_save(void) {
+    uint64_t saved=irq_flags;
+    irq_flags=0;
+    if(observe_rx) assert(observe_rx->rx_offset==2); /* Still before compaction. */
+    return saved;
+}
+static void net_test_irq_restore(uint64_t flags) {
+    assert(!irq_flags);
+    if(observe_rx) published_sequence=observe_rx->remote_next;
+    irq_flags=flags;
+}
 
 static uint64_t ticks=100;
 static unsigned frames,payload_frames;
@@ -20,9 +39,13 @@ static struct process *creator(void) { return (struct process *)&creator_token; 
 static struct process *child(void) { return (struct process *)&child_token; }
 uint64_t timer_ticks(void) { return ticks; }
 void scheduler_wake_all(struct scheduler_wait_queue *q) {
-    if(q==&read_wait_queue)read_wakes++;
+    if(q==&read_wait_queue) {
+        if(observe_rx) assert(!irq_flags); /* A newly ready reader cannot preempt here. */
+        read_wakes++;
+    }
     if(q==&write_wait_queue)write_wakes++;
 }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) {}
 void console_printf(const char *fmt,...) { (void)fmt; }
 void kfree(void *p) { free(p); }
@@ -599,6 +622,26 @@ static void wire_incoming(struct tcp_connection *c,uint32_t seq,uint32_t ack,uin
     uint8_t frame[256];uint16_t n=wire_packet(frame,c,seq,ack,flags,fragments,options,option_size,data,0);
     handle_ipv4(frame,n);
 }
+static void receive_publication(void) {
+    for(unsigned masked=0;masked<2;masked++) {
+        struct tcp_connection *c=connected();
+        char bytes[8];
+        wire_incoming(c,c->remote_next,c->local_seq,TCP_ACK,0,NULL,0,"abcdef");
+        assert(net_read(handle(c),bytes,2,true)==2 && !memcmp(bytes,"ab",2));
+        uint32_t next=c->remote_next+4;
+        unsigned before=read_wakes;
+        /* Exercise both the normal worker and an already protected caller. */
+        uint64_t saved=masked?0:0x200;
+        irq_flags=saved;
+        observe_rx=c;
+        published_sequence=0;
+        wire_incoming(c,c->remote_next,c->local_seq,TCP_ACK,0,NULL,0,"ghij");
+        observe_rx=NULL;
+        assert(read_wakes==before+1 && published_sequence==next && irq_flags==saved);
+        irq_flags=0x200;
+        assert(net_read(handle(c),bytes,sizeof(bytes),true)==8 && !memcmp(bytes,"cdefghij",8));
+    }
+}
 static void ipv4_fragments(void) {
     const uint16_t bad[]={0x2000,1,0x2001,0x8000,0x6000,0x1fff};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {
@@ -725,10 +768,28 @@ static void mss_syn_wire(void) {
     assert(last_length==58 && c->local_seq==seq && read_be16(last_frame+56)==1400);
 }
 
+static void ephemeral_listeners(void) {
+    struct tcp_connection *c = connected();
+    next_client_port = c->local_port;
+    uint64_t first = net_listen(0);
+    uint32_t ip;
+    uint16_t port, other;
+    assert((int64_t)first > 0 && !net_sockname(first, &ip, &port));
+    assert(port == c->local_port + 1);
+    next_client_port = port;
+    uint64_t second = net_listen_with_ttl(0, 42);
+    assert((int64_t)second > 0 && !net_sockname(second, &ip, &other));
+    assert(other == port + 1 && find_listener(second)->ipv4_ttl == 42);
+    assert(!net_close(first) && !net_close(second));
+    next_client_port = port;
+    assert(allocate_tcp_port() == port);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
+    else if(!strcmp(argv[1],"ephemeral")) ephemeral_listeners();
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();
@@ -744,7 +805,7 @@ int main(int argc,char **argv) {
     else if(!strcmp(argv[1],"stale-wait")) stale_wait();
     else if(!strcmp(argv[1],"rst-window")) reset_window();
     else if(!strcmp(argv[1],"rst-connect")) reset_connect();
-    else if(!strcmp(argv[1],"receive-window")) receive_window();
+    else if(!strcmp(argv[1],"receive-window")) {receive_window();receive_publication();}
     else if(!strcmp(argv[1],"receive-duplicate")) receive_duplicate();
     else if(!strcmp(argv[1],"terminal-error")) terminal_error();
     else if(!strcmp(argv[1],"terminal-eof")) terminal_eof();

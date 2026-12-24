@@ -1,11 +1,2846 @@
 # Node.js Port Notes
 
-> **Checkout recovery — 2026-10-16:** The incoming gitlink referenced an
-> unpublished/unavailable Node port commit. The checkout now uses clean
-> upstream v24.16.0. The runtime milestones below are historical and have
-> not been reproduced from this restored checkout. Recover the previous
-> development machine's Node Git history before resuming the runtime port;
-> see [recovery details](development.md#node-port-recovery).
+## Linux CLI bootstrap
+
+With the [Linux development setup](development.md) and the pinned Node
+submodule, run these commands from the SrvrOS root. Install GNU patch,
+binutils, tar and a host C++ compiler alongside the usual build tools.
+
+```sh
+make -j2 node-cli          # static x86_64 SrvrOS ELF
+make -j2 node-cli-image    # standalone exFAT disk
+make -j2 test-node-cli     # includes both builds and the OS ISO
+```
+
+The [port recipe](../ports/srvros/node/build.mk) stages a private source
+copy under `build/node-cli`. Delete that directory for a clean replay.
+The CLI links the [C++20 SDK](cxx-sdk.md) statically, including real
+pthread synchronization. No PowerShell, WSL or prebuilt Node is required. QEMU uses temporary
+copies of the disk. The following commands run at the SrvrOS monitor.
+
+```text
+run /fat/bin/node --version
+run /fat/bin/node -v
+run /fat/bin/node -e 1+1
+```
+
+Both version flags should print `v24.16.0` and exit 0. Evaluation should
+report the CLI limitation and exit 9. The executable uses upstream startup,
+argument parsing and version reporting with a compile-time pre-V8 profile.
+See the [manifest](../ports/srvros/node/PORT.md) for omitted initialization.
+The V8 build below is independent of this CLI executable.
+
+### Verified baseline
+
+Tested on x86-64 Linux with the local CLI changes on SrvrOS
+`833cdd65224c33bfea90968fca85448f8ed33cca` and SrvrPorts
+`d1868d11259b5c72c0c93de617ab3ff37a00906a`. The upstream Node pin is
+`c7d10158bc31036de6783d66beaaaf551e3167aa`. Zig 0.15.2 produced a static
+ELF. QEMU 10.2.1 on Q35 passed both version checks and the evaluation
+rejection check. Before the shared C++ SDK migration the stripped executable had SHA-256
+`1c331df33f1ed2c28efb5872c4b83772f902964e8ed66a4479aabc018da6a771`.
+
+## Linux V8 cross build (M2)
+
+Use the same Node pin as the CLI and the [C++ SDK](cxx-sdk.md). On x86-64
+Ubuntu install Ninja, Clang 21, LLD 21 and the host C++ development files
+(including static glibc, libstdc++ and libatomic). The build uses the versioned LLVM
+commands. Run these from the SrvrOS root.
+
+```sh
+make -j2 node-v8-graph     # prepare Node, configure GYP and adapt the Ninja graph
+make -j2 node-v8-host      # Linux Torque, bytecode generator and mksnapshot
+make -j2 check-node-v8     # build the archives, audit them and link the SDK probe
+make -j2 test-node-v8      # also run the standalone JavaScript checks in QEMU
+```
+
+Each command includes the earlier steps. Use `make node-v8` for
+a build without the audit. Ninja defaults to two jobs independently of
+Make. Set `V8_JOBS=1` for a lower peak memory requirement. Rerun the
+same command after an interruption. The first build compiles V8 twice.
+
+Find the host executables under `build/v8/src/out/out/Release/`, the
+target archives under `obj/tools/v8_gypfiles/` there, and the startup
+snapshot and embedded builtins under `obj/tools/v8_gypfiles/v8_snapshot.gen/`.
+Keep `obj.host/` out of target links. See the
+[port manifest](../ports/srvros/node/PORT.md#linux-v8-cross-build)
+for the build profile, ABI and limitations.
+
+### Verification and limits
+
+On the same local OS and ports baselines as the CLI, Clang and LLD 21.1.8,
+Ninja 1.13.2 and the Zig 0.15.2 SDK built all 11 target archives. A fresh
+run of the Linux snapshot tool produced byte-identical `snapshot.cc` and
+`embedded.S` on this host. Both incremental Ninja builds reported no work.
+
+The [SDK probe](../ports/srvros/node/v8/link.cc) links statically as
+`build/v8/link.elf`. QEMU Q35 ran the stripped executable from a disposable
+exFAT disk. It initialized the default platform and V8, printed
+`13.6.233.17-node.49`, disposed both and exited 0. SrvrOS now supports
+decommitting pages with a private anonymous fixed `PROT_NONE` mapping
+contained within one existing anonymous reservation. This releases the
+backing pages while preserving the reservation through V8 shutdown.
+
+The probe sets `--no-freeze-flags-after-init` because `mprotect` currently
+only covers registered mappings. The unmodified V8 default tries to make
+a page of ELF data read-only and fails with `EINVAL`. This exception is
+local to the probe.
+
+## Standalone V8 in QEMU (M3)
+
+Run `make -j2 test-node-v8` from the OS root to build the SDK consumer,
+stage a disposable disk and run the [guest checks](../tools/cxx_sdk_smoke.py).
+For manual use, `make -j2 node-v8-image` produces `build/v8/probe.exfat`.
+With that disk mounted at `/fat`, use these SrvrOS monitor commands.
+
+```text
+run /fat/bin/v8probe
+run /fat/bin/v8probe -e "6 * 7"
+run /fat/bin/v8probe -e "['srvr', 'os'].join('').toUpperCase()"
+```
+
+The default test creates two isolates in succession on one platform. Each
+uses the linked V8 startup snapshot, creates a context, evaluates arithmetic,
+maps a typed array, catches a JavaScript exception and checks that a promise
+callback runs at an explicit microtask checkpoint. A GC callback confirms
+collection before the test reads the typed array again. The final
+`v8probe: ok` appears after V8 and platform shutdown.
+
+The `-e` form compiles one script and prints its completion value as a
+string. The examples print `42` and `SRVROS`. Compilation and runtime
+errors return 1. Bad arguments return 2. The test harness checks each
+launched PID's status and runs a successful script after the failure cases.
+
+On the same local revisions as M2, QEMU Q35 with 768 MiB passed all four
+cases using V8 `13.6.233.17-node.49`. The two-isolate test exited 0.
+The invalid expression and the thrown error each exited 1. The final
+array expression printed `SRVROS` and exited 0.
+
+The M3 probe used V8 lite mode with a 32 MiB heap budget per isolate and
+one platform worker. It has no Node globals, module loader or libuv event
+loop. The separate Node CLI still handles version arguments only.
+
+## Integrated Node runtime (M4)
+
+Install the [Linux V8 prerequisites](#linux-v8-cross-build-m2). From the
+SrvrOS root, use the following targets. The first build also builds V8.
+An existing M2 or M3 build reuses the same host tools and target archives.
+
+```sh
+make -j2 node-runtime       # build/node-linux/node
+make -j2 node-linux-image   # build/node-linux/node.exfat
+make -j2 test-node-runtime  # build the image and run it in QEMU
+```
+
+The dedicated disk contains the stripped static executable and the
+[event-loop smoke script](../ports/srvros/node/linux/runtime/smoke.js).
+The default OS disk and the pre-V8 CLI disk stay separate. The historical
+`node-runtime-image` target still uses the Windows build. Use
+`node-linux-image` for this port. To run the checks manually in the SrvrOS
+monitor, use these commands. For M6 and later, provide an entropy source.
+Build the Node-only test ISO with `make build/node-linux/virtio.iso`.
+It boots with `srvros.virtio=on`. The standard ISO leaves that driver
+disabled. Use the test ISO for manual QEMU runs and add
+`-object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on`.
+
+```text
+run /fat/bin/node --version
+run /fat/bin/node -p "6 * 7"
+run /fat/bin/node -e "throw new Error(6 * 7)"
+run /fat/bin/node /fat/bin/node-smoke.js
+run /fat/bin/node /fat/bin/workers.js
+```
+
+The first two commands should print `v24.16.0` and `42` respectively.
+The exception should print `Error: 42` and exit 1. `node-smoke.js` checks the
+platform, executable name and built-in modules. It schedules an immediate,
+then a timer and an asynchronous file stat. It requires the next-tick and
+microtask callbacks to run first and sets a successful exit code only
+after the file callback. The harness checks the ordered output, both
+shutdown events and the monitor's exit status for each PID.
+`workers.js` starts the libuv pool with an asynchronous read, then holds
+four live JavaScript workers at a barrier. Each reads the source file and
+verifies a gzip round trip. Require `workers passed` after all four exit.
+
+Allow several minutes under software emulation. The unoptimized build
+parses the embedded JavaScript during startup. The harness allows 180
+seconds per Node command, including ELF loading and teardown.
+
+On the same local baselines as M2, the original four cases passed in one QEMU Q35
+guest with 768 MiB. Node reported V8 `13.6.233.17-node.49` and libuv
+`1.52.1`. The monitor reported statuses 0, 0, 1 and 0 in order. After the
+exception, a fresh process printed the following lines.
+
+```text
+runtime srvros 13.6.233.17-node.49 1.52.1
+tick promise microtask immediate timer stat
+beforeExit 0
+exit 0
+```
+
+See the [runtime manifest](../ports/srvros/node/PORT.md#linux-node-runtime-m4)
+for feature exclusions and thread limits. Remove `build/v8` and
+`build/node-linux` together to rebuild the complete toolchain and runtime.
+
+## Node applications (M5)
+
+Use the same Linux prerequisites as M4. Run from the SrvrOS root.
+
+```sh
+make -j2 test-node-apps
+# Optional on Linux x86-64 with a usable /dev/kvm
+make -j2 test-node-apps NODE_APP_FLAGS=--kvm
+```
+
+The [application harness](../tools/node_linux_apps.py) boots one Q35
+guest with a temporary writable copy of `build/node-linux/node.exfat`.
+It binds its DNS and TCP fixtures to host loopback and uses QEMU user
+networking. No public service or npm install is needed.
+
+1. [Mirror](../ports/srvros/node/linux/runtime/apps/mirror.js) checks
+   the resolver and interface configuration, resolves `localhost` through
+   libc and queries the local DNS fixture for `catalog.test` via c-ares.
+   It fetches a TCP manifest, loads the pinned npm `ini` module and
+   streams an HTTP download to disk. It renames the temporary file,
+   parses the JSON, makes a backup and enumerates the directory.
+2. [Journal](../ports/srvros/node/linux/runtime/apps/journal.js) opens
+   a file watcher and an HTTP server. The guest kernel assigns a TCP port
+   for `listen(0)`. After Node reports the port, the harness installs a
+   loopback forward through QEMU's monitor. It verifies the entire catalog
+   response, posts a UTF-8 entry, waits for the watch callback, reads the
+   entry back and checks a missing route.
+3. A second mirror run queries `missing.test`. The fixture answers NXDOMAIN.
+   The harness requires `ENOTFOUND` and status 1. After QEMU stops, the
+   host reads the exFAT directory and compares both catalog files and
+   the journal byte for byte. Extra files in that directory fail the test.
+
+### M5 verification
+
+With local changes on the OS and ports revisions listed in the
+[verified baseline](#verified-baseline), the packaged disk passed
+`make -j2 test-node-apps` under QEMU Q35 software emulation with 768 MiB.
+The mirror stored 160 records in a 5,380-byte catalog and exited 0. The
+kernel assigned port 49154 in this run. The four HTTP requests returned
+200, 201, 200 and 404 in order. The journal emitted file-change events
+and exited 0. The negative DNS case exited 1. The host verified the three
+persisted files, including the 21-byte UTF-8 journal. The assigned port
+can change between runs. The earlier KVM run used a fixed guest port.
+
+The matched host checks include `test-net-lifetime`, `test-socket-calls`,
+`test-socket-try-io`, `test-net-query`, `test-dns-response`,
+`test-net-transfer` and `test-socket-aliases`. The port is still limited
+to IPv4 and plain HTTP in these checks. Resolving localhost does not
+enable local TCP loopback. File notifications can be coalesced or repeated.
+
+### Running the journal manually
+
+For an interactive journal, use `make -j2 node-linux-image`. Attach a
+writable copy of the Node disk with an e1000 NIC and QEMU user networking
+configured with `hostfwd=tcp:127.0.0.1:18080-10.0.2.15:8080`. At the
+SrvrOS monitor, run `run /fat/bin/node /fat/bin/journal.js 2 8080`.
+Once the service reports it is ready, run these on the host.
+
+```sh
+curl --data-binary 'first entry' http://127.0.0.1:18080/entries
+curl http://127.0.0.1:18080/entries
+```
+
+The service stops after two responses. Without a request limit it keeps
+serving. The catalog route requires a prior mirror run. This is an
+unauthenticated HTTP demo for local testing. Keep forwarding on loopback.
+See [the port manifest](../ports/srvros/node/PORT.md#filesystem-and-networking-m5)
+for polling limitations, network scope and dependency provenance.
+
+## OpenSSL, HTTPS and npm (M6)
+
+The Linux `node-runtime` target now includes `node:crypto`, WebCrypto,
+`node:tls` and `node:https`. It links the pinned OpenSSL 3.5.6 statically.
+The [port manifest](../ports/srvros/node/PORT.md#openssl-https-and-npm-packages-m6)
+describes the no-assembly build and entropy requirements.
+
+Install the host OpenSSL CLI for test certificates. No host Node, npm
+install, external registry or public DNS service is needed. The test ISO
+is generated automatically and enables the virtio RNG.
+Run one of the following from the OS root, separately from other QEMU tests.
+
+```sh
+make -j2 test-node-tls
+make -j2 test-node-tls NODE_APP_FLAGS=--kvm
+```
+
+The [harness](../tools/node_tls_apps.py) creates a temporary CA and
+separate one-day server certificates. Only the CA certificate, guest
+certificate and guest key enter the disposable image. The host origin
+listens on loopback. QEMU exposes the guest server on a temporary host
+loopback port after the guest reports its ephemeral port.
+
+1. The guest downloader checks random byte generation and compares
+   SHA-256 and HMAC results from WebCrypto and the Node crypto API.
+   It rejects an untrusted issuer and a hostname mismatch before fetching
+   an archive of the pinned ini 6.0.0 package over TLS 1.3.
+2. The guest uses ssri to check the file against an independently supplied
+   SHA-512 digest. It extracts the archive with tar, checks the package and
+   engine ranges with semver, then loads the extracted package by directory.
+3. A second Node process serves the archive over TLS 1.2. Python validates
+   the guest certificate, content digest and entire response body.
+4. The bundled npm CLI reads the extracted package's version offline.
+5. A second boot omits virtio-rng and masks RDRAND. The harness expects
+   Node to report a seeding error and exit 1 before running the server.
+
+The M6 disk covers pure JavaScript packages and an offline CLI command.
+Use the separate M7 disk for online installation and addon loading.
+
+### M6 verification
+
+The local changes on the [matched revisions](#verified-baseline) passed
+`make -j2 test-node-tls NODE_APP_FLAGS=--kvm` on x86-64 Linux, QEMU
+10.2.1, Q35, 768 MiB. RDRAND was masked on both boots. With virtio-rng,
+the downloader and server exited 0, and npm 11.13.0 printed `"6.0.0"`
+and exited 0 for `pkg get version`. Without virtio-rng, Node printed
+`OpenSSL could not seed the random generator` and exited 1. The stripped
+ELF was 91,182,824 bytes with no dynamic section. The same build passed
+the M4 and M5 suites with `NODE_APP_FLAGS=--kvm`, including environment
+enumeration, event-loop ordering, DNS failures and exFAT readback.
+`make -j2 test-cxx-sdk` and `make -j2 check-node-v8` also passed.
+
+The SDK allocator now bounds traversal by actual heap addresses. See
+[the SDK regression test](cxx-sdk.md) for the former block limit. The
+exFAT builder keeps each package directory entry set within one cluster.
+The libuv adapter returns an empty list when npm enumerates an empty
+monitor environment.
+
+## Public registry and native addons (M7)
+
+Build from the SrvrOS root with the Linux prerequisites above. The test
+needs guest DNS, an accurate clock and HTTPS access to registry.npmjs.org.
+Use KVM when available. Run each VM harness separately.
+
+```sh
+make -j2 test-node-npm NODE_APP_FLAGS=--kvm
+```
+
+`make -j2 node-npm-image` builds `build/node-linux/npm.exfat` without
+running the test. The 256 MiB image leaves out the large audio workload.
+It includes Node, the pinned npm 11.13.0 CLI and dependencies, the SrvrOS
+shell, and a shipping application with no lockfile or installed packages.
+The test boots a disposable copy with `build/node-linux/virtio.iso`,
+1 GiB RAM, VirtIO block storage, user-mode networking and virtio-rng. Run these commands from the guest
+monitor.
+
+```text
+run /fat/bin/node /fat/apps/demo.app/check.js
+run /fat/bin/npm -C /fat/apps/demo.app install --no-audit --no-fund --no-progress --foreground-scripts --loglevel=http
+run /fat/bin/node /fat/apps/demo.app/report.js
+```
+
+The first program checks child stdout, cwd and exit status. The launcher supplies
+defaults for HOME, PATH, TMPDIR and the script shell. It disables the
+update notifier and Node's optional module compile cache to avoid heavy
+exFAT writes. npm's package cache and TLS verification remain enabled.
+
+npm resolves `is-odd@3.0.1` and its dependency `is-number@6.0.0`. The
+harness requires HTTP 200 for both tarballs. npm also installs the local
+`lane-totals.tgz` package containing the cross-built `totals.node`.
+Its `install` script writes a marker in the dependency directory.
+The app's `preinstall` writes its lifecycle event through the shell.
+Its `postinstall` runs Node, checks the environment and cwd, then uses
+the public packages to sort shipments. A separate Node process loads
+`require('lane-totals')`, checks typed array handling and error paths,
+and computes the report. After shutdown the host reads exFAT to check
+the manifests, lockfile URLs, expected public SHA-512 integrity fields
+and JSON report.
+
+### Building a native addon
+
+```sh
+make -j2 node-addon NODE_ADDON_SOURCE=path/to/example.c NODE_ADDON_OUTPUT=build/node-linux/example.node
+```
+
+Use the public C Node-API and `NAPI_MODULE_INIT()`. Copy the resulting
+file intact beside your JavaScript and load it with `require('./example.node')`.
+The [port manifest](../ports/srvros/node/PORT.md#registry-and-addons-m7)
+describes the supported ELF subset. Only load trusted addons and run
+trusted lifecycle scripts. They run with the application's privileges.
+
+The M7 disk uses Linux cross-builds. For a guest compiler see M8.
+Linux prebuilt binaries, general shared libraries, symlink-based bin
+links and arbitrary native packages are outside the M7 profile. Large
+dependency trees can hit the guest's disk, memory or path limits.
+The online test depends on public registry availability.
+
+### M7 verification
+
+With local changes on the [matched revisions](#verified-baseline),
+`make -j2 test-node-npm NODE_APP_FLAGS=--kvm` passed on x86-64 Linux
+with QEMU 10.2.1, Q35, 768 MiB and virtio-rng. Node v24.16.0 and npm
+11.13.0 reported four HTTP 200 cache misses (two manifests and two
+tarballs) and three packages installed in three minutes. The dependency
+install script and root preinstall and postinstall scripts ran. The
+shell probe, npm and report process each exited 0. Disk readback
+confirmed 1,075 g east and 830 g west. The M6 HTTPS suite also passed
+with the new runtime. The stripped Node ELF was 91,444,968 bytes.
+
+With the M26 kernel and runtime, the 768 MiB guest ran out of physical
+pages loading Node during postinstall. The current harness uses the
+1 GiB VirtIO setup shared with the workspace test. The M26 rerun
+passed registry downloads, all three lifecycle hooks, Node-API and
+independent exFAT readback of the same shipment totals.
+
+## Building addons in SrvrOS (M8)
+
+The M8 image includes the pinned npm CLI, node-gyp 12.3.0, a native
+[TinyCC compiler](../ports/srvros/tcc/PORT.md), the Node-API headers
+from the same Node checkout and a subset of the SDK headers. On Linux,
+install curl, sha256sum, tar, bzip2 and patch alongside the earlier
+build prerequisites. The first build downloads a checksum-pinned TinyCC
+source archive from Debian. No host Node or npm installation is required.
+
+```sh
+make -j2 node-gyp-image
+make -j2 test-node-gyp NODE_APP_FLAGS=--kvm
+```
+
+The first target builds `build/node-linux/gyp.exfat`. The second also
+builds the ISO and boots a disposable copy of the disk. Omit the flag
+for software emulation. Use virtio-rng and at least 1,280 MiB for this
+test. The older 768 MiB setup ran out of physical pages when npm,
+the package installer and node-gyp were resident together. Run this
+suite separately from other VM harnesses. The guest needs DNS and
+outbound HTTPS to registry.npmjs.org.
+
+### Guest workflow
+
+Run these from the guest monitor on a fresh M8 disk.
+
+```text
+run /fat/bin/npm -C /fat/apps/frames.app install --no-audit --no-fund --no-progress --foreground-scripts --loglevel=http
+run /fat/bin/node /fat/apps/frames.app/frames.js
+run /fat/bin/node-gyp -C /fat/apps/stats.app rebuild --debug
+run /fat/bin/node /fat/apps/stats.app/report.js
+```
+
+* The shipping feed uses `ws@8.18.3`, `bufferutil@4.0.9` and
+  `node-gyp-build@4.8.4`. The native package's install script runs its
+  local `.bin/node-gyp-build`, which calls node-gyp. TinyCC builds
+  `build/Release/bufferutil.node` from the package's own C source.
+  The application checks that the package exports the newly built
+  functions, observes both native calls and verifies a WebSocket
+  frame round trip in memory. It saves the decoded feed on exFAT.
+* The second program uses an independent Debug build of a two-source
+  addon. Its [binding.gyp](../ports/srvros/node/linux/runtime/gyp/stats.app/binding.gyp)
+  exercises include paths and a target-specific define. It summarizes
+  the saved feed and checks empty and unterminated inputs.
+* The [harness](../tools/node_gyp.py) checks the three public tarball
+  transfers, command exit statuses, lockfile URLs and integrity fields,
+  generated configurations, both ELF modules, feed contents and final report.
+
+To build another trusted C addon in a guest project containing
+`binding.gyp`, run `node-gyp rebuild` from the project shell. The default
+output is `build/Release/<target_name>.node`. The command uses the
+bundled Node headers and compiler entirely inside the VM. See the
+[port manifest](../ports/srvros/node/PORT.md#guest-node-gyp-m8) for
+the supported GYP subset. Python GYP, C++ addons, external libraries
+and Linux prebuilt modules remain outside this profile. npm scripts and
+native code execute with the user's privileges.
+
+### M8 verification
+
+With local changes on the [matched revisions](#verified-baseline),
+`make -j2 test-shell-quoting test-node-gyp NODE_APP_FLAGS=--kvm`
+passed on Linux x86-64 with QEMU Q35, 1,280 MiB and virtio-rng.
+All 58 shell checks passed. npm reported three packages installed in
+five minutes with HTTP 200 cache misses for all three public tarballs.
+The nested installer built bufferutil from source. The WebSocket
+application, standalone Debug build and report each exited 0.
+After shutdown the host verified both modules and the feed summary
+of 20 records and 980 bytes. The shell arithmetic, GYP parser and
+16 image, ELF and monitor checks also passed.
+
+## C++ native addons in SrvrOS (M9)
+
+Use an x86-64 Linux host with the M8 prerequisites, GNU g++-15 and its
+static runtime archives, GNU objcopy and dpkg-deb. The first build fetches
+the [checksum-pinned Clang, LLVM and libc++ archives](../ports/srvros/clang/PORT.md)
+from Debian. It extracts them under `build/clang`. The SDK links a
+single-threaded SrvrOS compiler. All package compilation runs in the guest.
+
+```sh
+make -j2 node-cxx-image
+make -j2 test-node-cxx NODE_APP_FLAGS=--kvm
+```
+
+The developer image is `build/node-linux/cxx.exfat` (384 MiB, 8 KiB
+clusters). The [test](../tools/node_cxx.py) boots a fresh copy on Q35
+with 1,536 MiB, virtio-rng and user networking. Allow DNS and HTTPS
+to registry.npmjs.org. Run separately from other VM suites. Omit
+`NODE_APP_FLAGS=--kvm` for software emulation.
+
+### Run the applications
+
+From the monitor on a fresh M9 disk, run each command after the previous
+one exits.
+
+```text
+run /fat/bin/npm -C /fat/apps/fleet.app install --no-audit --no-fund --no-progress --foreground-scripts --loglevel=http
+run /fat/bin/node /fat/apps/fleet.app/import.js
+run /fat/bin/node /fat/apps/fleet.app/server.js
+```
+
+1. npm installs a local [source package](../ports/srvros/node/linux/runtime/cxx/transit)
+   and pulls `node-addon-api@8.5.0`, `node-gyp-build@4.8.4` and
+   `csv-parse@5.6.0` from the public registry. npm detects
+   `binding.gyp` and invokes its default `node-gyp rebuild`. Clang
+   compiles the C++17 wrapper. TinyCC compiles the C percentile helper
+   and links both into `node_modules/transit/build/Release/transit.node`.
+2. The [importer](../ports/srvros/node/linux/runtime/cxx/fleet.app/import.js)
+   parses quoted CSV, groups ten travel times by route and saves
+   `report.json`. The addon copies a Uint32Array into a vector, sorts
+   the copy and reports nearest-rank p50 and p95. The application checks
+   module identity, preservation of the input and JavaScript error types.
+3. The [service](../ports/srvros/node/linux/runtime/cxx/fleet.app/server.js)
+   prints its assigned TCP port. The harness forwards a host loopback
+   port and reads the saved report at `GET /routes`. It posts an empty
+   array to `/times` (400), then `[4294967295,2,9,7,1]` (200).
+   The server closes after a successful calculation. The host checks
+   exact responses, the lockfile, build plan, ELF files and report.
+
+For another trusted package, use `node-gyp rebuild` in its project
+directory. Start with the [sample binding.gyp](../ports/srvros/node/linux/runtime/cxx/transit/binding.gyp).
+Use the exception-free Node-API wrappers and keep standard-library
+objects private to the addon. The [supported subset](../ports/srvros/node/PORT.md#guest-c-addons-m9)
+excludes RTTI, C++ exceptions, global finalizers, TLS, external
+libraries, direct V8 bindings and arbitrary GYP commands. npm scripts
+and native modules run with the guest user's privileges.
+
+### M9 verification
+
+With local changes on the [matched revisions](#verified-baseline),
+`make -j2 test-node-cxx NODE_APP_FLAGS=--kvm` passed on Linux x86-64
+with GNU g++ 15.2.0, Zig 0.15.2 and QEMU 10.2.1. npm reported four
+packages installed in five minutes. All three public tarball downloads
+returned HTTP 200 on cache misses. The guest compiled and linked the
+mixed-language addon. Both applications exited 0. The importer verified
+TypeError and RangeError propagation and saved p50/p95 values of 31/43
+for Dock, North and 16/18 for Depot. The HTTP checks returned 200, 400
+and 200 with the expected bodies. The disk checks passed after shutdown.
+The host GYP parser checks, 16 image, monitor and ELF tests, and a
+read-only exfatprogs check of the base disk also passed.
+
+## Registry addons (M10)
+
+This disk builds two public C++ packages from their published source.
+Use the [M9 prerequisites](#c-native-addons-in-srvros-m9). From the
+SrvrOS root on x86-64 Linux, run the VM suite separately.
+
+```sh
+make -j2 node-registry-image
+make -j2 test-node-registry NODE_APP_FLAGS=--kvm
+```
+
+The first target produces `build/node-linux/registry.exfat`. The second
+also builds the ISO and boots a fresh copy of that disk on Q35 with
+1,792 MiB, virtio-rng and user networking. Omit the flag for software
+emulation. The guest needs DNS and HTTPS to registry.npmjs.org.
+Allow several minutes for npm and the two compiler processes even
+with KVM. A host installation of Node or npm is unnecessary.
+
+The staged npm now defaults to two simultaneous connections per origin.
+The first run with npm's usual limit saw repeated connection resets
+during seven cold tarball downloads. The two-connection run fetched all
+seven successfully. Set `maxsockets` in a project or user .npmrc, or
+pass `--maxsockets=N`, to override this guest default. Registry URLs,
+certificate verification, retry settings and integrity checks are unchanged.
+
+### Replaying the guest install
+
+Run the following commands at the guest monitor on a fresh M10 disk.
+The application directory starts with its sources, input data and
+[lockfile](../ports/srvros/node/linux/runtime/registry/events.app/package-lock.json).
+The only compiler inputs for the two addons come from npm in the VM.
+
+```text
+run /fat/bin/npm -C /fat/apps/events.app ci --omit=optional --no-audit --no-progress --foreground-scripts --loglevel=http
+run /fat/bin/node /fat/apps/events.app/record.js
+run /fat/bin/node /fat/apps/events.app/server.js
+```
+
+* The lockfile makes `msgpackr-extract` a direct dependency. Omitting
+  optional dependencies skips its foreign platform binary packages.
+  npm runs the published `node-gyp-build` and
+  `node-gyp-build-optional-packages` installers in the foreground.
+  Only install trusted packages. Their scripts and modules execute
+  with the privileges of the guest user.
+* The [recorder](../ports/srvros/node/linux/runtime/registry/events.app/record.js)
+  timestamps six sensor readings with `microtime`, checks all three
+  clock representations and writes a MessagePack archive to exFAT.
+  It reads the file back, comparing all records including timestamps
+  and the accented station name.
+* The [service](../ports/srvros/node/linux/runtime/registry/events.app/server.js)
+  runs in another Node process. It opens the archive and listens on
+  the port printed at startup. The [harness](../tools/node_registry.py)
+  forwards a loopback port and requests `GET /stations`. It submits
+  binary MessagePack station names to `POST /average`, checking malformed
+  input, an unknown station and the mean of three readings for Café
+  station. The service closes on the first successful lookup.
+* [Both applications](../ports/srvros/node/linux/runtime/registry/events.app/native.js)
+  check that the package entry points load the actual Release modules.
+  They count calls from the JavaScript decoder into the native string
+  extractor so a fallback cannot pass. After shutdown, the host checks
+  the unchanged lockfile, installed versions, source and GYP hashes,
+  build plans, ELF objects, native modules and saved archive.
+
+See the [port manifest](../ports/srvros/node/PORT.md#public-c-addons-m10)
+for upstream pins, support limits and the lockfile refresh procedure.
+
+### M10 verification
+
+`make -j2 test-node-registry NODE_APP_FLAGS=--kvm` passed with local
+changes on the [matched revisions](#verified-baseline) and the M9
+host toolchain. The guest ran Node v24.16.0, npm 11.13.0 and node-gyp
+12.3.0 under QEMU 10.2.1 with KVM. npm reported seven packages in
+nine minutes, with seven HTTP 200 tarball transfers and no network
+retries on the two-connection run. Clang compiled microtime 4.0.1 and
+msgpackr-extract 3.0.7. TinyCC linked both Release modules. Both Node
+processes used the native extractor and exited 0. The recorder saved
+six events. The HTTP checks returned 200, 400, 404 and 200, with a final
+mean of 21 °C across three readings. The exFAT and host checks passed.
+
+## Native SQLite and larger addons (M11)
+
+The Linux runtime enables Node's upstream `node:sqlite` binding with
+SQLite 3.53.0. It uses the [SrvrOS SQLite VFS](../ports/srvros/sqlite/README.md).
+No npm database driver is required. The older shim notes below describe
+a previous runtime. With the [M9 toolchain](#c-native-addons-in-srvros-m9)
+and the pinned checkout, run the following commands from SrvrOS.
+
+```sh
+make -j2 node-sqlite-image
+make -j2 test-node-sqlite NODE_APP_FLAGS=--kvm
+```
+
+The build regenerates the Node graph and recompiles the Node objects
+when migrating from M10. The test needs a host Python with
+`sqlite3.Connection.deserialize` and SQLite 3.37 or later for STRICT
+tables. Allow 1,536 MiB per Q35 VM. Run separately from other VM suites.
+Omit the KVM flag for software emulation. The application and zlib
+sources come from the checkout. After the toolchain is installed,
+the workload runs offline.
+
+### Stock ledger
+
+[The harness](../tools/node_sqlite.py) copies
+`build/node-linux/sqlite.exfat` once and starts three separate QEMU
+processes in sequence with the same writable copy. From the monitor
+on a fresh M11 disk, these are the first boot commands.
+
+```text
+run /fat/bin/node /fat/apps/ledger.app/check.js
+run /fat/bin/node-gyp -C /fat/apps/ledger.app rebuild
+run /fat/bin/node /fat/apps/ledger.app/import.js
+```
+
+The first program opens an in-memory database, registers a JavaScript
+SQL function and checks a 64-bit integer outside JavaScript's safe
+Number range. The [GYP project](../ports/srvros/node/linux/runtime/sqlite/ledger.app/binding.gyp)
+builds ten zlib C sources as a static archive and links a C++17
+Node-API module. The importer creates strict tables and an index,
+uses named and positional parameters, and commits 128 movements
+with compressed BLOBs. A second transaction changes both sites and
+violates a stock constraint. The importer rolls the transaction back.
+
+After restarting with the **same disk**, run the service.
+
+```text
+run /fat/bin/node /fat/apps/ledger.app/server.js
+```
+
+It checks the saved ledger and prints its listening port. The harness
+forwards a host loopback port, fetches `GET /stock`, then sends two
+JSON requests to `POST /transfer`. Moving 999 units must fail with 409
+without changing either site. Moving 17 units must return 201, commit
+both entries and close the service. On the third boot, run the audit.
+
+```text
+run /fat/bin/node /fat/apps/ledger.app/audit.js
+```
+
+The auditor opens the file read-only, verifies the two new receipts and
+checks that writes fail. After each boot the host reads the database
+from exFAT and checks a separate in-memory copy with Python SQLite.
+It checks database integrity, foreign keys, exact inventory counts and
+every receipt using the host zlib. The final audit must leave the
+database byte-for-byte unchanged.
+
+### Storage contract
+
+As of [M14](#shared-file-mappings-and-multiple-node-processes-m14),
+multiple Node processes can open the same database. Each process shares
+one main descriptor among its connections. Even read-only SQL connections
+need writable storage for locking and sidecar management. Use the same absolute path for all connections.
+Keep raw descriptors, aliases and other programs away from the active
+database and its sidecars. A POSIX close on another descriptor for
+the same inode can release the process lock. Use DELETE or WAL with
+FULL synchronization. Loadable extensions remain disabled.
+
+The M11 ledger uses DELETE journals and clean closes. The harness
+discards its copy after the test. Use a separate writable disk for
+application data.
+
+### M11 verification
+
+`make -j2 test-node-sqlite NODE_APP_FLAGS=--kvm` passed on x86-64 Linux
+with QEMU 10.2.1, Zig 0.15.2 and the [matched revisions](#verified-baseline).
+Node v24.16.0 reported SQLite 3.53.0. SrvrOS built the ten-object
+static archive and C++ module. Host SQLite 3.46.1 verified 128, 130
+and 130 receipts respectively after each boot. HTTP responses were
+200 for the stock report, 409 for insufficient inventory and 201 for
+the 17-unit transfer. Final balances were 175 north and 145 south.
+The read-only audit rejected a DELETE and preserved the database bytes.
+The full three-boot test passed twice. Host VFS tests passed with
+thread safety enabled and disabled. With eight threads attempting to
+open the same file, exactly one acquired it. The GYP checks and all
+16 image, monitor and ELF regression tests passed.
+
+## Public better-sqlite3 (M12)
+
+Use the [M9 build tools](#c-native-addons-in-srvros-m9) and the
+[M11 host SQLite prerequisites](#native-sqlite-and-larger-addons-m11).
+Allow 1,792 MiB for QEMU and outbound guest DNS and HTTPS to
+`registry.npmjs.org`. Run this suite separately from other VM tests.
+
+```sh
+make -j2 node-better-sqlite3-image
+make -j2 test-node-better-sqlite3 NODE_APP_FLAGS=--kvm
+```
+
+The [harness](../tools/node_better_sqlite3.py) starts from a fresh
+copy of `build/node-linux/better.exfat`. The developer disk contains
+the compiler, SDK, npm, node-gyp and the [order service](../ports/srvros/node/linux/runtime/better/orders.app).
+npm fetches the two registry tarballs pinned by the application's
+lockfile. The release of `better-sqlite3` sets `gypfile` to false
+and ships prebuilds for other platforms. Run the explicit rebuild
+after installation. The following commands use the guest monitor.
+
+```text
+run /fat/bin/npm -C /fat/apps/orders.app/ ci --ignore-scripts --maxsockets=1 --no-audit --loglevel=http
+run /fat/bin/node-gyp -C /fat/apps/orders.app/node_modules/better-sqlite3 rebuild
+run /fat/bin/node /fat/apps/orders.app/check.js
+run /fat/bin/node /fat/apps/orders.app/import.js
+```
+
+SrvrOS Clang compiles the published C++20 Node-API implementation
+with [target adaptations](../ports/srvros/node/linux/runtime/gyp/better-sqlite3.js).
+TinyCC links `build/Release/better_sqlite3.node`. Use the ordinary
+`require('better-sqlite3')` entry point. The module uses the SQLite
+3.53.0 engine already linked into Node and the [storage contract](#storage-contract).
+The package's separate SQLite 3.54.1 amalgamation, descriptor VFS,
+process-wide URI configuration and loadable extensions are excluded.
+
+The importer writes 200 purchases and rolls a duplicate back to a
+savepoint. Restart with the same writable disk and run the HTTP service.
+
+```text
+run /fat/bin/node /fat/apps/orders.app/server.js
+```
+
+The harness reads `GET /orders`, posts a duplicate order, attempts
+to oversell tea and places a valid order for three bags of beans.
+The service now pins a read-only `node:sqlite` report while the npm
+driver writes in WAL mode. The report sees the new order after ending
+its transaction. The service checkpoints and restores DELETE mode
+before closing the database after the successful sale. Boot the
+same disk once more for the read-only audit.
+
+```text
+run /fat/bin/node /fat/apps/orders.app/audit.js
+```
+
+The audit checks column metadata, iterates receipts, tests write
+rejection and reopens the database through `node:sqlite` after closing
+the npm binding. After every boot the host checks the installed sources,
+guest ELF outputs, integrity, foreign keys, stock and every receipt on a
+copy of the database. The final audit must leave the file unchanged.
+Use a separate disk for durable application data. The test discards its
+copy and checks clean shutdowns only.
+
+### M12 verification
+
+`make -j2 test-node-better-sqlite3 NODE_APP_FLAGS=--kvm` passed on the
+[matched revisions](#verified-baseline) with QEMU 10.2.1. Allow about
+11 minutes on the tested host with the compiler already built. A cold
+probe saw a connection reset followed by a successful retry. The
+replay uses `--maxsockets=1` for this project. Both registry requests
+returned HTTP 200 on cache misses without retries. Node v24.16.0 and
+node-gyp 12.3.0 produced a 364,488-byte object and 241,608-byte module
+in SrvrOS. The native checks covered a BigInt callback, type checks
+and rejection of descriptor opens and extension loading.
+
+Host SQLite 3.46.1 verified 200, 201 and 201 orders after successive boots.
+Both rejected HTTP submissions returned 409 and left the totals unchanged.
+The valid sale returned 201 and brought revenue to 222,625 cents, with
+297 bags of beans and 400 of tea left. The read-only audit passed through
+both bindings and preserved every database byte. The original and final
+exFAT volumes passed `fsck.exfat -n`.
+
+## Concurrent SQLite and crash recovery (M13)
+
+The Node runtime supports multiple connections to the same database
+and simultaneous independent databases. Both `node:sqlite` and
+`better-sqlite3` use the [threaded VFS](../ports/srvros/sqlite/README.md#nodejs-embedding).
+For an existing application, choose a single path for each database,
+enable WAL on a writable connection and set synchronization on each
+writer. This example opens an independent read-only report.
+
+```js
+const { DatabaseSync } = require('node:sqlite')
+const path = '/fat/sales.db'
+const writer = new DatabaseSync(path)
+writer.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
+const reader = new DatabaseSync(path, { readOnly: true })
+reader.exec('BEGIN')
+const before = reader.prepare('SELECT count(*) AS n FROM sqlite_schema').get()
+// The report keeps its snapshot across a commit on the writer.
+writer.exec('CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY)')
+reader.exec('COMMIT')
+reader.close()
+writer.close()
+```
+
+A writer may commit while a WAL reader holds an earlier snapshot.
+Only one writer can hold the write transaction. Handle `SQLITE_BUSY`
+by ending the conflicting transaction or retrying after it finishes.
+End snapshots before truncating the WAL. Long-running snapshots can
+prevent checkpoint progress. Both files can grow beyond 16 MiB. On
+[eligible exFAT files](#bounded-file-io-and-page-caching-m16) they can
+also exceed guest RAM. Use explicit closes and keep journals
+beside their database. See the [storage contract](#storage-contract).
+
+## Shared file mappings and multiple Node processes (M14)
+
+The kernel backs shared regular-file views and descriptor I/O with the
+same page-aligned frames. A mapping keeps the file alive across close.
+Fork inherits shared frames, while private pages remain independent.
+For the SDK limits see the [POSIX profile](posix-supported-profile.md).
+
+The Node SQLite VFS combines per-connection bookkeeping with process
+record locks. In DELETE mode, readers can coexist with one reserved
+writer. Promotion to exclusive waits for readers to finish. In WAL mode,
+each process maps the same `-shm` file. Record locks coordinate writers,
+readers, recovery and checkpoints. The first process after a crash
+discards any stale index so SQLite can reconstruct it from the WAL.
+Applications must use the same path and leave all database descriptors
+and sidecars under SQLite's control. The standalone shell still uses a
+whole-file write lock and cannot join an active Node database.
+
+### Tests
+
+Run the suites separately from SrvrOS on Linux. Use the Node runtime
+build prerequisites, host Python with SQLite 3.37 or newer and KVM
+when available. The third command additionally needs the M9 compiler
+tools and registry access described in [M12](#public-better-sqlite3-m12).
+
+```sh
+make -j2 test-node-wal-host
+make -j2 test-node-wal NODE_APP_FLAGS=--kvm
+make -j2 test-node-better-sqlite3 NODE_APP_FLAGS=--kvm
+```
+
+The [host test](../ports/srvros/sqlite/test_multi.c) links the prepared
+SQLite engine to the same VFS. It checks lock promotion, an invalidated
+snapshot, a WAL spanning multiple index regions, six parallel writers,
+alias rejection and exclusion of a legacy whole-file writer. A separate
+process test holds a snapshot over a commit, checks writer exclusion,
+then exits during a write transaction. Its peer must acquire the released
+lock and checkpoint only the committed increments.
+
+The [offline workload](../tools/node_wal.py) uses a disposable copy of
+`build/node-linux/wal.exfat` across three Q35 boots. The first uses 1536 MiB
+for two Node runtimes. The recovery and audit boots use 768 MiB each.
+The [ticket application](../ports/srvros/node/linux/runtime/wal/tickets.app)
+exercises the following sequence.
+
+1. A [C probe](../ports/srvros/node/linux/runtime/wal/shared.c) checks
+   shared pages across fork, file I/O, private copies, permissions,
+   split unmaps, sync and reopen. Two Node HTTP servers open both
+   databases. A competing writer gets busy in each journal mode.
+   The first desk sells a seat while the second holds a snapshot.
+   A duplicate sale returns 409. After local readers finish, the remote
+   snapshots alone block WAL truncation and a rollback-mode commit.
+   The second desk ends its snapshots and sells seat 2. The first
+   observes both sales and starts two uncommitted
+   batches, one in WAL mode and one in DELETE mode. Small page caches
+   force spills. The guest `sync` command flushes the dirty files with
+   both transactions still open. The harness kills QEMU with SIGKILL.
+2. On separate host copies, SQLite must find zero sales in the main
+   file alone, exactly two sales with its WAL, and zero standby sales
+   after replaying the hot rollback journal. The harness checks for
+   uncommitted WAL frames and dirty standby pages before allowing the
+   next boot. SrvrOS opens the original files, verifies recovery,
+   commits new sales, checks a blocked checkpoint and retries it
+   successfully after releasing the reader.
+3. The guest audits both databases read-only. Python independently
+   verifies integrity, identities and all 32 ticket BLOBs after each
+   recovery boot. The last boot must preserve both database files
+   byte-for-byte.
+
+This tests loss of the guest process and RAM after a successful storage
+flush. It does not establish durability during a torn write, a failed
+flush, exFAT metadata replacement or physical power loss. The standalone
+SQLite shell retains its original single-connection DELETE profile.
+
+### M14 verification
+
+The Linux host test and all three QEMU 10.2.1 KVM boots passed with
+local changes on the [matched revisions](#verified-baseline). The
+guest SDK probe passed. Two Node 24.16.0 processes served independent
+HTTP ports and each committed one sale. After SIGKILL, host SQLite
+3.46.1 found 18 WAL frames, recovered both sales and replayed the
+standby journal. The guest recovered the same state, committed a
+third regular sale and a first standby sale, then truncated the WAL.
+A read-only reboot preserved both database files byte for byte.
+A copy of the checkpointed volume passed `fsck.exfat -n`.
+
+### M13 verification
+
+The host stress test and three-boot offline test passed on the
+[matched revisions](#verified-baseline) with local changes, QEMU 10.2.1
+and KVM. Six threads committed 240 increments. Host SQLite 3.46.1
+found 17 WAL frames after the forced stop and independently recovered
+the single committed purchase. The final files held two regular sales
+and one standby sale. The crash image and audited volume passed
+`fsck.exfat -n`.
+
+The online order test passed on three further boots. npm fetched both
+pinned packages with HTTP 200 responses. After the guest rebuilt
+better-sqlite3 13.2.0, the built-in binding kept its 200-order snapshot
+while the addon committed order 201. A fresh read saw 201 orders.
+The service checkpointed the WAL and returned to DELETE mode. Host
+SQLite verified every receipt, and the final read-only audit and
+`fsck.exfat -n` passed.
+
+## Growing shared files and large WAL workloads (M15)
+
+The [kernel file buffers](../kernel/src/memory/file_pages.inc) use
+independent physical frames with a contiguous supervisor address for
+ordinary reads and filesystem writeback. Each live content slot has a
+virtual window sized from guest RAM. The kernel populates pages as needed
+and publishes the shared page tables to existing process roots. Newly
+created processes inherit them. Userspace sees only the frames mapped
+for its requested file ranges. The SQLite VFS now grows `-shm` on
+demand. Existing WAL readers retain their mappings as the writer adds
+index regions. See the [mapping limits](posix-supported-profile.md#shared-regular-file-mappings).
+
+Run these commands separately from the SrvrOS root on Linux.
+
+```sh
+make -j2 test-vmm-file-pages
+make -j2 test-process-output
+make -j2 test-node-wal-host
+make -j2 test-node-large-wal NODE_APP_FLAGS=--kvm
+```
+
+The VMM test injects allocation failures during initial mapping and
+growth across a page-table boundary. The process test checks gap zeroing,
+short writes at `RLIMIT_FSIZE` above 17 MiB and preservation of earlier
+data on allocation failure. The host SQLite test grows the index through
+nine regions while retaining a snapshot. The offline
+[QEMU harness](../tools/node_large_wal.py) uses a disposable copy of
+a 256 MiB exFAT image. It boots with 2 GiB and then 1536 MiB of RAM.
+
+1. A [guest probe](../ports/srvros/node/linux/runtime/wal/growth.c)
+   extends a shared file across fork with `ftruncate`, positional and
+   sequential writes, then verifies persistence after close and unmap.
+2. Two [Node HTTP services](../ports/srvros/node/linux/runtime/wal/archive.app/archive.js)
+   open a 4,608-record binary archive. A publisher updates every record
+   while the report service holds the original snapshot. The report
+   checks writer exclusion and snapshot stability, advances its snapshot
+   and commits a review. The publisher verifies the review and syncs
+   before the host forcibly stops QEMU.
+3. Linux SQLite checks all original records in a copy of the main file
+   and both commits in a separate copy with its WAL. The second guest
+   boot recovers from the original disk, checkpoints, truncates the log
+   and reopens read-only. Linux verifies every payload again.
+
+The test covers a forced stop after sync. M15 used whole-file buffering and
+writeback. See [M16](#bounded-file-io-and-page-caching-m16) for the current cache. Check free disk
+space, keep transactions bounded and end long-lived snapshots regularly.
+
+### M15 verification
+
+The three host tests and both QEMU 10.2.1 KVM boots passed on the
+[matched revisions](#verified-baseline) with local kernel, port and
+test changes. The fork probe grew a
+shared file beyond 17 MiB. The Node 24.16.0 publisher and report
+service passed writer exclusion, snapshot, checkpoint contention and
+commit visibility checks. After SIGKILL, Linux SQLite 3.46.1 verified
+the old archive in the 18,923,520-byte database and both commits with
+the 18,997,352-byte WAL. Its 4,611 frames used two 32 KiB index regions.
+The second guest recovered and checkpointed all 4,608 records. The
+read-only reopen and independent host check of every payload passed
+with an empty or absent WAL. The checkpointed volume and a separate
+capture from the forced stop both passed `fsck.exfat -n`.
+
+The three-boot M14 ticket service regression also passed with the new
+backing. Recovery retained both committed sales, discarded unfinished
+WAL and rollback-journal changes, then accepted new sales. All 32
+tickets matched and the read-only boot left both databases byte-identical.
+
+## Bounded file I/O and page caching (M16)
+
+The [descriptor cache](filesystem-drivers.md#cached-exfat-descriptors)
+lets Node use ordinary SQLite reads, writes and syncs on eligible exFAT
+files larger than guest RAM. The kernel shares 16 MiB of cached data
+across processes. The database and WAL use this path. The WAL index
+still uses shared mapped pages. SQLite's own page cache is separate.
+The SDK heap now indexes reusable blocks by size and live allocations
+by pointer. This avoids repeated scans through V8's allocations when
+SQLite recycles large buffers.
+
+Run the checks separately from the SrvrOS root on Linux.
+
+```sh
+make -j2 test-process-output test-syscall-io test-posix-heap
+make -j2 test-exfat-stream
+make -j2 test-node-cached-wal NODE_APP_FLAGS=--kvm
+```
+
+For a libc implementation-only change after a matched Node build,
+add `NODE_RUNTIME_RELINK=1` to reuse the previous Node and V8 archives.
+Run the normal build after any header, ABI, compiler, Node source or
+port recipe changes affecting those objects.
+
+The [test harness](../tools/node_cached_wal.py) uses a disposable copy
+of a sparse 3 GiB exFAT disk with 64 KiB clusters. Both QEMU boots use
+1 GiB of RAM and VirtIO block storage. Allow 7 GiB of host workspace
+and use Python with SQLite 3.37 or later.
+
+1. The [warehouse publisher](../ports/srvros/node/linux/runtime/wal/warehouse.app/warehouse.js)
+   creates a strict table and inserts 17,408 tagged objects in the guest.
+   Each object contains a 60,000-byte payload. The database uses 64 KiB
+   SQLite pages and each service requests a 4 MiB SQLite page cache.
+2. A second Node HTTP service holds a read transaction. It tests writer
+   exclusion while the publisher holds an immediate transaction. The
+   publisher replaces every payload and commits. The old reader blocks
+   a truncating checkpoint. The reviewer verifies the old snapshot,
+   opens a new snapshot and commits its own change.
+3. The publisher verifies the review and syncs. The harness kills QEMU
+   while both connections are open. It requires both file lengths to exceed
+   guest RAM, streams the files off disk in clusters and verifies the old
+   archive without the WAL and the new archive with it.
+4. The second boot recovers both commits, checkpoints and reopens the
+   database read-only for integrity and aggregate checks. Linux SQLite
+   independently verifies every payload with an empty or absent WAL.
+
+This forced stop follows successful sync. The test does not establish
+safety under torn sectors, failed storage barriers or power loss during
+a write. Long-lived readers can exhaust free disk space by delaying WAL
+reuse. M16 still pinned shared views in RAM. See [M17](#demand-paged-shared-file-mappings-m17)
+for the current behavior.
+
+### M16 verification
+
+Tested the local changes on the [matched revisions](#verified-baseline)
+with Node v24.16.0, QEMU 10.2.1, Q35 and KVM. The run used
+`NODE_RUNTIME_RELINK=1` with the rebuilt SDK and existing Node and V8
+archives. The first guest created both files from scratch.
+
+| Measured at the forced stop | Bytes |
+| --- | ---: |
+| Guest RAM | 1,073,741,824 |
+| Main database | 1,141,243,904 |
+| WAL with 17,411 frames | 1,141,465,192 |
+
+Linux SQLite 3.46.1 verified all 17,408 original objects without the WAL
+and all 17,408 updated objects with it. The second guest recovered both
+commits, truncated the WAL and passed a read-only integrity check. A
+fresh extraction on Linux found zero WAL bytes and verified every
+updated object again. `fsck.exfat -n` reported a clean filesystem.
+
+The host cache tests covered read hits, dirty eviction, retry after
+insufficient space, shared reads, partial pages and shrinking followed
+by growth. The fragmented exFAT test checked a backward seek after
+warming the index. The heap tests also passed under AddressSanitizer
+and UndefinedBehaviorSanitizer.
+
+The QEMU SDK probes passed with the rebuilt libc. A rerun of the M15
+archive harness using VirtIO block storage passed shared growth across
+`fork`, the two-region WAL index check and cold recovery of all 4,608
+records.
+
+## Demand-paged shared file mappings (M17)
+
+The [kernel pager](filesystem-drivers.md#demand-paged-shared-files)
+shares the descriptor cache with `MAP_SHARED` views. Node's threaded
+SQLite VFS implements version 3 mapped fetches. The default database
+mapping limit remains zero. To opt in, run `PRAGMA mmap_size=1500000000`
+on each connection. `PRAGMA srvros_mmap` reports two space-separated
+integers, the largest mapped byte length and cumulative successful
+fetches on the open handle. If a virtual range is unavailable, SQLite
+can fall back to descriptor reads.
+
+Run from a matched Linux checkout. The M16 disk and host prerequisites
+apply. The Node build needs the updated SQLite compile flags and VFS.
+
+```sh
+make -j2 test-vmm-file-pages test-process-output test-user-fault test-process-private-lifecycle
+make -j2 test-node-wal-host
+make -j2 test-node-mapped-wal NODE_APP_FLAGS=--kvm
+```
+
+The [guest probe](../ports/srvros/node/linux/runtime/wal/demand.c)
+uses a scratch file to force dirty eviction across fork, checks overlapping
+offsets and protection changes, then verifies descriptor I/O, sync and
+reopen. It also tests EOF padding, fault containment and mapped unlink.
+
+The [Node services](../ports/srvros/node/linux/runtime/wal/warehouse.app/warehouse.js)
+run the M16 warehouse transaction and recovery sequence. Both require a
+successful database fetch from a mapping larger than guest RAM. SQLite
+continues to select committed WAL frames through its WAL reader and
+coordinates processes with a shared mapped index. Before Node recovery,
+the probe maps the entire WAL read-only and checks each frame for a
+nonzero page number and salts matching the header. It compares adjacent
+commit frames by page and payload because FULL synchronization can
+repeat the last frame for sector padding. The read-only Node audit
+after checkpoint requires at least 17,408 successful mapped fetches.
+The independent Linux checks cover every payload before and after recovery.
+
+See the [supported profile](posix-supported-profile.md#shared-regular-file-mappings)
+for address-space limits, error behavior and resident fallbacks. The
+forced stop follows successful sync. It does not simulate torn sectors
+or interrupted writes.
+
+### M17 verification
+
+The local changes passed on the [matched revisions](#verified-baseline)
+with Node v24.16.0, Linux SQLite 3.46.1 and QEMU 10.2.1 Q35 with KVM.
+Both boots used 1,073,741,824 bytes of guest RAM and a disposable 3 GiB
+VirtIO exFAT image.
+
+| Check | Observed result |
+| --- | --- |
+| Publisher and reviewer | Each reported a 1,141,243,904-byte view and 15 successful fetches before the update |
+| Cold WAL scan | 1,141,465,192 bytes, 17,411 frames, two distinct commits |
+| Read-only Node audit | 52,251 successful mapped fetches and a clean integrity check |
+| Independent Linux checks | All 17,408 payloads matched each generation and the checkpointed copy |
+| Final disk | Zero WAL bytes and a clean `fsck.exfat -n` result |
+
+This run rebuilt the kernel, SQLite amalgamation and VFS and relinked
+the existing matched Node and V8 archives. The incremental commands
+below require an existing runtime with unchanged inputs outside SQLite.
+Use the normal target above for a fresh build.
+
+```sh
+python3 ports/srvros/node/linux/runtime/graph.py
+PATH="$PWD/build/v8/host/usr/bin:$PATH" ninja -j2 -C build/v8/src/out/out/Release \
+  -f runtime.ninja obj/deps/sqlite/libsqlite.a
+make -j2 test-node-mapped-wal NODE_RUNTIME_RELINK=1 NODE_APP_FLAGS=--kvm
+```
+
+## Platform dependencies after M17
+
+### Thread capacity
+
+The original kernel reserved eight worker slots, while libc had space
+for sixteen pthread records. Node's platform scheduler and four V8
+workers used five slots. The port reduced the upstream libuv pool from
+four to two to fit. In QEMU, starting the pool with a file read and
+holding one JavaScript worker open left the second worker failing with
+`ERR_WORKER_INIT_FAILED` and `EAGAIN`.
+
+The [shared limit](../shared/include/srvros/thread_limits.h) now allows
+32 workers plus the initial thread as of [M33](#vite-8-with-native-rolldown-m33). The kernel, signal-frame
+metadata checks and pthread implementation use that limit. Node uses
+the upstream four-thread pool. The limit includes runtime workers and
+unreaped thread records. Available memory can constrain creation earlier.
+Use `make test-process-thread-ids` to check slot exhaustion, reuse and
+fresh TLS. `make test-process-signal-public` checks signal rollback and
+return on the initial thread and the last worker slot. The [runtime test](#integrated-node-runtime-m4) uses built-in
+modules only. Addon isolation across workers remains unverified.
+
+Reusing the original Node disk and 1 GiB Q35 configuration with only the
+kernel replaced let the same failing application finish all four workers.
+On the [matched revisions](#verified-baseline), QEMU 10.2.1 Q35 with
+KVM and 768 MiB passed all five runtime cases and all twelve C/C++ SDK
+cases in separate boots. The four JavaScript workers all reached the
+barrier and exited successfully. The no-exceptions C++ case held sixteen
+workers and aborted with error 11 and status 134 on the next construction.
+A fresh C++ process then passed. The fixed kernel process table grew by
+2,368 KiB across all 64 slots. The four-thread pool adds 16 MiB in stack
+requests per Node process once the pool starts.
+
+This incremental run rebuilt the kernel, SDK and libuv and relinked the
+existing Node and V8 archives. The test ISO retained the M17 initramfs.
+Build the kernel and Node together for deployment. The old kernel has
+insufficient capacity for both default pools.
+
+### Remaining work in priority order
+
+1. **Package installation.** [M24](#filesystem-links-and-npm-workspaces-m24)
+   tests local workspaces on ext2.
+   [M25](#shebangs-and-npm-lifecycle-scripts-m25) runs executable bins
+   and lifecycle scripts. [M26](#npm-exec-npx-and-global-packages-m26)
+   tests global and cached command installs from the registry.
+   [M27](#interactive-project-creation-m27) exercises interactive
+   project creation. The exFAT toolchain still uses launchers.
+   The [node-gyp implementation](../ports/srvros/node/linux/runtime/gyp)
+   handles a subset of GYP. General actions, generators and library
+   discovery need separate build-tool work. The guest linker needs
+   support for the [M19](#c-exceptions-and-dynamic-tls-m19) unwind and
+   TLS metadata before guest builds can enable C++ exceptions.
+
+[M28](#internationalization-and-frontend-development-m28) enables
+WebAssembly and ICU in the integrated runtime. The separate pre-V8 CLI
+keeps its minimal build configuration.
+
+## SDK dynamic linking (M18)
+
+The port now compiles upstream Node's POSIX `DLib` implementation unchanged.
+The [executable export hook](../ports/srvros/node/linux/runtime/addon.c)
+provides Node-API, selected libc++ functions and SQLite symbols. ELF parsing,
+dependency lookup, relocation, constructors, finalizers, handle management
+and segment protections live in the [SDK](dynamic-linking.md). Node itself
+continues to link statically. Other applications can use the same runtime
+through `dlopen` or link against shared libraries at build time.
+
+Run from the OS root using the M4 toolchain. Run the guest tests separately.
+The integrated test includes the standalone checks.
+
+```sh
+make -j2 test-dynamic-link DL_FLAGS=--kvm
+make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm
+```
+
+The [invoice application](../ports/srvros/node/linux/runtime/dynamic/invoice.js)
+loads `invoice.node` and the original M7 `totals.node`. Pricing crosses
+two DT_NEEDED edges, first into `libprices.so` and then into a GNU-hash-only
+`libscale.so` with no section headers. The app rejects an unresolved
+import, computes two invoice lines, and commits both with `node:sqlite`.
+A second guest reads the invoices and runs an integrity check. Linux
+SQLite independently checks the two rows in the exFAT image.
+
+### Replaying a previous C++ build
+
+Use a trusted SrvrOS `better_sqlite3.node` from M12 and the matching
+better-sqlite3 13.2.0 npm tarball. The [replay](../tools/dynamic_orders.py)
+checks the tarball against the lockfile. It stages the JS and native
+module on a new disposable disk without running install scripts.
+For an online rebuild use the [M12 target](#public-better-sqlite3-m12).
+
+```sh
+python3 tools/dynamic_orders.py --iso build/node-linux/virtio.iso --kvm \
+  --node build/node-linux/node.stripped --app ports/srvros/node/linux/runtime/better/orders.app \
+  --addon /path/to/better_sqlite3.node --package /path/to/better-sqlite3-13.2.0.tgz
+```
+
+### M18 verification
+
+On the [matched revisions](#verified-baseline), Linux QEMU 10.2.1 Q35
+with KVM passed the following checks.
+
+| Workload | Result |
+| --- | --- |
+| SDK, 768 MiB | Dynamic lookup, promotion, provider retention, thread errors, rollback, eight reopen cycles and constructor/finalizer order passed |
+| Link-time dependencies | Missing libscale.so exited 127 before main. The complete image read imported data and called a shared function before main |
+| Invoice application, two 768 MiB boots | 2,625 and 900 cents persisted and matched Linux SQLite |
+| Existing C++ addon, three 1 GiB boots | 200 orders with savepoint rollback, HTTP 200/409/409/201, mixed WAL snapshot, read-only audit of 201 orders with both bindings |
+| Host verification | Integrity, foreign keys, inventory and every receipt matched before and after the HTTP service. The read-only audit left the database unchanged |
+
+The standalone SDK target also passed with no Node executable on the
+test disk. All twelve existing C/C++ SDK cases and the five Node runtime
+cases passed, including the four-worker check. The Node runtime cases
+used the same harness assertions over a VirtIO disk.
+
+This was an incremental rebuild of the SDK, Node binding object,
+executable exports and test libraries. The other Node and V8 objects
+were reused. The isolated test ISO used the sixteen-worker kernel and
+M17 initramfs. The app disks carried the rebuilt binaries. The cached
+SrvrOS addon SHA-256 was
+`176e09a1433da1c01a5a97f0ca3d7a5ee6fd3a86f7fad2eb190cebda0385b3bf`.
+No fresh npm install, third-party rebuild or physical boot was performed.
+
+## C++ exceptions and dynamic TLS (M19)
+
+The [C++ SDK](cxx-sdk.md) now builds LLVM libunwind and libc++abi's
+exception runtime from Zig 0.15.2. The [loader](dynamic-linking.md)
+publishes unwind headers for the executable and its dependencies, resolves
+dynamic TLS and retains a library while a C++ thread destructor needs it.
+Node uses the same runtime as standalone SDK applications. The executable
+supplies the exception ABI and standard exception types once per process.
+
+Run the following targets separately from the SrvrOS root with the M4
+toolchain. The second test includes the standalone cases. Both run offline.
+
+```sh
+make -j2 test-cxx-dynamic DL_FLAGS=--kvm
+make -j2 test-node-exceptions NODE_APP_FLAGS=--kvm
+```
+
+The [pricing addon](../ports/srvros/node/linux/runtime/exceptions/quotes.cc)
+imports a thread-local counter and calls a [shared library](../tools/dl/quote.cc)
+through DT_NEEDED and `$ORIGIN`. Two typed C++ exceptions unwind into
+the addon. It converts them to JavaScript `RangeError` objects before
+returning through Node-API. Keep exceptions inside C++ code compiled
+with unwind support. The Node and V8 archives retain their original
+exception-disabled build. The Linux-hosted SDK builds this addon with
+Zig and LLD. The guest node-gyp Clang/TinyCC profile still excludes
+exceptions and dynamic TLS.
+
+### M19 verification
+
+On Linux QEMU 10.2.1 Q35 with KVM, the [standalone probes](../tools/dl/build.mk)
+passed with 768 MiB and the [application harness](../tools/node_exceptions.py)
+used two 1 GiB boots.
+
+| Workload | Observed result |
+| --- | --- |
+| Static C++ | Nested throw, rethrow via `exception_ptr`, RAII, vector bounds, caught `std::system_error` at the thread limit and successful retry |
+| Runtime loading | Three load cycles, separate aligned TLS for two workers and the main thread, both thread destructors before local-static and global destruction, eventual unmap |
+| Startup linking | Library used the executable's exported TLS counter. The main thread caught the imported exception and drained TLS before local-static and global destruction |
+| [Worker batch](../ports/srvros/node/linux/runtime/exceptions/batch.js) | Each worker ended at sequence 103 with three cleanups. Main stayed at 100 and remained usable after both joins. SQLite committed 3,525 cents |
+| [HTTP service](../ports/srvros/node/linux/runtime/exceptions/server.js) | After reboot both invalid orders returned 422 with the total unchanged. The next order returned 201. Linux SQLite verified all three rows, 4,125 cents and integrity |
+
+This run rebuilt the SDK, application executables, Node export hook and
+test libraries. It relinked the M18 Node and V8 archives and used the
+sixteen-worker kernel and M17 initramfs with fresh application disks.
+All twelve SDK regression cases passed. The two uncaught exceptions
+reported the expected types and exited 134. All five existing Node
+runtime checks passed on VirtIO, including four concurrent workers.
+The M18 invoice application passed. The [M18 replay](#replaying-a-previous-c-build)
+used the cached SrvrOS better-sqlite3 13.2.0 addon. Both SQLite bindings
+saw 201 orders. This replay skipped installation and compilation.
+No physical boot was performed.
+
+The separate libc declaration audit still reports 37 names. Of these,
+29 are exported by `libdeskruntime.a` and eight are macros or language
+syntax matched by the scanner. The SDK archives supplied the checked
+loader, TLS, exception and unwind entry points.
+
+## Private memory and guarded stacks (M20)
+
+A libuv pool requests four 8 MiB stacks. Previously every writable
+anonymous page was backed immediately, including untouched stack space.
+The [kernel](../kernel/src/process_demand.inc) now installs private
+zero-filled pages on first access. The [SDK](posix-supported-profile.md#private-memory)
+adds pthread guards and releases whole pages from large heap allocations.
+M20 retained the existing libuv pools and the then-current limit of
+16 workers, later raised in [M33](#vite-8-with-native-rolldown-m33).
+No Node or V8 source changes are needed to obtain the memory savings.
+
+Run these targets separately from the matched OS tree. The application
+and C probe run offline. Omit `--kvm` for software emulation.
+
+```sh
+make -j2 test-node-memory NODE_APP_FLAGS=--kvm
+make -j2 test-node-memory NODE_APP_FLAGS="--kvm --late-pool --memory 640"
+make -j2 test-node-wal NODE_APP_FLAGS=--kvm
+```
+
+For a comparison, preserve the M19 Node executable and the corresponding
+VirtIO-enabled OS ISO outside the build output before rebuilding. Use
+the same guest RAM and acceleration for both boots.
+
+```sh
+make -j2 test-node-memory \
+  NODE_APP_FLAGS="--kvm --baseline-iso /path/to/m19.iso --baseline-node /path/to/m19-node"
+```
+
+The [guest probe](../tools/anonymous.c) reserves 320 MiB, touches two
+pages and checks the exact resident-page delta. It verifies fork isolation,
+read-only and unmapped faults, 550 protection cycles, fixed-address
+decommit, discard, syscalls into untouched buffers, break shrink and
+regrowth, sparse `calloc` and `realloc`. A child writes below an 8 MiB
+pthread stack and must die from `SIGSEGV`. The parent creates and joins
+20 workers and checks resident memory during and after each lifetime.
+
+The [sales application](../ports/srvros/node/linux/runtime/memory/report.js)
+runs two Node processes with independent libuv pools and SQLite connections.
+The writer imports 2,048 sales and the reader archives 64 department totals
+with gzip. At the measurement point the reader holds a WAL snapshot and
+publishes its RSS by atomic rename. The writer samples its own RSS before
+committing a price update. The reader sees the old total until its next
+transaction. The [Linux harness](../tools/node_memory.py) checks the gzip
+contents, every persisted sale and SQLite integrity on both disks.
+
+`process.memoryUsage.rss()` reads the [libuv hook](../ports/srvros/node/linux/runtime/platform.c)
+backed by the kernel's tracked user frames. The two samples are taken at
+one synchronization point. They include resident executable, stack, TLS
+and heap pages. They exclude cache aliases, kernel allocations and unused
+reservations. Peak RSS and whole-VM RAM are outside this measurement.
+
+The default run starts the pools with async file metadata requests before
+opening SQLite. With `--late-pool` the first gzip operation starts the
+pools after opening SQLite. This exposed a hardware Accessed bit difference
+between copies of the kernel's top-level file-buffer entry. The scheduler
+refused to start a worker because the active root differed by bit 5.
+[File-buffer publication](../kernel/src/memory/file_pages.inc) now sets
+that bit before sharing the entry with other roots. The active-root
+comparison remains byte-exact and performs no stores.
+
+### M20 verification
+
+Linux QEMU 10.2.1, Q35 with KVM, VirtIO disk and 1,024 MiB of RAM.
+The [matched revisions](#verified-baseline) include the local milestone
+changes. The paired run used the M19 kernel and executable saved before
+the changes and the M20 kernel and relinked executable. Both retained
+the same M17 initramfs and Node v24.16.0 and V8 target archives. Each
+boot used a fresh application disk. The SDK libraries, allocator,
+pthread code, kernel and executable were rebuilt on Linux.
+
+| Process at the WAL snapshot | M19 RSS in bytes | M20 RSS in bytes |
+| --- | ---: | ---: |
+| Writer | 153,010,176 | 107,823,104 |
+| Reader | 154,320,896 | 109,559,808 |
+| Combined | 307,331,072 | 217,382,912 |
+
+The reduction was 89,948,160 bytes (85.78 MiB, 29.3%). A separate
+640 MiB guest with `--late-pool` reported 217,161,728 bytes combined.
+All three boots verified the original snapshot, updated sales and
+compressed archive. These are individual runs. Timing and garbage
+collection can change the exact counts. No physical boot was performed.
+
+The [ticketing application](../tools/node_wal.py) passed over three boots.
+After a forced stop, Linux recovered both sales from 18 WAL frames.
+SrvrOS rolled back an uncommitted transaction, checkpointed new sales
+and reopened both databases read-only. Linux verified all 32 tickets.
+All 12 C++ SDK cases passed. The M19 HTTP application rolled back two
+native exceptions and committed the next request. Linux verified the
+three rows, their total of 4,125 cents and SQLite integrity.
+
+## Event delivery and asynchronous I/O (M21)
+
+The [kernel queue](../kernel/src/process_events.inc) keeps a persistent set
+of native descriptors per loop. TCP state changes use a handle index.
+A pending bit per registration coalesces notifications. Each wait rotates
+through the original candidates at most once, checks the descriptor
+generation, and puts still-ready entries at the tail. A wait copies out
+only ready records, up to 64 per call. The network worker handles receive
+service. Checking readiness no longer polls the device for every watched
+socket. A validated TCP slot hint falls back to a search on collisions.
+Simple pipes use handle-specific notifications. Duplex pipes share
+one group. PTYs, UDP, listeners and (since M27) console handles share another. The
+legacy POSIX poll array remains limited to 64 interests.
+
+The [target backend](../ports/srvros/node/linux/runtime/events.c) preserves
+the POSIX libuv loop layout. It registers changes from the watcher queue,
+invalidates stopped descriptors in the active batch and dispatches pending
+signals last. A coalesced child exit wakes the loop after publication of
+a reapable child. This removes the 20 ms child-status timer. The ordinary
+libuv worker pool uses the async pipe for file and compression completions.
+The SDK also provides an independent [ordered file queue](posix-supported-profile.md#persistent-events-and-file-completions)
+for native programs. Both paths use worker threads for regular files.
+M21 retained the existing `fs.watch` sampling until M22. The Linux
+epoll compatibility layer remains separate.
+
+The process descriptor limit grew from 67 to 128 and the system TCP
+table from 32 to 128 slots. Pending handshakes, closing connections and
+other processes also use TCP slots. The pending accept queue remains
+eight entries. The 64 kernel event queues and larger tables increase
+kernel BSS from 60,458,632 to 67,416,968 bytes (6.64 MiB additional).
+This is a fixed cost even with no Node processes.
+
+### Replay
+
+Build in the matched OS tree. Preserve the M20 ISO and executable outside
+the build directory before upgrading if a comparison is desired. Rebuild
+the target libuv archive for M21. A relink alone would reuse the old
+poll backend. Run each target separately.
+
+```sh
+make test-event-queue
+make -j2 test-node-events NODE_APP_FLAGS=--kvm
+make -j2 test-node-events \
+  NODE_APP_FLAGS="--kvm --baseline-iso /path/to/m20.iso --baseline-node /path/to/m20-node"
+```
+
+The [host test](../tools/test_event_queue.c) counts readiness probes after
+registration and injects a wakeup at wait enrollment. The
+[guest probe](../tools/events.c) checks timeout, rotation, descriptor
+reuse, hangup and asynchronous read, write and sync. It exercises a full
+16-slot queue, close after submission, failed writes, cross-thread queue
+closure, fork isolation and child notification before nonblocking reap.
+
+The [catalog server](../ports/srvros/node/linux/runtime/events/catalog.js)
+writes a 256-part inventory to exFAT. The [Linux harness](../tools/node_events.py)
+opens independent HTTP keep-alive sessions through loopback-only QEMU
+forwarding. After 24 sessions it warms up for 12 seconds, then measures
+five consecutive idle periods of approximately three seconds. Each
+sample uses the difference in `process.cpuUsage()` user plus system
+microseconds divided by elapsed monotonic microseconds. The reported
+median measures the whole Node process as a percentage of one vCPU.
+QEMU host CPU and other guest tasks are outside this measurement.
+
+After sampling, the client opens the remaining sessions and submits all
+catalog requests before reading any replies. Each handler uses an async
+positional read on one shared file and asynchronous gzip. Linux checks
+the original session ID, every decompressed inventory and the server's
+live session count. Connections are established sequentially. This
+measures sustained concurrency, without claiming a connection rate or
+the maximum possible simultaneous sessions.
+
+### M21 verification
+
+Linux QEMU 10.2.1 with KVM, Q35, one vCPU, 1 GiB RAM, e1000 and a fresh
+VirtIO exFAT disk per boot. The [matched revisions](#verified-baseline)
+include local changes. The comparison used the saved M20 ISO and Node
+executable and a rebuilt M21 kernel, SDK and bundled libuv. The M21
+executable was relinked with the existing Node v24.16.0 and V8 target
+archives. Both ISOs used the same M17 initramfs. No hardware boot was
+performed.
+
+| Catalog workload | M20 | M21 |
+| --- | ---: | ---: |
+| Concurrent sessions with verified responses | 32 | 96 |
+| Median idle process CPU with 24 clients | 1.25462% | 0.40958% |
+| Range across the five samples | 1.23–1.33% | 0.35–0.48% |
+
+The final run served three times as many clients and reduced median idle
+CPU by 67.4% relative to M20. Startup activity varied widely in the
+initial runs without warm-up. An earlier warmed comparison before the
+TCP lookup and pipe wakeup refinements measured 1.232% and 0.290%.
+The percentages describe these runs and depend on scheduling and GC.
+
+The SDK probe passed in QEMU. Separate regression boots exercised
+the DNS mirror including NXDOMAIN, HTTP journal, file watching and
+persisted contents, all five Node runtime cases including four concurrent
+JavaScript workers, and the two-process WAL report with 2,048 sales.
+Linux checked all 64 compressed department totals.
+
+## Native filesystem notifications (M22)
+
+The [filesystem dispatcher](../kernel/src/fs/filesystem.c) reports
+namespace and metadata changes. The process file path reports writes and
+truncation as visible data changes, independently of later writeback.
+[Kernel subscriptions](../kernel/src/process_watch.inc) filter paths at
+component boundaries and deliver relative names through the M21 event
+wait. A recursive watch takes a single subscription even when directories
+are created after registration. See the [SDK contract](posix-supported-profile.md#filesystem-notifications)
+for capacity, overflow and removal semantics.
+
+The [libuv backend](../ports/srvros/node/linux/runtime/watch.c) consumes
+up to 64 records per loop turn. It resolves the watch ID again for each
+callback so a callback can close other handles safely. Content and
+attribute changes produce `change`. Entry creation, deletion, movement
+and replacement produce `rename`. Watch a containing directory to track
+editors that save via atomic replacement. A watch on the original file
+detaches on replacement. A queue overflow reports `ENOSPC` to affected
+watchers. Reopen them and reconcile from disk.
+
+Both `fs.watch` and `fs.promises.watch` select native recursion in the
+[target builtins](../ports/srvros/node/linux/runtime/js2c.py).
+The old 100 ms watcher and its seeded stat request are gone. Node's
+explicit `fs.watchFile` and libuv's `uv_fs_poll` retain polling semantics.
+These are local filesystem notifications. There is no guarantee of one
+event per write, detection of individual mapped stores, detection of
+out-of-band disk edits or exact Linux event ordering. M22 reserved
+about 1.27 MiB of additional BSS for subscriptions and records.
+[M23](#linux-inotify-and-large-directory-trees-m23) added the Linux
+interface and moved the pools to registration-time allocation.
+
+### M22 verification
+
+Run from the OS tree with the M4 Linux toolchain. A normal runtime build
+regenerates the target builtins and libuv. A relink of pre-M22 archives
+alone skips both changes.
+
+```sh
+make -j2 test-event-queue test-filesystem test-file-stream test-syscall-io
+make -j2 test-node-watch NODE_APP_FLAGS=--kvm
+```
+
+The [QEMU harness](../tools/node_watch.py) ran on Q35 with KVM, 1 GiB
+of RAM and a temporary VirtIO exFAT disk. The [native probe](../tools/watch.c)
+verified child isolation and wakeup, retry after failed copyout, removal,
+chmod, overflow and recovery. [Node checks](../ports/srvros/node/linux/runtime/watch/changes.js)
+covered missing paths, a same-size write, a file created and removed before
+the loop ran, both rename names, Buffer encoding, close during delivery,
+abort, replacement, overflow and nonpersistent exit.
+
+The [inbox application](../ports/srvros/node/linux/runtime/watch/inbox.js)
+subscribed before starting a separate Node producer. A shallow callback
+saw the new directory. The recursive async iterator received three
+published JSON orders underneath it. Linux verified the flushed report
+after VM shutdown, with 5 coffee and 12 tea units.
+
+The compiled `libuv.watch.o` referenced the three native watch calls
+and had no stat, timer or poll dependencies. Separate VirtIO regression
+boots passed the DNS mirror, NXDOMAIN, HTTP journal with file change
+delivery, disk readback, SDK event probe and 96 concurrent HTTP catalog
+sessions. The journal received two change events for a single append,
+so consumers should tolerate repeated notifications.
+
+This incremental qualification rebuilt the kernel, SDK, target libuv and
+embedded JavaScript, reused the other matched Node and V8 objects and
+retained the earlier M17 initramfs. The Linux host sources and upstream
+checkout were unchanged.
+
+## Linux inotify and large directory trees (M23)
+
+The [SDK inotify API](posix-supported-profile.md#linux-inotify) uses
+[native file descriptions](../kernel/src/process_inotify.inc). Reads
+sleep on the descriptor wait queue and consume complete Linux records.
+The SDK loader also exports all four inotify entry points to native addons.
+
+The [shared watch index](../kernel/src/process_watch.inc) hashes each
+path prefix once per change. It looks up matching subscriptions for each
+component. A directory move or unmount may still visit all allocated
+slots to update descendants. The [libuv backend](../ports/srvros/node/linux/runtime/watch.c)
+indexes handles by watch ID and dispatches up to 64 events per turn.
+Node retains native recursive watches. Linux inotify clients can add
+each directory to a single descriptor.
+
+| Limit | M22 | M23 |
+| --- | ---: | ---: |
+| Watch slots across the system | 256 | 4,096 |
+| Watch streams | 16 | 32 |
+| Pending records per stream | 64 | 1,024 |
+| Pending records across all streams | 1,024 | 4,096 |
+
+The kernel allocates blocks of 64 slots at registration and recycles
+them on the producer path without allocating. Last stream close returns
+the blocks to the kernel heap. Kernel BSS fell from 68,752,072 to
+67,437,064 bytes. This measures static storage only. A heavily watched
+system can use more memory than M22. Overflow signals applications to
+rescan and reconcile state.
+
+### M23 verification
+
+Run the targets separately from the OS tree with the M4 toolchain.
+
+```sh
+make -j2 test-event-queue test-filesystem test-event-adapters
+make -j2 test-node-inotify NODE_APP_FLAGS=--kvm
+make -j2 test-node-watch NODE_APP_FLAGS=--kvm
+```
+
+The [test harness](../tools/node_inotify.py) fetches Chokidar 4.0.3
+and readdirp 4.1.2 from the public npm registry. It checks pinned SHA-512
+digests on every run and caches the original archives under
+`build/node-linux/watch-packages`. It stages package files and licenses
+on a disposable exFAT disk without running lifecycle scripts. Subsequent
+runs can use the cached archives offline.
+
+The host exercised all 4,096 subscriptions, allocation failure, copyout
+retry, overflow recovery and final cleanup. In Q35 KVM with 1 GiB RAM
+and VirtIO storage, the [SDK probe](../tools/inotify.c) verified aliases,
+nonblocking mode, poll, epoll, FIONREAD, scatter reads, move cookies,
+one-shot watches, masks, child wakeup and automatic removal. It registered
+512 directories at once, queued 1,024 removal records and verified a
+single overflow marker followed by fresh delivery.
+
+The [inventory service](../ports/srvros/node/linux/runtime/watch/inventory.js)
+used Chokidar with polling disabled. Its initial inventory contained
+512 stock files under 32 regions and 512 stores. Chokidar listed 546
+watched directories including the parent. A [Node-API addon](../ports/srvros/node/linux/runtime/watch/inotify.c)
+opened an inotify descriptor for the receiving store. Node read both
+rename records with the same nonzero cookie. The event-driven total
+and a fresh readdirp audit agreed on 520 units.
+
+The Linux incremental build refreshed the SDK, kernel, bundled libuv,
+Node executable and addon. It reused the matched M22 builtins, other
+Node and V8 objects and M17 initramfs. The upstream checkout stayed
+at `c7d10158bc31036de6783d66beaaaf551e3167aa`.
+
+## Filesystem links and npm workspaces (M24)
+
+The [ext driver](../kernel/src/fs/ext2_write.inc) inserts a new name
+and updates the inode link count in one metadata transaction. VFS aliases
+share an inode number and one open content object. Separate opens retain
+their own offsets. Removing one name transfers live descriptions and
+direct watches to a surviving alias. Renaming one hard link onto another
+link to the same inode succeeds without changing either name.
+
+The SDK exposes link operations through libc and the dynamic loader.
+The kernel resolves symlink targets before opening or creating files,
+preserves final links for entry operations and reports loops. See the
+[filesystem profile](posix-supported-profile.md#filesystem-links) for
+mount, permission and resolution limits. The existing libuv filesystem
+backend needs no workspace-specific changes.
+
+### M24 verification
+
+Run the following targets separately from the OS tree with the Linux
+Node build prerequisites, QEMU and e2fsprogs installed.
+
+```sh
+make -j2 test-ext2-write test-ext4-links test-event-queue test-process-output
+make -j2 test-node-workspaces NODE_APP_FLAGS=--kvm
+```
+
+The [harness](../tools/node_workspaces.py) uses Q35, 1 GiB RAM and
+two VirtIO disks. It stages Node, npm and the shell on exFAT. A separate
+32 MiB ext2 volume holds the [workspace sources](../ports/srvros/node/linux/runtime/links/repo).
+The fixture contains no prebuilt links, node_modules or lockfile.
+Everything needed for installation is local.
+
+The [SDK probe](../tools/links.c) exercises directory-relative operations,
+following and preserving symlinks, physical CWD, link counts, inotify
+identity and last-unlink lifetime. The [Node application](../ports/srvros/node/linux/runtime/links/links.js)
+uses promise-based filesystem calls and `fs.watch` to observe an append
+through a different hard link. It checks dangling targets, resolution
+loops, exclusive creation, rename and cross-mount rejection.
+
+The guest runs the bundled npm CLI with these arguments.
+
+```sh
+npm -C /vol install --offline --no-audit --no-fund --no-progress
+npm -C /vol run report --workspace=@market/report --offline --no-progress
+```
+
+npm installed two scoped packages and created a third symlink at
+`node_modules/.bin/market-report`. The workspace script ran Node through
+that bin link. The [sales report](../ports/srvros/node/linux/runtime/links/repo/packages/report/report.js)
+loaded `@market/price`, totaled two order lines and hard-linked a snapshot.
+The harness syncs and unmounts the disk before a read-only remount.
+A fresh Node process verifies npm lockfile entries, physical paths,
+package resolution, the shared inode and a total of 1,167 cents.
+Linux checks the unmounted image with `e2fsck -fn` and independently
+reads the JSON with `debugfs`. Both checks passed. An earlier interactive
+run printed the total but did not return an npm exit receipt. The offline
+replay and the full fresh-disk run both exited cleanly with progress
+disabled. M25 reproduced a similar stall and fixed a POSIX nonblocking
+wait race.
+
+Host tests also exercised hard-link insertion, removal, replacement and
+remount on ext2, ext3 and ext4 at 1, 2 and 4 KiB block sizes. The guest
+workspace was tested on ext2.
+
+The Linux incremental build refreshed the SDK and kernel and relinked
+Node 24.16.0 against the matched Node, V8 and libuv objects. It reused
+the M17 initramfs. This test covers local workspace installation with
+npm 11.13.0 and explicit Node invocation. It does not exercise registry
+fetching, native builds or direct shebang execution.
+
+## Shebangs and npm lifecycle scripts (M25)
+
+The [process loader](../kernel/src/process.c) handles interpreter lines
+for monitor commands, spawn and exec replacement. The interpreter gets
+the invoked script path, including any npm bin alias. Each layer goes
+through executable lookup and permission checks. See the
+[script profile](posix-supported-profile.md#script-execution) for the
+four-layer limit, 255-byte line limit and supported `env -S` syntax.
+The shell follows links when searching PATH. The guest's
+[`env`](../userspace/env/env.c) uses `execvp` so the interpreter inherits
+the same PID, environment and redirected descriptors.
+
+The workspace exposed a race after a successful script exit. On a replay
+the shell had exited and was still waitable, but npm's active queues had
+consumed the child event. A POSIX `waitpid(WNOHANG)` could return zero
+when another thread held the I/O gate. With no further child exit, libuv
+could then sleep indefinitely. The [wait syscall](../kernel/src/arch/x86_64/syscall.c)
+now serializes the POSIX status check even under contention. WNOHANG
+still returns immediately for a live child once the check runs. Native
+polling callers retain their deferred retry behavior. The
+[host regression](../tools/test_syscall_io.c) models a waitable child
+and an occupied gate.
+
+### M25 verification
+
+Run the host and guest checks separately from the OS checkout.
+
+```sh
+make -j2 test-process-loader test-process-service test-process-spawn-failure \
+    test-process-private-spawn test-syscall-io test-shell-quoting
+make -j2 test-node-shebang NODE_APP_FLAGS=--kvm
+```
+
+The guest target extends `test-node-workspaces` and uses the M24 disk
+layout. It adds the rebuilt shell, `env` and an [SDK program](../tools/shebang.c)
+that exercises nested scripts, CRLF, spaces and empty arguments,
+PID preservation, shell exit status and failed exec rollback. The
+[harness](../tools/node_workspaces.py) packs semver 7.7.4 from the
+pinned npm distribution into a deterministic local tarball. npm 11.13.0
+installs it and both scoped workspaces offline on ext2. npm creates
+the bin links and sets executable modes in the guest.
+
+* `postinstall` runs `market-prepare` via `#!/usr/bin/env -S node --no-warnings`
+  and checks the option, package name, event and working directory.
+* A monitor launch of `/vol/node_modules/.bin/semver -i minor 2.4.1`
+  checks direct execution. The `prereport` hook redirects a second
+  semver result to a file.
+* `npm -C /vol run report --workspace=@market/report --offline --no-progress -- "west branch"`
+  runs the [report](../ports/srvros/node/linux/runtime/links/repo/packages/report/report.js)
+  by its bin name. It checks the single argument and previous hooks,
+  loads the sibling package, snapshots the 1,167-cent total and runs
+  semver with Node's `execFile`. A `#!/bin/sh` post-hook records the event.
+* `npm run publish-check` exercises the failure path without publishing
+  anything. Its pre-hook exits with status 17. The harness checks npm's
+  own exit status, and the verifier checks that the main and post scripts
+  left no marker.
+* The read-only remount checks the lockfile, links, hook output and
+  snapshot. Linux runs `e2fsck -fn` and reads the JSON with `debugfs`.
+
+Two fresh Q35/KVM runs completed the report, returned npm status 0,
+passed the read-only remount and passed both Linux checks. The second
+run added the failing pre-hook. The monitor recorded npm status 17
+and the verifier found no marker. Separate image builds confirmed
+that the npm, node-gyp and C++ disks include the updated `sh` and
+`env` executables.
+
+The incremental Linux build used the M25 kernel and userspace tools,
+the M17 initramfs and the existing M24 Node 24.16.0 binary. No change to
+upstream Node, npm or semver is required. The test uses local inputs.
+Registry access and native builds have separate tests. exFAT lacks the
+links npm needs for this layout, so the older exFAT toolchain test
+retains its launcher.
+
+## npm exec, npx and global packages (M26)
+
+Run `make -j2 test-node-npm-exec NODE_APP_FLAGS=--kvm` from SrvrOS
+with e2fsprogs and access to registry.npmjs.org. The
+[harness](../tools/node_npm_exec.py) uses copies of the two disks made by
+`make -j2 node-npm-exec-image`. The earlier `test-node-cli` target is a
+separate bootstrap test.
+
+### Using the disks
+
+Use `build/node-linux/virtio.iso` with Q35, 1536 MiB RAM, e1000 user
+networking, a VirtIO RNG device and two modern VirtIO block devices.
+Attach `build/node-linux/cli.exfat` first. For the second disk make a
+writable copy of `build/node-linux/cli-seed.ext2` and retain that copy
+between boots. The image target regenerates the seed. At the monitor run
+
+```text
+mount -w ext2 virtio1 /vol
+run /fat/bin/sh
+```
+
+Inside the shell, the [profile](../ports/srvros/node/linux/runtime/npm/cli/profile)
+puts the global bin directory on PATH and changes into the release
+project. Source it again in each new shell.
+
+```sh
+source /vol/profile
+npm install -g semver@7.7.4 --no-audit --no-fund
+semver -i minor 1.0.0
+npm exec --offline -- semver -r '^2.0.0' 1.5.0 2.3.4 3.0.0
+npx --yes json5@2.2.3 -o input.json "release plan.json5"
+node plan.js
+npm uninstall -g semver --offline
+```
+
+After exiting the shell, run `sync` and `unmount /vol` at the monitor.
+This image sets npm's built-in `prefix=/vol/global` and
+`cache=/vol/cache`. Both need writable storage with symlink support.
+The prefix holds `lib/node_modules` and `bin`, while the cache holds
+downloaded archives and the separate `_npx` install trees. User npmrc,
+environment and command-line settings retain their normal priority.
+On other media set `npm_config_prefix` and `npm_config_cache` to paths
+on a suitable mounted volume and add the prefix's `bin` to PATH. The
+exFAT-only compiler images still have their M8 launcher limitations.
+
+### Runtime changes
+
+The [launcher](../ports/srvros/node/linux/runtime/npm/main.c) serves
+both names. It selects npm's own `npm-cli.js` or `npx-cli.js` and passes
+arguments through. The shell removes quotes from the executable word
+before lookup, including the quoted names produced by libnpmexec.
+In the bundled [libuv port](../ports/srvros/node/linux/runtime/runtime.patch),
+`uv_fs_utime` and `uv_fs_futime` use the SDK's `utimensat` and
+`futimens`. This lets npm maintain directory locks while installing to
+the npx cache. The verifier checks inode stability and whole-second
+timestamp changes. Updating a symlink's own timestamps with `lutimes`
+remains unsupported in this backend.
+
+The [VFS](../kernel/src/vfs.c) enumerates live nodes in slot order.
+Deleting a file compacts the index of live nodes, which used to change
+the meaning of another directory's saved position. Recursive npm cleanup
+could then skip files and leave a hidden package directory behind.
+[Directory reads](../kernel/src/process.c) now resume by stable slot
+number. Root namespace aliases have their own fixed range of positions.
+The [host check](../tools/test_vfs_time.c) pauses enumeration and removes
+3,000 entries. The guest reads one name at a time while deleting a file
+outside the open directory.
+
+Node's synchronous recursive removal uses libc++ `remove_all`. It
+calls `unlinkat` before closing the directory stream. SrvrOS now
+retains the [removed directory identity](posix-supported-profile.md#directory-streams)
+through the last close. The guest checks removal, pathname reuse and
+recursive `fs.rmSync`. The [host checks](../tools/test_process_output.c)
+also cover rollback and refusal to traverse a replacement directory
+using the old descriptor.
+
+### M26 verification
+
+The first boot starts with empty global and cache directories. It
+requires successful HTTPS downloads of semver 7.7.4 and JSON5 2.2.3,
+then converts a JSON5 release plan using npx. Linux independently reads
+both cached archives with `debugfs` and compares their SHA-512 digests
+with the pinned registry integrity values.
+
+The second boot uses a fresh copy of the system applications disk,
+the same ext2 data disk and no NIC. The
+[release planner](../ports/srvros/node/linux/runtime/npm/cli/release/plan.js)
+runs `npx --offline -p` to parse a filename containing a space and
+`npm exec --offline` to select eligible versions with the global semver
+CLI. A direct child invocation proposes the next patch. The guest
+checks package locations, executable symlinks, lock cleanup, project
+isolation and global removal. Linux checks the unmounted volume with
+`e2fsck -fn` and reads the saved selection.
+
+The clean two-boot run passed on Q35/KVM with Node 24.16.0 and npm
+11.13.0. Both registry tarballs returned HTTP 200. The saved selection
+was `2.5.1` for `west branch`, with next patch `2.5.2`. Global uninstall
+left neither a bin link nor a hidden retirement directory. The cached
+JSON5 installation remained available. All five filesystem checks passed.
+
+The incremental Linux build used local changes on SrvrOS
+`833cdd65224c33bfea90968fca85448f8ed33cca`, SrvrPorts
+`d1868d11259b5c72c0c93de617ab3ff37a00906a` and the unchanged Node pin
+`c7d10158bc31036de6783d66beaaaf551e3167aa`. It rebuilt the kernel,
+shell, npm launcher and bundled target libuv, then relinked Node with
+the existing matched Node and V8 archives. The test ISO reused the M17
+initramfs. The run used public packages and explicit install consent
+with `--yes`. Private registries and interactive prompts were outside
+this test.
+
+## Interactive project creation (M27)
+
+Run `make -j2 test-node-scaffold NODE_APP_FLAGS=--kvm` on Linux
+with e2fsprogs and access to registry.npmjs.org. The
+[harness](../tools/node_scaffold.py) boots the M26 CLI disk with a
+fresh 64 MiB ext2 workspace on Q35 with 1536 MiB RAM. It sends each
+answer over the serial console only after matching the prompt. Package
+install prompts must identify the requested name and version.
+
+For a manual session, use the [M26 disks](#using-the-disks) and start
+the shell after mounting the writable workspace. Use a new directory
+for each project. For example, in the shell run
+
+```sh
+cd /vol
+node -e "require('node:fs').mkdirSync('project')"
+cd project
+npm init
+cd /vol
+npx create-vite@6.5.0 web
+npm create vue@3.12.0 -- vue-app --default
+```
+
+Confirm the package versions before installing. In Vite press Return
+to select Vanilla, then Down and Return to select JavaScript. For
+serial input use a terminal that transmits CR on Return. Sending LF
+alone produces a different key in raw mode. npm can reuse installed
+initializers without prompting again.
+
+### Console and locale
+
+The [event queue](../kernel/src/process_events.inc) accepts console
+descriptors. Keyboard input and UART receive interrupts already wake
+the same group as PTYs. The queue now samples the input buffers without
+consuming data. An empty nonblocking raw read returns `EAGAIN`, so a
+second reader cannot strand the event loop after a readiness notification.
+The [console TTY](../kernel/src/arch/x86_64/syscall.c) applies `ICRNL`
+when requested. PS/2 and USB HID Return generate CR and the serial
+driver preserves CR. Kernel readers such as the monitor keep their
+newline convention.
+
+M27 defaulted `LANG` to the SDK's C locale in the
+[npm and npx launcher](../ports/srvros/node/linux/runtime/npm/main.c).
+M28 removes that default. The locale name `C` is invalid for
+`Intl.getCanonicalLocales`. When no locale is supplied, create-vue
+can now use the runtime's default locale.
+
+### M27 verification
+
+The Q35/KVM run passed with Node 24.16.0 and npm 11.13.0. The Linux
+build used local changes on SrvrOS
+`833cdd65224c33bfea90968fca85448f8ed33cca` and SrvrPorts
+`d1868d11259b5c72c0c93de617ab3ff37a00906a` with the unchanged Node pin
+`c7d10158bc31036de6783d66beaaaf551e3167aa`. It rebuilt the kernel,
+launcher and CLI disk, reusing the matched M26 Node binary and M17
+initramfs.
+
+- The [readline probe](../ports/srvros/node/linux/runtime/npm/scaffold/prompt.js)
+  fired a timer before the first keystroke, handled an edit and restored
+  terminal mode. Interactive `npm init` created `starter-check@1.2.3`.
+- Declining the npx prompt exited with status 1 before downloading a
+  tarball or running a bin. The declined project remained absent. The
+  second invocation prompted again and accepted approval. The guest
+  selected Vanilla and JavaScript in create-vite 6.5.0. The npm create
+  alias resolved Vue to create-vue 3.12.0. Both tarballs returned HTTP
+  200 from the public registry.
+- After an ext2 remount, `npm test --offline` ran the
+  [entered test command](../ports/srvros/node/linux/runtime/npm/scaffold/project/verify.mjs).
+  It checked the init answers, both generated manifests and source
+  trees, then ran the generated counter with a simulated button and
+  verified two clicks. Linux checked all three manifests, both cached
+  SHA-512 digests and all five e2fsck passes.
+
+The host keyboard, serial, poll, syscall I/O, process output and event
+queue checks passed. The QEMU `test-node-events` regression verified 96
+catalog connections and the native event and asynchronous I/O probes.
+
+In M27, create-vue 3.12.0 printed `ReferenceError: Intl is not defined` when
+it tried to canonicalize the locale. It caught that error and used
+its English fallback. The test checks the resulting files because this
+initializer can exit zero even if it fails to create the app. M28 adds
+dependency installation and development server checks.
+
+## Internationalization and frontend development (M28)
+
+Run these commands from the SrvrOS root on Linux with the V8 toolchain,
+e2fsprogs, QEMU and access to registry.npmjs.org.
+
+```sh
+make -j2 check-node-v8
+make -j2 test-node-frontend NODE_APP_FLAGS=--kvm
+```
+
+To keep the projects, use
+`NODE_APP_FLAGS="--kvm --workspace build/node-linux/my-projects.ext2"`
+on the second command. Pick an unused filename. By default both the
+workspace and the disposable applications disk are temporary.
+
+Add `--chromium /path/to/chrome` to `NODE_APP_FLAGS` for browser
+checks. The [browser test](../tools/node_frontend_browser.py) uses a
+matching ChromeDriver next to the executable or on PATH. To repeat
+the server tests without another install, use a saved M28 test disk.
+The harness verifies and boots a disposable copy.
+
+```sh
+make -j2 test-node-frontend \
+    NODE_APP_FLAGS="--kvm --from-workspace build/node-linux/my-projects.ext2 --chromium /path/to/chrome"
+```
+
+### Runtime and dependency installation
+
+The [build](../ports/srvros/node/v8/build.mk) selects full ICU. Node's
+`deps/icu-small` directory at this pin contains full little-endian data.
+The [Ninja adapter](../ports/srvros/node/v8/graph.py) builds ICU for
+the SDK and embeds the expanded data in aligned read-only storage with
+`.incbin`. This keeps the compiler from parsing a large generated C
+array. The Linux generators retain their host toolchain. Node needs no
+external ICU data file. V8 also builds WebAssembly, used by Vite's
+module lexer and the Rollup package. The stripped Node executable is
+about 145 MiB, so the CLI disk now uses 256 MiB with 8 KiB clusters.
+Images with the guest C++ toolchain use 384 MiB to leave room for
+compilation and package installs.
+
+The [test](../tools/node_frontend.py) boots Q35 with 1536 MiB RAM,
+`cli.exfat` and a fresh 256 MiB ext2 disk. The only initial workspace
+files are in [config](../ports/srvros/node/linux/runtime/npm/frontend).
+The guest runs the [Intl checks](../ports/srvros/node/linux/runtime/npm/frontend/intl.cjs)
+and the M27 npx and npm create interactions. The harness rejects caught
+locale errors even when create-vue exits successfully.
+
+After generating the two JavaScript projects the guest runs these
+commands from the shell.
+
+```sh
+cd /vol
+node config/prepare.mjs
+npm ci --ignore-scripts --omit=optional --no-fund --no-audit --no-progress --loglevel=http
+```
+
+The preparation step adds a shared workspace manifest and lockfile and
+copies a server launcher into each project. It leaves both generated
+manifests, source trees and the Vue configuration intact. To refresh the
+lock, generate the same templates in a fresh directory, copy the root
+manifest there and run npm 11.13.0 with `install` in place of `ci`.
+Keep only the lockfile. The test fetches the packages in SrvrOS.
+
+### Running the servers
+
+Boot the [M26 disk layout](#using-the-disks) with the retained project
+disk as virtio1 in place of the CLI seed. For host access use QEMU user
+networking with loopback forwards, for example
+
+```text
+-netdev user,id=lan,hostfwd=tcp:127.0.0.1:5173-:5173,hostfwd=tcp:127.0.0.1:5174-:5174
+```
+
+Mount the disk at `/vol` and run `/fat/bin/sh` as in M26. Run each
+server separately. Enter `stop` to close the current server before
+starting the next one.
+
+```sh
+export VITE_HOST=0.0.0.0
+node --max-old-space-size=56 --max-semi-space-size=1 /vol/web/serve.mjs
+node --max-old-space-size=56 --max-semi-space-size=1 /vol/vue-app/serve.mjs
+```
+
+In this isolated setup use `http://127.0.0.1:5173/` for Vanilla and
+`http://127.0.0.1:5174/` for Vue. Without the environment override the
+servers bind to guest loopback. The optional `edit` command is for the
+original templates only. It changes a heading and restores the startup
+contents on shutdown. Avoid editing that file by hand during the test.
+
+The [launcher](../ports/srvros/node/linux/runtime/npm/frontend/serve.mjs)
+uses Vite's JavaScript API. It loads the generated Vue configuration
+directly as ESM and resolves Vue to its browser ESM distribution.
+The workspace uses `@rollup/wasm-node@4.40.2` for Rollup. This install
+skips lifecycle scripts and optional platform packages. The M28 image omits
+native esbuild, so the launcher disables esbuild transforms
+and dependency prebundling. The stock `npm run dev` path, TypeScript,
+JSX and production bundles are outside this test.
+
+### Memory limits and TCP writes
+
+M28 needed heap flags on the server commands. With V8 defaults the
+unoptimized build sometimes ran out of private pages during the Vue
+runtime request. A diagnostic guest recorded all 65,536 pages in use
+(256 MiB) on a fault in V8's object copy. The executable itself occupies
+about 145 MiB. Setting a 56 MiB old generation and 1 MiB semi-spaces
+leaves room for native buffers and encourages earlier garbage collection.
+M29 removes the page-count ceiling and runs the standard scripts with
+automatic heap sizing.
+
+The [TCP transport](../kernel/src/net.c) accepts up to one 1,400-byte
+segment per write. The [syscall layer](../kernel/src/arch/x86_64/syscall.c)
+now snapshots at most 1,536 bytes for scalar and vectored TCP writes.
+This avoids allocating and copying up to 256 KiB per segment while
+serving large JavaScript modules. Ordinary writes still check the
+entire input range. Callers must handle short writes.
+
+### M28 verification
+
+The Q35/KVM run used the same SrvrOS, SrvrPorts and Node revisions as
+[M27](#m27-verification) with local M28 changes. It rebuilt the kernel,
+Node 24.16.0, npm launcher and applications disk and reused the M17
+initramfs. The host generator, target archive, incremental Ninja and
+SDK link checks passed. The TCP frontend, transfer, lifetime, socket,
+syscall and vector I/O host tests passed. Both the CLI and C++ compiler
+images passed read-only fsck.exfat.
+
+- The guest reported ICU 78.3, CLDR 48.0, Unicode 17.0 and tzdata
+  2026b. It checked locale canonicalization, number formatting, case
+  mapping, normalization, collation, plural rules, grapheme segmentation,
+  New York daylight saving time and invalid time zones. It executed a
+  WebAssembly function.
+- create-vite 6.5.0 and create-vue 3.12.0 generated the projects.
+  Linux checked both initializer archives and 33 locked dependency
+  archives against their integrity digests and checked installed
+  versions. The workspace survived unmount and a second boot.
+- Vite 6.3.5 served the Vanilla app and Vite 5.4.21 served Vue 3.5.13
+  with plugin-vue 5.2.4. The host checked 13 HTTP responses, including
+  the injected clients, counter, CSS, Vue runtime and compiled Vue
+  components. Each watcher observed a source edit and the next request
+  returned the new content. Both servers closed, the original headings
+  were restored and the filesystem passed read-only e2fsck after each boot.
+- Headless Chromium on Linux rendered both pages through QEMU loopback
+  forwards. It verified two counter clicks and a full reload in Vanilla.
+  Vue updated its heading while retaining the browser's window marker,
+  confirming hot module replacement without a page reload.
+
+## Native esbuild and Vite workflows (M29)
+
+From a Linux x86-64 checkout with the [M28 prerequisites](#internationalization-and-frontend-development-m28),
+Python 3.11 or newer, curl, tar and binutils, run
+
+```sh
+make -j2 test-process-mapping-storage test-process-user-frame-copy test-posix-heap
+make -j2 test-node-vite NODE_APP_FLAGS="--kvm --workspace build/node-linux/projects.ext2 --chromium /path/to/chrome"
+```
+
+Choose an unused output path. Omit `--workspace` for disposable projects.
+Omit `--chromium` for HTTP and asset checks alone. The browser option
+uses a matching ChromeDriver next to the browser binary or on PATH.
+Use `--from-workspace build/node-linux/projects.ext2` to run the tests
+on a copy of a saved M29 disk. The harness checks the persisted registry
+tarballs, installed manifests and filesystem consistency before testing.
+
+### Guest setup
+
+`make -j2 node-vite-image` builds `build/node-linux/vite.exfat` with Node,
+npm, sh, env and the [two native esbuild executables](../ports/srvros/esbuild/PORT.md).
+The [test](../tools/node_vite.py) uses Q35 with 1792 MiB RAM, virtio
+disks and the existing [frontend workspace](../ports/srvros/node/linux/runtime/npm/frontend).
+It runs the M28 initializers and installs the same pinned dependencies.
+After generation the equivalent shell commands are
+
+```sh
+cd /vol
+node config/prepare.mjs --native
+npm ci --ignore-scripts --omit=optional --no-audit --no-fund --no-progress --loglevel=http
+sh -c "export ESBUILD_BINARY_PATH=/fat/bin/esbuild-0.25.12 && node /vol/web/node_modules/esbuild/install.js"
+sh -c "export ESBUILD_BINARY_PATH=/fat/bin/esbuild-0.21.5 && node /vol/node_modules/esbuild/install.js"
+```
+
+The two installers validate their own binaries and persist the paths.
+Keep the two environment overrides scoped to the installers. A global
+override would give one of the two clients an incompatible service.
+Rollup uses its official WebAssembly package 4.40.2. The generated
+manifests, Vue config and source stay intact. M29 does not copy the
+M28 server launcher into either project.
+
+Boot with the same disk order and mount `virtio1` read-write at `/vol`
+as in M28. In the guest shell run the following from `/vol/web`, then
+repeat from `/vol/vue-app`. Stop each server with `q` and Enter.
+
+```sh
+npm run dev
+npm run build
+npm run preview
+```
+
+For host access the test appends `-- --host 0.0.0.0 --strictPort` to
+the server commands and forwards guest ports 5173 and 4173 to temporary
+host loopback ports. Use an isolated network for this. The build script
+writes `dist/index.html` and hashed JS and CSS under `dist/assets`.
+
+### Memory and child processes
+
+[Process mapping storage](../kernel/src/process.c) grows beyond the
+initial 65,536 entries in 1,024-entry chunks. The kernel reserves
+metadata before publishing a frame. The records remain stable across
+growth, move with the image on exec and are freed at image retirement.
+Decommit retains empty chunks for reuse. Available physical memory and
+the virtual address layout still constrain allocations. The mmap window
+is 1.5 GiB and there is no swap. The [SDK allocator](../userspace/lib/src/posix_alloc.c)
+can use dedicated, demand-zero mappings for allocations of at least
+8 MiB when no reusable block fits. This lets large Node buffers grow
+past the small program-break area below the initial stack.
+
+The [Node runtime](../ports/srvros/node/linux/runtime/runtime.patch)
+sets each isolate's default V8 budget to one third of the smaller of
+available RAM, total RAM and that mmap window, rounded down to MiB
+with a 16 MiB floor. Free RAM is sampled at startup. If that reading
+is unavailable the calculation uses total RAM. The automatic budget
+tops out at 512 MiB. This leaves space for native buffers, code, other
+processes and WebAssembly. Explicit V8 heap flags still apply. The
+libuv adapter now closes drained write-only child pipes to signal
+EOF during synchronous commands such as esbuild's version validation.
+
+### M29 verification
+
+The Linux build used the [M27 base revisions](#m27-verification)
+with local M29 changes, the production kernel, the existing M17
+initramfs, a refreshed SDK and Node 24.16.0 with npm 11.13.0.
+It rebuilt Node's environment and libuv stream objects and relinked
+against the updated libc. The upstream Node tree was clean. The host
+heap, mapping storage, user frame copy, image lifecycle, loader, service,
+spawn failure and private lifecycle tests passed. The applications disk
+passed read-only fsck.exfat.
+
+Q35/KVM verified both public initializers and 33 dependency hashes and
+manifests on ext2. The first run stopped after npm ci when a 127-byte
+monitor command filled the serial queue before the newline. The test
+resumed with shorter installer commands on the checked disk and booted
+again after installation.
+
+- A fresh Node process reported a 429 MiB V8 limit. The
+  [memory check](../ports/srvros/node/linux/runtime/npm/frontend/memory.cjs)
+  wrote and checked each page of a 192 MiB buffer. Resident mappings
+  grew from 156 to 349 MiB. With `--max-old-space-size=96` the V8
+  limit including young space was 144 MiB.
+- Both [esbuild clients](../ports/srvros/node/linux/runtime/npm/frontend/services.cjs)
+  transformed and minified TypeScript and bundled a JavaScript file
+  using their native services after reboot.
+- Vanilla on Vite 6.3.5 and Vue 3.5.13 on Vite 5.4.21 passed
+  `npm run dev`, `npm run build` and `npm run preview`. Vite transformed
+  seven and 23 modules respectively. HTTP checks fetched the client,
+  sources, optimized Vue dependency, compiled component and production
+  HTML, CSS and JS. Chromium rendered both projects in both modes and
+  verified two counter clicks each time on Vanilla.
+- The guest closed each server and unmounted the workspace. Linux
+  rechecked the disk and read all six generated files. The Vue HTML,
+  CSS and JS matched a separate build on the M28 projects byte for byte.
+
+## Native Rollup, React and TypeScript (M30)
+
+Start on x86-64 Linux with the [M29 prerequisites](#native-esbuild-and-vite-workflows-m29),
+a host C compiler, Python 3.11+ with tarfile data filters and access to
+GitHub, static.rust-lang.org, crates.io and the public npm registry.
+
+```sh
+make -j2 node-rollup
+make -j2 test-node-react NODE_APP_FLAGS="--kvm --workspace build/node-linux/react.ext2 --chromium /path/to/chrome"
+```
+
+The second target builds both native tools and the npm CLI image.
+It boots Q35 with 2048 MiB RAM and a 384 MiB ext2 workspace.
+Use an unused path with `--workspace` or omit it for a disposable disk.
+Use `--from-workspace build/node-linux/react.ext2` to test a copy of
+a previously installed disk. Omit `--chromium` to run just the guest
+and HTTP checks. Browser tests require a matching ChromeDriver.
+
+### Platform packages
+
+The [Rollup port](../ports/srvros/rollup/PORT.md) compiles the original
+Rust Node-API parser and hashes into `build/rollup/rollup.srvros-x64.node`.
+The SDK supplies libc, pthread, TLS and unwinding symbols. A small adapter
+translates the pinned Rust toolchain's x86-64 data ABI. This profile
+aborts on Rust panic and is specific to the locked sources.
+
+The [packaging tool](../tools/node_platform.py) verifies the public
+archives against the [source lock](../ports/srvros/node/linux/runtime/npm/react/package-lock.json).
+It adds SrvrOS to the platform tables in private copies of Rollup 4.40.2
+and esbuild 0.25.12. The generated workspace uses four local archives
+with SHA-512 integrity, including two optional native dependencies
+`@rollup/rollup-srvros-x64` and `@esbuild/srvros-x64`. These packages
+are local to the workspace. A plain registry install elsewhere will
+still need the compatible clients and binaries.
+
+The [npm staging step](../ports/srvros/node/linux/runtime/npm/stage.py)
+recognizes `os=srvros`, `cpu=x64`, `libc=srvros` and limits Arborist to
+four concurrent extractions. With unbounded extraction, open files from
+unrelated packages could exhaust the shared file tables. The kernel
+reports EMFILE for per-process exhaustion and ENFILE for full system
+tables. Classic ext2 now allows 16,384 mounted entries, allocated as
+needed. Journaled filesystems retain their previous limits.
+
+### Guest workflow
+
+[The harness](../tools/node_react.py) runs public `create-vite@6.5.0`
+through npx with templates `vanilla-ts` and `react-ts`. The generated
+source, scripts, manifests and compiler settings stay intact. After
+checking the templates it installs the pinned workspace with
+`npm ci --offline --no-audit --no-fund --foreground-scripts` from
+the preloaded cache, including the esbuild postinstall. After reboot,
+[the guest check](../ports/srvros/node/linux/runtime/npm/react/check.cjs)
+tests platform filtering, the esbuild executable, native Rollup function
+identity, Unicode, JSX, parse errors, parallel parsing and all three
+hash encodings. This profile uses neither WebAssembly Rollup nor an
+esbuild path override.
+
+For each of `/vol/typed` and `/vol/react-app` the harness runs
+`npm run dev -- --host 0.0.0.0 --strictPort`, `npm run build` and
+`npm run preview -- --host 0.0.0.0 --strictPort`. Stop each server
+with q followed by Enter. Both use Vite 6.3.5 and TypeScript 5.8.3.
+React 19.1.0 uses plugin-react 4.4.1. The build scripts run `tsc`
+or `tsc -b` before Vite. HTTP requests through loopback QEMU forwards
+check transformed modules, React Refresh and production assets.
+The optional browser renders each page and clicks its counter twice.
+Linux checks the filesystem, installed package versions, binary contents
+and persisted production HTML.
+
+### M30 verification
+
+The Linux host used SrvrOS `4a2054fe0c05e4dbb89b72c2be725a12c57c1c88`
+with the M30 changes, SrvrPorts `5958c5913dea64fcc36f711cd6de6cea6cd64a4c`,
+Node `c7d10158bc31036de6783d66beaaaf551e3167aa`, apps
+`5f574c75f2f737fb4c2d35d5ba1de0093ce0d7db` and widgets
+`4c05fc09ce101ee503b26c2b84580a0916a1bded`. The guest used the
+production kernel and existing M17 initramfs. Node 24.16.0 reused
+the matching target archives with an updated addon object and SDK.
+The process output and teardown tests, the new large-tree ext2 test
+and read-only CLI image check passed.
+
+The initial Q35/KVM run generated both projects from public npm and
+encountered file exhaustion during extraction. After bounding concurrency
+the test reused those generated projects and registry cache on a fresh
+disk without the partial installation. npm 11.13.0 installed 189 packages
+in 11 minutes, including the esbuild postinstall. npm warned that the
+pinned ESLint 9.25.0 was out of support. Linux verified 183 distinct
+archive digests, 185 installed versions and both platform binaries.
+The disk passed read-only e2fsck with 7,123 inodes in use. On reboot
+the platform checks, native parser and hash tests passed.
+
+Both workspaces passed development, type checking, production build
+and preview. Vite reported seven modules in 21.95 seconds for TypeScript
+and 32 modules in 1 minute 22 seconds for React. The host checked 15
+HTTP responses including TS, TSX, React Refresh, JavaScript and CSS.
+Chromium rendered all four pages and verified two clicks on each.
+All four servers closed normally. After unmount, Linux checked the
+production output and read-only e2fsck passed with 7,171 inodes in use.
+Regenerating the npm adaptations, local archives and workspace manifests
+on Linux reproduced the inputs used by the guest byte for byte.
+
+## Direct npm installs for frontend projects (M31)
+
+Use the [M30 host prerequisites](#native-rollup-react-and-typescript-m30)
+and a guest with DNS and outbound HTTPS to the public npm registry.
+
+```sh
+make -j2 node-frontend-registry-image
+make -j2 test-node-frontend-registry NODE_APP_FLAGS="--kvm --workspace build/node-linux/public.ext2 --chromium /path/to/chrome"
+```
+
+The second target includes the first. The CLI image
+`build/node-linux/frontend-registry.exfat` includes Node 24.16.0, npm 11.13.0,
+npx, the shell and native SDK binaries. Keep an unused path for
+`--workspace`, or omit it for disposable projects. Omit `--chromium`
+to run just the guest and HTTP checks. A matching ChromeDriver is
+required for rendering and interaction. Use `--from-workspace` with a
+saved M31 disk to repeat the server and build tests on a copy. This
+replay skips the fresh installation checks.
+
+### Where the packages come from
+
+The [test](../tools/node_react.py) starts with an empty ext2 disk apart
+from the workspace manifests and checks. In QEMU, npx downloads
+create-vite 6.5.0 and generates the vanilla-ts and react-ts projects.
+The harness checks their original scripts and mounts the disk on a
+fresh boot. It uses separate cache directories for npx and npm.
+From the guest monitor, the dependency command is
+
+```sh
+run /fat/bin/npm -C /vol install --cache=/vol/deps --no-audit --no-fund --no-progress --loglevel=http --foreground-scripts
+```
+
+The committed [lockfile](../ports/srvros/node/linux/runtime/npm/react/package-lock.json)
+pins registry URLs and SHA-512 digests. No Linux download step supplies
+the guest with npm tarballs. Lifecycle scripts run, including the
+esbuild postinstall. Four extractions and two registry sockets can run
+concurrently. The harness requires an HTTP 200 cache miss for every
+distinct archive. The earlier `npm http cache` message can log a
+speculative hit before pacote discovers a missing cache entry. Linux
+verifies persisted cache bytes, installed versions, registry URLs,
+integrity fields, SDK binary contents and the ext2 filesystem.
+
+### Native packages
+
+The registry image adds [an npm extraction hook](../ports/srvros/node/linux/runtime/npm/native.cjs)
+after pacote has unpacked and verified a client and before npm runs
+its scripts. The hook matches the package name, release, public URL and archive
+integrity from the [image builder](../ports/srvros/node/linux/runtime/npm/stage.py).
+It supplies Rollup 4.40.2 and esbuild 0.25.12 or 0.21.5 on SrvrOS x64.
+Each selected client receives its own `srvros/` directory with the
+matching platform package, executable or addon and license notices.
+Only the installed copy of the client's platform selectors changes.
+Its public tarball, npm cache entry and lockfile integrity stay valid.
+This works without adding private dependencies or setting
+`ESBUILD_BINARY_PATH`. The SDK binaries are built on Linux and are
+not published on npm. Other versions and sources receive no adaptation.
+A digest mismatch for a supported public archive fails installation.
+
+A fresh boot runs the [M30 application checks](#native-rollup-react-and-typescript-m30)
+including both Vite development servers, TypeScript compilers, production
+builds and previews. A separate empty volume exercises
+`npm install esbuild@0.21.5` without an existing lockfile and checks an
+actual TypeScript transformation. The [M30 offline fixture](#native-rollup-react-and-typescript-m30)
+remains available through `test-node-react`.
+
+### M31 verification
+
+The Linux host and Q35/KVM tests used SrvrOS
+`d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with M31 changes. The Node,
+apps and widgets pins match [M30](#m30-verification). The test reused
+the M30 production kernel ISO, Node executable and native builds,
+staged a new registry CLI image, and ran the guest phases separately
+with 2048 MiB RAM. The CLI image passed read-only fsck.exfat.
+
+- The guest generated both templates from public create-vite 6.5.0.
+  The next boot ran npm install with an unused cache directory.
+  npm reported 187 packages added in 12 minutes. The pinned ESLint
+  9.25.0 release produced an end-of-support warning.
+- The guest logged HTTP 200 cache misses for all 183 distinct dependency
+  archives. Linux verified every SHA-512 digest and 185 installed versions,
+  and compared the root manifest, lockfile and both native binaries
+  byte for byte with their original files.
+- After reboot, native Rollup and esbuild checks passed. TypeScript
+  ran `tsc`, and React ran `tsc -b`. Vite transformed seven and 32
+  modules in 25.73 seconds and 1 minute 26 seconds respectively.
+  All 15 HTTP checks passed. Chromium rendered both projects in both
+  modes and verified two clicks each time. All seven production files
+  matched M30 byte for byte. Read-only e2fsck passed after each boot,
+  with 7,627 inodes in use after both builds.
+- On another fresh volume npm resolved esbuild 0.21.5 and fetched
+  metadata for 23 platform packages. It installed one registry package.
+  The native service transformed TypeScript. The hook ignored a foreign
+  source and an unknown version, and rejected a mismatched integrity
+  string. Linux verified the esbuild archive and service binary and
+  checked the disk with read-only e2fsck.
+
+## Fresh frontend dependency resolution (M32)
+
+Use the [M31 prerequisites](#direct-npm-installs-for-frontend-projects-m31).
+The guest needs DNS and public npm access. From SrvrOS on x86-64 Linux run
+
+```sh
+make -j2 test-node-fresh NODE_APP_FLAGS="--kvm --workspace build/node-linux/fresh.ext2 --chromium /path/to/chrome"
+```
+
+Use an unused workspace path. Omit `--workspace` for a disposable test
+or omit `--chromium` for HTTP and guest checks only. To replay the
+application checks on a copy of a previous M32 disk, replace
+`--workspace` with `--from-workspace`. Replay skips the online install
+and the separate alias test.
+
+The initial 512 MiB ext2 image contains only the two guest check
+scripts. In QEMU, public create-vite 6.5.0 generates vanilla-ts and
+react-ts projects. The [preparation script](../ports/srvros/node/linux/runtime/npm/react/prepare.mjs)
+checks that the projects have no lockfile or installed modules, then
+writes a private root manifest containing just the workspace names and
+project identity. There are no dependency overrides. The guest boots
+again and runs
+
+```sh
+run /fat/bin/npm -C /vol install --cache=/vol/deps --no-audit --no-fund --no-progress --loglevel=http --foreground-scripts
+```
+
+This cache starts empty and is separate from npx. npm resolves the
+template ranges using public registry metadata. Linux checks the
+generated v3 lockfile against the original dependency declarations,
+matches public tarball requests, verifies archive digests and installed
+versions, and compares native binaries with SDK outputs. Vite uses the
+version selected by npm. The package set and production hashes can
+change as compatible releases appear. Use the [M31 fixture](#direct-npm-installs-for-frontend-projects-m31)
+for a fixed dependency graph.
+
+### Native version selection
+
+In the frontend registry image, Arborist requests abbreviated install
+metadata and runs up to four manifest prefetches at a time. Pacote retains
+its full metadata path for historical and signature checks. For dependency
+ranges, npm prefers the highest compatible SDK release whose URL and
+integrity match the public metadata and [native provider list](../ports/srvros/node/linux/runtime/npm/providers.json).
+This preference is applied at npm's default-version check, where engine,
+deprecation, time, avoidance and registry policy checks still apply.
+Explicit versions and tags retain npm's own selection. If no provider
+matches, npm uses its ordinary resolution. A package that requires an
+unsupported binary can still fail at install or import time.
+
+The [alias project](../ports/srvros/node/linux/runtime/npm/aliases/package.json)
+starts on its own empty volume. It exercises Rollup and two esbuild
+clients under different names. The adapter matches the registry
+package identity and gives each client its own service or addon.
+
+### M32 verification
+
+The Q35/KVM runs used 2048 MiB RAM, SrvrOS
+`d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with local M31 and M32
+changes. Node, apps and widgets match the [M30 pins](#m30-verification).
+The phases ran separately with the existing production kernel ISO,
+Node 24.16.0 and native Rollup build. Scaffolding used the M31 CLI.
+Linux rebuilt all three esbuild versions and staged the new npm 11.13.0
+registry image for dependency resolution and application tests.
+Read-only fsck.exfat passed on that image.
+
+- The first boot generated both projects with no lockfile, installed
+  modules or dependency overrides. On the next boot npm fetched
+  metadata for 222 distinct public registry URLs, ran the esbuild
+  postinstall and reported 174 packages added in 15 minutes. ESLint
+  9.39.5 produced an end-of-support warning.
+- The guest generated a v3 lockfile with 172 required archives, 47
+  optional entries and two workspace links. Linux matched every
+  required URL to a guest cache miss, verified SHA-512 digests and
+  installed versions, and compared the two native binaries byte for
+  byte with the SDK outputs. The cached registry metadata matched the
+  locked URLs and digests for React and React DOM 19.3.1, TypeScript
+  5.8.3, Vite 6.4.6, @vitejs/plugin-react 4.7.0, Rollup 4.40.2 and
+  esbuild 0.25.12.
+- After reboot, both development servers, type checks, production
+  builds and previews passed. Vite transformed seven modules in 25.67
+  seconds for TypeScript and 32 modules in 1 minute 51 seconds for
+  React. All 15 HTTP checks passed. Chromium rendered each project in
+  both modes and verified two counter clicks per session. The three
+  manifests were unchanged from scaffolding and the generated lockfile
+  was unchanged after the builds. Read-only e2fsck passed with 7,926
+  inodes in use on the final project disk.
+- On a separate fresh disk, npm fetched four public archives and
+  reported four packages added in two minutes. The aliased Rollup
+  client parsed JavaScript asynchronously. The aliased esbuild 0.21.5
+  and 0.28.1 services both transformed TypeScript. Synthetic registry
+  cases checked range preferences, explicit tags and versions,
+  exclusion ranges and integrity mismatches. The four archive digests,
+  three native binaries and read-only e2fsck check passed.
+
+## Vite 8 with native Rolldown (M33)
+
+Use the [M31 host setup](#direct-npm-installs-for-frontend-projects-m31)
+and the [Rolldown build instructions](../ports/srvros/rolldown/PORT.md).
+The registry image now includes native Rolldown and Lightning CSS
+alongside Rollup and esbuild. The first Linux build needs network
+access to the pinned sources and Cargo dependencies.
+
+```sh
+make -j2 test-node-rolldown NODE_APP_FLAGS="--kvm --workspace build/node-linux/vite8.ext2 --chromium /path/to/chrome"
+```
+
+Supply an unused path for a retained workspace. Omit `--workspace` for
+a disposable disk or use `--from-workspace` to replay just the application
+phase on a copy. Omit `--chromium` for guest and HTTP checks alone.
+
+In QEMU the [test](../tools/node_react.py) runs public create-vite 9.2.1
+with `--no-interactive` and the vanilla-ts and react-ts templates.
+These templates use the JavaScript TypeScript 6 compiler and a Vite
+range starting at 8.3.0. For templates that require TypeScript 7,
+use the [M34 check](#native-typescript-7-and-oxlint-m34). The test keeps the generated
+projects' dependency ranges, sources and scripts. It groups them in
+a private workspace without overrides, lockfiles or installed modules.
+The next boot runs npm install with an independent empty cache, as in
+[M32](#fresh-frontend-dependency-resolution-m32). Compatible patch
+releases can change the resolved graph.
+
+The [guest checks](../ports/srvros/node/linux/runtime/npm/react/rolldown.mjs)
+exercise the public clients, check the actual ELF addons in the Node
+module cache and run a TypeScript transform, asynchronous parse,
+JavaScript plugin callbacks, bundle generation and CSS minification.
+Each project then runs its own `npm run dev`, `npm run build` and
+`npm run preview`. The test checks source transforms, development
+dependencies, production HTML, JavaScript and CSS. With Chromium it
+checks rendering and two counter clicks in each mode.
+
+### SDK and runtime changes
+
+On one virtual CPU the first Vite production build failed while
+initializing Rayon's global thread pool. A diagnostic build counted
+one available CPU and 16 successful worker creations, followed by
+`EAGAIN` on the next request. The kernel and libc now share a limit of
+32 workers plus the initial thread. The [SDK loader](dynamic-linking.md)
+exposes worker creation, directory streams, epoll and additional libc
+functions. The SDK also provides `pause`, `hypotf` and `sincosf`.
+Timed futex waits with an absolute deadline use the selected clock and
+recheck after early tick expiry. The normal guest uses the default
+thread pools without per-project tuning.
+
+React's TypeScript compiler then failed allocating V8 new space with
+about 133 MiB of heap capacity. Separate 256 KiB V8 pages can consume
+512 region descriptors at 128 MiB. Raising the per-process region
+limit from 512 to 2,048 allowed the same script to complete with the
+same RAM and heap settings. This leaves the 1.5 GiB mmap window intact.
+
+Across the 64 process slots, the extra workers cost 4,736 KiB and the
+extra mapping records cost 4,608 KiB of static kernel storage. The
+[host test](../tools/test_process_mapping_storage.c) retains the original
+16 MiB budget for the baseline layout, checks both the increase and a
+25 MiB total ceiling, and exercises reservation exhaustion and reuse.
+
+### M33 verification
+
+The Linux x86-64 host and Q35/KVM runs used SrvrOS
+`339c52974f24f7a5deb68fd7c7647090a823f0e2` and SrvrPorts
+`b6d3c3a93e31067ebdb9b6bbc9d7e3d4ef812bca` with local M33 changes.
+Node 24.16.0, apps and widgets match the [M30 pins](#m30-verification).
+Linux compiled both Rust bindings, rebuilt the SDK and relinked existing
+Node objects. The application disk passed read-only fsck.exfat.
+The phases ran separately with 2048 MiB of guest RAM.
+
+- Scaffolding and installation used the previous production kernel and
+  the M33 registry image. npm 11.13.0 reported 26 packages added in
+  three minutes. The guest fetched all 24 required public archives.
+  Linux checked their SHA-512 digests, installed versions and the two
+  SDK binaries. The generated lockfile matched cached registry metadata
+  for Vite 8.4.6, Rolldown 1.6.0, Lightning CSS 1.33.0, TypeScript
+  6.0.3, React and React DOM 19.3.1 and @vitejs/plugin-react 6.4.0.
+- After the worker limit change, the kernel and SDK were rebuilt and
+  Node relinked. The first retry used a copy of that fresh
+  installation. The native client checks passed. The guest also passed
+  `threadstress futex`, C++ worker exhaustion at 32 and a subsequent
+  normal C++ thread run. Host checks covered process thread IDs,
+  public signals, user frame copies, synchronization and math.
+- With the expanded mapping table, the React production build passed
+  on a copy of the first workspace. Host tests passed for mapping
+  storage, process services, thread IDs, public signals, user frame
+  copies, synchronization and math.
+- A second, uninterrupted run used the final kernel and CLI throughout.
+  It started on an empty 512 MiB test disk with only the two check
+  scripts. npm added 26 packages in four minutes. Both native addon
+  checks passed. Vite reported development startup in 16.827 seconds
+  for TypeScript and 19.418 seconds for React. Both type checks passed.
+  Vite built nine modules in 21.65 seconds for TypeScript and 20 in
+  24.21 seconds for React. All 15 HTTP checks passed. Chromium rendered
+  each project in development and production preview and verified two
+  counter clicks in each session. Read-only e2fsck passed after all
+  three boots, with 1,990 inodes in use at the end.
+- The three manifests, 13 source files, generated v3 lockfile and all
+  15 production files matched across the two installations. The
+  lockfile SHA-256 was
+  `81ec76c756b037c3d6fa6e4876d4069e232d205e9965a4315aa22753a3942267`.
+  The test covers the development and production scripts. [M34](#native-typescript-7-and-oxlint-m34)
+  adds Oxlint and TypeScript 7.
+
+## Native TypeScript 7 and Oxlint (M34)
+
+Use the [M33 prerequisites](#vite-8-with-native-rolldown-m33) plus the
+[TypeScript](../ports/srvros/typescript/PORT.md) and [Oxlint](../ports/srvros/oxlint/PORT.md)
+recipes. The first build downloads Go 1.27.5, the pinned compiler and
+linter sources and their dependencies. The host builds a static SrvrOS
+compiler with embedded declarations and a Rust Node-API library.
+The public npm clients discover their private SDK packages at runtime.
+On a 4 GiB build host use one Make job to keep the two compilers from
+competing for memory.
+
+```sh
+make -j1 test-node-typescript NODE_APP_FLAGS="--kvm --workspace build/node-linux/ts7.ext2 --chromium /path/to/chrome"
+```
+
+Use an unused workspace path or omit it for a temporary disk. Omit
+`--chromium` for guest and HTTP checks alone. With `--from-workspace`
+the harness copies a saved installation and repeats the application
+phase. A clean run has three boots.
+
+1. Run public create-vite 9.4.2 through npx for vanilla-ts and react-ts.
+   Group the two unchanged projects in a private npm workspace.
+2. Run npm install against the public registry with an empty application
+   cache, no lockfile and no overrides. Verify the selected metadata,
+   downloads and generated dependency graph.
+3. Run the installed commands from `node_modules/.bin`. Require an
+   assignment error from tsc and a no-debugger violation from Oxlint
+   on a separate invalid file. Check the exit codes. Lint both projects,
+   using React's `npm run lint` and calling Oxlint directly for vanilla-ts,
+   which has no lint script. Type check all three compiler configurations.
+   Run the [M33 server and bundle checks](#vite-8-with-native-rolldown-m33)
+   using both templates' development, build and preview scripts. Compare
+   the installed native files with the SDK builds and check React's two
+   persisted TypeScript build records.
+
+The installed TypeScript client uses its own Node launcher. SrvrOS
+supports replacing a single-threaded process image. Node already has
+worker threads by the time JavaScript runs, so a direct execve would
+return `ENOTSUP` and abort the upstream native binding. The
+[target builtins](../ports/srvros/node/linux/runtime/js2c.py) raise
+Node's catchable `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` instead. The
+launcher then runs its native command through `execFileSync` with
+inherited streams. The experimental process.execve warning can still
+appear. The npm image stores the executable as package data. npm sets
+its execute bits when copying it into the writable installation.
+
+The test checks all template files against the verified create-vite
+tarball, accounting for generated names, page titles and dotfiles.
+The negative test uses a separate file under `/vol/config`. This
+profile covers Oxlint's built-in rules. Its optional external
+`oxlint-tsgolint` engine and TypeScript language services are outside
+the verified scope.
+
+### M34 verification
+
+The Linux x86-64 host and Q35/KVM runs used SrvrOS
+`339c52974f24f7a5deb68fd7c7647090a823f0e2` and SrvrPorts
+`b6d3c3a93e31067ebdb9b6bbc9d7e3d4ef812bca` with local M33 and M34
+changes. Node, apps and widgets use the [M30 pins](#m30-verification).
+The guest used the M33 kernel with 2 GiB RAM and one virtual CPU.
+Linux rebuilt the SDK and target builtins, reused the matching
+Node/V8 objects and relinked Node 24.16.0. The application image
+passed read-only fsck.exfat.
+
+- The TypeScript SDK build is a static executable. The Oxlint ELF
+  library exported only `napi_register_module_v1`. All 83 required
+  imports matched the SDK and Node exports. Repeat links of both
+  tools matched byte for byte. The separate libc symbol audit returned
+  the same [37 baseline entries](cxx-sdk.md) recorded in M1. The missing
+  list matched line for line.
+- The first install exposed the execve issue. After the builtin fix,
+  the application phase passed on a copy of that installation. Oxlint
+  reported zero findings on both projects, and tsc checked all three
+  configurations. The two production builds took 20.61 and 23.51
+  seconds in Vite. All 15 HTTP checks and four Chromium sessions passed.
+- A second installation started with the final Node image, two scripts
+  and an invalid source fixture on a blank workspace. All three boots
+  passed read-only e2fsck. npm 11.13.0 added 26 packages in five minutes.
+  The guest fetched 24 distinct public dependency archives. Linux verified
+  their integrity and installed versions, all 30 generated template files
+  and the SDK binaries for TypeScript 7.1.2, Oxlint 1.99.0, Rolldown 1.6.0
+  and Lightning CSS 1.33.0. The projects used Vite 8.4.6, React and React
+  DOM 19.3.1 and @vitejs/plugin-react 6.4.0.
+- Both negative checks exited 1. TypeScript emitted TS2322 at line 1
+  and Oxlint reported no-debugger at line 2. Oxlint then reported zero
+  warnings and zero errors with 96 rules on two vanilla files and 116
+  rules on three React files. TypeScript reported 70, 75 and 245 inputs
+  for vanilla, React app and React Node configurations respectively.
+  The two React build records contained the expected version and roots.
+- Development startup took 17.324 seconds for vanilla and 19.849 seconds
+  for React. Vite reported 21.61 seconds for nine modules and 24.84 seconds
+  for 20 modules, respectively. All 15 HTTP checks passed. Chromium
+  rendered both projects in development and production preview and
+  verified two counter clicks in each of the four sessions.
+- The three manifests, 13 source files, v3 lockfile and all 15 production
+  files matched byte for byte across installations. The lockfile SHA-256
+  was `1d6d2d44cca57869bfcb43ebba08b0754714fbaa83d00a3435dda25cf4c8ef5e`.
+
+## Incremental development (M35)
+
+Use the [M34 prerequisites](#native-typescript-7-and-oxlint-m34) on
+x86-64 Linux. The registry image now includes a native
+[tsgolint](../ports/srvros/tsgolint/PORT.md) helper. Use one Make job
+on small hosts. The first build compiles two versions of the TypeScript
+checker, one with tsgolint's project-service patches.
+
+```sh
+make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --workspace build/node-linux/edits.ext2 --chromium /path/to/chrome"
+```
+
+Choose an unused path for the optional ext2 disk. For a repeat run,
+replace `--workspace` with `--from-workspace` to exercise a copy of
+a retained M35 installation. Omit `--chromium` for guest and HTTP
+checks only. Browser checks use a matching ChromeDriver on Linux
+and a loopback port forwarded by QEMU. Both Vite servers, all edits
+and the Node client of the language server run inside SrvrOS.
+
+The [runner](../tools/node_incremental.py) reuses the M34 scaffold,
+public registry, archive, template and binary checks. It adds only
+`oxlint-tsgolint@7.1.2000` to the root development dependencies.
+The generated projects retain their own manifests and configuration.
+
+- Run `../node_modules/.bin/tsc --watch --noEmit` from the vanilla
+  workspace. The [watch test](../ports/srvros/node/linux/runtime/npm/react/watch.mjs)
+  launches the compiler resolved by the installed client directly so
+  it can stop that process. The SDK maps Go's inotify, pipe and poll
+  calls to the native event interfaces. In one compiler process, edit
+  a source file, save its correction by rename, add a file and delete it.
+  Verify the incremental rebuilds and TS2322 diagnostics.
+- For editor integration launch `node_modules/.bin/tsc --lsp --stdio`
+  from the workspace root. The [Node client](../ports/srvros/node/linux/runtime/npm/react/editor.mjs)
+  uses Content-Length framed JSON-RPC and a real parent process ID.
+  It opens an unsaved buffer, checks hover, definition and completion,
+  applies versioned range edits, pulls diagnostics, closes the document
+  and shuts the server down. The source file on disk must stay unchanged.
+- Run `npm run lint -- --type-aware` in the React workspace. The
+  [rule check](../ports/srvros/node/linux/runtime/npm/react/type-aware.mjs)
+  also invokes Oxlint on a vanilla project file. The same call
+  expression must trigger `typescript/no-floating-promises` when it
+  returns a Promise and pass when it returns a number.
+- Run both production builds. Check React's two project references
+  with `tsc -b --incremental --verbose`. Add and remove an app
+  input and repeat with no changes. Use explicit incremental mode for
+  this test. Plain `tsc -b` on these `noEmit` templates looks for missing
+  JavaScript outputs on the next invocation. The [Vite launcher](../ports/srvros/node/linux/runtime/npm/react/live.mjs)
+  loads each project's normal config, changes the heading on disk
+  and restores the file on shutdown. Chromium must reload the vanilla
+  page and apply React Fast Refresh in place with the counter still at two.
+
+The kernel registers `/dev/null` as a character device at boot.
+Ignored child stdin now opens successfully through the same spawn
+actions as shell redirection. The watch fixture checks metadata, EOF
+and discarded writes. The SDK loader exports the process, pipe and
+file-action functions used by [Oxlint's adapter](../ports/srvros/oxlint/abi.c).
+npm links `.bin/tsgolint` directly to the verified native provider.
+This keeps an intermediate Node process out of Oxlint's pipes while
+retaining the client manifest, public lockfile and JS entry point.
+
+The language server scope is stdio in a TypeScript workspace with
+dependencies already installed. Automatic npm type acquisition, external
+language service plugins and the separate Oxlint language server are
+outside the test. Go signal-handler cancellation remains unavailable.
+The compiler overlay preserves the exit notification's EOF cause across
+dispatch cancellation. TypeScript may log `error handling method 'exit': EOF`
+on stderr even after a successful shutdown response. The client checks
+both the shutdown response and a zero exit status.
+
+### M35 verification
+
+Linux x86-64 and Q35/KVM with 2 GiB of guest memory used SrvrOS
+`42e501994b15447a98afe096f400e0883d17956f` and SrvrPorts
+`5c1466a6e3891fe7dafbb2075920bab943b11bf8` plus the M35 changes.
+The kernel was rebuilt and Node was relinked against the refreshed
+SDK using the existing matching Node and V8 objects. The registry
+image passed read-only exFAT checks. All 90 required dynamic imports
+of Oxlint matched the SDK and Node exports.
+
+- With no application cache or lockfile, public create-vite 9.4.2
+  generated vanilla-ts and react-ts. npm 11.13.0 added 27 packages.
+  Linux verified 25 distinct public dependency archives, Vite 8.4.6,
+  React and React DOM 19.3.1, @vitejs/plugin-react 6.4.0, 30 template
+  files, both TypeScript build records and all five SDK binaries.
+- The watcher reported 0, 1, 0, 1 and 0 errors across startup and four
+  changes, then terminated on SIGTERM. The Node client verified
+  TypeScript 7.1.2, hover, definition, completions, three diagnostic
+  responses, shutdown and unchanged on-disk source.
+- Oxlint 1.99.0 and tsgolint 7.1.2000 ran 111 rules on the Promise
+  fixture, then 131 on the three React files with zero findings.
+  The production builds transformed nine and 20 modules respectively.
+  The explicit incremental check rebuilt only the app project on
+  addition and removal and skipped both on the unchanged runs.
+- The first run used plain build mode for its repeat-build assertion
+  and found the missing-output behavior described above. With the
+  explicit incremental check, the complete application phase passed
+  on a copy of that fresh installation. The production builds took
+  20.77 and 26.45 seconds in Vite. All 11 HTTP checks passed.
+  Linux Chromium observed a vanilla reload and React Fast Refresh
+  with the original window and both counter clicks preserved.
+  The final read-only ext2 check passed.
+- Linux host targets `test-vfs-time`, `test-vfs-metadata-restore`,
+  `test-process-output`, `test-file-stream` and `test-fd-io-restart`
+  passed, including the null device registration, access mode,
+  polling, descriptor replacement and close tests.
+
+## Historical runtime notes
+
+The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).
+The WSL build and application results below predate the Linux CLI work.
 
 srvros now carries Node.js as a pinned upstream source checkout:
 
@@ -485,7 +3320,7 @@ blocked: rebuilding Node's builtin/metadata/option dispatch objects with
 `HAVE_SQLITE=1` causes an early V8 page fault while defining the sqlite module
 object (`v8::Object::DefineOwnProperty` through `MemoryChunk::Metadata`).
 
-## Current Runtime Support Summary
+## Historical runtime support summary
 
 | Area | Status | Notes |
 | --- | --- | --- |

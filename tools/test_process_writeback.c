@@ -104,3 +104,5 @@ void test_workspace_exercise(struct block_device *device,bool close_first,bool f
 #ifdef SRVROS_SYNC_CONTENT_HOST_TEST
 #include "test_sync_content_bridge.inc"
 #endif
+
+#include "test_process_file_pages.inc"

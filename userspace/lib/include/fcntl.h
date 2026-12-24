@@ -24,6 +24,7 @@ extern "C" {
 #define AT_EACCESS 0x2000
 #define AT_REMOVEDIR 0x200
 #define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_SYMLINK_FOLLOW 0x400
 
 #define FD_CLOEXEC 1
 

@@ -14,6 +14,7 @@ void kfree(void *p) { free(p); }
 struct process *process_current(void) { return &owner; }
 bool process_should_exit_current(void) { return false; }
 bool process_signal_pending_current(void) { return false; }
+void process_tcp_wake(uint64_t handle) { (void)handle; process_file_poll_wake(); }
 void process_file_poll_wake(void) { poll_wakes++; }
 void scheduler_wake_all(struct scheduler_wait_queue *q) { if(q==&accept_wait_queue)accept_wakes++; }
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg) {
