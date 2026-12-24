@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Insert and replace HID and disposable exFAT disks on a running xHCI bus."""
+"""Exercise boot and replacement of HID, hubs and disposable FAT/exFAT disks on xHCI."""
 import argparse
+import hashlib
 from pathlib import Path
 import os
 import re
@@ -12,19 +13,129 @@ import tempfile
 import time
 
 from desktop_foundation_smoke import QMP
-from exfat_test_image import check_clean_image
+from exfat_test_image import ExfatFixture, check_clean_image
 from sysabi_smoke import connect_serial, has_fatal_exception
 from usb_storage_smoke import make_iso
+
+
+def partition(volume, disk, kind):
+    mbr = bytearray(512)
+    mbr[450] = kind
+    struct.pack_into("<II", mbr, 454, 2048, volume.stat().st_size//512)
+    mbr[510:] = b"\x55\xaa"
+    with disk.open("wb") as target, volume.open("rb") as source:
+        target.write(mbr)
+        target.seek(2048*512)
+        shutil.copyfileobj(source, target)
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024*1024), b""):
+            result.update(chunk)
+    return result.digest()
+
+
+def tree_devices(folder, disk):
+    from test_fat import create
+    fat12, fat32 = folder/"fat12.img", folder/"fat32.img"
+    create(fat12, 12)
+    # The small stick exposes more sectors than its FAT12 BPB describes.
+    with fat12.open("r+b") as stream:
+        stream.truncate(480*1024*1024)
+    create(fat32, 32)
+    partition(fat32, folder/"card.img", 0x0c)
+    work = folder/"workspace.img"
+    with work.open("wb") as stream:
+        stream.truncate(32*1024*1024)
+    subprocess.run(["mkfs.exfat", "-L", "WORK", str(work)], check=True, stdout=subprocess.DEVNULL)
+    workspace = ExfatFixture(work.read_bytes())
+    uuid = f"{workspace.u32(100):08x}"
+    workspace.add_directory_file("srvros-work", ".workspace", f"SRVROS-WORKSPACE-V1 {uuid}\n".encode())
+    work.write_bytes(workspace.data)
+    partition(work, folder/"work.img", 7)
+    work = folder/"work.img"
+    options = ["-device", "usb-hub,id=outer,bus=usb.0,port=1",
+               "-device", "usb-hub,id=inner,bus=usb.0,port=1.4"]
+    # QEMU models full-speed hubs. Keep two direct SuperSpeed disks.
+    for name, path, port in (("small", fat12, "1.4.2"), ("work", work, "1.3"),
+                             ("large", disk, "2"), ("card", folder/"card.img", "3")):
+        options.extend(["-blockdev", f"driver=file,node-name={name},filename={path}",
+                        "-device", f"usb-storage,id={name}stick,bus=usb.0,port={port},drive={name}"])
+    return uuid, options, {p: digest(p)
+                           for p in (fat12, work, disk, folder/"card.img")}
+
+
+def eject(command, wait, path):
+    marker = f"eject {path} state=5"
+    if marker not in command("eject "+path):
+        wait(marker)
+
+
+def check_monitor_tree(boot, command, wait):
+    assert "workspace: ready" not in boot and "usb-media: inserted" not in boot
+    assert "mount snapshot entries=6 legacy=ok" in command("run /sysabi --mounts")
+    if "path=/usb4 state=" not in command("usbmedia"):
+        wait("path=/usb4 state=", 60)
+    rows = command("usbmedia")
+    paths = re.findall(r"path=(/usb[0-9]+) state=([12])", rows)
+    assert sorted(state for _, state in paths)==["1","2","2","2"], rows
+    for path, _ in paths:
+        eject(command, wait, path)
+    print("PASS bare monitor discovery on demand and four ejections")
+
+
+def check_tree(boot, command, wait, remove, add):
+    # Boot logging can interleave with the first publication. Observe
+    # the worker through its actual mount results.
+    assert "workspace: ready at /work/srvros-work" in boot
+    if "path=/usb3 state=" not in boot:
+        wait("path=/usb3 state=", 60)
+    rows = command("usbmedia")
+    paths = re.findall(r"path=(/usb[0-9]+) state=([12])", rows)
+    assert len(paths)==3, rows
+    assert "mount snapshot entries=10 legacy=overflow" in command("run /sysabi --mounts")
+    found = {}
+    for path, state in paths:
+        info = command("df "+path)
+        kind = re.search(r"type=(fat12|fat32|exfat) ", info)
+        assert kind and state=="2" and "mode=ro" in info, info
+        found[kind[1]] = path
+    assert set(found)=={"fat12","fat32","exfat"}, found
+    for kind in ("fat12","fat32"):
+        assert "nested" in command(f"cat {found[kind]}/NEST/Long File Name.txt")
+    old = found["fat12"]
+    remove("smallstick")
+    remove("inner")
+    assert old not in command("usbmedia")
+    assert "nested" in command(f"cat {found['fat32']}/NEST/Long File Name.txt")
+    assert "state=ready" in command("workspace status")
+    add("usb-hub","newhub","1.4")
+    wait("attached=1")
+    add("usb-storage","newstick","1.4.2",drive="small")
+    wait("path=/usb4 state=2", 45)
+    assert "nested" in command("cat /usb4/NEST/Long File Name.txt")
+    assert "unknown USB volume" in command("eject "+old)
+    for path in ("/usb4", found["fat32"], found["exfat"]):
+        eject(command, wait, path)
+    assert "unmounted" in command("workspace unmount")
+    assert "mount snapshot entries=6 legacy=ok" in command("run /sysabi --mounts")
+    print("PASS boot media, workspace isolation, nested hub replacement, stale eject and clean release")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor"],
+                        help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     args = parser.parse_args()
+    if args.tree and (args.desktop or args.hub or args.surprise):
+        parser.error("run --tree alone")
     if args.cycles < (3 if args.surprise else 2) or (args.desktop and (args.hub or args.surprise)):
         parser.error("use at least two cycles, three with --surprise, or run --desktop alone")
     root = Path(__file__).resolve().parents[1]
@@ -35,21 +146,22 @@ def main():
         if args.desktop:
             from displayd_resolution_smoke import build_iso
             image = build_iso(str(root),str(folder),1280,800,os.environ.copy())
-        else:
-            image = make_iso(root, folder, False)
         volume = folder/"test.exfat"
         with volume.open("wb") as f:
             f.truncate(32*1024*1024)
-        subprocess.run(["mkfs.exfat", "-L", "TEST", str(volume)], check=True, stdout=subprocess.DEVNULL)
+        # A small cluster reproduces the large spare's multi-cluster
+        # allocation bitmap and consequent read-only admission.
+        geometry = ["-c", "512"] if args.tree else []
+        subprocess.run(["mkfs.exfat", *geometry, "-L", "TEST", str(volume)],
+                       check=True, stdout=subprocess.DEVNULL)
         disk = folder/"usb.img"
-        mbr = bytearray(512)
-        mbr[450] = 7
-        struct.pack_into("<II", mbr, 454, 2048, volume.stat().st_size//512)
-        mbr[510:] = b"\x55\xaa"
-        with disk.open("wb") as f:
-            f.write(mbr)
-            f.seek(2048*512)
-            f.write(volume.read_bytes())
+        partition(volume, disk, 7)
+        if args.tree:
+            uuid, devices, originals = tree_devices(folder, disk)
+            options = f" srvros.workspace-volume={uuid}" if args.tree=="workspace" else ""
+            image = make_iso(root, folder, False, options)
+        elif not args.desktop:
+            image = make_iso(root, folder, False)
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
@@ -62,6 +174,9 @@ def main():
         if args.hub:
             cmd.extend(["-device","usb-hub,id=hub,bus=usb.0,port=1"])
         name = "hub" if args.hub else "root"
+        if args.tree:
+            name = "tree" if args.tree=="workspace" else "tree-monitor"
+            cmd.extend(devices)
         if args.desktop:
             name = "desktop"
             shutil.copyfile(root/"build/srvros.exfat",folder/"system.img")
@@ -132,7 +247,13 @@ def main():
                         wait("usb-hotplug: removed")
                     print(f"PASS surprise unplug during {counter} after {amount} bytes",flush=True)
 
-                assert "usb-hotplug: enabled=1" in wait("srv> ",120)
+                boot = wait("srv> ",120)
+                if args.tree=="monitor":
+                    check_monitor_tree(boot, command, wait)
+                elif args.tree:
+                    check_tree(boot, command, wait, remove, add)
+                else:
+                    assert "usb-hotplug: enabled=1" in boot
                 if args.desktop:
                     pointer=[24,56]
                     def click(x,y):
@@ -207,7 +328,7 @@ def main():
                         shot(f"wheel-return-{cycle}")
                         remove("mouse")
                         print(f"PASS USB wheel {cycle} Help scrolled 0 -> 48 -> 96 -> 48 -> 0",flush=True)
-                cycles=0 if args.desktop else args.cycles
+                cycles=0 if args.desktop or args.tree else args.cycles
                 for cycle in range(1,cycles+1):
                     add("usb-kbd","keyboard",1)
                     wait("attached=1")
@@ -310,6 +431,10 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
+        if args.tree:
+            for path, original in originals.items():
+                assert digest(path)==original, path
+            print("PASS all four disposable disks unchanged")
         with disk.open("rb") as f:
             f.seek(2048*512)
             volume.write_bytes(f.read())

@@ -3677,10 +3677,22 @@ to the pool. Each must stop before authentication.
 
 ### USB hot-plug and Files
 
-Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
+Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools and mtools installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
 
+* `make test-xhci` replays the Air7,2 external device and configuration
+  descriptors through modeled hub controls and xHCI completions at boot
+  and on delayed insertion. It stops at the SCSI transport boundary.
+* `python3 tools/usb_hotplug_smoke.py --tree` boots four disks including
+  a prepared workspace, FAT12, FAT32 and an exFAT volume with a multi-cluster
+  allocation bitmap. It checks nested hub replacement, sibling reads,
+  stale eject rejection, workspace isolation and all four image hashes.
+  QEMU supplies full-speed hubs and direct SuperSpeed disks.
+* `python3 tools/usb_hotplug_smoke.py --tree monitor` boots the same tree
+  without selecting a workspace. It checks that the monitor can still
+  start with only the system mounted before `usbmedia` requests all four volumes,
+  then ejects them and checks the image hashes.
 * `python3 tools/usb_hotplug_smoke.py --surprise` inserts a keyboard,
   relative mouse and MBR exFAT drive after boot. It checks actual input,
   persists a marker across insertions and uses QMP disk counters to cut a
