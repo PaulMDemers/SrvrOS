@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB submission coverage passed · 24 December 2026
+
+Release `9ff7f6d117529b49` from `185ca09d6` matched all 63 issued
+pages, 14 transfer rings and eight slots through logging. The CPU
+submitted 7136 more transfer descriptors and traversed 113 more ring
+wraps with the command count fixed at 23. Both remapper windows
+retired. The peer hold survived and 452 prior files, four logs, both
+releases and Ubuntu recovery verified. Actual device fetches and
+hardware isolation remain open.
+
+Next scope is interrupt delivery on the same private RAM recipe.
+Keep serial receive unrouted so all 24 I/O APIC inputs remain masked.
+Observe CPU0 interrupt entries and sample the existing local APIC and
+PIC paths around the original fence and active USB logger. Preserve
+the existing one-write limit, all USB checks and recovery path. No
+remapper write, WLAN access or device grant. Same branch and companion
+pins. Inspected open work and main `982163034`. Its USB changes remain
+separate. This trial does not change the xHCI driver.
+
 ### USB allocation coverage passed · 24 December 2026
 
 Release `6b590625615b2584` from `11e35ba56` retained 63 of 128 pinned

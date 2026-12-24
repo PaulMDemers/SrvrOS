@@ -1,6 +1,12 @@
 /* Private single-boot-CPU Pro trial only. No release, device enable,
  * interrupt store or DMA transition. Retain even partial acquisitions. */
 #include <srvros/intel_boot_claim.h>
+#ifdef SRVROS_PRO112_IRQQUIET
+#include "pro112_irq_quiet.h"
+enum { SERIAL_VECTOR=0, MASKED_INPUTS=24 };
+#else
+enum { SERIAL_VECTOR=36, MASKED_INPUTS=23 };
+#endif
 
 enum { PEERS = 22, INPUTS = 24, OTHERS = PEERS - 2,
        GROUPS = (OTHERS + PCI_CLAIM_MEMBERS - 1) / PCI_CLAIM_MEMBERS };
@@ -37,6 +43,12 @@ bool pro112_peer_fail(void) {
 }
 
 static bool intact(void) {
+#ifdef SRVROS_PRO112_IRQQUIET
+    if (!pro112_irq_intact()) {
+        remember_error("interrupt", pro112_irq_first());
+        return false;
+    }
+#endif
     if (!acquired || lost || pci_device_count() != PEERS + 1 ||
         pci_claim_state(&route_claim) != PCI_CLAIMED) return false;
     for (unsigned i=0; i<GROUPS; i++)
@@ -74,13 +86,13 @@ bool pro112_peer_start(const struct pci_device *const *devices, unsigned count) 
         if (size > PCI_CLAIM_MEMBERS) size = PCI_CLAIM_MEMBERS;
         if (!pci_claim_open(&groups[i], rest + at, size)) return pro112_peer_fail();
     }
-    /* The only unmasked route is the existing edge-triggered serial input.
-     * GSI 18 also gets its original independent route-hold key at entry. */
+    /* Only the original recipe keeps the serial route. GSI 18 also
+     * gets its independent route-hold key at entry. */
     const struct acpi_ioapic_info *info = acpi_ioapic();
     if (!info || !info->present || info->id != 2 || info->address != 0xfec00000 ||
         info->gsi_base) return pro112_peer_fail();
     for (unsigned i=0; i<INPUTS; i++)
-        if (!ioapic_hold_gsi(&inputs[i], i, i == 4 ? 36 : MASKED, 0)) return pro112_peer_fail();
+        if (!ioapic_hold_gsi(&inputs[i], i, i == 4 && SERIAL_VECTOR != 0 ? SERIAL_VECTOR : MASKED, 0)) return pro112_peer_fail();
     acquired = true;
     if (!intact()) return pro112_peer_fail();
     return true;
@@ -91,9 +103,12 @@ bool pro112_peer_snapshot(unsigned phase) {
     if (phase >= 4 || snapshots != phase || next != route_checks[phase] ||
         (phase >= 2) != consumed || (phase == 3) != usb_skipped ||
         (phase == 3) != usb_checked || !intact()) return pro112_peer_fail();
+#ifdef SRVROS_PRO112_IRQQUIET
+    if (!pro112_irq_check(phase==3 ? 4 : phase)) return pro112_peer_fail();
+#endif
     snapshots++;
-    console_printf("pro112-peerhold: phase=%u claims=22 inputs=24 masked=23 serial=36 usb_skipped=%u\n",
-                   (uint64_t)phase, (uint64_t)usb_skipped);
+    console_printf("pro112-peerhold: phase=%u claims=22 inputs=24 masked=%u serial=%u usb_skipped=%u\n",
+                   (uint64_t)phase, (uint64_t)MASKED_INPUTS, (uint64_t)SERIAL_VECTOR, (uint64_t)usb_skipped);
     return true;
 }
 
@@ -122,3 +137,13 @@ void pro112_peer_after_usb(void) {
     usb_checked = true;
     console_write("pro112-peer-usb: claims=22 inputs=24 usb_skipped=1 policy=3 client=0\n");
 }
+
+#ifdef SRVROS_PRO112_IRQQUIET
+void pro112_peer_before_log(void) {
+    if (snapshots!=3 || next!=3 || !usb_checked || !intact() || !pro112_irq_check(3)) {
+        remember_error("prelog", 0);
+        pro112_peer_fail();
+        pro112_peer_report_failure();
+    }
+}
+#endif

@@ -33,6 +33,9 @@ static uint32_t regs[256], config[8 * 256 * 1024];
 static unsigned writes, maps;
 static uint64_t now;
 static bool emit;
+#ifdef SRVROS_PRO112_IRQQUIET
+#include "test_pro112_irq_quiet.inc"
+#endif
 const struct ecam_boot_result *vmm_ecam_boot_result(void) { return &boot; }
 uint64_t acpi_mcfg_allocation_count(void) { return 1; }
 const struct srv_acpi_mcfg_allocation *acpi_mcfg_allocation_at(uint64_t i) { return i ? NULL : &allocation; }
@@ -70,6 +73,9 @@ static void reset(void) {
     memset(&intel_boot_state,0,sizeof intel_boot_state);
     memset(&gpu,0,sizeof gpu);
     init_ready=init_attempted=false;
+#ifdef SRVROS_PRO112_IRQQUIET
+    reset_irq();
+#endif
     maps=0;
     first_error=NULL;
     first_source=0;
@@ -86,7 +92,7 @@ static void reset(void) {
     ioapic=regs;
     max_redirection_entry=23;
     for (unsigned i=0; i<24; i++) {
-        regs[16+2*i]=i==4 ? 36 : MASKED;
+        regs[16+2*i]=i==4 && SERIAL_VECTOR != 0 ? SERIAL_VECTOR : MASKED;
         regs[17+2*i]=0;
     }
     now=95000;
@@ -171,10 +177,37 @@ int main(int argc,char **argv) {
     pro112_peer_after_usb();
     assert(usb_checked && !first_error && !lost && !intel_boot_claimed_client());
     assert(!intel_boot_select(INTEL_BOOT_LEGACY) && !intel_gfx_init() && !maps && intact());
+#ifdef SRVROS_PRO112_IRQQUIET
+    dispatch(32);
+    pro112_peer_before_log();
+    assert(!lost);
+    dispatch(128);
+    dispatch(32);
+#endif
     assert(pro112_hold_check(held_port,held_card,3));
     now=2816000;
     assert(pro112_census(3));
     if (emit) return 0;
+#ifdef SRVROS_PRO112_IRQQUIET
+    test_irq();
+    ready();
+    dispatch(96);
+    assert(!pro112_hold_command(held_card,&writes) && !writes && lost);
+    assert(!strcmp(first_error,"interrupt") && first_source==96);
+    ready();
+    __wrap_irq1_legacy_dispatch();
+    assert(!pro112_hold_command(held_card,&writes) && !writes && first_source==9);
+    fenced();
+    assert(intel_boot_select(INTEL_BOOT_BLOCKED));
+    pci_write_config16(host_usb,4,6);
+    pro112_peer_after_usb();
+    dispatch(32);
+    pro112_peer_before_log();
+    dispatch(255);
+    assert(!pro112_hold_check(held_port,held_card,3) && lost && writes==1);
+    fenced();
+    assert(!pro112_census(3));
+#endif
     assert(writes==1 && held_count==25 && !pro112_hold_command(held_card,&writes));
     for (unsigned i=0;i<COUNT;i++) {
         ready();
@@ -209,7 +242,7 @@ int main(int argc,char **argv) {
         for (unsigned bit=0;bit<64;bit++) {
             ready();
             regs[16+2*i+bit/32]^=1u<<(bit%32);
-            if (i==4 && bit==12) { assert(intact()); continue; } /* transient serial delivery */
+            if (i==4 && SERIAL_VECTOR != 0 && bit==12) { assert(intact()); continue; } /* transient serial delivery */
             assert(!pro112_hold_command(held_card,&writes) && !writes);
             assert(!strcmp(first_error,"input") && first_source==i);
             regs[16+2*i+bit/32]^=1u<<(bit%32);

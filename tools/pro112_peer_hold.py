@@ -51,9 +51,10 @@ def check_profile(phase, rows):
                 f"peer drift at {name} phase {phase}")
 
 
-def groups(log, final):
+def groups(log, final, *, irqquiet=False):
+    inputs = "masked=24 serial=0" if irqquiet else "masked=23 serial=36"
     count = 4 if final else 3
-    marks = [f"pro112-peerhold: phase={i} claims=22 inputs=24 masked=23 serial=36 usb_skipped={int(i==3)}"
+    marks = [f"pro112-peerhold: phase={i} claims=22 inputs=24 {inputs} usb_skipped={int(i==3)}"
              for i in range(count)]
     require([line for line in log.splitlines() if "pro112-peerhold:" in line] == marks,
             "wrong peer hold receipt")
@@ -70,17 +71,17 @@ def groups(log, final):
     return ordered_groups(log, count, anchors)
 
 
-def check(boot, final, report):
+def check(boot, final, report, *, irqquiet=False):
     require(report["dma_isolation"] == "translation_disabled_at_samples" and
             not any(v["changed"] for v in report["boundaries"].values()), "unexpected preflight")
     for log in (boot, final):
         require(not any(line.startswith(("pro112-selector:", "pro112-barmap:", "pro112-switch:"))
                         for line in log.splitlines()), "mixed peer hold")
     report["fence"] = states(boot, final)
-    report["route"] = receipts(boot, final)
+    report["route"] = receipts(boot, final, irqquiet=irqquiet)
     timing(report)
-    sections = groups(final, True)
-    require(sections[:3] == groups(boot, False), "changed early PCI census")
+    sections = groups(final, True, irqquiet=irqquiet)
+    require(sections[:3] == groups(boot, False, irqquiet=irqquiet), "changed early PCI census")
     phases = observations(sections)
     for i, phase in enumerate(phases):
         check_profile(i, phase["devices"])
@@ -91,7 +92,7 @@ def check(boot, final, report):
             phases[2]["end"] <= report["route"]["boot_snapshot_us"] and
             t[3] <= phases[3]["begin"] and phases[3]["end"] <= snapshot_time(final, "exit.log"),
             "invalid peer hold timing")
-    report["census"] = dict(phases=phases, functions=22, held_inputs=24, serial_vector=36,
+    report["census"] = dict(phases=phases, functions=22, held_inputs=24, serial_vector=None if irqquiet else 36,
                             unavailable_pending=sorted(NO_PCIE), software_holds_checked=True,
                             legacy_graphics_blocked=True, post_usb_checked=True,
                             continuous_isolation_proven=False, prior_work_drained=False,

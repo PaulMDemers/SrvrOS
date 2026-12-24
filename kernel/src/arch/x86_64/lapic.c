@@ -211,6 +211,19 @@ static uint32_t snapshot_read(unsigned offset) {
     return lapic[offset/sizeof(uint32_t)];
 #endif
 }
+#ifdef SRVROS_PRO112_IRQQUIET
+#include "../../../diagnostics/pro112_irq_quiet.h"
+/* Same read-only offsets as lapic_vector_snapshot. Read each bank
+ * once per pass instead of reading it for each individual vector. */
+bool pro112_irq_bank(unsigned bank, struct pro112_bank *out) {
+    if (!lapic || !out || bank<1 || bank>7) return false;
+    out->isr=snapshot_read(0x100+16*bank);
+    out->irr=snapshot_read(0x200+16*bank);
+    out->tmr=snapshot_read(0x180+16*bank);
+    return true;
+}
+#endif
+
 bool timer_idle_wakeup_ready(void) {
     return lapic && idle_timer_count && timer_reference_ready() && timer_ticks() &&
         snapshot_read(LAPIC_LVT_TIMER_OFFSET)==(LAPIC_TIMER_PERIODIC|32) &&

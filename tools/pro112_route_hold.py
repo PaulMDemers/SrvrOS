@@ -77,16 +77,17 @@ def ubuntu(directory):
     return compare(first, snapshot(), log.splitlines())
 
 
-def receipts(boot, final):
+def receipts(boot, final, *, irqquiet=False):
     times = pro112_fence.states(boot, final)["checked_us"]
     apic = "ioapic: id=2 max_redir=23 phys=0x00000000fec00000 gsi_base=0"
     for log, count in ((boot, 3), (final, 4)):
         rows = [s for s in log.splitlines() if s.startswith(
-            ("irq:", "acpi: ioapic", "ioapic:", "pro112-route", "pro112-fence",
+            ("irq:", "pro112-serial:", "acpi: ioapic", "ioapic:", "pro112-route", "pro112-fence",
              "xhci: firmware handoff=", "workspace-log: snapshot=boot.log ",
              "workspace-log: durable snapshot=boot.log "))]
         expected = ["irq: pic masked", "acpi: ioapic id=2 addr=0x00000000fec00000 gsi_base=0",
-                    apic, "ioapic: irq=4 gsi=4 vector=36 flags=0x0000000000000000"]
+                    apic, "pro112-serial: receive_irq=0 route=none" if irqquiet else
+                    "ioapic: irq=4 gsi=4 vector=36 flags=0x0000000000000000"]
         snapshots = [s for s in rows if s.startswith("workspace-log: snapshot=boot.log ")]
         require(len(snapshots) == 1, "boot snapshot count")
         match = re.fullmatch(r"workspace-log: snapshot=boot.log monotonic_us=([1-9][0-9]*) "

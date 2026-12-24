@@ -1105,7 +1105,7 @@ once. These Linux allocations cannot describe native engine state.
   The overlap is numerical. Neither an active mapping nor cross-device
   access was observed.
 
-**Next private question.** Do the CPU's outgoing xHCI commands and
+**USB submission check.** Do the CPU's outgoing xHCI commands and
 transfers stay within those same 63 pages through saving the logs?
 The separate `pro112-usbspan` build moves the entire pool above the
 low reservation and below the previously observed table extents.
@@ -1127,7 +1127,60 @@ return](../../tools/pro112_usb_span.py) with `--payloads ARCHIVE RUN`.
 The last checkpoint precedes writing the exit snapshot itself.
 The observations cover software submission, leaving actual controller
 fetches, earlier DMA, firmware exclusion, isolation through reset and
-independent recovery open. Physical submission verification is pending.
+independent recovery open.
+
+#### Native USB submission return and interrupt checks · 24 December 2026
+
+Release `9ff7f6d117529b49` from `185ca09d6` passed the submission
+check. The 128-page pool began at 16 MiB. The scratchpad array was at
+`0x1001000`. Both checks covered all 63 assigned pages with nine
+unpublished translation pages, eight slots and 14 rings. The driver
+issued 23 commands before the first observation and none between
+checks. Transfer entries advanced from 2621 to 9757, including 5434
+more logger IN and 1496 more logger OUT entries. Wraps went from
+39 to 152. Two hub children still failed enumeration.
+
+Both 12-read remapper windows retired before the fence. Translation
+and interrupt remapping were disabled at the samples. Four pairs of
+PCI observations held 22 claims and 24 interrupt inputs. Enabled
+masters went from 16 to 15 with only the card Command changing from
+`0x0006` to `0x0402`. Four route checks found GSI 18 masked and MSI
+off on both the port and the card. The delayed check followed one
+poll and 20202 µs of delay. The boot snapshot at 2830936 µs preceded
+the last fence check at 3209395 µs, 2882054 µs after the delayed
+check. Four logs, 452 prior files, the two installed releases, Ubuntu
+binding and one-shot cleanup verified. The two HDA IRQ numbers moved.
+Fourteen enabled functions still have no DMA model.
+
+**Next private question.** Can we keep all I/O APIC inputs masked and
+account for CPU0 dispatch while the USB logger runs? Use
+`make test-pro112-irqquiet` and the private Retina RAM qualification
+with `SRVROS_PRO112_IRQQUIET=1`. The board gate omits the normal COM1
+receive route and enable. The [observer](../../kernel/diagnostics/pro112_irq_quiet.c)
+forwards both assembly dispatch paths. It latches an unexpected
+vector even if it clears before the next sample. Counters for vector
+32 and vector 128 cannot identify a source. A direct legacy timer
+entry would advance the clock without a matching vector 32 entry.
+
+Require five checks, after each of the first three PCI pairs, before
+logging and after the final pair. With maskable interrupts paused,
+check the PIC masks, local APIC task priority and LINT configuration.
+Read the seven xAPIC banks for vectors 32 through 255 in both orders.
+Reject any in-service bit, pending bit other than 32, level-triggered
+32 or change in trigger state. Record existing trigger bits separately
+from activity. Require matching tick deltas, a running calibrated
+periodic timer and progress across the last two intervals. Keep the
+same single Command change, USB coverage and return checks. Replay
+the [interrupt return](../../tools/pro112_irq_quiet.py) with
+`--payloads ARCHIVE RUN` and the peer comparison above.
+
+Native interrupt verification is pending. Coverage ends at the final
+check before writing the exit log. A dispatch count can miss an
+undelivered, coalesced or misdirected message. No check establishes
+firmware release, prior work retirement, continuous interrupt or DMA
+isolation, escape from a stalled access or full module reset. The
+diagnostic grants no authority to publish tables, write the remapper,
+access the WLAN BAR or attach a driver.
 
 #### Ubuntu peer inventory and reset scope
 

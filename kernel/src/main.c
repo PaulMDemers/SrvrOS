@@ -118,6 +118,9 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_PRO112_IRQQUIET
+#include "../diagnostics/pro112_irq_quiet.h"
+#endif
 #ifdef SRVROS_PRO112_USBPLAN
 #include "../diagnostics/pro112_usb_plan.h"
 #endif
@@ -1408,6 +1411,9 @@ static void retina_desktop_trial(const char *cmdline) {
     extern void pro112_shadow_start(struct limine_framebuffer_response *);
     extern bool pro112_shadow_stop(void);
     bool hold_clean=true;
+#endif
+#ifdef SRVROS_PRO112_IRQQUIET
+    if (!sound_trial && display_profile_is_pro112_board()) pro112_peer_before_log();
 #endif
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {
@@ -3308,6 +3314,16 @@ void kmain(void) {
     if (keyboard_ready) {
         ioapic_route_isa_irq(1, 33);
     }
+#ifdef SRVROS_PRO112_IRQQUIET
+    bool quiet112=display_profile_is_pro112_board() &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if (quiet112) {
+        pro112_irq_begin();
+        console_write("pro112-serial: receive_irq=0 route=none\n");
+    } else
+#endif
     if (ioapic_route_isa_irq(4, 36)) {
         serial_enable_interrupts();
     }
@@ -3402,10 +3418,14 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
 #ifdef SRVROS_PRO112_ECAM
+#ifdef SRVROS_PRO112_IRQQUIET
+    bool retina_ecam=quiet112;
+#else
     bool retina_ecam=display_profile_is_pro112_board() &&
         cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
         cmdline_has_token(cmdline,"srvros.storage=ram") &&
         !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+#endif
     if(retina_ecam) {
 #if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
         bootlog_extend_capture_to(BOOTLOG_EXTENDED_CAPTURE_CAPACITY);
