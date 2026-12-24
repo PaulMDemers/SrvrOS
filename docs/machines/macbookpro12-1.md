@@ -13900,3 +13900,15 @@ Post-return checks passed all 29 Python tests and both host targets
 `test-pro121-select` and `test-pro121-private-desktop`. Replaying the
 ten archives twice produced identical reports. The native timing table
 matched the archived measurements for all nine pairs.
+
+### 2026-12-23 · Alternating selective flush timing scope
+
+Start at `9fa189a21` with unchanged pins, after checking origin/main
+`a26ab96ac` and active work including #681, #672, #671 and #669.
+Add a separate passive Pro diagnostic to repeat the same nine changes
+on both private buffers in alternating policy order. Keep raw phase
+times, paired differences, order effects and controls. Validate on the
+host and disposable Q35 guests, then stage one automatic return trial.
+Preserve the previous recipe, CPU guards, original display, PSR, GPU
+mapping and wake state, reset and retirement blocks, VT-d, SSD, Wi-Fi
+fence, scheduler and USB timing.
