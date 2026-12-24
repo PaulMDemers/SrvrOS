@@ -924,7 +924,7 @@ def pro121_controls(text, wake, completion, timeline):
 
 
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False, require_controls=False, *, held=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False, require_controls=False, *, held=False, pat=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -943,9 +943,13 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
+    if pat:
+        held=True
+    elif 'pro121-pat:' in text or 'srvros.pro121-pat=' in text:
+        raise ValueError('use the PAT observation replay')
     if held:
         from pro121_held_trial import evidence
-        result['held_survey']=evidence(text,release)
+        result['held_survey']=evidence(text,release,pat=pat)
         require_controls=True
     elif 'pro121-held:' in text or 'srvros.pro121-held=' in text:
         raise ValueError('use the held survey replay')
@@ -964,7 +968,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
     if wake:
         from hardware_boot import limine_config
-        profile='held' if held else 'auto' if auto else 'wake'
+        profile='pat' if pat else 'held' if held else 'auto' if auto else 'wake'
         expected=limine_config(release,f'ram-usb-v1-pro121-{profile}-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
         if cmd!=['cmdline:']+expected.split():
             raise ValueError('unexpected wake recipe')
@@ -1029,6 +1033,9 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
                     result['initialization']=policy
     if controls:
         result['reset_controls']=pro121_controls(text,result['wake'],result['retirement_observation'],comparison)
+    if pat:
+        from pro121_pat_trial import observation
+        result['held_survey']['pat']=observation(text,result)
     return result
 
 

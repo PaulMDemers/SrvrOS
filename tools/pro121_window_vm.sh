@@ -2,6 +2,7 @@
 set -euo pipefail
 dir=build/pro121-window
 machine=q35
+if [[ ${1:-} == --pat ]]; then dir=build/pro121-pat-vm; fi
 if [[ ${1:-} == --held ]]; then dir=build/pro121-held-vm; fi
 memory=512M
 pair=0
@@ -172,6 +173,21 @@ trial() {
         grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi
 }
+if [[ $dir == build/pro121-pat-vm ]]; then
+    recipe=$(PYTHONPATH=tools python3 -c "import hardware_boot as b; print(b.limine_config('0123456789abcdef',b.PRO121_PAT_VERSION).split('cmdline: ')[1].splitlines()[0])")
+    for cut in 0016 0017 0416 0717 0816 1017 1116 1317 1416 1617; do
+        cp "$tmp/limine.conf" "$tmp/cut.conf"
+        printf '    cmdline: %s %s\n' "$cut" "$recipe" >>"$tmp/cut.conf"
+        mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
+        echo "PAT adapter case $cut"
+        if [[ $cut == 00* ]]; then
+            trial 1 33 'PASS 8 read-only PAT loads, wake cleanup verified'
+        else
+            trial 1 37 'REFUSED PAT observation, wake cleanup verified'
+        fi
+    done
+    exit 0
+fi
 if [[ $dir == build/pro121-held-vm ]]; then
     for cut in 0 1 2 3 4 5 6 7 8 9; do
         sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"

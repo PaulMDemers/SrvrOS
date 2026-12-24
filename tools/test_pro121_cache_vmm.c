@@ -35,6 +35,23 @@ int main(void) {
         assert(walk(q,0));
     }
     assert(total==37 && !cache_targets(3,q));
+    struct vmm_alias_span span={va,0xc0004000,1};
+    uint64_t entry=span.physical|VMM_PAGE_PRESENT|VMM_PAGE_NO_EXECUTE|
+        VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH;
+    t[3][0]=entry;
+    assert(vmm_diagnostic_unique_reserved_alias(root,&span,52,&ram[1],1));
+    assert(vmm_kernel_mmio_pat3_matches(root,va,span.physical,52,false));
+    t[8][511]=entry;
+    assert(!vmm_diagnostic_unique_reserved_alias(root,&span,52,&ram[1],1));
+    t[8][511]=0;
+    const uint64_t changes[]={VMM_PAGE_WRITABLE,VMM_PAGE_USER,VMM_PAGE_NO_EXECUTE,
+        VMM_PAGE_CACHE_DISABLE,VMM_PAGE_WRITE_THROUGH,128,VMM_PAGE_PRESENT};
+    for(unsigned i=0;i<sizeof(changes)/sizeof(changes[0]);i++) {
+        t[3][0]=entry^changes[i];
+        assert(!vmm_kernel_mmio_pat3_matches(root,va,span.physical,52,false));
+    }
+    t[3][0]=0;
+    assert(cache_targets(2,q) && walk(q,0));
     for(unsigned i=0;i<260;i++)free(t[i]);
     puts("PASS prior overlap refused, 3 disjoint queries, 37 individual alias conflicts refused");
     return 0;

@@ -162,6 +162,22 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
 #ifdef SRVROS_PRO121_WAKE
 #ifdef SRVROS_PRO121_HELD
 static bool survey_point(unsigned);
+#ifdef SRVROS_PRO121_PAT
+#include "pro121_pat.h"
+static bool p121_pat_survey(unsigned);
+static bool p121_pat_before(const struct pro121_gt *g) {
+    return p121_pat_uc(&g->cpu->before);
+}
+static bool p121_pat_unique(struct pro121_gt *g,uint64_t va) {
+    struct vmm_alias_span span={va,P121_PAT_PAGE,1};
+    const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
+    struct x86_cache_snapshot fresh;
+    return vmm_kernel_mmio_pat3_matches(g->a->common.cr3,va,P121_PAT_PAGE,39,false) &&
+        vmm_diagnostic_unique_reserved_alias(g->a->common.cr3,&span,39,g->cpu->ram,g->cpu->count) &&
+        x86_cache_snapshot(&fresh,&io) && x86_cache_equal(&fresh,&g->cpu->before) &&
+        p121_pat_uc(&fresh);
+}
+#endif
 #endif
 #include "pro121_wake.inc"
 #ifdef SRVROS_PRO121_AUTO

@@ -154,18 +154,10 @@ blitter. The enabled-empty state has separate native observations and a
 simulated held test. No single held capture yet covers that state.
 Repeated quiet samples alone cannot establish exclusive ownership.
 
-The Gen8 [private PAT registers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L302-L303)
-share the 0x4000 page with the TLB controls. The cache inventory found
-no CPU alias of this page. Its separate wake profile uses x86 PAT index
-2, outside the measured strict UC set. A future observation should check
-the exact read permissions, wake domain, access width and cache type
-before adding any register access. Linux puts these offsets in the
-[force-wake range](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L854-L857)
-and uses the [Broadwell render domain](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2106-L2109).
-Its two 32-bit configuration writes do not establish a side-effect-free
-read protocol or an atomic snapshot. Keep the passive inventory free of
-these reads. A PAT sample could narrow policy choices but cannot
-demonstrate display fetches.
+The [dedicated PAT observation](#broadwell-graphics-pat-observation)
+checks the cache register page independently of the passive inventory.
+The ordinary wake recipe still uses CPU PAT index 2 for this page.
+Only the opt-in observation substitutes a verified strict UC view.
 
 Testing real pixel visibility requires an independent consumer of known
 data from each bound surface and an owned path to retire the consumer.
@@ -617,3 +609,64 @@ preserved queue state and reports the remaining observation gaps.
 There is no GPU binding or pixel fetch, cache flush, GPU invalidation,
 reset, reader retirement, PSR change, translation activation or flip.
 The observations cannot establish continuous firmware or DMA exclusion.
+
+### Broadwell graphics PAT observation
+
+[Intel Broadwell PRM volume 2c, printed pages 1170–1171](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=1212)
+describes PAT_INDEX_L at 0x40e0 and PAT_INDEX_H at 0x40e4 as 32-bit
+read/write MMIO registers. Each contains four entries. From low to
+high, each byte has two memory type bits (UC, WC, WT or WB), two
+target bits, two age bits and two reserved bits. The documented default
+for each word is 0x03030303. Firmware may have programmed other values.
+The PRIV_PAT descriptions on printed pages 1258–1259 both give 0x40e8.
+This diagnostic excludes that offset entirely.
+
+Linux v6.12 [names the same pair](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L333-L334).
+The offsets fall within the [render forcewake range](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L1231-L1233)
+with the [Broadwell wake protocol](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2219-L2222).
+The [i915 setup routine](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.c#L604-L631)
+writes two separate words and notes per-context state. The
+[Gen8 GGTT encoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L277-L287)
+does not encode its PAT index argument. A stable global table alone
+cannot identify the active display cache policy or prove pixel visibility.
+
+The separate Pro recipe retains the [held survey](#held-reader-survey).
+It requires both unbound allocations and their original generations,
+the sealed 64 KiB ring and the matching observer lease. CPU PAT index
+3 is specific to the temporary MMIO mapping at 0xc0004000. Require
+CR0.WP, enabled MTRRs and UC for the MTRR, CPU PAT and combined type.
+Reuse the existing single page for the TLB observer. Check the 4 KiB
+supervisor read-only NX leaf, whole-root uniqueness and CPU cache
+snapshot before wake and after verified release. No extra alias or
+change to the CPU PAT MSR is needed.
+
+During the bounded wake, read low, high, high, low before the reader
+samples and again after the control observations. Each burst must open
+within 200 ms of wake and complete within 1 ms. Check the lease, page
+and held resources between loads. Reject reserved bits, an empty table,
+backward clocks, mismatched words and drift across bursts. Echoes can
+detect some changes without guaranteeing atomicity or excluding transient
+writers. The cleanup path still closes wake on refusal. Uncertain cleanup
+still stops the diagnostic. The only GT writes are the existing wake
+handshake. No register programming, reader retirement or mapping grant.
+
+Run the following sequentially from a clean tree. The first VM uses
+synthetic registers. The second boots the exact staged release with a
+different GPU and must refuse physical access, save logs, unmount and
+reset. Staging does not install the release.
+
+```sh
+make test-pro121-pat test-pro121-held test-pro121-cache
+make pro121-pat
+make vm-pro121-pat
+release=$(python3 tools/pro121_pat_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --pat
+```
+
+After a physical trial, run
+`python3 tools/pro121_pat_trial.py --replay SESSION_DIRECTORY RELEASE`.
+Require cumulative boot, session and exit snapshots, the exact command
+line, both bursts in order relative to the reader and control records,
+all five held checkpoints, the original cache and DMA checks, clean
+wake release and zero grants. The replay retains raw target and age
+bits and reports the limits on what the sample proves.

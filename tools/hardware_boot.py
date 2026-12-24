@@ -589,6 +589,7 @@ DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
 
 
+PRO121_PAT_VERSION = "ram-usb-v1-pro121-pat-desktop-8adf57e0"
 PRO121_HELD_VERSION = "ram-usb-v1-pro121-held-desktop-8adf57e0"
 PRO121_CACHE_VERSION = "ram-usb-v1-pro121-cache-desktop-8adf57e0"
 PRO121_WAKE_LOADER = "333f7a69379b1f47e019be215885cdc078b9edd6e9255cbe2f706d6c5ec0ef06"
@@ -661,6 +662,9 @@ def air_desktop_host():
 
 
 def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=False):
+    if version == PRO121_PAT_VERSION:
+        base = limine_config(release, PRO121_HELD_VERSION)
+        return base.replace("srvros.pro121-cycle=auto", "srvros.pro121-pat=observe srvros.pro121-cycle=auto")
     if version == PRO121_HELD_VERSION:
         base = limine_config(release, "ram-usb-v1-pro121-auto-desktop-8adf57e0")
         return base.replace("srvros.pro121-cycle=auto", "srvros.pro121-held=readers srvros.pro121-cycle=auto")
@@ -1778,8 +1782,12 @@ def verify_files(directory, expected_release=None):
         path = directory / name
         if digest(path) != hashes[name]:
             raise ValueError(f"Boot artifact failed verification: {path}")
-    if manifest.get("config_version") == PRO121_HELD_VERSION:
+    if manifest.get("config_version") in (PRO121_PAT_VERSION, PRO121_HELD_VERSION):
         kernel = (directory / "srvros.elf").read_bytes()
+        pat = manifest["config_version"] == PRO121_PAT_VERSION
+        if any((tag in kernel) != pat for tag in (b"srvros.pro121-pat=observe", b"pro121-pat: views=",
+                                                   b"pro121-pat: n=")):
+            raise ValueError("Wrong Pro PAT observation recipe")
         if (hashes["loader/BOOTX64.EFI"] != PRO121_WAKE_LOADER or
                 any(tag not in kernel for tag in (b"pro121-held: result=", b"pro121-cycle: USB clean",
                     b"srvros.pro121-held=readers", b"pro121-retire: samples=", b"pro121-wake: phase=",
@@ -1900,7 +1908,7 @@ def verify(directory, expected_release=None):
     display_regular = bool(display and display[2] == "-regular")
     display_desktop = bool(display and display[2] == "-desktop")
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
-    if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in (PRO121_CACHE_VERSION, PRO121_HELD_VERSION) and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
+    if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in (PRO121_CACHE_VERSION, PRO121_HELD_VERSION, PRO121_PAT_VERSION) and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
             (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
              AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME_PREFIXES) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")

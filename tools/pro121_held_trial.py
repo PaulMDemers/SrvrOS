@@ -12,8 +12,8 @@ from pro121_efi_report import FILES, verify_snapshots
 VERSION = boot.PRO121_HELD_VERSION
 
 
-def evidence(text, release):
-    cmd = boot.limine_config(release, VERSION).split('cmdline: ')[1].splitlines()[0]
+def evidence(text, release, *, pat=False):
+    cmd = boot.limine_config(release, boot.PRO121_PAT_VERSION if pat else VERSION).split('cmdline: ')[1].splitlines()[0]
     lines = text.splitlines()
     require([s for s in lines if s.startswith('cmdline:')] == ['cmdline: '+cmd], 'wrong held recipe')
     rows = [s for s in lines if s.startswith('pro121-held:')]
@@ -43,16 +43,17 @@ def evidence(text, release):
                 continuous_exclusion_proven=False, gpu_visibility_verified=False, flip_allowed=False)
 
 
-def replay_logs(session, logs, release):
+def replay_logs(session, logs, release, *, pat=False):
     from intel_display_capture import pro121_session
     from pro121_exclusion import hdau, observation_gaps, peer_config, routes
     text = verify_snapshots(session, logs, release).decode()
     require(all(logs[n].count(b'pro121-held:') == 4 and logs[n].count(b'pro121-cache:') == 24
                 for n in FILES), 'late survey records')
+    require(all(logs[n].count(b'pro121-pat:') == (3 if pat else 0) for n in FILES), 'late or unexpected PAT records')
     dma = inventory(text, release, require_pins=True)
     require(not dma['translation'] and not dma['live_allowed'], 'unexpected DMA state')
     data = pro121_session(text, release, require_pair=True, require_retirement=True,
-                          require_init=True, require_port=True, held=True)
+                          require_init=True, require_port=True, held=True, pat=pat)
     report = data['held_survey']
     policy, controls = data['initialization'], data['reset_controls']
     completion, wake = data['retirement_observation'], data['wake']

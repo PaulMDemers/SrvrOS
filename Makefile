@@ -11301,13 +11301,21 @@ build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$
 build/tests/pro121-stream-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := $(P121_STREAM_FLAGS)
 build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE): kernel/src/drivers/pro121_stream.h kernel/src/drivers/pro121_classes.h tools/pro121_observation_ram.inc kernel/diagnostics/pro121_efi_fixture.h kernel/diagnostics/pro121_efi_snapshot.h kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h
 build/tests/pro121-init-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST -DPRO121_INIT_AUDIT
+P121_PAT_FLAGS := -DSRVROS_PRO121_HELD -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_CONTROLS -DSRVROS_PRO121_PAT
+build/tests/pro121-pat-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := $(P121_PAT_FLAGS)
+build/tests/pro121-pat-adapter$(HOST_EXE): kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/pro121_controls.inc kernel/src/drivers/pro121_pat.inc kernel/src/drivers/pro121_pat.h kernel/src/x86_cache.c
+.PHONY: test-pro121-pat
+test-pro121-pat: build/tests/pro121-pat-adapter$(HOST_EXE) build/tests/pro121-cache-vmm$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_pat_trial.py
+	build/tests/pro121-cache-vmm$(HOST_EXE)
+
 build/tests/pro121-held-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DSRVROS_PRO121_HELD -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_CONTROLS
 build/tests/pro121-held-adapter$(HOST_EXE): kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/pro121_controls.inc
 .PHONY: test-pro121-held
 test-pro121-held: build/tests/pro121-held-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_held_trial.py
 
-build/tests/pro121-held-adapter$(HOST_EXE) build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro121-pat-adapter$(HOST_EXE) build/tests/pro121-held-adapter$(HOST_EXE) build/tests/pro121-linear-adapter$(HOST_EXE) build/tests/pro121-compare-adapter$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(P121_ADAPTER_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
@@ -11941,6 +11949,33 @@ $(P121_HELD)/srvros.elf: $(P121_HELD)/main.o $(P121_HELD)/probe.o build/pro121-a
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 .PHONY: pro121-held
 pro121-held: $(P121_HELD)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
+# Exact Pro-only read-only PAT observation during the held reader audit.
+P121_PAT_VM := build/pro121-pat-vm
+$(P121_PAT_VM)/adapter.o: tools/test_pro121_wake_adapter.c
+$(P121_PAT_VM)/start.o: kernel/diagnostics/pro121_pat_vm.c
+$(P121_PAT_VM)/adapter.o $(P121_PAT_VM)/start.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_PAT_FLAGS) -DPRO121_PAT_VM -c $(filter %.c,$^) -o $@
+-include $(P121_PAT_VM)/adapter.d $(P121_PAT_VM)/start.d
+$(P121_PAT_VM)/srvros.elf: $(P121_PAT_VM)/adapter.o $(P121_PAT_VM)/start.o build/pro121-auto/bcs-port.o $(addprefix build/kernel/src/,limine_requests.c.o memory/mem.c.o scanout_space.c.o display_access.c.o x86_cache.c.o) $(addprefix build/kernel/src/drivers/intel_,completion_audit.c.o reader_audit.c.o gt_boot.c.o gt_access.c.o gt_firmware.c.o engine_census.c.o takeover_preflight.c.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_pat_vm_start $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-pat
+vm-pro121-pat: $(P121_PAT_VM)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --pat
+
+P121_PAT := build/pro121-pat
+$(P121_PAT)/main.o: kernel/src/main.c
+$(P121_PAT)/probe.o: private P121_CA_FLAGS += -DSRVROS_PRO121_WAKE
+$(P121_PAT)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_PAT)/main.o $(P121_PAT)/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_CA_FLAGS) -DSRVROS_PRO121_HELD -DSRVROS_PRO121_PAT -c $(filter %.c,$^) -o $@
+-include $(P121_PAT)/probe.d $(P121_PAT)/main.d
+$(P121_PAT)/srvros.elf: $(P121_PAT)/main.o $(P121_PAT)/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro121-pat
+pro121-pat: $(P121_PAT)/srvros.elf $(P121_CA)/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
 
 
 # Disposable Q35 only. The normal kernel does not link the HPET test or wrappers.

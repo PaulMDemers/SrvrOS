@@ -22,8 +22,10 @@ def require(ok, what):
 
 
 def stage(version=VERSION):
-    require(version in (VERSION, boot.PRO121_HELD_VERSION), 'unexpected pair profile')
-    profile = 'pro121-cache' if version == VERSION else 'pro121-held'
+    profiles = {VERSION: 'pro121-cache', boot.PRO121_HELD_VERSION: 'pro121-held',
+                boot.PRO121_PAT_VERSION: 'pro121-pat'}
+    require(version in profiles, 'unexpected pair profile')
+    profile = profiles[version]
 
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=boot.ROOT, text=True).strip()

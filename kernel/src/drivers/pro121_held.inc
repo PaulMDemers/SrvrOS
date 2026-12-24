@@ -26,6 +26,13 @@ static bool survey_live(const struct private_trial *t) {
     return true;
 }
 
+#ifdef SRVROS_PRO121_PAT
+static bool p121_pat_survey(unsigned n) {
+    return n<2 && survey.points==2+2*n && survey_live(survey.owner) &&
+        (census[1].strict&8u) && (census[1].effective&8u);
+}
+#endif
+
 static bool survey_point(unsigned n) {
     uint64_t stamp=now(NULL);
     if(n>=5 || n!=survey.points || !survey_live(survey.owner) ||

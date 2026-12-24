@@ -28,6 +28,9 @@ static bool p121_recipe(const char *s) {
         "srvros.pro121-wake=cooperative-efi"
 #ifdef SRVROS_PRO121_HELD
         " srvros.pro121-held=readers"
+#ifdef SRVROS_PRO121_PAT
+        " srvros.pro121-pat=observe"
+#endif
 #endif
 #endif
 #ifdef SRVROS_PRO121_AUTO

@@ -1,6 +1,6 @@
 /* Run each case as a fresh boot. Only the register pages, platform and
  * clock are synthetic. Use the real Pro adapter and shared access core. */
-#ifdef PRO121_STREAM_VM
+#if defined(PRO121_STREAM_VM) || defined(PRO121_PAT_VM)
 #include <stddef.h>
 /* Keep fixture symbols distinct from the guest's real USB and EFI paths. */
 #define bootloader_info_request stream_mock_bootloader_info_request
@@ -60,7 +60,7 @@ static bool p121_gt_live(struct pro121_gt *g){return display_access_held(&g->tok
 #define p121_gt_page_ok(g,p) ((void)(p),p121_gt_live(g))
 #define backing_range_reserved(p,n) ((p)>=0xc0000000ull)
 static void mock_printf(const char *fmt,...) {
-#ifdef PRO121_STREAM_VM
+#if defined(PRO121_STREAM_VM) || defined(PRO121_PAT_VM)
     (void)fmt;
 #else
     if(!getenv("PRO121_REPORT"))return;
@@ -133,9 +133,46 @@ static bool survey_point(unsigned n) {
     return cut!=n;
 }
 #endif
+#ifdef SRVROS_PRO121_PAT
+#include "../kernel/src/drivers/pro121_pat.h"
+static unsigned views,checks[2];
+static bool p121_pat_before(const struct pro121_gt *g) {
+    (void)g;
+    struct x86_cache_snapshot s={
+        .cpu={{0x756e6547,0x49656e69,0x6c65746e},0x306d4,0x11000,39,0x10000},
+        .status=CACHE_OBSERVED,.def_type=0x800,.pat=0x0000010500070406ull};
+    if(cut==4)s.cpu.cr0=0;
+    if(cut==5)s.pat|=7u<<24;
+    if(cut==6)s.def_type=0x806;
+    return p121_pat_uc(&s);
+}
+static bool p121_pat_unique(struct pro121_gt *g,uint64_t va) {
+    (void)g;
+    assert(va>BACKING_VA && (va-BACKING_VA)/4096<17);
+    unsigned i=(va-BACKING_VA)/4096;
+    assert(phys[i]==P121_PAT_PAGE && flags[i]==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH));
+    return cut!=7+views++;
+}
+static bool p121_pat_survey(unsigned n);
+#endif
 #define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
 _Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
+
+#ifdef SRVROS_PRO121_PAT
+static bool p121_pat_survey(unsigned n) {
+    assert(n<=1 && point==1+2*n);
+    unsigned k=++checks[n];
+    uint32_t *page=pages[P_TLB+1];
+    if(cut==9 && !n && k==3)return false;
+    if(cut==10 && n && k==5)return false;
+    if(cut==11 && !n && k==4)page[0xe4/4]^=1;
+    if(cut==12 && n && k==5)page[0xe0/4]^=1;
+    if(cut==13 && n && k==1)page[0xe4/4]^=1;
+    if(cut==14 && !n && k==3)clock_us+=1001;
+    return true;
+}
+#endif
 
 static unsigned slot(uint64_t root,uint64_t va) {
     unsigned i=(va-BACKING_VA)/4096;
@@ -148,6 +185,9 @@ bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t f) {
     unsigned i=slot(root,va);
     assert(!phys[i] && (f&VMM_PAGE_NO_EXECUTE) && !!(f&VMM_PAGE_WRITABLE)==(i==P_REQ+1));
+#ifdef SRVROS_PRO121_PAT
+    assert(!!(f&VMM_PAGE_WRITE_THROUGH)==(pa==P121_PAT_PAGE));
+#endif
     if(fault_case==1 && i==P_ENGINE+2)return false;
     phys[i]=pa;flags[i]=f;return true;
 }
@@ -161,7 +201,7 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t 
     unsigned i=slot(root,va);
     assert(phys[i]==pa && count==1 && bits==39 && !detail);
     *leaf=(struct vmm_alias_observation){.pages=1,.leaf_sizes=1,.no_execute=1,
-        .writable=!!(flags[i]&VMM_PAGE_WRITABLE),.pat_index=flags[i]&VMM_PAGE_CACHE_DISABLE?2:0};
+        .writable=!!(flags[i]&VMM_PAGE_WRITABLE),.pat_index=(flags[i]>>3)&3};
     unsigned request=pages[P_REQ+1][(INTEL_GT_REQUEST&4095)/4]&1;
     if(fault_case!=2)pages[P_ACK+1][(INTEL_GT_ACK&4095)/4]=request;
     if(fault_case==3 && request)pages[P_FW+1][0x200/4]=1;
@@ -207,7 +247,12 @@ static void protect_ring(void) {
 }
 
 #endif
-#ifdef PRO121_STREAM_VM
+#ifdef PRO121_PAT_VM
+int pro121_pat_vm(unsigned which,char *line) {
+    fault_case=which%100;
+    cut=which/100;
+    assert(fault_case==16 || fault_case==17);
+#elif defined(PRO121_STREAM_VM)
 int pro121_stream_vm(void) {
     fault_case=17;
 #else
@@ -220,7 +265,11 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_HELD
     cut=fault_case/100;
     fault_case%=100;
+#ifdef SRVROS_PRO121_PAT
+    assert(cut<=17 && (fault_case==16 || fault_case==17));
+#else
     assert(cut<=3 && (fault_case==16 || fault_case==17));
+#endif
 #endif
 #endif
 #ifdef PRO121_INIT_AUDIT
@@ -242,7 +291,9 @@ int main(int argc,char **argv) {
 #else
     protect_ring();
 #endif
-#ifdef PRO121_STREAM_VM
+#ifdef PRO121_PAT_VM
+    assert(p121_recipe(line));
+#elif defined(PRO121_STREAM_VM)
     char line[]=PRO121_FIRST_PREFIX "0123456789abcdef";
     assert(p121_recipe(line));
 #else
@@ -302,12 +353,39 @@ int main(int argc,char **argv) {
         pages[P_ENGINE+1][0x9c/4]=pages[P_ENGINE+5][0x9c/4]=512;
         pages[P_PIPE+1][0x180/4]=0x80000000;
     }
+#ifdef SRVROS_PRO121_PAT
+    uint32_t *pat=pages[P_TLB+1];
+    pat[0xe0/4]=0x000a0907;
+    pat[0xe4/4]=0x3b2b1b0b;
+    if(cut==15)pat[0xe0/4]=0xffffffff;
+    if(cut==16)pat[0xe4/4]|=0x4000;
+    if(cut==17)pat[0xe0/4]=pat[0xe4/4]=0;
+#endif
     struct p121_wake w={.g=&g,.fw=&fw};
     assert(display_access_acquire(123,&g.token));
 #ifdef PRO121_FIRST
     if(fault_case==MISSING_BACKING)p121_ring_verified=false;
 #endif
     p121_run_wake(&w,&gt);
+#ifdef SRVROS_PRO121_PAT
+    if(cut>=4) {
+        const unsigned expected[]={0,0,0,0,8,1,7,4,8,8,1,1,2,4};
+        assert(w.pat.reads==expected[cut-4] && !p121_held_receipt(&w));
+        assert(!g.uncertain && w.maps==w.retired && p121_ring_held());
+        if(cut<=7)assert(!w.lease.write_attempts && !w.released);
+        else assert(w.released && w.lease.writes==3 && !w.lease.pinned);
+        assert(display_access_release(&g.token,true));
+        return 0;
+    }
+    if(!cut) {
+        assert(p121_pat_complete(&w) && w.pat.reads==8 && w.pat.views==2);
+        for(unsigned i=0;i<2;i++) {
+            assert(checks[i]==6 && w.pat.raw[i][0]==0x000a0907 && w.pat.raw[i][1]==0x3b2b1b0b);
+            assert(w.pat.raw[i][2]==0x3b2b1b0b && w.pat.raw[i][3]==0x000a0907);
+        }
+        assert(pat[0xe0/4]==0x000a0907 && pat[0xe4/4]==0x3b2b1b0b);
+    }
+#endif
 #ifdef SRVROS_PRO121_HELD
     assert(!g.uncertain && w.maps==16 && w.retired==16 && p121_ring_held());
     if(cut) {

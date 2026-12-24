@@ -32,7 +32,16 @@ enum p121_entry { P121_BLOCKED, P121_DISABLED, P121_FIRMWARE };
 #ifdef PRO121_STREAMLINED
 #include "../../diagnostics/pro121_efi_snapshot.h"
 #endif
+#ifdef SRVROS_PRO121_PAT
+#if !defined(SRVROS_PRO121_HELD) || !defined(SRVROS_PRO121_AUTO) || !defined(SRVROS_PRO121_CONTROLS) || defined(PRO121_FIRST)
+#error PAT requires the dedicated held reader recipe
+#endif
+#include "pro121_pat.h"
+#endif
 struct p121_wake {
+#ifdef SRVROS_PRO121_PAT
+    struct p121_pat pat;
+#endif
 #ifdef PRO121_STREAMLINED
     uint64_t point_ticks,release_ticks;
 #endif
@@ -80,11 +89,17 @@ static uint64_t p121_pa(struct p121_wake *w,unsigned i) {
                  i>=P_PIPE?0x70000+(i-P_PIPE)*4096:intel_engine_pages[i-P_ENGINE];
     return 0xc0000000ull+(reg&~4095u);
 }
+static unsigned p121_cache_index(unsigned i) {
+#ifdef SRVROS_PRO121_PAT
+    if(i==P_TLB)return 3;
+#endif
+    return i==P_FW?0u:2u;
+}
 static bool p121_leaf(struct p121_wake *w,unsigned i) {
     struct vmm_alias_observation leaf={0};
     return vmm_diagnostic_kernel_alias(w->g->a->common.cr3,p121_va(i),p121_pa(w,i),1,39,&leaf,NULL)
         && leaf.pages==1 && leaf.leaf_sizes==1 && leaf.no_execute && !leaf.user
-        && leaf.writable==(i==P_REQ) && leaf.pat_index==(i==P_FW?0u:2u);
+        && leaf.writable==(i==P_REQ) && leaf.pat_index==p121_cache_index(i);
 }
 static uint32_t p121_load(unsigned i,unsigned reg) {
     return *(volatile const uint32_t *)(p121_va(i)+(reg&4095));
@@ -117,9 +132,13 @@ static bool p121_map_next(struct p121_wake *w) {
     g->firmware=i==P_FW;
     if(vmm_virt_to_phys_in_space(root,va,&old) ||
        (i!=P_FW && !backing_range_reserved(pa,4096)) || !p121_gt_page_ok(g,pa))return false;
+#ifdef SRVROS_PRO121_PAT
+    if(i==P_TLB && (pa!=P121_PAT_PAGE || !p121_pat_before(g)))return false;
+#endif
     if(i==P_REQ && (!p121_live(w) || p121_load(P_ACK,INTEL_GT_ACK)))return false;
     if(!vmm_map_page_in_space(root,va,pa,VMM_PAGE_NO_EXECUTE|
-            (i==P_FW?0:VMM_PAGE_CACHE_DISABLE)|(i==P_REQ?VMM_PAGE_WRITABLE:0))) {
+            (i==P_FW?0:VMM_PAGE_CACHE_DISABLE)|(p121_cache_index(i)==3?VMM_PAGE_WRITE_THROUGH:0)|
+            (i==P_REQ?VMM_PAGE_WRITABLE:0))) {
         if(vmm_virt_to_phys_in_space(root,va,&old))g->uncertain=true;
         return false;
     }
@@ -208,6 +227,9 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
 #endif
 #include "pro121_completion.inc"
 #include "pro121_traffic.inc"
+#ifdef SRVROS_PRO121_PAT
+#include "pro121_pat.inc"
+#endif
 static bool p121_loader(void) {
     const struct limine_bootloader_info_response *b=bootloader_info_request.response;
     if(!b || b->revision || !b->name || !b->version)return false;
@@ -257,6 +279,9 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     if(!pro121_first_ready())goto out;
 #endif
 #ifdef SRVROS_PRO121_HELD
+#ifdef SRVROS_PRO121_PAT
+    if(!p121_pat_view(w,0))goto out;
+#endif
     if(!survey_point(1))goto out;
 #endif
     if(!p121_held(w) || !intel_gt_access_open(&w->lease,&g->token,w->grants,
@@ -277,11 +302,17 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
     if(w->observed && p121_packet(w,0)) {
+#ifdef SRVROS_PRO121_PAT
+        if(!p121_pat_observe(w,0))goto release;
+#endif
         p121_completion(w);
         if(w->readers.samples==2 && p121_packet(w,1)) {
 #ifdef SRVROS_PRO121_TIMELINE
 #ifdef SRVROS_PRO121_CONTROLS
             if(!p121_controls_observe(w))goto release;
+#ifdef SRVROS_PRO121_PAT
+            if(!p121_pat_observe(w,1))goto release;
+#endif
 #endif
             p121_quiet(w);
             if(w->quiet_complete) {
@@ -305,6 +336,9 @@ release:
         w->phase=8;
 #ifdef SRVROS_PRO121_TIMELINE
         if(w->routes==2)(void)p121_route_sample(w,2);
+#ifdef SRVROS_PRO121_PAT
+        if(!p121_pat_view(w,1))w->pat.refused=true;
+#endif
 #endif
     }
 out:
@@ -325,6 +359,9 @@ out:
 static bool p121_held_receipt(const struct p121_wake *w) {
     enum p121_entry state=p121_initialize(w);
     const struct intel_takeover_result *r=&w->controls;
+#ifdef SRVROS_PRO121_PAT
+    if(!p121_pat_complete(w))return false;
+#endif
     return state!=P121_BLOCKED && w->g->retired==6 && w->completion.reads==92 &&
         r->complete && r->blocked && r->returned && r->stable && r->reads==12 &&
         !r->reason && !r->busy && !r->reserved && !r->words[0][5] &&
@@ -370,6 +407,9 @@ static void p121_report_wake(const struct p121_wake *w) {
     p121_packet_report(w);
 #ifdef SRVROS_PRO121_CONTROLS
     p121_controls_report(w);
+#ifdef SRVROS_PRO121_PAT
+    p121_pat_report(w);
+#endif
 #endif
 #ifdef SRVROS_PRO121_TIMELINE
     p121_timeline_report(w);
