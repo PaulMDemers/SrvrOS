@@ -1,4 +1,4 @@
-#if defined(SRVROS_PRO121_PATHS) && defined(__linux__)
+#if defined(SRVROS_PRO121_PATHS) && !defined(SRVROS_PRO121_HYBRID) && defined(__linux__)
 #define _POSIX_C_SOURCE 200809L
 #include <time.h>
 #define PRO121_PATHS_HOST_CLOCK
@@ -235,7 +235,9 @@ static void negative(const char *mode) {
 static void check_selective(void) {
     static const unsigned counts[9][2]={{48,8},{94,12},{99,15},{44124,767},{46510,784},
         {45898,778},{0,0},{256000,4000},{256000,4000}};
-#ifdef SRVROS_PRO121_BALANCED
+#ifdef SRVROS_PRO121_HYBRID
+    assert(SEL_COMPARE==378 && SEL_TOTAL==384);
+#elif defined(SRVROS_PRO121_BALANCED)
     assert(SEL_TOTAL==378);
 #else
     assert(SEL_TOTAL==18);
@@ -244,6 +246,18 @@ static void check_selective(void) {
     for(unsigned i=0;i<SEL_TOTAL;i++) {
         const struct sel_step *r=&sel.step[i];
         bool lines=i%36>=9 && i%36<27;
+#ifdef SRVROS_PRO121_HYBRID
+        if(i>=SEL_COMPARE) {
+            static const unsigned extra[6][3]={{48,8,4},{256000,4000,200},{256000,4000,200},
+                {1,1,1},{256000,4000,200},{256000,4000,200}};
+            const unsigned *wanted=extra[i-SEL_COMPARE];
+            assert(r->precise && r->whole==(wanted[1]==4000));
+            assert(r->lines==wanted[0] && r->flushed==wanted[0] &&
+                   r->tiles==wanted[1] && r->rows==wanted[2]);
+            continue;
+        }
+        assert(r->whole==(lines && i%9>=7));
+#endif
         assert(r->tiles==counts[i%9][1]);
 #ifdef SRVROS_PRO121_PATHS
         static const unsigned rows[]={4,8,11,93,94,94,0,200,200};
@@ -284,6 +298,36 @@ static void check_selective(void) {
             memset(damage.tiles.bits[slot],0,sizeof damage.tiles.bits[slot]);
         }
     }
+#ifdef SRVROS_PRO121_HYBRID
+    /* Every possible contiguous span within a 128x8 tile. */
+    memset(&damage,0,sizeof damage);
+    for(unsigned top=0;top<8;top++)for(unsigned bottom=top;bottom<8;bottom++)
+        for(unsigned left=0;left<8;left++)for(unsigned right=left;right<8;right++) {
+            struct sel_rect r={16*left+1,top,16*(right-left)+1,bottom-top+1};
+            assert(sel_add(&damage,r));
+            uint64_t want=0;
+            for(unsigned y=top;y<=bottom;y++)for(unsigned x=left;x<=right;x++)
+                want|=1ull<<(8*y+x);
+            for(unsigned slot=0;slot<2;slot++) {
+                assert(damage.lines[slot][0]==want);
+                damage.lines[slot][0]=0;
+            }
+        }
+    assert(sel_add(&damage,(struct sel_rect){0,0,2559,1600}));
+    assert(!damage.full[0] && !damage.full[1]);
+    assert(sel_add(&damage,(struct sel_rect){0,0,UINT32_MAX,UINT32_MAX}));
+    assert(sel_add(&damage,(struct sel_rect){0,0,2560,1600}));
+    for(unsigned slot=0;slot<2;slot++) {
+        assert(damage.full[slot]);
+        for(unsigned i=0;i<4000;i++)assert(!damage.lines[slot][i]);
+    }
+    damage.full[1]=false;
+    memset(damage.tiles.bits[1],0,sizeof damage.tiles.bits[1]);
+    assert(sel_add(&damage,(struct sel_rect){2559,1599,1,1}));
+    assert(damage.full[0] && !damage.full[1] && !damage.lines[0][3999] &&
+           damage.lines[1][3999]==(1ull<<63));
+    puts("PASS 1296 tile masks, repeated full damage, isolated catch-up and partial recovery");
+#endif
     printf("PASS selective CPU coverage, %u updates, 512 rectangle unions and independent slots\n",
            (unsigned)SEL_TOTAL);
 }

@@ -21,6 +21,9 @@ static bool path_held(void) {
     if(!c || !sel_live(c->trial,c->slot,c->leases))return false;
     ++c->record->rows;
 #ifdef PRO121_SELECT_MODEL
+#ifdef SRVROS_PRO121_HYBRID
+    if(select_cut==12 && sel.done==17 && c->record->rows==2)return false;
+#endif
     if(c->record->rows==2 && ((select_cut==10 && sel.done==3) ||
                               (select_cut==11 && sel.done==12)))return false;
 #endif
@@ -112,7 +115,7 @@ static bool path_run(struct private_trial *t,unsigned slot,const struct scanout_
     uint64_t tiles=0;
     r->begin=now(NULL);
     for(unsigned i=0;i<3;i++) {
-        struct sel_rect d=sel_updates[sel.done%SEL_STEPS][i];
+        struct sel_rect d=sel_rect_at(sel.done,i);
         if(!d.w)continue;
         if(!(r->precise?sel_add(&sel.pending,d):
              bdw_damage_add(&sel.pending.tiles,BDW_PANEL_PRO121,d.x,d.y,d.w,d.h))) {
@@ -120,16 +123,32 @@ static bool path_run(struct private_trial *t,unsigned slot,const struct scanout_
             break;
         }
     }
+    bool selective=r->precise;
+#ifdef SRVROS_PRO121_HYBRID
+    r->whole=sel.pending.full[slot];
+    if(r->whole) {
+        if(!r->precise)ok=false;
+        selective=false;
+        for(unsigned row=0;row<200;row++)
+            if(sel.pending.tiles.bits[slot][row]!=0xfffffu)ok=false;
+    }
+#endif
     r->marked=now(NULL);
-    if(ok)ok=r->precise?path_lines(slot,bands,&tiles):
+    if(ok)ok=selective?path_lines(slot,bands,&tiles):
         bdw_surface_update(BDW_PANEL_PRO121,&sel.pending.tiles,slot,bands,3,
                            path_pixels,sizeof(path_pixels),path_held,path_flush_tile,&tiles);
     __asm__ volatile("mfence":::"memory");
+#ifdef SRVROS_PRO121_HYBRID
+    if(ok && r->whole) {
+        ok=tiles==SEL_TILES && r->rows==200 && r->flushed==SEL_TILES*64;
+        if(ok)sel.pending.full[slot]=false;
+    }
+#endif
     r->fenced=now(NULL);
     path_active=NULL;
     if(!ok || tiles>SEL_TILES || r->rows>200 || r->rows>tiles)return false;
     r->tiles=tiles;
-    if(!r->precise)r->lines=tiles*64;
+    if(!selective)r->lines=tiles*64;
     if(r->lines!=r->flushed || r->lines>64*tiles || r->lines<tiles)return false;
     /* Both implementations must consume just this slot. Never repair
      * stale state between policies or after a partial failure. */

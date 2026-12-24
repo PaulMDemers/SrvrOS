@@ -22,11 +22,12 @@ def distribution(values):
                 max=max(ordered))
 
 
-def compare(samples, *, paths=False):
-    """20 matched pairs for one case. Positive differences favor line flushing."""
+def compare(samples, *, paths=False, hybrid=False):
+    """20 matched pairs for one case. Positive differences favor the candidate."""
     measured = [r for r in samples if r['pair']]
     tiles = sorted((r for r in measured if r['policy'] == 'tiles'), key=lambda r: r['pair'])
-    lines = sorted((r for r in measured if r['policy'] == 'lines'), key=lambda r: r['pair'])
+    candidate = 'hybrid' if hybrid else 'lines'
+    lines = sorted((r for r in measured if r['policy'] == candidate), key=lambda r: r['pair'])
     require([r['pair'] for r in tiles] == [r['pair'] for r in lines] == list(range(1, PAIRS+1)),
             'missing policy or pair')
     phases = {}
@@ -34,21 +35,22 @@ def compare(samples, *, paths=False):
     for phase in ('mark_us', *transfer, 'update_us', 'verify_us'):
         a, b = ([r[phase] for r in group] for group in (tiles, lines))
         delta = [t-l for t, l in zip(a, b)]
-        # Pair 1 starts with lines. Preserve order effects and negative tails.
-        phases[phase] = dict(tiles=distribution(a), lines=distribution(b),
-                             tile_minus_line=distribution(delta),
-                             lines_first_median=median(delta[::2]), tiles_first_median=median(delta[1::2]),
-                             line_wins=sum(d > 0 for d in delta), ties=delta.count(0),
-                             paired_deltas=delta)
+        # Pair 1 starts with the candidate. Retain all negative differences.
+        key = 'hybrid' if hybrid else 'line'
+        phases[phase] = {
+            'tiles': distribution(a), candidate: distribution(b),
+            f'tile_minus_{key}': distribution(delta),
+            f'{candidate}_first_median': median(delta[::2]), 'tiles_first_median': median(delta[1::2]),
+            f'{key}_wins': sum(d > 0 for d in delta), 'ties': delta.count(0), 'paired_deltas': delta,
+        }
     return phases
 
 
-def balanced(text, *, paths=False):
+def alternating_records(text, prefix, steps):
     lines = text.splitlines()
-    prefix = 'pro121-paths:' if paths else 'pro121-balance:'
-    header = HEADER.replace('pro121-balance:', prefix)
-    rows = [s for s in lines if s.startswith(('pro121-balance:', 'pro121-paths:'))]
-    require(len(rows) == STEPS+1 and rows[0] == header, 'incomplete alternating receipt')
+    header = HEADER.replace('pro121-balance:', prefix).replace(f'steps={STEPS}', f'steps={steps}')
+    rows = [s for s in lines if s.startswith(('pro121-balance:', 'pro121-paths:', 'pro121-hybrid:'))]
+    require(len(rows) == steps+1 and rows[0] == header, 'incomplete alternating receipt')
     start = lines.index(header)
     end = start+len(rows)
     require(start and lines[start-1].startswith('pro121-private: phase=6 reason=0 ') and
@@ -59,10 +61,15 @@ def balanced(text, *, paths=False):
     previous = re.findall(r'^pro121-publish: band=5 pass=1 .* end=(\d+)$', text, re.M)
     boundary = re.findall(r'^pro121-cache: checkpoint=1 .* begin=(\d+) end=', text, re.M)
     require(len(previous) == len(boundary) == 1, 'missing timing boundaries')
-    last, limit = int(previous[0]), int(boundary[0])
+    return full, rows[1:], int(previous[0]), int(boundary[0])
+
+
+def balanced(text, *, paths=False):
+    prefix = 'pro121-paths:' if paths else 'pro121-balance:'
+    full, rows, last, limit = alternating_records(text, prefix, STEPS)
     counts = coverage(include_rows=True)
     measurements = []
-    for i, row in enumerate(rows[1:]):
+    for i, row in enumerate(rows):
         sweep, k = divmod(i, len(CASES))
         pair, second = divmod(sweep, 2)
         precise = (0, 1, 1, 0)[sweep % 4]

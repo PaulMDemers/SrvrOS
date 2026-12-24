@@ -25,7 +25,7 @@ def stage(version=VERSION):
     profiles = {VERSION: 'pro121-cache', boot.PRO121_HELD_VERSION: 'pro121-held',
                 boot.PRO121_PAT_VERSION: 'pro121-pat', boot.PRO121_PUBLISH_VERSION: 'pro121-publish',
                 boot.PRO121_SELECT_VERSION: 'pro121-select', boot.PRO121_BALANCE_VERSION: 'pro121-balance',
-                boot.PRO121_PATHS_VERSION: 'pro121-paths'}
+                boot.PRO121_PATHS_VERSION: 'pro121-paths', boot.PRO121_HYBRID_VERSION: 'pro121-hybrid'}
     require(version in profiles, 'unexpected pair profile')
     profile = profiles[version]
 
@@ -112,7 +112,7 @@ def replay(folder, release):
     return replay_logs(folder.name, logs, release)
 
 
-def replay_logs(session, logs, release, *, publish=False, selective=False, balanced=False, paths=False):
+def replay_logs(session, logs, release, *, publish=False, selective=False, balanced=False, paths=False, hybrid=False):
     text = verify_snapshots(session, logs, release).decode()
     require(all(logs[name].count(b'pro121-cache:') == 17 for name in FILES), 'late cache records')
     require(all(logs[name].count(b'pro121-publish:') == (13 if publish else 0) for name in FILES),
@@ -126,7 +126,11 @@ def replay_logs(session, logs, release, *, publish=False, selective=False, balan
     require(not paths or (publish and not selective and not balanced), 'unexpected complete path profile')
     require(all(logs[name].count(b'pro121-paths:') == (379 if paths else 0) for name in FILES),
             'missing, late or unexpected complete update records')
-    version = (boot.PRO121_PATHS_VERSION if paths else boot.PRO121_BALANCE_VERSION if balanced
+    require(not hybrid or (publish and not any((selective, balanced, paths))), 'unexpected hybrid profile')
+    require(all(logs[name].count(b'pro121-hybrid:') == (385 if hybrid else 0) for name in FILES),
+            'missing, late or unexpected hybrid update records')
+    version = (boot.PRO121_HYBRID_VERSION if hybrid else boot.PRO121_PATHS_VERSION if paths
+               else boot.PRO121_BALANCE_VERSION if balanced
                else boot.PRO121_SELECT_VERSION if selective
                else boot.PRO121_PUBLISH_VERSION if publish else VERSION)
     cmd = boot.limine_config(release, version).split('cmdline: ')[1].splitlines()[0]

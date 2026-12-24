@@ -8,6 +8,7 @@ if [[ ${1:-} == --publish ]]; then dir=build/pro121-publish-vm; fi
 if [[ ${1:-} == --select ]]; then dir=build/pro121-select-vm; fi
 if [[ ${1:-} == --balance ]]; then dir=build/pro121-balance-vm; fi
 if [[ ${1:-} == --paths ]]; then dir=build/pro121-paths-vm; fi
+if [[ ${1:-} == --hybrid ]]; then dir=build/pro121-hybrid-vm; fi
 memory=512M
 pair=0
 if [[ ${1:-} == --pair || ${1:-} == --pair-ipi ]]; then
@@ -192,14 +193,17 @@ if [[ $dir == build/pro121-pat-vm ]]; then
     done
     exit 0
 fi
-if [[ $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm ]]; then
+if [[ $dir == build/pro121-select-vm || $dir == build/pro121-balance-vm || $dir == build/pro121-paths-vm || $dir == build/pro121-hybrid-vm ]]; then
     cuts=(0 1 2 3 4 5 6 7 8 9)
     if [[ $dir == build/pro121-paths-vm ]]; then cuts+=(a b); fi
+    if [[ $dir == build/pro121-hybrid-vm ]]; then cuts+=(a b c); fi
     for cut in "${cuts[@]}"; do
         sed "/path:/a\    cmdline: $cut" "$tmp/limine.conf" >"$tmp/cut.conf"
         mcopy -o -i "$disk" "$tmp/cut.conf" ::/limine.conf
         echo "selective case $cut"
-        if [[ $cut == 0 && $dir == build/pro121-paths-vm ]]; then
+        if [[ $cut == 0 && $dir == build/pro121-hybrid-vm ]]; then
+            trial 1 33 'PASS 378 paired updates, six hybrid transitions, six returns'
+        elif [[ $cut == 0 && $dir == build/pro121-paths-vm ]]; then
             trial 1 33 'PASS 378 complete updates, both slots, six returns'
         elif [[ $cut == 0 && $dir == build/pro121-balance-vm ]]; then
             trial 1 33 'PASS 378 alternating updates, both slots, six returns'

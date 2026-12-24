@@ -10,12 +10,23 @@ enum { SEL_PAIRS=21 };
 #else
 enum { SEL_PAIRS=1 };
 #endif
-enum { SEL_TOTAL=2*SEL_PAIRS*SEL_STEPS };
+enum { SEL_COMPARE=2*SEL_PAIRS*SEL_STEPS };
+#ifdef SRVROS_PRO121_HYBRID
+#ifndef SRVROS_PRO121_PATHS
+#error Hybrid updates require the complete CPU path
+#endif
+enum { SEL_TOTAL=SEL_COMPARE+6 };
+#else
+enum { SEL_TOTAL=SEL_COMPARE };
+#endif
 struct sel_rect { unsigned x,y,w,h; };
 struct sel_step {
     unsigned lines,tiles,flushed;
 #ifdef SRVROS_PRO121_PATHS
     unsigned rows;
+#endif
+#ifdef SRVROS_PRO121_HYBRID
+    bool whole;
 #endif
     bool precise;
     uint64_t begin,marked,filled,fenced,end;
@@ -23,6 +34,9 @@ struct sel_step {
 struct sel_damage {
     uint64_t lines[2][SEL_TILES];
     struct bdw_damage tiles;
+#ifdef SRVROS_PRO121_HYBRID
+    bool full[2];
+#endif
 };
 static struct {
     struct sel_damage pending;
@@ -33,6 +47,9 @@ static struct {
     uint8_t version[SEL_WORDS];
 } sel;
 
+#ifdef SRVROS_PRO121_HYBRID
+#include "pro121_hybrid.inc"
+#else
 static bool sel_add(struct sel_damage *d,struct sel_rect r) {
     if(!bdw_damage_add(&d->tiles,BDW_PANEL_PRO121,r.x,r.y,r.w,r.h))return false;
     if(r.w>2560-r.x)r.w=2560-r.x;
@@ -48,6 +65,8 @@ static bool sel_add(struct sel_damage *d,struct sel_rect r) {
     return true;
 }
 
+#endif
+
 /* Cursor straddling both tile axes and a band boundary, clipped
  * corners, overlapping window positions, reversal, catch-up, no-op,
  * then a full repaint on both slots. No live desktop input. */
@@ -60,16 +79,31 @@ static const struct sel_rect sel_updates[SEL_STEPS][3]={
     {{0}},{{0}},{{0,0,2560,1600}},{{0}}
 };
 
+static struct sel_rect sel_rect_at(unsigned step,unsigned i) {
+#ifdef SRVROS_PRO121_HYBRID
+    /* Untimed for comparison purposes. Supersede a pending cursor,
+     * change a corner during full catch-up, then restore both patterns. */
+    static const struct sel_rect extra[6]={
+        {119,551,24,24},{0,0,2560,1600},{2559,1599,2,2},{0},{0,0,2560,1600},{0}
+    };
+    if(step>=SEL_COMPARE)return i?(struct sel_rect){0}:extra[step-SEL_COMPARE];
+#endif
+    return sel_updates[step%SEL_STEPS][i];
+}
+
 static bool sel_mark(unsigned step) {
     /* Every balanced sweep starts and finishes with the baseline raster.
      * Reuse the same version bytes in both orders, even past step 255. */
 #ifdef SRVROS_PRO121_BALANCED
     unsigned version=step%SEL_STEPS==SEL_STEPS-2?0:step%SEL_STEPS+1;
+#ifdef SRVROS_PRO121_HYBRID
+    if(step>=SEL_COMPARE)version=step==SEL_TOTAL-2?0:step-SEL_COMPARE+1;
+#endif
 #else
     unsigned version=step==SEL_TOTAL-2?0:step+1;
 #endif
     for(unsigned i=0;i<3;i++) {
-        struct sel_rect r=sel_updates[step%SEL_STEPS][i];
+        struct sel_rect r=sel_rect_at(step,i);
         if(!r.w)continue;
 #ifndef SRVROS_PRO121_PATHS
         if(!sel_add(&sel.pending,r))return false;
@@ -96,7 +130,7 @@ static bool sel_live(struct private_trial *t,unsigned slot,const struct scanout_
 static bool sel_update(struct private_trial *t,unsigned step,const struct scanout_memory_cpu leases[3]) {
     unsigned k=step%SEL_STEPS,slot=k%2;
     unsigned sweep=step/SEL_STEPS;
-    bool precise=(sweep%2)^(sweep/2%2);
+    bool precise=step>=SEL_COMPARE || ((sweep%2)^(sweep/2%2));
     if(step>=SEL_TOTAL || step!=sel.done || !sel_live(t,slot,leases))return false;
     volatile uint32_t *p[3];
     for(unsigned i=0;i<3;i++) {
@@ -162,7 +196,7 @@ static bool sel_update(struct private_trial *t,unsigned step,const struct scanou
     r->end=now(NULL);
 #ifdef SRVROS_PRO121_PATHS
     if(r->end-prepare>250000 || r->marked<r->begin || r->fenced<r->marked ||
-       (sweep && (r->tiles!=sel.step[k].tiles || r->rows!=sel.step[k].rows)))return false;
+       (sweep && step<SEL_COMPARE && (r->tiles!=sel.step[k].tiles || r->rows!=sel.step[k].rows)))return false;
 #else
     if(r->marked<r->begin || r->filled<r->marked || r->fenced<r->filled ||
        (sweep && (r->lines!=sel.step[k].lines || r->tiles!=sel.step[k].tiles)))return false;
@@ -198,15 +232,25 @@ static bool sel_trial(struct private_trial *t) {
 #ifndef PRO121_PRIVATE_TEST
 static void sel_report(bool ok) {
 #ifdef SRVROS_PRO121_PATHS
-    console_printf("pro121-paths: complete=%u steps=%u warmup=1 pairs=20 device_reads=0 grants=0\n",
+#ifdef SRVROS_PRO121_HYBRID
+#define PATH_TAG "pro121-hybrid: "
+#else
+#define PATH_TAG "pro121-paths: "
+#endif
+    console_printf(PATH_TAG "complete=%u steps=%u warmup=1 pairs=20 device_reads=0 grants=0\n",
         (uint64_t)(ok && !sel.failed && sel.done==SEL_TOTAL),(uint64_t)sel.done);
     for(unsigned i=0;i<sel.done;i++) {
         const struct sel_step *r=&sel.step[i];
-        console_printf("pro121-paths: %u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
-            (uint64_t)i,(uint64_t)(i%SEL_STEPS%2),(uint64_t)r->precise,
+        unsigned route=r->precise;
+#ifdef SRVROS_PRO121_HYBRID
+        if(r->whole)route=2;
+#endif
+        console_printf(PATH_TAG "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            (uint64_t)i,(uint64_t)(i%SEL_STEPS%2),(uint64_t)route,
             (uint64_t)r->lines,(uint64_t)r->tiles,(uint64_t)r->flushed,(uint64_t)r->rows,
             r->begin,r->marked,r->fenced,r->end);
     }
+#undef PATH_TAG
 #elif defined(SRVROS_PRO121_BALANCED)
     /* Compact rows keep every raw timestamp in the existing capture.
      * Report only after the CPU checks, outside the measured interval. */

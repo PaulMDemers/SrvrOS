@@ -27,7 +27,9 @@ static bool p121_recipe(const char *s) {
 #ifdef SRVROS_PRO121_PUBLISH
         " srvros.pro121-publish=cpu"
 #ifdef SRVROS_PRO121_SELECT
-#ifdef SRVROS_PRO121_PATHS
+#ifdef SRVROS_PRO121_HYBRID
+        " srvros.pro121-select=hybrid"
+#elif defined(SRVROS_PRO121_PATHS)
         " srvros.pro121-select=paths"
 #elif defined(SRVROS_PRO121_BALANCED)
         " srvros.pro121-select=balanced"

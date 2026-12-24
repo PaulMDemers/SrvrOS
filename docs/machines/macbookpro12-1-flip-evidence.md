@@ -1136,3 +1136,52 @@ python3 tools/pro121_paths_trial.py --replay \
   ../hardware-macbookpro12-1/paths-ac4aeecf98cb8298/session-0006635977f0b42b-00 \
   ac4aeecf98cb8298
 ```
+
+### Hybrid CPU update comparison
+
+The passive `srvros.pro121-select=hybrid` profile builds a 64-bit mask
+per touched 128 × 8 pixel tile. Eight bits per row select 64-byte
+cache lines. Clipped rectangles share a mask by union, and adjacent
+lines are copied together within a row. A single rectangle covering
+the entire 2560 × 1600 panel after clipping supersedes earlier line
+masks. Both slots then owe a full update via Broadwell's existing
+whole-tile routine. Large partial rectangles stay selective. There is
+no estimated area threshold.
+
+Each slot consumes its own damage. A repaint uses the latest raster,
+including changes since the repaint was requested. Its full flag
+clears only after the fence and confirmation of 200 rows, 4,000 tiles
+and 256,000 flushed lines. Interrupted work fails the diagnostic and
+retains both allocations. The host checks span masks against a
+line-by-line reference and exercises 512 unions of rectangles.
+
+Keep the same nine cases, one warm-up pair and 20 measured pairs in
+alternating order. Charge route selection and mask construction to
+the update. Replay requires route 0 for the whole-tile reference,
+1 for selective work and 2 for hybrid full repaints, even where
+the byte counts coincide. Six additional updates outside the timing
+summary check a pending cursor, a superseding full repaint, a clipped
+corner change while the other slot still owes that repaint, a
+one-line catch-up and two full restorations.
+
+Both surfaces stay in unbound private RAM. The 250 ms step limit,
+CPU readback, padding checks, two inventories, four mapping walks
+and sealed ring checks remain in force. The comparison gives no GPU
+access or visibility evidence and cannot authorize a flip.
+
+Run sequentially from a clean build source. The staged image must
+refuse the Pro probe on Q35 and return through the normal exit path.
+
+```sh
+make test-pro121-hybrid
+make pro121-hybrid
+make vm-pro121-hybrid
+release=$(python3 tools/pro121_hybrid_trial.py --stage)
+python3 tools/pro121_defer_smoke.py "$release" --hybrid
+```
+
+After a physical trial, replay the three snapshots from one session.
+
+```sh
+python3 tools/pro121_hybrid_trial.py --replay SESSION_DIRECTORY RELEASE
+```

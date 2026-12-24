@@ -74,7 +74,12 @@ _Noreturn void pro121_held_vm_start(void) {
     assert(executable_cmdline_request.response);
     const char *arg=executable_cmdline_request.response->cmdline;
 #ifdef SRVROS_PRO121_PATHS
-    assert(arg && ((*arg>='0' && *arg<='9') || *arg=='a' || *arg=='b') && !arg[1]);
+#ifdef SRVROS_PRO121_HYBRID
+    const char last_cut='c';
+#else
+    const char last_cut='b';
+#endif
+    assert(arg && ((*arg>='0' && *arg<='9') || (*arg>='a' && *arg<=last_cut)) && !arg[1]);
     unsigned cut=*arg>='a'?10+*arg-'a':*arg-'0';
 #else
     assert(arg && *arg>='0' && *arg<='9' && !arg[1]);
@@ -110,6 +115,12 @@ _Noreturn void pro121_held_vm_start(void) {
 #ifdef SRVROS_PRO121_PATHS
             if(cut>=10) {
                 expected=cut==10?3:12;
+#ifdef SRVROS_PRO121_HYBRID
+                if(cut==12) {
+                    expected=17;
+                    assert(sel.step[17].whole && sel.pending.full[0] && !sel.pending.full[1]);
+                }
+#endif
                 assert(!path_active && sel.failed && sel.step[expected].rows==2 &&
                        sel.step[expected].flushed && sel.step[expected].flushed<44124);
             }
@@ -141,12 +152,23 @@ _Noreturn void pro121_held_vm_start(void) {
 #ifdef SRVROS_PRO121_SELECT
     assert(sel.done==SEL_TOTAL && !sel.failed && select_seen==SEL_TOTAL);
 #ifdef SRVROS_PRO121_BALANCED
-    assert(SEL_TOTAL==378);
-    for(unsigned i=0;i<SEL_TOTAL;i++)
+    assert(SEL_COMPARE==378);
+    for(unsigned i=0;i<SEL_COMPARE;i++)
         assert(sel.step[i].precise==(i%36>=9 && i%36<27));
 #ifdef SRVROS_PRO121_PATHS
     assert(!path_active);
+#ifdef SRVROS_PRO121_HYBRID
+    assert(SEL_TOTAL==384 && !sel.pending.full[0] && !sel.pending.full[1]);
+    for(unsigned i=0;i<SEL_TOTAL;i++) {
+        bool full=i<SEL_COMPARE?(sel.step[i].precise && i%9>=7):(i!=378 && i!=381);
+        assert(sel.step[i].whole==full);
+        if(full)assert(sel.step[i].flushed==256000);
+    }
+    assert(sel.step[381].flushed==1 && sel.step[381].rows==1);
+    stop(16,"PASS 378 paired updates, six hybrid transitions, six returns\n");
+#else
     stop(16,"PASS 378 complete updates, both slots, six returns\n");
+#endif
 #else
     stop(16,"PASS 378 alternating updates, both slots, six returns\n");
 #endif
