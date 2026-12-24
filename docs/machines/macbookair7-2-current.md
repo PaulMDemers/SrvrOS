@@ -113,14 +113,39 @@ both, and shutdown safely ejected them. All four offline checks
 passed and all six marker and label hashes matched. See
 `evidence/usb-hotplug/full-descriptor-20261224`.
 
-Next on `device/macbookair7-2/usb-writes`, test whether the same
-single retry works after the other root ports have been scanned.
-Keep slot retirement immediate and recheck the path before reset.
-Scope is xHCI startup and the USB tree fixture on the existing pins.
-Integration tip `7ee349d83` inspected. Look for startup storage and
-all three listings before changing any cables. Keep the workspace
-attached. Preserve the first failure, Ubuntu default and fallback
-`ae7b5048c0683033`.
+### December 24 deferred discovery, two sessions
+
+**The spare exFAT device missed startup twice.** On `3306923f675dbefd`
+at `a7cae00c1`, both sessions failed on high-speed hub 2 port 3.
+The retry ran after the other drives registered. Both transfers reached
+the poll limit with EP0 still pending, without a disconnect. The hub
+reported `0x0503` both times. No electrical measurement was available.
+
+| Session | Eight bytes | Deferred 18 bytes | After removal |
+| --- | ---: | ---: | --- |
+| `0006635bcf2456f0-00` | 842.071 ms | 842.069 ms | Same socket, writable `/usb4`, listed and safely ejected |
+| `0006635bd53af579-00` | 911.003 ms | 910.252 ms | No recorded insertion before Home closed |
+
+The first run also recorded a FAT32 bulk transfer failure on slot 19.
+The driver quarantined that connection. FAT32 subsequently remounted
+on SuperSpeed as `/usb5`. The operator reinserted exFAT shortly before
+exiting the second session. Its hotplug outcome remains inconclusive.
+Both logs show removal of the other spares, so these runs do not
+isolate the effect of electrical load.
+
+The single-session collector flagged two sessions. Independent checks
+verified each set of snapshots and Home exit, all nine archive hashes,
+the installed pair, the EFI trace and Ubuntu default. All four offline
+checks passed. All three labels and three markers were unchanged.
+See `evidence/usb-hotplug/late-discovery-20261224` and
+`evidence/automatic/20261224-020304-3306923f675dbefd`.
+
+Next on `device/macbookair7-2/usb-writes`, test one bounded five-second
+completion window for deferred high-speed device descriptors at boot.
+Keep runtime polling unchanged. Scope is xHCI and its host fixture on
+the existing pins. Integration tip `7ee349d83` inspected. Check one
+startup with all cables stationary. Record completion time or timeout
+and check Files. Return to Ubuntu with fallback `ae7b5048c0683033`.
 
 ## December 23 ordinary FAT12 writes
 
