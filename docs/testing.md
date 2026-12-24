@@ -403,6 +403,8 @@ make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
 make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
+make -j2 test-node-rolldown # Vite 8, Rolldown, Lightning CSS, React and TypeScript
 make -j2 test-node-scaffold # interactive npm init, npx and npm create from the public registry
 make -j2 test-node-gyp      # online install, guest compilation and WebSocket feed
 make -j2 test-node-cxx      # online install, guest C++17 addon, CSV and HTTP
@@ -646,6 +648,14 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-typescript NODE_APP_FLAGS=--kvm` runs the
+  [M34 suite](node-port.md#native-typescript-7-and-oxlint-m34). It checks
+  real compiler and linter diagnostics, fresh vanilla-ts and react-ts
+  workspaces, development servers, production builds and previews.
+- `make -j2 test-node-rolldown NODE_APP_FLAGS=--kvm` creates fresh Vite 8
+  applications and checks the native Rolldown and Lightning CSS packages,
+  development servers, builds and previews. See [M33](node-port.md#vite-8-with-native-rolldown-m33)
+  for the public registry, Linux toolchains and Chromium options.
 - `make -j2 test-node-fresh NODE_APP_FLAGS=--kvm` resolves the generated
   TypeScript and React projects from their manifests through public npm,
   checks the new lockfile and exercises Vite and native npm aliases.

@@ -169,13 +169,20 @@ def arguments(description, *, allow_registry=False):
         inputs = parser.add_mutually_exclusive_group()
         inputs.add_argument('--registry', action='store_true', help='install the locked project from public npm')
         inputs.add_argument('--fresh', action='store_true', help='resolve the templates without a lockfile')
+        inputs.add_argument('--vite8', action='store_true', help='fresh Vite 8 templates with native Rolldown')
+        inputs.add_argument('--typescript7', action='store_true', help='fresh Vite 8 with native tsc and Oxlint')
     disks = parser.add_mutually_exclusive_group()
     disks.add_argument('--workspace', type=Path, help='retain the new ext2 disk at this unused path')
     disks.add_argument('--from-workspace', type=Path, help='retest servers on a copy of a retained test disk')
     parser.add_argument('--chromium', type=Path, help='check rendering with this binary and chromedriver')
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
-    return parser.parse_args()
+    args = parser.parse_args()
+    if allow_registry and args.typescript7:
+        args.vite8 = True
+    if allow_registry and args.vite8:
+        args.fresh = True
+    return args
 
 
 if __name__ == '__main__':

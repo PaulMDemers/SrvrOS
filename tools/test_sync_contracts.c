@@ -580,23 +580,23 @@ static void futex_interruption_tests(void) {
 }
 int main(int argc, char **argv) {
     if(argc>1 && !strcmp(argv[1],"record-slots")) {
-        static _Alignas(16) unsigned char stacks[17][PTHREAD_STACK_MIN];
-        pthread_t tids[17];pthread_attr_t attr,readback;slot_model=1;
+        static _Alignas(16) unsigned char stacks[PTHREAD_THREADS_MAX][PTHREAD_STACK_MIN];
+        pthread_t tids[PTHREAD_THREADS_MAX];pthread_attr_t attr,readback;slot_model=1;
         for(unsigned round=0;round<12;round++) {
             CHECK(!pthread_attr_init(&attr));
-            for(unsigned i=0;i<16;i++) {
+            for(unsigned i=0;i<PTHREAD_THREADS_MAX-1;i++) {
                 CHECK(!pthread_attr_setstack(&attr,stacks[i],sizeof(stacks[i])));
                 CHECK(!pthread_create(&tids[i],&attr,never_started,(void *)(uintptr_t)i));
                 CHECK(!pthread_getattr_np(tids[i],&readback) && readback.stackaddr==stacks[i]);
             }
-            int before=creates;tids[16]=(pthread_t)77;
-            CHECK(pthread_create(&tids[16],&attr,never_started,NULL)==EAGAIN && tids[16]==(pthread_t)77 && creates==before);
-            for(unsigned i=0;i<16;i++) {
+            int before=creates;tids[PTHREAD_THREADS_MAX-1]=(pthread_t)77;
+            CHECK(pthread_create(&tids[PTHREAD_THREADS_MAX-1],&attr,never_started,NULL)==EAGAIN && tids[PTHREAD_THREADS_MAX-1]==(pthread_t)77 && creates==before);
+            for(unsigned i=0;i<PTHREAD_THREADS_MAX-1;i++) {
                 void *value=NULL;CHECK(!pthread_join(tids[i],&value) && (uintptr_t)value==(uintptr_t)tids[i]);
                 CHECK(pthread_getattr_np(tids[i],&readback)==ESRCH);
             }
         }
-        CHECK(!mappings && !unmappings);puts("pthread inline slots: capacity refusal,192 verified joins and supplied-stack slot reuse PASS");return 0;
+        CHECK(!mappings && !unmappings);printf("pthread inline slots: capacity refusal, %d verified joins and supplied-stack slot reuse PASS\n",12*(PTHREAD_THREADS_MAX-1));return 0;
     }
     if(argc>1 && !strcmp(argv[1],"creation-trace")) {
         trace_enabled=1;supplied_stack(PTHREAD_STACK_MIN);trace_enabled=0;

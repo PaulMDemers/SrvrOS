@@ -68,8 +68,12 @@ The expected output is `startup: dependencies ready before main`.
   and global scope. Clear old errors with `dlerror()` before lookup and
   check it again afterward. Diagnostics are per-thread and consumed once.
 * Static hosts may implement [srvros_dl_export](../userspace/lib/include/srvros/dl.h)
-  to share selected functions or data. The SDK also provides a small
-  built-in libc symbol set listed in `main_symbol`. For startup-linked
+  to share selected functions or data. The SDK also provides the libc
+  symbols listed in `main_symbol`, including thread creation and joining,
+  directory streams, descriptor-relative filesystem calls, epoll, eventfd,
+  `getuid`, `getpwuid_r`, `exit` and selected math functions. Libraries must use
+  the SDK record layouts or translate them at the boundary. The [Rolldown adapter](../ports/srvros/rolldown/abi.c)
+  demonstrates this for directory entries and file metadata. For startup-linked
   executables, use LLD's `--export-dynamic-symbol` for additional public
   definitions. `dladdr` reports the owning loaded image and, where
   available, a containing exported symbol. Ordinary static executables

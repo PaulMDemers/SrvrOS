@@ -138,8 +138,8 @@ uses the same operation for sparse `calloc` and can resize in place
 when a free neighbour fits. Free blocks stay available for reuse.
 
 The mmap window spans `0x10000000` to `0x70000000` exclusive. The process
-has 512 region slots and 65,536 tracked frames shared with executable,
-stack, TLS and heap pages. The kernel charges RSS and high-water usage
+has 2,048 region slots. Frame tracking starts at 65,536 entries shared
+with executable, stack, TLS and heap pages and grows in chunks of 1,024. The kernel charges RSS and high-water usage
 when installing tracked frames. Reservation success does not guarantee
 that every future access can be backed. A failed user fault results in
 `SIGSEGV`. File-cache aliases and kernel bookkeeping are outside this RSS.
@@ -155,7 +155,7 @@ stack retains its kernel-provided 2 MiB mapping and lower guard page.
 ## Deliberate exclusions
 
 `PTHREAD_THREADS_MAX` and `sysconf(_SC_THREAD_THREADS_MAX)` count the
-initial thread and sixteen auxiliary slots. Runtime-created workers and
+initial thread and 32 auxiliary slots. Runtime-created workers and
 unreaped threads consume those slots. Available stack memory and global
 scheduler resources can limit creation earlier.
 
@@ -256,6 +256,13 @@ absolute calls leave remainder storage unchanged. Successful and non-interrupted
 error paths retain their output behavior. These corrections add no layout or
 syscall change. Reference/fallback and extreme boundaries are host-tested;
 ordinary VM tests cover fast, long and nested-sleep handlers.
+
+The Linux compatibility entry point for `SYS_futex` takes an absolute
+deadline for `FUTEX_WAIT_BITSET`. The default clock is monotonic.
+`FUTEX_CLOCK_REALTIME` selects wall time. A tick timeout rechecks the
+selected clock before returning `ETIMEDOUT`. The guest `threadstress futex`
+case covers both clock modes with an all-ones mask. The compatibility
+layer has no selective bitset wake support.
 
 Kernel futex entries now remain bound to their process/address while any wait
 syscall owns them, including before parking and after wake. Worker-initiated
@@ -991,7 +998,7 @@ disk space on writeback.
 
 Eligible exFAT shared views reserve virtual space and fault in cache
 pages on access. The 1.5 GiB process mmap arena must contain a contiguous
-free range. Up to 512 mapping regions can be live, including splits for
+free range. Up to 2,048 mapping regions can be live, including splits for
 partial protection changes and unmaps. A fault that cannot load or map
 the page terminates the process with `SIGSEGV`. Descriptor I/O can report
 a short count or an error instead. Ordinary scalar file reads and writes

@@ -61,6 +61,8 @@ float sinf(float value);
 long double sinl(long double value);
 double cos(double value);
 float cosf(float value);
+void sincosf(float value, float *sine, float *cosine);
+float hypotf(float x, float y);
 long double cosl(long double value);
 double tan(double value);
 float tanf(float value);

@@ -69,7 +69,7 @@ def browser(binary, port, vue, *, update=True, title=None):
                     for count in (1, 2):
                         evaluate(button + '.click()')
                         deadline = time.monotonic() + 5
-                        while evaluate('return ' + button + '.textContent') != f'count is {count}':
+                        while evaluate('return ' + button + '.textContent').lower() != f'count is {count}':
                             if time.monotonic() >= deadline:
                                 raise RuntimeError('Counter did not handle clicks')
                             time.sleep(0.05)

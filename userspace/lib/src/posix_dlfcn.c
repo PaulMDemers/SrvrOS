@@ -2,12 +2,15 @@
  * x86-64 SDK code. Parse the file snapshot, never writable relocation targets.
  * No section table, compiler runtime, or application-specific ABI is required. */
 #include <dlfcn.h>
+#include <dirent.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <link.h>
+#include <math.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +23,10 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/inotify.h>
+#include <sys/auxv.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <srvros/sys.h>
 #include <sys/time.h>
@@ -450,13 +457,29 @@ static void *main_symbol(const char *name) {
     EXPORT(strcpy); EXPORT(strncpy); EXPORT(strerror); EXPORT(__errno_location);
     EXPORT(malloc); EXPORT(calloc); EXPORT(realloc); EXPORT(free); EXPORT(abort);
     EXPORT(gettimeofday); EXPORT(snprintf); EXPORT(printf); EXPORT(puts);
-    EXPORT(open); EXPORT(close); EXPORT(read); EXPORT(write);
+    EXPORT(open); EXPORT(openat); EXPORT(close); EXPORT(read); EXPORT(write);
+    EXPORT(fcntl); EXPORT(readv); EXPORT(pread); EXPORT(pwrite); EXPORT(fsync);
+    EXPORT(pread64); EXPORT(pwrite64); EXPORT(isatty); EXPORT(ioctl);
+    EXPORT(epoll_create1); EXPORT(epoll_ctl); EXPORT(epoll_wait); EXPORT(eventfd);
+    EXPORT(getauxval); EXPORT(pause);
+    EXPORT(getuid); EXPORT(getpwuid_r); EXPORT(exit);
+    EXPORT(pow); EXPORT(log10); EXPORT(powf); EXPORT(logf); EXPORT(expf);
+    EXPORT(sinf); EXPORT(cosf); EXPORT(sincosf); EXPORT(tanf); EXPORT(hypotf);
+    EXPORT(asinf); EXPORT(acosf); EXPORT(atanf); EXPORT(atan2f);
+    EXPORT(lstat); EXPORT(fstatat); EXPORT(mkdir); EXPORT(mkdirat);
+    EXPORT(unlink); EXPORT(unlinkat); EXPORT(rmdir); EXPORT(rename);
+    EXPORT(opendir); EXPORT(fdopendir); EXPORT(readdir); EXPORT(dirfd);
+    EXPORT(telldir); EXPORT(closedir);
     EXPORT(writev); EXPORT(poll); EXPORT(stat); EXPORT(fstat); EXPORT(lseek);
     EXPORT(getcwd); EXPORT(getenv); EXPORT(sysconf); EXPORT(syscall); EXPORT(getrandom);
+    EXPORT(clock_nanosleep); EXPORT(nanosleep); EXPORT(getpid); EXPORT(sched_getaffinity);
     EXPORT(clock_gettime); EXPORT(sched_yield); EXPORT(strerror_r); EXPORT(bcmp);
     EXPORT(posix_memalign); EXPORT(mmap); EXPORT(mprotect); EXPORT(munmap);
     EXPORT(pthread_self); EXPORT(pthread_getattr_np); EXPORT(pthread_attr_getstack);
     EXPORT(pthread_attr_init); EXPORT(pthread_attr_destroy);
+    EXPORT(pthread_attr_getguardsize); EXPORT(pthread_attr_setstacksize);
+    EXPORT(pthread_create); EXPORT(pthread_join); EXPORT(pthread_detach);
+    EXPORT(pthread_setname_np); EXPORT(pthread_getname_np);
     EXPORT(pthread_key_create); EXPORT(pthread_key_delete); EXPORT(pthread_setspecific);
     EXPORT(pthread_getspecific); EXPORT(dl_iterate_phdr);
     EXPORT(link); EXPORT(linkat); EXPORT(symlink); EXPORT(symlinkat);

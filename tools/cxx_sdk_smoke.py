@@ -20,7 +20,7 @@ CASES = [
     ("algorithmprobe", 0, ["browser-algorithm: ok"]),
     ("rttiprobe", 0, ["rttiprobe: ok"]),
     ("fsprobe /fat/tmp", 0, ["fsprobe: ok"]),
-    ("cxxthreads exhaust", 134, ["cxxthreads: capacity=16; next construction must abort",
+    ("cxxthreads exhaust", 134, ["cxxthreads: capacity=32; next construction must abort",
                                  "uncaught exception of type std::__1::system_error"]),
     ("rttiprobe badcast", 134, ["rttiprobe: badcast must abort",
                                 "uncaught exception of type std::bad_cast"]),

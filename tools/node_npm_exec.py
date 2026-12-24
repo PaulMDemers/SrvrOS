@@ -41,7 +41,8 @@ def image(args):
             extras = [f'esbuild-{v}={args.esbuild}/esbuild-{v}' for v in ('0.25.12', '0.21.5')]
             extras.append(f'--bundle={notices}')
         subprocess.run([sys.executable, 'tools/mk_exfat_image.py', args.build / disk,
-                        '--node-npm', *npm_programs(args), *extras, f'--bundle={npm}'], check=True)
+                        '--node-cxx' if args.native_build else '--node-npm',
+                        *npm_programs(args), *extras, f'--bundle={npm}'], check=True)
         if args.esbuild or args.native_build:
             return
         seed = root / 'cli-seed.ext2'

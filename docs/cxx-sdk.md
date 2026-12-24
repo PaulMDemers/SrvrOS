@@ -112,9 +112,9 @@ and [startup linking](../tools/dl/cxx_start.cc), including cross-library
 catches, thread-local state, deferred unload, reload and destruction order.
 The status 134 tests above intentionally leave exceptions uncaught.
 
-The kernel allows sixteen additional user threads per process.
+The kernel allows 32 additional user threads per process.
 `PTHREAD_THREADS_MAX` and `sysconf(_SC_THREAD_THREADS_MAX)` include the
-initial thread and report 17.
+initial thread and report 33.
 [Heap and pthread stack pages](posix-supported-profile.md#private-memory)
 are committed on demand. SDK-owned pthread stacks have an additional
 inaccessible lower page by default. Heap capacity, worker count and

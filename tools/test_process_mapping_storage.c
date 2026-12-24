@@ -49,7 +49,25 @@ bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *out) {
 void console_printf(const char *s,...){(void)s;}
 int main(void) {
  assert(PROCESS_BASE_MAPPINGS==65536 && PROCESS_MAX_PROCESSES==64);
- assert(sizeof(processes)<16*1024*1024);image.address_space=7;
+ /* Keep the original 16 MiB budget for the first 512 regions and
+  * sixteen workers per slot. Bound the extra metadata independently. */
+ assert(PROCESS_MAX_USER_THREADS==32 && PROCESS_MAX_MMAP_REGIONS==2048);
+ size_t added_bytes=PROCESS_MAX_PROCESSES*((PROCESS_MAX_USER_THREADS-16)*sizeof(struct process_user_thread)
+                                  +(PROCESS_MAX_MMAP_REGIONS-512)*sizeof(struct process_mmap_region));
+ assert(sizeof(processes)-added_bytes<16*1024*1024);
+ assert(added_bytes<=9344*1024 && sizeof(processes)<25*1024*1024);
+ /* Exercise V8-sized reservations through exhaustion and slot reuse. */
+ const uint64_t extent=256*1024;
+ for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++)
+     assert(mmap_record_region(&image,USER_MMAP_BASE+i*extent,extent,true));
+ assert(!mmap_record_region(&image,USER_MMAP_BASE+PROCESS_MAX_MMAP_REGIONS*extent,extent,true));
+ const uint64_t last_base=USER_MMAP_BASE+(PROCESS_MAX_MMAP_REGIONS-1)*extent;
+ assert(!mmap_range_free(&image,last_base,extent));
+ mmap_forget_range(&image,last_base,extent);
+ assert(mmap_range_free(&image,last_base,extent) && mmap_record_region(&image,last_base,extent,true));
+ mmap_forget_range(&image,USER_MMAP_BASE,PROCESS_MAX_MMAP_REGIONS*extent);
+ assert(mmap_range_free(&image,USER_MMAP_BASE,PROCESS_MAX_MMAP_REGIONS*extent));
+ image.address_space=7;
  fail_storage=true;assert(!map_process_page(&image,0x1000,VMM_PAGE_USER));
  assert(!image.mappings && !image.mapping_count && !frames && !frees);
  fail_storage=false;fail_frame=true;

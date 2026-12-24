@@ -109,6 +109,7 @@ int execl(const char *path,const char *arg,...);
 int execlp(const char *file,const char *arg,...);
 int execle(const char *path,const char *arg,...);
 int execvp(const char *file, char *const argv[]);
+int pause(void);
 unsigned int sleep(unsigned int seconds);
 int usleep(unsigned int usec);
 int getpagesize(void);

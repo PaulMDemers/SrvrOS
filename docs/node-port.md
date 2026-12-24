@@ -1148,7 +1148,7 @@ holding one JavaScript worker open left the second worker failing with
 `ERR_WORKER_INIT_FAILED` and `EAGAIN`.
 
 The [shared limit](../shared/include/srvros/thread_limits.h) now allows
-sixteen workers plus the initial thread. The kernel, signal-frame
+32 workers plus the initial thread as of [M33](#vite-8-with-native-rolldown-m33). The kernel, signal-frame
 metadata checks and pthread implementation use that limit. Node uses
 the upstream four-thread pool. The limit includes runtime workers and
 unreaped thread records. Available memory can constrain creation earlier.
@@ -1322,8 +1322,9 @@ anonymous page was backed immediately, including untouched stack space.
 The [kernel](../kernel/src/process_demand.inc) now installs private
 zero-filled pages on first access. The [SDK](posix-supported-profile.md#private-memory)
 adds pthread guards and releases whole pages from large heap allocations.
-It keeps the 16-worker limit and existing libuv pool sizes. No Node or
-V8 source changes are needed to obtain the memory savings.
+M20 retained the existing libuv pools and the then-current limit of
+16 workers, later raised in [M33](#vite-8-with-native-rolldown-m33).
+No Node or V8 source changes are needed to obtain the memory savings.
 
 Run these targets separately from the matched OS tree. The application
 and C probe run offline. Omit `--kvm` for software emulation.
@@ -2526,6 +2527,209 @@ Read-only fsck.exfat passed on that image.
   cases checked range preferences, explicit tags and versions,
   exclusion ranges and integrity mismatches. The four archive digests,
   three native binaries and read-only e2fsck check passed.
+
+## Vite 8 with native Rolldown (M33)
+
+Use the [M31 host setup](#direct-npm-installs-for-frontend-projects-m31)
+and the [Rolldown build instructions](../ports/srvros/rolldown/PORT.md).
+The registry image now includes native Rolldown and Lightning CSS
+alongside Rollup and esbuild. The first Linux build needs network
+access to the pinned sources and Cargo dependencies.
+
+```sh
+make -j2 test-node-rolldown NODE_APP_FLAGS="--kvm --workspace build/node-linux/vite8.ext2 --chromium /path/to/chrome"
+```
+
+Supply an unused path for a retained workspace. Omit `--workspace` for
+a disposable disk or use `--from-workspace` to replay just the application
+phase on a copy. Omit `--chromium` for guest and HTTP checks alone.
+
+In QEMU the [test](../tools/node_react.py) runs public create-vite 9.2.1
+with `--no-interactive` and the vanilla-ts and react-ts templates.
+These templates use the JavaScript TypeScript 6 compiler and a Vite
+range starting at 8.3.0. For templates that require TypeScript 7,
+use the [M34 check](#native-typescript-7-and-oxlint-m34). The test keeps the generated
+projects' dependency ranges, sources and scripts. It groups them in
+a private workspace without overrides, lockfiles or installed modules.
+The next boot runs npm install with an independent empty cache, as in
+[M32](#fresh-frontend-dependency-resolution-m32). Compatible patch
+releases can change the resolved graph.
+
+The [guest checks](../ports/srvros/node/linux/runtime/npm/react/rolldown.mjs)
+exercise the public clients, check the actual ELF addons in the Node
+module cache and run a TypeScript transform, asynchronous parse,
+JavaScript plugin callbacks, bundle generation and CSS minification.
+Each project then runs its own `npm run dev`, `npm run build` and
+`npm run preview`. The test checks source transforms, development
+dependencies, production HTML, JavaScript and CSS. With Chromium it
+checks rendering and two counter clicks in each mode.
+
+### SDK and runtime changes
+
+On one virtual CPU the first Vite production build failed while
+initializing Rayon's global thread pool. A diagnostic build counted
+one available CPU and 16 successful worker creations, followed by
+`EAGAIN` on the next request. The kernel and libc now share a limit of
+32 workers plus the initial thread. The [SDK loader](dynamic-linking.md)
+exposes worker creation, directory streams, epoll and additional libc
+functions. The SDK also provides `pause`, `hypotf` and `sincosf`.
+Timed futex waits with an absolute deadline use the selected clock and
+recheck after early tick expiry. The normal guest uses the default
+thread pools without per-project tuning.
+
+React's TypeScript compiler then failed allocating V8 new space with
+about 133 MiB of heap capacity. Separate 256 KiB V8 pages can consume
+512 region descriptors at 128 MiB. Raising the per-process region
+limit from 512 to 2,048 allowed the same script to complete with the
+same RAM and heap settings. This leaves the 1.5 GiB mmap window intact.
+
+Across the 64 process slots, the extra workers cost 4,736 KiB and the
+extra mapping records cost 4,608 KiB of static kernel storage. The
+[host test](../tools/test_process_mapping_storage.c) retains the original
+16 MiB budget for the baseline layout, checks both the increase and a
+25 MiB total ceiling, and exercises reservation exhaustion and reuse.
+
+### M33 verification
+
+The Linux x86-64 host and Q35/KVM runs used SrvrOS
+`339c52974f24f7a5deb68fd7c7647090a823f0e2` and SrvrPorts
+`b6d3c3a93e31067ebdb9b6bbc9d7e3d4ef812bca` with local M33 changes.
+Node 24.16.0, apps and widgets match the [M30 pins](#m30-verification).
+Linux compiled both Rust bindings, rebuilt the SDK and relinked existing
+Node objects. The application disk passed read-only fsck.exfat.
+The phases ran separately with 2048 MiB of guest RAM.
+
+- Scaffolding and installation used the previous production kernel and
+  the M33 registry image. npm 11.13.0 reported 26 packages added in
+  three minutes. The guest fetched all 24 required public archives.
+  Linux checked their SHA-512 digests, installed versions and the two
+  SDK binaries. The generated lockfile matched cached registry metadata
+  for Vite 8.4.6, Rolldown 1.6.0, Lightning CSS 1.33.0, TypeScript
+  6.0.3, React and React DOM 19.3.1 and @vitejs/plugin-react 6.4.0.
+- After the worker limit change, the kernel and SDK were rebuilt and
+  Node relinked. The first retry used a copy of that fresh
+  installation. The native client checks passed. The guest also passed
+  `threadstress futex`, C++ worker exhaustion at 32 and a subsequent
+  normal C++ thread run. Host checks covered process thread IDs,
+  public signals, user frame copies, synchronization and math.
+- With the expanded mapping table, the React production build passed
+  on a copy of the first workspace. Host tests passed for mapping
+  storage, process services, thread IDs, public signals, user frame
+  copies, synchronization and math.
+- A second, uninterrupted run used the final kernel and CLI throughout.
+  It started on an empty 512 MiB test disk with only the two check
+  scripts. npm added 26 packages in four minutes. Both native addon
+  checks passed. Vite reported development startup in 16.827 seconds
+  for TypeScript and 19.418 seconds for React. Both type checks passed.
+  Vite built nine modules in 21.65 seconds for TypeScript and 20 in
+  24.21 seconds for React. All 15 HTTP checks passed. Chromium rendered
+  each project in development and production preview and verified two
+  counter clicks in each session. Read-only e2fsck passed after all
+  three boots, with 1,990 inodes in use at the end.
+- The three manifests, 13 source files, generated v3 lockfile and all
+  15 production files matched across the two installations. The
+  lockfile SHA-256 was
+  `81ec76c756b037c3d6fa6e4876d4069e232d205e9965a4315aa22753a3942267`.
+  The test covers the development and production scripts. [M34](#native-typescript-7-and-oxlint-m34)
+  adds Oxlint and TypeScript 7.
+
+## Native TypeScript 7 and Oxlint (M34)
+
+Use the [M33 prerequisites](#vite-8-with-native-rolldown-m33) plus the
+[TypeScript](../ports/srvros/typescript/PORT.md) and [Oxlint](../ports/srvros/oxlint/PORT.md)
+recipes. The first build downloads Go 1.27.5, the pinned compiler and
+linter sources and their dependencies. The host builds a static SrvrOS
+compiler with embedded declarations and a Rust Node-API library.
+The public npm clients discover their private SDK packages at runtime.
+On a 4 GiB build host use one Make job to keep the two compilers from
+competing for memory.
+
+```sh
+make -j1 test-node-typescript NODE_APP_FLAGS="--kvm --workspace build/node-linux/ts7.ext2 --chromium /path/to/chrome"
+```
+
+Use an unused workspace path or omit it for a temporary disk. Omit
+`--chromium` for guest and HTTP checks alone. With `--from-workspace`
+the harness copies a saved installation and repeats the application
+phase. A clean run has three boots.
+
+1. Run public create-vite 9.4.2 through npx for vanilla-ts and react-ts.
+   Group the two unchanged projects in a private npm workspace.
+2. Run npm install against the public registry with an empty application
+   cache, no lockfile and no overrides. Verify the selected metadata,
+   downloads and generated dependency graph.
+3. Run the installed commands from `node_modules/.bin`. Require an
+   assignment error from tsc and a no-debugger violation from Oxlint
+   on a separate invalid file. Check the exit codes. Lint both projects,
+   using React's `npm run lint` and calling Oxlint directly for vanilla-ts,
+   which has no lint script. Type check all three compiler configurations.
+   Run the [M33 server and bundle checks](#vite-8-with-native-rolldown-m33)
+   using both templates' development, build and preview scripts. Compare
+   the installed native files with the SDK builds and check React's two
+   persisted TypeScript build records.
+
+The installed TypeScript client uses its own Node launcher. SrvrOS
+supports replacing a single-threaded process image. Node already has
+worker threads by the time JavaScript runs, so a direct execve would
+return `ENOTSUP` and abort the upstream native binding. The
+[target builtins](../ports/srvros/node/linux/runtime/js2c.py) raise
+Node's catchable `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` instead. The
+launcher then runs its native command through `execFileSync` with
+inherited streams. The experimental process.execve warning can still
+appear. The npm image stores the executable as package data. npm sets
+its execute bits when copying it into the writable installation.
+
+The test checks all template files against the verified create-vite
+tarball, accounting for generated names, page titles and dotfiles.
+The negative test uses a separate file under `/vol/config`. This
+profile covers Oxlint's built-in rules. Its optional external
+`oxlint-tsgolint` engine and TypeScript language services are outside
+the verified scope.
+
+### M34 verification
+
+The Linux x86-64 host and Q35/KVM runs used SrvrOS
+`339c52974f24f7a5deb68fd7c7647090a823f0e2` and SrvrPorts
+`b6d3c3a93e31067ebdb9b6bbc9d7e3d4ef812bca` with local M33 and M34
+changes. Node, apps and widgets use the [M30 pins](#m30-verification).
+The guest used the M33 kernel with 2 GiB RAM and one virtual CPU.
+Linux rebuilt the SDK and target builtins, reused the matching
+Node/V8 objects and relinked Node 24.16.0. The application image
+passed read-only fsck.exfat.
+
+- The TypeScript SDK build is a static executable. The Oxlint ELF
+  library exported only `napi_register_module_v1`. All 83 required
+  imports matched the SDK and Node exports. Repeat links of both
+  tools matched byte for byte. The separate libc symbol audit returned
+  the same [37 baseline entries](cxx-sdk.md) recorded in M1. The missing
+  list matched line for line.
+- The first install exposed the execve issue. After the builtin fix,
+  the application phase passed on a copy of that installation. Oxlint
+  reported zero findings on both projects, and tsc checked all three
+  configurations. The two production builds took 20.61 and 23.51
+  seconds in Vite. All 15 HTTP checks and four Chromium sessions passed.
+- A second installation started with the final Node image, two scripts
+  and an invalid source fixture on a blank workspace. All three boots
+  passed read-only e2fsck. npm 11.13.0 added 26 packages in five minutes.
+  The guest fetched 24 distinct public dependency archives. Linux verified
+  their integrity and installed versions, all 30 generated template files
+  and the SDK binaries for TypeScript 7.1.2, Oxlint 1.99.0, Rolldown 1.6.0
+  and Lightning CSS 1.33.0. The projects used Vite 8.4.6, React and React
+  DOM 19.3.1 and @vitejs/plugin-react 6.4.0.
+- Both negative checks exited 1. TypeScript emitted TS2322 at line 1
+  and Oxlint reported no-debugger at line 2. Oxlint then reported zero
+  warnings and zero errors with 96 rules on two vanilla files and 116
+  rules on three React files. TypeScript reported 70, 75 and 245 inputs
+  for vanilla, React app and React Node configurations respectively.
+  The two React build records contained the expected version and roots.
+- Development startup took 17.324 seconds for vanilla and 19.849 seconds
+  for React. Vite reported 21.61 seconds for nine modules and 24.84 seconds
+  for 20 modules, respectively. All 15 HTTP checks passed. Chromium
+  rendered both projects in development and production preview and
+  verified two counter clicks in each of the four sessions.
+- The three manifests, 13 source files, v3 lockfile and all 15 production
+  files matched byte for byte across installations. The lockfile SHA-256
+  was `1d6d2d44cca57869bfcb43ebba08b0754714fbaa83d00a3435dda25cf4c8ef5e`.
 
 ## Historical runtime notes
 

@@ -72,7 +72,9 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define MAPPING_CHUNK_PAGES 1024u
 #define USER_PAGE_SLOTS (USER_TLS_LIMIT / PAGE_SIZE)
 #define EXTRA_MAPPING_CHUNKS ((USER_PAGE_SLOTS - PROCESS_BASE_MAPPINGS + MAPPING_CHUNK_PAGES - 1) / MAPPING_CHUNK_PAGES)
-#define PROCESS_MAX_MMAP_REGIONS 512
+/* V8 allocates separate 256 KiB regions for ordinary heap pages,
+ * in addition to code, guard ranges, stacks and larger allocations. */
+#define PROCESS_MAX_MMAP_REGIONS 2048
 #define PROCESS_NAME_MAX 64
 #define PROCESS_KERNEL_STACK_SIZE 131072
 #define PROCESS_KERNEL_STACK_MIN_PHYSICAL 0x100000ull

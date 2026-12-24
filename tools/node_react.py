@@ -2,11 +2,13 @@
 """Install and exercise two real create-vite TypeScript workspaces on SrvrOS."""
 from contextlib import contextmanager
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 
 from node_frontend import arguments, get
@@ -21,6 +23,21 @@ from node_workspaces import monitor
 CLIENTS = ('typescript', 'react', 'react-dom', '@vitejs/plugin-react', 'vite', 'rollup', 'esbuild')
 
 
+VITE8_CLIENTS = CLIENTS[:-2] + ('rolldown', 'lightningcss')
+VITE8_GENERATOR = {'create-vite': (
+    '9.2.1', 'nE710dPFzm9CavJw4PtpOLQpNBiOzFV+tGbwcmBdg1A3TWgFkqypDmjt44oV0jvvQEdGsvFAvQ5pUnKrdcwciw==')}
+
+
+TS7_GENERATOR = {'create-vite': (
+    '9.4.2', 'b2EfLs9OBJLFbbsjtM/Es+Ed5843bVuYUyLAynf4lu3XJ/g16ILzl48Nt2D8W+ax3YZYAIxNJsvxf/+mFc3+TQ==')}
+
+
+def generator(args):
+    if args.typescript7:
+        return TS7_GENERATOR
+    return VITE8_GENERATOR if args.vite8 else {'create-vite': PACKAGES['create-vite']}
+
+
 def seed(args, tmp, volume):
     if volume.exists():
         raise FileExistsError(volume)
@@ -28,7 +45,10 @@ def seed(args, tmp, volume):
     config = root / 'config'
     if args.fresh:
         config.mkdir(parents=True)
-        for script in ('prepare.mjs', 'check.cjs'):
+        if args.typescript7:
+            (config / 'reject.ts').write_text('export const n: number = "bad"\ndebugger\n')
+        check = 'rolldown.mjs' if args.vite8 else 'check.cjs'
+        for script in ('prepare.mjs', check):
             shutil.copyfile(args.app / script, config / script)
     else:
         shutil.copytree(args.app, config)
@@ -51,15 +71,20 @@ def shell(serial, cmd):
     return App(serial, f'-c "cd /vol && {cmd}"', program='sh')
 
 
-def scaffold(serial, fresh=False):
+def scaffold(serial, args):
+    packages = generator(args)
+    version = packages['create-vite'][0]
+    # Noninteractive create-vite 9 defaults to no immediate install. Keep
+    # the command below the guest monitor's 128-byte line limit.
+    flags = ' --no-interactive' if args.vite8 else ''
     for name, template in [('typed', 'vanilla-ts'), ('react-app', 'react-ts')]:
-        app = shell(serial, 'npx --yes --no-audit --loglevel=http create-vite@6.5.0 '
-                    f'{name} --template {template}')
+        app = shell(serial, f'npx --yes --no-audit --loglevel=http create-vite@{version} '
+                    f'{name} -t {template}{flags}')
         app.finish(0, timeout=900)
         if name == 'typed':
-            check_download(app, 'create-vite', PACKAGES)
+            check_download(app, 'create-vite', packages)
     markers = ['TypeScript templates verified']
-    if fresh:
+    if args.fresh:
         markers.append('Fresh workspaces without lockfiles or overrides')
     shell(serial, 'node config/prepare.mjs').finish(0, *markers)
     monitor(serial, 'sync', b'sync: complete')
@@ -121,7 +146,10 @@ def check_metadata(volume, log, name, entry):
 def check_resolution(volume, log, args):
     lock = project_lock(volume, args)
     if args.fresh:
-        for name in CLIENTS:
+        clients = VITE8_CLIENTS if args.vite8 else CLIENTS
+        if args.typescript7:
+            clients += ('oxlint',)
+        for name in clients:
             check_metadata(volume, log, name, lock['packages']['node_modules/' + name])
     downloads(log, lock)
 
@@ -136,7 +164,8 @@ def install(serial, args):
     app.finish(0, timeout=5400)
     if b'TAR_ENTRY_ERROR' in app.data:
         raise RuntimeError('npm reported archive extraction errors')
-    if b'added ' not in app.data or b'esbuild@0.25.12 postinstall' not in CSI.sub(b'', app.data):
+    if b'added ' not in app.data or (
+            not args.vite8 and b'esbuild@0.25.12 postinstall' not in CSI.sub(b'', app.data)):
         raise RuntimeError('missing install or native service validation')
     return CSI.sub(b'', app.data)
 
@@ -199,7 +228,7 @@ def test(args):
         else:
             seed(args, tmp, volume)
             with mounted(args, tmp, image, volume) as (serial, _):
-                scaffold(serial, args.fresh)
+                scaffold(serial, args)
                 if not (args.registry or args.fresh):
                     install(serial, args)
             if args.registry or args.fresh:
@@ -207,40 +236,127 @@ def test(args):
                 with mounted(args, tmp, image, volume) as (serial, _):
                     log = install(serial, args)
                 check_resolution(volume, log, args)
-        check_cache(volume, {'create-vite': PACKAGES['create-vite']})
-        vite = project_lock(volume, args)['packages']['node_modules/vite']['version']
+        check_cache(volume, generator(args))
+        packages = project_lock(volume, args)['packages']
+        vite = packages['node_modules/vite']['version']
+        if args.vite8 and not vite.startswith('8.'):
+            raise RuntimeError(f'expected Vite 8, got {vite}')
         with mounted(args, tmp, image, volume) as (serial, qmp):
+            if args.typescript7:
+                native_tools(serial, packages)
             projects(serial, qmp, args.chromium, vite)
         verify(volume, args)
-        if (args.registry or args.fresh) and not args.from_workspace:
+        if (args.registry or args.fresh) and not args.vite8 and not args.from_workspace:
             standalone(args, tmp, image)
-        print('React and TypeScript passed with native Rollup')
+        print('React and TypeScript passed with native', 'Rolldown' if args.vite8 else 'Rollup')
 
 
 TITLES = {'typed': 'Vite + TypeScript', 'react-app': 'Vite + React'}
 
 
-def development(port, name):
+def development(port, name, *, vite8=False):
     react = name == 'react-app'
     entry = '/src/main.tsx' if react else '/src/main.ts'
     get(port, '/', b'/@vite/client', entry.encode())
     get(port, '/@vite/client', b'HMRContext')
     if react:
         get(port, entry, b'createRoot', b'/src/App.tsx', b'.vite/deps/react')
-        get(port, '/src/App.tsx', b'Vite + React', b'useState', b'/@react-refresh')
+        get(port, '/src/App.tsx', b'Get started' if vite8 else b'Vite + React', b'useState', b'/@react-refresh')
         get(port, '/@react-refresh', b'performReactRefresh')
     else:
-        source = get(port, entry, b'Vite + TypeScript', b'/src/counter.ts')
+        source = get(port, entry, b'Get started' if vite8 else b'Vite + TypeScript', b'/src/counter.ts')
         counter = get(port, '/src/counter.ts', b'setupCounter')
         if b'querySelector<HTML' in source or b': HTMLButtonElement' in counter:
             raise RuntimeError('untransformed TypeScript delivered to the browser')
 
 
+def verify_templates(volume):
+    # Compare with the authenticated npx input, not another copy of
+    # the templates in the source tree. create-vite renames dotfiles
+    # and sets each project's package name and document title.
+    entry = {'integrity': 'sha512-' + TS7_GENERATOR['create-vite'][1]}
+    data = read(volume, '/' + str(cache_path(entry)))
+    if integrity(data) != entry['integrity']:
+        raise RuntimeError('invalid create-vite archive')
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+        for name, template in [('typed', 'vanilla-ts'), ('react-app', 'react-ts')]:
+            prefix = 'package/template-' + template + '/'
+            count = 0
+            for member in archive.getmembers():
+                if not member.isfile() or not member.name.startswith(prefix):
+                    continue
+                path = member.name[len(prefix):]
+                if path.startswith('_'):
+                    path = '.' + path[1:]
+                actual = read(volume, '/' + name + '/' + path)
+                expected = archive.extractfile(member).read()
+                if path == 'package.json':
+                    expected = dict(json.loads(expected), name=name)
+                    actual = json.loads(actual)
+                elif path == 'index.html':
+                    expected = re.sub(rb'<title>[^<]*</title>', f'<title>{name}</title>'.encode(), expected)
+                if actual != expected:
+                    raise RuntimeError(f'unexpected template change in {name}/{path}')
+                count += 1
+            if not count:
+                raise RuntimeError(f'missing {template} in create-vite')
+            print('Verified', count, 'template files for', name, flush=True)
+
+
+def native_tools(serial, packages):
+    for name, command in [('typescript', 'tsc'), ('oxlint', 'oxlint')]:
+        version = packages['node_modules/' + name]['version']
+        if name == 'typescript' and not version.startswith('7.'):
+            raise RuntimeError(f'expected native TypeScript 7, got {version}')
+        app = shell(serial, f'node_modules/.bin/{command} --version')
+        app.finish(0)
+        if version.encode() not in CSI.sub(b'', app.data):
+            raise RuntimeError(f'{command} version does not match {name}@{version}')
+
+    # Fail on purpose outside both projects. Check that the public CLI
+    # wrappers propagate real diagnostics and nonzero process statuses.
+    for command, diagnostic in [('tsc --pretty false --noEmitOnError', b'TS2322'),
+                                ('oxlint -D no-debugger', b'no-debugger')]:
+        app = shell(serial, f'node_modules/.bin/{command} config/reject.ts')
+        app.finish(1, timeout=300)
+        output = CSI.sub(b'', app.data)
+        if diagnostic not in output or b'reject.ts' not in output:
+            raise RuntimeError(f'missing {command} diagnostics')
+
+    for name in TITLES:
+        react = name == 'react-app'
+        # Vanilla has no lint script. Run the workspace's CLI there.
+        lint = 'npm run lint' if react else '../node_modules/.bin/oxlint'
+        app = shell(serial, f'cd {name} && {lint}')
+        app.finish(0, timeout=420)
+        output = CSI.sub(b'', app.data)
+        count = re.search(rb' on (\d+) files? with (\d+) rules', output)
+        if (b'Found 0 warnings and 0 errors.' not in output or not count
+                or int(count[1]) < (3 if react else 2) or not int(count[2])):
+            raise RuntimeError(f'incomplete {name} lint')
+        # Check both referenced React projects without priming incremental
+        # state for the generated tsc -b build.
+        configs = ['tsconfig.app.json', 'tsconfig.node.json'] if react else ['tsconfig.json']
+        for config in configs:
+            app = shell(serial, f'cd {name} && ../node_modules/.bin/tsc -p {config} --diagnostics')
+            app.finish(0, timeout=420)
+            if not re.search(rb'Files:\s+[1-9]\d+', CSI.sub(b'', app.data)):
+                raise RuntimeError(f'missing {name}/{config} type check statistics')
+
+
 def projects(serial, qmp, chromium, vite='6.3.5'):
-    App(serial, '/vol/config/check.cjs').finish(
-        0, 'npm platform selection and esbuild verified', 'native Rollup parsing verified', timeout=480)
-    for name, title in TITLES.items():
-        serve(serial, qmp, name, 'dev', chromium, title=title, check_dev=development)
+    vite8 = vite.startswith('8.')
+    if vite8:
+        App(serial, '/vol/config/rolldown.mjs').finish(
+            0, 'Rolldown native transform and async parse passed', 'Rolldown plugin and bundle passed',
+            'Lightning CSS native minification passed', timeout=480)
+    else:
+        App(serial, '/vol/config/check.cjs').finish(
+            0, 'npm platform selection and esbuild verified', 'native Rollup parsing verified', timeout=480)
+    for name in TITLES:
+        title = 'Get started' if vite8 else TITLES[name]
+        serve(serial, qmp, name, 'dev', chromium, title=title,
+              check_dev=lambda port, app: development(port, app, vite8=vite8))
         build = npm(serial, name, 'build')
         build.finish(0, timeout=1200)
         output = CSI.sub(b'', build.data)
@@ -252,8 +368,10 @@ def projects(serial, qmp, chromium, vite='6.3.5'):
 
 
 def check_binary(volume, args, directory, client, version):
-    if client == 'rollup':
-        main = binary = 'rollup.srvros-x64.node'
+    if client in ('rollup', 'rolldown', 'lightningcss', 'oxlint'):
+        main = binary = client + '.srvros-x64.node'
+    elif client == 'typescript':
+        main, binary = 'lib/tsc', 'tsc'
     else:
         main, binary = 'bin/esbuild', 'esbuild-' + version
     path = f'/{directory}/{main}'
@@ -279,10 +397,23 @@ def verify(volume, args):
         if manifest['version'] != entry['version']:
             raise RuntimeError(f'wrong installed version at {key}')
     print('Verified', len(cached), 'archives and', len(packages), 'installed versions')
-    for client, package in (('rollup', '@rollup/rollup-srvros-x64'), ('esbuild', '@esbuild/srvros-x64')):
-        folder = client + '/srvros' if args.registry or args.fresh else package
+    offline = {'rollup': '@rollup/rollup-srvros-x64', 'esbuild': '@esbuild/srvros-x64'}
+    clients = VITE8_CLIENTS[-2:] if args.vite8 else offline
+    if args.typescript7:
+        verify_templates(volume)
+        clients += ('typescript', 'oxlint')
+        roots = {'app': {'../../src/App.tsx', '../../src/main.tsx'}, 'node': {'../../vite.config.ts'}}
+        for name, inputs in roots.items():
+            info = json.loads(read(volume, f'/react-app/node_modules/.tmp/tsconfig.{name}.tsbuildinfo'))
+            if (info['version'] != packages['node_modules/typescript']['version']
+                    or set(info['root']) != inputs):
+                raise RuntimeError(f'incorrect {name} build info')
+        print('Verified TypeScript app and node build records')
+    for client in clients:
+        folder = client + '/srvros' if args.registry or args.fresh else offline[client]
         version = packages['node_modules/' + client]['version']
         check_binary(volume, args, 'node_modules/' + folder, client, version)
+        print('Verified SDK binary for', client, version)
     for name in TITLES:
         if b'/assets/' not in read(volume, '/' + name + '/dist/index.html'):
             raise RuntimeError('missing persisted production output')

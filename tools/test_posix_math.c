@@ -3,6 +3,9 @@
 #include <math.h>
 #include <stdio.h>
 
+/* This extension is absent from some hosts' C11 headers. */
+extern void sincosf(float, float *, float *);
+
 static void close_to(double actual, double expected) {
     if (!(fabs(actual - expected) <= fabs(expected) * 2e-14)) {
         fprintf(stderr, "Expected %.17g, got %.17g\n", expected, actual);
@@ -11,6 +14,14 @@ static void close_to(double actual, double expected) {
 }
 
 int main(void) {
+    float s, c;
+    sincosf(1.0f, &s, &c);
+    assert(s == sinf(1.0f) && c == cosf(1.0f));
+    sincosf(-0.0f, &s, &c);
+    assert(signbit(s) && c == 1.0f);
+    assert(hypotf(-3, 4) == 5 && hypotf(FLT_MAX, 0) == FLT_MAX);
+    assert(hypotf(FLT_TRUE_MIN, 0) == FLT_TRUE_MIN);
+    assert(isinf(hypotf(NAN, INFINITY)) && isnan(hypotf(NAN, 1)));
     close_to(sqrt(1e100), 1e50);
     close_to(sqrt(1e-300), 1e-150);
     close_to(sqrt(DBL_TRUE_MIN), 0x1p-537);

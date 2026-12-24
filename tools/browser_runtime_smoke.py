@@ -261,7 +261,7 @@ def main():
                                       b'rttiprobe: badcast must abort' if mode == 'badcast' else
                                       b'cxxthreads: ok' if mode == 'all' else
                                       b'cxxthreads: tls-first registered' if mode == 'tlsfirst' else
-                                      b'cxxthreads: capacity=16; next construction must abort')
+                                      b'cxxthreads: capacity=32; next construction must abort')
                             ok = (marker in result and exits == [str(status).encode()] and
                                   b'srv> ' in result and b'exception:' not in result)
                             if mode in ('cxxprobe', 'cxxstlprobe', 'icuprobe', 'rttiprobe', 'mathprobe', 'signal-contract', 'libmprobe', 'cpp-linkage', 'algorithmprobe', 'tls-got-zero', 'tls-got-initialized'):
