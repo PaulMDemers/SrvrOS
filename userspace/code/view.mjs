@@ -24,6 +24,8 @@ function layout ({ width, height, docs, active, project }) {
 export function view (ui) {
   const { width: w, height: h, docs, active: doc, status, popup, online, search, pointer, dev, project } = ui
   const { side, tabs, tabWidth, visible } = layout(ui)
+  const debug = ui.debug
+  const paused = debug?.pause
   const x = side + 74
   const bottom = ui.panel ? geometry(w, h).top : h - 158
   const rows = Math.floor((bottom - 100) / 23)
@@ -51,7 +53,8 @@ export function view (ui) {
   rect(18, 10, 30, 28, teal)
   text(23, 13, '<>', 0x0d2330)
   text(60, 10, 'Srvr Code', ink, 2)
-  label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - 470) / 10)), search === null ? dim : teal)
+  label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - (w >= 950 ? 658 : 470)) / 10)), search === null ? dim : teal)
+  if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.ws ? 'DEBUGGING' : 'F12   Debug', paused ? gold : debug?.ws ? teal : dim)
   for (const [i, name] of ['TypeScript', 'Oxlint'].entries()) {
     const sx = w - 230 + 131 * i
     rect(sx, 21, 7, 7, online ? teal : gold)
@@ -97,6 +100,14 @@ export function view (ui) {
   for (let i = top; i < top + rows && i < lines.length; ++i) {
     const y = 99 + (i - top) * 23
     if (row === i) rect(side, y, w - side, 23, 0x1a2a41)
+    if (paused?.frame && paused.frame.file === doc.path && paused.frame.pos.line === i) {
+      rect(side, y, w - side, 23, 0x473b25)
+      text(side + 55, y, '>', gold)
+    }
+    if (debug?.has(doc.path, i)) {
+      rect(side + 3, y + 6, 11, 11, red)
+      if (!debug.bound(doc.path, i)) rect(side + 5, y + 8, 7, 7, panel)
+    }
     text(side + 12, y, String(i + 1).padStart(4), i === row ? teal : 0x7488a6)
     const source = lines[i].slice(left, left + cols).replace(/\t/g, ' ')
     let start = 0
@@ -140,6 +151,34 @@ export function view (ui) {
     label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
       'Ctrl S   Save      Ctrl P   Search      F4   Terminal      F7   npm scripts      Ctrl Space   Complete', 0xd6fff7)
     text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
+  } else if (paused) {
+    const { top, rows } = geometry(w, h)
+    const split = Math.floor(w * .41)
+    rect(0, top, w, h - top, 0x101a2a)
+    rect(0, top, w, 36, 0x233149)
+    rect(split, top, 1, h - top, line)
+    label(18, top + 7, 'CALL STACK   ' + paused.frames.length, gold)
+    label(split + 16, top + 7, 'VARIABLES   ' + paused.vars.length, teal)
+    label(w - 207, top + 7, 'Enter   Inspect object', dim)
+    if (!paused.frames.length) label(18, top + 45, 'Outside project code', dim)
+    const start = Math.max(0, paused.index - rows + 1)
+    paused.frames.slice(start, start + rows).forEach((frame, i) => {
+      const y = top + 42 + 22 * i
+      const active = paused.index === start + i
+      if (active) rect(0, y, split, 22, 0x493e26)
+      const loc = frame.file.split('/').at(-1) + ':' + (frame.pos.line + 1)
+      text(16, y, frame.name.slice(0, Math.max(6, Math.floor(split / 10) - 21)), active ? gold : ink)
+      text(split - 182, y, loc.slice(-17), dim)
+    })
+    const first = Math.max(0, (paused.selected || 0) - rows + 1)
+    paused.vars.slice(first, first + rows).forEach((item, i) => {
+      const y = top + 42 + 22 * i
+      if (paused.selected === first + i) rect(split + 1, y, w - split - 1, 22, 0x223652)
+      text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), blue)
+      text(split + 230, y, item.value, item.id ? dim : teal)
+    })
+    rect(0, h - 34, w, 34, 0x654e24)
+    label(16, h - 28, 'Ctrl R   Continue      Ctrl J   Step over      F11   Step into      Ctrl U   Step out      F12   Detach')
   } else {
     const pane = ui.panel
     const { columns, rows, top } = geometry(w, h)
@@ -206,6 +245,15 @@ export function hit (ui, x, y) {
   const doc = ui.active
   const { top, rows } = geometry(ui.width, ui.height)
   const bottom = ui.panel ? top : ui.height - 158
+  if (ui.debug?.pause && y >= top) {
+    const pause = ui.debug.pause
+    const row = Math.floor((y - top - 42) / 22)
+    if (row < 0 || row >= rows) return
+    const frame = row + Math.max(0, pause.index - rows + 1)
+    const variable = row + Math.max(0, pause.selected - rows + 1)
+    if (x < ui.width * .41) return pause.frames[frame] && { frame }
+    return pause.vars[variable] && { variable }
+  }
   if (ui.panel && y >= top) {
     if (y < top + 36 && x >= ui.width - 50) return { panel: true, close: true }
     const row = Math.floor((y - top - 42) / 22)
@@ -222,6 +270,8 @@ export function hit (ui, x, y) {
     if (tab) return { tab, close: (x - side) % tabWidth >= tabWidth - 36 }
   } else if (y >= 99 && y < bottom) {
     const line = doc.top + Math.floor((y - 99) / 23)
+    if (x - side < 54 && line < doc.text.split('\n').length) return { breakpoint: line }
+    if (ui.debug?.pause) return
     const character = doc.left + Math.max(0, Math.round((x - side - 74) / 10))
     doc.cursor = doc.offset({ line, character })
   } else {

@@ -3220,6 +3220,95 @@ python3 tools/node_code.py --silver --kvm --interactive --reopen \
   --iso build/node-linux/virtio.iso --workspace build/node-linux/m39/editor.ext2
 ```
 
+## Browser debugging in Srvr Code (M40)
+
+The [debugger](../userspace/code/debug.mjs) in the SrvrOS guest speaks the
+Chrome DevTools Protocol to the Vite application running in a dedicated
+Linux Chromium window. The editor, language servers, terminal, npm and
+Vite run in QEMU. This mode debugs client-side code. The SrvrOS Node
+binary still builds without the Node inspector.
+
+Use a trusted project, a Linux Chromium binary and a matching chromedriver.
+The [runner](../tools/node_code_debug.py) starts a separate temporary
+browser profile with one blank page. It stages that page's endpoint in
+`/vol/code/debug.json` for this session. The browser listens on host loopback,
+reachable from the guest via the QEMU user network. The guest Vite server
+is forwarded on host loopback. Do not use this mode with untrusted guest
+software. The browser debugger can read and control the page.
+
+```sh
+make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug --interactive --chromium /path/to/chrome --workspace build/node-linux/work40.ext2"
+```
+
+Start with a new disk. Add `--from-workspace /path/to/projects.ext2`
+to copy an existing pristine M34 or M36 installation. Use `--reopen`
+with an M40 editor disk to continue working in place. For the automated
+debugger test, omit `--interactive` and use a fresh workspace path.
+The standard Silver tests still run without `--debug`.
+
+1. Select a source file in the desired project. Press F5 to start Vite.
+2. Press F12 to attach and load the project in Chromium.
+3. Click a line number or press F9 to toggle a breakpoint. A hollow
+   marker means pending. A solid marker means Chromium bound that line.
+4. Trigger the code in the browser. The paused line is highlighted.
+   Use the left and right arrows to select a project stack frame.
+   Use up and down to select a variable. Enter expands or collapses
+   an object's own data properties one level. Clicking also works.
+5. Ctrl J steps over, F11 steps into and Ctrl U steps out. Ctrl R
+   continues a paused page or requests a pause while running.
+6. Press F12 to detach. F5 stops Vite. Stop the current server before
+   starting another package.
+
+Breakpoints live for the editor session and refer to source line numbers.
+Keep the files saved and reload after edits that move code. The debugger
+uses Vite's inline source maps and Chromium's executable locations.
+It skips dependencies and unmapped frames. Inspection reads local, block,
+catch and closure scopes without invoking getters or evaluating expressions.
+
+Debug disks include the MIT-licensed ws 8.19.0 client and its license.
+The runner downloads it on first use and checks its pinned SHA-512 digest
+on every staging run. To stage offline, place the registry tarball in
+`build/node-linux/ws-8.19.0.tgz` first. Use a disk created with
+`--debug` when reopening a debugging workspace.
+
+### M40 verification
+
+Linux used SrvrOS `820b7d933` plus the M40 changes, the existing
+Node 24.16.0 binary, a rebuilt Silver bundle and a fresh copy of the
+M36 installation. With prebuilt images, repeat from the repository root
+using a new output path.
+
+```sh
+python3 tools/node_code.py --silver --debug --kvm --build build/node-linux \
+  --app ports/srvros/node/linux/runtime/npm/react --iso build/node-linux/virtio.iso \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new40.ext2 \
+  --chromium /path/to/chrome
+```
+
+The Q35/KVM run used 2 GiB of guest RAM. On the 4 GiB host, a QEMU
+wrapper selected file-backed guest RAM to reduce host memory pressure.
+The runner verified 30 files against the generated templates before boot.
+In one Silver session, QMP opened counter.ts from project search, started
+Vite and attached the debugger. A Chromium click paused on line 4 with
+count 1 and counter 0. Step over reached line 5 with counter 1. After
+resume Chromium displayed 1. The editor switched to the React project
+and reattached. Clicking its button paused in App.tsx at line 10 with
+count 1. The browser displayed 1 after resume. Both Vite servers stopped,
+Code and Silver exited zero, and e2fsck passed. The three opened source
+files were byte-identical to the originals after unmount.
+
+The SDK now accepts the default IPv4 IP_TOS value of zero. A separate
+QEMU probe linked with the updated SDK verified the round trip, EINVAL
+for a short value and ENOPROTOOPT for a nonzero traffic class. The
+editor run used ws with the existing Node binary, which predates this
+socket change. The built-in Node WebSocket path remains unverified.
+
+The updated POSIX demo passed in the QEMU guest shell, including the
+socket checks. Its child process tests exposed a linker issue with tiny
+executables like true. When .rodata is empty the application linker
+script now aligns the read-only segment before unwind records so it
+cannot overlap the last executable page.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

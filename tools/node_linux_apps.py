@@ -233,11 +233,11 @@ def forward_port(app, qmp, marker, *, expected_port=None):
     return expose_port(qmp, int(match[1]))
 
 
-def expose_port(qmp, guest_port):
-    # Forward only after Node reports that the guest listener is ready.
-    with socket.socket() as reserve:
-        reserve.bind((LOCAL, 0))
-        port = reserve.getsockname()[1]
+def expose_port(qmp, guest_port, port=None):
+    if port is None:
+        with socket.socket() as reserve:
+            reserve.bind((LOCAL, 0))
+            port = reserve.getsockname()[1]
     forward = f"hostfwd_add lan tcp:{LOCAL}:{port}-10.0.2.15:{guest_port}"
     error = qmp.call("human-monitor-command", {"command-line": forward})
     if error:

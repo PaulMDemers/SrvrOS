@@ -731,8 +731,12 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   opens a third document from search and the tree, switches tabs with
   unsaved edits, runs both builds and React lint from the npm picker,
   and checks the production previews after reboot.
+  Add `--debug` to `NODE_APP_FLAGS` to run the separate
+  [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
+  It checks source breakpoints, stepping, variable values and resumed
+  browser updates in the two Vite projects.
   `node --test tools/test_node_code.mjs` checks tree navigation, search,
-  tab and result hit testing, script discovery and PTY frames on Linux.
+  tab and result hit testing, script discovery, PTY frames and debugging on Linux.
 - `make -j1 test-node-code NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
   runs the [M37 graphical editor](node-port.md#graphical-code-editor-m37).
   QEMU drives the native GUI, checks TypeScript completion and an Oxlint

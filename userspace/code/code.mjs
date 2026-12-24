@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
+import { Debugger } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
 
@@ -110,6 +111,16 @@ let confirmExit = false
 let timer
 let generation = 0
 
+const debug = ui.debug = new Debugger(status => {
+  if (debug.pause) ui.panel = { kind: 'debug' }
+  else if (ui.panel?.kind === 'debug') ui.panel = null
+  paint(status)
+}, frame => {
+  const doc = openFile(frame.file)
+  doc.cursor = doc.offset(frame.pos)
+  activate(doc, 'Reading variables...')
+})
+
 function paint (status) {
   if (status !== undefined) ui.status = status
   if (!ui.width || stopping) return
@@ -117,6 +128,10 @@ function paint (status) {
   painting = true
   const doc = ui.active
   stamp = ['Code', doc.base, doc.version, ui.status, ...doc.issues.map(d => d.tag)].join(' ')
+  if (trace && debug.test && debug.pause?.frame && ui.status.startsWith('Paused ')) {
+    const vars = debug.pause.vars.filter(v => !v.id).slice(0, 12)
+    stamp += ' ' + vars.map(v => v.name + '=' + v.value.replace(/[\r\n]/g, ' ')).join(' ')
+  }
   screen.stdin.write(view(ui))
 }
 
@@ -129,6 +144,7 @@ let vite
 let changingServer
 
 async function stopVite () {
+  debug.disconnect()
   const session = vite
   vite = null
   ui.dev = null
@@ -144,7 +160,7 @@ async function toggle (doc) {
   const child = spawn(process.execPath,
     [import.meta.dirname + '/dev.mjs', trace ? '0.0.0.0' : '127.0.0.1'],
     { cwd: doc.project, stdio: ['pipe', 'pipe', 'inherit'] })
-  const session = { child, name: basename(doc.project), closed: once(child, 'close') }
+  const session = { child, project: doc.project, name: basename(doc.project), closed: once(child, 'close') }
   const lines = createInterface({ input: child.stdout })
   const listening = new Promise(resolve => {
     lines.on('line', line => {
@@ -159,6 +175,7 @@ async function toggle (doc) {
   session.closed.then(() => {
     if (vite === session) {
       ui.dev = vite = null
+      debug.disconnect()
       paint('Vite exited')
     }
   })
@@ -405,6 +422,30 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (usage === 69) {
+    if (debug.ws) return debug.disconnect()
+    if (!vite) return paint('Start Vite with F5 first')
+    const config = join(import.meta.dirname, 'debug.json')
+    if (!existsSync(config)) return paint('Launch with --debug and --chromium')
+    return debug.connect(vite.project, JSON.parse(readFileSync(config, 'utf8')))
+  }
+  if (usage === 66) return debug.toggle(doc.path, doc.position().line)
+  if (debug.pause) {
+    const state = debug.pause
+    const action = ctrl ? ({ 21: 'resume', 13: 'stepOver', 24: 'stepOut' })[usage]
+      : usage === 68 ? (modifiers & 0x22 ? 'stepOut' : 'stepInto') : undefined
+    if (action) return debug.call('Debugger.' + action).catch(report)
+    if (usage === 40) return debug.expand().catch(report)
+    if ((usage === 79 || usage === 80) && state.frames.length) {
+      return debug.frame((state.index + state.frames.length + (usage === 79 ? 1 : -1)) % state.frames.length).catch(report)
+    }
+    if ((usage === 81 || usage === 82) && state.vars.length) {
+      state.selected = (state.selected + state.vars.length + (usage === 81 ? 1 : -1)) % state.vars.length
+      return paint()
+    }
+    return
+  }
+  if (debug.ws && ctrl && usage === 21) return debug.call('Debugger.pause').catch(report)
   if (usage === 61 || (ctrl && usage === 53)) {
     if (ui.panel === shell && shell) return showPanel(null, 'Ready')
     if (!shell?.running) shell = terminal(ui, doc.project, null, panelUpdate)
@@ -499,7 +540,8 @@ for await (const line of events) {
     if (changed) { changed = false; paint() }
   }
   if (type === 'W' && !stopping) {
-    if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
+    if (debug.pause) key(+a > 0 ? 81 : 82, 0, 0)
+    else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
@@ -512,6 +554,19 @@ for await (const line of events) {
       confirmExit = false
       const target = hit(ui, +a, +b)
       try {
+        if (target?.breakpoint !== undefined) {
+          debug.toggle(ui.active.path, target.breakpoint)
+          continue
+        }
+        if (debug.pause) {
+          if (target?.frame !== undefined) debug.frame(target.frame).catch(report)
+          if (target?.variable !== undefined) {
+            debug.pause.selected = target.variable
+            paint()
+            debug.expand().catch(report)
+          }
+          continue
+        }
         if (target?.panel) {
           if (target.close) showPanel(null, 'Ready')
           else if (target.index !== undefined) {
@@ -547,6 +602,7 @@ for await (const line of events) {
 stopping = true
 clearTimeout(timer)
 clearTimeout(searchTimer)
+debug.disconnect()
 await Promise.all([shell?.close(), task?.close()])
 await starting
 await changingServer

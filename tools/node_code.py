@@ -43,13 +43,16 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs']:
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs']:
         files[name] = Path('userspace/code') / name
     if args.silver:
         config = tmp / 'project.json'
         config.write_text(json.dumps({'files': [MAIN, REACT], 'trace': True}))
         files['workspace.json'] = config
     commands = ['mkdir /code']
+    if args.debug:
+        from node_code_debug import stage_client
+        stage_client(args, tmp, commands, files)
     for name, source in files.items():
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
@@ -296,10 +299,16 @@ def test(args):
             read(volume, '/code/code.mjs')
             if args.silver:
                 read(volume, '/code/workspace.json')
+                if args.debug:
+                    read(volume, '/code/debug.mjs')
+                    read(volume, '/code/ws/index.js')
         else:
             stage(args, tmp, volume, image)
         original = {name: read(volume, '/' + name) for name in (MAIN, REACT, COUNTER)}
         args.display = 'gtk' if args.interactive else 'none'
+        if args.debug:
+            from node_code_debug import run
+            return run(args, tmp, volume, image, captures, finish_editor)
         with mounted(args, tmp, image, volume) as (serial, qmp):
             # The QEMU trace mode enables guest networking for the local
             # forward. A direct guest invocation defaults to loopback.
@@ -331,6 +340,7 @@ if __name__ == '__main__':
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--workspace', type=Path, help='retain the edited disk at a new path')
     parser.add_argument('--from-workspace', type=Path, help='copy a fresh M34 or M36 workspace')
+    parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
     parser.add_argument('--interactive', action='store_true', help='drive the editor in a QEMU GTK window')
     parser.add_argument('--reopen', action='store_true', help='open an existing editor disk in place')
@@ -339,6 +349,8 @@ if __name__ == '__main__':
     parser.add_argument('--kvm', action='store_true')
     parser.set_defaults(fresh=True, vite8=True, typescript7=True, registry=False, incremental=False, editor=False)
     options = parser.parse_args()
+    if options.debug and (not options.silver or not options.chromium):
+        parser.error('--debug requires --silver and --chromium')
     if options.interactive and not options.workspace:
         parser.error('--interactive needs a --workspace path to retain edits')
     if options.reopen and (not options.interactive or options.from_workspace or not options.workspace.is_file()):

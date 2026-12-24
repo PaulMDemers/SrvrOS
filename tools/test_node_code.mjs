@@ -121,3 +121,95 @@ test('clicking a scrolled list selects the visible result without moving the edi
   assert.deepEqual(hit(ui, 24, top + 43), { panel: true, index: 17 - rows })
   assert.deepEqual(hit(ui, ui.width - 26, top + 7), { panel: true, close: true })
 })
+
+test('debug source locations map generated columns to original TS lines', async () => {
+  const { projectFile, sourceMapper } = await import('../userspace/code/debug.mjs')
+  const origin = 'http://127.0.0.1:5173'
+  const file = projectFile('/workspace', origin, origin + '/src/count.ts?t=123')
+  assert.equal(file, '/workspace/src/count.ts')
+  for (const url of [origin + '/node_modules/vite/index.js', origin + '/@fs/home/user/test.ts',
+    origin + '/..%2foutside.ts', origin + '/src/global.css', 'https://other.test/count.ts']) {
+    assert.equal(projectFile('/workspace', origin, url), undefined)
+  }
+  const map = { version: 3, sources: ['count.ts'], names: [], mappings: ';AAAA,IAEI' }
+  const uri = 'data:application/json;charset=utf-8;base64,' + Buffer.from(JSON.stringify(map)).toString('base64')
+  const lookup = sourceMapper(uri, file)
+  assert.equal(lookup({ lineNumber: 0, columnNumber: 0 }), undefined)
+  assert.deepEqual(lookup({ lineNumber: 1, columnNumber: 4 }), { line: 2, character: 4 })
+  assert.equal(lookup({ lineNumber: 2, columnNumber: 0 }), undefined)
+})
+
+test('scope inspection excludes getters and functions and preserves falsy primitive values', async () => {
+  const { variables } = await import('../userspace/code/debug.mjs')
+  const values = variables([{ name: 'getter', get: {} }, { name: 'method', value: { type: 'function' } },
+    { name: 'total', value: { type: 'number', value: 0 } },
+    { name: 'valid', value: { type: 'boolean', value: false } },
+    { name: 'items', value: { type: 'object', description: 'Array(2)', objectId: 'array' } }])
+  assert.deepEqual(values.map(v => v.value), ['0', 'false', 'Array(2)'])
+  assert.equal(values[2].id, 'array')
+})
+
+test('debugger binds only executable positions and removes the matching remote breakpoint', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const file = '/src/index.ts'
+  const script = { bindings: new Map(), sites: [{ lineNumber: 8, columnNumber: 4 }],
+    queue: Promise.resolve(), map: () => ({ line: 5, character: 2 }) }
+  const calls = []
+  debug.call = async (method, params) => {
+    calls.push({ method, params })
+    return { breakpointId: 'remote' }
+  }
+  debug.scripts.set(file, script)
+  debug.toggle(file, 4)
+  debug.toggle(file, 5)
+  await script.queue
+  assert.equal(debug.bound(file, 4), false)
+  assert.equal(debug.bound(file, 5), true)
+  debug.toggle(file, 5)
+  await script.queue
+  assert.equal(debug.bound(file, 5), false)
+  assert.deepEqual(calls, [
+    { method: 'Debugger.setBreakpoint', params: { location: script.sites[0] } },
+    { method: 'Debugger.removeBreakpoint', params: { breakpointId: 'remote' } }
+  ])
+})
+
+test('debugger navigates mapped frames, expands one level and ignores late scope replies', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const visited = []
+  const debug = new Debugger(() => {}, frame => visited.push(frame.name))
+  debug.scripts.set('/src/index.ts', { scriptId: 'a', map: loc => ({ line: loc.lineNumber, character: 0 }) })
+  const location = { scriptId: 'a', lineNumber: 3 }
+  const scopeChain = [{ type: 'local', object: { objectId: 'locals' } }]
+  debug.properties = async id => id === 'locals'
+    ? [{ name: 'state', id: 'object' }] : [{ name: 'counter', value: '2', id: 'nested' }]
+  await debug.message({ method: 'Debugger.paused', params: { callFrames: [
+    { functionName: 'increment', location, scopeChain },
+    { functionName: 'internal', location: { scriptId: 'other' } },
+    { functionName: 'click', location, scopeChain }
+  ] } })
+  assert.equal(debug.pause.frames.length, 2)
+  await debug.expand()
+  assert.deepEqual(debug.pause.vars[1], { name: '  counter', value: '2' })
+  await debug.expand()
+  assert.equal(debug.pause.vars.length, 1)
+  let finish
+  debug.properties = () => new Promise(resolve => { finish = resolve })
+  const switching = debug.frame(1)
+  await debug.message({ method: 'Debugger.resumed' })
+  finish([{ name: 'stale' }])
+  await switching
+  assert.equal(debug.pause, null)
+  assert.deepEqual(visited, ['increment', 'click'])
+})
+
+test('debug panel hit testing tracks scrolled frames and variables', () => {
+  const pause = { frames: Array(20).fill({}), index: 14, vars: Array(20).fill({}), selected: 16 }
+  const ui = { width: 1180, height: 611, project: new Project(['/src']),
+    active: {}, docs: [], panel: { kind: 'debug' }, debug: { pause } }
+  const { top, rows } = geometry(ui.width, ui.height)
+  assert.deepEqual(hit(ui, 24, top + 43), { frame: 15 - rows })
+  assert.deepEqual(hit(ui, 640, top + 43), { variable: 17 - rows })
+  assert.equal(hit(ui, 640, top + 4), undefined)
+})
