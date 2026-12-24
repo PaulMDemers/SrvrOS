@@ -193,11 +193,33 @@ filesystems and unchanged hashes for three labels and three markers.
 The installed release and recovery `ae7b5048c0683033` have verified
 backups. Ubuntu remains the default with no pending one-shot.
 
-This is one successful startup in this layout. Repeat the installed
-image with the same connections to check consistency. The result
-does not establish a power cause. See
-`evidence/usb-hotplug/nested-scan-20261224` and
+See `evidence/usb-hotplug/nested-scan-20261224` and
 `evidence/automatic/20261224-024056-aba746f3f80d9857`.
+
+### December 24 repeat with the same hub layout
+
+**All three drives mounted writable on two consecutive boots.** The
+second session, `session-0006635c72ddd252-00`, used the same release
+`aba746f3f80d9857` at `38524f4fe`. The EFI traces and session histories
+confirm separate boots. All four USB routes were unchanged.
+
+| Session | Root 1 nested scan began | Root 2 nested scan began | Spare exFAT |
+| --- | ---: | ---: | --- |
+| `0006635c566f6ae9-00` | 4,385,231 µs | 4,518,610 µs | Slot 17, first attempt |
+| `0006635c72ddd252-00` | 4,395,734 µs | 4,529,568 µs | Slot 17, first attempt |
+
+Both times the spare exFAT disk registered between the two scan markers,
+before runtime hotplug. Neither run needed a replug or descriptor retry.
+The earlier slot 8 and 9 descriptor failures recurred independently.
+Files listed FAT12 at `/usb1`, FAT32 at `/usb2` and exFAT at `/usb3`.
+All three ejected safely. The four offline filesystem checks passed,
+the three label files and three write markers matched, and the installed
+and recovery images matched their backups. Ubuntu remained the default.
+
+This confirms startup and browsing on the tested layout. The two runs
+did not exercise new writes or identify an electrical cause. See
+`evidence/usb-hotplug/nested-confirm-20261224` and
+`evidence/automatic/20261224-024854-aba746f3f80d9857`.
 
 ## December 23 ordinary FAT12 writes
 
