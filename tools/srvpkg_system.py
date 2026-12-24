@@ -77,7 +77,7 @@ def verify(data, keys, scratch):
     stream = io.BytesIO(data)
     raw, manifest, signatures, expected = pkg.read_envelope(stream)
     require(manifest["scope"] == "system", "expected a system package")
-    signer = pkg.verify_signatures(raw, signatures, keys, scratch)
+    signer = pkg.verify_signatures(raw, signatures, keys, scratch, manifest, hashlib.sha256(data).hexdigest())
     with tempfile.TemporaryFile() as tar:
         pkg.unpack_payload(stream, manifest["payload"], expected, tar)
         pkg.payload_members(tar, manifest, scratch, pkg.DEFAULT_VALIDATOR, stage_system=True)
