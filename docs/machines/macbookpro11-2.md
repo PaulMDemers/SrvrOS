@@ -22,12 +22,11 @@ release archives and all four logs verified. The trial remains failed.
 
 During the hold the ordinary Intel graphics initializer claimed the
 separate GPU and requested a PCI Command write. The private guard
-rejects every such request except a checked USB no-op. Next scope is
-a host reproduction with the actual initializer, the blocked graphics
-policy for this dedicated RAM trial, a post-USB check and strict
-receipt verification. Keep the PCI and interrupt rejection rules,
-fence and reset boundary unchanged. Limit edits to the private guard,
-kernel entry, tests, Makefile, verifier and unit docs. No native
+rejects every such request except a checked USB no-op. The host regression reproduced
+the rejection with the real initializer. The [corrected private trial](macbookpro11-2-bcm4360-reset-trial.md#refused-exit-and-graphics-policy--24-december)
+selects the blocked Intel policy, checks the hold after xHCI and
+requires a zero-client receipt. The write guard, fence and reset
+boundary are unchanged. Physical verification is pending. No native
 remapper writes or WLAN attachment. Same main and companion pins as
 below. Fetched main `7ee349d83` and checked active work for overlap.
 

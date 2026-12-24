@@ -978,6 +978,43 @@ It cannot exclude firmware, other hardware paths, earlier transactions
 or a stall that prevents a later check. The [recovery requirements](#recovery-during-a-stalled-mmio-access)
 and the prohibition on native takeover and STA attachment still apply.
 
+#### Refused exit and graphics policy · 24 December
+
+**The first peer hold failed.** Release `15cf8bed06a98fb6` from
+`f222a6bfc` returned all four logs. Even a complete set of marker
+prefixes was insufficient. The final fence reported `held=0` and the
+last PCI census was refused. Keep that run failed.
+
+| Native observation | Boot time (µs) | Evidence |
+| --- | ---: | --- |
+| Before the alias census | 113597–114062 | 16 masters, 24 input holds |
+| After two mapping retirements | 305699–306214 | No PCI changes |
+| Before and after the single Command write | 306638, 307088 | Wi-Fi 0x0006 to 0x0402 |
+| Delayed check | 327291 | One pending poll and 20203 µs hold |
+| Before USB | 327294–327758 | 15 masters, only Wi-Fi changed |
+| After USB | through the saved boot snapshot | Legacy graphics client claimed, no valid final hold |
+
+The Intel graphics initializer ran after USB startup. It requests a
+Command write to the separate graphics device before mapping its BAR,
+even if the bits already match. The all-peer trial rejects that
+request and quarantines the claims. The old log did not identify the
+first rejection. The [host test](../../tools/test_pro112_peer_hold.c)
+now runs the real initializer and reproduces the rejection including
+the subsequent refused exit. There is no evidence of a successful
+GPU Command write or of a hardware change to the Wi-Fi fence at exit.
+
+Only the native RAM peer-hold recipe selects the blocked Intel client
+policy for this check. It keeps the boot framebuffer. Require the
+post-xHCI guard check, the blocked policy with zero clients, no legacy
+initializer and the fourth route and census confirmations. A failed
+guard retains the first available reason and source for the refusal
+log. Never permit a second store or retry. The normal graphics driver,
+other trials and the PCI write rejection rules are unchanged.
+
+Ubuntu returned with matching headers, routes, driver, both storage
+paths, recovery release and 440 unchanged prior files. Two hub children
+still failed to enumerate. A corrected physical pass is pending.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with

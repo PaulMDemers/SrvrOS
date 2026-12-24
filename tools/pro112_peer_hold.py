@@ -15,7 +15,10 @@ from pro112_vtd_state import inventory_return
 
 MARKERS = ("boot.log", "exit.log", "pro112-ecam:", "pro112-aer-end:", "pro112-peer:",
            "hsw-sample-ref:", "pro112-wlan: baseline=", "pro112-wlan: saving baseline",
-           "pro112-census:", "pro112-peerhold:", "pro112-route:", "pro112-fence:", "pro112-fence-end:")
+           "pro112-census:", "pro112-peerhold:", "pro112-route:", "pro112-fence:", "pro112-fence-end:",
+           "pro112-peer-usb:")
+USB_READY = "pro112-peer-usb: claims=22 inputs=24 usb_skipped=1 policy=3 client=0"
+BLOCKED = "intel-boot-claim: v=1 policy=3 client=0 immutable=1 hardware_ownership=0 managed_pages=0"
 
 # Native 963854d190ffb5e2. Routing ranges include unused buses. Do not
 # substitute Linux command words, interrupt numbers or enabled message routes.
@@ -54,10 +57,13 @@ def groups(log, final):
              for i in range(count)]
     require([line for line in log.splitlines() if "pro112-peerhold:" in line] == marks,
             "wrong peer hold receipt")
+    require([line for line in log.splitlines() if line.startswith(
+        ("pro112-peer-usb:", "pro112-peer-failure:", "intel-boot-claim:", "intel-gfx:"))] ==
+        [USB_READY, BLOCKED], "missing USB checkpoint, lost hold or unexpected display client")
     anchors = ["pci: devices=23 config=ecam", "pro112-wlan: baseline=complete attach=0 BAR_access=0",
                marks[0], None, DONE, SAMPLED, marks[1], None, "pro112-fence-state: phase=0 ",
                "pro112-fence: writes=1 ", marks[2], None, "xhci: firmware handoff=OS-owned",
-               "irq: enabling interrupts", "workspace-log: snapshot=boot.log "]
+               USB_READY, BLOCKED, "irq: enabling interrupts", "workspace-log: snapshot=boot.log "]
     if final:
         anchors += ["hsw-sample-ref:", "pro112-fence-end:", marks[3], None,
                     "pro112-wlan: saving baseline and returning to Ubuntu", "workspace-log: snapshot=exit.log "]
@@ -87,6 +93,7 @@ def check(boot, final, report):
             "invalid peer hold timing")
     report["census"] = dict(phases=phases, functions=22, held_inputs=24, serial_vector=36,
                             unavailable_pending=sorted(NO_PCIE), software_holds_checked=True,
+                            legacy_graphics_blocked=True, post_usb_checked=True,
                             continuous_isolation_proven=False, prior_work_drained=False,
                             firmware_release_proven=False, writes_authorized=False)
 

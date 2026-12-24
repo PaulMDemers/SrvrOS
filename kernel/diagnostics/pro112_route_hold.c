@@ -30,7 +30,10 @@ static bool reject(void) {
 
 bool pro112_hold_pci_blocked(const struct pci_device *d) {
 #ifdef SRVROS_PRO112_PEERHOLD
-    if (started) return reject();
+    if (started) {
+        remember_error("pci", d ? (unsigned)(d->bus << 8 | d->device << 3 | d->function) : UINT32_MAX);
+        return reject();
+    }
 #endif
     if(!active)return false;
     /* Cover the whole secondary bus, RP03, LPC/PIRQ and SMBus functions.
@@ -43,7 +46,10 @@ bool pro112_hold_pci_blocked(const struct pci_device *d) {
 
 bool pro112_hold_irq_blocked(uint32_t gsi) {
 #ifdef SRVROS_PRO112_PEERHOLD
-    if (started) return reject();
+    if (started) {
+        remember_error("irq", gsi);
+        return reject();
+    }
 #endif
     return active && (gsi==SHARED || gsi==UINT32_MAX) && reject();
 }

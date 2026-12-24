@@ -10,7 +10,9 @@ class PeerHoldTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         census = subprocess.check_output(["build/tests/pro112-peerhold", "--fixture"], text=True).splitlines()
-        assert len(census) == 96
+        assert len(census) == 97
+        checkpoint = census.pop(72)
+        assert checkpoint == hold.USB_READY
         fence = subprocess.check_output(["build/tests/pro112-fence", "normal"], text=True).splitlines()
         for i, t in zip((0, 1, 2, 4), (302000, 302001, 322001, 2815000)):
             fence[i] = re.sub(r"us=\d+", f"us={t}", fence[i])
@@ -21,7 +23,7 @@ class PeerHoldTests(unittest.TestCase):
                   "pro112-wlan: baseline=complete attach=0 BAR_access=0", *census[:24],
                   hold.DONE, hold.SAMPLED, *census[24:48], fence[0], route[0], route[1],
                   fence[1], route[2], fence[2], fence[3], *census[48:72], "xhci: firmware handoff=OS-owned",
-                  "irq: enabling interrupts",
+                  checkpoint, hold.BLOCKED, "irq: enabling interrupts",
                   "workspace-log: snapshot=boot.log monotonic_us=2500000 total_before=30000 tail_limit=262144"]
         cls.boot = "\n".join(prefix)
         cls.final = "\n".join([*prefix, "workspace-log: durable snapshot=boot.log monotonic_us=2500000",
@@ -40,11 +42,16 @@ class PeerHoldTests(unittest.TestCase):
         result = self.check(self.boot, self.final)
         self.assertEqual([len(p["masters"]) for p in result["phases"]], [16, 16, 15, 15])
         self.assertEqual(len(result["unavailable_pending"]), 5)
+        self.assertTrue(result["post_usb_checked"] and result["legacy_graphics_blocked"])
         self.assertFalse(any(result[k] for k in ("continuous_isolation_proven", "writes_authorized",
                                                  "firmware_release_proven", "prior_work_drained")))
 
     def test_bad_receipts(self):
         for before, after in [
+            (hold.USB_READY, ""), (hold.BLOCKED, hold.BLOCKED.replace("policy=3 client=0", "policy=1 client=1")),
+            (hold.USB_READY, "pro112-peer-failure: reason=pci source=16\n" + hold.USB_READY),
+            (hold.BLOCKED, "intel-gfx: intel-display bus=0 dev=2 fn=0\n" + hold.BLOCKED),
+            (hold.USB_READY + "\n" + hold.BLOCKED, hold.BLOCKED + "\n" + hold.USB_READY),
             ("claims=22", "claims=21"), ("inputs=24", "inputs=23"), ("serial=36", "serial=41"),
             ("usb_skipped=1", "usb_skipped=0"), ("command=1026", "command=6"), ("command=7", "command=3"),
             ("pending=1,1", "pending=1,2"), ("msix=1", "msix=2"), ("msi=1 msix=", "msi=2 msix="),

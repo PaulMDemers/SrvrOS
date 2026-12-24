@@ -19,6 +19,8 @@ static uint32_t inl(uint16_t p) { (void)p; assert(0); return 0; }
 #include "../kernel/src/arch/x86_64/ioapic.c"
 #include "../kernel/diagnostics/pro112_route_hold.c"
 #include "../kernel/diagnostics/pro112_census.c"
+#include "../kernel/src/intel_boot_claim.c"
+#include "../kernel/src/drivers/intel_gfx.c"
 
 static struct ecam_boot_result boot = {
     .state=ECAM_ACTIVE, .adoptions=1, .invalidations=ECAM_BOOT_GRANULES
@@ -28,7 +30,7 @@ static struct srv_acpi_mcfg_allocation allocation = {
 };
 static struct acpi_ioapic_info apic = {.present=true, .address=0xfec00000, .id=2};
 static uint32_t regs[256], config[8 * 256 * 1024];
-static unsigned writes;
+static unsigned writes, maps;
 static uint64_t now;
 static bool emit;
 const struct ecam_boot_result *vmm_ecam_boot_result(void) { return &boot; }
@@ -36,12 +38,19 @@ uint64_t acpi_mcfg_allocation_count(void) { return 1; }
 const struct srv_acpi_mcfg_allocation *acpi_mcfg_allocation_at(uint64_t i) { return i ? NULL : &allocation; }
 const struct acpi_ioapic_info *acpi_ioapic(void) { return &apic; }
 const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t i) { (void)i; return NULL; }
-bool vmm_map_page(uint64_t a,uint64_t p,uint64_t f) { (void)a; (void)p; (void)f; assert(0); return false; }
+bool vmm_map_page(uint64_t a,uint64_t p,uint64_t f) {
+    assert(a == INTEL_GFX_MMIO_VIRTUAL + 4096*maps && p == 0xa0000000u + 4096*maps);
+    assert(f == (VMM_PAGE_WRITABLE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE));
+    maps++;
+    return true;
+}
 uint32_t ioapic_test_read(uint8_t reg) { return regs[reg]; }
 void ioapic_test_write(uint8_t reg,uint32_t value) { (void)reg; (void)value; assert(0); }
 bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) { return ++now; }
-void console_write(const char *s) { (void)s; }
+void console_write(const char *s) {
+    if (emit && !strncmp(s, "pro112-peer-usb:", 16)) fputs(s, stdout);
+}
 void console_printf(const char *fmt, ...) {
     if (!emit || !strncmp(fmt,"pro112-route:",13)) return;
     va_list ap;
@@ -58,6 +67,13 @@ void console_printf(const char *fmt, ...) {
 static uint32_t *space(unsigned rid) { return config + rid * 1024; }
 
 static void reset(void) {
+    memset(&intel_boot_state,0,sizeof intel_boot_state);
+    memset(&gpu,0,sizeof gpu);
+    init_ready=init_attempted=false;
+    maps=0;
+    first_error=NULL;
+    first_source=0;
+    usb_checked=false;
     memset(held_routes,0,sizeof held_routes);
     memset(pci_reservations,0,sizeof pci_reservations);
     memset(groups,0,sizeof groups);
@@ -77,7 +93,9 @@ static void reset(void) {
     device_count=23;
     ecam_available=true;
     ecam_virtual_base[0]=(uintptr_t)config;
-    devices[2]=(struct pci_device){.device=2,.vendor_id=0x8086,.device_id=0xd26};
+    devices[2]=(struct pci_device){.device=2,.vendor_id=0x8086,.device_id=0xd26,
+                                   .class_code=3,.revision=8,.bar={0xa0000004}};
+    space(0x10)[1]=7;
     for (unsigned i=0; i<COUNT; i++) {
         const struct peer *p=&peers[i];
         const struct observation *e=&expected[i];
@@ -125,10 +143,34 @@ static void fenced(void) {
 }
 
 int main(int argc,char **argv) {
+    /* Reproduce the original trial's unexpected legacy display path.
+     * Even setting existing bits is a write request and must poison the hold. */
+    fenced();
+    assert(intel_boot_select(INTEL_BOOT_LEGACY));
+    pci_write_config16(host_usb,4,6);
+    assert(usb_skipped && intact() && !lost);
+    assert(intel_gfx_init() && intel_boot_claimed_client()==INTEL_BOOT_LEGACY && maps==4);
+    assert(lost && space(0x10)[1]==7 && !pro112_hold_check(held_port,held_card,3));
+    assert(!strcmp(first_error,"pci") && first_source==0x10);
+    assert(!pro112_census(3) && writes==1 && space(0x200)[1]==0x08100402);
+    if (argc==1) puts("PASS reproduced legacy graphics Command rejection after xHCI, held=0");
+    fenced();
+    assert(intel_boot_select(INTEL_BOOT_LEGACY));
+    pci_write_config16(host_usb,4,6);
+    pro112_peer_after_usb();
+    assert(lost && !usb_checked && !strcmp(first_error,"display"));
+    fenced();
+    assert(intel_boot_select(INTEL_BOOT_BLOCKED));
+    pro112_peer_after_usb();
+    assert(lost && !usb_checked && !strcmp(first_error,"usb"));
     emit=argc==2 && !strcmp(argv[1],"--fixture");
     fenced();
+    assert(intel_boot_select(INTEL_BOOT_BLOCKED));
     pci_write_config16(host_usb,4,6);
     assert(usb_skipped && !lost && intact());
+    pro112_peer_after_usb();
+    assert(usb_checked && !first_error && !lost && !intel_boot_claimed_client());
+    assert(!intel_boot_select(INTEL_BOOT_LEGACY) && !intel_gfx_init() && !maps && intact());
     assert(pro112_hold_check(held_port,held_card,3));
     now=2816000;
     assert(pro112_census(3));
@@ -156,6 +198,8 @@ int main(int argc,char **argv) {
         fenced();
         space(peers[i].rid)[1]^=4;
         pci_write_config16(host_usb,4,6);
+        assert(intel_boot_select(INTEL_BOOT_BLOCKED));
+        pro112_peer_after_usb();
         if (!lost) (void)pro112_hold_check(held_port,held_card,3);
         assert(!pro112_census(3) && writes==1 && lost);
     }
@@ -167,6 +211,7 @@ int main(int argc,char **argv) {
             regs[16+2*i+bit/32]^=1u<<(bit%32);
             if (i==4 && bit==12) { assert(intact()); continue; } /* transient serial delivery */
             assert(!pro112_hold_command(held_card,&writes) && !writes);
+            assert(!strcmp(first_error,"input") && first_source==i);
             regs[16+2*i+bit/32]^=1u<<(bit%32);
             assert(!pro112_hold_command(held_card,&writes) && !writes);
         }

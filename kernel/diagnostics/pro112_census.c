@@ -220,6 +220,7 @@ bool pro112_census(unsigned phase) {
     if (!allowed || !capture(phase)) {
 #ifdef SRVROS_PRO112_PEERHOLD
         pro112_peer_fail();
+        pro112_peer_report_failure();
 #endif
         console_printf("pro112-census: refused phase=%u\n", (uint64_t)phase);
         return false;

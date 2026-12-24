@@ -7965,7 +7965,7 @@ build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/dia
 	$(CC) $(CFLAGS) -c $< -o $@
 build/tests/pro112-isolation$(HOST_EXE): tools/test_pro112_isolation.c build/tests/pro112-isolation.o
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -no-pie $^ -o $@
-build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
 test-pro112-peerhold: build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)

@@ -3573,6 +3573,11 @@ void kmain(void) {
     if (pro112_observe) intel_client=INTEL_BOOT_OBSERVER;
 #endif
     if(map62)intel_client=INTEL_BOOT_BLOCKED;
+#ifdef SRVROS_PRO112_PEERHOLD
+    /* The RAM diagnostic returns via the boot framebuffer. The legacy
+     * Intel initializer requests a PCI Command write even on a no-op. */
+    if (retina_ecam) intel_client=INTEL_BOOT_BLOCKED;
+#endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
@@ -4028,6 +4033,12 @@ void kmain(void) {
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
     xhci_init();
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (retina_ecam) {
+        extern void pro112_peer_after_usb(void);
+        pro112_peer_after_usb();
+    }
+#endif
     if(air_wifi) {
         air_wifi=xhci_wifi_home_ready();
         console_printf("air-edimax: adapter=%s\n",air_wifi?"ready":"unavailable");
