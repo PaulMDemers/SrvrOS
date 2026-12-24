@@ -5,14 +5,21 @@
 #include "../kernel/src/workspace_log.c"
 static struct item { char path[160];struct vfs_node node;unsigned char bytes[BOOTLOG_CAL5_CAPTURE_CAPACITY]; } files[64];
 static unsigned count,depth,writes,flushes,device_reads;
-static bool capacity_ok=true,extend_ok=true;
+static bool capacity_ok=true;
+#ifdef SRVROS_WORKSPACE_REAL_BOOTLOG
+#define SRVROS_BOOTLOG_HOST_TEST
+#include "../kernel/src/bootlog.c"
+void console_putc(char c) { bootlog_putc(c); }
+#else
+static bool extend_ok=true;
 static uint64_t snapshot_bytes=8;
 static bool lost_prefix;
 bool bootlog_extend_capture(void) { return extend_ok; }
 bool bootlog_extend_capture_to(uint64_t capacity) { assert(capacity==BOOTLOG_CAPTURE_CAPACITY || capacity==BOOTLOG_LARGE_CAPTURE_CAPACITY || capacity==BOOTLOG_FULL_CAPTURE_CAPACITY || capacity==BOOTLOG_EXTENDED_CAPTURE_CAPACITY || capacity==BOOTLOG_RADIO_CAPTURE_CAPACITY || capacity==BOOTLOG_CAL5_CAPTURE_CAPACITY);return extend_ok; }
+static const char *snapshot_fixture;
+#endif
 static unsigned expected_capacity=32;
 static bool mounted=true,io_ok=true,sync_ok=true,corrupt,open_file;
-static const char *snapshot_fixture;
 static uint64_t ticks=10,total=100,clock_us,save_tick_delay;
 static bool tracing,reference=true,power_enabled=true;
 static unsigned cost_reports;
@@ -77,6 +84,7 @@ void scheduler_snapshot(struct scheduler_stats *out) { assert(!depth);*out=(stru
 uint64_t timer_ticks(void) { return ticks; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 int64_t timer_realtime_us(void) { return 123456789; }
+#ifndef SRVROS_WORKSPACE_REAL_BOOTLOG
 uint64_t bootlog_total(void) { return total; }
 uint64_t bootlog_snapshot_lines(char *out,uint64_t capacity,uint64_t *seq) {
     if (!snapshot_fixture) return bootlog_snapshot(out,capacity,seq);
@@ -87,6 +95,7 @@ uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *seq) { assert(ca
     if(snapshot_bytes==8)memcpy(out,"test log",8);
     else for(uint64_t i=0;i<n;i++)out[i]=(char)((skip+i)%251);
     *seq=capacity>SRVROS_BOOTLOG_CAPACITY?snapshot_bytes+(lost_prefix?1:0):total;return n; }
+#endif
 void smc_status(struct srv_smc_status *out) { assert(!depth);*out=(struct srv_smc_status){.version=SRV_SMC_VERSION}; }
 static unsigned capture_starts,capture_stops;
 static bool capture_allowed;
@@ -108,6 +117,34 @@ void console_printf(const char *fmt,...) {
     total++;
 }
 void console_write(const char *text) { (void)text;total++; }
+#ifdef SRVROS_WORKSPACE_REAL_BOOTLOG
+/* Use the actual ring and workspace admission logic with the same bytes in
+ * each run. Only the timing of the 128 KiB reservation changes. */
+int main(int argc,char **argv) {
+    assert(argc==2);
+    bool early=!strcmp(argv[1],"early");
+    assert(early || !strcmp(argv[1],"late"));
+    static char input[BOOTLOG_CAPTURE_CAPACITY+1];
+    size_t n=fread(input,1,sizeof(input),stdin);
+    assert(n>BOOTLOG_DEFAULT_CAPACITY && n<=BOOTLOG_CAPTURE_CAPACITY && feof(stdin));
+    if(early)assert(bootlog_extend_capture());
+    for(size_t i=0;i<n;i++)bootlog_putc(input[i]);
+    assert(bootlog_total()==n);
+    if(!early) {
+        assert(bootlog_size()==BOOTLOG_DEFAULT_CAPACITY);
+        assert(!workspace_log_start_capture() && !enabled && !count && !writes && !flushes);
+        printf("PASS late reservation refused before workspace creation at %zu bytes\n",n);
+    } else {
+        assert(bootlog_size()==n);
+        assert(workspace_log_start_capture() && enabled && healthy && writes==1 && flushes==1);
+        struct item *boot=find(path);
+        assert(boot && boot->node.size==n && !memcmp(boot->bytes,input,n));
+        assert(workspace_log_stop() && !enabled && writes==2 && flushes==2);
+        printf("PASS early reservation, %zu bytes preserved through workspace start and exit\n",n);
+    }
+    return 0;
+}
+#else
 static void test_wifi_replug_continuation(void) {
     const uint64_t prefix=2147990;
     for(unsigned scenario=0;scenario<5;scenario++){
@@ -501,6 +538,8 @@ count=0;snapshot_bytes=8;
     puts("workspace-log-cadence: PASS original1000ticks/64KiB/two-slot bounds, delayed-write drift prevented, overrun skips catch-up, failure stops");
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount");
 }
+
+#endif
 
 void process_capture_write_snapshot(struct capture_write_snapshot *out) {*out=(struct capture_write_snapshot){0};}
 

@@ -11,6 +11,7 @@ from pro121_efi_report import FILES
 from pro121_publish_trial import publication
 
 VERSION = boot.PRO121_DAMAGE_VERSION
+EARLY = b'pro121-damage-log: early capacity=131072'
 HEADER = 'pro121-damage: complete=1 steps=1272 recorded=625 stress=4 device_reads=0 grants=0'
 
 
@@ -81,7 +82,18 @@ def damage(text):
                 cpu_readback=True, device_readbacks=0, gpu_visibility_verified=False, grants=0, flip_allowed=False)
 
 
+def verify_early(data):
+    lines = data.splitlines()
+    require(lines.count(EARLY) == 1 and b'srvros: entering kernel' in lines and
+            b'cmdline: ' in data and
+            lines.index(b'srvros: entering kernel') < lines.index(EARLY) and
+            data.index(EARLY) < data.index(b'cmdline: ') and
+            b'workspace-log: REFUSED' not in data, 'missing, late or invalid early capture')
+
+
 def replay_logs(session, logs, release):
+    for name in FILES:
+        verify_early(logs[name])
     cache = cache_replay(session, logs, release, publish=True, damage=True)
     return dict(damage(logs['exit.log'].decode()), cache=cache)
 

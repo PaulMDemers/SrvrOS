@@ -2543,6 +2543,15 @@ void kmain(void) {
         halt_forever();
     }
 #endif
+#ifdef SRVROS_PRO121_DAMAGE
+    /* The two sweeps report 1,272 rows before the workspace can open.
+     * Once the default ring wraps, start_policy must refuse the session. */
+    if(!bootlog_extend_capture()) {
+        console_write("pro121-damage-log: early capture refused, stopped before replay\n");
+        halt_forever();
+    }
+    console_printf("pro121-damage-log: early capacity=%u\n",(uint64_t)BOOTLOG_CAPTURE_CAPACITY);
+#endif
     bool ehci_keyboard_trial = cmdline_has_token(cmdline, "srvros.ehci=keyboard-trial");
     bool ehci_keyboard_monitor = cmdline_has_token(cmdline, "srvros.ehci=keyboard-monitor");
     bool ehci_trackpad_trial = cmdline_has_token(cmdline, "srvros.ehci=trackpad-trial");

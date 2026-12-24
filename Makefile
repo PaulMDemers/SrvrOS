@@ -11244,8 +11244,14 @@ test-pro121-publish: build/tests/pro121-publish$(HOST_EXE)
 	$(PYTHON) tools/test_pro121_publish.py
 build/tests/pro121-publish$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_PUBLISH
 build/tests/pro121-publish$(HOST_EXE): kernel/src/drivers/pro121_publish.h kernel/src/drivers/pro121_publish.inc
+build/tests/pro121-damage-log$(HOST_EXE): tools/test_workspace_log.c kernel/src/bootlog.c kernel/src/workspace_log.c kernel/include/srvros/bootlog.h kernel/include/srvros/workspace_log.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_WORKSPACE_REAL_BOOTLOG -I shared/include -I kernel/include $< -o $@
+.PHONY: test-pro121-damage-log
+test-pro121-damage-log: build/tests/pro121-damage-log$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_damage_log.py $<
 .PHONY: test-pro121-damage
-test-pro121-damage: build/tests/pro121-damage$(HOST_EXE)
+test-pro121-damage: build/tests/pro121-damage$(HOST_EXE) test-pro121-damage-log
 	$<
 	$(PYTHON) tools/test_pro121_damage.py
 build/tests/pro121-damage$(HOST_EXE): private CACHE_TEST_FLAGS := -DSRVROS_PRO121_CACHE_INVENTORY -DSRVROS_PRO121_PUBLISH -DSRVROS_PRO121_SELECT -DSRVROS_PRO121_BALANCED -DSRVROS_PRO121_PATHS -DSRVROS_PRO121_HYBRID -DSRVROS_PRO121_DAMAGE

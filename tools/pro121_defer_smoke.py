@@ -250,7 +250,12 @@ with tempfile.TemporaryDirectory() as tmp:
       if selective: proof['select_refused']=True
       if balanced: proof['balance_refused']=True
       if paths: proof['paths_refused']=True
-      if damage: proof['damage_refused']=True
+      if damage:
+       from pro121_damage_trial import verify_early
+       for name in ('boot.log','session-a.log','exit.log'):
+        verify_early(saved.read(session+'/'+name))
+       proof['damage_refused']=True
+       proof['early_log_verified']=True
       if hybrid: proof['hybrid_refused']=True
     if wide:
      from pro121_wide import measure

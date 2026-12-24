@@ -1322,3 +1322,26 @@ Replay the matching archived snapshots after the native return.
 ```sh
 python3 tools/pro121_damage_trial.py --replay SESSION_DIRECTORY RELEASE
 ```
+
+#### Damage replay startup log
+
+The initial release `540892cf10ac877a` reached the console with
+power metrics but produced no USB session. Its boot log used the
+default 65,536-byte ring until desktop admission. At that point
+`workspace_log_start_capture()` requests 131,072 bytes and refuses
+if any earlier output has been discarded. That refusal occurs before
+the directory is created. The automatic desktop exit path runs only
+after admission. The previous synthetic replay checked the final
+snapshot budget and missed this earlier boundary. Q35 skips the
+physical probe and its 1,272 timing records.
+
+The updated damage image reserves the same 131,072 bytes just after
+validating the recipe. All three snapshots must contain its early
+marker before the command line. Other profiles keep their existing
+budgets. Run `make test-pro121-damage-log test-workspace-log` to
+exercise the actual ring and workspace logger with in-memory storage.
+A simulated 94,209-byte transcript reproduced the refusal and zero
+file writes with late reservation. Early reservation preserved it
+byte for byte. Both outcomes also reproduced at exactly 131,072
+bytes. This is a demonstrated failure path. The missing physical
+session leaves the precise cause of that particular boot unconfirmed.
