@@ -10,6 +10,33 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Native PCI census returned · 24 December 2026
+
+Release `963854d190ffb5e2` from `e4c1a160f` recorded 16 enabled bus
+masters among 22 include-all functions, including Wi-Fi, xHCI and
+SATA. The three forward and reverse observations agreed before and
+after the VT-d sample and after USB startup. No message interrupt
+enable or pending transaction was seen. Five devices had no PCIe
+pending indicator. All 54 VT-d loads and both retirements completed.
+Translation and interrupt remapping remained disabled at the samples.
+Both error boundaries were unchanged. No WLAN attachment or grant.
+
+Ubuntu recovered with 21 masters, both storage paths, the expected
+driver, unchanged GRUB, clean exFAT, no pending entry and fallback
+`b9104e58fb899f42`. Four logs matched archive replay, all 436 previous
+files were unchanged. Three Linux interrupt numbers moved. Two hub
+children again failed native enumeration. No trial is pending.
+
+Same base and companion pins as below. Main `7ee349d83` was fetched
+and checked for overlap. Next scope is a private Pro peer hold using
+the existing PCI registry, I/O APIC holds, census, one-shot BCM4360
+Command fence and VT-d sample. Cover all 22 peers and 24 inputs
+across USB startup, preserve the serial route and verify the single
+expected Command change. Limit shared changes to gated kernel entry
+points, build, staging and receipt checks. Refuse drift, keep claims
+until reboot and preserve the fallback. Firmware handoff, old work,
+hardware isolation and independent recovery remain open.
+
 ### Physical VT-d inventory returned · 24 December 2026
 
 **The include-all unit has programmed table addresses with remapping
@@ -39,9 +66,7 @@ The private [PCI census](macbookpro11-2-bcm4360-reset-trial.md#private-pci-censu
 now checks the 22 include-all peers before and after the VT-d sample
 and after USB startup. The ordinary kernel excludes it. Host checks
 cover adopted ECAM access, interrupted reads and mixed receipts.
-Physical census results are pending. Ubuntu has 21 bus masters enabled
-on this unit, including the SATA and USB storage paths. The native
-settings still need measurement. No peer release, firmware exclusion,
+The subsequent return above records the native results. No peer release, firmware exclusion,
 retirement of inherited work or independent stall recovery is proven.
 Keep native takeover and internal Wi-Fi attachment disabled.
 
