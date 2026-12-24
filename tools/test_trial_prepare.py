@@ -58,6 +58,43 @@ class PrepareReturnTests(unittest.TestCase):
         with patch.object(prep, "inspect_host", return_value=sample):
             return prep.prepare(self.q, self.previous, self.root / "archive", self.run_root, False)
 
+    def test_reconstruct_both_efi_client_reports_from_serial(self):
+        import pro112_eficlients
+        from test_pro112_eficlients import log, RELEASE
+        receipt = json.loads(self.q.read_bytes())
+        manifest = receipt["manifest"]
+        manifest["sha256"][prep.boot.PRO112_EFI] = "a"*64
+        inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}
+        release = prep.boot.release_id(inputs, self.version)
+        manifest["release"] = release
+        digest = hashlib.sha256((json.dumps(manifest, indent=2) + "\n").encode()).hexdigest()
+        stage = dict(release=release, manifest=manifest, manifest_sha256=digest)
+        prep.write_json(self.root / "stage.json", stage)
+        receipt.update(stage)
+        text = log(False).replace(RELEASE, release) + "\ndeskhelp: page=retina-trial\n"
+        for case, result in receipt["cases"].items():
+            path = self.root / case / prep.RESULT
+            result.update(release=release, manifest_sha256=digest)
+            prep.write_json(path, result)
+            path.with_name(self.serial.name).write_text(text)
+            result["efi_clients"] = pro112_eficlients.vm(text, release)
+        prep.write_json(self.q, receipt)
+        self.assertEqual(prep.qualification(self.q), receipt)
+        for case in prep.CASES:
+            path = (self.root / case / prep.RESULT).with_name(self.serial.name)
+            path.write_text(text.replace("watchdog=1", "watchdog=2"))
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                prep.qualification(self.q)
+            path.write_text(text)
+        del receipt["cases"]["missing"]["efi_clients"]
+        prep.write_json(self.q, receipt)
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            prep.qualification(self.q)
+        path = (self.root / "missing" / prep.RESULT).with_name(self.serial.name)
+        path.write_text(log(False, legacy=True).replace(RELEASE, release))
+        with self.assertRaisesRegex(ValueError, "Mixed EFI"):
+            prep.qualification(self.q)
+
     def test_ram_broker_requires_both_original_serial_logs(self):
         import pro112_broker
         from test_pro112_broker import LOG

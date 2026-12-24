@@ -88,9 +88,15 @@ def qualification(path):
     for case in CASES:
         result = json.loads((path.parent / case / RESULT).read_bytes())
         validate_vm(case, result, staged)
+        require("efi_clients" not in result, "Unexpected inline EFI client proof")
         if boot.PRO112_EFI in files:
-            from pro112_efipci import vm
-            vm((path.parent / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace"), release)
+            serial = (path.parent / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace")
+            if "efi_clients" in receipt["cases"][case] or "pro112-efilinks:" in serial:
+                import pro112_eficlients
+                result["efi_clients"] = pro112_eficlients.vm(serial, release)
+            else:
+                import pro112_efipci
+                pro112_efipci.vm(serial, release)
         if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
             # Reconstruct the extra proof from the raw VM log. The generic
             # smoke result has only desktop and workspace fields.
@@ -103,6 +109,8 @@ def qualification(path):
             else:
                 result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
         require(result == receipt["cases"][case], f"Saved {case} VM result disagrees with qualification")
+    require(len({"efi_clients" in receipt["cases"][case] for case in CASES}) == 1,
+            "Mixed EFI client profiles")
     serial = path.parent / "present/build/review/hardware-grub-serial.log"
     require(retina_help_opened(serial.read_bytes().splitlines()),
             "Workspace-present VM did not record the opening Retina Help topic")
