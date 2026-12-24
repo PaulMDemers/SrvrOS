@@ -1,5 +1,8 @@
 """Balanced flush experiment, including order bias and malformed receipts."""
 import unittest
+from unittest.mock import patch
+
+import pro121_flip_evidence as report
 
 from pro121_balance_trial import VERSION, balanced, boot, compare, distribution
 from pro121_select_trial import selective
@@ -52,6 +55,24 @@ class Balance(unittest.TestCase):
         samples[1]['flush_us'] = 1000  # Still warm-up
         samples[2]['flush_us'] = 100
         self.assertEqual(compare(samples)['flush_us']['tile_minus_line']['min'], -85)
+
+    def test_offline_review(self):
+        cache = dict(wb_pages=8320, strict_uc_indices=[3, 6, 7], grants=0,
+                     gpu_visibility_verified=False, flip_allowed=False)
+        observed = dict(balanced(self.log), cache=cache)
+        args = ('session', {}, 'release')
+        with patch.object(report, 'balance_replay', return_value=observed):
+            receipt = {'balance': observed}
+            result = report.balance_evidence(*args, receipt)
+            self.assertFalse(result['continuous_exclusion_proven'])
+            self.assertEqual(len(result['pattern_totals']), 4)
+            with self.assertRaisesRegex(ValueError, 'receipt'):
+                report.balance_evidence(*args, {'balance': dict(observed, summary={})})
+            for key, value in [('warmup_pairs', 0), ('measured_pairs', 19), ('summary', {}),
+                               ('measurements', observed['measurements'][:-1]), ('device_readbacks', 1),
+                               ('gpu_visibility_verified', True), ('grants', 1), ('flip_allowed', True)]:
+                with self.subTest(key=key), patch.dict(observed, {key: value}), self.assertRaises(ValueError):
+                    report.balance_evidence(*args, receipt)
 
     def test_reject(self):
         with self.assertRaises(ValueError):

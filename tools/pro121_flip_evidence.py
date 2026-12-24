@@ -8,6 +8,7 @@ import re
 from bcm43602_inventory import inventory, isolation_observation
 from intel_display_capture import pro121_page, pro121_session
 from pro121_exclusion import coverage
+from pro121_balance_trial import replay_logs as balance_replay
 from pro121_cache_trial import replay_logs as cache_replay
 from pro121_held_trial import replay_logs as held_replay
 from pro121_publish_trial import replay_logs as publish_replay
@@ -25,6 +26,7 @@ CAPTURES = {
     'linear': ('e94df44528f72134', '76392b9050ea7135c2aff82d6c443ff463166a756fe847276a32ccc7febf1af9'),
     'cache': ('a5fd425aab55b9ec', 'f5aef3d8d7385922eb11d10d36f912de97da9631b23035a857cfb39a2e4d7381'),
     'publish': ('20b7a3f05bfc12c0', '4830e35fff2121dd55d53b48da164da251a5c823cda5628f36fe979d417c8de5'),
+    'balance': ('4b2de416729cf788', '0d7eff223ebf2189d60adfd2e419c83a10a00abe804278ca3e52092c7e44a97a'),
     'select': ('eb34a1772b059b4e', '419f0ab43319f65c68096b6a8cd40ee44d178e62a3ca85dfc1160588a34dd986'),
     'held': ('93420046c87e5a28', 'f1e8e8de60b70dae847379b948128eeddd9cbf048d0b75cd0c9ce4024b13f0a7'),
     'pat': ('eb7f90cfdd1a7c34', '8f3396147a1e9ea6217c68f58f38977c97ec38e01cfc5113eea5add210ffe9b5'),
@@ -32,7 +34,8 @@ CAPTURES = {
 }
 
 
-PAIR_PROFILES = ('fourth', 'cache', 'publish', 'select', 'held', 'pat')
+PASSIVE_PROFILES = ('cache', 'publish', 'select', 'balance')
+PAIR_PROFILES = ('fourth', *PASSIVE_PROFILES, 'held', 'pat')
 
 
 def validate_logs(session, logs, hashes, release, digest):
@@ -141,17 +144,31 @@ def publication_summary(observed):
     return dict(observed, pattern_totals=totals, continuous_exclusion_proven=False)
 
 
-def select_evidence(session, logs, release, receipt):
-    observed = select_replay(session, logs, release)
-    if observed != receipt.get('select'):
+def flush_summary(observed, saved, expected_steps):
+    if observed != saved:
         raise ValueError('selective receipt disagrees with archived observations')
     baseline = publication_summary(dict(observed['baseline'], cache=observed['cache']))
-    runs = observed['measurements']
-    n = len(CASES)
     if (not observed['cpu_readback'] or observed['device_readbacks'] or
             observed['gpu_visibility_verified'] or observed['grants'] or observed['flip_allowed']
-            or len(runs) != 2*n):
+            or len(observed['measurements']) != expected_steps):
         raise ValueError('outside the selective CPU flush contract')
+    return dict(observed, pattern_totals=baseline['pattern_totals'], continuous_exclusion_proven=False)
+
+
+def balance_evidence(session, logs, release, receipt):
+    observed = balance_replay(session, logs, release)
+    result = flush_summary(observed, receipt.get('balance'), 378)
+    if (result['warmup_pairs'] != 1 or result['measured_pairs'] != 20 or
+            set(result['summary']) != set(CASES)):
+        raise ValueError('unexpected alternating comparison coverage')
+    return result
+
+
+def select_evidence(session, logs, release, receipt):
+    observed = select_replay(session, logs, release)
+    n = len(CASES)
+    result = flush_summary(observed, receipt.get('select'), 2*n)
+    runs = observed['measurements']
     # One sample per policy. Retain signed differences, including regressions.
     pairs = []
     for i, case in enumerate(CASES):
@@ -165,8 +182,7 @@ def select_evidence(session, logs, release, receipt):
                           fewer_lines=tile['flushed']-line['flushed'],
                           tile_minus_line_flush_us=tile['flush_us']-line['flush_us'],
                           tile_minus_line_update_us=tile['update_us']-line['update_us']))
-    return dict(observed, pattern_totals=baseline['pattern_totals'], comparisons=pairs,
-                continuous_exclusion_proven=False)
+    return dict(result, comparisons=pairs)
 
 
 def held_evidence(session, logs, release, receipt, *, pat=False):
@@ -271,7 +287,7 @@ def slot_evidence(text, profile):
                  'checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0',
                  'pro121-private: phase=6 reason=0 created=6 scans=2 verified=6 released=6 '
                  'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
-    if profile in ('cache', 'publish', 'select'):
+    if profile in PASSIVE_PROFILES:
         expected.append('pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0')
     elif held:
         expected.append('pro121-held: result=1 points=5 returned=6 ring=1 sealed=1 bound=0 retire=0 grants=0')
@@ -299,8 +315,9 @@ def audit(root):
         boots.add(boot)
         if profile == 'fourth':
             evidence = desktop_evidence(logs['exit.log'].decode(), release)
-        elif profile in ('cache', 'publish', 'select'):
-            decode = {'cache': cache_evidence, 'publish': publish_evidence, 'select': select_evidence}[profile]
+        elif profile in PASSIVE_PROFILES:
+            decode = {'cache': cache_evidence, 'publish': publish_evidence,
+                      'select': select_evidence, 'balance': balance_evidence}[profile]
             evidence = decode(session, logs, release, receipt)
             evidence['peer_review'] = peer_evidence(logs['exit.log'].decode(), release)
         elif profile in ('held', 'pat'):

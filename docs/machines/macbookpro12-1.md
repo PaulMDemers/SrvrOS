@@ -13940,3 +13940,27 @@ The one-shot launcher reuses the archived `eb34a1772b059b4e` diagnostic
 slot only after its checks pass. After Ubuntu returns run collect.py in
 the new folder and replay the matching session. No GPU wake, binding,
 display programming or change to the previous safeguards.
+
+### 2026-12-23 · Alternating flush measurements returned
+
+Release `4b2de416729cf788` produced one USB session
+`00066358cdc67ce5-00` on 8ADF-57E0. All three snapshots were cumulative.
+The final 72,208 bytes replayed exactly against the receipt. The only
+prior workspace file changed was `.srvros/meta`. Help completed its
+15-second dwell and exited safely despite the existing svscan warning.
+Ubuntu returned with a new boot ID. EFI, menu, trial and both standard
+payloads verified. Direct inspection confirmed empty next_entry despite
+the unprivileged GRUB disk lookup warning.
+
+The [balanced timing results](macbookpro12-1-flip-evidence.md#native-alternating-flush-result)
+cover 378 successful CPU checks after twelve baseline passes. Both
+orders favored selective flushing for all six partial-update cases.
+Median paired CPU update savings were 124 µs on drag, 92 µs during
+reversal and 97 µs for catch-up. The controls showed no consistent win.
+Compare against whole-tile tracking and copying before adopting a
+policy. The current figures only isolate the flush choice.
+
+All six allocations returned without GPU binding, wake, mapping writes,
+reset, hardware retirement or flips. Both samples showed translation
+off and the SSD engines running without commands in flight. Wi-Fi stayed
+fenced. The eleven-boot offline review remains blocked with zero grants.

@@ -119,8 +119,8 @@ class ArchiveTests(unittest.TestCase):
         cache = [header, *runs, scans[0], *runs, scans[1], *release,
                  'pro121-cache: result=1 ring=1 sealed=1 wake=0 writes=0 grants=0']
         both = report.slot_evidence('\n'.join(cache), 'cache')
-        self.assertEqual(report.slot_evidence('\n'.join(cache), 'publish'), both)
-        self.assertEqual(report.slot_evidence('\n'.join(cache), 'select'), both)
+        for profile in ('publish', 'select', 'balance'):
+            self.assertEqual(report.slot_evidence('\n'.join(cache), profile), both)
         self.assertEqual([s['cpu_wb_runs'] for s in both], [[0, 1, 2], [3, 4, 5]])
         self.assertEqual([s['retirement_samples_after_release'] for s in fourth], [2, 2])
         for slot in fourth+both:

@@ -15,7 +15,7 @@ python3 tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 make test-pro121-private-desktop
 ```
 
-The ten-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
+The eleven-boot [offline review](../../tools/pro121_flip_evidence.py) checks the launch
 and return records, distinct sessions and return boot IDs, workspace hashes,
 cumulative snapshot boundaries and pinned exit digests. It replays the
 existing decoders against the same bytes. Success means that the archived
@@ -24,6 +24,7 @@ host test needs no archives and cannot supply hardware evidence.
 
 | Archive | Physical observation | Limit |
 | --- | --- | --- |
+| `balance-4b2de416729cf788`, session `00066358cdc67ce5-00` | [Alternating measurements](#native-alternating-flush-result) on both buffers. Selective flushing won every partial-update pair. | One synthetic workload on one boot. No device readback. |
 | `select-eb34a1772b059b4e`, session `0006635858a22403-00` | [Nine paired flush measurements](#native-selective-flush-result) across both private buffers. All CPU checks passed. | Fixed order, one sample per policy and case. No device readback. |
 | `publish-20b7a3f05bfc12c0`, session `00066358113397a5-00` | [Two patterns per private buffer](#native-cpu-publication-result). All 4,000 primary entries carried low bits 0x001. | CPU readback only. No GPU binding or display readback. |
 | `pat-eb7f90cfdd1a7c34`, session `0006635713f0e927-00` | [Eight graphics PAT reads](#broadwell-graphics-pat-observation) matched both documented default words across the held reader survey. | Disabled blitter. No proof of active scanout policy or cache visibility. |
@@ -965,3 +966,55 @@ python3 tools/pro121_defer_smoke.py "$release" --balance
 After collection use
 `python3 tools/pro121_balance_trial.py --replay SESSION_DIRECTORY RELEASE`.
 The earlier single-pair recipe retains its separate decoder.
+
+### Native alternating flush result
+
+Release `4b2de416729cf788` passed all twelve baseline checks and 378
+updates. Excluding the warm-up left 20 comparisons per case. Selective
+flushing reduced both flush time and CPU update time in every one of
+the 120 partial-update pairs. The unchanged and full-image controls
+showed no consistent advantage.
+
+All times are in µs. The first two values are policy medians. Savings
+are the median of the paired differences with the observed range in
+parentheses. The order column splits median flush savings by which
+policy ran first. The update spans marking through the final fence.
+Readback took another 19,722 to 20,157 µs and is excluded.
+
+| Case | Tile flush | Line flush | Flush savings | Tiles first / lines first | Update savings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cursor | 24 | 12 | 12 (11 to 13) | 12 / 12 | 12 (11 to 13) |
+| Cursor edges | 32 | 14 | 17 (16 to 18) | 17.5 / 17 | 17 (16 to 18) |
+| Seams | 35.5 | 14 | 21 (20 to 22) | 20.5 / 22 | 21 (19 to 22) |
+| Drag | 1,817 | 1,693 | 124 (120 to 129) | 123.5 / 124 | 124 (114 to 133) |
+| Reversal | 1,835 | 1,744 | 91 (89 to 95) | 91 / 92 | 92 (82 to 98) |
+| Catch-up | 1,881 | 1,784 | 97 (94 to 99) | 97 / 97 | 97 (88 to 101) |
+| Unchanged | 10 | 10 | 0 (−1 to 1) | 0 / 0 | 0 (−1 to 1) |
+| Full | 6,868 | 6,869 | −0.5 (−3 to 3) | −0.5 / −0.5 | −0.5 (−12 to 13) |
+| Full catch-up | 6,866 | 6,865.5 | 0 (−1 to 1) | 0 / 0 | 1 (−17 to 8) |
+
+The drag flush saved at least 120 µs across these samples. Its p95
+fell from 1,819 to 1,695 µs. The median paired update saving was
+124 µs. The earlier single comparison showed a 252 µs difference,
+including a 126 µs marking difference. Here the median paired marking
+difference was zero in all nine cases. The two order medians for flush
+savings differed by at most 1.5 µs. Across all three controls no paired
+flush difference exceeded 3 µs in magnitude.
+
+Both policies track and store the same dirty lines. To measure the net
+benefit, compare the full cost against the shared Broadwell
+[`bdw_surface_update`](../../kernel/include/srvros/intel_bdw_surface.h)
+path using tile-only tracking and whole-tile copies. These timings
+do not include a live compositor, display fetch or a hardware flip.
+
+The passive CPU checkpoints were 9,685,141 µs apart. Four GGTT walks
+reported no drift. The 64 KiB ring remained sealed, all six allocations
+returned and neither private buffer was bound. Both DMA samples
+preceded allocation. Device visibility, hardware reader retirement
+and continuous exclusion remain unverified.
+
+```sh
+python3 tools/pro121_balance_trial.py --replay \
+  ../hardware-macbookpro12-1/balance-4b2de416729cf788/session-00066358cdc67ce5-00 \
+  4b2de416729cf788
+```
