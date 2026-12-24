@@ -5,6 +5,7 @@ import re
 import stat
 
 import srvpkg
+import srvpkg_policy
 from srvpkg import exact, hex_string, integer, require
 
 
@@ -76,12 +77,18 @@ def check_policy(data):
 
 def read_pins(directory):
     require(not directory.is_symlink(), f"unexpected link to {directory}")
-    key = read_optional(directory / PUBLISHER, 65)
+    key = read_optional(directory / PUBLISHER, srvpkg_policy.LIMIT)
     policy = read_optional(directory / POLICY, 272 + 4096 + 16)
     if key is None:
         require(policy is None, f"{POLICY} requires {PUBLISHER}")
         return {}
-    require(re.fullmatch(b"[0-9a-f]{64}\n?", key), f"{PUBLISHER} must be a 64-digit lowercase hex public key")
+    if key.startswith(srvpkg_policy.PREFIX):
+        try:
+            srvpkg_policy.Policy(key, "system")
+        except ValueError as error:
+            raise ValueError(f"invalid {PUBLISHER}: {error}") from error
+    else:
+        require(re.fullmatch(b"[0-9a-f]{64}\\n?", key), f"{PUBLISHER} must be a 64-digit lowercase hex public key")
     if policy is None:
         return {PUBLISHER: key}
     try:

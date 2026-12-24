@@ -1,5 +1,56 @@
 # MacBookAir6,1 — local bring-up
 
+## Modern GCC
+
+On December 24, 2026 the clean offline Q35/KVM run built GCC 14.4.0
+inside one SrvrOS session. Code revisions were SrvrOS `187899183` on
+`a7f16849e`, Ports `6559d7ab7` on `51ae0ce1b`, Apps `6815962d0` and
+Widgets `290014624`. See the [bootstrap profile](../../ports/srvros/gcc14/PORT.md)
+and [guest harness](../../tools/gcc14_smoke.py). This is a compiler test
+only. No physical media or installed OS was changed.
+
+The older live kernel's 65,536-page ceiling prevented the build. The
+test used a disposable copy of the previous `aa65de743` guest-built USB
+image with its original initramfs and a host-built `a7f16849e` kernel
+compiled with SRVROS_SELFHOST. The read-only test image SHA-256 is
+`25a1deeef8fdb273e67074504584414f5e034d75dcdaf8dba4b0c1628b5d9921`.
+Use a kernel with growable page tracking and 4 GiB of guest RAM.
+
+The host verified and selected GCC and Binutils release sources and
+staged the recipes, the host-built SrvrOS Clang 14 seed and SDK, plus
+previously guest-built tools and libraries. The new volume had no GCC
+objects, binaries, generated tables or build directory. From the Linux
+checkout on this machine, repeat the automated test with a fresh
+output directory.
+
+```sh
+w=.local/devkit/modern
+v=.local/devkit/native-development/verified
+tools/host-env.sh make -j2 build/clang/clang++ srvros-sysroot
+tools/host-env.sh python3 -Bu tools/gcc14_smoke.py --kvm \
+    --math "$v/workspace/work.exfat" "$w/current.img" \
+    .local/devkit/gnu-native/boot3/work.exfat "$w/gcc-14.4.0.tar.xz" "$w/replay-run"
+```
+
+The guest ran the generators, split the 2,246 recognizer functions
+across eight units, compiled both front ends, rebuilt GNU ld for
+the large links and built the SrvrOS drivers. The developer allocator
+now accepts 256 exit handlers because the 16-entry table overflowed
+during GCC startup. The ordinary allocator retains its previous limit.
+
+- The clean run took about 64 minutes. It produced a 54,851,666-byte
+  cc1 and a 58,400,895-byte cc1plus.
+- Both boots compiled and ran the C17 and C++17 probes at -O2 with
+  GCC14_C_42, GCC14_CXX_42 and GCC14_NATIVE_OK. Both guest checks
+  reported 5,472 files and zero leaks, FAT discrepancies or errors.
+  Host fsck.exfat -n was clean. Logs and the resulting disk are under
+  `.local/devkit/modern/clean`. The local `.local/devkit/modern/run`
+  launcher uses a snapshot of that disk.
+- Host checks passed for the legacy GCC driver and GNU tools, the new
+  release profile, test-devkit-libc, test-portkit and check-docs.
+- GCC 4.2.4 is still the TinyCC bootstrap. GCC 14 uses a C++17-capable
+  seed and has no full libstdc++ build or GCC-to-GCC rebuild yet.
+
 ## Native GNU compiler bootstrap
 
 Branch `device/macbookair6-1/gnu-bootstrap` starts at `c36849b3f` with
