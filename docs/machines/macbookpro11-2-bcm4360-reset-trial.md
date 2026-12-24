@@ -1227,12 +1227,69 @@ No new register access, controller action or memory release.
   the submitted entries against completed control stages, normal
   transfers and still-live requests. Keep all pages pinned on failure.
 * Replay the [event check](../../tools/pro112_usb_events.py) with
-  `--payloads ARCHIVE RUN` and the peer comparison. Physical event
-  verification is pending. The last checkpoint precedes exit log
+  `--payloads ARCHIVE RUN` and the peer comparison. The last checkpoint precedes exit log
   writes. Matching events cannot distinguish an old reply reusing
   an identical ring address, prove actual fetch bounds, retire
   earlier firmware work or establish controller halt. Hardware
   containment, independent escape and full reset remain open.
+
+#### USB event return and idle interval · 24 December 2026
+
+Release `4a2f026ff4f609e9` from `450550f11` matched the driver's
+consumed events and its outstanding request state at both checks.
+
+| Observation | Before logging | After window log |
+| --- | ---: | ---: |
+| Events consumed | 1003 | 8096 |
+| Command completions | 23 | 23 |
+| Port events | 9 | 9 |
+| Completed control requests | 851 | 916 |
+| Control requests with data | 834 | 899 |
+| Additional short data events | 2 | 2 |
+| Completed bulk transfers | 118 | 7146 |
+| Logger IN / OUT completions | 73 / 37 | 5589 / 1549 |
+| Outstanding keyboard / trackpad | 0 / 0 | 1 / 1 |
+
+The 7225 additional transfer entries reconcile to 7028 logger
+transfers, 65 three-stage control requests and two input requests
+with no matching reply yet. Neither snapshot had a pending command,
+hub request or bulk transfer. Slot 3 ports 1 and 2 still failed child
+enumeration. These aggregate counts do not assign a short transfer
+to a particular child.
+
+The single Wi-Fi Command change held through 3261087 µs. The five
+CPU0 checks found no other dispatch through 124 timer and 306 vector
+128 entries. Both remapper windows retired before the fence. The
+63 pages, 14 rings, 22 claims and 24 masked inputs matched. Four
+logs, 460 previous files, the installed releases, Ubuntu binding
+and one-shot cleanup verified.
+
+**Next private question.** Can this unattended RAM path pause its USB
+work without losing the return log? Run `make test-pro112-usbidle`
+and qualify the dedicated build with `SRVROS_PRO112_USBIDLE=1`. Keep
+enumeration intact. With a matching pool and slot 2 logger, omit the
+background input and hub worker. The [private gate](../../kernel/diagnostics/pro112_usb_idle.inc)
+checks the software owner, ring, index, length and buffer before a
+logger doorbell. Reject other doorbells after enumeration. Input
+polling remains off for this diagnostic only. No manual interaction
+is required in the guest.
+
+After the window log, close logger admission for five bounded 10 ms
+delays. Check six times for no owners, no tracked requests and no
+unread event at the current ring head. Require an unchanged event
+count, timer progress and a total interval between 50 and 150 ms.
+Exercise a separate, unpublished revoked image. Verify the empty bus
+context page, absent leaves, no interrupts and every unused word.
+Recheck the original model and retain all pinned frames. Reopen only
+the logger path to save the exit record and unmount. A mismatch
+refuses the result. Never reclaim or publish either image.
+
+Replay the [idle verifier](../../tools/pro112_usb_idle.py) with
+`--payloads ARCHIVE RUN` and the peer comparison. Physical verification
+is pending. The observations cover the software path through the
+pause. They cannot establish a halted controller, drained hardware
+writes, firmware exclusion, isolation through reset or an independent
+exit. The existing one-write fence remains the only PCI change.
 
 #### Ubuntu peer inventory and reset scope
 

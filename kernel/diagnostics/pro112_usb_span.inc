@@ -202,7 +202,14 @@ static void span_transfer(const struct xhci_trb *ring,uint64_t address,uint64_t 
     usb_trace.failure=3;
 }
 
+#ifdef SRVROS_PRO112_USBIDLE
+#include "pro112_usb_idle.inc"
+#endif
+
 bool pro112_usb_submissions(unsigned phase) {
+#ifdef SRVROS_PRO112_USBIDLE
+    bool idle_ok=phase==0 || (phase==1 && idle_interval());
+#endif
     static uint64_t prior_in,prior_out;
     uint64_t flags=event_irq_save();
     bool ok=usb_trace.base && !usb_trace.failure && phase==usb_trace.next && phase<2 &&
@@ -219,6 +226,11 @@ bool pro112_usb_submissions(unsigned phase) {
     bool matched=event_snapshot(&totals);
     if (!matched) event_refuse(8,0,0,0);
     ok=ok && matched;
+#ifdef SRVROS_PRO112_USBIDLE
+    ok=ok && idle_ok && logger_window.logger && !logger_window.fault &&
+        !xhci_poll_worker_started && !totals.hub && !totals.keyboard && !totals.pad &&
+        !totals.input && (phase || !logger_window.bells);
+#endif
 #endif
     if (ok) {
         prior_in=usb_trace.logger_in;
@@ -228,6 +240,9 @@ bool pro112_usb_submissions(unsigned phase) {
     uint64_t commands=usb_trace.commands, transfers=usb_trace.transfers, wraps=usb_trace.wraps;
     event_irq_restore(flags);
 #ifdef SRVROS_PRO112_USBEVENTS
+#ifdef SRVROS_PRO112_USBIDLE
+    idle_report(phase,ok);
+#endif
     event_report(phase,&totals,ok);
 #endif
     if (!ok) {

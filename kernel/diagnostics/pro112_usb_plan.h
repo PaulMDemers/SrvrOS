@@ -8,6 +8,9 @@
 uint64_t pro112_usb_issued(uint64_t *pages);
 bool pro112_usb_submissions(unsigned phase);
 #endif
+#ifdef SRVROS_PRO112_USBIDLE
+bool pro112_usb_revocation_model(void);
+#endif
 void pro112_usb_begin(void);
 uint64_t pro112_usb_pages(uint64_t count);
 void pro112_usb_drop(uint64_t address, uint64_t count);

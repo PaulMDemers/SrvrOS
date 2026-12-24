@@ -35,6 +35,9 @@ static void push_bulk(struct xhci_device *d,unsigned in) {
                        .control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
     uint64_t ptr=ring_push(ep->ring,ep->ring_phys,&ep->enqueue,&ep->cycle,&t);
 #ifdef SRVROS_PRO112_USBEVENTS
+#ifdef SRVROS_PRO112_USBIDLE
+    idle_fixture_submit(d,in,ptr);
+#endif
     transfer_reply(d->slot_id,ep->dci,ptr,1,0);
 #else
     (void)ptr;
@@ -145,6 +148,9 @@ static void faults(void) {
 int main(int argc,char **argv) {
     assert(argc==2);
     fixture=!strcmp(argv[1],"--fixture");
+#ifdef SRVROS_PRO112_USBIDLE
+    scenario=argv[1];
+#endif
     if (!strcmp(argv[1],"low")) offered=0xfff000;
     if (!strcmp(argv[1],"high")) offered=0x7af7a000-127*4096;
     struct pci_device pci={.vendor_id=0x8086,.device_id=0x8c31,.device=20};
@@ -166,7 +172,9 @@ int main(int argc,char **argv) {
     populate();
     assert(usb_trace.count==14 && usb_trace.slots==8);
     if (!fixture) faults();
-#ifdef SRVROS_PRO112_USBEVENTS
+#ifdef SRVROS_PRO112_USBIDLE
+    idle_fixture_begin();
+#elif defined(SRVROS_PRO112_USBEVENTS)
     struct xhci_device *input=&xhci.devices[6],*hub=&xhci.devices[2];
     input_request(input,true);
     input_request(input,false);
@@ -177,15 +185,18 @@ int main(int argc,char **argv) {
     assert(accepted==1 && !refused);
     for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
     assert(usb_trace.wraps==2);
-#ifdef SRVROS_PRO112_USBEVENTS
+#if defined(SRVROS_PRO112_USBEVENTS) && !defined(SRVROS_PRO112_USBIDLE)
     transfer_reply(7,3,input->trackpad.trb,13,4);
     input->trackpad.pending=false;
     transfer_reply(3,1,hub->control_td[2],1,0);
     hub->control_pending=hub->hub_status_pending=false;
 #endif
     pro112_usb_check(1);
+#ifdef SRVROS_PRO112_USBIDLE
+    if (!idle_fixture_end()) return 0;
+#endif
     assert(accepted==2 && !refused);
-#ifdef SRVROS_PRO112_USBEVENTS
+#if defined(SRVROS_PRO112_USBEVENTS) && !defined(SRVROS_PRO112_USBIDLE)
     struct xhci_trb duplicate=reply(32,7,3,input->trackpad.trb,13,4);
     event_observe(&duplicate);
     assert(event_trace.fault==6);

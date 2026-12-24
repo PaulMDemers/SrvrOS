@@ -998,7 +998,13 @@ static void rt_write64(uint64_t offset, uint64_t value) {
     mmio_write64(xhci.rt_base + offset, value);
 }
 
+#ifdef SRVROS_PRO112_USBIDLE
+static bool idle_doorbell(uint64_t index,uint32_t value);
+#endif
 static void db_write32(uint64_t index, uint32_t value) {
+#ifdef SRVROS_PRO112_USBIDLE
+    if (!idle_doorbell(index,value)) return;
+#endif
 #ifdef SRVROS_TRANSLATED_STORAGE
     if (!controller_ready(xhci.pci,DMA_RUNNING)) {
         dma_domain_quarantine(binding.domain);
@@ -5020,6 +5026,9 @@ static void enumerate_connected_ports(void) {
         (void)enumerate_port(i);
     }
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
+#ifdef SRVROS_PRO112_USBIDLE
+        if (idle_reserve()) return;
+#endif
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid", xhci_poll_worker, 0, xhci_io_service_ready);
         if (!xhci_poll_worker_started) {
             console_write("xhci: hid poll worker failed\n");

@@ -32,7 +32,8 @@ def translation(rows):
 
 
 def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=False, usbplan=False,
-           usbspan=False, irqquiet=False, usbevents=False):
+           usbspan=False, irqquiet=False, usbevents=False, usbidle=False):
+    require(not usbidle or usbevents, "USB idle interval requires event accounting")
     require(not usbevents or irqquiet, "USB events require interrupt checkpoints")
     require(not irqquiet or usbspan, "interrupt checkpoints require USB submissions")
     require(not usbspan or usbplan, "USB submission check requires a USB plan")
@@ -45,6 +46,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     baseline = pro112_wlan.verify(boot, final)
     done = SAMPLED if sample else DONE
     for log in (boot, final):
+        require(("pro112-usbidle:" in log) == usbidle, "unexpected USB idle profile")
         require(("pro112-usbevents:" in log) == usbevents, "unexpected USB event profile")
         require(("pro112-irqquiet:" in log) == irqquiet and ("pro112-serial:" in log) == irqquiet,
                 "unexpected interrupt profile")
@@ -108,6 +110,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if usbevents:
         from pro112_usb_events import receipts as event_receipts
         report["usb_events"] = event_receipts(boot, final, report["usb_submissions"])
+    if usbidle:
+        from pro112_usb_idle import receipts as idle_receipts
+        report["usb_idle"] = idle_receipts(boot, final, report)
     return report
 
 

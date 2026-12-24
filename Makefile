@@ -8022,6 +8022,33 @@ test-pro112-usbevents: build/tests/pro112-usbevents$(HOST_EXE) test-pro112-irqqu
 	$< high
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_events.py
 
+.PHONY: pro112-usbidle test-pro112-usbidle
+build/pro112-usbidle/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -c $< -o $@
+build/pro112-usbidle/plan.o: kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -c $< -o $@
+-include build/pro112-usbidle/xhci.d build/pro112-usbidle/plan.d
+pro112-usbidle: build/pro112-usbidle/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbidle/srvros.elf: $(PRO112_IRQQUIET_OBJ) build/pro112-usbidle/xhci.o build/pro112-usbidle/plan.o $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbidle$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc tools/test_pro112_usb_idle.inc tools/test_pro112_usb_events.inc kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbidle$(HOST_EXE).d
+test-pro112-usbidle: build/tests/pro112-usbidle$(HOST_EXE) test-pro112-usbevents
+	$< normal
+	$< low
+	$< high
+	$< blocked
+	$< timer
+	$< head
+	$< stalled
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_idle.py
+
 build/tests/pro112-irqquiet$(HOST_EXE): tools/test_pro112_peer_hold.c tools/test_pro112_irq_quiet.inc kernel/diagnostics/pro112_irq_quiet.c kernel/diagnostics/pro112_irq_quiet.h kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@

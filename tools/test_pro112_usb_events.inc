@@ -17,6 +17,9 @@ static void transfer_reply(unsigned slot,unsigned dci,uint64_t p,unsigned cc,uns
     deliver(reply(32,slot,dci,p,cc,left));
 }
 
+#ifdef SRVROS_PRO112_USBIDLE
+#include "test_pro112_usb_idle.inc"
+#else
 static void input_request(struct xhci_device *d,bool pad) {
     struct xhci_trackpad_endpoint *t=&d->trackpad;
     struct xhci_trb trb={.control=1u<<10|XHCI_TRB_IOC|XHCI_TRB_ISP,.status=16,
@@ -102,3 +105,4 @@ static void event_faults(void) {
         event_trace=saved; /* Test reset only. */
     }
 }
+#endif

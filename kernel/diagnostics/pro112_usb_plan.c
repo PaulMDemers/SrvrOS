@@ -83,14 +83,17 @@ static bool retained(uint64_t address, uint64_t count) {
     return true;
 }
 
-static unsigned construct(void) {
+static unsigned construct(uint64_t *arena) {
     const struct vtd_requester usb = {.source=RID, .domain=1};
     const struct vtd_range span = {.source=RID, .mapping={
         .physical=plan.base, .iova=plan.base, .bytes=plan.pages*PAGE, .direction=DMA_BIDIRECTIONAL}};
     const struct vtd_layout layout = {
-        .arena=image, .physical=MODEL_BASE, .pages=TABLES, .physical_bits=39,
+        .arena=arena, .physical=MODEL_BASE, .pages=TABLES, .physical_bits=39,
         .devices=&usb, .device_count=1, .ranges=&span, .range_count=1
     };
+#ifdef SRVROS_PRO112_USBIDLE
+    if (arena!=image) return vtd_legacy_revoked(&layout,RID);
+#endif
     return vtd_legacy_build(&layout);
 }
 
@@ -134,6 +137,20 @@ static bool exact_image(void) {
     return true;
 }
 
+#ifdef SRVROS_PRO112_USBIDLE
+/* Reconstruct the expected revoked view in separate never-published
+ * scratch space. Only the root link to the empty bus page survives. */
+bool pro112_usb_revocation_model(void) {
+    static uint64_t revoked[TABLES*WORDS] __attribute__((aligned(4096)));
+    static bool attempted;
+    if (attempted || plan.failed || plan.next!=1 || plan.pages!=63 || !exact_image()) return false;
+    attempted=true;
+    if (construct(revoked)!=plan.tables || revoked[0]!=((MODEL_BASE+4*PAGE)|1)) return false;
+    for (unsigned i=1;i<TABLES*WORDS;i++) if (revoked[i]) return false;
+    return exact_image() && pmm_frames_have_tag(plan.base,CAPACITY,PMM_FRAME_DMA_PINNED);
+}
+#endif
+
 void pro112_usb_check(unsigned phase) {
     plan.visited = 0;
     for (unsigned i=0; i<CAPACITY; i++) plan.seen[i] = false;
@@ -142,7 +159,7 @@ void pro112_usb_check(unsigned phase) {
         plan.pages >= 28 && plan.pages <= CAPACITY &&
         pmm_frames_have_tag(plan.base, CAPACITY, PMM_FRAME_DMA_PINNED) &&
         pro112_usb_retained(retained) && plan.visited == plan.pages;
-    if (ok && !phase) plan.tables = construct();
+    if (ok && !phase) plan.tables = construct(image);
 #ifdef SRVROS_PRO112_USBSPAN
     ok = ok && plan.pages == 63 && pro112_usb_submissions(phase);
 #endif

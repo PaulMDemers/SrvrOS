@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### USB completion matching passed · 24 December 2026
+
+Release `4a2f026ff4f609e9` from `450550f11` reconciled all 8096
+consumed events through the final check. All 7028 additional logger
+requests completed. The keyboard and trackpad each had one live
+request. Four logs, 460 prior files, both releases, Ubuntu binding
+and one-shot cleanup verified. Controller halt, prior work retirement,
+hardware isolation and independent recovery remain open.
+
+Next scope is a private unattended RAM build with the xHCI background
+worker withheld after enumeration. Limit subsequent doorbells to the
+logger and close those during a timed observation. Require an empty
+event head and no tracked requests, exercise a separate unpublished
+revocation image and retain every page. Preserve exit logging, the
+one Command fence and the Ubuntu return path. No live translation,
+new device operation or WLAN access. Same branch and companion pins.
+Inspected open work and main `245ff1baa`. Leave parallel hub and Home
+changes separate. Touch only private xHCI hooks, build and replay tools.
+
 ### CPU0 interrupt checks passed · 24 December 2026
 
 Release `6f1925b6f3e5cce8` from `b499e29da` passed five checks with
