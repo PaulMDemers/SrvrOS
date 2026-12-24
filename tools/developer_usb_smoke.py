@@ -98,7 +98,10 @@ def check_tools(run):
 
 
 def exercise(disk, logs, kvm, kernel, catalog):
+    count = 0
+
     def tools(run, output):
+        nonlocal count
         run("git -C /out/os rev-parse HEAD")
         if catalog:
             check_tools(run)
@@ -109,17 +112,25 @@ def exercise(disk, logs, kvm, kernel, catalog):
         run("./hello", b"GCC_NATIVE_42")
         run("echo developer-persisted > marker")
         if kernel:
-            first = run("srvr build kernel", b"reused=0", 1200)
+            first = run("srvr build kernel clean", b"kernel cache saved", 1200)
             count = sum(line.startswith(b"CC ") for line in first)
-            if not count:
-                raise RuntimeError("no kernel objects built")
+            if not count or f"kernel compiled={count} reused=0".encode() not in first:
+                raise RuntimeError("expected a clean kernel build")
+            run("cp /build/sdk/kernel/srvros.elf kernel-smoke.elf")
             run("srvr build kernel", f"compiled=0 reused={count}".encode(), 600)
-            run("echo '/* rebuild */' >> /build/sdk/kernel/kernel/src/workspace.c")
-            run("srvr build kernel", f"compiled=1 reused={count-1}".encode(), 600)
 
     def reopen(run, output):
         run("cat marker", b"developer-persisted")
         run("./hello", b"GCC_NATIVE_42")
+        if kernel:
+            warm = run("srvr build kernel", f"compiled=0 reused={count}".encode(), 600)
+            if b"kernel cache restored" not in warm or b"kernel cache saved" in warm:
+                raise RuntimeError("expected cold-boot cache reuse without rewriting")
+            run("cmp /build/sdk/kernel/srvros.elf kernel-smoke.elf")
+            run("echo '/* rebuild */' >> /build/sdk/kernel/kernel/src/workspace.c")
+            edit = run("srvr build kernel", f"compiled=1 reused={count-1}".encode(), 600)
+            if b"kernel cache saved" not in edit:
+                raise RuntimeError("kernel cache update failed")
         run("cd /out/os/userspace/apps/desksketch")
         run("srvapp inspect ./Sketch.app", b"Sketch")
         run("git rev-parse HEAD")
