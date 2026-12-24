@@ -6264,6 +6264,7 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 # Third-party source preparation and target compilation belong to SrvrPorts.
 include tools/dl/build.mk
 include ports/srvros/node/build.mk
+include userspace/code/build.mk
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk

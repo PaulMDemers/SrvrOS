@@ -2837,6 +2837,637 @@ of Oxlint matched the SDK and Node exports.
   passed, including the null device registration, access mode,
   polling, descriptor replacement and close tests.
 
+## Editor extensions (M36)
+
+Run the following on Linux with a writable guest workspace and access
+to the public npm registry.
+
+```sh
+make -j1 test-node-editor NODE_APP_FLAGS="--kvm --workspace build/node-linux/editor.ext2"
+```
+
+The [runner](../tools/node_react.py) creates the M34 vanilla TypeScript
+and React projects and installs their dependencies. Editor clients run
+in the guest. They exchange framed messages over pipes, make unsaved
+changes and check server exit statuses. The host compares original
+template files with create-vite and installed native binaries with the
+SDK outputs. This suite tests editor protocols without a graphical IDE.
+Use M35 separately for watch, browser and production build checks.
+
+### Connecting an editor
+
+- Launch the installed `node_modules/.bin/tsc --lsp --stdio` from
+  the project. Put the SDK npm launcher on `PATH` and set `HOME` or
+  `XDG_CACHE_HOME` to a writable location. The TypeScript installer
+  uses a versioned cache under `typescript` and invokes npm with
+  `--ignore-scripts`. A JavaScript project with type acquisition enabled
+  can acquire declarations without modifying application dependencies.
+- For trusted TypeScript 7 content mappers only, set the LSP
+  initialization options `runExternalCode` and `nodeExecutablePath`.
+  The [client](../ports/srvros/node/linux/runtime/npm/react/plugin.mjs)
+  contributes an extension and uses a project-configured Node mapper to
+  expose a TypeScript code fence. The mapper returns UTF-16 offsets.
+  Enabling this option allows commands from the workspace to execute.
+- Plugins written for the JavaScript language service use a separate
+  `tsserver.js`. Install the [editor manifest](../ports/srvros/node/linux/runtime/npm/react/editor-host.json)
+  in its own directory and use the [client's launch arguments](../ports/srvros/node/linux/runtime/npm/react/styled.mjs).
+  This keeps the workspace's native `tsc` and its version unchanged.
+- Launch `node_modules/.bin/oxlint --lsp` from the React project.
+  Advertise pull diagnostics and workspace diagnostic refresh support.
+  The [React check](../ports/srvros/node/linux/runtime/npm/react/oxserver.mjs)
+  requests a quick fix, applies the returned range and checks that the
+  unrelated Hooks diagnostic survives until its own correction.
+
+### M36 verification
+
+Linux used SrvrOS `c7dd9e5a2dc66b77359d99f032b362d4e7833f37` and
+SrvrPorts `7e22ba4d261ad2f941a1dd08875ba7250dc0e86b` plus the M36
+changes. The native TypeScript 7.1.2 executable had SHA-256
+`5cecff30785d6b5536b09f3267653116d8ff5bc90977f85cab320c5c95ae1148`.
+The repeat link was byte-identical. The shared process overlay also
+compiled with Go 1.24.6 for esbuild. The test used a newly staged
+registry image with TypeScript 7.1.2 and
+the existing Oxlint 1.99.0 binding. Q35/KVM used 2 GiB RAM and a
+512 MiB ext2 volume.
+
+- create-vite 9.4.2 generated vanilla-ts and react-ts. A fresh install
+  fetched 24 distinct public archives, including React 19.3.1 and Vite
+  8.4.6. A separate npm install added 15 editor packages. The original
+  harness expected a partial npm status line as a complete line. After
+  correcting that check, the editor phase resumed on a checked copy of
+  the fresh disk.
+- Native stdio hover, definition, completion and incremental diagnostics
+  passed. A Node content mapper exposed a fenced declaration and mapped
+  TS2322 back to its source line. The upstream five-second handshake
+  deadline expired on cold startup. The SDK build allows 60 seconds.
+- In a checked JavaScript companion project, the initial TS2307 for
+  lodash triggered the upstream installer. The server downloaded
+  types-registry 0.1.799 and @types/lodash 4.17.28, reported TS2345 for
+  a string chunk size and inferred `number[][]`. An unsaved correction
+  cleared the diagnostic. Concurrent project snapshots initially launched
+  multiple npm writers. The command adapter now coalesces matching
+  requests and allows one npm writer per server at a time.
+- Oxlint reported both an invalid React hook and a debugger statement.
+  The client applied the server's debugger fix and confirmed the hook
+  error remained until it restored the buffer.
+- The JavaScript tsserver loaded @styled/typescript-styled-plugin 1.1.1
+  and returned a CSS `display` completion inside an unsaved styled
+  component in App.tsx. All five editor checks exited successfully.
+  The host verified the 24 application archives and installed versions,
+  30 template files, four native binaries and both acquired archive
+  hashes. The final read-only ext2 check passed.
+
+## Graphical code editor (M37)
+
+[Srvr Code](../userspace/code/code.mjs) runs in the guest. The
+[native screen process](../userspace/code/screen.c) uses the SrvrUI
+font atlases and canvas, blits changed bands to the framebuffer and
+forwards mouse and keyboard events. It owns the display for the session.
+Launch it from the monitor on a system without a running compositor.
+For a window on the Silver desktop use the [M38 launch](#silver-desktop-and-project-tabs-m38).
+
+### Running it on Linux
+
+Use QEMU with GTK to edit the generated projects interactively.
+Choose a new disk name so the runner can retain your changes.
+
+```sh
+make -j1 test-node-code NODE_APP_FLAGS="--kvm --interactive --workspace build/node-linux/work.ext2"
+```
+
+Press F5 and open the loopback URL printed by the runner on the Linux
+host. Quit with Ctrl Q so the runner can sync and unmount the disk.
+To continue later, repeat the same command with `--reopen` inside
+`NODE_APP_FLAGS`. This opens the selected editor disk in place.
+
+For a keyboard-driven regression run, omit `--interactive`. Add Chromium
+and a matching chromedriver on the host to check the rendered pages and
+React state. With no Chromium, the runner checks transformed HTTP
+responses, production bundles and previews. QEMU captures the editor
+itself in `build/node-linux/code-captures/`.
+
+```sh
+make -j1 test-node-code NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"
+```
+
+Both modes use the public create-vite and npm installation flow from M34.
+Add `--from-workspace /path/to/projects.ext2` to copy a previously
+installed M34 or M36 disk with pristine template sources. The original
+disk stays untouched. The runner installs the editor in `/vol/code`.
+With the SDK image at `/fat` and the writable workspace mounted at
+`/vol`, the equivalent guest monitor command is
+
+```text
+run /fat/bin/node /vol/code/code.mjs /vol typed/src/main.ts react-app/src/App.tsx
+```
+
+Direct launches bind Vite to guest loopback. The runner uses `--trace`
+for serial frame acknowledgements and a listener reachable through
+QEMU user networking. The host forward binds only to 127.0.0.1.
+Use this mode only on a private guest network.
+
+The first argument names the workspace containing `node_modules` and
+the remaining paths select files relative to it. Use trusted workspaces.
+The editor executes their installed TypeScript and Oxlint launchers.
+Starting Vite also runs project configuration and plugins.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| Click a file, code position or problem | Switch files or move the caret |
+| F6, F8 | Cycle files or jump to the next problem |
+| Ctrl F, F3, Enter | Find text, advance to another match, accept |
+| F1, Esc | Inspect the type at the caret, dismiss the popup |
+| Ctrl Space, arrows, Tab or Enter | Request and accept a TypeScript completion |
+| F2 | Apply a single-edit Oxlint quick fix |
+| F5 | Start or stop Vite for the active file's package |
+| Ctrl S, Ctrl Z, Ctrl Y | Save, undo, redo |
+| Ctrl Q | Exit, with a second press to discard unsaved edits |
+
+The [language client](../userspace/code/language.mjs) opens both servers
+over stdio and sends versioned buffer changes. It ignores stale diagnostic
+responses. The editor supports UTF-8 source with US keyboard input, a
+fixed-width font and simple token coloring. Completion inserts the selected
+label. M38 adds project browsing and tabs to both modes. Snippets and
+multi-file refactors remain unsupported. Saving replaces a file using a sibling temporary file.
+Save refuses a file changed on disk or with multiple hard links.
+
+### M37 verification
+
+Linux used SrvrOS `e0f241303b5d9b1b12c15b4f4d3311c86ebf74aa` plus
+the M37 changes, SrvrPorts `f1b99029a2c2ec6e9250e2d5d120313495d63f61`,
+SrvrUI `29001462498a32ef3b8a322cc5cc69ca4ab9388c` and SrvrApps
+`6815962d0b839689aebf8ca01e4bbee2e1c61b05`. The screen executable's
+SHA-256 was `565358341be1fe9d4bbca1bc13f5fd04551279023b15eec8a74bcefcf0e95ee8`.
+The [runner](../tools/node_code.py) used a copy of the verified M36
+installation, checked the 30 generated source files and booted Q35/KVM
+with 2 GiB RAM. QMP injected keyboard and mouse input and captured
+1280 by 800 PNG screenshots from the guest framebuffer.
+
+- The editor opened main.ts and App.tsx together. TypeScript 7.1.2
+  reported TS2322 on an unsaved edit, showed the declared type on hover
+  and supplied `toUpperCase` for `toUp`. Oxlint 1.99.0 reported
+  `no-debugger` and the editor applied its returned text edit.
+- When Vite ran in the editor process, V8 printed its last-GC report
+  during React dependency optimization and the page stopped responding. F5 now starts
+  [a separate guest Node process](../userspace/code/dev.mjs) per session.
+  Closing the control pipe stops Vite. Both language servers remained open
+  while the editor started and stopped Vite 8.4.6 twice on port 5173.
+- Host Chromium verified the original and edited headings through QEMU
+  loopback forwards. The TypeScript save reloaded the page. The React
+  save preserved the window and both counter clicks through Fast Refresh.
+  A mouse click moved the caret, followed by undo and redo, clean server
+  shutdown and exact byte comparisons of the two saved files on ext2.
+- After a reboot, both generated `npm run build` scripts passed. Vite
+  reported 20.48 seconds for vanilla TypeScript and 23.50 seconds for
+  React. Linux Chromium loaded both production previews and verified
+  the edited headings and two counter clicks. Both read-only ext2
+  checks passed.
+- A GTK session reopened a disposable copy of the saved disk, launched
+  Vite from the editor and served the edited TypeScript module over the
+  loopback forward. Ctrl Q and the final filesystem check passed.
+
+## Silver desktop and project tabs (M38)
+
+[Code.app](../userspace/code/manifest.json) opens a resizable Silver
+window. The [native client](../userspace/code/silver.c) publishes File,
+Edit and Project menus, receives the focused window's input and draws to
+a compositor surface. The Node editor owns the buffers, project tree,
+language clients and Vite sessions. Only the older full-screen launch
+takes over the framebuffer.
+
+### Launch
+
+From the repository root on Linux, choose a fresh workspace path.
+
+```sh
+make -j1 test-node-silver NODE_APP_FLAGS="--kvm --interactive --workspace build/node-linux/work38.ext2"
+```
+
+Add `--reopen` inside the flags to edit that same disk in place.
+For the automated test, omit `--interactive`, choose another disk and
+add `--chromium /path/to/chrome` for browser checks. As in M37,
+`--from-workspace` copies a pristine M34 or M36 installation instead
+of fetching dependencies again. The harness checks the template sources
+before staging the editor. Use trusted projects and a private network.
+Trace mode makes guest Vite reachable through a host loopback forward.
+
+With the Silver SDK image mounted at `/fat` and a staged workspace at
+`/vol`, start a desktop session from the monitor with
+
+```text
+run /fat/bin/deskd --bundle /fat/apps/Code.app
+```
+
+The explicit startup bundle goes through Silver's launch owner and
+manifest validation. This development image contains Node, npm, the
+Code bundle and a subset of desktop programs. The editor expects
+`/vol/code/code.mjs` and reads `/vol/code/workspace.json`. The
+`files` array lists initial paths relative to `/vol`. Each file's
+nearest package directory becomes a project root. The TypeScript and
+Oxlint executables come from `/vol/node_modules/.bin`. Set `trace`
+to false for ordinary guest loopback use.
+
+### Editing
+
+- Click folders to expand or collapse them. Click a file to open it
+  or select its existing tab. Ctrl B focuses the project tree. Use
+  arrows to navigate, Enter to open and Esc to return to the editor.
+- Click a tab, press F6 or use Ctrl Tab to switch. Each tab keeps
+  its own undo history, caret, scroll position and diagnostics. A star
+  marks unsaved edits. Ctrl W or the tab's close button closes a clean
+  tab. Save or undo edits before closing a dirty tab.
+- Ctrl I shows type information in Silver. F1 opens desktop Help.
+  Ctrl Space requests completion, F2 applies a quick fix and F8 moves
+  to the next problem. F5 starts or stops Vite. Stop the running
+  server before starting another project.
+- Ctrl Q closes Code. Repeat to discard unsaved edits. The QEMU runner
+  returns to the monitor and unmounts the disk after the editor quits.
+
+The [tree](../userspace/code/project.mjs) reads directories on expansion.
+Collapse and reopen to refresh. Links, .git, node_modules and dist are
+excluded. The editor accepts UTF-8 files up to 2 MiB. It opens TS, TSX,
+JS and JSX with the language servers and other files as plain text.
+Use a window of at least 650 by 400 logical pixels.
+
+### M38 verification
+
+The Linux run used SrvrOS `70c224c932be721f8063791d8fe078c1c3969602`
+plus the M38 changes with the same three companion pins as M37.
+Code.app's executable SHA-256 was
+`d7f7f8c773ce0f6f90e9fa88d76b48bd2df6556594b6e56133493cc03f2d3fe4`.
+The [QEMU runner](../tools/node_code.py) used Q35, KVM, 2 GiB RAM, a
+1280 by 800 display and a copy of the M36 public-registry workspace.
+It verified 30 original template files. Run
+`node --test tools/test_node_code.mjs` for the host tree and layout tests.
+
+- Silver admitted the validated bundle. The native client presented its
+  initial canvas before waiting for the JavaScript editor. Waiting for
+  Node to finish loading first had triggered Silver's client timeout.
+- QMP mouse events expanded typed/src and opened counter.ts in a third
+  tab. Breaking its export produced TS2459 in main.ts without saving.
+  Ctrl W refused the dirty tab. Switching back, undoing, closing and
+  returning to main.ts with Ctrl Tab cleared the import diagnostic.
+- TypeScript reported TS2322, returned the declared type on Ctrl I and
+  completed toUpperCase. Oxlint reported no-debugger in App.tsx and
+  F2 applied its fix. F5 started and stopped both Vite servers. Linux
+  Chromium verified a TypeScript reload and React Fast Refresh with
+  both counter clicks preserved.
+- After Ctrl Home, a mouse click reached line 14, column 31. Undo,
+  redo and window maximization retained the edited React document.
+  Both language servers exited successfully despite an EOF message
+  on TypeScript exit. Code and Silver returned zero. The unmounted
+  disk held both expected edits and the original counter.ts.
+- After reboot both projects passed their generated npm build scripts.
+  Vite reported 24.52 seconds for TypeScript and 23.59 seconds for React.
+  Chromium checked the edited headings and both counter clicks on each
+  production preview. Both read-only ext2 checks passed. The runner
+  retained guest screenshots in `build/node-linux/silver-captures/`.
+- A separate GTK session reopened a copy of the verified workspace.
+  Ctrl B and the arrows expanded react-app/src. F6 selected App.tsx.
+  The Silver Project menu displayed all five actions. Ctrl Q and the
+  final filesystem check passed.
+
+## Integrated terminal, npm and workspace search (M39)
+
+The Silver editor now opens tools in a panel below the active document.
+Use a trusted project. Both the shell and npm scripts run as your guest
+user. Use the same [Silver launch](#silver-desktop-and-project-tabs-m38)
+with a new workspace to stage the updated editor and PTY helper. Reopening
+an older disk preserves the version of the editor installed on that disk.
+
+| Shortcut | Action |
+| --- | --- |
+| F4 or Ctrl + backtick | Open or hide the shell |
+| F7 | List the active package's npm scripts, show a running task or hide the panel |
+| Shift F7 | Recall the most recent task from the editor |
+| Ctrl C | Interrupt a foreground command in the focused terminal |
+| Shift Page Up / Down | Review terminal or task output |
+| Ctrl P or Ctrl Shift F | Search across all workspace projects |
+| Up / Down, Enter | Choose a match or script, then open or run it |
+| Esc | Dismiss search, the script picker or a completed task |
+
+Clicking a result or script selects and activates it. Clicking the editor
+or the panel close control hides the panel. A hidden shell keeps its
+working directory, even across editor tab changes. Type `exit` to end it.
+A new shell starts in the active file's package. Ctrl Q asks for confirmation
+when a shell, task or dirty buffer is present. Confirming hangs up the PTYs.
+
+The [PTY helper](../userspace/code/pty.c) starts the real SrvrOS shell or
+npm launcher in a foreground process group. It uses SrvrUI's VT parser and
+keyboard encoder, updates the PTY dimensions with the editor and sends
+Unicode cells to [Node](../userspace/code/tools.mjs). The display uses
+monochrome fixed-width cells with up to 576 rows including scrollback.
+One shell and one npm task can run independently. Script names are passed
+as individual arguments to `npm run --` from the package directory.
+The picker reads package.json on disk. Save edits before building. F5
+continues to control the dedicated Vite server and its QEMU port forward.
+
+[Search](../userspace/code/project.mjs) matches case-sensitive literal text
+and uses open buffers in preference to disk, including unsaved edits.
+Results show the path, one-based line, UTF-16 column and a snippet.
+The first 200 matches are shown. Directory traversal skips links, .git,
+node_modules and dist. Binary files, invalid UTF-8 and files over 2 MiB
+are skipped. Searches are debounced and superseded results are ignored.
+
+### M39 verification
+
+Linux used SrvrOS `b0b76908cbfaf117e0463be13e2dbb37b70418cf`
+plus the M39 changes and the M37 companion revisions. The end-to-end
+run used Q35/KVM with 2 GiB RAM and a fresh copy of the verified M36
+installation. It checked 30 unmodified template files before editing.
+To repeat with the SDK image and guest binaries already built, use
+
+```sh
+python3 tools/node_code.py --silver --kvm --build build/node-linux \
+  --app ports/srvros/node/linux/runtime/npm/react --iso build/node-linux/virtio.iso \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new39.ext2 \
+  --chromium /path/to/chrome
+```
+
+- Through QMP input the shell ran `pwd` and `node -v` in /vol/typed,
+  reported v24.16.0 and exited zero. Project search found three
+  setupCounter matches and opened counter.ts at line 1, column 17.
+- TypeScript flagged an unsaved broken export in its importer and
+  supplied hover and completion. Oxlint detected and fixed no-debugger.
+  Linux Chromium verified a Vite reload and React Fast Refresh with
+  the same window and counter state.
+- The F7 picker ran the TypeScript build and the React lint and build
+  scripts in their package directories. All three returned zero.
+  Code and Silver exited zero. The TypeScript server logged its known
+  EOF message on exit. Both edits and the unchanged counter.ts matched
+  after unmount. After reboot the runner served those builds directly
+  with npm preview and Chromium checked both headings and counters.
+  Both read-only ext2 checks passed.
+
+- A separate GTK run used a copy of that disk with the final terminal
+  history changes. It located a unique unsaved match, undid all ten
+  inserted characters and checked clean diagnostics. The shell returned
+  status 7 on request. Shift Page Up displayed earlier output after exit.
+  React lint completed with status zero after hiding the task and
+  switching to main.ts. The source files and production HTML matched
+  the earlier disk after unmount. All seven host tests passed.
+  The final PTY executable's SHA-256 was
+  `498b3d9f6122996b29820483999224a9e82e3f2964526d0ce4068ff218623031`.
+
+To resume a retained Silver workspace, substitute its path for the
+local verification disk below. This edits the disk in place.
+
+```sh
+python3 tools/node_code.py --silver --kvm --interactive --reopen \
+  --build build/node-linux --app ports/srvros/node/linux/runtime/npm/react \
+  --iso build/node-linux/virtio.iso --workspace build/node-linux/m39/editor.ext2
+```
+
+## Browser debugging in Srvr Code (M40)
+
+The [debugger](../userspace/code/debug.mjs) in the SrvrOS guest speaks the
+Chrome DevTools Protocol to the Vite application running in a dedicated
+Linux Chromium window. The editor, language servers, terminal, npm and
+Vite run in QEMU. This mode debugs client-side code. The SrvrOS Node
+binary still builds without the Node inspector.
+
+Use a trusted project, a Linux Chromium binary and a matching chromedriver.
+The [runner](../tools/node_code_debug.py) starts a separate temporary
+browser profile with one blank page. It stages that page's endpoint in
+`/vol/code/debug.json` for this session. The browser listens on host loopback,
+reachable from the guest via the QEMU user network. The guest Vite server
+is forwarded on host loopback. Do not use this mode with untrusted guest
+software. The browser debugger can read and control the page.
+
+```sh
+make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug --interactive --chromium /path/to/chrome --workspace build/node-linux/work40.ext2"
+```
+
+Start with a new disk. Add `--from-workspace /path/to/projects.ext2`
+to copy an existing pristine M34 or M36 installation. Use `--reopen`
+with an M40 editor disk to continue working in place. For the automated
+debugger test, omit `--interactive` and use a fresh workspace path.
+The standard Silver tests still run without `--debug`.
+
+1. Select a source file in the desired project. Press F5 to start Vite.
+2. Press F12 to attach and load the project in Chromium.
+3. Click a line number or press F9 to toggle a breakpoint. A hollow
+   marker means pending. A solid marker means Chromium bound that line.
+4. Trigger the code in the browser. The paused line is highlighted.
+   Use the left and right arrows to select a project stack frame.
+   Use up and down to select a variable. Enter expands or collapses
+   an object's own data properties one level. Clicking also works.
+5. Ctrl J steps over, F11 steps into and Ctrl U steps out. Ctrl R
+   continues a paused page or requests a pause while running.
+6. Press F12 to detach. F5 stops Vite. Stop the current server before
+   starting another package.
+
+Breakpoints live for the editor session and refer to source line numbers.
+Keep the files saved and reload after edits that move code. The debugger
+uses Vite's inline source maps and Chromium's executable locations.
+It skips dependencies and unmapped frames. Inspection reads local, block,
+catch and closure scopes without invoking getters or evaluating expressions.
+
+Debug disks include the MIT-licensed ws 8.19.0 client and its license.
+The runner downloads it on first use and checks its pinned SHA-512 digest
+on every staging run. To stage offline, place the registry tarball in
+`build/node-linux/ws-8.19.0.tgz` first. Use a disk created with
+`--debug` when reopening a debugging workspace.
+
+### M40 verification
+
+Linux used SrvrOS `820b7d933` plus the M40 changes, the existing
+Node 24.16.0 binary, a rebuilt Silver bundle and a fresh copy of the
+M36 installation. With prebuilt images, repeat from the repository root
+using a new output path.
+
+```sh
+python3 tools/node_code.py --silver --debug --kvm --build build/node-linux \
+  --app ports/srvros/node/linux/runtime/npm/react --iso build/node-linux/virtio.iso \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new40.ext2 \
+  --chromium /path/to/chrome
+```
+
+The Q35/KVM run used 2 GiB of guest RAM. On the 4 GiB host, a QEMU
+wrapper selected file-backed guest RAM to reduce host memory pressure.
+The runner verified 30 files against the generated templates before boot.
+In one Silver session, QMP opened counter.ts from project search, started
+Vite and attached the debugger. A Chromium click paused on line 4 with
+count 1 and counter 0. Step over reached line 5 with counter 1. After
+resume Chromium displayed 1. The editor switched to the React project
+and reattached. Clicking its button paused in App.tsx at line 10 with
+count 1. The browser displayed 1 after resume. Both Vite servers stopped,
+Code and Silver exited zero, and e2fsck passed. The three opened source
+files were byte-identical to the originals after unmount.
+
+The SDK now accepts the default IPv4 IP_TOS value of zero. A separate
+QEMU probe linked with the updated SDK verified the round trip, EINVAL
+for a short value and ENOPROTOOPT for a nonzero traffic class. The
+editor run used ws with the existing Node binary, which predates this
+socket change. The built-in Node WebSocket path remains unverified.
+
+The updated POSIX demo passed in the QEMU guest shell, including the
+socket checks. Its child process tests exposed a linker issue with tiny
+executables like true. When .rodata is empty the application linker
+script now aligns the read-only segment before unwind records so it
+cannot overlap the last executable page.
+
+## Web language support in Srvr Code (M41)
+
+New editor disks include an [offline service bundle](../userspace/code/web/service.mjs).
+The editor loads it on demand in its existing Node process. The original
+TypeScript and Oxlint clients receive only JS, JSX, TS and TSX documents.
+Ctrl Space requests completions, Enter or Tab accepts a suggestion, Ctrl I
+shows hover information and F8 moves to the next problem. The editor
+checks unsaved buffers, including undo and redo.
+
+| Files | Language features |
+| --- | --- |
+| HTML, HTM | Element and attribute completion and hover, tag structure checks with the Vue DOM parser |
+| CSS | Selector, property and value assistance, CSS syntax and lint diagnostics |
+| JSON | Strict syntax, local package.json field descriptions, completions and basic type checks |
+| JSONC, tsconfig and jsconfig | JSON with comments and trailing commas |
+| Vue | Single-file component parsing, script setup bindings, HTML and directive suggestions, embedded CSS checks and completion |
+
+HTML checks focus on structural errors and can flag optional end tags.
+The package schema covers common keys and does not fetch remote schemas.
+Vue support uses the Vue compiler and the HTML and CSS services. It does
+not provide Volar project-wide type checking, preprocessor support or
+source-level debugging of compiled Vue files.
+
+### Running the web workspace
+
+Stage a new disk with Linux Node, npm and the existing Silver image.
+The [runner](../tools/node_code_web.py) uses the locked npm dependency
+graph, disables lifecycle scripts, bundles the services with esbuild
+and includes dependency notices in /vol/code/web-licenses.txt. It can
+use the npm CLI in the prepared V8 source tree if npm is absent from PATH.
+An initial download requires registry access or a populated Linux npm cache.
+
+```sh
+python3 tools/node_code.py --silver --web --compact --kvm --build build/node-linux \
+  --iso build/node-linux/virtio.iso --app ports/srvros/node/linux/runtime/npm/react \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new41.ext2 \
+  --chromium /path/to/chrome
+```
+
+The optional `--web` fixture adds the Vue template from the integrity-checked
+create-vite archive to a copy of the React and TypeScript workspace.
+It stages Vue and its plugin in vue-app/node_modules and uses the guest
+Vite installation in the parent directory. The original workspace stays
+unchanged. Use `--interactive` for a GTK session and F6 to cycle through
+the open files. F5 starts or stops Vite for the active package. Use
+`--reopen --interactive` without `--from-workspace` for an existing disk.
+Reopening a disk preserves its installed editor version.
+
+### M41 verification
+
+The Linux Q35/KVM run used SrvrOS `8e6356377` plus M41, SrvrPorts
+`f1b99029a`, SrvrApps `6815962d0` and SrvrUI `290014624`. It used
+the existing Node 24.16.0 Silver image, Vue 3.5.48, the Vue plugin
+6.1.2 and guest Vite 8.4.6.
+
+The default mode starts TypeScript and Oxlint and runs Vite in a child
+process. The 2 GiB default configuration passed the four new language
+checks and served the Vue app. Host paging interrupted the full suite.
+For a small Linux host, `--compact` on a new Silver disk keeps TypeScript,
+omits Oxlint and runs each Vite server in a fresh Node worker. It shares
+the runtime with the editor. The worker uses an explicit project root and
+the editor's working directory. The setting persists on reopen. The
+standard editor runner selects 1,152 MiB for compact disks, matching the
+QEMU memory override used in verification. Debugger runs still use 2 GiB.
+
+The compact run checked the original 30 template files and drove Silver
+through QMP. Malformed input produced diagnostics in all four modes.
+Undo cleared them. HTML completed section and hover identified title,
+CSS color, package name and the Vue count ref. The editor saved a new
+heading in HelloWorld.vue. Linux Chromium observed the update without
+reloading and verified two counter clicks in each of the TypeScript and
+React apps. All three servers stopped. The editor and desktop exited
+zero. The unmounted filesystem passed e2fsck and all seven source files
+matched the expected bytes. The two Linux test suites passed 16 tests.
+
+## Sharing executable pages in SrvrOS (M42)
+
+The [ELF loader](../kernel/src/process.c) can reuse the physical frames
+of live read-only program segments. A second instance of the same
+executable still has its own address space, V8 heap, writable data, TLS,
+stacks and page tables. The change applies to the SDK's static executables
+and requires no Node runtime patches or ABI changes.
+
+### Ownership and limits
+
+The [frame index](../kernel/src/process_executable.inc) has one entry
+per virtual page below the 256 MiB mmap arena. It costs 1 MiB of kernel
+BSS on x86-64. Images smaller than 1 MiB, incomplete pages, writable
+segments, zero-fill and frames above the index's 16 TiB physical range
+use private backing. A collision also falls back to private allocation.
+The VFS node address is a lookup hint. Every hit requires byte equality
+across the entire page of the current ELF input, so a new launch after
+a file change can see new bytes while a running instance keeps its old
+image. The loader still reads a complete file on launch.
+
+Each borrowed page acquires a reference before mapping. Fork retains it.
+Failed insertion, ordinary unmapping, failed image installation and
+process teardown release references. The final release frees the frame.
+Tracking flags stay out of hardware page permissions. Interrupt exclusion
+serializes the index on the current single-CPU kernel. A future SMP kernel
+will need cross-CPU synchronization. The `memstat` monitor command reports
+live indexed frames, references and the peak number of avoided page copies
+since boot. Those counters describe physical sharing. Process RSS still
+includes mapped shared pages in each address space.
+
+### Reproduction
+
+Use the standard Linux Node Silver images and a Q35 ISO built with the
+updated kernel and virtio enabled. For the A/B measurement, preserve a
+copy of the pre-change virtio ISO and pass it to `--baseline`. Omit that
+option to check only sharing and reclamation.
+
+```sh
+python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso \
+  --baseline /path/to/before.iso
+python3 tools/node_code.py --silver --web --shared-exec --kvm --build build/node-linux \
+  --iso build/node-linux/virtio.iso --app ports/srvros/node/linux/runtime/npm/react \
+  --from-workspace build/node-linux/m36/suite.ext2 --workspace build/node-linux/new42.ext2 \
+  --chromium /path/to/chrome
+```
+
+The second test requires a new disk, TypeScript, Oxlint, a separate Node
+process for Vite and a Linux Chromium binary with a matching driver.
+It rejects compact mode. Both tests use 1,152 MiB of guest RAM.
+
+### M42 verification
+
+The baseline was SrvrOS `9a50e1da9`. Only the kernel changed between
+the two Q35/KVM memory runs. Both used the same Node 24.16.0 executable.
+The guest parent sampled OS free memory before launching its child.
+The child sampled free memory while both processes were alive.
+
+| Incremental guest physical memory | Bytes | MiB |
+| --- | ---: | ---: |
+| Baseline | 167,157,760 | 159.4 |
+| With executable sharing | 16,269,312 | 15.5 |
+| Reduction | 150,888,448 | 143.9 |
+
+The loader recorded 36,843 avoided page copies at peak. The 90.3%
+reduction applies to the incremental cost in this two-process probe.
+The fixed kernel index and other first-process costs are outside that
+delta. After exit there were zero live indexed frames and references.
+
+The Silver run used the M41 Node image and the new kernel with an
+unmodified copy of the M36 workspace. The companion revisions were
+SrvrApps `6815962d0`, SrvrUI `290014624` and SrvrPorts `f939d917d`,
+whose tree matches the merged pin `c17707b05`. Linux Chromium verified
+a Vue hot update without reloading and two counter clicks each in
+TypeScript and React. All three Vite processes stopped. Code and Silver
+exited zero. The seven source files matched expected bytes after unmount
+and e2fsck passed. The guest-wide peak was 109,671 avoided page copies
+(428.4 MiB). All indexed frames and references were released.
+
+The [loader host test](../tools/test_process_loader.c) also changes the
+last byte of one page while a previous image is live, injects mapping
+failure, forks, retires the original process first and checks final
+frame reclamation. It verifies writable, partial and BSS pages stay
+private and that ownership flags never reach the page tables.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

@@ -1,0 +1,644 @@
+import { Worker } from 'node:worker_threads'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, realpathSync } from 'node:fs'
+import { basename, dirname, extname, relative, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { pathToFileURL } from 'node:url'
+import { language } from './language.mjs'
+import { terminal, scripts } from './tools.mjs'
+import { Debugger } from './debug.mjs'
+import { Project, search } from './project.mjs'
+import { hit, view } from './view.mjs'
+
+const webModes = { '.html': 'html', '.htm': 'html', '.css': 'css', '.json': 'json', '.jsonc': 'jsonc', '.vue': 'vue' }
+async function web (doc, action, position) {
+  const { default: service } = await import('./web.cjs')
+  return service.webRequest(doc, action, position)
+}
+
+function projectRoot (file) {
+  let dir = dirname(file)
+  while (dir !== dirname(dir) && !existsSync(join(dir, 'package.json'))) dir = dirname(dir)
+  return dir === dirname(dir) ? process.cwd() : dir
+}
+
+class Document {
+  constructor (name) {
+    this.path = realpathSync(name)
+    this.project = projectRoot(this.path)
+    this.name = relative(process.cwd(), this.path)
+    this.base = basename(this.path)
+    this.folder = dirname(this.name)
+    this.uri = pathToFileURL(this.path).href
+    const info = statSync(this.path)
+    if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
+    this.web = /^(tsconfig|jsconfig)(\..*)?\.json$/.test(this.base) ? 'jsonc' : webModes[extname(this.path).toLowerCase()]
+    this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' })[extname(this.path)]
+    this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
+    if (this.saved.includes('\0')) throw new Error('Binary file')
+    this.text = this.saved
+    this.newline = this.text.includes('\r\n') ? '\r\n' : '\n'
+    this.cursor = this.top = this.left = 0
+    this.version = 1
+    this.undo = []
+    this.redo = []
+    this.issues = []
+    this.checked = false
+  }
+
+  get dirty () { return this.text !== this.saved }
+  get id () { return { uri: this.uri } }
+
+  position (at = this.cursor) {
+    const before = this.text.slice(0, at)
+    return { line: before.split('\n').length - 1, character: before.length - before.lastIndexOf('\n') - 1 }
+  }
+
+  // Keep the caret outside UTF-16 surrogate pairs and CRLF sequences.
+  boundary (at, direction = -1) {
+    if (at <= 0 || at >= this.text.length) return Math.max(0, Math.min(at, this.text.length))
+    if (this.text.codePointAt(at - 1) > 0xffff || this.text.slice(at - 1, at + 1) === '\r\n') return at + direction
+    return at
+  }
+
+  offset ({ line, character }) {
+    const lines = this.text.split('\n')
+    if (line >= lines.length) return this.text.length
+    const start = lines.slice(0, line).join('\n').length + (line ? 1 : 0)
+    return this.boundary(start + Math.min(character, lines[line].length))
+  }
+
+  replace (start, end, text, history = this.undo, cursor = start + text.length) {
+    history.push({ start, end: start + text.length, text: this.text.slice(start, end), cursor: this.cursor })
+    if (history.length > 500) history.shift()
+    this.text = this.text.slice(0, start) + text + this.text.slice(end)
+    this.cursor = cursor
+    this.version++
+    this.checked = false
+    this.issues = []
+  }
+
+  save () {
+    if (readFileSync(this.path, 'utf8') !== this.saved) throw new Error('File changed on disk. Save cancelled.')
+    const temp = this.path + '.srvr-' + process.pid
+    const stat = statSync(this.path)
+    if (stat.nlink > 1) throw new Error('Cannot replace a hard-linked file')
+    writeFileSync(temp, this.text, { flag: 'wx', mode: stat.mode & 0o777, flush: true })
+    try {
+      renameSync(temp, this.path)
+    } catch (error) {
+      unlinkSync(temp)
+      throw error
+    }
+    this.saved = this.text
+  }
+}
+
+const silver = process.argv[2] === '--silver'
+const workspace = silver ? JSON.parse(readFileSync(join(process.argv[3], 'code/workspace.json'), 'utf8')) : null
+const trace = silver ? workspace.trace === true : process.argv[2] === '--trace'
+const [root, ...files] = silver ? [process.argv[3], ...workspace.files] : process.argv.slice(trace ? 3 : 2)
+if (!root || !files.length) throw new Error('Usage: node code.mjs WORKSPACE FILE.ts [FILE.tsx ...]')
+process.chdir(root)
+const docs = files.map(name => new Document(name))
+const roots = [...new Set(docs.map(doc => doc.project))]
+const project = new Project(roots)
+const folders = project.entries.map(({ path }) =>
+  ({ name: basename(path), uri: pathToFileURL(path).href }))
+const ui = { docs, project, silver, compact: workspace?.compact, active: docs[0], online: false, status: 'Starting language servers...', popup: null, search: null }
+const screen = silver ? { stdin: process.stdout, stdout: process.stdin } : spawn(import.meta.dirname + '/screen', [], { stdio: ['pipe', 'pipe', 'inherit'] })
+const closed = silver ? [0] : once(screen, 'close')
+const events = createInterface({ input: screen.stdout })
+let painting = false
+let changed = false
+let stamp
+let servers
+let stopping = false
+let confirmExit = false
+let timer
+let generation = 0
+
+const debug = ui.debug = new Debugger(status => {
+  if (debug.pause) ui.panel = { kind: 'debug' }
+  else if (ui.panel?.kind === 'debug') ui.panel = null
+  paint(status)
+}, frame => {
+  const doc = openFile(frame.file)
+  doc.cursor = doc.offset(frame.pos)
+  activate(doc, 'Reading variables...')
+})
+
+function paint (status) {
+  if (status !== undefined) ui.status = status
+  if (!ui.width || stopping) return
+  if (painting) { changed = true; return }
+  painting = true
+  const doc = ui.active
+  stamp = ['Code', doc.base, doc.version, ui.status, ...doc.issues.map(d => d.tag)].join(' ')
+  if (trace && debug.test && debug.pause?.frame && ui.status.startsWith('Paused ')) {
+    const vars = debug.pause.vars.filter(v => !v.id).slice(0, 12)
+    stamp += ' ' + vars.map(v => v.name + '=' + v.value.replace(/[\r\n]/g, ' ')).join(' ')
+  }
+  screen.stdin.write(view(ui))
+}
+
+function report (error) {
+  console.error(error)
+  paint(error.message)
+}
+
+let vite
+let changingServer
+
+async function stopVite () {
+  debug.disconnect()
+  const session = vite
+  vite = null
+  ui.dev = null
+  if (session.child instanceof Worker) session.child.postMessage('stop')
+  else session.child.stdin.end()
+  const [code] = await session.closed
+  if (code !== 0) throw new Error('Vite exited with status ' + code)
+  paint('Vite stopped ' + session.name)
+}
+
+async function toggle (doc) {
+  if (vite) return stopVite()
+  paint('Starting Vite...')
+  const host = trace ? '0.0.0.0' : '127.0.0.1'
+  const child = ui.compact
+    ? new Worker(new URL('./dev.mjs', import.meta.url), {
+        workerData: { root: doc.project, host }, stdout: true, stderr: true
+      })
+    : spawn(process.execPath, [import.meta.dirname + '/dev.mjs', host],
+      { cwd: doc.project, stdio: ['pipe', 'pipe', 'inherit'] })
+  if (ui.compact) child.stderr.pipe(process.stderr, { end: false })
+  const session = { child, project: doc.project, name: basename(doc.project),
+    closed: once(child, ui.compact ? 'exit' : 'close') }
+  const lines = createInterface({ input: child.stdout })
+  const listening = new Promise(resolve => {
+    lines.on('line', line => {
+      if (line === 'SRVR_CODE_LISTENING') resolve(true)
+      else if (trace) console.error(line)
+    })
+  })
+  if (!await Promise.race([listening, session.closed.then(() => false)])) {
+    throw new Error('Vite failed to start')
+  }
+  vite = session
+  session.closed.then(() => {
+    if (vite === session) {
+      ui.dev = vite = null
+      debug.disconnect()
+      paint('Vite exited')
+    }
+  })
+  ui.dev = session.name + ' :5173'
+  paint('Vite ready ' + ui.dev)
+}
+
+function schedule () {
+  clearTimeout(timer)
+  if (!ui.online || stopping || !ui.active.language) return
+  timer = setTimeout(() => check(ui.active).catch(report), 420)
+}
+
+async function check (doc) {
+  const version = doc.version
+  const issues = doc.web
+    ? (await web(doc, 'diagnostic')).map(d => ({ ...d, tag: doc.web.toUpperCase() + (d.code ? ' ' + d.code : '') }))
+    : (await Promise.all(servers.map(s => s.request('textDocument/diagnostic', { textDocument: doc.id }))))
+        .flatMap(({ items }, index) => items.map(d => ({
+          ...d, index, tag: (index ? 'Oxlint ' : 'TS') + d.code
+        })))
+  if (version !== doc.version || stopping || !docs.includes(doc)) return
+  doc.issues = issues
+  doc.checked = true
+  if (doc === ui.active && !ui.panel && !project.focus && !ui.popup && ui.search === null) paint('Checked')
+}
+
+async function start () {
+  const programs = ui.compact ? ['tsc'] : ['tsc', 'oxlint']
+  const results = await Promise.allSettled(programs.map(name => language(name, folders, schedule)))
+  const failed = results.find(r => r.status === 'rejected')
+  servers = results.filter(r => r.status === 'fulfilled').map(r => r.value)
+  if (failed) {
+    await Promise.allSettled(servers.map(s => s.close()))
+    servers = []
+    throw failed.reason
+  }
+  for (const doc of docs) opened(doc)
+  ui.online = true
+  paint('Language servers ready')
+  schedule()
+}
+
+function opened (doc) {
+  if (!doc.language || doc.web) return
+  for (const server of servers) server.notify('didOpen', { textDocument: {
+    ...doc.id, version: doc.version, languageId: doc.language, text: doc.text
+  } })
+}
+
+function activate (doc, status = 'Switched') {
+  ui.panel = null
+  ui.active = doc
+  ui.search = ui.popup = null
+  project.focus = false
+  schedule()
+  paint(status)
+}
+
+function browse (usage) {
+  const file = project.navigate(usage)
+  if (!file) return paint('Browse ' + project.current.name)
+  const doc = openFile(file)
+  activate(doc, 'Opened ' + doc.name)
+}
+
+function openFile (file) {
+  let doc = docs.find(d => d.path === file)
+  if (!doc) {
+    doc = new Document(file)
+    if (doc.path !== file) throw new Error('Path changed. Refresh the folder.')
+    if (ui.online) opened(doc)
+    docs.push(doc)
+  }
+  return doc
+}
+
+function closeTab (doc) {
+  if (doc.dirty) return paint('Save or undo changes before closing this tab')
+  if (docs.length === 1) return paint('Use Ctrl Q to close the last tab')
+  if (ui.online && doc.language && !doc.web) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
+  const index = docs.indexOf(doc)
+  docs.splice(index, 1)
+  activate(doc === ui.active ? docs[Math.min(index, docs.length - 1)] : ui.active, 'Closed ' + doc.base)
+}
+
+function edit (doc, start, end, text, direction) {
+  if (direction) {
+    const change = doc[direction].pop()
+    if (!change) return
+    doc.replace(change.start, change.end, change.text, doc[direction === 'undo' ? 'redo' : 'undo'], change.cursor)
+  } else {
+    doc.redo.length = 0
+    doc.replace(start, end, text)
+  }
+  if (ui.online && doc.language) {
+    if (!doc.web) for (const server of servers) server.notify('didChange', {
+      textDocument: { ...doc.id, version: doc.version }, contentChanges: [{ text: doc.text }]
+    })
+    schedule()
+  }
+  paint(!doc.language ? 'Edited' : ui.online ? 'Checking...' : 'Starting...')
+}
+
+async function command (doc, action) {
+  const current = generation
+  const params = { textDocument: doc.id, position: doc.position() }
+  if (!doc.language) return paint('Text file')
+  if (!ui.online) return paint('Servers are starting')
+  if (action === 'fix') {
+    const lint = doc.issues.filter(d => d.index === 1)
+    const issue = lint.find(d => d.range.start.line === params.position.line) ?? lint[0]
+    if (!issue) return paint('No lint issue')
+    const actions = await servers[1].request('textDocument/codeAction', {
+      textDocument: doc.id, range: issue.range, context: { diagnostics: [issue], only: ['quickfix'] }
+    })
+    if (generation !== current) return
+    const edits = actions?.find(a => a.kind === 'quickfix')?.edit?.changes?.[doc.uri]
+    if (edits?.length !== 1) return paint('No single-edit fix available')
+    const [{ range, newText }] = edits
+    edit(doc, doc.offset(range.start), doc.offset(range.end), newText)
+    return paint('Quick fix applied')
+  }
+  const result = doc.web ? await web(doc, action, params.position)
+    : await servers[0].request('textDocument/' + action, params)
+  if (generation !== current) return
+  if (action === 'hover') {
+    const content = result?.contents?.value ?? result?.contents
+    const label = doc.web ? content?.replace(/!\[[^\]]*\]\([^)]+\)/g, '').replaceAll('&nbsp;', ' ').replace(/\s+/g, ' ').slice(0, 220) : content
+    if (!label) return paint('No type information')
+    ui.popup = { items: [{ label: String(label) }], index: -1 }
+    return paint('Hover ' + label)
+  }
+  const prefix = /[\w$]*$/.exec(doc.text.slice(0, doc.cursor))[0]
+  const items = doc.web ? result.items : (result?.items ?? result ?? []).filter(i => i.label.startsWith(prefix)).slice(0, 6)
+  if (!items.length) return paint('No completions')
+  ui.popup = { items, index: 0, prefix }
+  paint('Complete ' + items.map(i => i.label).join(' '))
+}
+
+function find (doc, next) {
+  const query = ui.search
+  const at = doc.text.indexOf(query, doc.cursor + (next ? 1 : 0))
+  const match = at < 0 ? doc.text.indexOf(query) : at
+  if (match >= 0) doc.cursor = match
+  paint(match >= 0 ? 'Found ' + query : 'No match')
+}
+
+let shell, task
+let searchTimer
+
+function panelUpdate (panel, status) {
+  if (stopping) return
+  if (trace && panel.kind === 'shell' && panel.lines.length) {
+    // Only trace readiness and version output, never shell commands or history.
+    if (!panel.prompt && panel.lines.some(line => line.endsWith(' $'))) {
+      panel.prompt = true
+      console.error('Terminal prompt ' + panel.project)
+    }
+    const version = panel.lines.find(line => /^v\d+\.\d+\.\d+$/.test(line))
+    if (version && !panel.version) {
+      panel.version = version
+      console.error('Terminal Node ' + version)
+    }
+  }
+  if (ui.panel === panel) paint(status)
+  else if (status) paint(status)
+}
+
+function showPanel (panel, message) {
+  clearTimeout(searchTimer)
+  ui.popup = ui.search = null
+  project.focus = false
+  ui.panel = panel
+  paint(message)
+}
+
+function queryProjects (panel) {
+  const query = panel.query
+  clearTimeout(searchTimer)
+  panel.index = 0
+  panel.items = []
+  panel.info = query ? 'Searching...' : 'Type to search all projects'
+  paint(panel.info)
+  if (!query) return
+  const cancelled = () => stopping || panel !== ui.panel || panel.query !== query
+  search(roots, docs, query, cancelled).then(({ matches, skipped, capped }) => {
+    if (cancelled()) return
+    panel.items = matches
+    panel.info = matches.length + (capped ? '+' : '') + ' matches' + (skipped ? '    ' + skipped + ' skipped' : '')
+    paint('Search ' + query + ' ' + panel.info)
+  }).catch(error => {
+    if (!cancelled()) { panel.info = error.message; report(error) }
+  })
+}
+
+function selectItem (panel) {
+  const item = panel.items[panel.index]
+  if (!item) return
+  if (panel.kind === 'scripts') {
+    if (task?.running) return showPanel(task, 'A script is running')
+    task = terminal(ui, panel.cwd, item.name, panelUpdate)
+    return showPanel(task, 'Running ' + task.title + ' ' + task.project)
+  }
+  const doc = openFile(item.file)
+  if (!doc.text.startsWith(panel.query, item.at)) return queryProjects(panel)
+  doc.cursor = item.at
+  activate(doc, 'Match ' + item.name + ':' + item.line + ':' + item.column)
+}
+
+function panelKey (panel, usage, code, modifiers, char) {
+  if (!panel.items) {
+    if (usage === 41 && !panel.running) return showPanel(null, 'Ready')
+    if ((modifiers & 0x22) && (usage === 75 || usage === 78)) panel.page(usage === 75)
+    else panel.send(usage, code, modifiers)
+    return
+  }
+  if (usage === 41) return showPanel(null, 'Ready')
+  if (usage === 40) return selectItem(panel)
+  if (usage === 81 || usage === 82) {
+    const count = panel.items.length
+    if (count) panel.index = (panel.index + (usage === 81 ? 1 : -1) + count) % count
+    return paint()
+  }
+  if (panel.kind === 'search' && (usage === 42 || char)) {
+    panel.query = usage === 42 ? panel.query.slice(0, -1) : panel.query + char
+    panel.items = []
+    panel.info = 'Searching...'
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => queryProjects(panel), 200)
+    paint()
+  }
+}
+
+// SrvrOS key events use USB HID usages, including on PS/2.
+function key (usage, code, modifiers) {
+  const doc = ui.active
+  const ctrl = modifiers & 0x11
+  const char = code >= 32 ? String.fromCodePoint(code) : ''
+  generation++
+  if (ctrl && usage === 20) {
+    if (!confirmExit && (docs.some(d => d.dirty) || task?.running || shell?.running)) {
+      confirmExit = true
+      return showPanel(null, 'Ctrl Q again to discard edits and stop sessions')
+    }
+    stopping = true
+    clearTimeout(timer)
+    if (silver) screen.stdin.write('Q\n')
+    else screen.stdin.end()
+    return
+  }
+  confirmExit = false
+  if (usage === 69) {
+    if (debug.ws) return debug.disconnect()
+    if (!vite) return paint('Start Vite with F5 first')
+    const config = join(import.meta.dirname, 'debug.json')
+    if (!existsSync(config)) return paint('Launch with --debug and --chromium')
+    return debug.connect(vite.project, JSON.parse(readFileSync(config, 'utf8')))
+  }
+  if (usage === 66) return debug.toggle(doc.path, doc.position().line)
+  if (debug.pause) {
+    const state = debug.pause
+    const action = ctrl ? ({ 21: 'resume', 13: 'stepOver', 24: 'stepOut' })[usage]
+      : usage === 68 ? (modifiers & 0x22 ? 'stepOut' : 'stepInto') : undefined
+    if (action) return debug.call('Debugger.' + action).catch(report)
+    if (usage === 40) return debug.expand().catch(report)
+    if ((usage === 79 || usage === 80) && state.frames.length) {
+      return debug.frame((state.index + state.frames.length + (usage === 79 ? 1 : -1)) % state.frames.length).catch(report)
+    }
+    if ((usage === 81 || usage === 82) && state.vars.length) {
+      state.selected = (state.selected + state.vars.length + (usage === 81 ? 1 : -1)) % state.vars.length
+      return paint()
+    }
+    return
+  }
+  if (debug.ws && ctrl && usage === 21) return debug.call('Debugger.pause').catch(report)
+  if (usage === 61 || (ctrl && usage === 53)) {
+    if (ui.panel === shell && shell) return showPanel(null, 'Ready')
+    if (!shell?.running) shell = terminal(ui, doc.project, null, panelUpdate)
+    return showPanel(shell, 'Terminal ' + shell.project)
+  }
+  if (usage === 64) {
+    if (ui.panel?.kind === 'npm' || ui.panel?.kind === 'scripts') return showPanel(null, 'Ready')
+    if (task && (task.running || (modifiers & 0x22))) return showPanel(task, task.title)
+    const items = scripts(doc.project)
+    return showPanel({ kind: 'scripts', cwd: doc.project, items, index: 0, project: basename(doc.project) },
+      'Scripts ' + basename(doc.project) + ' ' + items.map(i => i.name).join(' '))
+  }
+  if (ctrl && (usage === 19 || (usage === 9 && (modifiers & 0x22)))) {
+    return showPanel({ kind: 'search', query: '', items: [], index: 0, info: 'Type to search all projects' }, 'Project search')
+  }
+  if (ui.panel) return panelKey(ui.panel, usage, code, modifiers, char)
+  if (ctrl && usage === 26) return closeTab(doc)
+  if ((ctrl && usage === 43) || usage === 63) {
+    return activate(docs[(docs.indexOf(doc) + 1) % docs.length])
+  }
+  if (ctrl && usage === 5) {
+    ui.search = ui.popup = null
+    project.focus = !project.focus
+    return project.focus ? browse(0) : activate(doc)
+  }
+  if (project.focus) {
+    if (usage === 41) return activate(doc)
+    return browse(usage)
+  }
+  if (ui.search !== null) {
+    if (usage === 41 || usage === 40) { ui.search = null; return paint('Ready') }
+    if (usage === 42) ui.search = ui.search.slice(0, -1)
+    else ui.search += char
+    return find(doc, usage === 60)
+  }
+  if (ui.popup?.index >= 0) {
+    const { items, index, prefix } = ui.popup
+    if (usage === 81 || usage === 82) {
+      ui.popup.index = (index + (usage === 81 ? 1 : -1) + items.length) % items.length
+      return paint()
+    }
+    if (usage === 40 || usage === 43) {
+      ui.popup = null
+      const item = items[index]
+      const start = item.start ?? doc.cursor - prefix.length
+      edit(doc, start, item.end ?? doc.cursor, item.replacement ?? item.label)
+      if (item.cursor !== undefined) {
+        doc.cursor = start + item.cursor
+        paint()
+      }
+      return
+    }
+  }
+  ui.popup = null
+  const pos = doc.position()
+  const at = doc.cursor
+  if (ctrl) {
+    if (usage === 12) return command(doc, 'hover').catch(report)
+    if (usage === 22) {
+      if (!doc.dirty) return paint('Saved')
+      doc.save()
+      if (ui.online && doc.language && !doc.web) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
+      return paint('Saved')
+    }
+    if (usage === 29 || usage === 28) return edit(doc, 0, 0, '', usage === 29 ? 'undo' : 'redo')
+    if (usage === 44) return command(doc, 'completion').catch(report)
+    if (usage === 9) { ui.search = ''; return paint('Find   F3 next   Enter accept') }
+    if (usage === 74 || usage === 77) doc.cursor = usage === 74 ? 0 : doc.text.length
+  } else if (usage === 58 || usage === 59) {
+    return command(doc, usage === 58 ? 'hover' : 'fix').catch(report)
+  } else if (usage === 62) {
+    if (!changingServer) changingServer = toggle(doc).catch(report).finally(() => { changingServer = null })
+    return
+  } else if (usage === 65 && doc.issues.length) {
+    const offsets = doc.issues.map(d => doc.offset(d.range.start)).sort((a, b) => a - b)
+    doc.cursor = offsets.find(o => o > at) ?? offsets[0]
+  } else if (usage === 74 || usage === 77) {
+    doc.cursor = doc.offset({ line: pos.line, character: usage === 74 ? 0 : Infinity })
+  } else if ([81, 82, 75, 78].includes(usage)) {
+    const step = usage === 81 || usage === 78 ? 1 : -1
+    const delta = step * (usage < 80 ? Math.floor((ui.height - 258) / 23) : 1)
+    doc.cursor = doc.offset({ line: Math.max(0, pos.line + delta), character: pos.character })
+  } else if (usage === 80 || usage === 79) {
+    const direction = usage === 80 ? -1 : 1
+    doc.cursor = doc.boundary(at + direction, direction)
+  } else if (usage === 42 && at) return edit(doc, doc.boundary(at - 1), at, '')
+  else if (usage === 76 && at < doc.text.length) return edit(doc, at, doc.boundary(at + 1, 1), '')
+  else if (usage === 40 || usage === 43 || char) return edit(doc, at, at, usage === 40 ? doc.newline : usage === 43 ? '  ' : char)
+  paint('Ready')
+}
+
+const starting = start().catch(report)
+for await (const line of events) {
+  const [type, a, b, c] = line.split(' ')
+  if (type === 'S') { ui.width = +a; ui.height = +b; shell?.resize(); task?.resize(); paint() }
+  if (type === 'P') {
+    if (trace) console.error(stamp)
+    painting = false
+    if (changed) { changed = false; paint() }
+  }
+  if (type === 'W' && !stopping) {
+    if (debug.pause) key(+a > 0 ? 81 : 82, 0, 0)
+    else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
+    else if (ui.panel) ui.panel.page(+a < 0)
+    else if (project.focus) browse(+a > 0 ? 81 : 82)
+    else key(+a > 0 ? 81 : 82, 0, 0)
+  }
+  if (type === 'M' && !stopping) {
+    if (!silver) ui.pointer = { x: +a, y: +b }
+    if (+c) {
+      generation++
+      ui.search = ui.popup = null
+      confirmExit = false
+      const target = hit(ui, +a, +b)
+      try {
+        if (target?.breakpoint !== undefined) {
+          debug.toggle(ui.active.path, target.breakpoint)
+          continue
+        }
+        if (debug.pause) {
+          if (target?.frame !== undefined) debug.frame(target.frame).catch(report)
+          if (target?.variable !== undefined) {
+            debug.pause.selected = target.variable
+            paint()
+            debug.expand().catch(report)
+          }
+          continue
+        }
+        if (target?.panel) {
+          if (target.close) showPanel(null, 'Ready')
+          else if (target.index !== undefined) {
+            ui.panel.index = target.index
+            selectItem(ui.panel)
+          }
+          continue
+        }
+        ui.panel = null
+        if (target?.tab) {
+          if (target.close) closeTab(target.tab)
+          else activate(target.tab)
+          continue
+        }
+        if (target?.entry !== undefined) {
+          project.select(target.entry)
+          project.focus = true
+          browse(40)
+          continue
+        }
+      } catch (error) { report(error); continue }
+      project.focus = false
+      const { line, character } = ui.active.position()
+      ui.status = 'Cursor ' + (line + 1) + ':' + (character + 1)
+      if (!ui.active.checked) schedule()
+    }
+    paint()
+  }
+  if (type === 'K' && !stopping) {
+    try { key(+a, +b, +c) } catch (error) { report(error) }
+  }
+}
+stopping = true
+clearTimeout(timer)
+clearTimeout(searchTimer)
+debug.disconnect()
+await Promise.all([shell?.close(), task?.close()])
+await starting
+await changingServer
+if (vite) await stopVite()
+if (servers) {
+  for (const doc of docs) if (doc.language && !doc.web) for (const s of servers) s.notify('didClose', { textDocument: doc.id })
+  await Promise.all(servers.map(s => s.close()))
+}
+const [exit] = await closed
+if (exit !== 0) throw new Error('Screen exited ' + exit)
+console.error('Code closed')

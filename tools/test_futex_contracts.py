@@ -25,7 +25,7 @@ def main():
     (out / 'result.json').unlink(missing_ok=True)
     source = ROOT / 'kernel/src/process.c'
     text = source.read_text()
-    mapping = text[text.index('#define PROCESS_MAPPING_SHARED'):text.index('struct process_mmap_region {')]
+    mapping = text[text.index('#define PROCESS_MAPPING_SHARED'):text.index('struct mapping_extension {')]
     (out / 'mapping-under-test.h').write_text(mapping)
     declaration = text[text.index('struct process_futex {'):text.index('\nstruct process_exit_record {')]
     start = text.index('static struct process_futex *process_futex_find(')
