@@ -3978,6 +3978,15 @@ a host block device. Run the following variants individually after `make all`.
   without selecting a workspace. It checks that the monitor can still
   start with only the system mounted before `usbmedia` requests all four volumes,
   then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree partitions` uses four writable
+  MBR volumes on one drive and a GPT with FAT32, an unsupported partition,
+  journal-free ext4 and exFAT on another. Check seven concurrent mounts,
+  snapshot compatibility, per-volume writes, drive-wide eject, stale paths,
+  reconnect and surprise removal. The host checks each proof and compares
+  the workspace and the skipped and read-only regions with their originals.
+* `python3 tools/usb_hotplug_smoke.py --desktop-fs partitions` opens the
+  four MBR partitions with **Next** in Files, creates a folder on the last,
+  ejects all four, reconnects the drive and checks the folder offline.
 * `python3 tools/usb_hotplug_smoke.py --tree fat16-ext` boots with a workspace
   and four removable disks. FAT16 and ext4 use MBR partitions, ext2 and ext3
   use whole disks. The guest checks automatic writable mounts, creates and
@@ -4278,11 +4287,11 @@ image, request and verified backup local. Writing the image replaces
 the partition table and existing filesystem data. Use only a verified,
 unmounted spare with 512-byte sectors, separate from the workspace.
 
-Stage the request in the same targets file. Only the trial kernel rotates
-the single removable mount through sibling partitions. It checks every
-ID, geometry, writable mount, filename and flush before creating files.
-Each write is flushed and verified after unmount, cache invalidation and
-remount. The worker returns to the first partition on success. Check for
+Stage the request in the same targets file. The trial uses the four
+ordinary mounts of the same disk. It checks every ID, geometry, writable
+mount, filename and flush before creating files. Each write is flushed
+and verified after unmount, cache invalidation and remount while the
+other three volumes remain mounted. Check for four distinct paths,
 four individual receipts and `usb-write: verified all four partitions`.
 Independently check each volume and proof file after return.
 

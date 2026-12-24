@@ -4,13 +4,13 @@ See the [filesystem roadmap](filesystem-roadmap.md) for current limits and media
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
 The registry includes exFAT, FAT12, FAT16, FAT32, ext2, ext3, ext4 and ISO 9660. Lookup, directory enumeration and
-ordinary reads still use VFS nodes. The shared limit is six mounted or
-pending volumes. That leaves four removable slots with both `/fat` and
-`/work` active. The version 2 mount snapshot holds eleven entries including
-the base VFS and four installed projections. The syscall also accepts the
-original nine-entry buffer and returns a version 1 snapshot when it fits.
-If the visible list is larger it returns `SRV_ERR_OVERFLOW` and leaves the
-old buffer unchanged. Entry layout, syscall number and paths are unchanged.
+ordinary reads still use VFS nodes. The shared limit is ten mounted or
+pending volumes. That leaves eight removable slots with both `/fat` and
+`/work` active. The version 3 mount snapshot holds fifteen entries including
+the base VFS and four installed projections. The syscall also accepts
+version 1 (nine entries) and version 2 (eleven entries) buffers. It returns
+the matching version when the visible list fits. Otherwise it returns
+`SRV_ERR_OVERFLOW` and leaves the caller's buffer unchanged. Entry layout, syscall number and paths are unchanged.
 
 ## Automatic USB writes
 
