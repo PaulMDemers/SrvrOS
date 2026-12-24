@@ -131,6 +131,10 @@
 #endif
 #ifdef SRVROS_PRO112_CENSUS
 extern bool pro112_census(unsigned);
+#ifdef SRVROS_PRO112_FWMAP
+extern void pro112_fwmap_sample(unsigned);
+extern void pro112_fwmap_screen(void);
+#endif
 #endif
 #include <srvros/workqueue.h>
 #include <srvros/xhci.h>
@@ -1419,6 +1423,9 @@ static void pro112_stop_screen(bool saved) {
         (uint64_t)dma.writes,(uint64_t)dma.samples,dma.us,dma.ticks,(uint64_t)dma.fault);
     if (ok) console_write("USB Command=2   stable=63   pinned=128   released=0\n");
 #endif
+#ifdef SRVROS_PRO112_FWMAP
+    pro112_fwmap_screen();
+#endif
     console_write("Photograph this screen. Returning to Ubuntu in 25 seconds.\n");
     console_sync();
     for (unsigned i=0;i<250;i++) if (!timer_delay_us(100000)) break;
@@ -1496,6 +1503,9 @@ static void retina_desktop_trial(const char *cmdline) {
             console_printf("pro112-usbstop: planned=%u after_unmount=1 witness=screen\n",(uint64_t)planned);
 #ifdef SRVROS_PRO112_USBDMA
             console_printf("pro112-usbdma: planned=%u after_halt=1 pages=63 release=0\n",(uint64_t)planned);
+#ifdef SRVROS_PRO112_FWMAP
+            pro112_fwmap_sample(4);
+#endif
 #endif
 #else
             (void)pro112_census(3);
@@ -3503,6 +3513,9 @@ void kmain(void) {
         pro112_handoff(1,cmdline);
 #endif
         boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(0);
+#endif
 #ifdef SRVROS_PRO112_WLAN
         boot_status("\nPro11,2: observing PCIe errors before and after PCI enumeration\n");
 #endif
@@ -3553,6 +3566,9 @@ void kmain(void) {
             (uint64_t)captured,(uint64_t)retired);
 #ifdef SRVROS_PRO112_CENSUS
         bool peers_checked = retired && pro112_census(1);
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(1);
+#endif
         (void)peers_checked;
 #endif
 #ifdef SRVROS_PRO112_FENCE
@@ -3573,6 +3589,9 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_DRAINCHECK
             extern void pro112_drain_check(const struct limine_memmap_response *);
             pro112_drain_check(memmap_request.response);
+#ifdef SRVROS_PRO112_FWMAP
+            pro112_fwmap_sample(2);
+#endif
 #endif
             pro112_usb_begin();
         }
@@ -4149,6 +4168,9 @@ void kmain(void) {
         pro112_peer_after_usb();
 #ifdef SRVROS_PRO112_USBPLAN
         pro112_usb_check(0);
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(3);
+#endif
 #endif
     }
 #endif

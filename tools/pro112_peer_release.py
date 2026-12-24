@@ -12,6 +12,7 @@ from pro112_census import BRIDGES, PINS
 from pro112_peer_routes import CARD, IDENTITY, PARENTS, PORT, SATA, SMBUS, USB
 from pro112_recovery_paths import audit
 import pro112_drain_check
+import pro112_fwmap
 import pro112_irq_quiet
 import pro112_usb_dma
 import pro112_usb_events
@@ -176,6 +177,8 @@ def after_stop(report, paths, observation, text):
     from pro112_return_audit import timing
 
     profile = pro112_usb_dma if "usb_dma" in observation else pro112_usb_stop
+    if "firmware_map" in observation:
+        profile = pro112_fwmap
     screen = profile.witness(observation, text)
     first, last = timing(observation)
     usb = report["requesters"][USB]
@@ -203,6 +206,8 @@ def after_stop(report, paths, observation, text):
     else:
         result.update(last_remapper_read_to_first_fence_check_us=first,
                       last_remapper_read_to_logged_exit_check_us=last)
+    if "firmware_map" in observation:
+        result["firmware_map"] = observation["firmware_map"]
     if "usb_dma" in screen:
         result["masters_after_usb_fence"] = enabled
         result["retirement"] = retirement(report, paths, enabled)
@@ -215,13 +220,13 @@ def review(root, payloads, screen=None):
         return json.loads((root / (name + ".json")).read_text())
 
     run = read("run")
-    verifier = next((profile for profile in (pro112_drain_check, pro112_usb_dma, pro112_usb_stop, pro112_usb_owner,
+    verifier = next((profile for profile in (pro112_fwmap, pro112_drain_check, pro112_usb_dma, pro112_usb_stop, pro112_usb_owner,
                                                pro112_usb_idle, pro112_usb_events,
                                                pro112_irq_quiet,
                                                pro112_usb_span, pro112_usb_plan)
                      if list(profile.MARKERS) == run["expected_receipts"]), None)
     require(verifier is not None, "unknown USB hold profile")
-    require(screen is None or verifier in (pro112_drain_check, pro112_usb_dma, pro112_usb_stop), "screen requires a terminal USB return")
+    require(screen is None or verifier in (pro112_fwmap, pro112_drain_check, pro112_usb_dma, pro112_usb_stop), "screen requires a terminal USB return")
     result = verifier.verify_return(root, payloads)
     after = read("peers-after")
     before = read("peers-before")

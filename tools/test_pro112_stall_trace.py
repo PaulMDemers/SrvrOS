@@ -59,8 +59,37 @@ class StallTrace(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trace(rows)
 
+    def test_inter_sample_rebound(self):
+        # Scale timestamps to microseconds. Measurements can permit a
+        # hidden excursion on any one channel, even during a long plateau.
+        rows = samples()
+        for row in rows:
+            row[0] *= 1000
+            row[4:] = [v * 10 for v in row[4:]]
+        settings = dict(limits_uv=[701]*3, error_uv=1, time_error_ns=2000,
+                        max_gap_ns=14000, required_dwell_ns=46000, max_slew_uv_per_us=[100]*3)
+        result = trace(rows, **settings)
+        self.assertTrue(result["conditional_dwell"]["meets_dwell_if_bounds_valid"])
+        self.assertFalse(result["continuous_off_proven"])
+        self.assertFalse(result["independent_stall_exit_proven"])
+        self.assertFalse(trace(rows, **dict(settings, required_dwell_ns=46001))
+                         ["conditional_dwell"]["meets_dwell_if_bounds_valid"])
+        for col in range(3):
+            rates = [100]*3
+            rates[col] += 1
+            partial = trace(rows, **dict(settings, max_slew_uv_per_us=rates))
+            self.assertEqual(partial["conditional_dwell"]["final_bounded_span_ns"], 0)
+            rows[8][col+4] = -1
+            partial = trace(rows, **settings)
+            self.assertEqual(partial["conditional_dwell"]["final_bounded_span_ns"], 6000)
+            rows[8][col+4] = 0
+        with self.assertRaises(ValueError):
+            trace(rows, **dict(settings, max_slew_uv_per_us=[70]*3))
+
     def test_measurement_uncertainty(self):
-        for options in (dict(time_error_ns=5, max_gap_ns=20), dict(error_uv=-1),
+        for options in (dict(max_slew_uv_per_us=[1]*3), dict(required_dwell_ns=10),
+                        dict(max_slew_uv_per_us=[1, 2, 0], required_dwell_ns=10),
+                        dict(time_error_ns=5, max_gap_ns=20), dict(error_uv=-1),
                         dict(time_error_ns=-1), dict(max_gap_ns=13), dict(limits_uv=[1, 1]),
                         dict(limits_uv=[3, 3, 0])):
             with self.subTest(options=options), self.assertRaises(ValueError):

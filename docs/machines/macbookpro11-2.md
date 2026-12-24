@@ -10,6 +10,17 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Physical firmware handoff investigation · 24 December 2026
+
+The [isolated firmware observer](macbookpro11-2-bcm4360-reset-trial.md#physical-firmware-handoff-checks--24-december-2026)
+checks EFI boot services exit, the descriptors for the observed interrupt
+and translation table pages and six boot CPU SMI counts. The last count
+requires a photo after USB shutdown. Physical results are pending.
+Both pages stay opaque. The PCI and interrupt holds, retained DMA storage
+and reset path are unchanged.
+Neither a quiet sample nor a memory type grants ownership. No new device
+or remapper writes, stall injection or WLAN attachment.
+
 ### Q35 ownership, retirement and recovery · 24 December 2026
 
 All 26 SrvrOS guest cases and four supervisor tests passed.

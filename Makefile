@@ -8182,8 +8182,29 @@ $(PRO112_CHECK_OBJ): kernel/diagnostics/pro112_drain.h $(ZIG) $(LIMINE_PROTOCOL_
 	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -c $(firstword $(filter %.c,$^)) -o $@
 -include $(PRO112_CHECK_OBJ:.o=.d)
 pro112-draincheck: $(PRO112_CHECK)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-$(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
+# Same fenced profile, plus EFI metadata and boot CPU SMI observations.
+.PHONY: pro112-fwmap test-pro112-fwmap
+PRO112_FWMAP := build/pro112-fwmap
+PRO112_FWMAP_OBJ := $(addprefix $(PRO112_FWMAP)/,main.o fwmap.o)
+$(PRO112_FWMAP)/main.o: kernel/src/main.c
+$(PRO112_FWMAP)/fwmap.o: kernel/diagnostics/pro112_fwmap.c kernel/diagnostics/pro112_efi_read.h
+$(PRO112_FWMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_FWMAP_OBJ:.o=.d)
+pro112-fwmap: $(PRO112_FWMAP)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/tests/pro112-fwmap$(HOST_EXE): tools/test_pro112_fwmap.c kernel/diagnostics/pro112_fwmap.c kernel/diagnostics/pro112_efi_read.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_fwmap.py
+
+PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
         $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+$(PRO112_FWMAP)/srvros.elf: $(PRO112_FWMAP_OBJ) $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
+$(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
+$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf:
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 
 build/tests/pro112-drain-window$(HOST_EXE): tools/test_pro112_drain_window.c kernel/diagnostics/pro112_drain_window.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready

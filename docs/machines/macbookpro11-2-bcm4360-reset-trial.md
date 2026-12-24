@@ -2313,3 +2313,63 @@ Before any proposal to run the core, separately establish protection
 through the interval from the last sample to the action. An atomic
 interlock or independently validated stability guarantee would address
 that interval. Adding a final poll only moves it.
+
+## Physical firmware handoff checks · 24 December 2026
+
+**Prepared for observation only.** The last physical register inventory
+rules out continuous VT-d translation and interrupt remapping in that
+run. All four bracketing status reads in the first two windows returned
+0x41000000. The windows were 85,093 µs apart. Another 28,612 µs elapsed
+between the second window and the post-fence inventory. That inventory
+ended 3,242,801 µs before the last WLAN command check. The CPU interrupt
+checkpoints and the PCI command holds remain useful within those limits.
+They cannot account for outstanding requests or other writers.
+
+The private `SRVROS_PRO112_FWMAP=1` profile extends the fenced USB DMA
+trial. Its [kernel observer](../../kernel/diagnostics/pro112_fwmap.c)
+checks the [EFI system table and memory descriptors](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_10_A_Aug8.pdf#page=238)
+provided by [Limine](https://github.com/limine-bootloader/limine-protocol/blob/trunk/PROTOCOL.md#efi-memory-map-feature).
+It validates the system table CRC, cleared boot services and console fields,
+then checks the map version, stride, coverage and CPU translations before
+reading the descriptor array. The pages at 0x7af7a000 and 0x7af7b000
+must still be reserved. Only their descriptors are read. No firmware
+service, table pointer or new device register is accessed. The two
+matching scans before enumeration are repeated before saving the exit log.
+
+On this Intel 0x40661 CPU the observer reads the low 32 bits of
+[MSR_SMI_COUNT](https://github.com/torvalds/linux/blob/v6.12/arch/x86/events/msr.c#L150)
+before enumeration, before fencing, after the register inventory, after
+USB initialization, before saving and after the USB stop and DMA checks.
+Capture all seven result lines from the session through the EFI line.
+An EFI refusal or a missing photo leaves the observation incomplete
+even if the USB line says PASS. The [verifier](../../tools/pro112_fwmap.py)
+checks both logs, both map observations, the boot CPU, sample ordering,
+modulo counter deltas and elapsed time. A changed counter does not identify
+which code ran. A stationary counter cannot exclude other CPUs or writers.
+Exit from boot services and page classification supply no exclusive
+remapper handoff. Retain all holds and pins until reset.
+
+Run `make test-pro112-fwmap` for host checks. After a matching physical
+return, use `python3 -B tools/pro112_fwmap.py RUN --payloads ARCHIVE
+--screen TRANSCRIPT` and the same arguments with `tools/pro112_peer_release.py`.
+Keep the Ubuntu default and the verified fallback. A failed return requires
+manual recovery and review before any further trial.
+
+### External stall recorder
+
+The [offline trace verifier](../../tools/pro112_stall_trace.py) now accepts
+`--max-slew-uv-per-us WLAN BT RESET` together with `--required-dwell-ns`.
+Use only independently established physical bounds and a documented
+module dwell requirement. Do not derive either from the trace. For each
+channel, the larger absolute endpoint voltage plus instrument uncertainty
+and the maximum excursion during half the worst-case sample interval
+must stay within the supplied limit. An uncertain gap restarts the final
+bounded span. Timestamp uncertainty reduces its duration at both ends.
+A trace contradicting a supplied rate is rejected. Omitting the pair
+leaves dwell unassessed.
+
+This calculation is conditional. The Mac still needs an independent
+trigger, synchronized progress and supply observations during a real
+stall, and verified recovery of both functions. No such equipment or
+qualified limits were available for this run. No stall or power change
+is requested by this diagnostic.

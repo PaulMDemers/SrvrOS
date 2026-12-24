@@ -14,11 +14,19 @@ from pro112_binding import require
 HEADER = "time_ns progress trigger restart wlan_uv bt_uv reset_uv".split()
 
 
-def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns):
+def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
+            max_slew_uv_per_us=None, required_dwell_ns=None):
     require(len(limits_uv) == 3 and all(type(v) is int and v > 0 for v in limits_uv),
             "three positive comparison limits required")
     require(all(type(v) is int and v >= 0 for v in (error_uv, time_error_ns, max_gap_ns))
             and max_gap_ns > 2*time_error_ns, "measurement settings")
+    slew = max_slew_uv_per_us
+    if slew is not None or required_dwell_ns is not None:
+        require(isinstance(slew, (list, tuple)) and len(slew) == 3 and
+                all(type(rate) is int and rate > 0 for rate in slew) and
+                type(required_dwell_ns) is int and required_dwell_ns > 0,
+                "provide all three physical slew bounds and the required dwell together")
+    bounded_start = prior_volts = None
     rows = csv.reader(stream, strict=True)
     require(next(rows, None) == HEADER, "unexpected stall trace header")
     previous = last_progress = trigger = release = restart = resumed = None
@@ -34,11 +42,17 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns):
         if previous is None:
             require(not active and not starting and high, "missing high baseline")
             previous = t, progress
+            prior_volts = volts
             continue
         prior, level = previous
         previous = t, progress
-        gap = max(gap, t-prior+2*time_error_ns)
+        interval = t-prior+2*time_error_ns
+        gap = max(gap, interval)
         require(t > prior and gap <= max_gap_ns, "sample order or gap")
+        if slew:
+            require(all(1000*(abs(u-v)-2*error_uv) <= rate*interval
+                        for u, v, rate in zip(prior_volts, volts, slew)),
+                    "samples contradict the supplied slew bound")
         # An edge could occur anywhere between two observations. Expand
         # both ends by the timestamp error before testing event order.
         edge = [prior-time_error_ns, t+time_error_ns]
@@ -64,28 +78,45 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns):
                 if first_low is None:
                     first_low = t
                     runs += 1
+                if slew and last_low is not None:
+                    # At every point one endpoint is at most half the largest
+                    # possible interval away. Bound the excursion from that
+                    # endpoint using a separately established physical limit.
+                    safe = all(2000*(limit-error_uv-max(abs(u), abs(v))) >= rate*interval
+                               for u, v, rate, limit in zip(prior_volts, volts, slew, limits_uv))
+                    if not safe:
+                        bounded_start = None
+                    elif bounded_start is None:
+                        bounded_start = prior
                 last_low = t
             else:
                 # A rebound or uncertain voltage ends the prior run.
-                first_low = last_low = None
+                first_low = last_low = bounded_start = None
         else:
             if progress != level:
                 require(restart[1] < edge[0] and high, "ambiguous progress after restart")
                 resumed = resumed or edge
                 after += 1
             require(not resumed or high, "voltage changed after progress resumed")
+        prior_volts = volts
     require(restart and after >= 2, "incomplete return")
     joint = None
     if first_low is not None:
         joint = dict(first_ns=first_low, last_ns=last_low,
                      separation_min_ns=max(0, last_low-first_low-2*time_error_ns),
                      from_last_progress_max_ns=first_low+time_error_ns-last_progress[0])
+    conditional = None
+    if slew:
+        span = 0 if bounded_start is None else max(0, last_low-bounded_start-2*time_error_ns)
+        conditional = dict(max_slew_uv_per_us=slew, required_dwell_ns=required_dwell_ns,
+                           final_bounded_span_ns=span, meets_dwell_if_bounds_valid=span >= required_dwell_ns)
     return dict(last_progress_ns=last_progress, trigger_ns=trigger, release_ns=release,
                 restart_ns=restart, resumed_ns=resumed, max_gap_upper_ns=gap,
                 progress_to_trigger_max_ns=trigger[1]-last_progress[0],
                 progress_to_resume_max_ns=resumed[1]-last_progress[0],
                 limits_uv=limits_uv, error_uv=error_uv, time_error_ns=time_error_ns,
-                joint_low_runs=runs, final_joint_samples=joint, continuous_off_proven=False,
+                joint_low_runs=runs, final_joint_samples=joint, conditional_dwell=conditional,
+                continuous_off_proven=False,
                 independent_stall_exit_proven=False, full_reset_proven=False)
 
 
@@ -95,6 +126,9 @@ if __name__ == "__main__":
     parser.add_argument("--limits-uv", type=int, nargs=3, required=True, metavar=("WLAN", "BT", "RESET"))
     for name in ("error-uv", "time-error-ns", "max-gap-ns"):
         parser.add_argument("--" + name, type=int, required=True)
+    parser.add_argument("--max-slew-uv-per-us", type=int, nargs=3, metavar=("WLAN", "BT", "RESET"),
+                        help="independently established absolute maximum rates, never estimated from this trace")
+    parser.add_argument("--required-dwell-ns", type=int, help="independently established module requirement")
     options = vars(parser.parse_args())
     with options.pop("trace").open(newline="") as stream:
         try:
