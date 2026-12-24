@@ -1,11 +1,12 @@
 #include "pro112_isolation.h"
+#include <stddef.h>
 
 enum {
     VER=0, CAP=8, ECAP=0x10, GCMD=0x18, GSTS=0x1c, ROOT=0x20, FSTS=0x34,
     IQH=0x80, IQT=0x88, IQA=0x90, IRTA=0xb8,
     SET_ROOT=1u<<30, SET_IR=1u<<24, QI=1u<<26, IR=1u<<25, TE=1u<<31,
     POINTERS=SET_ROOT|SET_IR, ACTIVE=POINTERS|QI|IR|TE,
-    PAGE=4096, IR_SIZE=7, TAIL=64, COMPLETE=0x5149444e, POLLS=256
+    PAGE=4096, IR_SIZE=7, TAIL=64, END=128, COMPLETE=0x5149444e, DRAIN=0x51494452, POLLS=256
 };
 _Static_assert(sizeof(struct pro112_deny_pages)==4*PAGE,"dedicated VT-d pages");
 
@@ -44,6 +45,17 @@ bool pro112_usb_prepare(struct pro112_usb_pages *p,uint32_t base) {
     /* IRTE 0: fixed vector 97 to APIC 0, validate all 16 source bits. */
     p->tables.interrupts[0]=(97u<<16)|1;
     p->tables.interrupts[1]=(1u<<18)|0xa0;
+    return true;
+}
+
+bool pro112_storage_prepare(struct pro112_usb_pages *p,uint32_t base) {
+    if(!pro112_usb_prepare(p,base))return false;
+    p->leaves[2]=0x1802000|3; /* xHCI output context */
+    /* Same global context, IOTLB with both drains and IEC sequence.
+     * Separate cache line and token for this single retirement. */
+    for(unsigned i=0;i<6;i++)p->tables.queue[8+i]=p->tables.queue[i];
+    p->tables.queue[14]=((uint64_t)DRAIN<<32)|0x65;
+    p->tables.queue[15]=base+3*PAGE+64;
     return true;
 }
 
@@ -86,23 +98,72 @@ static bool command(struct pro112_deny *o,uint32_t current,uint32_t bit) {
     return false;
 }
 
-static bool pages(struct pro112_deny *o,bool complete) {
-    return guard(o) && o->io.pages(o->io.ctx,o->base,complete);
+static bool pages(struct pro112_deny *o,enum pro112_image image) {
+    return guard(o) && o->io.pages(o->io.ctx,o->base,image);
 }
 
-static bool valid(struct pro112_deny *o,uint32_t status) {
+static bool valid(struct pro112_deny *o,uint32_t status,enum pro112_image image) {
+    uint32_t tail=image==IMAGE_DRAINED?END:TAIL;
     return check(o,GSTS,status) && pair(o,ROOT,o->base) &&
            pair(o,IRTA,o->base+PAGE+IR_SIZE) && pair(o,IQA,o->base+2*PAGE) &&
-           pair(o,IQH,TAIL) && pair(o,IQT,TAIL) && pages(o,true) &&
+           pair(o,IQH,tail) && pair(o,IQT,tail) && pages(o,image) &&
            check(o,FSTS,0) && check(o,GSTS,status) && guard(o);
 }
 
+static bool stopped(struct pro112_deny *o) {
+    return guard(o) && o->io.stopped(o->io.ctx);
+}
+
 bool pro112_deny_verify(struct pro112_deny *o) {
+    if(!o || o->self!=o)return false;
+    enum pro112_deny_state prior=o->state;
+    if(prior!=DENY_INSTALLED && prior!=DENY_RETIRED)return false;
+    o->state=DENY_RETAINED;
+    if(prior==DENY_RETIRED) {
+        if(!stopped(o) || !valid(o,ACTIVE,IMAGE_DRAINED) || !stopped(o))return false;
+    } else if(!valid(o,ACTIVE,IMAGE_ACTIVE))return false;
+    o->state=prior;
+    return true;
+}
+
+bool pro112_storage_retire(struct pro112_deny *o) {
     if(!o || o->self!=o || o->state!=DENY_INSTALLED)return false;
     o->state=DENY_RETAINED;
-    if(!valid(o,ACTIVE))return false;
-    o->state=DENY_INSTALLED;
-    return true;
+    if(o->base!=0x1000000 || !o->io.stopped || !o->io.clear64 ||
+       !stopped(o) || !valid(o,ACTIVE,IMAGE_ACTIVE))return false;
+
+    /* Remove present words before clearing the remaining fields. The
+     * original root still points to the now empty bus 00 context page.
+     * No other requester has an entry in this profile. */
+    static const uint32_t offsets[]={
+        offsetof(struct pro112_usb_pages,tables.interrupts[0]),
+        offsetof(struct pro112_usb_pages,context[2*0xa0]),
+        offsetof(struct pro112_usb_pages,tables.interrupts[1]),
+        offsetof(struct pro112_usb_pages,context[2*0xa0+1]),
+        offsetof(struct pro112_usb_pages,leaves[0]),
+        offsetof(struct pro112_usb_pages,leaves[1]),
+        offsetof(struct pro112_usb_pages,leaves[2]),
+        offsetof(struct pro112_usb_pages,directory[2]),
+        offsetof(struct pro112_usb_pages,directory_pointer[0])
+    };
+    for(unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) {
+        if(!stopped(o) || !o->io.clear64(o->io.ctx,o->base+offsets[i]))return false;
+    }
+    /* Require all eight pages, including an untouched second status
+     * word, before advancing the queue. Never replay a lost doorbell. */
+    if(!valid(o,ACTIVE,IMAGE_REVOKED) || !stopped(o) || !put(o,IQT,END))return false;
+    uint32_t previous=TAIL;
+    for(unsigned i=0;i<POLLS;i++) {
+        uint32_t head;
+        if(!stopped(o) || !check(o,FSTS,0) || !read_reg(o,IQH,&head) ||
+           head<previous || head>END || (head&15))return false;
+        previous=head;
+        if(head!=END)continue;
+        if(!valid(o,ACTIVE,IMAGE_DRAINED) || !stopped(o))return false;
+        o->state=DENY_RETIRED;
+        return true;
+    }
+    return false;
 }
 
 bool pro112_deny_install(struct pro112_deny *o,struct pro112_deny_io io,
@@ -115,21 +176,21 @@ bool pro112_deny_install(struct pro112_deny *o,struct pro112_deny_io io,
     if(!check(o,VER,0x10) || !check(o,CAP,0x22260206) || !check(o,CAP+4,0x80d2008c) ||
        !pair(o,ECAP,0xf00f4a) || !check(o,GSTS,0) || !check(o,FSTS,0) ||
        !pair(o,ROOT,0) || !pair(o,IRTA,0) || !pair(o,IQA,0) ||
-       !pair(o,IQH,0) || !pair(o,IQT,0) || !pages(o,false))return false;
+       !pair(o,IQH,0) || !pair(o,IQT,0) || !pages(o,IMAGE_INITIAL))return false;
 
     if(!put(o,ROOT,base) || !pair(o,ROOT,base) || !command(o,0,SET_ROOT) ||
        !put(o,IRTA,base+PAGE+IR_SIZE) || !pair(o,IRTA,base+PAGE+IR_SIZE) ||
        !command(o,SET_ROOT,SET_IR) || !put(o,IQA,base+2*PAGE) ||
        !command(o,POINTERS,QI) || !pair(o,IQA,base+2*PAGE) ||
-       !pair(o,IQH,0) || !pair(o,IQT,0) || !pages(o,false) || !put(o,IQT,TAIL))return false;
+       !pair(o,IQH,0) || !pair(o,IQT,0) || !pages(o,IMAGE_INITIAL) || !put(o,IQT,TAIL))return false;
 
     for(unsigned i=0;i<POLLS;i++) {
         uint32_t head;
         if(!check(o,FSTS,0) || !read_reg(o,IQH,&head) || head>TAIL || (head&15))return false;
         if(head!=TAIL)continue;
-        if(!valid(o,POINTERS|QI) || !command(o,POINTERS|QI,IR) ||
-           !valid(o,POINTERS|QI|IR) || !command(o,POINTERS|QI|IR,TE) ||
-           !valid(o,ACTIVE))return false;
+        if(!valid(o,POINTERS|QI,IMAGE_ACTIVE) || !command(o,POINTERS|QI,IR) ||
+           !valid(o,POINTERS|QI|IR,IMAGE_ACTIVE) || !command(o,POINTERS|QI|IR,TE) ||
+           !valid(o,ACTIVE,IMAGE_ACTIVE))return false;
         o->state=DENY_INSTALLED;
         return true;
     }

@@ -21,7 +21,12 @@ struct pro112_usb_pages {
 };
 bool pro112_usb_prepare(struct pro112_usb_pages *, uint32_t base);
 
-enum pro112_deny_state { DENY_UNUSED, DENY_REFUSED, DENY_RETAINED, DENY_INSTALLED };
+/* Storage profile pre-stages a second batch beyond the initial queue
+ * tail. Only the stopped peer path below can publish this batch. */
+bool pro112_storage_prepare(struct pro112_usb_pages *, uint32_t base);
+
+enum pro112_deny_state { DENY_UNUSED, DENY_REFUSED, DENY_RETAINED, DENY_INSTALLED, DENY_RETIRED };
+enum pro112_image { IMAGE_INITIAL, IMAGE_ACTIVE, IMAGE_REVOKED, IMAGE_DRAINED };
 struct pro112_deny_io {
     void *ctx;
     /* Exclusive single writer, peers stopped and IRQ sources masked during install,
@@ -30,7 +35,12 @@ struct pro112_deny_io {
     uint64_t (*guard)(void *);
     bool (*read)(void *, uint32_t reg, uint32_t *word);
     bool (*write)(void *, uint32_t reg, uint32_t word);
-    bool (*pages)(void *, uint32_t base, bool complete);
+    bool (*pages)(void *, uint32_t base, enum pro112_image);
+    /* Optional, dedicated Q35 storage transport only. Verify slot disable,
+     * event consumption, halt, MSI and BME off throughout retirement.
+     * clear64 must zero one aligned word and make the change visible. */
+    bool (*stopped)(void *);
+    bool (*clear64)(void *, uint32_t address);
 };
 
 struct pro112_deny {
@@ -47,4 +57,7 @@ bool pro112_deny_install(struct pro112_deny *, struct pro112_deny_io,
 /* Installation and verification describe table state only. No authorization
  * for attachment, PCI writes, DMA or reuse. Retain everything on uncertainty. */
 bool pro112_deny_verify(struct pro112_deny *);
+/* One-shot, even on failure. A successful wait still leaves the vector,
+ * data pages, queues and all tables reserved until VM destruction. */
+bool pro112_storage_retire(struct pro112_deny *);
 #endif

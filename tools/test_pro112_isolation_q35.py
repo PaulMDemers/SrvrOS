@@ -21,12 +21,11 @@ COMPAT, REMAP = 0xfee00000, 0xfee00010
 
 
 class Witness(Qtest):
-    """Observe the only external writer. Firmware halts with interrupts off.
+    """Observe the only external writer. Firmware starts with interrupts off.
 
-    During the protected interval only PCI address selection and the
-    test devices' stimulus registers and the fixed xHCI test sequence
-    may be written. Latch even a transient
-    change before forwarding it. Negative controls deliberately break this.
+    Allow PCI address selection, test stimuli and the exact USB and
+    retirement write sequence. Latch any other write before forwarding
+    it, even a brief change. Negative controls deliberately break this.
     """
     usb = False
     sealed = False
@@ -132,9 +131,14 @@ class Machine:
         self.c("writel", bar+0x64, 1)
         assert not self.c("readl", bar+0x24)
 
-    def pending(self):
-        irr = re.search(r"^IRR\s+([^\r\n]+)", self.info("lapic"), re.M)
-        return {int(v) for v in re.findall(r"\d+", irr[1])}
+    def pending(self, register="IRR"):
+        entry = re.search(rf"^{register}[ \t]+([^\r\n]*)", self.info("lapic"), re.M)
+        assert entry
+        raw = entry[1].strip()
+        if raw == "(none)":
+            return set()
+        assert re.fullmatch(r"\d+(?:\s+\d+)*", raw), raw
+        return set(map(int, raw.split()))
 
     def msi(self, address, vector, delivered):
         self.cfg(CARD, 0x44, "l", address)
@@ -151,30 +155,68 @@ class Machine:
     def peer_ready(self, install):
         return True
 
-    def step(self, install=False, expected=True):
+    retired = False
+    retirement_case = None
+    aborted = False
+
+    def guarded(self, install):
+        return (not self.q.lost and self.cfg(CARD, 4, "w") == 0x402
+                and self.cfg(CARD, 0x42, "w") == 0x80
+                and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200
+                and self.peer_ready(install))
+
+    def abort_blocked_owner(self):
+        # Withhold the reply to a completed store. No tick, poll or exit
+        # from the controller can help it here. Only this parent has a
+        # timeout and the VM remains alive with its original memory.
+        try:
+            self.owner.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            self.owner.kill()
+            assert self.owner.wait(timeout=3) != 0
+            assert not self.owner.stdout.read()
+            self.aborted = True
+            return
+        raise AssertionError("controller exited without the outstanding reply")
+
+    def step(self, install=False, expected=True, retire=False):
         def send(v):
             self.owner.stdin.write(f"{v:x}\n")
             self.owner.stdin.flush()
 
-        send(0 if install else 1)
+        send(2 if retire else 0 if install else 1)
         for line in self.owner.stdout:
             op, *args = line.split()
             if op == "done":
-                assert list(map(int, args)) == [int(expected), 3 if expected else 2, 9], line
+                if retire and expected:
+                    self.retired = True
+                state = (4 if self.retired else 3) if expected else 2
+                assert list(map(int, args)) == [int(expected), state, len(self.writes)], line
                 return
             reg, value = (int(s, 16) for s in args)
             if op == "guard":
-                ok = (not self.q.lost and self.cfg(CARD, 4, "w") == 0x402 and self.cfg(CARD, 0x42, "w") == 0x80
-                      and self.cfg(PORT, 4, "w") == 0x406 and self.cfg(PORT, 0x18) == 0x020200
-                      and self.peer_ready(install))
+                ok = self.guarded(install)
                 send(1 + int((time.monotonic()-self.start)*1000) if ok else 0)
             elif op == "read":
                 send(self.c("readl", VTD+reg))
             elif op == "write":
-                assert install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)
+                assert ((install and reg in (0x18, 0x20, 0x88, 0x90, 0xb8)) or
+                        (retire and (reg, value) == (0x88, 128) and len(self.writes) == 9))
                 self.writes.append((reg, value))
                 self.c("writel", VTD+reg, value)
-                send(1)
+                if retire and self.retirement_case == "block-tail":
+                    return self.abort_blocked_owner()
+                send(int(not (retire and self.retirement_case == "lost-ack")))
+            elif op == "stopped":
+                assert retire or self.retired
+                send(int(self.stopped and self.peer_ready(False)))
+            elif op == "clear":
+                assert retire and self.stopped and not value
+                assert self.q.plan[0] == ("writeq", reg, 0)
+                self.c("writeq", reg, 0)
+                if self.retirement_case == "block-clear" and reg == ROOT+0x4a00:
+                    return self.abort_blocked_owner()
+                send(int(self.c("readq", reg) == 0))
             elif op == "pages":
                 assert reg == ROOT
                 send(int(self.image() == self.images[value]))
@@ -358,9 +400,13 @@ class StorageMachine(UsbMachine):
         if not self.stopped:
             return super().peer_ready(install)
         return (self.cfg(USB, 4, "w") == 0x402 and self.cfg(USB, 0x72, "w") == 0x88
-                and self.c("readl", XBAR+0x44) & 1)
+                and self.c("readl", XBAR+0x40) == 0 and self.c("readl", XBAR+0x44) & 1
+                and self.c("readq", XBAR+0x1038) == EVT+160
+                and not self.c("readl", XBAR+0x1020) & 3)
 
     def qualify(self, case):
+        if case in ("irq-service", "no-eoi"):
+            wait_for(lambda: self.c("readl", 0x500) == 1, "IRQ witness did not start")
         self.setup()
         cmd, _ = self.prepare_usb(case)
         ports = [self.c("readl", XBAR+0x440+i*16) for i in range(8)]
@@ -450,6 +496,11 @@ class StorageMachine(UsbMachine):
             assert not valid and self.data() == cmd + events
             return
         assert valid
+        if case == "early":
+            self.step(retire=True, expected=False)
+            assert self.image() == self.images[1] and len(self.writes) == 9
+            self.step(expected=False)
+            return
         publish(60, disable)
         assert complete(0, 48) and count == 10
         if case == "transient-stop":
@@ -476,6 +527,103 @@ class StorageMachine(UsbMachine):
         self.q.dma(BAR, DATA+PAGE+0x800, write=True)
         assert self.data() == cmd + events and self.pending() == before | {97}
         self.step()
+        self.retire(case, before | {97})
+
+    def buffers(self):
+        return self.data() + self.c("read", DATA+2*PAGE, PAGE).to_bytes(PAGE, "big")
+
+    def retire(self, case, vectors):
+        # Reconstruct both images independently, including unused words.
+        revoked = bytearray(self.images[1])
+        revoked[PAGE:2*PAGE] = bytes(PAGE)
+        revoked[4*PAGE:] = bytes(4*PAGE)
+        drained = bytearray(revoked)
+        struct.pack_into("<I", drained, 0x3040, 0x51494452)
+        self.images.extend([revoked, drained])
+        original = self.buffers()
+        offsets = (0x1000, 0x4a00, 0x1008, 0x4a08, 0x7000, 0x7008, 0x7010, 0x6010, 0x5000)
+        self.q.plan = [("writeq", ROOT+offset, 0) for offset in offsets]
+        self.q.plan.append(("writel", VTD+0x88, 128))
+        self.retirement_case = case
+        self.step(retire=True, expected=case != "lost-ack")
+        if case in ("block-clear", "block-tail"):
+            assert self.aborted and not self.retired
+            snapshot = bytearray(self.images[1])
+            for offset in offsets[:2]:
+                struct.pack_into("<Q", snapshot, offset, 0)
+            tail = 64 if case == "block-clear" else 128
+            if tail == 128:
+                snapshot = drained
+            assert len(self.q.plan) == (8 if tail == 64 else 0)
+            # Check from the surviving supervisor before VM destruction.
+            # Even a fully drained image cannot authorize a restart.
+            for _ in range(2):
+                assert self.guarded(False) and self.image() == snapshot
+                assert self.c("readq", VTD+0x80) == self.c("readq", VTD+0x88) == tail
+                assert self.c("readl", VTD+0x1c) == 0xc7000000
+                assert self.c("readl", VTD+0x34) == 0
+                assert self.buffers() == original and self.pending() == vectors
+            return
+        assert not self.q.lost and not self.q.plan and len(self.writes) == 10
+        assert self.image() == drained and self.pending() == vectors
+        assert self.c("readq", VTD+0x80) == self.c("readq", VTD+0x88) == 128
+        if case == "lost-ack":
+            # Even a later exact completion cannot rehabilitate an ambiguous write.
+            self.step(retire=True, expected=False)
+            self.step(expected=False)
+            return
+        self.step()
+        self.q.dma(BAR, EVT+0x800, write=True)
+        self.intx(False)
+        self.intx(True, OTHER)
+        assert self.buffers() == original and self.pending() == vectors
+        self.step()
+        if case == "read":
+            return
+        if case in ("irq-service", "no-eoi"):
+            assert vectors == {81, 97} and not self.pending("ISR")
+            assert self.c("read", 0x504, 24) == 0
+            # The separate ROM enables interrupts only after this gate
+            # opens, records both in-service bits and sends EOI.
+            gate = 2 if case == "no-eoi" else 1
+            self.q.plan = [("writel", 0x518, gate)]
+            self.c("writel", 0x518, gate)
+            assert not self.q.plan
+            if case == "no-eoi":
+                wait_for(lambda: self.c("readl", 0x50c) == 1, "USB handler did not run")
+                self.step()
+                assert self.pending("ISR") == {97} and self.pending() == {81}
+                assert self.c("readl", 0x508) == 2 and not self.c("readl", 0x514)
+                assert self.buffers() == original
+                return
+            wait_for(lambda: self.c("readl", 0x514) == 1, "pending IRQs were not serviced")
+            wait_for(lambda: not self.pending() and not self.pending("ISR"), "missing EOI")
+            receipt = struct.pack("<6I", 1, 1, 1 << 1, 1, 1 << 17, 1)
+            assert self.c("read", 0x500, 24).to_bytes(24, "big") == receipt
+            self.step()
+            vectors = set()
+        # End the guarded interval in a fresh VM per challenge. Require a
+        # new translation fault or a missing IRTE, not just unchanged bytes.
+        if case == "retired-usb":
+            self.cfg(USB, 4, "w", 0x406)
+            self.c("writeq", XBAR+0x58, CMD | 1)
+            self.c("writel", XBAR+0x40, 1)
+            self.c("writel", XBAR+0x2000, 0)
+            self.fault(2, CMD, True, USB)
+        elif case in ("retired-msi", "irq-service"):
+            self.cfg(CARD, 4, "w", 0x406)
+            self.msi(REMAP, 0, False)
+            self.fault(0x22, 0)
+        else:
+            assert case == "retired-dma"
+            self.cfg(CARD, 4, "w", 0x406)
+            self.q.dma(BAR, EVT, write=True)
+            self.fault(1, EVT)
+        assert self.q.lost and self.image() == drained
+        assert self.buffers() == original and self.pending() == vectors
+        if case == "irq-service":
+            assert not self.pending("ISR") and self.c("read", 0x500, 24).to_bytes(24, "big") == receipt
+        self.step(expected=False)
 
 
 def usb_tests(qemu, controller):
@@ -490,10 +638,15 @@ def usb_tests(qemu, controller):
     assert image == expected
     storage = subprocess.check_output([controller, "--storage-pages"])
     struct.pack_into("<Q", expected, 0x7010, DATA+2*PAGE+3)
+    struct.pack_into("<8Q", expected, 0x2040, 0x11, 0, 0xd2, 0, 4, 0, 0x5149445200000065, ROOT+0x3040)
     assert storage == expected
-    for case in ("read", "wrong-sector", "transient-stop"):
+    for case in ("irq-service", "no-eoi", "wrong-sector", "transient-stop", "early", "lost-ack",
+                 "retired-usb", "retired-msi", "retired-dma", "block-clear", "block-tail", "read"):
         run(qemu, controller, storage, case, StorageMachine)
     print("PASS USB sector, 10 events, slot disable and halt, wrong data and transient BME detected")
+    print("PASS fresh second wait, USB context and IRTE absent, 0200 denied, early and lost-ack refused")
+    print("PASS guest serviced vectors 97 and 81, missing EOI left 97 in service and 81 pending")
+    print("PASS supervisor stopped two blocked owners, checked retained state, fresh VM completed")
     for case in ("usb", "source", "reverse-read", "reverse-write"):
         run(qemu, controller, image, case, UsbMachine)
     for address in (CMD, EVT, DATA, DATA+PAGE):
@@ -507,7 +660,12 @@ def run(qemu, controller, image, case, machine=Machine):
     with tempfile.TemporaryDirectory(prefix="pro112-") as tmp:
         path = Path(tmp)
         bios = path/"halt.bin"
-        bios.write_bytes(bytes(65520) + b"\xfa\xf4\xeb\xfd" + bytes(12))
+        if case in ("irq-service", "no-eoi"):
+            rom = Path("build/tests/pro112-irq.bin").read_bytes()
+            assert len(rom) == 65536
+            bios.write_bytes(rom)
+        else:
+            bios.write_bytes(bytes(65520) + b"\xfa\xf4\xeb\xfd" + bytes(12))
         args = [qemu, "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none",
                 "-bios", str(bios), "-m", "128", "-qtest-log", os.devnull,
                 "-qtest", f"unix:{path}/test,server=on,wait=off",
@@ -534,11 +692,19 @@ def run(qemu, controller, image, case, machine=Machine):
                         wait_for(lambda: connect(channel, path/name), "QEMU socket unavailable")
                     with test.makefile("rwb") as stream, mon.makefile("rwb") as monitor, subprocess.Popen(
                             [controller, "--q35"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+                        trial = machine(Witness(stream), monitor, owner, image)
                         try:
-                            machine(Witness(stream), monitor, owner, image).qualify(case)
+                            trial.qualify(case)
                         finally:
                             owner.stdin.close()
-                            assert owner.wait(timeout=3) == 0
+                            try:
+                                status = owner.wait(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                owner.kill()
+                                owner.wait()
+                                raise
+                            if not trial.aborted:
+                                assert status == 0
             except Exception:
                 log.seek(0)
                 print(case, log.read(), file=sys.stderr)

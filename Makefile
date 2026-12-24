@@ -7862,7 +7862,11 @@ test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro11
 	$<
 	build/tests/pro112-route-hold$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_route_hold.py
-test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE)
+build/tests/pro112-irq.bin: tools/test_pro112_irq.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) -target x86_64-freestanding-none -c $< -o $@.o
+	$(LD) -m elf_x86_64 -Ttext=0 --oformat=binary $@.o -o $@
+test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-irq.bin
 	$(PYTHON) tools/test_pro112_isolation_q35.py $(QEMU) $<
 
 test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
