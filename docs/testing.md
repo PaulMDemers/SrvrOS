@@ -3693,7 +3693,9 @@ a host block device. Run the following variants individually after `make all`.
   descriptors through modeled hub controls and xHCI completions at boot
   and on delayed insertion. It drops the first device descriptor behind
   two high-speed hubs to check a single startup retry after Disable Slot.
-  The retry reads all 18 bytes with the observed high-speed `13fe:6300`
+  The remaining root ports run before the retry. The fixture checks
+  record reuse by a sibling, upstream replacement, loss of power and
+  disconnection. The retry reads all 18 bytes with high-speed `13fe:6300`
   descriptors. It rejects a short completion and an invalid packet size.
   A repeated timeout, connection change, missing disable completion,
   failure on the full descriptor and runtime insertion exercise the

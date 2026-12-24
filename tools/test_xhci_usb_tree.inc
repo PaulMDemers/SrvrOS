@@ -72,7 +72,7 @@ static const struct {
 };
 static unsigned tree_slots,tree_depths;
 static bool tree_nested_ss;
-static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, PREFIX_RUNTIME } tree_fault;
+static enum { TREE_OK, PREFIX_ONCE, PREFIX_ALWAYS, PORT_CHANGE, PARENT_CHANGE, POWER_LOST, DISCONNECTED, DISABLE_LOST, FULL_TIMEOUT, BAD_RETRY_PACKET, SHORT_RETRY, PREFIX_RUNTIME } tree_fault;
 static unsigned tree_first_reads,tree_disables,tree_resets;
 static uint32_t tree_status[16][5];
 
@@ -105,7 +105,6 @@ static void tree_doorbell(uint64_t offset,uint32_t value) {
             assert(d && d->route_string==0x32 && d->removed && d->control_pending && !d->control_success);
             assert(!tree_disables++ && !freed && xhci.dcbaa[slot]);
             if(tree_fault==DISABLE_LOST)return;
-            if(tree_fault==PORT_CHANGE)tree_status[d->parent_slot_id][d->hub_port_id]|=1u<<16;
         } else {
             struct xhci_device *d=device_by_slot(slot);
             assert(d && (op==XHCI_TRB_TYPE_ADDRESS_DEVICE || op==XHCI_TRB_TYPE_CONFIGURE_ENDPOINT));
@@ -211,24 +210,47 @@ static void test_usb_tree_retry(void) {
             for(unsigned i=0;i<4;i++)assert(hotplug_hub(&xhci.devices[1],UINT64_MAX));
         }
         hotplug_enumerating=false;
+        assert(tree_first_reads==1 && tree_resets==1 && tree_slots==3);
+        bool queued=tree_disables && tree_fault!=DISABLE_LOST;
+        assert(xhci.devices[1].boot_retry_ports==(queued?1u<<3:0));
+        if(tree_fault==PORT_CHANGE)tree_status[2][3]|=1u<<16;
+        if(tree_fault==PARENT_CHANGE)tree_status[1][2]|=1u<<16;
+        if(tree_fault==POWER_LOST)tree_status[2][3]&=~USB_HUB_PORT_POWER;
+        if(tree_fault==DISCONNECTED)tree_status[2][3]=USB_HUB_PORT_POWER;
+        /* Exercise record reuse between scans, including a live sibling
+         * disk. The deferred operation must allocate a different record. */
+        bool sibling=tree_fault==PREFIX_ONCE;
+        if(sibling) {
+            xhci.port_count=2;
+            *(uint32_t *)(registers+xhci.op_base+port_offset(1))=xhci.ports[1].portsc=state;
+            assert(enumerate_port(1) && tree_slots==6 && xhci.devices[4].boot_media);
+        }
+        retry_boot_hub_ports();
+        retry_boot_hub_ports();
+        assert(!xhci.devices[1].boot_retry_ports);
         bool retried=tree_fault==PREFIX_ONCE || tree_fault==PREFIX_ALWAYS ||
                      tree_fault==BAD_RETRY_PACKET || tree_fault==SHORT_RETRY;
-        bool disabled=retried || tree_fault==PORT_CHANGE;
-        assert(tree_first_reads==1u+retried && tree_resets==tree_first_reads && tree_slots==2+tree_first_reads);
+        bool disabled=retried || tree_fault==PORT_CHANGE || tree_fault==PARENT_CHANGE ||
+                      tree_fault==POWER_LOST || tree_fault==DISCONNECTED;
+        unsigned extra=sibling?3:0;
+        assert(tree_first_reads==1u+retried && tree_resets==tree_first_reads && tree_slots==2+tree_first_reads+extra);
         assert(tree_disables==(unsigned)(disabled || tree_fault==DISABLE_LOST) && freed==(disabled?4u:0u));
-        assert(xhci.addressed_devices==(tree_fault==PORT_CHANGE?2u:3u) && xhci.routed_devices==xhci.addressed_devices-1);
-        assert(xhci.hubs_seen==2 && xhci.configured_devices==(tree_fault==PREFIX_ONCE?3u:2u));
-        struct xhci_device *d=&xhci.devices[2];
-        if(tree_fault==PREFIX_ONCE)assert(d->boot_media && d->slot_id==4 && d->product_id==0x6300 && d->ep0_max_packet==64);
+        assert(xhci.addressed_devices==tree_slots-disabled && xhci.routed_devices==xhci.addressed_devices-1-sibling);
+        assert(xhci.hubs_seen==2u+2*sibling && xhci.configured_devices==2u+extra+sibling);
+        struct xhci_device *d=&xhci.devices[2+extra];
+        if(sibling) {
+            assert(d->boot_media && d->slot_id==7 && d->product_id==0x6300 && d->ep0_max_packet==64);
+            assert(xhci.devices[4].boot_media && xhci.devices[4].product_id==0x6700);
+        }
         else if(tree_fault==BAD_RETRY_PACKET)assert(!d->configured && !d->boot_media && d->control_success==1);
         else if(tree_fault==SHORT_RETRY)assert(d->control_failed && !d->boot_media && d->control_completion==13);
-        else if(tree_fault==PORT_CHANGE)assert(!d->present && !dcbaa[3]);
+        else if(disabled && !retried)assert(!d->present && !dcbaa[3]);
         else assert(d->control_pending && d->control_failed && dcbaa[d->slot_id] && !d->boot_media);
         if(tree_fault==DISABLE_LOST)assert(xhci.command_failed && d->removed && !d->slot_disabled);
         usb_tree_model=false;native_boundary_mmio_hook=NULL;
     }
     tree_fault=TREE_OK;
-    puts("xhci-usb-tree: PASS 8-to-18 byte HS retry, bad packet, short completion, repeated timeout, port change, lost disable, late descriptor and runtime exclusion");
+    puts("xhci-usb-tree: PASS deferred HS retry, sibling reuse, port and parent changes, power loss, disconnect, bad packet, short completion, repeated timeout, port change, lost disable, late descriptor and runtime exclusion");
 }
 
 static void test_usb_tree(void) {

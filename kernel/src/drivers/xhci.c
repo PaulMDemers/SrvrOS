@@ -615,7 +615,7 @@ struct xhci_device {
     uint8_t mouse_directions, wheel_directions;
     bool wheel_reported;
     bool hotplug_managed,media_pending,boot_media,hid_counted,configuration_counted;
-    uint16_t hub_insertions;
+    uint16_t hub_insertions,boot_retry_ports;
     bool hub_powering;
     uint64_t hub_insert_after;
     bool present;
@@ -4377,41 +4377,88 @@ static bool retire_unanswered_prefix(struct xhci_device *child) {
     return true;
 }
 
-/* Startup and delayed insertions share the first reset and address path.
- * After an unanswered prefix at boot allow one longer reset recovery.
- * Reject a changed connection before resetting or addressing it again. */
-static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
+/* Check from the root outwards before touching a deferred port. A
+ * still-connected replacement also sets the connection change latch. */
+static bool boot_retry_path_live(struct xhci_device *hub) {
+    uint32_t tt;
+    if(!hub->present || !hub->configured || hub->control_failed || hub->speed!=3 ||
+       device_removed(hub) || !device_tt_context(hub,&tt) || tt)return false;
+    if(!hub->parent_slot_id)return true;
+    struct xhci_device *parent=device_by_slot(hub->parent_slot_id);
+    uint32_t status;
+    if(!parent || !boot_retry_path_live(parent))return false;
+    if(!hub_get_port_status(parent,hub->hub_port_id,&status)) {
+        if(parent->control_failed)quarantine_subtree(parent);
+        return false;
+    }
+    apply_hub_port_status(parent,hub->hub_port_id,status);
+    return hub_port_live(parent,status) && (status&USB_HUB_PORT_POWER) &&
+        hub_status_speed(status)==3 && !hub->removed;
+}
+
+static bool probe_hub_port(struct xhci_device *hub,uint8_t port,bool retry) {
     uint32_t route=child_route_string(hub->route_string,port),status;
     if(route==UINT32_MAX || !hub_get_port_status(hub,port,&status))return false;
-    if(!(status&USB_HUB_PORT_CONNECTION)) {
+    if(retry) {
+        if(!hub_port_live(hub,status) || !(status&USB_HUB_PORT_POWER) ||
+           hub_status_speed(status)!=3)return false;
+        console_printf("xhci: retry descriptor root=%u hub=%u port=%u route=%x status=%x at_us=%u\n",
+            (uint64_t)hub->port_id,(uint64_t)hub->slot_id,(uint64_t)port,(uint64_t)route,
+            (uint64_t)status,timer_monotonic_us());
+    } else if(!(status&USB_HUB_PORT_CONNECTION)) {
         clear_hub_port_changes(hub,port,status);
         return false;
     }
     struct xhci_device *child=allocate_device_record();
-    if(!child)return false;
-    for(unsigned attempt=0;attempt<2;attempt++) {
-        if(!reset_connected_hub_port(hub,port,status,&status,0) ||
-           !wait_microframes(attempt?800:80) || !hub_get_port_status(hub,port,&status) ||
-           !hub_port_live(hub,status))return false;
+    if(!child || !reset_connected_hub_port(hub,port,status,&status,0) ||
+       !wait_microframes(retry?800:80) || !hub_get_port_status(hub,port,&status) ||
+       !hub_port_live(hub,status))return false;
 
-        uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
-        if(attempt && (speed!=3 || !(status&USB_HUB_PORT_POWER)))return false;
-        *child=(struct xhci_device){
-            .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
-            .hub_port_id=port,.hub_port_status=status,.speed=speed,
-            .retry_full_descriptor=attempt!=0,
-            .ep0_max_packet=default_ep0_packet_for_speed(speed),
-            .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
-        };
-        xhci.routed_devices++;
-        bool ok=enumerate_device(child);
-        if(attempt || ok || !retire_unanswered_prefix(child))return ok;
-        if(!hub_get_port_status(hub,port,&status) || !hub_port_live(hub,status) ||
-           !(status&USB_HUB_PORT_POWER) || hub_status_speed(status)!=3)return false;
-        console_printf("xhci: retry descriptor root=%u hub=%u port=%u route=%x status=%x\n",
-            (uint64_t)hub->port_id,(uint64_t)hub->slot_id,(uint64_t)port,(uint64_t)route,(uint64_t)status);
-    }
+    uint8_t speed=hub->speed==4 ? 4 : hub_status_speed(status);
+    if(retry && (speed!=3 || !(status&USB_HUB_PORT_POWER)))return false;
+    *child=(struct xhci_device){
+        .present=true,.port_id=hub->port_id,.parent_slot_id=hub->slot_id,
+        .hub_port_id=port,.hub_port_status=status,.speed=speed,
+        .retry_full_descriptor=retry,
+        .ep0_max_packet=default_ep0_packet_for_speed(speed),
+        .route_string=route,.slot_type=root_port_slot_type(hub->port_id),
+    };
+    xhci.routed_devices++;
+    if(enumerate_device(child))return true;
+    /* Retire immediately. Only the parent and port survive the first
+     * scan. Other disks can use the old software record and slot. */
+    if(!retry && retire_unanswered_prefix(child))hub->boot_retry_ports|=1u<<port;
     return false;
+}
+
+static bool enumerate_hub_port(struct xhci_device *hub,uint8_t port) {
+    return probe_hub_port(hub,port,false);
+}
+
+/* Finish before boot media selection and the runtime polling worker.
+ * A recovered hub can expose more children, but routes have at most
+ * five levels. Consume each pending bit once, even on refusal. */
+static void retry_boot_hub_ports(void) {
+    for(unsigned pass=0;pass<5;pass++) {
+        bool work=false;
+        for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+            struct xhci_device *hub=&xhci.devices[i];
+            uint16_t ports=hub->boot_retry_ports;
+            if(!ports)continue;
+            hub->boot_retry_ports=0;
+            work=true;
+            for(uint8_t port=1;port<=hub->hub_ports;port++) {
+                if(!(ports&(1u<<port)))continue;
+                if(!boot_retry_path_live(hub))break;
+                (void)probe_hub_port(hub,port,true);
+                if(hub->control_failed) {
+                    quarantine_subtree(hub);
+                    break;
+                }
+            }
+        }
+        if(!work)break;
+    }
 }
 
 static bool setup_hub(struct xhci_device *hub,uint8_t configuration,uint32_t *settle_ms) {
@@ -4758,18 +4805,20 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     uint16_t first=device->retry_full_descriptor?18:8;
     device->stage = first==8?"device-descriptor-prefix":"device-descriptor-retry";
     zero_bytes(device->descriptor_buffer, 18);
+    uint64_t started=timer_reference_ready()?timer_monotonic_us():0;
     if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, first)) {
+        uint64_t ended=started?timer_monotonic_us():0;
         uint32_t ep0=context_read32(device->output_context,1,0)&7;
         uint64_t dequeue=(context_read32(device->output_context,1,2)&~15u) |
             ((uint64_t)context_read32(device->output_context,1,3)<<32);
         /* Report a ring index, never a physical address. The controller
          * may cache its cursor, so this is diagnostic only. */
         uint64_t index=(dequeue-device->ep0_ring_phys)/sizeof(struct xhci_trb);
-        console_printf("xhci: first descriptor failed slot=%u root=%u hub=%u port=%u route=%x speed=%u bytes=%u pending=%u removed=%u ep0=%u cursor=%u\n",
+        console_printf("xhci: first descriptor failed slot=%u root=%u hub=%u port=%u route=%x speed=%u bytes=%u pending=%u removed=%u ep0=%u cursor=%u at_us=%u elapsed_us=%u\n",
             (uint64_t)device->slot_id,(uint64_t)device->port_id,(uint64_t)device->parent_slot_id,
             (uint64_t)device->hub_port_id,(uint64_t)device->route_string,(uint64_t)device->speed,
             (uint64_t)first,(uint64_t)device->control_pending,(uint64_t)device->removed,
-            (uint64_t)ep0,index<XHCI_TRB_COUNT?index:UINT64_MAX);
+            (uint64_t)ep0,index<XHCI_TRB_COUNT?index:UINT64_MAX,started,ended>=started?ended-started:0);
         return false;
     }
     if(first==8) {
@@ -5086,6 +5135,7 @@ static void enumerate_connected_ports(void) {
     for (uint64_t i = 0; i < count; i++) {
         (void)enumerate_port(i);
     }
+    retry_boot_hub_ports();
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid", xhci_poll_worker, 0, xhci_io_service_ready);
         if (!xhci_poll_worker_started) {
