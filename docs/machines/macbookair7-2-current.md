@@ -1,23 +1,46 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-23 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## December 23 ordinary Home hotplug plan
+## December 24 ordinary Home hotplug
 
-Test the installed Home release `ff9e010eff2c915d` at `d3f30f772` with
-the matched pins. This is a hardware test on the USB branch after
-`735241273`. Checked `origin/main` at `a26ab96ac` and open device work.
-Scope is Files, xHCI hub replacement, removable media and the local Air
-observer. Leave sleep, wireless selection and the camera work untouched.
+**All three drives came back writable and Files listed each again.**
+Release `ff9e010eff2c915d` at `d3f30f772` ran session
+`session-0006635a5ce3d4b4-00`. The operator reported that the drives
+and hubs went down and came back up normally. The log shows seven
+successful listings and seven safe ejections, including three at shutdown.
 
-Can Files list fresh writable mounts after safe ejection and reconnection
-of each spare and each populated external hub? Keep the live workspace
-connected. Test the hub with the FAT12 and exFAT spares first. To test
-the opposite hub, relocate the unmounted workspace in Ubuntu between
-runs and confirm the new topology first. Stop on missing, busy or failed
-media. Use Return to console and check workspace logs, drive contents
-and unmounted filesystems after each pass.
+| Spare | At startup | After reconnection |
+| --- | --- | --- |
+| FAT12 | `/usb1` | `/usb6` |
+| FAT32 | `/usb2` | `/usb7` |
+| exFAT | `/usb3` | `/usb4`, then `/usb5` |
+
+The first external hub's USB 2 and SuperSpeed branches returned on
+root ports 1 and 12. Its downstream hub moved from port 4 to port 2
+and reappeared again with the parent. exFAT followed it through the
+parent cycle. The workspace remained connected on the other branch.
+The FAT32 stick moved from USB 2 to SuperSpeed there. Four physical
+drive removals followed safe ejection. The two checked FAT12 mounts
+reported zero writes. No write test was requested during this run.
+
+The original collector expected eight listings in a fixed sequence and
+the original downstream port. Its review flag remains in the archive.
+Replaying an isolated copy by drive, mount generation, safe removal
+and hub lifecycle passed. Ubuntu verified all six archive hashes, the
+trace, clean shutdown, installed release and recovery. Offline checks
+passed on all four filesystems. Read-only comparisons matched all three
+pre-boot marker hashes. Wi-Fi reported no drops or lease loss.
+See `evidence/usb-hotplug/home-cycles-20261223/return-a.md` and
+`evidence/automatic/20261224-001934-ff9e010eff2c915d`.
+
+The other external hub (root ports 2 and 13) and its downstream hub
+remained connected. To exercise that branch, move only the unmounted
+workspace to the first hub in Ubuntu before the next boot. Keep the
+workspace connected throughout Home. The next local launcher checks
+the actual layout before preparing a one-shot. Ubuntu remains the
+default and `ae7b5048c0683033` remains the fallback.
 
 ## December 23 ordinary FAT12 writes
 
