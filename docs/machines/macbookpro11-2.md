@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Selective retirement and peer recovery · 23 December 2026
+
+**Selective retirement passed in Q35. Continuous native DMA and
+interrupt isolation remain unproven.** Reviewed main `a26ab96ac` and
+open device work. Companion pins match the previous checkpoint. No
+changes to native startup, boot selection or recovery.
+
+At `f46849a3a` the [two-domain test](macbookpro11-2-bcm4360-reset-trial.md#selective-retirement-with-a-live-peer)
+removed the halted USB controller's DMA and interrupt entries. A
+second device using the same I/O addresses reached its own buffers
+and delivered vector 113 before, during and after removal. One write
+was still busy across the invalidation wait. The shared INTx source
+remained usable. The test retained memory after two blocked owners,
+a simulated late USB event and a lost acknowledgement. The surviving
+device completed another transfer and interrupt in each case.
+
+At `5e4ad54c1` two [Ubuntu captures](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-peer-inventory-and-reset-scope)
+matched across 22 functions, 14 groups and 37 MSI or MSI-X allocations.
+21 allocations had no registered action. Thunderbolt's PCI IRQ field
+of 16 obscures sixteen MSI-X allocations. The active handler on GSI
+16 was AHCI. Wi-Fi still shares GSI 18 with SMBus. Linux lists only
+a bus reset for Wi-Fi. No reset was attempted.
+
+All 53 disposable VM cases agreed across regular and ASan/UBSan
+builds. Both table profiles rejected interruption at 201 retirement
+and verification operations. All 216 Pro Python tests, PCI, I/O APIC,
+Wi-Fi, owner, attachment, preservation and documentation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise a pre-existing translation and pending work at the handoff
+boundary in a disposable VM. Retain the cold owner's refusal of
+inherited registers. The physical unit still needs verified firmware
+handoff, containment of all peers, aliases, interrupt sources and
+prior work, plus an independent stall exit and full reset witness.
+Keep native attachment, DMA and reset blocked. No trial pending.
+
 ### USB mapping and interrupt retirement · 23 December 2026
 
 **Q35 retirement passed. Native BCM4360 DMA, reset and attachment

@@ -400,9 +400,9 @@ fence between slot disable and halt each fail their respective checks
 in separate VMs.
 
 Run `make test-pro112-isolation test-pro112-isolation-q35`. The current
-suite runs 19 base cases, 12 No Op cases and 12 disk cases. It builds a
-test ROM for the two interrupt service cases. No assigned device or
-persistent disk is involved.
+suite runs 19 base cases, 12 No Op cases, 12 disk cases and ten
+selective retirement cases. It builds a ROM for interrupt service.
+No assigned device or persistent disk is involved.
 
 #### Retire USB DMA and interrupt entries in Q35
 
@@ -466,6 +466,85 @@ alone does not establish the physical route. The two audio controllers
 exchanged Linux IRQs 64 and 65. Account for sources by identity and
 topology, including the I/O APIC and HPET scopes. The USB-only table
 cannot replace the Mac's firmware state or preserve those peers.
+
+#### Selective retirement with a live peer
+
+Run `make test-pro112-isolation test-pro112-isolation-q35`. Ten more
+VMs use a [separate eleven-page profile](../../kernel/diagnostics/pro112_isolation.c).
+Both devices use I/O addresses 0x400000 and 0x401000, with different
+backing pages. Requester 0200 has no DMA context. All table bytes are
+checked independently, including the shared bus 00 context page.
+
+| Device | Requester | Domain | DMA permissions | Interrupt entry and vector |
+| --- | --- | --- | --- | --- |
+| xHCI | 00a0 | 1 | Read commands, write events, update output context | 0, vector 97 |
+| [PCI EDU](https://www.qemu.org/docs/master/specs/edu.html) | 0030 | 2 | Read one source page, write one destination page | 1, vector 113 |
+
+Installation uses global invalidations on a cold unit. After disk
+completion, slot disable and controller halt, the owner clears only
+USB's present words, upper fields, leaves and directory links. The
+second [queue batch](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.h#L372-L390)
+selects USB's exact requester, domain 1 with both drains and
+[interrupt index zero](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=126).
+The test verifies the descriptor bytes and observable behavior. It
+cannot determine which internal caches QEMU actually evicted.
+
+The [fixture](../../tools/test_pro112_isolation_q35.py) enables the guest
+handlers after USB halt and before retirement. The second device copies
+four distinct eight-byte words. One completes before removal, another
+between present-bit clears and invalidation, the third remains busy
+across the fresh wait and the last completes after verification.
+Each write must reach its own page, raise EDU status 0x100 and run
+the vector 113 handler exactly once. The local APIC must leave no
+pending or in-service vector. USB memory is compared at every stop
+check. The other INTx source can still assert the shared input while
+0200 stays masked.
+
+In separate VMs a restarted USB fetch faulted, an out-of-range peer
+write failed and 0200 could not write the peer page or use either
+interrupt entry. The initial source-mismatch check incorrectly expected
+a zero fault address. For the surviving entry Q35 recorded index 1 in
+bits 63–48. Require both the index and source validation fault 0x26.
+
+**Uncertain completion.** A deliberately injected late change to the
+USB event ring invalidated the stop evidence after the remapper wait.
+A lost queue acknowledgement also barred retry. The supervisor stopped
+blocked owners after the two present words were cleared and after tail
+publication. In all four cases the peer completed another transfer
+and interrupt with the exact partial or completed table image retained.
+This is a simulated late write and process failure. It cannot qualify
+a physical stall exit. No context, vector or data page was reused.
+
+#### Ubuntu peer inventory and reset scope
+
+On the matching Ubuntu boot, collect and replay privately with
+`python3 -B tools/pro112_peer_routes.py --ubuntu ARCHIVED_ACPI > routes.json`
+and `python3 -B tools/pro112_peer_routes.py --replay routes.json`.
+The [reader](../../tools/pro112_peer_routes.py) brackets the existing PCI,
+ACPI and boot checks with two sysfs inventories. It compares identities,
+parents and group membership and matches the PCI allocation list to the
+kernel's remapped interrupt sources by device and hardware index.
+See the Linux [PCI sysfs attributes](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-bus-pci#L78-L138).
+
+Two captures on 23 December agreed on 22 functions in 14 DMA-FQ groups
+and 37 MSI or MSI-X allocations. Of the 21 without registered actions,
+seven were xHCI and fourteen were Thunderbolt. Preserve the whole
+allocation until its owner releases it. These are Linux allocations,
+not SrvrOS interrupt table indexes.
+
+* xHCI had eight MSI allocations and its own group. Thunderbolt had
+  sixteen MSI-X allocations and shared a group with seven bridges.
+  Its PCI IRQ field still read 16. The registered action on the
+  remapped level input 16 was AHCI.
+* BCM4360 was the sole observed child below RP03 on bus 02. It had
+  its own group and shared GSI 18 with SMBus. Linux reported only
+  `bus` in the endpoint's enabled reset methods. No reset was issued.
+  The available method does not establish that a stalled host can
+  perform it or that the entire module returns to a known state.
+
+Neither inventory proves firmware exclusion, continuous coverage through
+a link change, or retirement of inherited work. The independent reset
+and [supply evidence](macbookpro11-2-bcm4360-rails.md) are still missing.
 
 ### Indirect PMU stores
 
