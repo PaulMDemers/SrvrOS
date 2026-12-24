@@ -753,10 +753,42 @@ def usb_write_request(filename, targets):
     return request
 
 
+AIR72_USB_FOUR_GUIDE = b"""USB check - keep AC, all drives and hubs connected
+SrvrOS automatically tests four partitions on
+one spare drive. It writes %s to each,
+flushes, remounts and verifies the contents.
+
+1. Leave Wi-Fi on. Do not open Files or unplug
+   anything. Allow a minute for the test.
+2. Choose SrvrOS > Return to console. This saves
+   the log, closes the drives and restarts the Mac.
+3. Sign in to Ubuntu and report your return.
+"""
+
+
+def usb_four_request(filename, sectors, ids):
+    """FAT16 serial and ext2/3/4 UUIDs in on-disk byte order."""
+    if (not re.fullmatch(rb"SR[0-9A-F]{6}\.TXT", filename) or
+            not 2048+4*65536 <= sectors < 2**32 or
+            [len(x) for x in ids] != [4,16,16,16] or len(set(ids))!=4 or
+            not all(any(x) for x in ids)):
+        raise ValueError("Invalid partitioned USB trial identity")
+    return filename + struct.pack("<4sI", b"USR4", sectors) + b"".join(ids)
+
+
 def add_usb_write_trial(path, request):
-    if len(request)!=48 or request!=usb_write_request(request[:12],list(struct.iter_unpack("<III",request[12:]))):
+    if len(request)==72:
+        expected=usb_four_request(request[:12], struct.unpack_from("<I",request,16)[0],
+                                  [request[20:24],request[24:40],request[40:56],request[56:]])
+        guide=AIR72_USB_FOUR_GUIDE
+    elif len(request)==48:
+        expected=usb_write_request(request[:12], list(struct.iter_unpack("<III",request[12:])))
+        guide=AIR72_USB_WRITE_GUIDE
+    else:
+        raise ValueError("Invalid USB write trial request size")
+    if request!=expected:
         raise ValueError("Invalid USB write trial request")
-    add_home_guide(path,AIR72_USB_WRITE_GUIDE % request[:12])
+    add_home_guide(path,guide % request[:12])
     with tarfile.open(path,"a",format=tarfile.USTAR_FORMAT) as image:
         entry=tarfile.TarInfo("cfg/usb-write-trial.bin")
         if any(Path(item.name)==Path(entry.name) for item in image):

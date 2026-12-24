@@ -373,7 +373,7 @@ def release_disk(qmp, drive, timeout=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cycles", type=int, default=3)
-    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","fat16-ext","late-writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing"],
+    parser.add_argument("--tree", nargs="?", const="workspace", choices=["workspace","monitor","writes","fat16-ext","late-writes","checked-writes","checked-unplug","trial","trial-checked","trial-mismatch","trial-existing","trial-four","trial-four-mismatch"],
                         help="boot with mixed media and nested hubs")
     parser.add_argument("--hub", action="store_true")
     parser.add_argument("--surprise", action="store_true")
@@ -407,7 +407,7 @@ def main():
             expand_fat12(disk)
         elif args.desktop_fs:
             format_fat16_ext(disk, args.desktop_fs)
-        elif args.tree!="fat16-ext":
+        elif args.tree not in ("fat16-ext","trial-four","trial-four-mismatch"):
             with volume.open("wb") as f:
                 f.truncate(32*1024*1024)
             # A small cluster reproduces the large spare's multi-cluster
@@ -418,13 +418,24 @@ def main():
             partition(volume, disk, 7)
         if args.tree:
             large_port = "1.4.3" if args.tree=="late-writes" else "2"
-            if args.tree=="fat16-ext":
+            request = None
+            if args.tree in ("trial-four","trial-four-mismatch"):
+                from usb_four_trial import prepare, verify, PREFIX
+                uuid, work = tree_workspace(folder)
+                request = prepare(folder, PREFIX//512)
+                disk = folder/"four.img"
+                verify(disk, request, written=False)
+                devices = hub_options([("work",work,"1.3"), ("four",disk,"1.4.2")])
+                originals = {work: digest(work)}
+                if args.tree=="trial-four-mismatch":
+                    request = request[:-1] + bytes([request[-1]^1])
+                    originals[disk] = digest(disk)
+            elif args.tree=="fat16-ext":
                 uuid, devices, originals = fat16_ext_devices(folder)
             else:
                 uuid, devices, originals = tree_devices(folder, disk, large_port)
             options = f" srvros.workspace-volume={uuid}" if args.tree!="monitor" else ""
-            request = None
-            if args.tree.startswith("trial"):
+            if args.tree.startswith("trial") and request is None:
                 if args.tree=="trial-existing":
                     small=folder/"fat12.img"
                     subprocess.run(["mcopy","-i",small,folder/"payload","::SR123456.TXT"],check=True)
@@ -525,6 +536,15 @@ def main():
                     check_monitor_tree(boot, command, wait)
                 elif args.tree=="fat16-ext":
                     write_fat16_ext(command, wait, remove, add, boot)
+                elif args.tree in ("trial-four","trial-four-mismatch"):
+                    success = args.tree=="trial-four"
+                    result = "verified all four partitions" if success else "stopped step=identity format=ext4 verified=0"
+                    marker = "usb-write: "+result
+                    receipt = boot if marker in boot else wait(marker,90,prefix=boot)
+                    assert receipt.count("usb-write: verified ")==(5 if success else 0), receipt[-900:]
+                    assert "verified="+str(4 if success else 0)+" inserted=1" in command("usbmedia")
+                    eject(command, "/usb1")
+                    assert "unmounted" in command("workspace unmount")
                 elif args.tree and args.tree.startswith("trial"):
                     check_trial(boot,command,wait,args.tree)
                 elif args.tree:
@@ -712,6 +732,13 @@ def main():
                 if qmp:
                     qmp.stream.close()
                     qmp.sock.close()
+        if args.tree in ("trial-four","trial-four-mismatch"):
+            for path, original in originals.items():
+                assert digest(path)==original, path
+            if args.tree=="trial-four":
+                verify(disk, request, written=True)
+            print("PASS", args.tree)
+            return
         if args.tree=="fat16-ext":
             verify_fat16_ext(folder, originals)
             return

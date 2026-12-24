@@ -40,6 +40,27 @@ class SmokeReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 boot.add_usb_write_trial(path,request)
 
+    def test_partitioned_usb_trial(self):
+        ids=[bytes([i])*n for i,n in enumerate((4,16,16,16),1)]
+        name=b"SR123ABC.TXT"
+        request=boot.usb_four_request(name,264192,ids)
+        self.assertEqual(len(request),72)
+        for bad in [ids[:3],ids[:3]+[ids[1]],[bytes(4)]+ids[1:]]:
+            with self.assertRaises(ValueError):
+                boot.usb_four_request(name,264192,bad)
+        with self.assertRaises(ValueError):
+            boot.usb_four_request(name,264191,ids)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"initramfs.tar"
+            with tarfile.open(path,"w",format=tarfile.USTAR_FORMAT):
+                pass
+            with self.assertRaises(ValueError):
+                boot.add_usb_write_trial(path,request.replace(b"USR4",b"USRX"))
+            boot.add_usb_write_trial(path,request)
+            with tarfile.open(path) as archive:
+                self.assertEqual(archive.extractfile("Home-check.txt").read(),boot.AIR72_USB_FOUR_GUIDE % name)
+                self.assertEqual(archive.extractfile("cfg/usb-write-trial.bin").read(),request)
+
     def test_pro112_board_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             dmi = Path(tmp)

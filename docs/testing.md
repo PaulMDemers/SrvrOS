@@ -4267,7 +4267,26 @@ FAT12 disk and two partitions starting at sector 2048, all with 512-byte
 sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
 Verify the staged request and both exact-stage VM paths before installing.
 
-Booting the trial with the matching media creates one file per drive.
+An alternative request tests four primary partitions on one disposable
+disk. Run `python3 tools/usb_hotplug_smoke.py --tree trial-four` and
+`--tree trial-four-mismatch` after building the write trial. The second
+case changes the final UUID and requires an unchanged disk. The helper
+`usb_four_trial.prepare` builds a regular file in an empty directory and
+returns a 72-byte request. It uses a 1 MiB MBR area followed by four
+32 MiB volumes in FAT16, ext2, ext3 and ext4 order. Keep the prepared
+image, request and verified backup local. Writing the image replaces
+the partition table and existing filesystem data. Use only a verified,
+unmounted spare with 512-byte sectors, separate from the workspace.
+
+Stage the request in the same targets file. Only the trial kernel rotates
+the single removable mount through sibling partitions. It checks every
+ID, geometry, writable mount, filename and flush before creating files.
+Each write is flushed and verified after unmount, cache invalidation and
+remount. The worker returns to the first partition on success. Check for
+four individual receipts and `usb-write: verified all four partitions`.
+Independently check each volume and proof file after return.
+
+The three-drive trial creates one file per matching drive.
 The worker checks all three matches, filename availability and supported
 flushes before writing. It stops on failure. Earlier writes may remain.
 
