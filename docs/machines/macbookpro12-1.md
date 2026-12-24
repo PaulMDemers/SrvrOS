@@ -14148,3 +14148,20 @@ warning. Direct inspection confirmed empty next_entry. No installation
 or boot selection yet. Only the prior diagnostic slot is replaced on
 launch. Use collect.py after automatic Ubuntu return. Both private
 buffers remain unbound. No production or hardware policy changed.
+
+### 2026-12-24 · Incomplete damage trial and early log capture scope
+
+The operator saw continuing power metrics at the console and no
+desktop on `540892cf10ac877a`. Ubuntu returned with a different boot
+ID. The EFI files, menu, trial and both standard payloads verified.
+GRUB next_entry was empty. All 529 prior USB files matched their
+original hashes with no new session. The collector stopped at its
+metadata check. Keep incomplete.json and workspace-incomplete.json
+in the original trial folder. No native timings, completed replay,
+safe exit or automatic return are established by this run.
+
+Starting at `d4c2349df` with unchanged pins after checking origin/main
+`7ee349d83` and #681, #672, #671 and #669. Reproduce the risk of
+losing the boot log prefix before the workspace opens. Test early
+capture in the isolated damage image and validate a replacement in
+Q35. Keep the same replay, timing guards, hardware gates and USB policy.
