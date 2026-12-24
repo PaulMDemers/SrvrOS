@@ -122,6 +122,10 @@ and forwards host port 8080 to guest port 80. Test harnesses use disposable disk
 copies. See [development setup](docs/development.md) for build artifacts,
 MSYS2, optional locally unpacked tools and troubleshooting.
 
+For a persistent installation, `make install-image` builds the boot components
+and a journaled ext4 system volume. Follow the [disk installation guide](docs/disk-installation.md#fresh-ext4-installation)
+to assemble a bootable GPT image in a new directory.
+
 ## Build, test, contribute
 
 ```sh

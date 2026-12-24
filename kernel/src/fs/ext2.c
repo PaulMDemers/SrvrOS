@@ -845,16 +845,18 @@ static bool mount_attempt(const char *path,struct block_device *d,enum fs_admiss
         struct volume *v=mounts+i;
         if(v->device) continue;
         v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
-        v->writable=policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
+        bool installed=policy==FS_CLEAN || policy==FS_AUTHENTICATED;
+        v->writable=installed || policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf;
         if(ok) ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,ext3))==FS_MATCH;
-        /* Discovery must never checkpoint a log, replay fast commits or
+        /* Installed boot and discovery must never checkpoint a log, replay fast commits or
          * clean orphans. Retry with the ordinary read-only rules instead. */
-        if(ok && policy==FS_REMOVABLE && v->writable &&
+        if(ok && (installed || policy==FS_REMOVABLE) && v->writable &&
            (v->pending || v->recover || v->orphan_head || v->orphan_present)) ok=false;
         if(ok && (ext3 || (ext4 && v->has_journal))) ok=open_jbd(v,buf);
+        if(ok && installed && (v->pending || v->fc_active)) ok=false;
         if(ok && v->recover) {
             free_groups(v);v->mapped=0;v->pending=true;
             ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
@@ -882,7 +884,9 @@ static bool mount_attempt(const char *path,struct block_device *d,enum fs_admiss
 }
 
 static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
-    if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
+    bool installed=kind==SRV_MOUNT_EXT4 && (policy==FS_CLEAN || policy==FS_AUTHENTICATED);
+    if((!installed && policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) ||
+       length(path)>=sizeof mounts[0].path)
         return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;

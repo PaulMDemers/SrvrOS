@@ -88,7 +88,7 @@ def data_image(disk, offset, size):
 
 
 def boot(disk, out, number, args, negative=False, *, other_disk=None,
-         reverse=False, expected_device='ahci0p2', require_identity=False,
+         reverse=False, expected_device='ahci0p2', require_identity=False, root_fs='exfat',
          recovery_reason=None, canonical_paths=False, workspace_lifecycle=False, salvage_consumer=False, dirty_salvage=False, work_fault_config=None, target_disk=None, target_fault_config=None, destination_mode=None, managed_workspace=None, workspace_uuid=None):
     output = bytearray()
     consumed = 0
@@ -154,7 +154,7 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
             drives += ['-device','qemu-xhci,id=workxhci',
                        '-drive',f'if=none,id=stick,format=raw,file={image}{policy}',
                        '-device','usb-storage,drive=stick,bus=workxhci.0,bootindex=2']
-        command = [args.qemu, '-machine', 'q35,i8042=off', '-accel', 'tcg',
+        command = [args.qemu, '-machine', 'q35,i8042=off', '-accel', getattr(args, 'accel', 'tcg'),
                    '-m', '1024M', '-smp', '1', '-nic', 'none',
                    '-drive', f'if=pflash,format=raw,readonly=on,file={args.ovmf}',
                    '-drive', f'if=pflash,format=raw,file={variables}',
@@ -248,9 +248,15 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
                     wait(b'elf: not found: /fat/bin/deskd')
                     wait(b'\r\nsrv> ')
                     return
-                if f'exfat: mounted /fat from {expected_device} '.encode() not in output or b'trying initramfs fallback' in output:
+                if root_fs == 'ext4':
+                    serial.sendall(b'df /fat\n')
+                    wait(f'df: /fat type=ext4 device={expected_device} mode=rw'.encode())
+                    wait(b'srv> ')
+                elif f'exfat: mounted /fat from {expected_device} '.encode() not in output:
+                    raise RuntimeError('Missing installed exFAT mount')
+                if b'trying initramfs fallback' in output:
                     raise RuntimeError('Installed GPT partition is not the sole /fat backing')
-                if require_identity and f'installed-root: selected device={expected_device} format=exfat-v1 role=system'.encode() not in output:
+                if require_identity and f'installed-root: selected device={expected_device} format={root_fs}-v1 role=system'.encode() not in output:
                     raise RuntimeError('Missing explicit installed-root selection proof')
                 home_path = '/home' if canonical_paths or dirty_salvage else '/fat/home'
                 if managed_workspace:
@@ -379,7 +385,7 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
                 if canonical_paths:
                     if other_disk is None or number not in (1, 2):
                         raise RuntimeError('Canonical proof requires two disks and two numbered boots')
-                    selected_marker = f'installed-root: selected device={expected_device} format=exfat-v1 role=system'.encode()
+                    selected_marker = f'installed-root: selected device={expected_device} format={root_fs}-v1 role=system'.encode()
                     namespace_marker = b'namespace: /bin /usr /var /home active'
                     readiness_marker = b'init: readiness=ready'
                     if not (selected_marker in output and namespace_marker in output and
@@ -463,9 +469,11 @@ def boot(disk, out, number, args, negative=False, *, other_disk=None,
                 wait(b'deskd: exited'); wait(b'srv> ')
                 if canonical_paths:
                     command('unmount /work', b'exfat: unmounted /work')
-                serial.sendall(b'fsck /fat\n'); wait(b'exfat-check:'); wait(b'srv> ')
-                if not re.search(rb'exfat-check: mounts=1 files=\d+ clusters=\d+ leaks=0 fat=0 errors=0 ok', output):
-                    raise RuntimeError('Guest allocation check failed')
+                # ext4 is checked offline with e2fsck after QEMU exits.
+                if root_fs == 'exfat':
+                    serial.sendall(b'fsck /fat\n'); wait(b'exfat-check:'); wait(b'srv> ')
+                    if not re.search(rb'exfat-check: mounts=1 files=\d+ clusters=\d+ leaks=0 fat=0 errors=0 ok', output):
+                        raise RuntimeError('Guest allocation check failed')
                 if b'exception:' in output or b'failure=1' in output or b'deskd: FAIL' in output:
                     raise RuntimeError('Guest reported failure')
                 # Normal guest reboot flushes all storage; -no-reboot turns that

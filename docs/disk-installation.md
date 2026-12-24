@@ -1,5 +1,50 @@
 # Disk installation and recovery
 
+## Fresh ext4 installation
+
+Fresh installations use a journaled ext4 system partition by default.
+On Linux, install `e2fsprogs` and `fakeroot` alongside the usual build tools.
+From the repository root, choose an unused staging directory and run
+
+```sh
+make -j2 install-image
+python3 tools/installation_image.py prepare STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf
+python3 tools/installation_image.py apply STAGE
+python3 tools/installation_image.py inspect STAGE
+```
+
+Use `STAGE/image.img` after `inspect` reports `ready`. Inspection verifies
+publication before first boot. Booting changes the system volume. All steps
+operate on regular files without mounting or formatting a host device.
+
+The builder packages a fresh copy of the live system payload with native
+Unix permissions in `build/srvros.ext4`. To supply your own matching image,
+add `--ext4 PATH`. The FAT32 EFI partition still carries Limine, the kernel
+and an init-only bootstrap. Version 3 plans bind the Linux filesystem
+partition to its GPT GUID, `srvros-system-v1` name and `ext4-v1` format.
+The writable system remains available through `/bin`, `/usr`, `/home`, `/var`
+and the compatibility path `/fat`. Missing, ambiguous, corrupt or
+recovery-pending roots halt before init. Keep the image offline for repair.
+
+Existing exFAT installations and live media remain unchanged. To prepare
+a legacy image, build `build/srvros.exfat` and pass
+`--exfat build/srvros.exfat --identity-bound`. Offline profile provisioning,
+used-image profile inspection and export still require exFAT. For an existing
+exFAT recovery entry add `--filesystem exfat` to `console-recovery-config`.
+
+To test using disposable QEMU disks, set `OVMF_CODE` and `OVMF_VARS` to
+matching firmware templates and run
+
+```sh
+make -j2 install-image build/srvros.exfat
+python3 tools/installed_ext4_smoke.py --ovmf "$OVMF_CODE" --ovmf-vars "$OVMF_VARS"
+```
+
+Add `--accel kvm` when available. To repeat the desktop test with exFAT,
+build `build/tests/exfat-driver` and add `--legacy`.
+
 ## MacBookAir6,2 read-only desktop
 
 The [regular Air6,2 desktop](machines/macbookair6-2.md#regular-desktop-2026-12-22)
@@ -208,14 +253,13 @@ sign-in, select `--console-auth` when preparing the image.
 ```sh
 python3 tools/installation_image.py prepare CONSOLE-STAGE \
   --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
-  --init build/userspace/init.elf --exfat build/srvros.exfat \
-  --identity-bound --console-auth
+  --init build/userspace/init.elf --console-auth
 python3 tools/installation_image.py apply CONSOLE-STAGE
 ```
 
 The installer records the policy in the plan and selects console sign-in in
 the normal EFI entry. Administrator enrollment takes place in an explicit
-recovery boot. Use the installed exFAT partition GUID from the plan to
+recovery boot. Use the installed system partition GUID from the plan to
 generate a Limine configuration for administrator-controlled recovery media.
 
 ```sh
@@ -240,8 +284,7 @@ commands, and recovery boot as console sign-in.
 ```sh
 python3 tools/installation_image.py prepare DESKTOP-STAGE \
   --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
-  --init build/userspace/init.elf --exfat build/srvros.exfat \
-  --identity-bound --desktop-auth
+  --init build/userspace/init.elf --desktop-auth
 python3 tools/installation_image.py apply DESKTOP-STAGE
 ```
 
@@ -1901,6 +1944,9 @@ next interface is an unambiguous stable volume identity plus format/version and
 role, with recovery on mismatch instead of discovery-order fallback.
 
 ## Boot and storage contract
+
+This section records the original single-disk exFAT proof. See
+[fresh ext4 installation](#fresh-ext4-installation) for the current default.
 
 The existing kernel loads `/init` from a Limine bootstrap tar, discovers
 `ahci0` then `virtio0`, and tries GPT partition 2 first for `/fat`. It can

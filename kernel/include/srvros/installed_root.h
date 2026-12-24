@@ -8,5 +8,5 @@ enum installed_root_result {
  * every registered raw medium to have a valid primary GPT. No disk writes.
  * reason, when supplied, receives a stable literal on failure. */
 enum installed_root_result installed_root_select(const char *cmdline,
-    struct block_device **out, const char **reason);
+    struct block_device **out, const char **driver, const char **reason);
 #endif

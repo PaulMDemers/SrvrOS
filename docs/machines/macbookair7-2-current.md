@@ -3,6 +3,15 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 default installed system
+
+Branch `device/macbookair7-2/ext4-install-default` starts at `daa8ce5c3`
+with Ports `6dceca0e9`, Apps `6815962d0` and UI `290014624`. Scope covers
+the fresh system image, installer plan, GPT selection and clean writable
+ext4 boot. Preserve explicit exFAT and live media. Coordinate with #550 on
+sign-in and #746 on packaged content. Next checkpoint is a disposable
+QEMU install, persistence across reboot, refusal cases and offline checks.
+
 ## December 24 simultaneous removable partitions
 
 **Host and QEMU only.** Commit `505deaa49` on

@@ -8,6 +8,7 @@ import uuid
 
 SECTOR = 512
 ESP_TYPE = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b")
+LINUX_FS_TYPE = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4")
 BASIC_DATA_TYPE = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
 
 
@@ -383,9 +384,13 @@ def build_image(args):
     esp_first = 2048
     esp_sectors = esp_size // SECTOR
     esp_last = esp_first + esp_sectors - 1
-    exfat_data = open(args.exfat, "rb").read() if args.exfat else b""
+    ext4 = getattr(args, "ext4", None)
+    if ext4 and args.exfat:
+        raise ValueError("choose one data partition")
+    data_path = ext4 or args.exfat
+    data = open(data_path, "rb").read() if data_path else b""
     data_first = align_up(esp_last + 1, 2048)
-    data_sectors = align_up(len(exfat_data), SECTOR) // SECTOR if exfat_data else 0
+    data_sectors = align_up(len(data), SECTOR) // SECTOR if data else 0
     data_last = data_first + data_sectors - 1 if data_sectors else 0
     backup_lba = align_up(max(esp_last, data_last) + 2048, 2048) - 1
     total_sectors = backup_lba + 1
@@ -395,8 +400,8 @@ def build_image(args):
     entries_count = 128
     entries = bytearray(entries_count * 128)
     entries[0:128] = gpt_entry(ESP_TYPE, uuid.UUID(str(getattr(args, "esp_guid", None) or uuid.uuid4())), esp_first, esp_last, "srvros-esp")
-    if exfat_data:
-        entries[128:256] = gpt_entry(BASIC_DATA_TYPE, uuid.UUID(str(getattr(args, "data_guid", None) or uuid.uuid4())), data_first, data_last, getattr(args, "data_name", None) or "srvros-fat")
+    if data:
+        entries[128:256] = gpt_entry(LINUX_FS_TYPE if ext4 else BASIC_DATA_TYPE, uuid.UUID(str(getattr(args, "data_guid", None) or uuid.uuid4())), data_first, data_last, getattr(args, "data_name", None) or "srvros-fat")
     entries_crc = binascii.crc32(entries) & 0xffffffff
 
     first_usable = 34
@@ -410,9 +415,9 @@ def build_image(args):
     image[SECTOR:SECTOR * 2] = gpt_header(1, backup_lba, first_usable, last_usable, 2, entries_count, entries_crc, disk_guid)
     image[2 * SECTOR:2 * SECTOR + len(entries)] = entries
     image[esp_first * SECTOR:(esp_first + esp_sectors) * SECTOR] = esp
-    if exfat_data:
+    if data:
         start = data_first * SECTOR
-        image[start:start + len(exfat_data)] = exfat_data
+        image[start:start + len(data)] = data
 
     backup_entries_lba = backup_lba - 32
     image[backup_entries_lba * SECTOR:backup_entries_lba * SECTOR + len(entries)] = entries
