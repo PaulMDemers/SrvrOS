@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Terminal USB shutdown verified · 24 December 2026
+
+Release `6d090ddce264e2e2` from `104b799f5` passed on this Mac.
+The session-matched photo shows xHCI halted, event status cleared,
+primary pending cleared and delivery disabled. Six checks spanned
+50,973 µs. The last 323 logger requests all completed. Init resolved
+one user write miss and returned. All five CPU0 interrupt checks,
+24 markers, four logs, 480 prior files, both releases, peer bindings
+and Ubuntu recovery verified. No boot is outstanding.
+
+The [combined report](macbookpro11-2-bcm4360-reset-trial.md#witnessed-terminal-usb-shutdown--24-december-2026)
+ties the terminal result to all 22 functions across 14 Ubuntu groups.
+The controller remained bus-master enabled and the remapper samples
+preceded the WLAN fence. All 128 pages stay pinned. Next, establish
+whether outstanding DMA can be retired without losing the USB or SATA
+recovery paths. Continuous isolation, firmware exclusion and independent
+recovery remain open. Internal Wi-Fi attachment stays blocked.
+
 ### Terminal stop refused before shutdown · 24 December 2026
 
 Release `8e77f60088063178` from `6a33f065c` returned to Ubuntu.

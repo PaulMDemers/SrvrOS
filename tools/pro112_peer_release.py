@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pro112_binding import require
 from pro112_census import BRIDGES, PINS
-from pro112_peer_routes import CARD, IDENTITY, SATA, USB
+from pro112_peer_routes import CARD, IDENTITY, PORT, SATA, USB
 from pro112_recovery_paths import audit
 import pro112_irq_quiet
 import pro112_usb_events
@@ -94,7 +94,63 @@ def obligations(observation, before, after, prior_boot, returned_boot):
                 native_takeover_authorized=False)
 
 
-def verify(root, payloads):
+def terminal_groups(report, paths):
+    """Group by membership across Ubuntu boots, never a transient group number.
+
+    These are dependencies to preserve, not native translation domains.
+    Keep disabled siblings and inactive message allocations in the accounting.
+    """
+    rows = report["requesters"]
+    groups = set()
+    for name, row in rows.items():
+        members = tuple(row["ubuntu"]["members"])
+        require(name in members and members == tuple(sorted(set(members))) and
+                all(n in rows and tuple(rows[n]["ubuntu"]["members"]) == members for n in members),
+                "inconsistent release group")
+        groups.add(members)
+    require(len(groups) == paths["groups_with_msi_reservation"] and
+            paths["recovery_controllers_on_same_remapper"] is True,
+            "unmatched recovery groups")
+    result = []
+    for members in sorted(groups):
+        enabled = [n for n in members if rows[n]["native_master"]]
+        allocations = [m for n in members for m in rows[n]["ubuntu"]["messages"]]
+        dependencies = [key for key in ("ubuntu_and_efi", "evidence_workspace")
+                        if set(members).intersection(paths[key])]
+        if set(members).intersection({PORT, CARD}):
+            dependencies.append("wlan_path")
+        if set(members).intersection(report["shared_gsi18"]):
+            dependencies.append("shared_gsi18")
+        result.append(dict(members=list(members), native_masters=enabled, dependencies=dependencies,
+                           ubuntu_allocations=len(allocations),
+                           ubuntu_allocations_without_handler=sum(not m[2] for m in allocations),
+                           released=False))
+    require(sum(g["ubuntu_allocations"] for g in result) == report["ubuntu_message_allocations"],
+            "unaccounted Ubuntu allocation")
+    return result
+
+
+def after_stop(report, paths, observation, text):
+    from pro112_return_audit import timing
+
+    screen = pro112_usb_stop.witness(observation, text)
+    first, last = timing(observation)
+    usb = report["requesters"][USB]
+    require(usb["native_master"] and not usb["native_pending_field"] and not usb["released"] and
+            not report["native_takeover_authorized"] and not observation["usb_plan"]["published"],
+            "unexpected terminal USB ownership")
+    groups = terminal_groups(report, paths)
+    return dict(witness=screen, init_misses=observation["usb_stop"]["init_misses"],
+                usb_bus_master_enabled=True, usb_pages_pinned=observation["usb_plan"]["pinned_pages"],
+                usb_dma_revocation_proven=False, dma_isolation=observation["dma_isolation"],
+                last_remapper_read_to_first_fence_check_us=first,
+                last_remapper_read_to_logged_exit_check_us=last,
+                ubuntu_groups=groups, continuous_irq_proven=False,
+                independent_recovery_proven=paths["independent_recovery_proven"],
+                native_takeover_authorized=False)
+
+
+def verify(root, payloads, screen=None):
     def read(name):
         return json.loads((root / (name + ".json")).read_text())
 
@@ -104,14 +160,21 @@ def verify(root, payloads):
                                                pro112_usb_span, pro112_usb_plan)
                      if list(profile.MARKERS) == run["expected_receipts"]), None)
     require(verifier is not None, "unknown USB hold profile")
+    require(screen is None or verifier is pro112_usb_stop, "screen requires a terminal USB return")
     result = verifier.verify_return(root, payloads)
-    return obligations(result["observation"], read("peers-before"), read("peers-after"),
-                       run["prior_boot_id"], read("ubuntu-after")["boot_id"])
+    after = read("peers-after")
+    report = obligations(result["observation"], read("peers-before"), after,
+                         run["prior_boot_id"], read("ubuntu-after")["boot_id"])
+    if screen is not None:
+        report["terminal"] = after_stop(report, after["paths"]["report"], result["observation"],
+                                        screen.read_text())
+    return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--payloads", type=Path, required=True)
+    parser.add_argument("--screen", type=Path, help="four PASS lines from the matching USB stop photo")
     args = parser.parse_args()
-    print(json.dumps(verify(args.folder, args.payloads), indent=2))
+    print(json.dumps(verify(args.folder, args.payloads, args.screen), indent=2))

@@ -83,3 +83,62 @@ class PeerRelease(unittest.TestCase):
                                 irq = sample["irqs"][next(iter(dev["vectors"]))]
                                 irq["actions"] = "snd_hda_intel:card0" if fault == "duplicate" else "other"
                 self.check()
+
+    def terminal(self):
+        from test_pro112_usb_stop import SCREEN
+
+        self.prepare()
+        passes = [dict(begin=t, slot_begin=t+1, slot_end=t+2, end=t+3, target_reads=12,
+                       retirement_verified=True, claim_released=True) for t in (10, 20)]
+        self.native.update(sample=dict(session="session-0000000000000001-00", passes=passes),
+                           usb_stop=dict(planned=True, init_misses=dict(reads=0, writes=1, resolved=1, returned=1)),
+                           usb_events=dict(snapshots=[{}, dict(events=186)]),
+                           usb_idle=dict(logger_doorbells=150), dma_isolation="translation_disabled_at_samples")
+        self.native["usb_plan"]["pinned_pages"] = 128
+        self.native["fence"]["checked_us"] = [30, 40, 20040, 20060]
+        return self.check(), self.after["paths"]["report"], SCREEN
+
+    def test_terminal_still_held(self):
+        report, paths, screen = self.terminal()
+        result = release.after_stop(report, paths, self.native, screen)
+        self.assertTrue(result["witness"]["halted"] and result["usb_bus_master_enabled"])
+        self.assertEqual(result["usb_pages_pinned"], 128)
+        self.assertEqual(result["last_remapper_read_to_first_fence_check_us"], 8)
+        self.assertEqual(result["last_remapper_read_to_logged_exit_check_us"], 20038)
+        for key in ("usb_dma_revocation_proven", "continuous_irq_proven",
+                    "independent_recovery_proven", "native_takeover_authorized"):
+            self.assertIs(result[key], False)
+        groups = result["ubuntu_groups"]
+        self.assertEqual(len(groups), 14)
+        self.assertEqual(sorted(n for g in groups for n in g["members"]), sorted(release.IDENTITY))
+        self.assertEqual(sum(len(g["native_masters"]) for g in groups), 15)
+        self.assertFalse(any(g["released"] for g in groups))
+        self.assertEqual(sum(g["ubuntu_allocations"] for g in groups), 37)
+        self.assertEqual(sum(g["ubuntu_allocations_without_handler"] for g in groups), 21)
+        for key, expected in (("ubuntu_and_efi", paths["ubuntu_and_efi"]),
+                              ("evidence_workspace", [release.USB]),
+                              ("wlan_path", [release.PORT, release.CARD])):
+            self.assertEqual(sorted(n for g in groups if key in g["dependencies"]
+                                    for n in g["members"]), sorted(expected))
+        self.assertEqual(sum("shared_gsi18" in g["dependencies"] for g in groups), 2)
+
+    def test_inconsistent_terminal(self):
+        for fault in ("screen", "count", "member", "release", "clock", "messages", "remapper"):
+            report, paths, screen = self.terminal()
+            usb = report["requesters"][release.USB]
+            if fault == "screen":
+                screen = screen.replace("-00", "-01")
+            elif fault == "count":
+                paths["groups_with_msi_reservation"] -= 1
+            elif fault == "member":
+                usb["ubuntu"]["members"] = sorted([release.USB, release.SATA])
+            elif fault == "release":
+                usb["released"] = True
+            elif fault == "clock":
+                self.native["sample"]["passes"][1]["end"] = 31
+            elif fault == "messages":
+                report["ubuntu_message_allocations"] -= 1
+            else:
+                paths["recovery_controllers_on_same_remapper"] = False
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                release.after_stop(report, paths, self.native, screen)

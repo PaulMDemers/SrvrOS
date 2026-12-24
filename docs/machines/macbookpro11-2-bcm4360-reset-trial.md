@@ -1506,6 +1506,59 @@ post-unmount sequence unchanged. Require identical `pro112-usbpf:`
 totals in the boot and exit snapshots and a separate screen witness.
 This experiment cannot establish hardware isolation or a DMA drain.
 
+#### Witnessed terminal USB shutdown · 24 December 2026
+
+Release `6d090ddce264e2e2` from `104b799f5` passed on the Mac.
+Init recorded one user write miss, one successful resolution and
+one completed return. No read miss occurred. All five CPU0 checks
+passed, with 161 timer and 37 system call entries at the last check.
+The 24 I/O APIC inputs remained masked at the checks. The WLAN fence
+changed Command once from 0x0006 to 0x0402. It held through the exit
+check and the terminal guard. Two hub children still failed descriptor
+reads during enumeration.
+
+| Checkpoint | Events | Logger doorbells | Primary interrupt |
+| --- | ---: | ---: | --- |
+| Enumeration | 242 | 0 | Pending, disabled |
+| Idle before exit logging | 7520 | 7278 | Pending, disabled |
+| Photographed after unmount | 7843 | 7601 | Clear, disabled |
+
+The idle interval covered 61,847 µs. The archive ends at the plan.
+The independent session-matched photograph showed PASS, three stores,
+fault zero and six stable samples over 50,973 µs with five ticks.
+The 323 additional events match the 323 final requests. The controller
+reported halt with event status, primary pending and interrupt enable
+all clear. Four snapshots, 24 receipts, 480 unchanged prior files,
+both payloads, PCI and peer bindings, clean exFAT, Ubuntu default and
+one-shot cleanup verified.
+
+Replay the peer report with the four transcribed result lines. Without
+the screen option the report covers only the saved archive and Ubuntu
+inventories. Preserve the original photo alongside the transcription.
+
+```sh
+python3 -B tools/pro112_peer_release.py --payloads "$payloads" "$run" --screen "$transcript"
+```
+
+The report groups all 22 functions by stable Ubuntu group membership.
+Twelve of 14 groups contained at least one of the 15 native functions
+with bus mastering enabled. The Thunderbolt group retained all eight
+members, including four with bus mastering disabled. Keep all 37 Ubuntu
+message allocations in scope, including the 21 without handlers. The
+WLAN port and endpoint, both sides of shared GSI 18, the SATA recovery
+path and the USB logger are identified separately. These groups and
+allocations describe the Ubuntu bindings, not live SrvrOS tables.
+
+The last remapper read ended 6470 µs before the first WLAN fence
+check and 3,572,431 µs before the logged exit check. Translation was
+disabled at both samples. The xHCI PCI bus master bit remained set.
+The controller has no pending-transaction field in this census.
+All 128 pages stay pinned. Neither translation image was published.
+The observed halt and primary interrupt retirement cannot release any
+requester. Outstanding DMA, firmware exclusion, continuous interrupt
+and DMA isolation, independent stall recovery and module reset remain
+open. No Wi-Fi attachment or page reuse is authorized.
+
 #### Ubuntu peer inventory and reset scope
 
 On the matching Ubuntu boot, collect and replay privately with
