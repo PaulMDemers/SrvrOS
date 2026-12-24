@@ -23,7 +23,7 @@ int main(int argc,char **argv) {
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
     const struct fs_driver *driver=fs_driver_named(type);
-    assert(driver && !driver->removable_writes && vfs_register_directory("/"));
+    assert(driver && driver->removable_writes==(strcmp(type,"iso9660")!=0) && vfs_register_directory("/"));
     bool links=!strcmp(argv[2],"links");
     if(links) {
         assert(vfs_register_directory("/outside"));
@@ -181,6 +181,13 @@ int main(int argc,char **argv) {
     retired(&d,base);
     assert(fs_mount_request(type,"/vol",&d)==driver && fs_unmount("/vol"));
     retired(&d,base);
+    bool eligible=fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE);
+    if(eligible) assert(fs_unmount("/vol"));
+    retired(&d,base);
+    assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
+    assert(fs_is_writable("/vol")==eligible && fs_unmount("/vol"));
+    retired(&d,base);
+    d.flush=NULL;
     assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
     assert(!fs_is_writable("/vol") && fs_unmount("/vol"));
     retired(&d,base);close(fd);
