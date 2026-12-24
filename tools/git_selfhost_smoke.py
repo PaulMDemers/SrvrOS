@@ -10,10 +10,10 @@ import tempfile
 from devkit.stage import ROOT, initialize_metadata, command as generate
 from devkit_smoke import check_program
 from exfat_test_image import ExfatFixture, check_clean_image
-from git_https_smoke import devices, rng_devices, shell
+from git_https_smoke import devices, shell
 from install_devkit_https import read_disk
 from native_system_smoke import boot
-from selfhost_smoke import (command, run_guest, ovmf_args, rebuild,
+from selfhost_smoke import (command, run_guest, ovmf_args, rebuild, rng_devices,
                             usb_session, verify_compilation)
 import selfhost_usb
 
