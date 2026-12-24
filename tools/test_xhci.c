@@ -124,8 +124,10 @@ static void model_update(void) {
     }
 }
 
+static bool usb_tree_model;
 static bool reject_halt;static unsigned halt_reads,halt_after,halt_writes;
 static uint32_t xhci_test_read32(uint64_t offset) {
+    if(usb_tree_model && offset==xhci.rt_base)return port_model.now+=16;
     if(halt_after && offset==xhci.op_base+XHCI_OP_USBSTS && ++halt_reads>=halt_after)
         *(uint32_t *)(registers+offset)=XHCI_USBSTS_HCH;
     if (port_model.active) {
@@ -373,7 +375,9 @@ void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) {
 #endif
 }
 bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
-    (void)s;(void)context;(void)bulk;(void)writable;abort();
+    if(!usb_tree_model)abort();
+    assert(s==&((struct xhci_device *)context)->storage && bulk==storage_bulk_transfer && !writable);
+    return true;
 }
 bool usb_storage_retire(struct usb_storage *s) {if(!storage_retire_ready || s->busy || s->diagnostic_users)return false;s->failed=s->retired=true;return true;}
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t offset) {assert(p==&reclaim_pci && offset==4);return pci_command;}
@@ -7713,6 +7717,8 @@ static void test_ep0_recovery(void) {
     assert(d->control_pending && !d->control_completion && !xhci_recover_control(1));
     puts("xhci-ep0: PASS every TD stage/wrap, fresh dequeue, no replay, wrong state/owner/storage/command refusal and retained rings");
 }
+#include "test_xhci_usb_tree.inc"
+
 static void test_hub_changes(void) {
     struct xhci_device *hub=control_fixture();hub->hub_ports=2;
     struct xhci_device *child=&xhci.devices[1],*grandchild=&xhci.devices[2],*sibling=&xhci.devices[3];
@@ -7741,11 +7747,11 @@ static void test_hub_changes(void) {
     /* A reset bit stuck high must never be reported as successful enumeration. */
     hub=control_fixture();hub->hub_ports=1;control_model=hub;hub_model_status=3|(1u<<4);
     uint32_t status=0xdeadbeef;
-    assert(!reset_hub_port(hub,1,&status) && status==0xdeadbeef && !xhci.hub_ports_reset);
+    assert(!reset_connected_hub_port(hub,1,hub_model_status,&status,0) && status==0xdeadbeef && !xhci.hub_ports_reset);
     hub=control_fixture();hub->hub_ports=1;control_model=hub;hub_model_status=3;
-    assert(!reset_hub_port(hub,1,&status) && !xhci.hub_ports_reset); /* Rejected reset with stale enable. */
+    assert(!reset_connected_hub_port(hub,1,hub_model_status,&status,0) && !xhci.hub_ports_reset); /* Rejected reset with stale enable. */
     hub=control_fixture();hub->hub_ports=1;control_model=hub;hub_model_status=3|(1u<<20);control_fail_clear=true;
-    assert(!reset_hub_port(hub,1,&status) && hub->control_failed && hub->control_completion==6 && !xhci.hub_ports_reset);
+    assert(!reset_connected_hub_port(hub,1,hub_model_status,&status,0) && hub->control_failed && hub->control_completion==6 && !xhci.hub_ports_reset);
     puts("xhci-hub-change: PASS asynchronous poll, missed disconnect, descendant/sibling isolation, short/timeout quarantine and stuck reset refusal");
 }
 
@@ -10171,7 +10177,7 @@ int main(int argc, char **argv) {
         test_repeated_init();test_failed_init_restart();test_terminal_stop();test_slot_retirement();test_wifi_root_reattach();
         test_hub_route_depth();test_nested_tt();test_shared_tt_cleanup();test_hid_cancellation();
         test_short_hid_recovery();test_class_recovery_refusal();test_interrupt_recovery();test_ep0_recovery();
-        test_hub_changes();test_wifi_hub_path();test_start_reset_boundaries();test_backing_reclaim();test_retired_event_drain();
+        test_usb_tree();test_hub_changes();test_wifi_hub_path();test_start_reset_boundaries();test_backing_reclaim();test_retired_event_drain();
         test_network_retirement();test_interrupt_retirement();test_storage_retirement();test_device_record_lifetime();
         test_command_identity();test_removal_lifetime();test_control_failure();test_strict_control();test_strict_no_data();test_wifi_recovery();test_pa5_refusal();return 0;
     }
@@ -10330,7 +10336,7 @@ int main(int argc, char **argv) {
     test_class_recovery_refusal();
     test_interrupt_recovery();
     test_ep0_recovery();
-    test_hub_changes();
+    test_usb_tree();test_hub_changes();
     test_wifi_hub_path();
     test_start_reset_boundaries();
     test_backing_reclaim();

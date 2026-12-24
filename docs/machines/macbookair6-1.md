@@ -1,5 +1,68 @@
 # MacBookAir6,1 — local bring-up
 
+## Attended USB boot through Ubuntu GRUB
+
+### Physical return on December 24
+
+The operator reported a successful build and write through the Genesys
+Logic SuperSpeed hub and clean tests booting each drive separately.
+The one-shot GRUB trial used launcher `8d583b1c9`. It booted the local
+self-hosting image with the five hub driver changes from `1d000c37b`
+and the corresponding TinyCC adaptation. The image SHA-256 was
+`289cca43116e797be0f35900e10c6eed86d70709748d593a3445359c4604af67`.
+This result applies to the trial build on this unit. Booting through
+the Apple Option picker remains unverified.
+
+Ubuntu matched the launch to a new boot ID. The original on hub port 4
+and the second stick on port 3 had exchanged Linux names. The second
+stick was blank across the write ranges before the trial. On return,
+both 121145344-sector sticks matched all 218,103,808 written bytes of
+the capacity-adjusted image, including both GPTs. Both FAT checks passed.
+The EFI loader, kernel, initramfs and Limine configuration on each drive
+matched the reference. The physical boot observations are the operator's.
+No guest serial capture was available. The GRUB selection cleared, the
+matching trial include was removed, Ubuntu remained first and both
+internal release manifests passed. Local evidence in `usb-hub-20261224`
+includes `20261224-013352-834169.json`, `return-013352-020243.json`
+and `post-return-check.log`.
+
+The launcher now identifies the two roles by serial and reports hub
+ports. Both sticks may be attached for collection. Only one matching
+EFI volume is allowed when starting a new trial.
+
+### Integrating the tested sources
+
+On base `7ee349d83`, commit `c107f1353` included the five driver inputs
+from Air7,2 and the matching TinyCC patch. The six file hashes matched
+the trial. Regenerating the SDK from that checkout produced the same
+3,601 input files byte for byte as the physically tested image. Pins were
+SrvrPorts `63d048a28`, SrvrApps `6815962d0` and SrvrUI `290014624`.
+The integration includes the controller model for each hub layout.
+The Air7,2 mount capacity and removable filesystem write work remains
+separate.
+
+The BIOS and UEFI image builds and the xHCI, storage and retirement
+host tests passed. The first QEMU hotplug run reached guest removal
+while QEMU still held its block node. After the harness waited for
+release, the unplug, hub, desktop and persistence checks passed.
+
+### Earlier attempt and rehearsal
+
+The December 24 Option-based launcher verified both drives but did not
+create a GRUB USB entry. The operator saw only the internal choices and
+returned to Ubuntu without confirming an external boot.
+
+The [updated launcher](../../tools/selfhost_pair_trial.py) was rehearsed
+with the installed Ubuntu GRUB EFI binary, the host's custom include and
+recovery menu snippets, a disposable environment block and an Ubuntu
+default marker in QEMU. Explicitly setting the GRUB root to the USB
+partition fixed a Limine missing-entry panic in this fixture. The
+one-shot boot reached the monitor with two virtual disks. The next boot
+selected the default marker. A missing disk produced a diagnostic.
+Manual selection with the guest-written second stick alone reached the
+monitor too. The live generated menu requires a privileged check from
+Ubuntu Terminal. No live one-shot was armed in this rehearsal.
+
 ## Self-hosted developer tools
 
 ### GitHub rebuild and complete package checks

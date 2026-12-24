@@ -3708,6 +3708,13 @@ to the pool. Each must stop before authentication.
 
 ### USB hot-plug and Files
 
+Run `make test-xhci` to replay the Air7,2 hub tree and the Air6,1
+dual-drive layout with modeled control transfers and controller events.
+Both startup and runtime insertion reach the SCSI transport boundary.
+The Air6,1 fixture checks separate routes for two identical SuperSpeed
+disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
+for Ubuntu launcher tests without attaching drives or modifying GRUB.
+
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.

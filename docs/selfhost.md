@@ -57,8 +57,8 @@ sync
 
 This creates `/out/srvros.img` exclusively. A failed export can leave a
 partial file. The boot drive stays read-only. The image uses 512-byte
-sectors with its backup GPT at the end of the 208 MiB disk. Booting on a
-larger physical device has not been tested.
+sectors with its backup GPT at the end of the 208 MiB disk. For a larger
+physical device, use the writer below to relocate the backup GPT.
 
 ## Write a second USB drive directly in SrvrOS
 
@@ -122,7 +122,10 @@ tools/host-env.sh make run-selfhost-usb SELFHOST_KVM=1 \
 
 The image includes the same tools, sources and monitor command. To repeat
 the copy, boot it with `run-selfhost-usb-write` and select a fresh second
-drive. Only the emulated xHCI USB path has been tested.
+drive. The [Air6,1 trial](machines/macbookair6-1.md#attended-usb-boot-through-ubuntu-grub)
+also tested a local build with SuperSpeed hub support on physical media.
+The operator reported both sticks booted individually. Ubuntu verified
+every written byte on each stick.
 
 ## Rehearse a USB drive's exact capacity
 
@@ -152,36 +155,52 @@ physical acceptance.
 
 ## Attended offline USB test on the prepared Air6,1
 
-The [Ubuntu launcher](../tools/selfhost_pair_trial.py) is installed beside
-a private `pair.json` on this machine. It uses the two drive serials, sector
-count, partition identity, recovery configuration and the three range
-hashes from the verified physical seed. The launcher opens USB disks for
-reading only. It can unmount a recognized EFI volume, record evidence
-and request a restart. It does not install a guest kernel, select a boot
-entry or write the target.
+The [Ubuntu launcher](../tools/selfhost_pair_trial.py) runs beside a
+private `pair.json`, [GRUB helper](../tools/selfhost_pair_grub.py) and
+[Ubuntu default check](../tools/ubuntu_grub.py) on this machine. The
+current hub trial uses `~/Desktop/test-srvros-hub`. The older
+`test-srvros-usb` shortcut belongs to another pair. Neither internal
+SrvrOS recovery entry starts this self-hosted USB image.
 
-1. Mark the drives before switching ports. Keep the blank second drive
-   connected, replace the Wi-Fi adapter with the first drive and use AC.
-   Close any USB file manager windows and save open work.
-2. In Ubuntu Terminal run `~/Desktop/test-srvros-usb`. Authenticate locally
-   if asked. The script checks the Mac, recovery, drive identities, both
-   partition tables and the exact ranges SrvrOS will overwrite. Photograph
-   the displayed card before typing `REBOOT`. Enter alone cancels. Use
-   `--check` for checks only or `--card` for a preview without opening disks.
-3. Hold Option and boot external EFI Boot. Follow the card at the physical
-   SrvrOS monitor. Use `block` to identify the disk **without** a partition.
-   Do not infer the destination from the Ubuntu device order. The guest
-   requires the explicit `ERASE` command. Record the completion and
-   verification lines. Wait for the prompt and power off.
-4. Disconnect the seed only after shutdown. Boot the second USB alone
-   with Option. Check `block`, `fsck /build` and `fsck /fat`, photograph the results
-   and use `reboot` for the normal Ubuntu entry.
-5. With only the second drive attached, rerun `~/Desktop/test-srvros-usb`
-   in Ubuntu. It compares the written ranges with the seed and records
-   the operator's observations separately. A matching disk does not
-   by itself prove it booted. Keep the photos. If interrupted, use
-   `~/Desktop/test-srvros-usb --report` to record the last completed step.
-   Do not retry a partial write. Keep Ubuntu as the recovery default.
+1. Use `~/Desktop/test-srvros-hub --identify` to see the original and
+   second stick by hub port. If the ports are unmarked, safely eject one
+   in Ubuntu, remove it and run the command again. Label the sticks.
+   Keep the boot stick and blank target attached,
+   disconnect unrelated storage, connect AC and save open work.
+   Close USB file manager windows. Run the launcher as the ordinary
+   desktop user in Ubuntu Terminal. It requests local authentication
+   for the generated GRUB configuration and raw read-only USB checks.
+   Use `--check` to run checks without installing an entry or rebooting,
+   or `--card` for the instructions alone.
+2. Run `~/Desktop/test-srvros-hub` and photograph the card. Enter
+   cancels. Typing `REBOOT` adds **SrvrOS USB trial** through Ubuntu's
+   existing `41_custom` include, arms and verifies a single `grub-reboot`
+   selection, then requests a restart. It leaves the firmware order,
+   Ubuntu default, generated configuration and internal recovery entries
+   intact. Other pending selections, an unrelated `/boot/grub/custom.cfg`
+   or an ambiguous FAT UUID block the launch.
+3. Leave Option released. GRUB searches for the USB FAT UUID, sets
+   the USB partition as its root and starts `/EFI/BOOT/BOOTX64.EFI`.
+   If the USB is invisible, photograph the message and return to Ubuntu.
+   After recording the failure, power off and try the boot stick directly
+   on the Mac with the blank stick on the hub. The explicit `--option`
+   alternative uses Apple's boot picker and skips GRUB setup.
+4. At the SrvrOS monitor, follow the card and check the rebuilt checksum.
+   Use `block` to identify the disk **without** a partition. Never infer
+   the target from device order. Wait for `usbwrite: verified` and the
+   prompt before shutdown. Do not retry a partial write.
+5. After shutdown remove the seed. The second stick has the same FAT UUID.
+   Select **SrvrOS USB trial** manually in GRUB within five seconds.
+   Photograph `block`, `fsck /build` and `fsck /fat`, then type `reboot`.
+   Ubuntu is the default. Back in Ubuntu the launcher accepts either the
+   second stick alone or both known sticks for verification. It checks all
+   written ranges by serial number, removes the trial entry and records
+   the observed boot separately. With two matching volumes it never arms
+   a new boot. Both copies carry the same label and filesystem ID.
+6. After failure run `~/Desktop/test-srvros-hub --report` to save the last
+   stage and remove the trial entry. Use `--cleanup` for cleanup alone.
+   These commands only remove a matching managed include and selection.
+   If the restart request fails, the launcher attempts the same cleanup.
 
 ## Rebuild the dual-boot live CD
 
