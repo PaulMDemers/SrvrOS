@@ -8,6 +8,9 @@
 #endif
 
 #include "io.h"
+#ifdef SRVROS_PRO112_HOLD
+#include "../../../diagnostics/pro112_route_hold.h"
+#endif
 
 #include <stdint.h>
 
@@ -36,6 +39,9 @@ static void config_unlock(uint64_t flags) {
     if(flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
 #endif
 }
+#include "pci_claim.inc"
+#include "msi_pci.h"
+
 static uint32_t legacy_address(uint8_t bus,uint8_t device,uint8_t function,uint8_t offset) {
     return (1u<<31)|((uint32_t)bus<<16)|((uint32_t)device<<11)|((uint32_t)function<<8)|(offset&0xfc);
 }
@@ -91,6 +97,20 @@ static void pci_write32(uint8_t bus, uint8_t device, uint8_t function, uint8_t o
     pci_legacy_write32(bus, device, function, offset, value);
 }
 
+#ifdef SRVROS_PRO112_HOLD
+/* Private one-shot halfword write, no legacy fallback. Public PCI writes
+ * to this route are already blocked before this command is issued. */
+bool pro112_hold_command(const struct pci_device *d, unsigned *writes) {
+    if (!pro112_hold_take(d) || !ecam_available || !writes || *writes ||
+        d->bus != 2 || d->device || d->function) return false;
+    volatile uint32_t *p = pci_ecam_config32(2, 0, 0, 4);
+    if (!p || *p != 0x08100006) return false;
+    ++*writes;
+    *(volatile uint16_t *)p = 0x0402;
+    return *p == 0x08100402;
+}
+#endif
+
 static void pci_write16_raw(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset, uint16_t value) {
     /* A dword read/modify/write would acknowledge adjacent W1C status bits
      * when changing Command or PMCSR. Issue a real halfword transaction. */
@@ -99,6 +119,66 @@ static void pci_write16_raw(uint8_t bus, uint8_t device, uint8_t function, uint8
     uint64_t flags=config_lock();
     outl(PCI_CONFIG_ADDRESS,legacy_address(bus,device,function,offset));
     outw(PCI_CONFIG_DATA+(offset&2),value);config_unlock(flags);
+}
+
+/* DMA provider transition only. Compare the enumerated requester and
+ * the live identity before touching Command. Never select a bridge or
+ * another member via a copied device descriptor. No status write. */
+bool pci_claim_master(struct pci_claim *key,const struct dma_domain *binding,
+                      const struct pci_device *device,bool enable) {
+    uint16_t id;
+    if (!valid_bdf(device) || !pci_claim_bound(key,binding) ||
+        !pci_claim_requester(key,&id) || requester_id(device)!=id) return false;
+    bool exact=false;
+    for (unsigned i=0;i<device_count;i++) if (device==devices+i) exact=true;
+    if (!exact || (device->header_type&0x7f)) return false;
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_pci_blocked(device)) return false;
+#endif
+    uint32_t identity=(uint32_t)device->device_id<<16 | device->vendor_id;
+    uint16_t from=enable ? 0x402 : 0x406, to=from^4;
+    uint64_t flags=config_lock();
+    bool ok=pci_read_config32(device,0)==identity && pci_read_config16(device,4)==from &&
+        pci_claim_bound(key,binding);
+    if (ok) {
+        pci_write16_raw(device->bus,device->device,device->function,4,to);
+        ok=pci_claim_bound(key,binding) && pci_read_config16(device,4)==to &&
+           pci_read_config32(device,0)==identity && pci_claim_bound(key,binding);
+    }
+    config_unlock(flags);
+    return ok;
+}
+
+bool pci_claim_msi_switch(struct pci_claim *key,const struct msi_route *route,
+                          const struct pci_device *d,uint8_t index,bool enable) {
+    if (!valid_bdf(d) || !route || (d->header_type&0x7f)) return false;
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=r && r->state==PCI_ATTACHED && r->route==route && r->ids[0]==requester_id(d);
+    registry_unlock(flags);
+    if (!ok) return false;
+    bool exact=false;
+    for (unsigned i=0;i<device_count;i++) if (d==devices+i) exact=true;
+    if (!exact) return false;
+#ifdef SRVROS_PRO112_HOLD
+    if (pro112_hold_pci_blocked(d)) return false;
+#endif
+    uint32_t identity=(uint32_t)d->device_id<<16 | d->vendor_id;
+    uint8_t at=pci_read_config8(d,0x34);
+    uint32_t expected=(enable ? 0x800005 : 0x810005);
+    if (at<0x40 || at>0xf0 || (at&3)) return false;
+    for (unsigned pass=0;pass<2;pass++) {
+        if (pci_read_config32(d,0)!=identity || pci_read_config16(d,4)!=0x402 ||
+            !(pci_read_config16(d,6)&0x10) || pci_read_config8(d,0x34)!=at ||
+            pci_read_config32(d,at)!=expected || pci_read_config32(d,at+4)!=0xfee00010+32u*index ||
+            pci_read_config32(d,at+8) || pci_read_config16(d,at+12) ||
+            pci_claim_state(key)!=PCI_ATTACHED) return false;
+        if (!pass) {
+            expected^=0x10000;
+            pci_write16_raw(d->bus,d->device,d->function,at+2,expected>>16);
+        }
+    }
+    return true;
 }
 
 static uint8_t pci_read8(uint8_t bus, uint8_t device, uint8_t function, uint8_t offset) {
@@ -257,11 +337,24 @@ static bool map_ecam_windows(void) {
 }
 
 void pci_init(void) {
+    uint64_t flags = registry_lock();
+    if (pci_claims || pci_scanning || pci_writers) {
+        registry_unlock(flags);
+        return;
+    }
+    pci_scanning = true;
+    registry_unlock(flags);
     device_count = 0;
     for (uint64_t i = 0; i < sizeof(ecam_virtual_base) / sizeof(ecam_virtual_base[0]); i++) {
         ecam_virtual_base[i] = 0;
     }
     ecam_available = acpi_mcfg_allocation_count() > 0 && map_ecam_windows();
+#ifdef SRVROS_PRO112_WLAN
+    extern void pro112_aer_capture(bool after);
+    const struct ecam_boot_result *r = vmm_ecam_boot_result();
+    bool observe = ecam_available && r->state == ECAM_ACTIVE && r->adoptions == 1;
+    if (observe) pro112_aer_capture(false);
+#endif
 
     for (uint16_t bus = 0; bus < 256; bus++) {
         for (uint8_t device = 0; device < 32; device++) {
@@ -269,6 +362,12 @@ void pci_init(void) {
         }
     }
 
+#ifdef SRVROS_PRO112_WLAN
+    if (observe) pro112_aer_capture(true);
+#endif
+    flags = registry_lock();
+    pci_scanning = false;
+    registry_unlock(flags);
     console_printf("pci: devices=%u config=%s\n", device_count, pci_config_backend_name());
     for (uint64_t i = 0; i < device_count; i++) {
         const struct pci_device *dev = &devices[i];
@@ -406,19 +505,24 @@ uint32_t pci_read_config32(const struct pci_device *device, uint8_t offset) {
 }
 
 void pci_write_config32(const struct pci_device *device, uint8_t offset, uint32_t value) {
-    if (device == 0) {
-        return;
-    }
-
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
+    if (!pci_begin_write(device)) return;
     pci_write32(device->bus, device->device, device->function, offset, value);
+    pci_end_write();
 }
 
 void pci_write_config16(const struct pci_device *device, uint8_t offset, uint16_t value) {
-    if (device == 0) {
-        return;
-    }
-
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (pro112_peer_skip(device, offset, value)) return;
+#endif
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
+    if (!pci_begin_write(device)) return;
     pci_write16_raw(device->bus, device->device, device->function, offset, value);
+    pci_end_write();
 }
 
 
@@ -451,12 +555,16 @@ uint8_t pci_read_config8(const struct pci_device *device,uint8_t offset) {
     return pci_read8(device->bus,device->device,device->function,offset);
 }
 void pci_write_config8(const struct pci_device *device,uint8_t offset,uint8_t value) {
-    if(!device) return;
+#ifdef SRVROS_PRO112_HOLD
+    if (device && pro112_hold_pci_blocked(device)) return;
+#endif
+    if(!pci_begin_write(device)) return;
     volatile uint32_t *ecam=ecam_available?pci_ecam_config32(device->bus,device->device,device->function,offset):0;
-    if(ecam) { *((volatile uint8_t *)ecam+(offset&3))=value;return; }
+    if(ecam) { *((volatile uint8_t *)ecam+(offset&3))=value;pci_end_write();return; }
     uint64_t flags=config_lock();
     outl(PCI_CONFIG_ADDRESS,legacy_address(device->bus,device->device,device->function,offset));
     outb(PCI_CONFIG_DATA+(offset&3),value);config_unlock(flags);
+    pci_end_write();
 }
 
 /* Diagnostic ECAM-only read: never truncate into conventional config or
@@ -476,3 +584,64 @@ bool pci_read_extended_config32(const struct pci_device *dev,uint16_t offset,uin
     if(!p)return false;
     *value=*p;return true;
 }
+
+#ifdef SRVROS_PRO112_CENSUS
+/* Conventional space only. No legacy fallback or new mappings. */
+bool pro112_census_read(const struct pci_device *d, unsigned offset, uint32_t *out) {
+    if (!ecam_available || !d || !out || offset > 0xfc || (offset & 3) ||
+        d->bus > 7 || d->device > 31 || d->function > 7 ||
+        acpi_mcfg_allocation_count() != 1) return false;
+    const struct srv_acpi_mcfg_allocation *m = acpi_mcfg_allocation_at(0);
+    const struct ecam_boot_result *r = vmm_ecam_boot_result();
+    if (!m || !m->present || m->pci_segment || m->start_bus || m->end_bus != 155 ||
+        m->base_address != ECAM_BOOT_PA || !r || r->state != ECAM_ACTIVE ||
+        r->adoptions != 1 || r->invalidations != ECAM_BOOT_GRANULES) return false;
+    volatile const uint32_t *p = pci_ecam_config32(d->bus, d->device, d->function, offset);
+    if (!p) return false;
+    *out = *p;
+    return *out != UINT32_MAX;
+}
+#endif
+
+#ifdef SRVROS_PRO112_USBDMA
+#include "../../../diagnostics/pro112_usb_dma.h"
+/* The ordinary PCI writers stay blocked. Only the halted logger can
+ * spend this single halfword store on its original ECAM function. */
+static struct {
+    bool attempted, verified;
+    uint32_t after;
+} usb_command;
+
+bool pro112_dma_fenced(void) { return usb_command.verified; }
+
+bool pro112_dma_intact(const struct pci_device *d) {
+    uint32_t id,status;
+    return usb_command.verified && d && d==pci_device_at(4) && !d->bus &&
+        d->device==20 && !d->function &&
+        pro112_census_read(d,0,&id) && id==0x8c318086 &&
+        pro112_census_read(d,4,&status) && status==usb_command.after;
+}
+
+bool pro112_dma_disable(const struct pci_device *d, unsigned *writes) {
+    if (usb_command.attempted) return false;
+    usb_command.attempted=true;
+    /* Reject parity/abort/system errors, Interrupt Status and a missing
+     * capabilities list. Preserve every status bit, including DEVSEL. */
+    const uint32_t mask=0xf918ffffu;
+    uint32_t id,cmd,before;
+    if (!writes || *writes || !d || d!=pci_device_at(4) || d->bus || d->device!=20 ||
+        d->function || d->vendor_id!=0x8086 || d->device_id!=0x8c31 ||
+        !pro112_dma_take(d) || !pro112_census_read(d,0,&id) || id!=0x8c318086 ||
+        !pro112_census_read(d,4,&before) || (before&mask)!=0x00100006u)
+        return false;
+    volatile uint32_t *p=pci_ecam_config32(0,20,0,4);
+    if (!p || !pro112_census_read(d,0,&id) || id!=0x8c318086 || *p!=before) return false;
+    ++*writes;
+    *(volatile uint16_t *)p=2;
+    usb_command.after=before&~4u;
+    if (*p!=usb_command.after || !pro112_census_read(d,0,&id) || id!=0x8c318086 ||
+        !pro112_census_read(d,4,&cmd) || cmd!=usb_command.after) return false;
+    usb_command.verified=true;
+    return true;
+}
+#endif

@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 #include <srvros/mt76_trim5.h>
 static bool wifi_5ghz_prereq_requested;
@@ -58,7 +59,7 @@ static bool wifi_mcu_loss_pinned(struct xhci_device *d,struct xhci_wifi_mcu_loss
         xhci.present && xhci.operational && xhci.controller_owned && !xhci.reclaimed &&
         !xhci.reclaiming && xhci.event_ring &&
         m->configured && m->buffer==t->buffer && m->buffer_phys==t->buffer_phys &&
-        m->buffer==pmm_phys_to_virt(t->buffer_phys) && m->response.ring==t->ring &&
+        m->buffer==controller_cpu(t->buffer_phys) && m->response.ring==t->ring &&
         m->response.ring_phys==t->ring_phys && m->trb==t->trb && m->dci==11 &&
         m->requested==MT76_MCU_RESPONSE_MAX && d->slot_id==t->slot && m->bulk_sequence==t->sequence;
 }

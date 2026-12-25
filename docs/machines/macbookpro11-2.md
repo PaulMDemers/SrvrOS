@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-25. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,5509 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Late firmware submission · 25 December 2026
+
+The [late submission test](macbookpro11-2-bcm4360-reset-trial.md#a-late-submission-after-an-empty-poll)
+at `a62009768` showed that an empty poll and successful driver removal
+can coexist with an uncollected buffer. A second alias submitted after
+the empty poll. OVMF reused the first private copy address. Both cases
+sent the same frames and removed the same driver, even when only the
+first buffer had been collected. The caller pages stayed allocated.
+
+The same EFI image passed 28 boots on KVM and 28 on TCG. Each included
+13 external stops with fresh recovery boots and an unchanged SATA
+image. Stop times ranged from 1.508 to 1.532 seconds.
+
+The Mac's outstanding count remains unknown. The next question is
+whether every producer can be stopped and all submissions and returns
+accounted for across consumers before removal. A final empty poll,
+the descriptor bytes and the driver list cannot answer it. Keep the
+current diagnostic and recovery. No new physical action.
+
+### Simple Network reference return · 24 December 2026
+
+The attended return of `4ca4267519748957` passed. The photograph,
+36 markers, four archived files and Ubuntu return matched. The
+[three Simple Network records](macbookpro11-2-bcm4360-reset-trial.md#physical-simple-network-reference-result)
+were GET_PROTOCOL opens by agents 5, 6 and 7 with counts 4, 2 and 1.
+All three also manage handles in the same 16-handle branch. No new
+agent appeared. The descendant protocol names remain unknown.
+
+Keep this diagnostic and recovery `b9104e58fb899f42`. No repeat run
+is needed for this classification. The next ownership question is how
+to establish the last submission and account for every returned buffer
+across shared clients. Keep that investigation offline. No physical
+poll, driver disconnect, reset, DMA grant or native Wi-Fi attachment.
+
+### Passive Simple Network references · 24 December 2026
+
+The [reference inventory](macbookpro11-2-bcm4360-reset-trial.md#passive-simple-network-references)
+at `10766e6cd` records access modes, open counts and agent relationships
+from the matched snapshots. Replaying the last physical capture gives
+the same report byte for byte. It cannot identify the three entries.
+
+Staged `4ca4267519748957` passed the Retina VMs with and without the
+workspace. Both closed all seven helper opens and reported zero WLAN
+references. Synthetic records exercised the positive case and refusals.
+Eleven Zig tests and 893 Python tests passed across the Pro11,2, trial
+and hardware boot suites.
+
+No install or reboot. Keep `76acc602bd055dfa` and recovery
+`b9104e58fb899f42`. The next evidence requires an attended direct USB
+run, both logs, the session and all seven screen lines through EFI
+on success, and the matching Ubuntu return. Preserve every line on
+refusal. No network polling, disconnect or attachment.
+
+### Firmware transmit accounting · 24 December 2026
+
+The [transmit tests and offline review](macbookpro11-2-bcm4360-reset-trial.md#accounting-for-firmware-transmit-buffers)
+at `5cbde6ed0` and `4a212c990` found an ownership gap. On OVMF,
+three network handles shared an instance. Another handle could collect
+a return, leaving the first caller with matching submissions and
+returns plus an empty poll. Only the full producer record exposed
+the omission. Both descriptors showed completion. An earlier TCG
+attempt caught an unsolicited firmware frame before the first send.
+
+The final fixture passed 24 boots on KVM and 24 on TCG. Each backend
+included 11 external stops with fresh boots and unchanged disk bytes.
+Three Zig tests and 36 EFI Python tests passed.
+
+On the Mac, three of eight Simple Network entries remain unattributed
+after accounting for the four management records and one image record.
+The archive has no submission or buffer return log. Eight clear pending
+samples cannot fill that gap. A future read-only inventory could classify
+these references by mode and local agent without polling the network
+protocol. It would still need independent evidence of release and reset.
+Keep the current diagnostic and fallback. No new physical action.
+
+### Active EFI handoff verified in Q35 · 24 December 2026
+
+At `7399c72e9` on the #754 base, the [active EFI rehearsal](macbookpro11-2-bcm4360-reset-trial.md#active-efi-handoff-in-q35)
+passed 16 boots under KVM and 16 under TCG. Each run included seven
+external stops with fresh recovery boots and an unchanged SATA image.
+The host checked both NICs, 14 pinned pages and masked interrupt routes.
+One Zig test and all 30 Pro11,2 EFI Python tests passed.
+
+A read-only transmit ring let the target head advance with an interrupt
+and no recorded fault, yet the descriptor never received writeback.
+The guest refused this case and the one-drain control before disconnect.
+With both drains requested and completed, the old address faulted while
+bus mastering was still on. The peer completed four transfers through
+the final fence. A separate silent halt left IRQ10 pending and masked
+before the write.
+
+The guest owned the test queues. The next offline question is how to
+handle a predecessor whose last submission cannot be accounted for.
+Keep all potentially reachable pages pinned on uncertainty. The Mac
+still needs an independent reset or power witness, exclusive release,
+continuous isolation and proof that outstanding work has retired.
+Leave `76acc602bd055dfa` and fallback `b9104e58fb899f42` in place.
+No physical disconnect, remapper change, stall or WLAN attachment.
+
+### WLAN management inventory verified · 24 December 2026
+
+Release `76acc602bd055dfa` at `66bb31b26` passed all 35 markers,
+four snapshots, the matched terminal photograph and first Ubuntu
+return. The six management records directly on the WLAN child belong
+to two agents. The full walk found 19 handles, 11 agents, 39 management
+records and 36 protocols. No managing agent matched one managing PCI
+I/O across the 25 inventoried functions. This does not establish
+exclusive release. All 325 final USB requests completed. Command 2,
+28 stable pages, 128 pinned and zero released verified. Fourteen
+other masters remained enabled. All 536 prior files survived.
+
+The [offline replay and Q35 release test](macbookpro11-2-bcm4360-reset-trial.md#wlan-dependencies-and-firmware-release-rehearsal--24-december-2026)
+on #754 found 18 paired child links on the Mac. Four agents managed
+multiple controllers. Sixteen protocol slots remain unidentified.
+In OVMF, targeted e1000 driver removal left bus mastering enabled.
+The separate exclusive open and PCI write cleared it. The peer NIC
+and SATA Command stayed at 7. These guest operations have no native
+boot target.
+
+### WLAN image references present at entry · 24 December 2026
+
+Release `ed856f90d3a6c690` at `4d2e42e78` passed all 34 markers in
+one session. Four files, the terminal photograph and the first Ubuntu
+return matched. Each of Device Path and Simple Network already had one
+open with the image handle before the helper's first open. Both lists
+matched at all three checkpoints. Both references remain counted.
+The helper closed its 25 PCI references. The WLAN child exposed 18
+protocols, 56 entries and 193 opens. Six management entries had no
+agent match with the parent driver or six selected PCI functions.
+This completes the inventory check. Firmware release remains unproven.
+
+USB shutdown verified 325 final completions, Command 2, 28 stable
+pages and no releases. Fourteen other masters remained enabled.
+Ubuntu recovered the PCI baseline, peer paths, unchanged boot default
+and all 532 prior files.
+
+The [management inventory](macbookpro11-2-bcm4360-reset-trial.md#wlan-management-dependencies--24-december-2026)
+from `66bb31b26` through #753 follows child-controller links and
+checks shared management agents across every inventoried PCI function.
+Both Retina VM cases for `76acc602bd055dfa` closed all seven references
+and reported no Mac child. The installed and fallback images matched
+their archives. The new diagnostic is staged and unarmed.
+
+Next, run one supervised warm boot on the same direct USB port. Collect
+on the first Ubuntu return. Require one session, four files, 35 markers,
+all declared management rows and a matching terminal photograph. Do not
+disconnect firmware drivers, enable DMA, modify remapping or induce a
+stall. Exclusive ownership, continuous isolation, DMA retirement and
+independent recovery remain open.
+
+### Two matching image handles on the WLAN child · 24 December 2026
+
+Release `20827880330f31e7` at `5cfed5193` matched one session, four
+files, the photo and first Ubuntu return. Both copies show stage 13,
+reason 23 and 29 of 33 markers. All 25 PCI opens closed. Comparing
+all 18 child protocols found two positive GET_PROTOCOL entries with
+the image's agent handle, one each on Device Path and Simple Network.
+Neither managed the child. None of the 56 entries had zero opens. Six
+of the other 54 entries reported management, with no agent match on
+the six selected PCI functions. The acquisition time is unknown.
+USB shutdown verified 325 final completions, Command 2, 28 stable
+pages and no releases. Ubuntu PCI state, peers and boot default
+recovered. All 528 prior files remained intact.
+
+The [pre-open comparison](macbookpro11-2-bcm4360-reset-trial.md#entry-time-wlan-clients--24-december-2026)
+in `4d2e42e78` through #753 samples Device Path and Simple Network clients
+before the first protocol open. It requires the same handle and exact
+client records at all three checkpoints. Existing image references
+remain outstanding and counted. The helper cannot infer their creator.
+Both Retina VM cases for `ed856f90d3a6c690` saw one network interface,
+no matched Mac child and seven PCI opens and closes. Installed and
+fallback images verified against their archives.
+
+Next, run this unarmed diagnostic once under supervision with the same
+direct USB connection. Photograph the full terminal result and collect
+on the first Ubuntu return. Require 34 markers including the origin row,
+a unique session and matched recovery. Keep firmware disconnect, DMA,
+memory reuse and attachment blocked. Exclusive ownership, continuous
+isolation, drain completion and independent stall recovery remain open.
+
+### Unexpected WLAN child client · 24 December 2026
+
+One session from `d86541e5c3d2dc9b` at `e262c9798` matched the photo,
+all four snapshots and the first Ubuntu return. Both logs show EFI
+stage 13, reason 6 and status 0. All 25 PCI references closed. The
+18 protocols include Device Path, Simple Network and Managed Network
+Service Binding. Only 29 of 33 markers passed. The comparison found
+an entry with a zero open count or the observer's own agent handle.
+The record cannot distinguish them or establish complete equality.
+
+All 325 final USB requests completed. Command 2, 28 stable pages, 128
+pinned, zero released and no sampled SMI change verified. Ubuntu
+restored the PCI baseline and boot default. All 524 prior files survived.
+
+The [updated observer](macbookpro11-2-bcm4360-reset-trial.md#matched-efi-comparison-refusal--24-december-2026)
+from `5cfed5193` through #751 compares every child entry before grouping
+zero counts and observer references. A stable but suspect comparison
+reports the overlap and management links to recovery devices. It still
+refuses the inventory. Both exact-stage Retina VM cases passed for
+`20827880330f31e7` with all seven PCI references closed. The installed
+diagnostic and fallback matched their archives.
+
+Next, run the staged, unarmed candidate once under supervision. Keep
+the direct USB port, photograph the terminal result and collect on
+the first Ubuntu return. Check all four groups on reason 23. Require
+33 markers for success. No new device writes, firmware disconnect or
+attachment. Exclusive ownership, continuous DMA and interrupt isolation,
+drain completion and independent stall recovery remain open.
+
+### EFI child inventory refused · 24 December 2026
+
+Two sessions from `3f6d1e207e86abfc` at `16e395c6f` matched the same
+run. Both sets of four logs have valid exit snapshots and 29 of 32
+markers. Both show EFI import rejection 9. The photograph matches
+only the second session. Its 325 final USB completions, 28 stable
+pages, Command 2 and zero releases verified separately. Preserve both
+sessions as incomplete. The one-shot service verified the intervening
+Ubuntu boot. A further reboot preceded collection. The current Ubuntu
+PCI state matches the baseline. No unique return or child information
+can be inferred.
+
+The [failure diagnostic](macbookpro11-2-bcm4360-reset-trial.md#efi-client-rejection-and-failure-diagnostics--24-december-2026)
+in `e262c9798` through #751 preserves the first EFI error, operation,
+query status and cleanup counts. Release `d86541e5c3d2dc9b` passed both
+Retina VM cases with seven PCI references opened and closed in each.
+Q35 has no Mac WLAN child. A simulated failed child query and a failed
+close preserved the original error. Both installed images matched
+their archives. The new candidate is staged and unarmed.
+
+Next, run one supervised warm boot with the direct workspace. Photograph
+each terminal result and collect on the first Ubuntu return. Require
+one session, four files, 33 markers and a matched photo. Preserve any
+failure separately. Keep the existing fences, fallback and Ubuntu
+default. No firmware disconnect, new device writes, remapper changes
+or Wi-Fi attachment. Continuous isolation, read and write drain
+completion and independent recovery remain open.
+
+### Direct workspace shutdown verified · 24 December 2026
+
+Release `196ebf210dabfff8` from `7e66dd689` matched one session, all
+31 markers, four logs and the photograph. The original verifier
+mistook a later status dump for another disk. Replay now requires
+the discovery and status records for the same port 5 device in both
+logs. One slot, three rings, 28 pages and 325 final completions matched.
+The controller halted. EINT, IP and IE were clear. Command changed from
+6 to 2. All 128 pages remained pinned. Ubuntu recovered the original
+PCI state, boot default and fallback with 512 prior files unchanged.
+No boot is pending. The 14 remaining bus masters, disabled translation
+at the samples and lack of fresh drains still preclude takeover.
+
+### EFI child inventory ready · 24 December 2026
+
+The [next observer](macbookpro11-2-bcm4360-reset-trial.md#identifying-the-non-pci-child)
+from `16e395c6f` produced `3f6d1e207e86abfc` through main #748.
+Both staged Retina VM cases closed seven PCI references and emitted
+an empty child inventory. Host tests covered changed agents, protocol
+boundaries, malformed lists and an interface with no opens. Replay
+preserved the earlier full, refused and ambiguous returns. Q35 lacks
+the Mac route and cannot verify the physical child.
+
+Next, run this diagnostic once on AC with the same direct workspace.
+Collect the complete photograph and both logs with matching child
+counts, including any management agents shared with USB or SATA.
+Require one session, 32 markers, four files and Ubuntu recovery.
+No new physical run is armed. The known-good fallback is unchanged.
+Keep firmware disconnect, remapper programming, WLAN attachment,
+forced stalls and page reuse blocked.
+
+### Hub enumeration changed again · 24 December 2026
+
+Release `beb5e97a8e42ed1c` had a unique return. Both optional HID
+descriptor reads failed so the deferral branch was untested. A status
+request failed and the third hub child was absent. The keyboard and card
+reader moved to slots 6 and 7. The plan refused 59 pages against the
+63 expected. Hotplug started. The photo confirmed fault 2, no terminal
+writes and a later hub reattachment. EFI agent observations were
+unchanged. All four logs matched, Ubuntu recovered and no boot is pending.
+
+### Direct workspace trial ready · 24 December 2026
+
+Source `7e66dd689` through main #748 produced `196ebf210dabfff8`.
+The [private diagnostic](macbookpro11-2-bcm4360-reset-trial.md#direct-workspace-diagnostic--24-december-2026)
+selects the direct workspace on port 5. Host fixtures verified all
+21 port choices, rejection of other controllers, wrong disk identity,
+speed and topology, blocked hotplug, extra pages, shutdown and DMA
+faults. Both exact-stage Retina VM cases passed. Each closed all
+seven EFI references. The native port filter stayed inactive in QEMU.
+
+Archive replay preserved the prior complete 63-page result and both
+candidates from the ambiguous EFI return. Ambiguity still disqualifies
+a return. The 59-page refusal remains incomplete.
+
+Next, run the single-disk diagnostic once on AC with the workspace
+in its original port. No guest input. Collect all 31 markers, four
+logs and the complete terminal photo. Require one slot, three rings,
+28 stable pages and 128 pinned. Verify Ubuntu recovery separately.
+The installed diagnostic and fallback remain unchanged. No hardware
+acceptance, firmware disconnect, remapper writes or attachment yet.
+
+### EFI agent observations and USB refusal · 24 December 2026
+
+Release `d69a1d1f7a7c6439` from `1b60fe020` returned to Ubuntu with
+one matching session. Both EFI records showed one WLAN driver and one
+child with the same agent. The child was outside the PCI I/O inventory.
+No other PCI function shared a management agent with WLAN. Keep
+exclusive release, remapping and independent stall recovery unproven.
+
+**Terminal USB shutdown refused.** Slot 5 enumerated as a mouse on
+the internal hub. Its interrupt ring and buffer account for the two
+extra pages. The 65-page plan failed the 63-page check before the
+logger reservation could be verified. Hotplug started. Five of the 30
+markers were absent. The screen confirmed fault 2 with zero terminal
+stores and zero USB PCI writes. All four archived logs matched and
+Ubuntu recovered its PCI bindings, boot default and fallback. No
+trial remains armed.
+
+[Release `beb5e97a8e42ed1c`](macbookpro11-2-bcm4360-reset-trial.md#efi-agent-result-and-variable-hub-enumeration--24-december-2026)
+from `70ddc74f1` on main through #748 keeps optional HID children on
+the internal hub at endpoint zero during the private DMA trial. Host
+fixtures passed with the mouse and with both children. A 65-page
+fixture reproduced fault 2 without terminal writes. Both exact Retina
+VM cases passed. Native verification is pending. Check for the
+deferral record in both logs if a child responds. Keep the original
+63-page, 14-ring model and require the session-matched photograph.
+
+### Firmware PCI clients on the Mac · 24 December 2026
+
+The [EFI client observer](macbookpro11-2-bcm4360-reset-trial.md#pci-clients-before-limine--24-december-2026)
+in release `187313e82307da03` from `8694943f7` found driver and child
+opens on the BCM4360 before Limine. Both saved sessions agree. Each
+has all 29 markers. The seven-line photo matches one session only.
+The other terminal result is unknown. Keep the collector's ambiguous
+verdict and count one recovered Ubuntu boot pair. The last uniquely
+matched return remains `867efefe1f697684`. No boot is pending.
+
+The [shared agent check](macbookpro11-2-bcm4360-reset-trial.md#checking-for-shared-efi-agents-before-a-handoff)
+uses the existing EFI records to compare WLAN driver and child entries
+with other PCI clients. Release `d69a1d1f7a7c6439` from `1b60fe020`
+includes main through #746. Both exact Retina VM cases opened and closed
+seven PCI I/O references and reported zero relationships on the absent
+Mac route. Both reports replayed from serial. The 30-marker physical
+check is staged only. Verify a unique session and the seven-line photo
+before accepting a return. No disconnect, attachment, remapper command,
+forced stall or new PCI write.
+
+The branch subsequently merged #747. Process loader, futex, USB storage
+and block retirement host tests passed after that merge. The qualified
+VM image predates the loader and ports changes.
+
+### Silent DMA submission in Q35 · 24 December 2026
+
+The [Q35 silent submission test](macbookpro11-2-bcm4360-reset-trial.md#silent-submission-and-external-recovery)
+armed the external timer on ordinary progress. The outside observer saw
+both DMA directions, the pending interrupt and 13 additional checks of
+the same translation and interrupt tables before termination after
+1.529 seconds. SrvrOS recovered both original data disks in a fresh VM.
+The physical Mac has no equivalent verified recovery path.
+
+### EFI observations and terminal USB shutdown verified · 24 December 2026
+
+Release `867efefe1f697684` from `c5cd15a71` returned to Ubuntu.
+All 27 markers and seven photographed lines matched. No trial remains
+outstanding. The [firmware observer](macbookpro11-2-bcm4360-reset-trial.md#physical-firmware-handoff-checks--24-december-2026)
+confirmed boot services exit. Both inherited VT-d pages were in the same
+reserved EFI descriptor. CPU 0 reported an SMI count of 13 at all six
+checks over 3,877,976 µs. The first reading shared a line with the PCI
+status message. The verifier now accepts that exact pairing only at
+phase zero, after comparing both logs. The separate-line change has
+been built and tested on the host. The physical results apply to the
+original image.
+
+xHCI halted and lost bus mastering. All 128 pages remained pinned.
+Two hub children again failed descriptor reads. Fourteen other bus
+masters remained enabled. Ubuntu restored the PCI state, default boot
+and fallback. Neither exclusive firmware release nor independent
+recovery from a stalled module is established. Translation and
+interrupt remapping were disabled at the sampled times. Preserve the
+holds and keep attachment, remapper writes and page reuse blocked.
+
+### Q35 ownership, retirement and recovery · 24 December 2026
+
+All 26 SrvrOS guest cases and four supervisor tests passed.
+The [SrvrOS guest and external supervisor](macbookpro11-2-bcm4360-reset-trial.md#exclusive-handoff-and-external-recovery-in-q35--24-december-2026)
+reserve all nine PCI functions in the guest before accepting a released
+remapper. The guest confirms a fresh read and write drain, then enables
+four-level translation and interrupt remapping before enabling bus
+masters. During retirement it finishes the last accepted device write,
+services its pending MSI and verifies the data before removing mappings.
+The source stays fenced while another endpoint, SATA and USB continue.
+
+Three forced CPU stops cover the global drain, outstanding device work
+and the selective queue notification. The external observer saw the
+last device write reach its destination while the CPU was halted.
+Each recovery boot used the original disposable disks. The guest
+drivers and host comparisons agreed on zero, one or two completed
+SATA flushes and an unchanged USB image. Eleven altered traces were
+refused. Native inventory machine code matched the preceding build.
+Tested with main through #743, SrvrPorts
+`6dceca0e9`, SrvrApps `6815962d0` and SrvrUI `290014624`.
+
+**At the time of the Q35 checks**, the most recent physical run was
+`5f4d2c76ac245678`. Q35 controls its predecessor
+and destroys the entire virtual machine on failure. The Mac still
+needs a verifiable firmware release, protection for every requester
+and interrupt path including shared GSI 18, retirement of earlier DMA
+and an independent module recovery path. Preserve Ubuntu, SATA, USB,
+the recovery release and the read-only remapper policy. No attachment.
+
+### Fenced command inventory verified · 24 December 2026
+
+Release `5f4d2c76ac245678` returned to Ubuntu. All 26 receipts and the
+USB DMA photograph matched. Both read-only VT-d observations found
+idle global command results with neither drain requested. xHCI stopped
+and lost bus mastering. All 128 pages stayed pinned and 14 other bus
+masters remained enabled. Two hub children still failed descriptor reads.
+
+The [replay and timing report](macbookpro11-2-bcm4360-reset-trial.md#fenced-register-inventory-and-concurrent-dma--24-december-2026)
+distinguishes the measured command pair from a fresh read and write
+drain. All 25 Q35 cases passed, including simultaneous reads and writes
+still busy at acknowledgement. The native inventory object is unchanged
+with the main #743 pins. No trial is outstanding.
+
+The final logged fence check followed the post-fence inventory by
+3,242,801 µs. Continuous isolation remains unproved. Next establish
+exclusive remapper ownership and an independent recovery path that
+preserves SATA, USB and shared GSI 18. Hold all pages and routes.
+No physical drain, peer reset, page reuse or WLAN attachment.
+
+### VT-d drain completion scope · 24 December 2026
+
+Can a single global IOTLB invalidation request both read and write
+drains and return an unambiguous completion with translation, queued
+invalidation and interrupt remapping disabled? Exercise delay, stale
+status, failure and owner loss on the host and disposable Q35 first.
+Keep native access read-only at the remapper. Check the previously
+unobserved command registers twice under the WLAN fence before USB
+startup, retire the CPU mapping and repeat the witnessed USB sequence.
+Keep all pages and routes held. Reject any unverified result.
+
+Scope is a separate Pro11,2 diagnostic, pre-USB PCI and IRQ checks,
+host and Q35 fixtures, return tools, tests and handoff. No change to
+the Air devices, ordinary driver paths or prior trial profiles. Use the
+matched pins from main through #743. No firmware pointer dereference,
+native VT-d command, WLAN BAR access, reset or DMA grant. Preserve
+Ubuntu, SATA, USB and the installed recovery release. A stalled load
+can require manual recovery. Log ownership gaps independently of
+controller completion.
+
+### USB bus mastering disabled after halt · 24 December 2026
+
+Release `6ce209621f981601` from `e05e006ec` passed on this Mac. After
+unmount and verified shutdown the diagnostic changed xHCI Command
+from 0x0006 to 0x0002 with one PCI write. Six checks over 56,830 µs
+found all 63 issued pages unchanged. All 128 pages stayed pinned.
+The photo matched the saved session. Both releases, 25 receipts,
+four logs, 484 prior files and Ubuntu recovery verified. Two hub
+children still failed descriptor reads. No boot is outstanding.
+
+Can the [two witnessed runs](macbookpro11-2-bcm4360-reset-trial.md#witnessed-usb-dma-check--24-december-2026)
+isolate the xHCI change and distinguish VT-d drain capability from
+completion? Scope is offline comparison of the adjacent stop and DMA
+returns, peer report, tests and handoff. Keep the archived source
+and pins through #741 for replay. Main has advanced through #743.
+No new device access, release, translation change or WLAN attachment.
+Next require an independently observed drain or containment of old
+work while preserving SATA, USB recovery and shared interrupt owners.
+
+### Outstanding USB DMA after halt · 24 December 2026
+
+Can the halted logger stop bus mastering without a change to the
+WLAN fence, SATA path, interrupt state or retained USB pages? Only
+after the verified stop sequence, attempt one ECAM Command halfword
+change on xHCI from 0x0006 to 0x0002. Recheck the 22 peers, 24 inputs,
+controller, interrupt banks and pinned memory. Record the plan before
+unmount and photograph the terminal result. Refuse any drift, no
+retry or re-enable. No page release, VT-d store, reset of a peer,
+WLAN attachment or claim that quiet samples prove a drain.
+
+Scope is the private Pro11,2 image, its conditional PCI primitive,
+USB and peer diagnostics, verifier, host and Q35 tests and handoff.
+Keep the readback and stop images separate. Main through #741 changes
+hub timing and exFAT. Keep the measured topology limits. Preserve the
+installed fallback and Ubuntu as default. Companion pins unchanged.
+
+### Terminal USB shutdown verified · 24 December 2026
+
+Release `6d090ddce264e2e2` from `104b799f5` passed on this Mac.
+The session-matched photo shows xHCI halted, event status cleared,
+primary pending cleared and delivery disabled. Six checks spanned
+50,973 µs. The last 323 logger requests all completed. Init resolved
+one user write miss and returned. All five CPU0 interrupt checks,
+24 markers, four logs, 480 prior files, both releases, peer bindings
+and Ubuntu recovery verified. No boot is outstanding.
+
+The [combined report](macbookpro11-2-bcm4360-reset-trial.md#witnessed-terminal-usb-shutdown--24-december-2026)
+ties the terminal result to all 22 functions across 14 Ubuntu groups.
+The controller remained bus-master enabled and the remapper samples
+preceded the WLAN fence. All 128 pages stay pinned. Next, establish
+whether outstanding DMA can be retired without losing the USB or SATA
+recovery paths. Continuous isolation, firmware exclusion and independent
+recovery remain open. Internal Wi-Fi attachment stays blocked.
+
+### Terminal stop refused before shutdown · 24 December 2026
+
+Release `8e77f60088063178` from `6a33f065c` returned to Ubuntu.
+The photographed fault 4, zero stores and zero samples match the
+archived refusal. The first unexpected dispatch was vector 14 before
+the pre-log check. Three of five CPU0 checkpoints passed. The final
+PCI hold was unverified and the controller stop never ran. Both
+payloads, all four logs, 476 prior files and Ubuntu recovery verified.
+
+Can the private USB stop image pair a synchronous CPL3 page miss during
+init with successful resolution by the kernel pager? Limit observation
+to this image and the normal init call. Require the same address and
+error code and a completed dispatch. Preserve all IRQ, PCI and USB
+checks. Refuse on unresolved, overlapping or unexpected dispatch and
+retain the photographic stop result and automatic return path. Keep
+the tested source and companion pins fixed for this comparison. New
+Air7,2 USB work on main is outside this experiment.
+
+### Terminal USB shutdown scope · 24 December 2026
+
+The [shutdown trial](macbookpro11-2-bcm4360-reset-trial.md#terminal-usb-shutdown-trial--24-december-2026)
+passed the host and Q35 checks. Physical shutdown is unverified.
+
+Can the logger be stopped and its pending primary interrupt retired
+after a verified save and clean unmount? Use a private Retina kernel,
+the existing PCI fence and pinned pages. Check ownership again, close
+all submissions, halt once, then acknowledge only xHCI event interrupt
+status and the primary pending bit. Verify the stopped state and CPU0
+interrupt banks repeatedly. Never restart or reclaim. Refuse any drift
+and keep all claims until reset. Keep the pre-stop record on USB and
+photograph the session-bound terminal result before automatic Ubuntu
+return. No authority for live remapping, WLAN access or attachment.
+
+Merge `fdc4e068c` includes main `c7dd9e5a2` with Ports `7e22ba4d2`,
+Apps `6815962d0` and UI `290014624`. Reviewed the open work and
+incoming hub changes. Limit shared edits to conditional diagnostic
+hooks, build, tests and return tools. No change to desktop hotplug,
+persistent storage, other hardware profiles or companion sources.
+
+### xHCI handoff and ring readback passed · 24 December 2026
+
+Release `0bf976fdba94fdfb` from `e7c4411ae` passed all nine paired
+checks. The evidence controller reported halt before and after its
+ordinary boot reset. Its live DMA addresses matched the pinned pool
+and event counts. All 7172 additional logger requests completed. Six
+empty samples spanned 64756 µs. The controller remained running.
+All seven live pairs showed the primary interrupt pending with
+delivery disabled. No unexpected CPU0 dispatch was observed.
+
+All four logs, 472 prior files, the release pair, PCI bindings and
+Ubuntu recovery verified. Two hub children again failed enumeration.
+See the [readback results](macbookpro11-2-bcm4360-reset-trial.md#controller-readback-return--24-december-2026).
+No trial is outstanding. Next question is how to retire the pending
+source and verify terminal halt after logging while retaining an
+independent record. Fourteen other masters, effective DMA and
+interrupt isolation, firmware release and independent recovery remain
+open. Internal Wi-Fi attachment stays blocked.
+
+### Logger-only idle interval passed · 24 December 2026
+
+Release `94f71f45d27a72dd` from `9e5af2811` blocked both background
+workers. All 7124 logger requests completed. Six empty observations
+spanned 66267 µs with six ticks. The separate revoked image had no
+USB context. All pages stayed pinned. Four logs, 468 prior files,
+both releases and Ubuntu recovery verified. Fourteen other masters
+remain enabled. No hardware drain or takeover was established.
+
+Next question is whether the evidence controller reports the expected
+handoff, boot halt, reset and active DMA and interrupt configuration.
+Add a private readback profile to the xHCI diagnostic, host tests and
+return verifier. Preserve logging on refusal and the same automatic
+Ubuntu return. Keep the existing PCI fence. No additional stores to
+devices, remapper publication, WLAN access or memory release. Same
+device branch and companion pins. Reviewed open work and main
+`c36849b3f`. Leave parallel hub, hotplug and storage changes separate.
+
+### USB idle check refused · 24 December 2026
+
+Release `7405aeb111b916d6` from `41f03b429` failed before the first
+idle sample. The initial worker check passed. After the workspace
+mounted, hotplug started the input worker again. The doorbell guard
+refused a request. Keyboard and trackpad records were pending at
+exit. Four logs, 464 prior files, both payloads, the single PCI
+fence, interrupt observations and Ubuntu recovery verified separately.
+The idle interval and revoked model have no native acceptance.
+
+Next scope is to enforce the same private logger reservation at
+hotplug startup and before input polling. Exercise the exact late
+startup path in a host test and require an explicit worker refusal
+in both snapshots. Keep the previous checks, automatic return and
+one-write limit. No new device accesses, live tables, WLAN BAR or
+input changes outside this unattended trial. Same branch and pins.
+Inspected open work and main `5ed78897e`. Keep parallel xHCI and
+hotplug changes separate. Preserve the failed run.
+
+### USB completion matching passed · 24 December 2026
+
+Release `4a2f026ff4f609e9` from `450550f11` reconciled all 8096
+consumed events through the final check. All 7028 additional logger
+requests completed. The keyboard and trackpad each had one live
+request. Four logs, 460 prior files, both releases, Ubuntu binding
+and one-shot cleanup verified. Controller halt, prior work retirement,
+hardware isolation and independent recovery remain open.
+
+Next scope is a private unattended RAM build with the xHCI background
+worker withheld after enumeration. Limit subsequent doorbells to the
+logger and close those during a timed observation. Require an empty
+event head and no tracked requests, exercise a separate unpublished
+revocation image and retain every page. Preserve exit logging, the
+one Command fence and the Ubuntu return path. No live translation,
+new device operation or WLAN access. Same branch and companion pins.
+Inspected open work and main `245ff1baa`. Leave parallel hub and Home
+changes separate. Touch only private xHCI hooks, build and replay tools.
+
+### CPU0 interrupt checks passed · 24 December 2026
+
+Release `6f1925b6f3e5cce8` from `b499e29da` passed five checks with
+all 24 I/O APIC inputs held masked. The observer counted 122 vector
+32 and 307 vector 128 entries with no other dispatch. The USB logger
+remained active. All 456 prior files, four logs, recovery payloads
+and Ubuntu binding verified. Source attribution, prior work retirement,
+hardware isolation and independent reset remain open.
+
+Next scope on the same private RAM recipe is to match xHCI completion
+events to the 14 tracked rings and command queue. Account for remaining
+work on the live evidence controller without changing its behavior.
+Touch only the private observation points, build and replay tools.
+Keep the interrupt and firmware checks, PCI holds, one Command change
+and automatic Ubuntu return. Refuse mismatches and retain every page.
+No live translation, new MMIO, WLAN BAR access or grant. Same branch
+and companion pins. Inspected open work and main `982163034`. Leave
+the parallel hub and enumeration changes separate.
+
+### USB submission coverage passed · 24 December 2026
+
+Release `9ff7f6d117529b49` from `185ca09d6` matched all 63 issued
+pages, 14 transfer rings and eight slots through logging. The CPU
+submitted 7136 more transfer descriptors and traversed 113 more ring
+wraps with the command count fixed at 23. Both remapper windows
+retired. The peer hold survived and 452 prior files, four logs, both
+releases and Ubuntu recovery verified. Actual device fetches and
+hardware isolation remain open.
+
+Next scope is interrupt delivery on the same private RAM recipe.
+Keep serial receive unrouted so all 24 I/O APIC inputs remain masked.
+Observe CPU0 interrupt entries and sample the existing local APIC and
+PIC paths around the original fence and active USB logger. Preserve
+the existing one-write limit, all USB checks and recovery path. No
+remapper write, WLAN access or device grant. Same branch and companion
+pins. Inspected open work and main `982163034`. Its USB changes remain
+separate. This trial does not change the xHCI driver.
+
+### USB allocation coverage passed · 24 December 2026
+
+Release `6b590625615b2584` from `11e35ba56` retained 63 of 128 pinned
+pages in the driver. The nine-page, four-level model matched before
+and after logging. All PCI and input holds, four logs, both releases,
+448 existing files and Ubuntu recovery verified. No mapping was
+published. All 15 remaining masters still require an ownership decision.
+
+Next scope is the USB controller's
+[submission path](macbookpro11-2-bcm4360-reset-trial.md#returned-usb-plan-and-submission-checks--24-december). Keep its
+private pool out of the first 16 MiB, check controller and endpoint
+addresses and measure transfers through the log save. Compare the
+same-boot peer and recovery paths. Keep the existing one-write fence
+and native takeover refusal. No new register access or driver grant.
+Same branch and companion pins. Checked main `7ee349d83` and open
+work including USB adapter selection. Changes are confined to private
+diagnostics, their xHCI hooks, qualification and return checks.
+
+### Corrected peer hold passed · 24 December 2026
+
+Release `aa1eaa8e42018e81` from `60a60bac0` held all 22 PCI claims
+and 24 interrupt inputs through USB startup and exit. Only the Wi-Fi
+Command changed. The graphics client stayed blocked. All four logs,
+both release archives, 444 prior files and Ubuntu recovery verified.
+These are software guards. Hardware isolation remains open.
+
+Next scope on the same branch and pins is the
+[active xHCI logger](macbookpro11-2-bcm4360-reset-trial.md#corrected-hold-and-usb-logging-path--24-december).
+In a private RAM trial, pin and account for its DMA allocations,
+compare with retained driver fields and check an unpublished four-level
+map before and after saving the boot log. Keep the existing peer hold
+and single Command change. No new register access, remapper activation,
+WLAN attachment or changes to normal controller allocation.
+
+### Peer hold refused at exit · 24 December 2026
+
+Release `15cf8bed06a98fb6` from `f222a6bfc` failed its last check.
+The first three PCI pairs showed 16, 16 and 15 masters. Only the
+Wi-Fi Command changed, once to `0x0402`. Both mapping retirements and
+the delayed check completed. The exit record said `held=0`, with
+no fourth route receipt and a refused final census. Ubuntu recovered
+with unchanged headers, routes, binding and all 440 prior files. Both
+release archives and all four logs verified. The trial remains failed.
+
+During the hold the ordinary Intel graphics initializer claimed the
+separate GPU and requested a PCI Command write. The private guard
+rejects every such request except a checked USB no-op. The host regression reproduced
+the rejection with the real initializer. The [corrected private trial](macbookpro11-2-bcm4360-reset-trial.md#refused-exit-and-graphics-policy--24-december)
+selects the blocked Intel policy, checks the hold after xHCI and
+requires a zero-client receipt. The write guard, fence and reset
+boundary are unchanged. Physical verification is pending. No native
+remapper writes or WLAN attachment. Same main and companion pins as
+below. Fetched main `7ee349d83` and checked active work for overlap.
+
+### Native PCI census returned · 24 December 2026
+
+Release `963854d190ffb5e2` from `e4c1a160f` recorded 16 enabled bus
+masters among 22 include-all functions, including Wi-Fi, xHCI and
+SATA. The three forward and reverse observations agreed before and
+after the VT-d sample and after USB startup. No message interrupt
+enable or pending transaction was seen. Five devices had no PCIe
+pending indicator. All 54 VT-d loads and both retirements completed.
+Translation and interrupt remapping remained disabled at the samples.
+Both error boundaries were unchanged. No WLAN attachment or grant.
+
+Ubuntu recovered with 21 masters, both storage paths, the expected
+driver, unchanged GRUB, clean exFAT, no pending entry and fallback
+`b9104e58fb899f42`. Four logs matched archive replay, all 436 previous
+files were unchanged. Three Linux interrupt numbers moved. Two hub
+children again failed native enumeration. No trial is pending.
+
+Same base and companion pins as below. Main `7ee349d83` was fetched
+and checked for overlap. All 17 Q35 guests passed. Three changed
+bus mastering, INTx or MSI separately after a simulated release.
+Each observed change invalidated the release even after restoration.
+
+The [private peer hold](macbookpro11-2-bcm4360-reset-trial.md#native-peer-observations-and-the-command-hold--24-december)
+uses existing PCI and I/O APIC claims around the 12-load VT-d samples
+and one-shot BCM4360 Command fence. Host checks cover all 22 peers
+and all 24 inputs. A native run still needs to verify that the
+other 21 peers and the serial route stay unchanged through USB
+startup and Ubuntu recovers. Firmware handoff, outstanding work,
+hardware isolation and independent recovery remain open.
+
+### Physical VT-d inventory returned · 24 December 2026
+
+**The include-all unit has programmed table addresses with remapping
+disabled. Internal Wi-Fi remains unattached.** Release `9e9ae17431a9d80d`
+from `56cdb6240` completed the supervised warm return. Both 27-read
+passes agreed. FSTS, IQA, IQH and IQT were zero. IRTA named a page
+immediately before the root. Both base pages were marked reserved.
+The two temporary mappings retired and their claims were released.
+Neither PCI error snapshot changed. There was no PCI Command change
+by the probe, remapper write, table walk, WLAN BAR access or DMA grant.
+
+The four live files matched archived replay. All 432 prior workspace
+files were unchanged. Ubuntu verified the original binding, GRUB,
+boot order, clear one-shot selection, clean exFAT and recovery
+`b9104e58fb899f42`. No run is pending. All 22 device identities,
+parents, pins and command values matched. Only the management engine
+changed Linux interrupt number, from 60 to 62.
+
+This branch still uses main `a26ab96ac`, UI `290014624`, Apps
+`6815962d0` and Ports `8ff22f690`. Fetched main `7ee349d83` is newer.
+
+The inventory verifier checked the full register-reported extents. All
+14 Q35 guests passed, including refusal without release, a changed
+interrupt table size, lost ownership and storage under simulated release.
+
+The private [PCI census](macbookpro11-2-bcm4360-reset-trial.md#private-pci-census-around-the-register-sample)
+now checks the 22 include-all peers before and after the VT-d sample
+and after USB startup. The ordinary kernel excludes it. Host checks
+cover adopted ECAM access, interrupted reads and mixed receipts.
+The subsequent return above records the native results. No peer release, firmware exclusion,
+retirement of inherited work or independent stall recovery is proven.
+Keep native takeover and internal Wi-Fi attachment disabled.
+
+### Translated storage and inherited register inventory · 24 December 2026
+
+**Q35 now runs the SrvrOS storage drivers behind four-level translation.
+Physical Wi-Fi remains unattached.** Same main and companion pins as
+below. At this checkpoint the route hold was the last physical run.
+
+- `35be2e703`, `7e84edaa7` and `416cebbef` bind AHCI and xHCI to
+  distinct pinned DMA pools. They share I/O addresses with two EDUs.
+  SATA writes, flushes, readback and USB reads passed before, during
+  and after selective retirement, including a lost acknowledgement.
+  An extra SATA link blocks startup. Both storage pools stay pinned.
+- `9032df2c3` rejects an inherited queue base even when status, head
+  and tail are zero. A second case also loads the root and interrupt
+  table. All ten [guest cases](macbookpro11-2-bcm4360-reset-trial.md#translated-storage-in-the-guest)
+  passed. The test kernel and its storage bindings are VM-only.
+- `4a0578c8d` adds a [read-only inventory](macbookpro11-2-bcm4360-reset-trial.md#read-only-inherited-register-inventory)
+  for the Pro include-all unit. The sampler, parser and loss tests
+  passed on the host, including sanitized runs. Replay of all 31 held
+  sessions reproduced the original fields, including two incomplete
+  marker sets. None provides the five additional register values.
+
+Next obtain the two physical samples and verify the Ubuntu return.
+Use the private staged procedure for this unit. Keep power, recovery
+and workspace stable. Do not reuse an older trial. A failed or missing
+receipt requires review before another attempt. Continue with the
+observed queue and interrupt state, prior work and firmware exclusion.
+Preserve storage and shared interrupt routing. No remapper write, BCM
+selector, reset or driver startup follows from this observation.
+
+### Kernel device ownership · 24 December 2026
+
+**Architecture in progress. Native attachment, DMA and reset remain
+blocked.** From `e7844e9ce` including main `a26ab96ac`, with the same
+companion pins as the preceding entry. No physical trial pending.
+
+- `2cee4932b` reserves PCI requesters and bridges against competing
+  configuration writes. `2cfe09383` pins shared I/O APIC routes. The
+  Pro route diagnostic uses both for RP03, Wi-Fi and GSI 18.
+- `eb4ce9d74` protects pinned frames from ordinary frees. `46aa4b478`
+  adds the CPU0 DMA broker. Failed provider calls and withdrawn
+  ownership retain the claim. Provider callbacks still need platform
+  implementations and independent hardware qualification.
+- `7f1f3b8b4` builds unpublished legacy VT-d tables, MSI entries and
+  selective invalidation batches. Five regular and sanitized Q35
+  cases passed with the PCI, PMM and DMA cores running on the host.
+  A supervisor transported their tables and programmed QEMU. The
+  guest used two EDUs. This did not enable a native remapper.
+- `13bd81615` moves submission and completion into the kernel.
+  [Eight cases](macbookpro11-2-bcm4360-reset-trial.md#kernel-dma-and-queue-retirement-in-q35)
+  passed with and without sanitizers. [Write and flush coverage](macbookpro11-2-bcm4360-reset-trial.md#sata-writes-and-cache-flushes-during-takeover)
+  at `a134baba9` adds nine disposable SATA and USB cases.
+- `db74c3d0d` checks PCI and interrupt-source routes and excludes
+  the graphics reservation in the pinned Pro firmware. Host replay
+  matched the saved ACPI copy. The extra check is in the route
+  diagnostic only. It has not run on this Mac.
+- `8ddb2b5da`, `a66363aab` and `cac7e1a42` bind bus-master changes,
+  dedicated MSI vectors and MSI control to an attached owner.
+  `bd9450586` boots a separate SrvrOS kernel. All five Q35 cases
+  passed with two EDUs, including a live peer through selective
+  retirement and two retained failures. The first inventory expected
+  include-all. Q35 explicitly scopes all eight PCI devices and its
+  I/O APIC. The guest now checks each entry. No Pro gate was relaxed.
+
+Use `make test-pci-claim test-dma-domain test-msi test-ioapic`,
+`make test-vtd-dmar test-vtd-legacy test-vtd-legacy-q35` and
+`make test-vtd-kernel-q35`. The last target needs the local OVMF
+files, FAT tools and Limine. It boots temporary disks under TCG.
+
+The next step at this checkpoint was coherent DMA for AHCI and xHCI,
+with distinct CPU and controller addresses. Scope covers the
+broker, opt-in driver paths and Q35. Coordinate with the Pro12,1
+storage work. Preserve ordinary storage startup and the Air remapper
+profiles. Keep firmware exclusion, drain, interrupt containment and
+independent reset as physical gates.
+
+### SATA and USB takeover tests · 23 December 2026
+
+**The Q35 handoff preserved simultaneous SATA and USB reads.
+Native BCM4360 attachment, DMA and reset remain blocked.** Based
+on `36552f644` including main `a26ab96ac`. Companion revisions
+SrvrUI `290014624`, SrvrApps `6815962d0` and SrvrPorts `8ff22f690`
+match. Scope is the Pro fixtures, Ubuntu evidence tools and records.
+No change to the native storage drivers or boot configuration.
+
+At `72bd2991c` the [combined test](macbookpro11-2-bcm4360-reset-trial.md#simultaneous-sata-and-usb-takeover-in-q35)
+keeps commands outstanding on both controllers through the four-level
+invalidation. Domain 3 belongs to AHCI behind RP05. Its interrupt
+must still arrive after the two other level sources have cleared.
+The supervisor completes storage service after either loss of the
+owner. A late completion or persistent interrupt prevents acceptance
+even if the supervisor later restores service. An injected backend
+error leaves the SATA slot outstanding while USB completes. The
+101 prior cases and 13 combined cases agreed across regular and
+ASan/UBSan controllers. The final 13 were rerun separately after
+adding the backend error case. All 236 Pro Python tests passed,
+along with PCI, I/O APIC, ownership, attachment, preservation,
+Wi-Fi service, syscall, route guard and documentation checks.
+
+At `423da9f90` the [Ubuntu evidence](macbookpro11-2-bcm4360-reset-trial.md#simultaneous-ubuntu-recovery-reads)
+shows 4.1–4.8 ms of overlapping direct reads in each of three runs.
+All four USB return logs and the recovery archive matched. Both
+controller paths and all 39 IRQ assignments were stable at the
+boundaries. The keyboard, trackpad, external Wi-Fi and workspace
+share xHCI. The Ubuntu disk reports write-back caching. Preserve
+both controllers and verify drain separately. The archive replay
+matched all 31 held returns, including two incomplete marker sets.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise outstanding writes and flush completion in disposable media,
+including owner loss while a flush is pending. Native work needs
+firmware release, coverage of peers and aliases, visible tables and
+drained work, continuous DMA and interrupt containment including GSI
+18 and compatibility MSI, and independent evidence of stall exit and
+card reset. No physical trial pending.
+
+### Shared interrupts and storage · 23 December 2026
+
+**Concurrent storage and shared interrupt tests passed in Q35.
+Native BCM4360 attachment, DMA and reset remain blocked.** Draft
+[PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681) includes
+main `a26ab96ac`. SrvrUI `290014624`, SrvrApps `6815962d0` and
+SrvrPorts `8ff22f690` match. Reviewed other open device work. Only
+the Pro tests, guest interrupt ROM, Ubuntu evidence tools and records
+changed. No physical trial, boot change or reset.
+
+At `9516b3588` the [four-level handoff](macbookpro11-2-bcm4360-reset-trial.md#concurrent-storage-and-shared-interrupts-in-q35)
+spanned a USB read while two level sources shared one input. Clearing
+the first source and issuing EOI caused redelivery for the second
+before the guest serviced the disk interrupt. A second sector and
+another shared interrupt completed after retirement. The supervisor
+also completed both with a blocked controller or lost acknowledgement.
+Q35 delivered the I/O APIC message with two distinct source IDs in
+the entry. A missing entry set remote IRR without guest delivery.
+Neither result verifies physical source validation.
+
+At `91266fea9` three [Ubuntu observations](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-storage-and-interrupt-observations)
+verified the recovery archive and counted storage and interrupt
+activity between idle endpoint samples. The pinned DMAR includes
+I/O APIC 2 and HPET 0 separately from the 22 PCI functions. GSI 18
+did not advance. All 31 archived returns reproduced, including two
+incomplete marker sets. The earlier watchdog and reset limits remain.
+
+All 101 VM cases agreed across regular and ASan/UBSan builds. The
+host guard rejected 512 transient changes to sampled GSI 18 words
+while preserving the simulated storage route. All 230 Pro Python
+tests, PCI, I/O APIC, Wi-Fi service and syscall, owner, attachment,
+preservation and documentation checks passed.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise simultaneous AHCI and xHCI service through a disposable
+handoff, including persistent interrupt and storage failure. Native
+work still needs firmware release, peer and alias coverage, verified
+cache visibility and drain, continuous DMA and interrupt containment
+including shared GSI 18 and compatibility MSI, and independent stall
+exit and full reset evidence. No physical trial pending.
+
+### Four-level translation and delayed invalidation · 23 December 2026
+
+**Selective four-level retirement passed in Q35. Native BCM4360
+attachment, DMA and reset remain blocked.** Based on `f9226741b`
+including main `a26ab96ac`. SrvrUI `290014624`, SrvrApps `6815962d0`
+and SrvrPorts `8ff22f690` match. Reviewed the open device work. Changes
+cover only the isolated controller, host and VM tests, offline analysis
+and read-only Ubuntu inventory. No native image or boot change.
+
+At `e69a61ed0` the [four-level test](macbookpro11-2-bcm4360-reset-trial.md#four-level-translation-and-delayed-invalidation)
+used identical I/O addresses in separate domains, once above the 39-bit
+boundary and once within 32-bit DMA masks. The peer transferred data
+and delivered vector 113 during delayed submission and again after
+retirement. Old DMA and remappable MSI faulted. The controller checked
+device-visible clears and a fresh wait word within one deadline. It
+kept the tables after interrupted publication, lost acknowledgement
+or a blocked owner. The delays came from the test supervisor.
+
+At `3272981fa` two [Ubuntu inventories](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-recovery-dependencies-and-address-reservations)
+agreed. The evidence drive uses xHCI and Ubuntu and EFI use AHCI on
+the same remapper as Wi-Fi. The host bridge and camera had bus
+mastering enabled with no bound PCI driver. The archived watchdog
+samples still show a halted timer and reboot inhibit. All 31 held
+session results reproduced, including the two incomplete marker sets.
+The [external timing analysis](macbookpro11-2-bcm4360-rails.md#independent-progress-and-restart-timing)
+has synthetic coverage only.
+
+All 89 VM cases agreed across regular and ASan/UBSan builds. The
+four-level host test interrupted 384 operations. All 225 Pro Python
+tests, PCI, I/O APIC, Wi-Fi service and syscall, owner, attachment,
+preservation and documentation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise concurrent storage and shared interrupt service through a
+four-level handoff. A physical trial still needs firmware release,
+documented cache visibility, peer and alias coverage, continuous
+containment including compatibility MSI and shared GSI 18, and an
+independent stall exit and reset witness. No physical trial pending.
+
+### Takeover with a pending transfer · 23 December 2026
+
+**Cooperative takeover passed in Q35. Native BCM4360 attachment, DMA
+and reset remain blocked.** Main `a26ab96ac` is included through
+`a10591560`. The three companion pins are unchanged. Reviewed the
+Air6,1 and Pro12,1 work. The Pro11,2 changes cover the isolated
+controller, its tests and offline recovery audit. No native image,
+boot selection or recovery change.
+
+At `a12febd46` the [takeover test](macbookpro11-2-bcm4360-reset-trial.md#takeover-with-outstanding-work-in-q35)
+started with a working mapping and the next write in flight. The
+old owner completed the transfer and released the device after
+guest interrupt service. Revocation preserved the other device's
+DMA and vector 113. Cutting off bus mastering early left a completion
+flag without the expected bytes. Killing the controller allowed an
+old write and interrupt to arrive later. Restoring bus mastering after
+retirement still allowed compatibility MSI. Keep the fence and retain
+all resources through VM destruction.
+
+At `b85f816ea` the [archive audit](macbookpro11-2-bcm4360-reset-trial.md#limits-of-the-saved-pro-handoff)
+rechecked 62 samples from 31 held sessions and preserved the previous
+recovery results. The last read preceded fence entry by 5,804–6,019 µs.
+Neither the invalidation queue nor post-fence remapper state was
+observed. Firmware release and retirement of earlier work remain unknown.
+
+All 72 VM cases agreed across regular and ASan/UBSan builds. The new
+host tests interrupted 279 operations. The first audit run lost the
+specific GSTS error in two PMU tests. Restoring the bracket check
+kept that diagnosis. All 218 Pro Python tests, PCI, I/O APIC, owner,
+attachment, preservation, Wi-Fi and documentation checks passed.
+
+**Next scope.** Run `make test-pro112-isolation test-pro112-isolation-q35`.
+Test a four-level mapping with delayed invalidation work and explicit
+visibility checks in disposable fixtures. The Mac still needs verified
+firmware and peer ownership, continuous DMA and interrupt containment
+including aliases and shared GSI 18, an independent stall exit and
+evidence of full reset or supply removal. No physical trial pending.
+
+### Selective retirement and peer recovery · 23 December 2026
+
+**Selective retirement passed in Q35. Continuous native DMA and
+interrupt isolation remain unproven.** Reviewed main `a26ab96ac` and
+open device work. Companion pins match the previous checkpoint. No
+changes to native startup, boot selection or recovery.
+
+At `f46849a3a` the [two-domain test](macbookpro11-2-bcm4360-reset-trial.md#selective-retirement-with-a-live-peer)
+removed the halted USB controller's DMA and interrupt entries. A
+second device using the same I/O addresses reached its own buffers
+and delivered vector 113 before, during and after removal. One write
+was still busy across the invalidation wait. The shared INTx source
+remained usable. The test retained memory after two blocked owners,
+a simulated late USB event and a lost acknowledgement. The surviving
+device completed another transfer and interrupt in each case.
+
+At `5e4ad54c1` two [Ubuntu captures](macbookpro11-2-bcm4360-reset-trial.md#ubuntu-peer-inventory-and-reset-scope)
+matched across 22 functions, 14 groups and 37 MSI or MSI-X allocations.
+21 allocations had no registered action. Thunderbolt's PCI IRQ field
+of 16 obscures sixteen MSI-X allocations. The active handler on GSI
+16 was AHCI. Wi-Fi still shares GSI 18 with SMBus. Linux lists only
+a bus reset for Wi-Fi. No reset was attempted.
+
+All 53 disposable VM cases agreed across regular and ASan/UBSan
+builds. Both table profiles rejected interruption at 201 retirement
+and verification operations. All 216 Pro Python tests, PCI, I/O APIC,
+Wi-Fi, owner, attachment, preservation and documentation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Exercise a pre-existing translation and pending work at the handoff
+boundary in a disposable VM. Retain the cold owner's refusal of
+inherited registers. The physical unit still needs verified firmware
+handoff, containment of all peers, aliases, interrupt sources and
+prior work, plus an independent stall exit and full reset witness.
+Keep native attachment, DMA and reset blocked. No trial pending.
+
+### USB mapping and interrupt retirement · 23 December 2026
+
+**Q35 retirement passed. Native BCM4360 DMA, reset and attachment
+remain blocked.** Draft [PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681)
+merged main `a26ab96ac` at `a10591560`. SrvrUI `290014624`, SrvrApps
+`6815962d0` and SrvrPorts `8ff22f690` matched. Reviewed open device
+work. Only the isolated Pro controller, host tests and disposable Q35
+fixture changed. No boot image, native mapping or recovery change.
+
+At `c7badcb9b` the [storage test](macbookpro11-2-bcm4360-reset-trial.md#retire-usb-dma-and-interrupt-entries-in-q35)
+removed the halted USB controller's three DMA mappings, context and
+interrupt entry while keeping requester 0200 fenced. It required a
+fresh completion for all three invalidations. Separate challenges
+faulted on a USB command fetch and on 0200 DMA and remappable MSI.
+The CPU still had two pending interrupts after the wait. A test ROM
+serviced both. Withholding the USB EOI left vector 97 in service and
+81 pending. All memory stayed reserved through VM destruction.
+
+The host interrupted 201 retirement and verification operations.
+Two blocked test owners were terminated externally with the VM state
+retained and checked. A new VM completed the sequence. All 43 Q35 cases
+agreed across normal and ASan/UBSan builds. The 213 Pro Python tests,
+PCI, I/O APIC, Wi-Fi, owner, attachment and preservation checks passed.
+
+**Next scope.** Start with `make test-pro112-isolation test-pro112-isolation-q35`.
+Preserve another active requester and interrupt route while removing
+only USB access, including a late completion and a shared interrupt.
+The real Mac still needs ownership of the 22 functions and firmware
+routes, containment of peer paths and compatibility interrupts,
+retirement of inherited work and independent evidence of stall exit
+and full endpoint reset. No physical trial pending.
+
+### Pro route return and shared remapper · 23 December 2026
+
+**Physical route check passed. Native STA and DMA remain blocked.**
+Release `8bd929f9f4f823bc` from `a881fb7f9` completed its one warm
+trial. All four [guard checks](macbookpro11-2-bcm4360-reset-trial.md#physical-route-hold-on-23-december-2026)
+observed GSI 18 masked and endpoint and RP03 MSI disabled. A single
+PCI Command write changed 0x0006 to 0x0402. The delayed check followed
+20,113 µs later. xHCI took ownership and SrvrOS enabled interrupts
+before the boot snapshot. Command was still 0x0402 at exit. No Wi-Fi
+BAR access, attachment or remapper write. There is no post-fence
+VT-d observation or independent witness of continuous isolation.
+
+At `6f316e309` replay checks the ordering and timestamps in the two
+logs. All four saved files matched archive replay. Two USB hub children
+again failed enumeration, but the workspace recorded the session and
+all 428 prior files were unchanged. Ubuntu restored the Wi-Fi binding,
+selectors, link, group and cores. The two audio controllers exchanged
+IRQ numbers 64 and 65. Wi-Fi and SMBus still shared line 18.
+The privileged return receipt verified unchanged GRUB, Ubuntu first,
+clean exFAT and no pending selection. Installed recovery `b9104e58fb899f42`
+matched its archive. The trial is closed. Do not repeat it.
+
+**VM follow-up.** At `6d67b5e6a` the [USB isolation test](macbookpro11-2-bcm4360-reset-trial.md#keep-a-usb-controller-running-in-q35)
+allowed one emulated controller to complete a command and signal its
+interrupt while requester 0200 remained excluded. Normal and sanitized
+runs agreed across 31 disposable VMs. A misdirected completion signaled
+an interrupt without writing the event. Require the event contents too.
+All 213 Pro Python tests and the PCI, I/O APIC, Wi-Fi and owner checks
+passed. No change to any boot image.
+
+The [disk follow-up](macbookpro11-2-bcm4360-reset-trial.md#usb-storage-and-controller-shutdown-in-q35)
+extends the suite to 34 VMs. With three pages mapped to the emulated USB
+controller, a sector read, event consumption and controller shutdown
+completed with requester 0200 fenced. The negative cases detected a
+wrong sector and a momentary bus master enable during shutdown. The CPU
+did not service the pending interrupt. The harness retained all mappings.
+
+This checkpoint predates the separate Q35 retirement tests above.
+The physical trial remains closed.
+
+### DMA and interrupt isolation · 23 December 2026
+
+**Continuous native isolation remains unproven.** The
+[route and DMA investigation](macbookpro11-2-bcm4360-reset-trial.md#pro-interrupt-routes-and-dma-denial)
+takes priority over further PMU simulation. Ubuntu used translated
+DMA and x2APIC interrupt remapping on this unit. BCM4360 and SMBus
+shared GSI 18. The include-all remapper covered 22 PCI functions.
+
+At `a881fb7f9` the freestanding Q35 owner installed empty translation
+and interrupt tables, completed queued invalidations and retained
+the tables on failure. Normal and sanitized runs agreed. In 19
+disposable VMs, the controlled interval held, 12 DMA challenges
+faulted, INTx was masked without silencing the other source and a
+remappable MSI faulted. Compatibility MSI still reached the CPU
+with bus mastering enabled. No DMA permission follows from this test.
+
+**Staged only.** Separate release `8bd929f9f4f823bc` passed both
+Retina workspace rehearsals. The native image excludes the VM
+remapper writer and STA. It guards kernel writes to the PCI route
+and GSI 18 across the existing Command fence. Host checks rejected
+5,376 PCI writes, five I/O APIC paths and 320 altered samples.
+Both older captures failed the new receipt check as intended.
+The installed pair remains `052bb7054f4b4de8` and recovery
+`b9104e58fb899f42`. No install or boot selection by this session.
+
+**Next evidence.** On a supervised return require the original PCI
+and error state, four ordered route receipts, all four logs, archive
+replay and Ubuntu recovery. Use
+`python3 -B tools/pro112_route_hold.py --session SESSION` on the
+matched session. Stop on any missing evidence. Do not change native
+VT-d tables or allow attachment. Account for firmware ownership,
+prior work, all covered devices and peer paths, interrupt sources and
+independent reset before a hardware transition. Reviewed main
+`3a551e0d8` and open PRs. No dependency on the source-boot pin change.
+
+### PMU resource and PLL investigation · 23 December 2026
+
+Draft [PR #681](https://github.com/PaulMDemers/SrvrOS/pull/681)
+was synced through `f9c771321` with main `894b2c67f`. All companion
+pins matched. No overlapping device work found.
+
+**A control readback cannot validate the indexed writes in the host
+model.** In `b4dd42db3`, the [protected STA replay](macbookpro11-2-bcm4360-query.md#resource-selector-timer-and-pll-delivery)
+tracked resource 6 and PLL indices 6 and 14. With the measured warm
+clock input, all 68 synthetic control readbacks led to the unanswered
+maximum mask read at 347. In full RAM replay even suppressing all seven
+stores preserved the expected identity result. No evidence of physical
+timer programming or PLL lock. The native owner still refuses the first
+BAR store at 331.
+
+Normal and ASan/UBSan builds agreed on 2,576 protected cases,
+2,048 delivery combinations, the existing 1,152 traces and 2,832
+probe interruptions. The [recovery model](macbookpro11-2-bcm4360-reset-trial.md#indirect-pmu-stores)
+quarantined every interruption and refused retries across reset epochs.
+All 211 Pro Python tests, ten negative archive checks, Pro query and
+echo interruptions, Air6,2, Air7,1 and local Air7,2 host checks and
+Wi-Fi service and syscall tests passed. Host tests and documentation
+only. No boot or hardware changes.
+
+**Next scope.** Start with `make test-pro112-preserve`. In the protected
+host test, vary the mask reply at 347 and check the two +0x61c stores
+at 348–349 seen after a zero reply. Stop before the next clock request.
+The return audit matched the prior 30 held sessions, 24 candidates
+and recovery `b9104e58fb899f42`. No post-fence remapper sample or
+independent reset witness. Keep native attachment and DMA blocked
+pending a bounded independent exit, full reset evidence, exclusive
+ownership, prior work drained and continuous DMA and interrupt isolation.
+Ubuntu remains first. No pending physical trial.
+
+### ChipCommon clock return · 23 December 2026
+
+Release `052bb7054f4b4de8` from `3102a8b29` returned **0x01030000**
+twice at fixed BAR0 +0x31e0. PMU control 0x01770381 and status 0x2e
+matched both times. ALP and HT availability were set. The force HT,
+HT availability request and both active backplane clock flags were
+clear. The external resource status field was 1 and its request field
+was 0. No D11 clock or running backplane clock can be inferred.
+
+A single PCI Command write changed 0x0006 to 0x0402. The fence held
+after 20,106 µs and at exit. Both timed passes completed within those
+checks. All 20 loads completed with no selector or MMIO writes,
+attachment or DMA grant. Cleanup removed both mappings, invalidated
+1,040 translations and freed three frames.
+
+All four logs matched archive replay. All 424 prior files were unchanged.
+Two hub ports again failed enumeration but the USB workspace saved the
+session. Ubuntu restored the original PCI binding, selectors and cores.
+The privileged return check verified unchanged GRUB, Ubuntu first,
+clean exFAT and no pending boot. Recovery `b9104e58fb899f42` matched
+its archive. This warm trial is closed.
+
+**Host replay.** At `00e0ff308` the [measured clock](macbookpro11-2-bcm4360-query.md#measured-chipcommon-clock)
+led to a request to write 6 to the PMU resource selector at +0x620.
+The protected model refused the store at 338. The full RAM simulation
+reached the first DMA probe at 662. This assumes the later banked
+read still gives the fixed pre-attachment word. The native owner
+continues to deny the first BAR write at 331. Normal and sanitized
+runs agreed on 16 additional full traces, 120 protected cases and
+944 interruptions for the complete clock word. All 209 Pro Python
+tests passed. Missing and substituted clock profiles were rejected.
+
+**Next scope.** The [return audit](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+covers 30 held sessions. No remapper observation follows the PCI write.
+Review interruption and recovery around the resource selector, timer
+and PLL requests offline. Keep hardware changes blocked pending an
+independent stall exit and reset witness, exclusive ownership,
+retirement of prior work and interrupt and DMA isolation. No pending
+physical trial. Reviewed main `894b2c67f` and open work.
+
+### ChipCommon clock preflight · 23 December 2026
+
+Draft PR #681 includes the PMU results through merge `23715d03b`
+with main `894b2c67f`. All recursive pins match. Merged Pro, Air,
+Wi-Fi, hardware boot, trial and documentation checks passed.
+
+**Question.** Does fixed ChipCommon +0x1e0 report HT availability
+consistently before attachment with the measured warm PMU pair?
+Scope is a separate Pro BAR diagnostic, trial selection, host tests,
+decoder and offline isolation and return checks. Require two equal
+words, exact identity and PMU guards, timing inside the PCI fence,
+complete cleanup and verified Ubuntu recovery. Stop on discrepancy.
+No selector or MMIO write, PLL change, native STA attachment or DMA.
+Keep Ubuntu first and preserve recovery `b9104e58fb899f42`.
+
+**Host and VM.** The [clock diagnostic](macbookpro11-2-bcm4360-query.md#fixed-chipcommon-clock-diagnostic)
+from clean `3102a8b29` passed host and sanitized mapping tests with
+20 loads, individual read faults, loss of the fence and invalid timer
+samples. Three synthetic sessions rejected 84 altered logs. Release
+`052bb7054f4b4de8` passed Retina QEMU with the workspace present and
+missing. Neither VM activated the board probe. The staged kernel and
+archive matched. Both installed images verified against their archives.
+
+**Recovery.** The [archive check](macbookpro11-2-bcm4360-reset-trial.md#recovery-archive-cross-check)
+at `aa1917456` matched all 29 held returns with 23 candidate images
+and the same recovery payload. It reproduced two incomplete diagnostics.
+The 208 Pro, 465 hardware boot and 78 trial tests passed. Continuous
+isolation, prior work retirement, an independent stall exit and a
+full-device reset remain unverified.
+
+The supervised run is complete. The result is recorded above.
+
+### PMU status return and driver replay · 23 December 2026
+
+**Fixed +0x3608 returned 0x0000002e twice** on the supervised warm
+boot of `47fe284b4349a043` from `4d6f4b503`. Control was 0x01770381
+on both passes. External LPO availability, watchdog reset and interrupt
+pending were clear. RP03 was 0x11000e. A single PCI Command write
+changed 0x0006 to 0x0402. The fence held at 20,107 µs and at exit.
+All 18 reads completed without MMIO or selector writes. Both mappings
+were absent after cleanup, with 1,040 invalidations and three frames freed.
+
+The four logs matched replay. All 420 prior files were unchanged.
+Two hub children again failed enumeration. The workspace mounted and
+saved the logs. Ubuntu restored the original binding and selectors.
+The return service confirmed unchanged GRUB, Ubuntu first, clean
+exFAT and no pending boot. Recovery `b9104e58fb899f42` verified.
+
+**Host results.** At `77a845628` the [protected replay](macbookpro11-2-bcm4360-query.md#measured-warm-status-and-clock-paths)
+paired both warm samples. Assuming the later banked reads agree,
+STA requested ChipCommon +0x1e0 at 337. In 68 synthetic clock
+cases per station the next request split evenly between a PLL address
+read and a resource selector write. Both were refused. The unchanged
+native owner still stops at the first store at 331.
+
+The [complete host model](macbookpro11-2-bcm4360-query.md#clock-dependent-query-and-interruption-checks)
+reached the first DMA probe at 662 or 677 depending on the clock reply.
+Normal and sanitized runs agreed on 1,968 protected cases, 1,136 full
+traces and 1,888 interruptions with the measured status. All 204 Pro
+Python tests and the selected Air regressions passed. Reviewed main
+`6d20cf0cf` and open work. The status work was later pushed with the
+merge recorded above. No companion changes or outstanding trial.
+
+**Next scope.** Review how to establish the ChipCommon clock state
+before attachment. The D11 word at the same offset belongs to a
+different core. Reproduce with `make test-pro112-pmu-views-local`
+and the warm clock, control and status archives. The [29 held returns](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+still lack a post-fence remapper observation. Require exclusive
+ownership, drained work, interrupt and DMA isolation, an independent
+stall exit and a full reset witness before attachment. No further
+boot, hardware reset or DMA grant is scheduled.
+
+### PMU status preflight · 23 December 2026
+
+Draft PR #681 includes the PMU control work through merge `7558c7d5a`
+with main `153305221`. The companion pins are unchanged. The merged
+Pro, shared Wi-Fi, Air, boot, trial and documentation checks passed.
+
+**Question.** Is bit 0x100 stable at fixed ChipCommon +0x608 before
+attachment on the measured warm control profile? Scope is a separate
+Pro diagnostic, its host tests and decoder, the protected STA replay
+and the offline isolation and recovery review. Require two matching
+reads, the existing fence, identity and mapping checks and an Ubuntu
+return. Stop on any discrepancy. No crystal measurement, PMU or
+selector writes, attachment or DMA.
+
+**Host and VM only.** [Status image](macbookpro11-2-bcm4360-query.md#fixed-pmu-status-diagnostic)
+`47fe284b4349a043` from clean `4d6f4b503` passed Retina qualification
+with the workspace present and missing. Both cases kept the physical
+probe inactive. The staged kernel and both installed archives verified.
+The first host run found an outdated two-load assertion in the test
+harness. The corrected tests check 18 loads, per-load failures, fence
+loss and cleanup. The sanitized mapping test, 202 Pro, 464 hardware
+boot and 78 trial tests passed. Two synthetic sessions rejected 44
+altered log pairs. The physical result is recorded above.
+
+**Recovery.** The [timing and return review](macbookpro11-2-bcm4360-reset-trial.md#timing-and-ubuntu-returns)
+found no VT-d read after the fence write. Keep attachment and DMA
+blocked. The preflight covered one supervised warm status trial
+with the PCI Command fence and verified recovery `b9104e58fb899f42`.
+That launch is closed. Verify the saved session with
+`python3 -B tools/pro112_pmustat.py SESSION`.
+
+### Warm PMU return and host replay · 23 December 2026
+
+**Both fixed BAR0 +0x3600 reads returned 0x01770381.** Release
+`f7de595a4c9ee2d2` from `f8916e34c` completed one supervised warm run.
+RP03 was 0x11000e. One PCI Command write changed 0x0006 to 0x0402.
+The fence held at the 20,107 µs check and at exit. All 16 loads
+completed with the selectors unchanged and zero MMIO writes.
+Teardown removed all 520 leaves and freed three frames.
+
+All four collected logs matched archive replay, the exit snapshot
+verified and all 416 prior workspace files were unchanged. Two USB
+hub ports again failed enumeration. The workspace mounted and saved
+the logs. Ubuntu resumed with the PCI driver restored, unchanged GRUB,
+no pending boot and verified recovery `b9104e58fb899f42`.
+
+**Host results.** The [measured replay](macbookpro11-2-bcm4360-query.md#measured-warm-pmu-control)
+at `89138595a` assumes the banked control view agrees with the fixed
+sample. STA requested an equal-value write at 335. The next BAR read
+at 336 is PMU status (+0x608). For 68 synthetic replies, bit 0x100
+predicted whether STA next requested a write at +0x66c or a read at
++0x1e0. The test refused both. This preceded the status trial. The
+unmodified owner continues to stop at 331.
+
+Normal and sanitized builds agreed on 1,104 complete query traces
+and 1,524 protected tests. All 472 DMA probe interruptions, 196 Pro
+Python tests, 463 boot tests, 78 trial tests and the selected Air
+regressions passed. Cold profile and ChipControl substitutions were
+rejected. Same STA and companion pins as below. Reviewed main
+`153305221`. Local work on the branch for draft PR #681 changes no
+kernel or boot policy. No outstanding run or background test.
+
+**Next check.** The [audit](macbookpro11-2-bcm4360-reset-trial.md#interrupt-and-remapper-audit)
+at `3820439f2` covers 30 attempts, two refusals and 28 held sessions.
+Translation and interrupt remapping were off in all 56 samples.
+Continue offline with `make test-pro112-after-echo-local` and the
+matching archives plus `PRO112_PMUCTL_SESSION`. Review the two
+status-dependent paths before considering further sampling. Require
+an independent stall exit and full reset witness, exclusive ownership,
+drain and interrupt and DMA isolation before native attachment.
+No repeat boot, reset or DMA grant.
+
+### PMU control and recovery evidence · 23 December 2026
+
+Before the warm run, the [host comparison
+and guarded diagnostic](macbookpro11-2-bcm4360-query.md#pmu-control-views-and-fixed-page-diagnostic)
+at `da7499ff9` preserved the first-write refusal. Each of the normal and
+sanitized host builds matched 1,088 complete traces across four readback
+models. The 816 protected continuation cases still stop at or before
+the unanswered read. The two archived ChipControl sessions replayed
+unchanged. Neither contains a PMU control sample.
+
+Source `f8916e34c` on `8fde48409` uses Apps `6815962d0`, UI `290014624`
+and Ports `88f7a4c45`. Reviewed main `66ce84bb9` and open work.
+All 192 Pro, 463 boot and 78 trial tests passed. Release
+`f7de595a4c9ee2d2` passed the two Retina VM cases. The staged kernel
+matched the PMU image. No physical probe ran in QEMU. The recovery
+copy `b9104e58fb899f42` matched its independent archive.
+
+**Original trial plan (completed above).** One supervised warm boot can compare
+two fixed +0x3600 reads under the existing PCI Command fence. Require
+matching boot and exit evidence, removal of both mappings, an unchanged
+workspace and verified Ubuntu return. Preserve any refusal. No PMU
+write, selector change, driver attachment or DMA grant. The
+[isolation and recovery requirements](macbookpro11-2-bcm4360-reset-trial.md#interrupt-and-remapper-audit)
+remain open regardless of the value.
+
+### ChipControl echo comparison · 23 December 2026
+
+**Omitting the first ChipControl store left the hosted request sequence
+unchanged.** All eight [comparison runs](macbookpro11-2-bcm4360-query.md#suppressing-the-first-store-in-the-hosted-query)
+at `e040ef81a` selected the same D11 and ChipCommon windows. All 472
+interruptions matched their expected prefixes. Both bounded owner
+variants still refuse the first store after 330 reads.
+
+The separate [Linux test](macbookpro11-2-bcm4360-query.md#protected-continuation-to-pmu-control)
+kept both simulated BARs inaccessible, suppressed three writes and
+stopped at the unanswered PMU control read at +0x600. The 816 cases
+agreed across normal and sanitized builds. Both builds also passed
+158,944 injected faults each, with all 68 owner results matching the
+previous baseline. All 187 Pro Python tests and 376 input length checks
+passed. Same STA object and companion pins as `1037d2f39`.
+
+The PMU capabilities at +0x604 cannot supply the missing control value.
+Keep [native attachment and DMA on hold](macbookpro11-2-bcm4360-reset-trial.md).
+This work made no hardware accesses or changes to boot policy.
+
+### ChipCommon return and ChipControl write refusal · 23 December 2026
+
+**Both station fixtures reached the first BAR write after 330 reads.
+The [RAM owner](macbookpro11-2-bcm4360-query.md#chipcommon-return-and-chipcontrol-write-refusal)
+refused it before the store.** Requests 29 and 30 selected ChipCommon
+0x18000000 and its first wrapper 0x18100000 in RAM, matching captured
+EROM words 3 and 6. STA attempted W4 0x00000000 at +0x28, equal to
+the measured read 96. The older traces used synthetic 0x12340000.
+
+Host-only change `a34570184` extends `6144ce311` on the same pins. Main
+`f70857f9c` and open PRs were reviewed. Each station variant on each
+RP03 profile rejected 9,721 faults and eleven exit changes. Both
+retained all 32 earlier stops, including the selector 29 refusals.
+The host guard made the register page inaccessible during the attempted
+echo. All 68 normal and sanitized results agreed. All 181 Pro Python
+tests, the hosted query and Air regressions passed. Freestanding Air
+adapter instructions and relocations matched the previous build.
+
+Two local checks protected both simulated BARs from selector 30's
+return through interruption. STA echoed each of 69 values substituted
+after read 96. Only the measured zero met the expected stop. Each
+fixture on each profile rejected every write in 7,360 address and
+width checks, including changes to the high 32 address bits.
+
+No live PCI or MMIO access, DMA grant, driver deadline or boot changes.
+The first write remains blocked. Equal values alone cannot establish
+that a live store is safe. The [containment and recovery criteria](macbookpro11-2-bcm4360-reset-trial.md)
+still apply before any hardware trial.
+
+**Next RAM-only question.** Does suppressing the echo in a separate
+hosted model change which selector STA requests next? Keep the two
+write refusals in the bounded owner as controls.
+
+### R11 footer and selector 29 · 23 December 2026
+
+**Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-footer-and-selector-29)
+returned word 233 at +0x39d2 and refused selector 29.** The populated
+fixture returned 0x430b and the empty one 0xd50b. The independent R11
+validator found one valid CRC in 256 candidates per image, with full
+residue 0x9f. These checksums apply only to the synthetic images.
+After read 330 STA requested 0x18000000 at PCI +0x80. The D11 core
+and wrapper stayed selected. No ChipCommon write followed.
+
+Host-only change `6144ce311` extends `f6f76eacf` on the same pins. Main
+`f70857f9c` and open PRs were reviewed. Both RP03 profiles preserved
+30 previous stops and matched the archived order. Each variant on each
+profile rejected 9,567 faults and eleven exit-state changes. All 64
+normal and sanitized receipts agreed. All 181 Pro Python tests and the
+hosted attach, query and detach regression passed. No hardware access,
+DMA grant, deadline or boot changes.
+
+**Question after the R11 footer.** Can both variants model selectors 29 and
+30, verify the ChipCommon pair and refuse the write at +0x28?
+Keep the selector 29 refusals as controls.
+
+### R11 station address variants · 23 December 2026
+
+**Both [RAM replays](macbookpro11-2-bcm4360-query.md#r11-station-address-comparison)
+stopped before the format and CRC at word 233, +0x39d2.** The synthetic
+station words 0x0200, 0x0000, 0x0001 and the empty variant (three zeros)
+changed only replies 169 and 171. Words 75–232 were synthetic zeros
+through read 329. No hardware station address or calibration was used.
+
+Host-only change `f6f76eacf` extends `bcef66825` on the same pins. Main
+`100879de8` and open PRs were reviewed. Both RP03 profiles preserved
+28 earlier stops and matched the archived requests. Each variant on
+each profile rejected 9,489 faults and eleven exit-state changes, with
+separate checks for all 161 new words. All 60 normal and sanitized
+receipts agreed. The new fault batches have 300-second host limits.
+All 181 Pro Python tests passed. In the separate full descriptor test,
+the empty fixture ended with error 22 before query. The populated one
+queried and detached. Both freed all allocations. No hardware access,
+DMA grant, driver deadline or boot changes.
+
+**Question after words 72–232.** Can each synthetic fixture supply a separately
+verified format and CRC halfword, then stop before selector request 29?
+Retain both footer refusals as controls.
+
+### R11 signature and revision replay · 23 December 2026
+
+**The [RAM replay](macbookpro11-2-bcm4360-query.md#r11-signature-and-board-revision)
+stopped before the station address at +0x3890.** STA received the verified
+R11 signature 0x0634 and board revision 0x2420 at words 64 and 65
+(reads 161–162). Words 66–71 returned synthetic zeros through +0x388e
+(read 168). The six hardware values remain unknown. Read 169 received
+no reply.
+
+Host-only change `bcef66825` extends `8bd59b8cf` on the same pins. Main
+`039829b8f` and open PRs were reviewed. Both RP03 profiles matched
+the archived order and all 27 prior stops, including +0x3880. Each
+rejected 3,049 faults and eleven exit-state changes. Every new word
+passed both bit sweeps and seven request checks. Normal and sanitized
+receipts agreed. All 181 Pro Python tests and the hosted query regression
+passed. Only the new host fault batch uses a 210-second timeout.
+No live hardware access, DMA grant or boot changes.
+
+**Question after words 64–71.** How does STA handle the synthetic and empty
+station address variants at words 72–74? Retain the +0x3890 refusal.
+
+### R11 words 25–63 in one replay · 23 December 2026
+
+**STA requested the R11 signature at +0x3880. The owner stopped before
+loading it.** The [RAM replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-words-25-to-63)
+returned one synthetic 0x0000 at each halfword from +0x3832 through
++0x387e (reads 122–160). The real values of words 25–63 remain unknown.
+Only words 2 and 3 use captured identity data.
+
+Host-only change `8bd59b8cf` follows `729ab851b` on the same pins. Main
+`039829b8f` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and preserved all 26 earlier stops.
+Each rejected 2,688 faults and eleven exit-state changes. For all 39 new
+words, tests flipped every bit before and after the load and checked seven invalid requests.
+Normal and sanitized results agreed. All 181 Pro Python tests and the
+hosted query regression passed. Only the new host fault batch has a
+180-second timeout. No hardware access, DMA grant or boot changes.
+
+**Question after words 25–63.** Can STA accept the captured R11 signature
+0x0634 and revision 0x2420 at words 64 and 65? Preserve the refusal
+at +0x3880 as a control.
+
+### Synthetic R11 word 24 replay · 23 December 2026
+
+**Read 121 returned synthetic 0x0000 once at BAR0 +0x3830.** STA
+requested the next halfword at +0x3832. The owner stopped before that
+load. The [word 24 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-24)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 24 remains unknown.
+
+Host-only change `729ab851b` follows `730e482fb` on the same pins. Main
+`039829b8f` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-five earlier stops. Each rejected
+1,128 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 24.** Can STA accept synthetic 0x0000 at word 25
+and stop before +0x3834? Preserve the refusal at +0x3832 as a control.
+
+### Synthetic R11 word 23 replay · 23 December 2026
+
+**Read 120 returned synthetic 0x0000 once at BAR0 +0x382e.** STA
+requested the next halfword at +0x3830. The owner stopped before that
+load. The [word 23 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-23)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 23 remains unknown.
+
+Host-only change `730e482fb` follows `d3543af38` on the same pins. Main
+`f27de946c` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-four earlier stops. Each rejected
+1,088 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 23.** Can STA accept synthetic 0x0000 at word 24
+and stop before +0x3832? Preserve the refusal at +0x3830 as a control.
+
+### Synthetic R11 word 22 replay · 23 December 2026
+
+**Read 119 returned synthetic 0x0000 once at BAR0 +0x382c.** STA
+requested the next halfword at +0x382e. The owner stopped before that
+load. The [word 22 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-22)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 22 remains unknown.
+
+Host-only change `d3543af38` follows `576afddfb` on the same pins. Main
+`f27de946c` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-three earlier stops. Each rejected
+1,048 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 22.** Can STA accept synthetic 0x0000 at word 23
+and stop before +0x3830? Preserve the refusal at +0x382e as a control.
+
+### Synthetic R11 word 21 replay · 22 December 2026
+
+**Read 118 returned synthetic 0x0000 once at BAR0 +0x382a.** STA
+requested the next halfword at +0x382c. The owner stopped before that
+load. The [word 21 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-21)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 21 remains unknown.
+
+Host-only change `576afddfb` follows `6e3288608` on the same pins. Main
+`3a3620a91` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-two earlier stops. Each rejected
+1,008 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 21.** Can STA accept synthetic 0x0000 at word 22
+and stop before +0x382e? Preserve the refusal at +0x382c as a control.
+
+### Synthetic R11 word 20 replay · 22 December 2026
+
+**Read 117 returned synthetic 0x0000 once at BAR0 +0x3828.** STA
+requested the next halfword at +0x382a. The owner stopped before that
+load. The [word 20 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-20)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 20 remains unknown.
+
+Host-only change `6e3288608` follows `f795d38c9` on the same pins. Main
+`3a3620a91` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-one earlier stops. Each rejected
+968 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 20.** Can STA accept synthetic 0x0000 at word 21
+and stop before +0x382c? Preserve the refusal at +0x382a as a control.
+
+### Synthetic R11 word 19 replay · 22 December 2026
+
+**Read 116 returned synthetic 0x0000 once at BAR0 +0x3826.** STA
+requested the next halfword at +0x3828. The owner stopped before that
+load. The [word 19 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-19)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 19 remains unknown.
+
+Host-only change `f795d38c9` follows `b65fc3c5e` on the same pins. Main
+`460199996` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty earlier stops. Each rejected
+928 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 19.** Can STA accept synthetic 0x0000 at word 20
+and stop before +0x382a? Preserve the refusal at +0x3828 as a control.
+
+### Synthetic R11 word 18 replay · 22 December 2026
+
+**Read 115 returned synthetic 0x0000 once at BAR0 +0x3824.** STA
+requested the next halfword at +0x3826. The owner stopped before that
+load. The [word 18 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-18)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 18 remains unknown.
+
+Host-only change `b65fc3c5e` follows `7f7a9aeee` on the same pins. Main
+`435e9d741` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all nineteen earlier stops. Each rejected
+888 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 18.** Can STA accept synthetic 0x0000 at word 19
+and stop before +0x3828? Preserve the refusal at +0x3826 as a control.
+
+### Synthetic R11 word 17 replay · 22 December 2026
+
+**Read 114 returned synthetic 0x0000 once at BAR0 +0x3822.** STA
+requested the next halfword at +0x3824. The owner stopped before that
+load. The [word 17 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-17)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 17 remains unknown.
+
+Host-only change `7f7a9aeee` follows `745ea1931` on the same pins. Main
+`435e9d741` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all eighteen earlier stops. Each rejected
+848 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 17.** Can STA accept synthetic 0x0000 at word 18
+and stop before +0x3826? Preserve the refusal at +0x3824 as a control.
+
+### Synthetic R11 word 16 replay · 22 December 2026
+
+**Read 113 returned synthetic 0x0000 once at BAR0 +0x3820.** STA
+requested the next halfword at +0x3822. The owner stopped before that
+load. The [word 16 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-16)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 16 remains unknown.
+
+Host-only change `745ea1931` follows `9d65402f7` on the same pins. Main
+`a762b5d47` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all seventeen earlier stops. Each rejected
+808 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 16.** Can STA accept synthetic 0x0000 at word 17
+and stop before +0x3824? Preserve the refusal at +0x3822 as a control.
+
+### Synthetic R11 word 15 replay · 22 December 2026
+
+**Read 112 returned synthetic 0x0000 once at BAR0 +0x381e.** STA
+requested the next halfword at +0x3820. The owner stopped before that
+load. The [word 15 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-15)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 15 remains unknown.
+
+Host-only change `9d65402f7` follows `8dbd800cc` on the same pins. Main
+`c8fb955ea` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all sixteen earlier stops. Each rejected
+768 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 15.** Can STA accept synthetic 0x0000 at word 16
+and stop before +0x3822? Preserve the refusal at +0x3820 as a control.
+
+### Synthetic R11 word 14 replay · 22 December 2026
+
+**Read 111 returned synthetic 0x0000 once at BAR0 +0x381c.** STA
+requested the next halfword at +0x381e. The owner stopped before that
+load. The [word 14 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-14)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 14 remains unknown.
+
+Host-only change `8dbd800cc` follows `f9dd5429b` on the same pins. Main
+`63acb62eb` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all fifteen earlier stops. Each rejected
+728 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 14.** Can STA accept synthetic 0x0000 at word 15
+and stop before +0x3820? Preserve the refusal at +0x381e as a control.
+
+### Synthetic R11 word 13 replay · 22 December 2026
+
+**Read 110 returned synthetic 0x0000 once at BAR0 +0x381a.** STA
+requested the next halfword at +0x381c. The owner stopped before that
+load. The [word 13 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-13)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 13 remains unknown.
+
+Host-only change `f9dd5429b` follows `a939624a7` on the same pins. Main
+`612200f64` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all fourteen earlier stops. Each rejected
+688 faults and eleven exit-state changes. Normal and sanitized results
+agreed after the warm sanitizer fault batch exceeded the old 30-second
+launcher limit and passed on rerun with a 60-second batch limit.
+All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 13.** Can STA accept synthetic 0x0000 at word 14
+and stop before +0x381e? Preserve the refusal at +0x381c as a control.
+
+### Synthetic R11 word 12 replay · 22 December 2026
+
+**Read 109 returned synthetic 0x0000 once at BAR0 +0x3818.** STA
+requested the next halfword at +0x381a. The owner stopped before that
+load. The [word 12 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-12)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 12 remains unknown.
+
+Host-only change `a939624a7` follows `f5da6f3f6` on the same pins. Main
+`b4ee5fcd3` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all thirteen earlier stops. Each rejected
+648 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 12.** Can STA accept synthetic 0x0000 at word 13
+and stop before +0x381c? Preserve the refusal at +0x381a as a control.
+
+### Synthetic R11 word 11 replay · 22 December 2026
+
+**Read 108 returned synthetic 0x0000 once at BAR0 +0x3816.** STA
+requested the next halfword at +0x3818. The owner stopped before that
+load. The [word 11 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-11)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 11 remains unknown.
+
+Host-only change `f5da6f3f6` follows `43ecd7f8d` on the same pins. Main
+`182594481` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twelve earlier stops. Each rejected
+608 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 11.** Can STA accept synthetic 0x0000 at word 12
+and stop before +0x381a? Preserve the refusal at +0x3818 as a control.
+
+### Synthetic R11 word 10 replay · 22 December 2026
+
+**Read 107 returned synthetic 0x0000 once at BAR0 +0x3814.** STA
+requested the next halfword at +0x3816. The owner stopped before that
+load. The [word 10 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-10)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 10 remains unknown.
+
+Host-only change `43ecd7f8d` follows `fba8fd1e5` on the same pins. Main
+`182594481` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all eleven earlier stops. Each rejected
+568 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 10.** Can STA accept synthetic 0x0000 at word 11
+and stop before +0x3818? Preserve the refusal at +0x3816 as a control.
+
+### Synthetic R11 word 9 replay · 22 December 2026
+
+**Read 106 returned synthetic 0x0000 once at BAR0 +0x3812.** STA
+requested the next halfword at +0x3814. The owner stopped before that
+load. The [word 9 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-9)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 9 remains unknown.
+
+Host-only change `fba8fd1e5` follows `f136120ca` on the same pins. Main
+`5419d5b93` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all ten earlier stops. Each rejected
+528 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 9.** Can STA accept synthetic 0x0000 at word 10
+and stop before +0x3816? Preserve the refusal at +0x3814 as a control.
+
+### Synthetic R11 word 8 replay · 22 December 2026
+
+**Read 105 returned synthetic 0x0000 once at BAR0 +0x3810.** STA
+requested the next halfword at +0x3812. The owner stopped before that
+load. The [word 8 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-8)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 8 remains unknown.
+
+Host-only change `f136120ca` follows `53df96ade` on the same pins. Main
+`0a912b864` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all nine earlier stops. Each rejected
+488 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 8.** Can STA accept synthetic 0x0000 at word 9
+and stop before +0x3814? Preserve the refusal at +0x3812 as a control.
+
+### Synthetic R11 word 7 replay · 22 December 2026
+
+**Read 104 returned synthetic 0x0000 once at BAR0 +0x380e.** STA
+requested the next halfword at +0x3810. The owner stopped before that
+load. The [word 7 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-7)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 7 remains unknown.
+
+Host-only change `53df96ade` follows `29045e3cf` on the same pins. Main
+`0a912b864` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all eight earlier stops. Each rejected
+448 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 7.** Can STA accept synthetic 0x0000 at word 8
+and stop before +0x3812? Preserve the refusal at +0x3810 as a control.
+
+### Synthetic R11 word 6 replay · 22 December 2026
+
+**Read 103 returned synthetic 0x0000 once at BAR0 +0x380c.** STA
+requested the next halfword at +0x380e. The owner stopped before that
+load. The [word 6 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-6)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 6 remains unknown.
+
+Host-only change `29045e3cf` follows `57ca41619` on the same pins. Main
+`8d990ad37` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all seven earlier stops. Each rejected
+408 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 6.** Can STA accept synthetic 0x0000 at word 7
+and stop before +0x3810? Preserve the refusal at +0x380e as a control.
+
+### Synthetic R11 word 5 replay · 22 December 2026
+
+**Read 102 returned synthetic 0x0000 once at BAR0 +0x380a.** STA
+requested the next halfword at +0x380c. The owner stopped before that
+load. The [word 5 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-5)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 5 remains unknown.
+
+Host-only change `57ca41619` follows `f942cfe3c` on the same pins. Main
+`8d990ad37` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all six earlier stops. Each rejected
+368 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 5.** Can STA accept synthetic 0x0000 at word 6
+and stop before +0x380e? Preserve the refusal at +0x380c as a control.
+
+### Synthetic R11 word 4 replay · 22 December 2026
+
+**Read 101 returned synthetic 0x0000 once at BAR0 +0x3808.** STA
+requested the next halfword at +0x380a. The owner stopped before that
+load. The [word 4 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-4)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 4 remains unknown.
+
+Host-only change `f942cfe3c` follows `daa617566` on the same pins. Main
+`f4ca74fe2` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all five earlier stops. Each rejected
+328 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 180 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Question after word 4.** Can STA accept synthetic 0x0000 at word 5
+and stop before +0x380c? Preserve the refusal at +0x380a as a control.
+
+### Captured R11 vendor replay · 22 December 2026
+
+**Read 100 returned Apple vendor 0x106b once at BAR0 +0x3806.**
+The owner refused STA's next 16-bit request at +0x3808 before loading
+word 4. Both [identity passes and the full-ROM check](macbookpro11-2-bcm4360-query.md#captured-r11-vendor-at-word-3)
+agree. The replay uses R11 product and vendor 0x0112 and 0x106b.
+Words 0 and 1 remain synthetic.
+
+Host-only change `daa617566` follows `0117125f6` on the same pins. Main
+`0b5f15296` and open PRs were reviewed. Both RP03 profiles preserved
+the four earlier stops and matched the archived STA request order.
+Each rejected 288 faults and eleven exit-state changes. Sanitized and
+normal receipts agreed. All 180 Pro Python tests and the hosted query
+regression passed. No hardware access, DMA grant or boot changes.
+
+**Question after word 3.** Can STA take an explicitly synthetic
+0x0000 at +0x3808 and stop before +0x380a? Preserve the word 4
+refusal as a control. The identity capture did not record word 4.
+
+### Captured R11 product replay · 22 December 2026
+
+**Read 99 returned 0x0112 once at BAR0 +0x3804.** STA requested
+the vendor at +0x3806 next. The owner interrupted before that load.
+The [identity and full-ROM evidence](macbookpro11-2-bcm4360-query.md#captured-r11-product-at-word-2)
+agree on the R11 product. PCI remains 0x0134. Words 0 and 1 are still
+synthetic (0x0001 and 0x0000).
+
+Host-only change `0117125f6` follows `121f72203` on the same pins. Main
+`fa77a437d` and the open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all three earlier shadow stops. Each
+rejected 226 faults and eleven exit-state changes. Normal and sanitized
+receipts agreed. All 180 Pro Python tests and the hosted query regression
+passed. Scratch, PCI stability and mapping checks passed. No hardware
+access, DMA grant, boot image or recovery change.
+
+**Question after word 2.** Does the word 3 vendor in both identity
+passes agree with the R11 validator? Verify it before supplying it to
+STA and stop before +0x3808. Keep the current vendor refusal as a control.
+
+### Synthetic serial ROM word 1 · 22 December 2026
+
+**Read 98 returned synthetic 0x0000 at BAR0 +0x3802.** STA received
+0x0001 at +0x3800 first. The owner refused the 16-bit request at
++0x3804 before loading word 2. Both values come from the hosted R11
+fixture. The Pro's actual words 0 and 1 remain unknown. See the
+[three replay results](macbookpro11-2-bcm4360-query.md#synthetic-second-shadow-word).
+
+Host-only change `ebb05d0ce` follows `ffcf74270` on the matched pins below.
+Main `2f456eb6e` and the open PRs were reviewed. Each RP03 profile
+rejected 166 faults and eleven exit-state changes. Normal and sanitized
+results agreed. Both earlier stops matched their previous receipts.
+All 179 Pro Python tests and the hosted query regression passed.
+Scratch was cleared and the PCI and mapping checks passed. No hardware
+access, DMA grant, boot image or recovery change.
+
+**Question after word 1.** Can the saved R11 identity independently
+verify product word 2 at +0x3804 before returning it to STA? Keep
+the two synthetic words explicit and stop before +0x3806.
+
+### Synthetic serial ROM word 0 · 22 December 2026
+
+**Read 97 returned synthetic 0x0001 once at BAR0 +0x3800.** The owner
+refused STA's next 16-bit request at +0x3802 before the load. Both
+warm and cold RP03 profiles retained the D11 pair, 28 selectors and
+24 PCI reads. The original control still refuses the first halfword
+after 96 completed reads. See the [comparison](macbookpro11-2-bcm4360-query.md#synthetic-first-shadow-word).
+
+Host-only change `741feef54` uses the first word of the hosted R11 fixture.
+The actual word is unknown. Each profile rejected 126 faults and eleven
+exit-state changes. Normal and sanitized receipts agreed. Scratch,
+PCI stability and mapping checks passed, as did all 179 Pro Python
+tests and the hosted query regression. No hardware access, DMA grant,
+new boot image or recovery change.
+
+**Question after word 0.** Can STA consume the fixture's synthetic
+second word at +0x3802 and stop before +0x3804? Keep both existing
+shadow refusals and verify the order of both halfword reads.
+
+### D11 selector pair replay · 22 December 2026
+
+**Requests 27 and 28 matched the captured D11 revision 42 pages.**
+STA selected 0x18001000 at PCI +0x80 and 0x18101000 at +0x70.
+The [owner](macbookpro11-2-bcm4360-query.md#d11-selection-and-first-shadow-read)
+refused the next 16-bit request at BAR0 +0x3800 before the load.
+The completed count stayed at 96. No shadow word was supplied.
+
+Host-only change `87091a591` on the same branch and pins as the integration
+below. Both RP03 profiles matched the archived STA order. Each rejected
+87 faults and eleven exit-state changes. The normal and sanitized
+receipts agreed. Scratch was cleared, simulated PCI state stayed stable
+and no BAR mapping or DMA grant occurred. All 179 Pro Python tests
+and the hosted query regression passed. The selector 27 refusal remains
+a separate control. No new image, hardware trial or recovery change.
+
+**Question after selector 28.** Can the owner return one explicitly
+synthetic shadow word at +0x3800 and stop before +0x3802? Preserve
+the current no-reply test. The native R11 check saved no raw words.
+
+### Measured ChipControl replay · 22 December 2026
+
+**Read 96 returned 0x00000000 once. STA requested D11 at PCI +0x80
+with 0x18001000. The owner refused request 27 before changing either
+window.** Both warm and cold RP03 profiles retained the simulated
+ChipCommon pair 0x18000000 and 0x18100000. See the
+[replay and checks](macbookpro11-2-bcm4360-query.md#measured-chipcontrol-reply-and-refusal-of-selector-27).
+
+Host-only change `45783e08f` builds on the matched integration below.
+Each profile rejected 72 faults and eleven exit-state changes. Normal
+and sanitized runs agreed. The owner verified cleared scratch storage,
+stable PCI state and unmapped BARs. The no-reply control still stops at
+95 reads. All 179 Pro Python tests and the full hosted query regression
+passed. No boot image changed, no hardware ran and no DMA was granted.
+
+**Question at read 96.** Do requests 27 and 28 match the D11
+primary and wrapper from the captured EROM? Check both selectors in
+order, forbid reads between them and stop before the next register
+reply. Retain the request 27 refusal and the cleanup checks.
+
+### Internal Wi-Fi checkpoint · 22 December 2026
+
+[Bringup stage 4](../device-bringup.md#progression) tracks internal WLAN
+separately from [offline Home](#standard-offline-unified-home) and
+[USB Wi-Fi](#usb-wi-fi-release-check). Branch
+`device/macbookpro11-2/bcm4360-inventory` (draft #681) merged main
+`3f191f990` at `e3318a1c5` with UI `4c05fc09c`, Apps `6815962d0`
+and Ports `9ee416270`. The Makefile retains the Pro diagnostics
+alongside the new Air, USB and self-hosting targets.
+
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Host | Pro owner, STA, shared Air, workflow and timing checks passed. The hosted attach, GET_REVINFO and detach freed all ten rings with zero packet mappings. | The [separate owner](macbookpro11-2-bcm4360-query.md#stop-before-the-chipcontrol-read) still stops after 95 reads. |
+| VM | Release `a5928dc20c1e4467` passed with the workspace present and missing. The staged kernel matched the Pro ChipControl build. | VM only. The manifest records an unrelated local documentation edit. Native WLAN probes stayed inactive. |
+| Earlier native and recovery | [Warm, refused cold and successful cold results](macbookpro11-2-bcm4360-query.md#cold-pre-attachment-chipcontrol) replayed unchanged. Ubuntu remains the default with recovery `b9104e58fb899f42`. | No new hardware run. The command fence alone cannot establish engine idle or safe native DMA. |
+| Earlier desktop timing | [Profile-specific decoders](../device-latency.md#choose-the-decoder) retained the prior pointer, ring and daily measurements. | The ring trace filled. The mixed run missed its fixed-profile goal. The fixed Home sample lasted 57 seconds. Neither daily run establishes ten minutes at a fixed profile. |
+
+The original collector still misses the literal end markers for the
+[historical pointer and mixed daily captures](#december-18-cursor-latency-investigation). Each
+terminator is present in all four hash-verified snapshots. Keep both
+collector failures with the decoded results.
+
+**Question at integration.** Can the owner return the measured zero at
+ChipCommon +0x28 on read 96 for both RP03 profiles, then refuse selector
+27 before changing the simulated window? Keep the existing no-reply case.
+Require cleared scratch storage, unchanged PCI state, no hardware access
+and no DMA grant. Stop on any unexpected access or cleanup failure.
+
+### Cold pre-attachment ChipControl result · 22 December 2026
+
+**ChipCommon +0x28 returned 0x00000000 twice on cold power-on.**
+This agrees with both warm SrvrOS reads and both Ubuntu runtime reads.
+The synthetic input 0x12340000 differs. See the
+[comparison and limits](macbookpro11-2-bcm4360-query.md#cold-pre-attachment-chipcontrol).
+
+Release 818a8b4f230bd8c9 from 3d5e806cb used the revised RP03 fence.
+The earlier warm image was 3a669cbde85ee8a2. The reader was unchanged.
+The earlier cold refusal remains separate. The command fence held to
+exit, the BAR mappings were removed and Ubuntu recovered. Two hub
+children failed enumeration. All four logs were saved and all 412
+previous files remained intact. No selector or MMIO writes, DMA grant
+or STA attachment occurred in the native probe.
+
+The hosted query passed with both inputs. Next supply the measured
+word at read 96 in the separate RAM owner and stop before selector 27.
+The current owner still withholds read 96.
+
+### Cold ChipControl refusal · 22 December 2026
+
+**The cold start yielded no ChipControl value.** Ubuntu reached
+poweroff.target and release 3a669cbde85ee8a2 saved a distinct session,
+0006633ed998b17f-00. RP03 +0x48 was stable at 0x0010000e. The selector
+fence in that image required 0x0011000e. Admission stopped before
+the PCI command write. There were no BAR mappings, device reads through
+the BAR, selector writes or STA attachment. The zeroes in the empty
+identity record are placeholders. The earlier warm result remains valid.
+
+All four logs matched on replay. Ubuntu recovered the bridge and
+the expected PCI configuration. The workspace retained 408 previous
+files. Two hub children failed enumeration. The workspace was clean.
+
+Based on a506fc57e with main 3f191f990 and open PRs reviewed. Reuse
+the D11 clock trial's fence object for the separate ChipControl image
+only. Check the observed RP03 profile throughout the trial and require
+the exact D11 window pair. Keep the fixed-page reader and the STA stop
+unchanged. A new cold measurement is pending.
+
+### Warm pre-attachment ChipControl result · 22 December 2026
+
+**Both SrvrOS reads returned 0x00000000 before attachment**, matching
+Ubuntu and differing from the hosted baseline 0x12340000. Release
+3a669cbde85ee8a2 from d5c78a9cb ran after a warm reboot. The four logs
+in session-0006633eb9080654-00 passed collection and archive replay.
+The PCI fence held through exit. No MMIO stores, selector writes, DMA
+grant or STA attachment occurred. See the
+[measurement and limits](macbookpro11-2-bcm4360-query.md#warm-pre-attachment-chipcontrol).
+
+Ubuntu recovered the bridge and expected PCI state. All 404 previous
+workspace files were unchanged. One USB hub child failed enumeration.
+The workspace itself saved all four logs. Reuse the same installed
+image and recovery b9104e58fb899f42 for a separate shutdown and power-on
+check. Keep the freestanding stop before read 96.
+
+### Pro pre-attachment ChipControl diagnostic · 22 December 2026
+
+Based on 64766e246 with main ba5945d0f and open PRs reviewed. Use
+`make pro112-chipword` and qualify Retina with `SRVROS_PRO112_CHIPWORD=1`.
+This separate image uses the existing PCI command fence, read-only BAR
+mapping and unchanged D11 selectors. Two 32-bit reads at fixed BAR0
++0x3028 are bracketed by chip ID and EROM pointer checks. No MMIO
+stores, selector writes, DMA grant, shadow access or STA attachment.
+The freestanding owner still withholds read 96. Verify both logs with
+`python3 tools/pro112_chipword.py SESSION` and compare the warm and
+cold sessions with Ubuntu zero and the synthetic 0x12340000. Neither
+native sample has been established yet.
+
+### Pro ChipControl evidence · 22 December 2026
+
+**ChipCommon +0x28 read 0x00000000 twice on Ubuntu.** The hosted
+baseline uses 0x12340000. Only read 96 and its echo at access 331
+differed across 820 register operations. Both runs returned the same
+board and radio identity and detached cleanly in RAM. See the
+[Ubuntu comparison](macbookpro11-2-bcm4360-query.md#ubuntu-chipcontrol-comparison).
+
+Based on 3bf0a24b2 with main ba5945d0f and open PRs reviewed. The
+read-only check used fixed BAR0 +0x3028 after the earlier Ubuntu STA
+query and BCMA restoration. No selector or register writes, driver
+change or live attachment during this check. The freestanding owner
+still stops before the load. Next compare warm and cold SrvrOS
+pre-attachment samples with Ubuntu. No boot or DMA policy change.
+
+### Pro STA stop before ChipControl · 22 December 2026
+
+**The pinned driver selected D11 at requests 23–24 and returned to
+ChipCommon at 25–26.** Both archived RP03 profiles stopped on the
+32-bit read request at +0x28. STA completed 95 register reads and
+received no ChipControl reply. The last completed read was 0x23 at
++0x190. See the [stop and fault checks](macbookpro11-2-bcm4360-query.md#stop-before-the-chipcontrol-read).
+
+Based on 15fdcb589 with main ba5945d0f and open PRs reviewed. The six
+earlier stops remain available. Both profiles rejected 31 faults and
+eleven exit changes, including in sanitizer builds of the open C code.
+No live access, DMA grant, boot change, query or detach on this path.
+The actual ChipControl value remains unknown. Keep the complete host
+model's synthetic reply separate from any future Pro measurement.
+
+### Pro STA serial ROM control in RAM · 22 December 2026
+
+**Both RP03 replays followed requests 17–22 through the USB device,
+D11 and ChipCommon cores.** STA read 0x00000023 once at ChipCommon
++0x190 using each profile's own capture. The owner refused request
+23 before switching back to D11. See the
+[serial ROM control results](macbookpro11-2-bcm4360-query.md#serial-rom-control-in-private-ram).
+
+Based on bd8f97b2c with main ba5945d0f and open PRs reviewed. The
+five earlier stops, 77 faults and eleven exit changes per profile,
+sanitizers on the open C code, Pro and Air regressions and 175 Python
+tests passed. The separate full hosted simulation completed attach,
+query and detach. No live access, DMA grant or boot changes. Next
+replay requests 23–26 and stop before answering the ChipControl
++0x28 read. The complete host model uses a synthetic value there.
+
+### Pro STA Gen2 shadow in RAM · 22 December 2026
+
+**Both RP03 replays completed requests 5–16. STA read 0x3801 once at
+PCIe Gen2 +0x800 and the owner blocked request 17.** Both used the
+same independent two-read shadow capture. The full hosted trace also
+revealed ten PCI reads between requests 14 and 15. The owner now checks
+that second capability walk, including the unchanged header at +0xac.
+See the [selector table and Gen2 results](macbookpro11-2-bcm4360-query.md#pcie-gen2-shadow-word-in-private-ram).
+
+Based on edd176c8c with main 7b5c3f260 and open PRs reviewed. The four
+earlier stops, 94 Gen2 faults and 11 exit changes per profile, sanitizers
+on the open C code, Pro and Air regressions and 173 Python tests passed.
+The separate full host simulation completed attach, query and detach.
+No live access, DMA grant or boot change. Next replay requests 17–22
+and check ChipCommon +0x190 against 0x23 before request 23.
+
+### Pro STA return to ChipCommon in RAM · 22 December 2026
+
+**Both archived RP03 profiles reproduced the ChipCommon return and
+all four reads in order.** The private Gen2 wrapper at +0x70 selected
+0x18100000 while PCI +0xac retained 0x00020010. The owner stopped
+before the next primary selection. See the
+[register comparison](macbookpro11-2-bcm4360-query.md#return-to-chipcommon-in-private-ram).
+
+Based on 218fb9def with main 7b5c3f260 and open PRs reviewed. Only
+the Pro owner build of the shared adapter changed. All three controls,
+44 injected faults and 11 exit changes per profile, Pro and Air
+regressions, sanitizers on the open C code and 172 Python tests passed.
+No live access, DMA grant, boot change, query or detach in this path.
+Next replay selections 5 through 16 and check the saved PCIe Gen2
+shadow word at +0x800 in RAM before refusing selection 17.
+
+### Pro STA enumeration ROM in private RAM · 22 December 2026
+
+**The pinned driver made 87 reads across all 76 EROM words in the
+expected order on both archived RP03 profiles.** The owner blocked the
+return to ChipCommon at PCI +0x80. Both runs used the same separately
+verified capture. See the [replay and fault tests](macbookpro11-2-bcm4360-query.md#enumeration-rom-replay-in-private-ram).
+
+Based on 65c817926 with main 7b5c3f260 and open PRs reviewed. The
+freestanding owner and Linux harness retain both earlier stops. Pro
+and Air regressions passed. No live access, DMA grant, boot change or
+Air driver change. Next model the return to ChipCommon and wrapper
+selection in RAM, checking the four replies before the next selector.
+
+### Pro STA ChipCommon window in RAM · 22 December 2026
+
+**The pinned driver read the saved chip ID and EROM pointer and stopped
+before selecting the EROM.** On 5da3e60e3 with main 4ff0f466b and open
+PRs reviewed, both RP03 archives reproduced the same two reads in the
+[isolated owner](macbookpro11-2-bcm4360-query.md#chipcommon-selection-in-private-ram).
+The selector change to 0x18000000 existed only in RAM. STA read
+0x15034360 and 0x1810a000, then requested 0x1810a000 at PCI +0x80.
+The owner denied that request, retained the 2,008-byte outstanding
+count, cleared scratch and verified the exit state. No live PCI access,
+DMA, boot changes, query or detach.
+
+The control and ChipCommon runs passed 47 and 84 public cases and 31
+and 33 private cases respectively, including sanitizer builds of the
+open code. The Air and Pro regressions and 169 Python tests passed.
+Next replay the saved 76-word EROM in RAM, keeping the current stops
+as controls and withholding the subsequent selector request.
+
+### Pro STA first selector boundary · 22 December 2026
+
+**The freestanding Pro owner withheld the first selector store on both
+archived RP03 profiles.** See the [owner and test results](macbookpro11-2-bcm4360-query.md#first-selector-refusal-in-the-kernel-objects).
+On 457e102fc with main 4ff0f466b and open PRs reviewed, the isolated
+adapter requested 0x18000000 at +0x80. It stopped before BAR access,
+DMA, query or detach. The owner retained the 2,008-byte outstanding
+count, cleared private RAM and checked the exit state. No retry.
+
+The kernel objects passed 47 public and 31 private host cases. Both
+sanitizer builds passed, as did the Pro and Air regressions and 167 Pro
+Python tests. Platform services were simulated. No boot integration,
+hardware access or Air policy change. Next model the first selection
+and two fixed ChipCommon replies in RAM while keeping physical stores
+blocked.
+
+### Pro STA query containment · 22 December 2026
+
+**The hosted driver matched Ubuntu with every D11 DMA probe intercepted.**
+The [driver comparison and risk review](macbookpro11-2-bcm4360-query.md)
+covers the Linux wrapper, native Air owner and Pro software diagnostic.
+On 64b739563 with main 4ff0f466b reviewed, host tools and make targets
+used the pinned STA object and archived Pro evidence. No native change.
+
+One attach, command 98 and detach completed with 42 synthetic reads,
+17 absorbed writes, ten rings freed, zero packet maps and no master grant.
+All 59 probe interruptions stopped without retry. Ubuntu, warm and cold
+PCI inputs passed the sanitizer build. The public and private attach,
+Air BCM4360, Pro fence and preservation suites and 167 Python tests passed.
+
+Keep physical attachment disabled. The 213 remaining modeled writes
+include D11 and CR4 clock/reset operations. Next test a Pro owner with
+all physical stores withheld, including the first PCI window selection.
+Keep that work separate from the earlier electrical investigation.
+
+### Independent wireless supply observation · 22 December 2026
+
+**Bench access appears feasible on the reference drawing. Actual
+discharge times and residual voltages remain unmeasured.** The
+[signal map and capture plan](macbookpro11-2-bcm4360-rails.md)
+identify the wake enable at R5190 and U8170 and both connector-side
+supplies at J3501. The drawing does not establish accessible pads on
+this unit. No onboard source supplied retained waveform history.
+
+On f0a61f3b8 with main 4ff0f466b reviewed. The offline CSV reader
+reports first falls, residual ranges and optional simultaneous low
+spans. Seven synthetic tests passed within 167 Pro Python tests.
+No hardware action or boot change. Keep STA, reset and DMA blocked
+pending independently measured power loss and the remaining gates.
+
+### Forced shutdown and card supplies · 22 December 2026
+
+**Both supplies should switch off in the reference board's deep S5 state.
+Power loss during a host stall remains unverified.** The
+[button and supply review](macbookpro11-2-bcm4360-reset-trial.md#do-both-card-supplies-turn-off-during-a-stall)
+traces the SMC wake output that can retain Bluetooth and, on AC, WLAN
+even with the chipset sleep signals low. Bluetooth can leave USB while
+its supply remains on. Ten shutdown logs reached the normal power-off
+target. None shows the required forced transition or rail history.
+
+On 4d317cd4f with main 4ff0f466b reviewed. The offline board and
+firmware checks, paired replays and 160 Pro Python tests passed.
+Keep native STA, reset and DMA blocked. The missing evidence requires
+independent, time-aligned measurement of the controller signals and
+both supplies on the actual board. No shutdown or hardware test performed.
+
+### HM87 watchdog measured under Ubuntu · 22 December 2026
+
+**The TCO watchdog cannot recover a stalled attachment in the observed
+configuration.** The [two samples](macbookpro11-2-bcm4360-reset-trial.md#hm87-watchdog-measurement)
+confirmed the 0x460 base, timer halted, TCO SMI locked off and
+NO_REBOOT set. All readings matched 1,300 ms apart. The source of
+the reboot inhibit and the SrvrOS entry state remain unknown.
+
+Based on c918e176f with main 4ff0f466b reviewed. No configuration
+changes or reset test. Keep STA, reset and DMA blocked. The next
+evidence needed is independent verification of the power-button path
+and card supply loss through a stall. The offline decoder, host fence,
+preservation and attach checks and 160 Pro Python tests passed.
+
+### BCM4360 recovery during a host stall · 22 December 2026
+
+**No verified independent card reset or supply loss.** The
+[recovery investigation](macbookpro11-2-bcm4360-reset-trial.md#recovery-during-a-stalled-mmio-access)
+covers 7d7779684 with main 86cca508e. The HM87 power-button override
+can act without a processor reply. The SMC controls the signal reaching
+the chipset and participates in card power sequencing. Neither path has
+a verified time history on this unit. Ubuntu listed an unbound TCO
+watchdog child. Timer state and reset policy are unknown.
+
+Keep STA, reset and DMA blocked. First establish the physical board and
+module revisions, power-loss specifications and an independent way to
+record both card supplies and reset through a forced shutdown. A normal
+shutdown cannot establish that result. No hardware trial was performed.
+
+Replayed two boot inventories, 18 static tables, six boot pairs, the
+SMC samples and 256 AML cases. Fifteen altered FADTs were rejected.
+The fence, preservation and attach host checks and 160 Pro Python tests
+passed. No change to the driver, boot configuration or recovery policy.
+
+### BCM4360 native attachment review · 22 December 2026
+
+**Keep native reset, STA attachment and DMA blocked.** The
+[reset and recovery review](macbookpro11-2-bcm4360-reset-trial.md#native-attachment-review)
+covers 89ebaf14b with main 86cca508e and open PRs reviewed. Identity
+matches Ubuntu. The hosted driver requested all 230 MMIO writes during
+attachment, including D11 and ARM CR4 reset controls and 17 D11 DMA
+register writes. The first selector change precedes the first MMIO read.
+
+Of 26 archived attempts, 25 held the Command fence at each check through
+exit and one refused before writing. None established retirement of old
+work. Next assess an independent full-device reset or verified power
+removal that also works through a stalled access. Keep the separate
+ownership, isolation, reset completion and error detection requirements.
+
+Host regressions, 160 Pro Python tests, five VT-d capability tests and
+archived replays passed. Ubuntu, warm and cold PCI inputs yielded the
+same hosted requests. This was an offline review. No image or boot change.
+
+### BCM4360 STA board measured under Ubuntu · 22 December 2026
+
+**The live STA query returned Apple 106b:0134 revision 0x2420.**
+This matches the prediction recorded before the query. The R11
+product differs as expected from the earlier board selection study.
+
+| Source | Vendor and product | Board revision |
+| --- | --- | --- |
+| PCI subsystem at +0x2c | 106b:0134 | Not encoded there |
+| R11 shadow, two identical CRC-verified passes | 106b:0112 | 0x2420 |
+| Hosted STA on reference inputs | 106b:0134 | 0x2420 |
+| [Ubuntu STA GET_REVINFO](../../tools/fixtures/pro112-ubuntu-sta.txt) | 106b:0134 | 0x2420 |
+
+Based on 796b6c950 with main 86cca508e and open PRs reviewed. At
+00:21 EST the operator ran one temporary Ubuntu 7.0.0-48-generic
+probe on 0000:02:00.0. A local Linux wrapper used the same unmodified
+Broadcom STA 6.30.223.271 amd64 object as the simulation. The launcher released
+the bridge. The driver attached to the actual card, obtained the
+68-byte command 98 response before network registration and detached.
+The saved line and same-boot kernel journal agree. This checks real
+hardware inputs using the same driver implementation.
+
+The query returned 0, with BCM4360 rev 3, core 42, PHY 11 rev 1 and
+radio 0x42069000. STA analog 0 agrees with the driver's fixed output.
+The independently observed raw PHY word remains 0xcb01. The detach
+reported no pending callbacks and the wrapper counted zero outstanding
+bytes. The module unloaded. Linux restored bcma-pci-bridge and
+enumerated the D11 child as bcma1:1. Stock b43 again stopped at the
+unsupported PHY with error -95. The child remained unbound. Selected
+PCI fields and endpoint AER counters matched before and after.
+
+**Kernel warning during module initialization.** Before PCI driver
+registration, Ubuntu logged an unpatched return thunk in the wl
+getvar path and disabled lock debugging following the kernel taint.
+The [taint flags](https://docs.kernel.org/admin-guide/tainted-kernels.html)
+changed from 12288 to 12801, adding proprietary module and warning
+to the existing external and unsigned module flags. These persist
+until reboot. Preserve the observation and avoid repeating the probe.
+
+The host-only `make test-pro112-attach-local` board sweep now compares
+the reference response to the complete captured line after the replay.
+The Ubuntu, warm and cold PCI inputs all matched. This is one Ubuntu
+measurement. SrvrOS native attach, reset recovery and DMA requirements
+remain unchanged.
+
+### BCM4360 radio measured under Ubuntu · 21 December 2026
+
+**The Pro returned radio ID 0x2069 and full revision 0x0004.**
+Both 16-bit words match the earlier synthetic inputs independently.
+The hosted STA formula `((revision & 15) << 28) | (id << 12)` yields
+**0x42069000**. This is a derived field. The radio supplied two words.
+
+Based on b95dbb14b with main 86cca508e and open PRs reviewed. One
+operator-approved Ubuntu 7.0.0-48-generic diagnostic ran on the Ubuntu
+return from `retina-99812atk`. It used the existing bcma-pci-bridge
+mapping for 0000:02:00.0, 14e4:43a0 rev 3, Apple 106b:0134, BCM4360
+rev 3 and D11 rev 42. PCI Command was 0006. Forward and reverse
+reads gave +80 = 18001000 and +70 = 18101000. The D11 child was
+unbound. The helper held the PCI parent and all three registered
+BCMA child locks, excluded user PCI config access and checked both
+windows, AER, reset, clocks, MAC and PHY before, between and after
+the two samples. The raw PHY word at +0x3e0 was 0xcb01.
+
+| 16-bit selector at D11 +0x3d8 | 16-bit reply at +0x3da | Meaning |
+| --- | --- | --- |
+| 0 | 0x0004 | Radio revision |
+| 1 | 0x2069 | Radio ID |
+
+The [Linux core 42 sequence](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4537-L4556)
+defines the order. Stock b43 had stopped at the unsupported PHY.
+The temporary helper used only the two selector stores, leaving 1
+selected. It did not supply either expected radio word. Its
+[recorded result](../../tools/fixtures/pro112-ubuntu-radio.txt)
+agreed with the same-boot kernel journal. The module unloaded.
+The PCI binding was unchanged, D11 stayed unbound and endpoint AER
+counters stayed zero. The [unsigned external module flags](https://docs.kernel.org/admin-guide/tainted-kernels.html)
+remain on that kernel until reboot (12288). No reset, window switch,
+firmware load, radio activation or DMA configuration change.
+
+The private `make test-pro112-attach-local` target checks the full
+record before the PHY sweep. The measured inputs reproduce 0x42069000
+and the prior 820 hosted requests with clean attach, GET_REVINFO and
+detach. Distinguish this one Ubuntu sample from an SrvrOS query on
+hardware. The actual STA board reply remains unconfirmed. Native
+identity, reset and DMA policy remain unchanged.
+
+### BCM4360 PHY and radio identity study · 21 December 2026
+
+**The Pro confirms AC PHY type 11 and revision 1. Its analog field
+is 12. The radio ID and revision remain unmeasured.**
+
+Based on fd82beda4 with main 86cca508e and open PRs reviewed.
+In 105 distinct Ubuntu boots, the kernel journal tied 0000:02:00.0
+to BCM4360 rev 3, BCMA core 1 (D11 rev 42) and the same b43 PHY
+diagnostic. These include the Ubuntu returns from warm run
+`retina-epltqewt` and cold run `retina-99812atk`. Those SrvrOS
+sessions measured PCI only for this comparison.
+
+| Field | Original replay | Pro evidence |
+| --- | --- | --- |
+| PHY version, D11 +0x3e0 | 0x0b01 | 0xcb01 reconstructed from Ubuntu |
+| Analog, type, revision | 0, 11, 1 | 12, 11, 1 |
+| Radio ID, revision low nibble | 0x2069, 4 | Unknown |
+| Packed STA radio | 0x42069000 | Unknown |
+
+The [b43 masks](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/phy_common.h#L25-L30)
+give `(12 << 12) | (11 << 8) | 1`. The installed Ubuntu 7.0.0-48-generic
+b43 module reads +0x3e0 in b43_phy_versioning. Type 11 takes the
+unsupported path and returns -95 at .text +0x1ecb, consistent with
+the [Linux probe order](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4256-L4283).
+The probe stops before selecting a radio register. Linux
+[expects ID 0x2069 for AC](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4346-L4349).
+That expectation cannot identify the installed radio or its revision.
+
+In the hosted attach, request 457 reads the 16-bit PHY version.
+Requests 657–660 alternate 16-bit stores of selectors 0 and 1 at
+D11 +0x3d8 with reads at +0x3da. The fixture supplies 4 then 0x2069.
+The pinned 6.30.223.271 amd64 wlc_get_revision_info packs
+`((revision & 15) << 28) | (id << 12)` at .text +0x25b18..0x25b2b.
+It writes zero to anarev at +0x25bc1. GET_REVINFO therefore hides
+the analog discrepancy and the upper bits of the radio revision.
+
+The [private replay](../../tools/test_pro112_base_cases.inc) now uses
+0xcb01 with 0x0b01 retained as a control. Run `make test-pro112-attach-local`
+with the existing EROM and clock sessions. The `--phy-source` check
+covers all 16 analog values, PHY revisions 0–4, all 16 radio revision
+nibbles and 12 upper-bit changes. All 47 cases completed hosted attach,
+GET_REVINFO and detach with zero refusals on each of the Ubuntu, warm
+and cold PCI inputs. For the two PHY versions all 820 ordered requests
+matched, including write data. The 590 read requests exclude reply data.
+A repeated selector and a truncated trace both failed comparison.
+
+Next obtain an independent radio report from this card. A packed
+revision can confirm only the low nibble. Keep the synthetic radio
+and board identity quarantined. No native access changes, attachment,
+reset or DMA grant.
+
+### BCM4360 board selection study · 21 December 2026
+
+**The pinned STA object reports 106b:0134 revision 2420 in RAM.**
+The PCI and R11 values can coexist. For this Apple board, the product
+comes from PCI and the revision comes from R11 word 65. This predicts
+the reply for the tested inputs. A native query is still outstanding.
+
+Based on 1b95f27a1, with main 86cca508e and open PRs reviewed.
+The [hosted board test](../../tools/test_pro112_board.inc) recorded
+all 234 shadow words, then one subsystem read at PCI +2c (configuration
+read 25 during attach). In the pinned 6.30.223.271 amd64 object, the
+PCI path at .text +0x2313c reads the subsystem dword. With no device
+path overrides, the low half supplies the vendor. A nonzero boardtype
+normally supplies the product, falling back to the high PCI half if
+absent. For vendor 106b the test at +0x231e6 uses the product minus
+0x111 as a bit index into 0x1801000003, bounded to 0..36. A set bit
+selects the high PCI half. The five exceptions are 0111, 0112, 0129,
+0134 and 0135. The separate boardrev lookup follows at +0x232b1.
+
+| Change to the synthetic replies | GET_REVINFO vendor, product and revision |
+| --- | --- |
+| Reference PCI 106b:0134 and R11 106b:0112 rev 2420 | 106b:0134 rev 2420 |
+| PCI product 0132 | 106b:0132 rev 2420 |
+| PCI vendor 106a | 106a:0112 rev 2420 |
+| R11 product 0113 | 106b:0113 rev 2420 |
+| R11 vendor 106a | 106b:0134 rev 2420 |
+| R11 word 65 changed to 2421 | 106b:0134 rev 2421 |
+| R11 product zero | 106b:0134 rev 2420 |
+| Swap PCI and R11 products | 106b:0112 rev 2420 |
+
+Run `make test-pro112-attach-local` with the existing EROM and clock
+sessions. The new `--board-source` case uses the pinned +88 and +d4
+pair. The owner still validates the original profile. Only the STA
+read callbacks provide experimental values, including a recomputed
+shadow checksum. The sweep pairs each R11 product from 0110 through
+0136 with two PCI products and two vendors. Changing the PCI product
+disambiguates equal product numbers. Classification records a numeric
+match and cannot independently establish its source.
+
+All eight controls and 156 sweep cases completed attach, GET_REVINFO
+and detach without refusals. All identities remained quarantined.
+Separately, substituting **PCI** product 0135 in exploration requested
+a four-byte store at +2128 instead of the expected read at +3008.
+The script stopped before that store. No new access was allowed.
+
+The R11 payload, station address, PHY and radio responses still use
+synthetic data. The hardware R11 verifier retained the identity and
+checksum verdict while wiping the image. Next trace the PHY and radio
+fields independently before treating them as Pro observations. Native
+attachment, DMA and reset recovery requirements remain unchanged.
+
+### BCM4360 pre-attach PCI comparison · 21 December 2026
+
+**Both pre-attach dwords matched Ubuntu on warm and cold starts.**
+Warm run `retina-epltqewt` produced `session-000663309e86aebd-00`.
+Ubuntu then reached poweroff.target before the cold run
+`retina-99812atk`, which produced `session-00066330cb5f17e3-00`.
+The live and archived snapshots agreed for each run. Both passes
+identified 0000:02:00.0 as 14e4:43a0, Apple 106b:0134. All four reads
+per offset agreed in each native run and in both pre-boot Ubuntu captures.
+
+| Offset | Ubuntu | SrvrOS warm | SrvrOS cold |
+| --- | --- | --- | --- |
+| 0x88 | 0x00000000 | 0x00000000 | 0x00000000 |
+| 0xd4 | 0x00000400 | 0x00000400 | 0x00000400 |
+
+All 52 endpoint reads matched across boots. Of the 80 configuration
+reads per run, only RP03 (00:1c.2) +0x48 differed in both passes.
+The dword was 0x0011000e warm and 0x0010000e cold. Device Status
+changed by bit 0. The shutdown record establishes a power-off start.
+Electrical loss of the WLAN supply remains unverified.
+
+Release `07a8f3766062c575` from 376551a58 passed both exact Retina
+VM cases with the workspace present and missing. The standalone
+`make pro112-wlan` inventory reads +88, +d4, +d4, +88 and the endpoint
+ID after the ordinary identity and capability checks on each pass.
+The host WLAN and ECAM checks and 160 Pro Python tests passed. All
+30 earlier complete WLAN baselines replayed without providing the pair.
+
+After collection, `python3 tools/pro112_wlan.py --pci-pair SESSION`
+verified the boot and exit logs. The native reads in Ubuntu transcript
+order matched the [pinned input](../../tools/fixtures/pro112-ubuntu-pci-pair.txt)
+byte for byte. Replaying them with the earlier EROM inventory and
+scripted responses completed hosted attach, GET_REVINFO and detach
+with zero refusals. The only change from the zero control was request
+377 at +0x1160. The synthetic revision remains unapproved.
+
+The native diagnostic found both BARs unmapped (520 pages). It made
+no WLAN configuration writes, BAR accesses, DMA grants or driver
+attachment. Bus mastering was already enabled. Endpoint AER UE 0x8000
+and CE 0x2000 were unchanged across enumeration. Two USB hub children
+failed enumeration on each boot. All prior files survived unchanged
+(400 warm, 402 cold). The workspace was clean and unmounted after
+collection. Ubuntu binding, default boot and recovery `b9104e58fb899f42`
+verified on both returns, with no one-shot selection pending.
+
+### Ubuntu PCI pair comparison · 21 December 2026
+
+**Clean hosted attach, GET_REVINFO and detach with the operator's
+Ubuntu PCI inputs.** Two [setpci passes](../../tools/fixtures/pro112-ubuntu-pci-pair.txt)
+at 0000:02:00.0 agreed, including both reads per field within each pass.
+The endpoint was 14e4:43a0, Apple 106b:0134. Linux had the
+bcma-pci-bridge driver bound. Based on 4da70e5c3, main ed685b4dd and
+open PRs reviewed.
+
+| PCI offset | Ubuntu dword | Effect on the RAM replay |
+| --- | --- | --- |
+| 0x88 | 0x00000000 | Matches the synthetic SPROM control input. One read. |
+| 0xd4 | 0x00000400 | Three reads. One request to clear 0x6000, already clear. The equality check issued no store. |
+
+The PCIe capability at 0xac puts Device Control 2 at 0xd4. The low
+halfword has LTR enabled (0x0400) and OBFF disabled (0x6000 mask).
+The first read affects a wrapper store **before** the equality check.
+Changing just bit 10 in the input changed request 377 from 0x02848180
+to 0x02838280 at aperture +0x1160, width four, primary 0x18001000,
+wrapper 0x18101000. The other 819 register requests matched in order,
+selectors, direction, width, offset and requested store data. The
+[Air comparison](../../tools/test_pro112_air_access.c) requires exactly
+that one difference. Scripted read values remain independent.
+
+The private test-pro112-attach-local target now runs --ubuntu-pair
+with the [pinned pair and controls](../../tools/test_pro112_base_cases.inc).
+Both full cases checked 34 PCI reads, 131 PCI write requests, 590 register
+reads, 230 register stores in RAM, zero refusals, all ten buffers freed,
+timer cleanup, selector restoration, arena erasure and blocked reentry.
+Changing OBFF or introducing drift with LTR set still refused +d4.
+The synthetic board and radio revision remains unapproved.
+
+These Ubuntu observations followed driver binding. The subsequent
+warm and cold pre-attach captures independently confirmed both fields.
+No native policy change, BAR access, device writes or DMA grant.
+
+### Clean simulated BCM4360 transaction · 21 December 2026
+
+**The pinned STA object attached, answered GET_REVINFO and detached
+with zero refusals in two independent RAM fixtures.** The owner recorded
+both clean observations and rejected both identities. Neither result
+authorizes a native attach. The [reset and recovery criteria](macbookpro11-2-bcm4360-reset-trial.md)
+remain open.
+
+From 075dbc1c1 with main ed685b4dd and open PRs reviewed. The
+[access comparison](../../tools/test_pro112_policy.inc) keeps the old
+descriptor replay as a negative control. The hosted counter now records
+all 10,259 refusals while preserving the first reason (ChipCommon +28).
+There were 10,074 register reads, 184 register stores and one PCI request.
+10,020 of those reads polled wrapper +1804. The [Air RAM test](../../tools/test_pro112_air_access.c)
+accepted all 10,258 register operations and all 820 register operations
+in one clean replay. It checks address, direction, width and store value.
+It supplies no replies to STA and does not exercise the Air PCI provider.
+
+The full cases made 34 configuration reads and 131 write requests each.
+PCI +88 (one read) and +d4 (three reads) are outside the captured profile.
+The new fixture explicitly supplies zero at +88. Between the second and
+third +d4 reads the driver requested the input with bits 13 and 14 clear.
+The [Air provider](../../kernel/diagnostics/air_bcm4360.c) accepts equal
+values without issuing a store. The hosted Pro case applies that rule
+only at +d4 with an explicit, stable value. No +d4 store is issued.
+
+| Synthetic +d4 input | Result with scripted register replies |
+| --- | --- |
+| 0 or 1 | Unchanged request, zero refusals |
+| 0x2000, 0x4000 or 0x6000 | Changed request refused |
+| All ones, unknown zero or drift at comparison | Refused |
+
+The [cases](../../tools/test_pro112_base_cases.inc) check all six
+negatives for exactly one BAD_CFG at +d4. Both clean paths require
+590 register reads and 230 verified stores with scripted PMU, clock,
+reset, PHY and OTP responses. The model supplies IOST 0x1008 and checks
+clock requests 7 and 5. Read replies are independent of register stores.
+The earlier synthetic R11, station address and radio inputs still apply.
+All ten descriptor allocations were released, one timer reclaimed,
+selectors restored, arena scrubbed and reentry denied. Missing MAC and
+failure of each allocation still unwind with the expected error.
+
+Run the existing private test-pro112-attach-local recipe with both EROM
+and clock sessions. It now pipes --access-policy into the Air --compare
+test. Public and private regressions and the ASan/UBSan harnesses passed.
+The private object itself is uninstrumented. No device access, bus master
+grant, packet mappings, queue publication or native policy change.
+Next establish independent evidence for +88 and +d4 before relying on
+either value, and keep the synthetic revision separate from approval.
+
+### Complete access comparison · 21 December 2026
+
+At 075dbc1c1, main ed685b4dd and open PRs reviewed. Account for all
+refusals in the Pro descriptor replay and compare with Air accessors
+in host RAM. Next checkpoint is a separate synthetic acceptance test.
+No change to native policies or DMA.
+
+### Descriptor storage replay · 21 December 2026
+
+Based on 84df96f1e with main ed685b4dd and open PRs reviewed.
+**The pinned private STA object returned a core, answered GET_REVINFO
+and completed wlc_detach in RAM.** The Pro owner still rejected the
+session. The first refused access remains ChipCommon +28 and the
+identity inputs are synthetic. No native permission follows.
+
+The new [descriptor model](../../tools/test_pro112_descriptors.inc)
+runs inside test-pro112-attach-local as --descriptors. It reuses
+the Air arena allocator with a fixed synthetic base of 0x01000000 and
+a separate 4 MiB host array. The returned numbers are offsets plus
+that base, never device addresses. Each allocation must be aligned,
+zeroed, nonoverlapping and in bounds. Each free must match a live
+identifier, byte count and host pointer. No packet mapping, queue
+publication, master callback, radio up or hardware access.
+
+With the initial ff0 alignment reply and three later zero replies,
+STA made nine 16 KiB requests including four retries with 14-bit
+alignment. A separate 64 KiB request followed. Six buffers were live
+at peak. The 124 additional accesses in the complete script check
+offset, bank, width, direction and every requested store value. All
+replies after the passive inventory are modeled. Clock and reset
+samples are independent of the stores. The script exercises control
+flow without establishing hardware sequencing.
+
+| Hosted case | Outcome |
+| --- | --- |
+| Fail each of the first nine requests | Error 19 with earlier allocations freed |
+| Deny the tenth request | Error 103 with all nine prior allocations freed |
+| All-zero synthetic station address | Error 22 after the first nine allocations, all freed |
+| Locally invented station address in R11 words 72–74 with updated CRC | Driver error 0, queried and detached once, no pending callbacks, one timer reclaimed, all ten allocations freed |
+
+The [cases](../../tools/test_pro112_base_cases.inc) require zero
+remaining allocations and timers, selector restoration, arena erasure,
+quarantine and blocked reentry. The synthetic reply combined PCI board
+0134 and shadow revision 2420 with core 42, PHY 11 and radio 42069000.
+Do not treat the combination as a measured Pro board tuple. The old
+allocation refusal and pre-queue stop cases still run independently.
+Next compare a complete replay against the Air access policy, accounting
+for each refused operation before considering any native change.
+
+### RX base register probe · 21 December 2026
+
+From 2f02c33b6, main ed685b4dd and open PRs reviewed. **The initial
+D11 +228 store probes the RX descriptor pointer mask.** It writes a
+real queue register in the driver algorithm. It neither supplies a
+descriptor address nor publishes a producer. Its purpose does not
+establish that issuing it against an inherited physical ring is safe.
+
+The pinned amd64 STA object's dma_attach at text offset 10380
+writes ffffffff to RX base low (+228) and reads it back. If the low
+12 bits are zero it stores 1fff in the 304-byte client at +124.
+Otherwise it reads RX pointer +224, ORs in 0f and stores that result.
+The analogous TX +208/+204 pair sets the two masks at +11c and +120.
+Offsets and values in this paragraph are hexadecimal. The
+[RAM script](../../tools/test_pro112_base_probe.inc) checks each
+mask before the next allocation using different RX and TX pointers.
+
+With synthetic control replies of zero, the next TX control stores
+are 30000 and zero at +200. A separate ff0 test at +208 changes
+the alignment argument on the first 16,384-byte coherent allocation
+request from 13 for zero readback to 4 for ff0. Compare Linux
+[brcmsmac descriptor alignment](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L386-L402).
+All five accepted stores target the host array. No original base
+restoration was observed before allocation in this script. Subsequent
+replies come from the fixture, independent of the last array write.
+The earlier synthetic PHY exchange and IOST 1008 inputs still apply.
+
+The private test-pro112-attach-local target runs the new
+[--base-probe cases](../../tools/test_pro112_base_cases.inc) separately.
+The original stop before +228 remains tested.
+
+| Cases | Result |
+| --- | --- |
+| 76 interrupted | Stop before each register operation on all four mask paths. Preserve 28,713 bytes and two timers in the interrupted receipt. |
+| 16 ordinary allocation failures | Fail the first or second 8,192-byte vector. Error 19 and all acquired objects released. |
+| 68 coherent allocation denials | Both ordinary vectors obtained. Return NULL without supplying a DMA address. Error 19, no live allocations or timers. |
+
+All 160 cases checked selector retirement, arena erasure, rejection of
+reentry and absence of DMA mappings. No core returned for wlc_detach.
+The normal failures exercise internal driver unwind. The public mock
+continues to exercise successful detach. No native changes. Next
+model descriptor allocation using isolated host storage and synthetic
+identifiers only, with a stop before publishing a ring or starting DMA.
+
+### Air attach-only lifecycle adaptation · 21 December 2026
+
+Based on e628a0ad1 with main ed685b4dd and open PRs reviewed. The
+[hosted Pro owner](../../tools/test_pro112_attach.c) exercises the
+[same STA session](../../kernel/diagnostics/bcm4360_sta.c) as the Airs.
+The Pro changes are confined to the hosted model. No native entry,
+driver activation, PCI access, DMA grant or Air profile change.
+
+**Scope the restrictions to the operation.** The [Air6,1 result](macbookair6-1.md#internal-bcm4360-attach)
+supports a one-shot attach, GET_REVINFO and detach. Keep exact Pro
+platform, PCI, EROM and validated shadow admission. Do not import
+Air bus 3, board 0117, BAR addresses, radio tuple or PCI error clearing.
+The two measured RP03 starting values are acceptable for offline replay
+if unchanged within the attempt. Preserve inherited endpoint errors.
+
+- A prior GET_REVINFO match is unnecessary to **record** a first query.
+  Keep the raw reply separate from approval. Even a clean candidate
+  matching PCI 0134 or shadow 0112 cannot authorize radio preparation.
+  No private reply is currently approved. The public success fixture
+  alone has a deliberately invented approved revision.
+- With a returned core, request its interface, query if available and
+  detach once even on failure or mismatch. With no returned core there
+  is nothing to detach. On timeout abandon the interrupted call and do
+  not call back into the driver. A zero pending count before detach
+  returns does not mean success. Record entry and return separately.
+- Reclaim unowned timers on normal return. Preserve outstanding counts
+  on interruption. Check selectors, PCI state, resource accounting and
+  arena erasure separately. Consume one attempt even on clean success.
+  No preparation, bus master grant, packet queues or network service.
+- Neither a standalone D11 reset experiment nor an electrical trace
+  is required to run this RAM model. A clean driver transaction does
+  not require proving that the card lost power. An interrupted hardware
+  transaction is different. The Air host return does not prove reset.
+  Keep the [independent recovery requirement](macbookpro11-2-bcm4360-reset-trial.md)
+  for uncertain exposure. A qualified full reset could substitute for
+  voltage evidence. No such path was established in this review.
+
+Both Air attach regressions passed. Public Pro tests include 35 mock
+scenarios, six candidate observations and timeout injection during
+attach, query and detach. Restoring the original fixture no longer
+allows a second claim even after mock success. ASan/UBSan passed on
+the public harness.
+
+The pinned private object ran 990 staged cases and 1,917 qualified
+negative replays plus 210 isolated invalid fixtures. Reusing passive
+IOST 1008 twice after a synthetic PHY exchange led to a 32-bit
+ffffffff store request at D11 +228, the RX base low register in the
+Air adapter. The harness cut it off before the queue handler. This
+does not establish the live post-reset status or actual write effects.
+The interrupted receipt retained 28,713 bytes and two timers. No core
+returned, so the private replay did not demonstrate clean detach.
+Next distinguish register probing from queue activation in isolated
+memory. Preserve the stop before DMA or live register access.
+
+### WLAN voltage and SMC evidence · 21 December 2026
+
+From 17e3a1675 with main ed685b4dd reviewed. **No validated SMC
+voltage key for P3V3WLAN_VMON on this unit.** Retain the [reset
+gate](macbookpro11-2-bcm4360-reset-trial.md).
+
+The [820-3662-03 reference, page 34](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34)
+places P3V3WLAN_VMON at the R3554/R3555 divider feeding U3540,
+the reset supervisor. That label appears only on this page. Pages
+41, 43 and [47](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=47)
+show a separate AirPort current path through SMC_X29_ISENSE to ADC22
+(IAPC). The current circuit has SENSOR_NONPROD markings. Component
+population and the exact physical board revision remain unverified.
+
+On Ubuntu, forward and reverse scans of 601 unique applesmc names,
+types and lengths agreed. A separate capture read six two-byte sensor
+keys 12 times about one second apart. The Linux software index returned
+to zero. Ubuntu reported 02:00.0 active in D0 with bcma-pci-bridge
+after sampling. No Wi-Fi operations, SMC key writes or DMA experiments.
+
+| Key | Type | Range | Interpretation |
+| --- | --- | --- | --- |
+| VC0C | sp2d | 1.790–1.797 V | CPU package supply |
+| VD0R | sp5a | 20.160–20.261 V | DC input |
+| VP0R | sp4b | 12.935–12.960 V | Main bus |
+| VTPC | sp69 | 1.123–1.143 V | T101 actuator in public key lists, unit mapping unverified |
+| IAPC | sp4b | 0 A | AirPort current |
+| PAPC | sp78 | 0 W | AirPort power |
+
+The [VirtualSMC key catalog](https://github.com/acidanthera/VirtualSMC/blob/master/Docs/SMCSensorKeys.txt)
+includes PAPC implementations calculated from IAPC and nominal 3.3 V.
+Neither zero reading establishes an unpowered card or an absent sensor.
+The remaining V/v names are four ui16 variants and three float variants
+without independent WLAN attribution. Undocumented telemetry cannot be
+excluded. Even a valid instantaneous reading lacks a shutdown history.
+
+Replay locally with `python3 -B tools/pro112_wlan_smc.py KEYS_JSON SAMPLES_JSON`.
+The pinned directory and all 72 readings passed. All 158 Pro Python
+tests and the hosted attach and preservation checks passed. For a
+physical supply witness, first verify the board revision and card-side
+supply path, then establish independent time-resolved rail and reset
+evidence through shutdown. No native authorization follows.
+
+### Wi-Fi power and reset witnesses · 21 December 2026
+
+From 7529bb178 with main ed685b4dd reviewed. **No independent endpoint
+power-loss or full-reset witness found in the inspected interfaces.**
+The [existing gate](macbookpro11-2-bcm4360-reset-trial.md) stays closed.
+No SrvrOS attach, physical command, EC access, bus reset or DMA trial.
+Ubuntu's existing bcma-pci-bridge binding and DMA settings were left alone.
+
+The two-pass Ubuntu snapshot contains DSDT, ECDT and twelve SSDTs.
+The three dynamically loaded tables identify as Cpu0Cst, ApIst and
+ApCst. None of the twelve SSDTs references RP03, ARPT or APWC.
+The DSDT matches the earlier capture. No _RST, _PRR, _PR3 or _PSC
+was found for this path. ARPT._STA returns 0f unconditionally.
+The OS honored Darwin identification this boot. TAPD starts at zero
+and the reviewed AML contains only the PDEN definition, no direct
+caller. An external caller remains possible.
+
+RP03._PS3 and _PS0 conditionally dispatch APPD and APPU. ECOR byte
+03 bit 3 (APWC) is both requested and sampled by this logic. Its
+semantics as independent power-good feedback are unverified. WAPS
+can reconfigure the endpoint even without an enable request. It also
+programs vendor registers including the PCI subsystem value, making
+identity reappearance inadequate evidence of a reset.
+
+The [offline audit](../../tools/pro112_power.py) checks the exact
+local table set and uses iasl and acpiexec on extracted methods in
+a RAM namespace. It substitutes fields, models a single link sample
+per bounded wait and counts WAPS calls without executing its stores.
+The 256 input combinations are branch coverage, not measured rates.
+
+| Synthetic path | Observation |
+| --- | --- |
+| Power down | 112 of 128 skip APWC. Eight request off despite a still-active link at timeout. |
+| Power up | 124 of 128 skip enable. 28 call WAPS without enabling. |
+| Failed link or absent vendor | Three exhaust five enable requests and leave the enable bit set without WAPS. |
+
+Ubuntu reported both devices active in D0 with d3cold_allowed=1.
+[Linux reset_method](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-bus-pci)
+listed bus on 02:00.0 and pm on its parent. These are available
+methods. [PCI power management](https://www.kernel.org/doc/html/latest/power/pci.html)
+distinguishes D3cold supply loss from software power commands.
+The six archived reboot/poweroff pairs reproduce the RP03 status
+difference and unchanged endpoint error flags. Neither supplies a
+rail trace or reset completion. Do not infer reset failure from sticky
+flags or reset success from successful re-enumeration.
+
+**Candidate for independent evidence.** [iFixit lists 820-3662-A for
+this model](https://www.ifixit.com/products/macbook-pro-15-retina-mid-2014-integrated-graphics-2-2-ghz-logic-board).
+The [820-3662-03 reference drawing, page 34](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34)
+shows PM_WLAN_EN, PP3V3_WLAN_F, P3V3WLAN_VMON, AP_RESET_CONN_L and a
+separate Bluetooth supply. The physical revision and monitor routing on
+this unit remain unverified. No matching voltage channel was identified
+in exposed Ubuntu hwmon metadata. A monitor label does not establish a
+readable or latched SMC key. Verify board and card revision, supply paths,
+power-on reset thresholds and dwell requirements before relying on an
+independent time history of card-side voltage and reset across shutdown.
+A reset line alone needs documented full-device scope. Power evidence
+would still leave separate drain, ownership and error gates.
+
+Run `python3 -B tools/pro112_power.py LOADED_JSON` with the original
+local capture. CPU pointer relocation can change the table-set digest.
+Review any changed snapshot before reuse. All 56 altered snapshots
+failed verification. The 153 Pro Python tests and attach and preservation
+host regressions passed.
+
+### D11 lost restores and stale observations · 21 December 2026
+
+From 334be3444 with main ed685b4dd reviewed. Hosted evidence only.
+**No in-place retry after possible D11 exposure.** PCI configuration
+restoration, a blank arena and matching register-window values cannot
+establish internal object integrity.
+
+The [private replay](../../tools/test_pro112_stage_cases.inc) exercised
+19 combinations of cuts and losses at pattern steps 32 through 38.
+Object selector 10000 uses +164 and +166. The driver saves both,
+exercises both patterns, writes the original halves at steps 33 and
+36 (completed request counts), then requests +18c and +120. It does
+not read the data halves again before the +15c boundary. Suppressing
+propagation of the low, high or both restoring stores left the same
+request and allocation counts as the control at each cut. All four
+final cases had 31 verified array stores. The three loss cases left
+changed contents. Two hypothetical stale pairs hid every loss.
+Those extra reads are observations of a saved simulation result only.
+
+The [public model](../../tools/test_pro112_restore.inc) varied six
+original pairs, nine combinations of attempted and lost lanes including
+a high-only negative control, and 16 stale masks over four reads.
+Of 864 schedules, 576 ended with changed contents and 108 of those
+passed a naive two-pair comparison. The stricter model accepted zero
+changed objects. Its 11 positive controls include writes lost when the
+previous pattern already equaled the original. This establishes contents
+under the assumptions below, never delivery of a particular store.
+The counts are synthetic coverage, not hardware failure rates.
+
+| Evidence | Decision |
+| --- | --- |
+| Transient abort before **any** possible store, ownership and containment intact, drained and newer barrier | Existing owner can request two fresh guarded samples. This exception ends at first exposure, including earlier clock or reset work. |
+| Both restores issued, known original, correct selector, stable exclusive ownership, fence, verified drain and two complete ordered pairs with independent acquisition evidence after the barrier in this attempt | Confirm the two words only. The model assumes witnesses unavailable on this unit. CPU return order and repeated equal values cannot supply them. |
+| Any interrupted or uncertain exposed attempt, even with confirmed object contents | Quarantine. Do not retry or repair in place. Require independent evidence of full device reset and fresh requalification. |
+| No proven warm reset route | Require verified device power removal and a fresh boot. Check the new reset epoch, link, PCI identity, fence, error baseline, drain and two fresh wrapper samples before considering another attempt. Stay blocked if any check fails. |
+
+Revalidated six archived reboot/poweroff pairs. RP03 device status was
+11 after reboot and 10 after poweroff (hex). Endpoint UE 8000 and CE
+2000 remained set in all 12. With these flags the existing strict RP03
+model rejects both paths even when given synthetic reset proof. This
+does not identify when an error occurred or prove a power cycle failed.
+A shutdown record alone cannot prove card power removal. Preserve the
+flags and the [native gate](macbookpro11-2-bcm4360-reset-trial.md).
+No native device operations, driver attachment or DMA.
+
+Run `make test-pro112-attach` for the public cases and the existing
+`test-pro112-attach-local` target with the pinned external dependencies
+for the private cases. The host replay, 148 Python tests and ASan/UBSan
+checks passed. The vendor object itself was uninstrumented. Next assess
+what independent evidence of endpoint power loss or reset the platform
+can actually supply, keeping the strict error policy in place.
+
+### BCM4360 GPIO, PMU and D11 failure comparison · 21 December 2026
+
+From ce86fdd62 with main ed685b4dd reviewed. Hosted arrays only.
+The [staged replay](../../tools/test_pro112_stages.inc) compares five
+cumulative store policies. Start with all stores rejected, then allow
+the matching ChipControl echo, add the two GPIO zeros at +058/+05c,
+add nine PMU requests and finally add 19 checked D11 pattern stores.
+Each allowed store is read back immediately from its array. Wrapper,
+clock, reset and queue stores remain denied. DMA callbacks are absent
+or fatal in the private harness.
+
+The [cases](../../tools/test_pro112_stage_cases.inc) use the same
+scripted read responses for all five policies. These include the
+two-halfword object model even when the adapter denies the register
+store. Each of 20 poll groups clears on its first sample. This isolates
+adapter policy from device side effects. No claim of hardware PMU,
+clock or reset completion follows.
+
+| Experiment | Result across five policies |
+| --- | --- |
+| 126 cuts around 87 pre-pattern and 38 pattern requests | All interruptions contained, ending before +15c |
+| 64 single-set and single-clear PMU inputs | +600 request equals input OR 0200 and both original halfwords restored |
+| Four corrupted and four denied pattern reads | Error 14 on all 40 runs, no driver restore before return |
+
+In 990 runs the adapter verified 7,012 array stores. Matched cases
+agreed on request order, callback and read counts, allocator peak,
+outstanding bytes, timers and scratch contents. Every run restored
+PCI selectors, verified the arena blank and rejected immediate retry.
+The injected stops use the timeout exit path and do not measure time.
+
+**The PCI cleanup result does not prove object restoration.** At 27
+of 126 cuts the simulated object differed from its original value.
+Six cuts left only one half changed. The interval starts at the first
+pattern store and ends with the second restoring store. The host
+records both words before erasing scratch. An interrupted physical
+operation in this interval would need independent recovery evidence.
+
+Run `make test-pro112-attach-local` with the existing external pin and
+verified sessions. It runs the new comparison separately from the
+existing private suite. The public Air accessor case runs under
+`make test-pro112-attach`. Both targets, the Air attach case, ROM and
+preservation checks and 148 Pro Python tests passed. ASan/UBSan passed
+for the current and ea36ed2a8 Air accessors, Pro public tests and staged
+host harness. The vendor object itself is uninstrumented.
+
+Next model lost restore stores and false
+readback matches in the isolated object model. Keep native attachment
+and DMA disabled.
+
+### ChipControl comparison and failure cleanup · 21 December 2026
+
+From 7bfedf405 with main ed685b4dd reviewed. Hosted tests only. The
+[Air accessor test](../../tools/test_pro112_air_access.c) exercised
+both the PR 676 source at ea36ed2a8 and the current source in RAM.
+During attach, the Air STA accessors accept aligned equal-value and
+changed-value stores at ChipCommon +0x28 and +0x58 within BAR0. They
+reject misalignment and outside addresses. Accessor permission cannot
+tell us which writes the Air made on hardware or authorize a Pro store.
+
+The [Pro harness](../../tools/test_pro112_attach.c) keeps the deny
+policy as the control. One private comparison allows only a matching
+32-bit +0x28 write to the array after the corresponding scan. Rebuilding
+the synthetic aperture on window selection now restores the pending
+ChipControl sample. Each subsequent read still has independent input.
+
+| Synthetic shadow | Matched pairs | Result with matching stores denied or allowed in RAM |
+| --- | ---: | --- |
+| Invalid fallback | 72 | Same 234, 220 and 64-word scans and error 1. Allowing all 216 stores removes the refusal. |
+| Valid R11 | 68 | Same single 234-word scan, next write +0x58 and error 14. First refusal moves from +0x28 to +0x58. |
+
+Changing the +0x28 policy alone did not change either driver result.
+No write side effects are simulated beyond the local array. Retain
+physical denial, including for a repeated value.
+
+The hosted STA path drops stale allocator, packet cache, mapping and
+saved jump state after unwind. The owner checks selector restoration,
+preserves outstanding counts, verifies the entire 4 MiB arena blank
+and blocks another attempt in a failed lifetime. A NULL attach result
+or interruption never gets a synthetic detach. Error 17 cleanup tests
+retain 1,536, 2,336 and 3,296 outstanding bytes respectively in the
+driver report even after erasure. This contains the leak in the host
+owner without claiming that the private driver freed those objects.
+
+Passed `make test-pro112-attach test-pro112-fullrom test-pro112-preserve`,
+Air `air61attach`, the pinned private replay, 148 Pro Python tests and
+public ASan/UBSan checks. Private inputs remain external. No native
+attachment, physical register writes, bus-master enable or DMA.
+Next compare the paired +0x28 results through the existing +0x58,
+PMU and D11 pattern replay with failure injection at each boundary.
+Keep the [native reset gate](macbookpro11-2-bcm4360-reset-trial.md) closed.
+
+### Air attach audit and Pro admission · 21 December 2026
+
+**Hosted replay only.** [Air6,1](macbookair6-1.md#internal-bcm4360-attach)
+records a 30,710 µs attach on release `00c08199bce266f9`. The recorded
+`3dc0d8d42` was unavailable. The PCI owner and STA adapter sources
+(`air_bcm4360.c`, `bcm4360_sta.c` and its header) match byte for byte
+between PR 676's pre-rebase `96a2d67c5` and `ea36ed2a8`. This verifies
+the implementation lineage only.
+
+The Air owner checks platform, unique endpoint, D0, timer and sole kernel
+root. It disables bus mastering, masks INTx, checks pending transactions,
+maps 520 pages, verifies chip and EROM, and gives attach a private arena
+without a master callback. The adapter translates legacy wrapper requests
+at ac to Gen2 selector 70. Attach queries GET_REVINFO and detaches.
+The owner restores selectors, unmaps and rechecks the fence. The Air
+reclaimed one timer with no outstanding allocations or callbacks. Its
+later radio preparation and packet paths are outside this comparison.
+
+| Check | Air6,1 | Pro11,2 |
+| --- | --- | --- |
+| Board | Mac-35C1E88140C3E6CF | Mac-3CBD00234E554E41 |
+| PCI | 03:00.0, 106b:0117 | 00:1c.2 → 02:00.0, 106b:0134 |
+| BAR0 / BAR2 | b0600000 / b0400000 | a0600000 / a0400000 |
+| Independent R11 check | No Pro requirement | 106b:0112 rev 2420, two identical 234-word images with CRC |
+| STA board and radio | 0117 rev 2205, PHY 11 rev 1, radio 42069000 | Unmeasured |
+
+Both have 14e4:43a0 rev 3 and D11 rev 42. The
+[Pro predicates](../../kernel/diagnostics/pro112_admission.h) require
+the fenced command, BARs, selectors, PCIe and inherited AER fields.
+RP03 device status may start at 10000e or 11000e and must remain
+unchanged. The host supplies a platform-match fixture. The hosted
+owner verifies the R11 scratch wipe and grants one adapter entry.
+It checks the PCI profile again after selector restoration and rejects
+DMA, power-up and writes. Public mock success uses an invented revision.
+Neither measured ID, the Air tuple nor the first driver reply can grant
+Pro acceptance. The existing private negative tests can still present
+invalid data directly to the isolated RAM adapter and must fail.
+
+`make test-pro112-attach test-pro112-fullrom test-pro112-preserve`,
+the Air `air61attach` host case, 148 Pro Python tests and the public
+ASan/UBSan run passed. Both RP03 variants rejected all 3,264 single-bit
+mutations in total. The 33 mock cases cover revision mismatch, detach
+drift, selector recovery, timeouts and leaks. The pinned private replay
+passed its expected failure checks, including 1,916 qualified negative
+cases and 138 invalid fixtures counted by the negative script helper.
+
+Run `python3 -B tools/pro112_admission.py build/tests/pro112-attach EROM_SESSION R11_SESSION RUN_PAIRS...`
+with the six ordered reboot/poweroff pairs used by `pro112_inherited.py`.
+All 12 PCI inventories matched when combined with separate EROM and R11
+receipts. This comparison reuses the verified selector snapshot and
+post-fence Command. It cannot establish simultaneous live state or
+reconstruct raw board data.
+
+Next compare the Air's actual register permissions and attach failure
+cleanup against the Pro's first refused ChipControl operation in RAM.
+Keep the [native reset gate](macbookpro11-2-bcm4360-reset-trial.md)
+closed. No hardware operations, AER clears, native attach or DMA.
+
+### D11 propagation and reset reassertion · 21 December 2026
+
+**Native trial remains blocked.** See the [trial criteria and recovery
+requirements](macbookpro11-2-bcm4360-reset-trial.md). A forced-clock
+stop requires a qualified exit even if the proposal never runs the MAC.
+
+Run `make test-pro112-preserve`. Both phases are isolated fixtures.
+With 30,012 release schedules the model compared internal delay, feedback
+delay and a command latch. The first two produced identical monotone
+observations at equal delay. A latch could report two lows even for
+a stuck core. No CPU cache fault is required for that hypothetical case.
+
+The 462 initially released assertion schedules vary wrapper delivery
+0–20 µs and internal delay 0–21 µs. A command latch can hide 189 core
+holds shorter than the modeled 10 µs. In 197 other schedules release
+was issued at or before core assertion, so command ordering is unresolved.
+
+The 16,368 rebound schedules use 0 or 10 µs feedback lag, 0–10 µs from
+the last read to decision, onset 1–31 µs after core release and widths
+1–11 µs or persistent. Of these, 3,300 were detected at confirmation,
+7,260 began by the decision without detection (2,770 still asserted),
+and 5,808 began later. With instantaneous feedback, truthful lows at
+0 and 10 µs can precede reassertion at 11 µs. The trace-only branch
+would issue the run store. Containment blocked it in every case.
+
+These counts describe synthetic schedules only. No silicon timing or
+failure rate was measured. ASan, UBSan, 148 Python tests, the exact
+kernel audit and the 12-session archive replay passed. No hardware
+access, driver attachment, DMA, installation or boot change.
+
+### BCM4360 MMIO freshness audit · 21 December 2026
+
+**No ordinary compiler or CPU cache replay mechanism identified.**
+Repeated false lows remain a fault injection assumption. The passive
+captures cannot measure their probability. Keep native reset blocked.
+
+Reproduced on the exact 7ccbe2b38c84a70f kernel (313e3ea72) from the
+warm and cold qualifications. Run `python3 -B tools/pro112_mmio.py ELF
+RECEIPT_JSON REBOOT_DIRECTORY POWEROFF_DIRECTORY` with GNU objdump. The
+auditor pins the image digest and checks selected instruction patterns,
+offset data and archived receipts. It does not execute the ELF or trace
+PCIe traffic. The checks are specific to this build.
+
+- At that revision, kernel/diagnostics/pro112_barmap.c excludes existing
+  kernel BAR aliases, verifies the sole root and exact leaves, invalidates
+  translations and requires PAT index 3 and effective type UC via
+  x86_cache_range. Read-only NX leaves use PCD and PWT. BAR0 low dword
+  0xa0600004 has prefetch clear. A pre-set Accessed bit is no read receipt.
+- pro112_d11state.inc uses the secondary 4 KiB slice. The guard rechecks
+  mapping, cache, fence and WIN2 (+0x70 = 0x18101000). RESETCTRL is BAR0
+  +0x1800, physical 0xa0601800, wrapper 0x18101800. RESETSTATUS is a
+  different dword at +0x1804. Sampled selectors cannot exclude a concurrent
+  transient change. Endpoint Device Control 0x3c10 enables relaxed ordering
+  and no-snoop capabilities. These bits do not identify transaction
+  attributes on the host read or override the checked CPU mapping.
+- Each fixed_read uses a compiler memory clobber, LFENCE and a volatile
+  aligned 32-bit load. The ELF has five direct sites followed by an indexed
+  five-iteration pass with the same offsets. The first result is used for
+  comparison. A fresh load does not establish wrapper state propagation.
+  LFENCE is not a posted-write acknowledgement. The private STA adapter
+  and its host fixture are separate paths and were not exercised.
+- The passive clock probe requires RESETCTRL 1 on both passes. Both zero
+  and drift fail this profile. Stable high readings are consistent with
+  the initial state. Neither boot has a post-write or post-release sample.
+
+In 2,004 host cases across both phases, repeating the last RESETCTRL high
+for 1–501 polls delayed confirmation or timed out. A continuously stuck
+high never passed. A false low followed by one repeat, or a genuine low
+followed by reassertion hidden by one repeat, can fool the trace-only
+policy. No such event was observed on this Mac. Preserve independent
+containment. Next address wrapper propagation and reassertion assumptions
+separately from CPU caching, including the interval after the final sample.
+
+Host D11 and preservation targets, 148 Python tests, ASan and UBSan passed.
+No physical device access, driver attachment or DMA.
+
+### D11 release evidence and containment · 21 December 2026
+
+**No independent release observation qualified before IOCTL 5.** Keep
+native initialization blocked. Four complete passive sessions across
+da65a2ac574c9635, cd0b12ba3e20b20c and 7ccbe2b38c84a70f matched their
+verified receipts. Excluded an earlier failed single-load capture.
+All eight passes had RESETCTRL 1 between RESETSTATUS zeros and IOST
+0x1008. Zero status is compatible with asserted reset. IOCTL was zero
+where sampled. These archives contain no wrapper release.
+
+The saved [BCM4360 core check](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/chip/si.c#L462-L471),
+[Linux BCMA](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/core.c#L31-L40)
+and [brcmfmac](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c#L264-L278)
+all reuse RESETCTRL and require clock enable without force. IOCTL 7
+fails this predicate even after a genuine release. At IOCTL 5 a stale
+low can pass. No separate release indication is documented in the saved
+IOST or reset ID definitions. Neither a fresh software ticket nor unchanged
+PCI error flags establish delivery. No additional register was probed.
+
+Run `make test-pro112-preserve`. The public host test distinguishes a
+trace-only experiment from containment. With an assumed qualified owner,
+11,960 pairs across two isolated phase fixtures had equal observed reset
+levels and timing despite opposite underlying states. The fault case
+assumes two stale low responses after a lost release. It illustrates a
+limit of those observations without estimating the likelihood on silicon.
+
+Containment stops both cases before issuing IOCTL 5. No second release,
+compensating write or continuation. The simulated owner remains in
+NEED_RESET after exposure, even across request teardown. Clean late
+samples, retries, old epochs and unverified power cycles cannot restore
+eligibility. Only synthetic external full-reset evidence in a new epoch
+and two fresh fenced, drained baseline samples requalified the fixture.
+No actual reset mechanism or guarantee of physical quiescence follows.
+
+Both sanitizers, 145 Python tests and the 12-session PCI replay passed.
+No native changes, physical access, attachment or DMA. Next review the
+actual read path for possible stale-value sources and the guarantees it
+can provide before treating correlated stale lows as a hardware failure
+mode. Keep the explicit refusal while the evidence is incomplete.
+
+### Post-readback hold results · 21 December 2026
+
+**Keep native reset blocked.** The host-only experiment retains the 10 µs
+issue wait and adds 10 µs from the first high read to a second high read.
+Both reads must succeed with fresh tickets. After the idle check, issue
+release once and poll at 10 µs intervals for up to 5000 µs for the first
+low. Confirm low again 10 µs later. A rebound stops the attempt. The
+6000 µs phase deadline includes delivery, oversleep, confirmation and
+the final 1 µs settle. These are experimental budgets, not device limits.
+
+With ordered delivery, truthful reads and a stable level the model kept
+reset asserted for at least 10 µs after readback. Earliest finish was
+31 µs. At 979 µs assertion latency and 5000 µs release latency it finished
+exactly at 6000 µs. One extra µs during the hold stopped the sequence
+before the run store. No timeout reissues release.
+
+- Phase one starts high. Dropping the assertion can still look successful.
+  Phase two starts low and rejects loss unless both reads falsely report high.
+- A 1 µs low excursion between high observations escaped detection.
+- A stuck release failed on timeout. A single stale low followed by a high
+  stopped the attempt. Two stale lows could permit the synthetic run store
+  while reset remained asserted. Fresh software tickets cannot detect this.
+
+Run `make test-pro112-preserve`. Both phases passed 24,008 timing sweep
+cases plus targeted faults. ASan, UBSan and 145 Python tests passed.
+All 12 archived comparisons were unchanged. No shared guard changes,
+driver attachment, physical writes or DMA. Before native use, establish
+independent evidence of reset completion and safe containment on stale
+release. Additional time alone cannot supply either.
+
+### D11 rev 42 reset implementation review · 21 December 2026
+
+**Keep both assertions in the reference sequence.** No native reset is
+qualified. The available documentation confirms register locations and
+software behavior. I found no BCM4360 rev 3 hardware specification for
+same-level assertion side effects, a required edge or minimum reset time.
+
+- The [rev 42 MAC caller](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/mac/bmac_clk.c#L293-L320)
+  passes PHY clock enable (4) through the [MAC adapter](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/core/env_mac.c#L37-L40).
+  With no other flags the [wrapper reset](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/chip/si.c#L538-L590)
+  produces IOCTL 7, RESET 1, a 10 µs delay, release while reset reads
+  asserted, IOCTL 5 and a 1 µs delay. Disable has an already-asserted
+  shortcut. Reset does not. The [reconstruction notes](https://github.com/xZinio/bcm4360/blob/6a58d4ea39b5b1fff775aa6dfd98a6394743edd5/docs/re/spec/chip.md#L435-L466)
+  and implementation share provenance. They agree with the saved STA
+  request order but cannot independently prove silicon requirements.
+  Keep the stricter host guard on stale reads, timeouts and failed release.
+- [Linux BCMA](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/core.c#L42-L76)
+  and [brcmfmac](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c#L350-L384)
+  can skip assertion during disable, before configuring forced clocks.
+  [Broadcom DHD](https://android.googlesource.com/kernel/common/+/4f750cefc34ed7fc0ba4ef8b72d28b7924c24c6e/drivers/net/wireless/bcmdhd/aiutils.c#878)
+  asserts before forcing clocks. None establishes this card's behavior.
+- [Agent definitions](https://android.googlesource.com/kernel/common/+/4f750cefc34ed7fc0ba4ef8b72d28b7924c24c6e/drivers/net/wireless/bcmdhd/include/aidmp.h#311)
+  and [Linux definitions](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L28-L43)
+  agree on wrapper offsets 0x408, 0x800 and 0x804. The names RESETREADID
+  and RESETWRITEID do not establish a completion counter or safe access.
+  The [rev 42 b43 RFC](https://lists.openwall.net/linux-kernel/2026/11/12/3238)
+  changes PHY reset via IOCTL, a separate operation from wrapper RESETCTRL.
+
+Run `make test-pro112-preserve`. The new host timing test sweeps delivery
+lags 0–6001 µs in each phase. It assumes ordered reads and zero other
+latency. With 10 µs lag the modeled assertion can arrive just as the
+software wait ends. The lower bound on time from delivery to release is
+then zero, even with matching readback. This says nothing about actual
+pulse duration on this unit, especially if reset was high at entry.
+The guard counts the final 1 µs delay against its 6000 µs phase deadline.
+A late finish still fails after the last store. No recovery is implied.
+
+12,004 delivery cases, aggregate deadline tests, 145 Python tests and
+ASan/UBSan passed. All twelve archive results reproduced. No imported
+driver execution, device access, attachment or DMA. Next compare a bounded
+post-readback hold in RAM including stale levels, lost assertion and late
+release. Keep the distinction between time at a level and proof of delivery.
+
+### Initial D11 assertion decision · 21 December 2026
+
+**Retain the first RESET=1 in the reference sequence.** No native write
+is qualified. The two wrapper sessions show reset asserted with IOCTL 0.
+They contain no observations after IOCTL 7. Local Linux bcma_regs.h
+identifies CLK, FGC and RESET but does not specify the effects of rewriting
+RESET while clocks are forced. The recorded driver request sequence in
+test_pro112_d11_replay.inc asserts after forcing clocks in both phases.
+
+`make test-pro112-preserve` compares keeping, dropping, omitting and replacing
+the first assertion with an extra read. Literal omission retains the normal
+RESET read and STATUS poll. The second phase always asserts. Hidden delivery
+history is assessed separately from the values visible to the guard.
+For the synthetic case where forcing clocks leaves reset asserted, the
+following outcomes describe the first phase only.
+
+| Assumed requirement | Delivered assertion | Dropped or omitted | Extra read instead |
+| --- | --- | --- | --- |
+| Reset high before release | Pass | Pass | Pass |
+| Assertion write received under forced clocks | Pass | Fail | Fail |
+| New rising edge under forced clocks | Fail | Fail | Fail |
+
+The aligned values agree across these cases. If forcing clocks instead
+releases reset, a delivered assertion restores it and both omission paths
+stop on a truthful reset read. One stale high value defeats literal omission.
+An extra read detects a single stale value but two stale highs defeat it.
+These are counterexamples in RAM, not measured device behavior.
+
+Both RP03 fixtures passed 175,104 alternative profile fault cases, 220
+invalid or late requests and 28 dropped remaining stores in aggregate.
+All 12 archived receipts reproduced the previous comparison. ASan, UBSan
+and 145 Pro11,2 Python tests passed. No change to the shared guard, driver
+or kernel. No device access or DMA.
+
+Next seek revision-specific reset semantics for the D11 rev 42 wrapper,
+especially whether forcing clocks preserves reset and whether a write or
+edge is required. Do not infer either from another matching static sample.
+Keep containment, independent completion and ownership prerequisites.
+
+### BCM4360 transaction completion limits · 21 December 2026
+
+Replayed the same 12 archived sessions with `tools/pro112_inherited.py`.
+Command changed from 0x0006 to 0x0402 and held through the exit check.
+Transactions Pending was clear on poll one in all 12. The hold samples
+were 20,090–20,107 µs apart. This establishes the observed configuration
+change only. Neither the delay nor the pending bit proves posted-write
+retirement or engine idle. Both wrapper sessions had ten loads and zero
+MMIO stores. The inherited AER header has no demonstrated freshness.
+
+`make test-pro112-preserve` now separates local issue, synthetic delivery
+and same-register readback. A STATUS poll cannot confirm a RESET store.
+Both RP03 profiles produced the following results in RAM.
+
+- Seven of eight stores changed the last observed value. Losing any one of
+  those seven stopped the ordinary replay. The first RESET=1 repeats the
+  captured asserted state. Dropping it produced identical observations,
+  even with ideal independent access to the modeled state. A policy requiring
+  a transition stops before posting that assertion.
+- A synthetic echo of the requested value hid six of eight dropped stores
+  per profile. The next phase caught the other two by reading RESET and
+  CTL again. An ideal independent state check caught all seven changed-value
+  drops per profile. No such independent channel is established on hardware.
+- Lost, stale and late read responses all stopped the attempt. Across 58
+  checkpoints, 522 individual reassertions of already-set status bits produced
+  identical traces. All 58 newly set RP03 CED injections stopped the cold
+  profile. These are individual bit tests with the other observations held
+  fixed. They do not predict which indications a real fault would combine.
+
+145 Pro11,2 Python tests passed, plus the host replay with ASan and UBSan.
+Keep native initialization blocked and inherited flags intact. Next review
+whether the first assertion has required side effects or can be omitted
+under verified reset conditions. Model both possibilities before changing
+the sequence. Neither option proves the absence of repeated errors.
+
+### RP03 and inherited errors during offline initialization · 21 December 2026
+
+Run `python3 -B tools/pro112_inherited.py` with six pairs of archived run
+directories in RELEASES order, reboot first in each pair. All 12 sessions
+passed capture, transition, fence and recovery checks. Across the two
+35-dword passes per boot, only RP03 +0x48 differed. Reboot gave 0x0011000e
+six times and poweroff gave 0x0010000e six times. Per Linux pci_regs.h the
+upper half retains AUX Power Detected and varies only in Correctable Error
+Detected. Correctable reporting in Device Control was disabled in both.
+All four EFI pairs already show the split before Limine. Neither scan
+boundary showed a change. RP03 +0x100 returned zero. These observations
+cannot locate the event or distinguish retention from a new occurrence.
+
+Endpoint UE 0x8000 and masked CE 0x2000 persisted in both groups. All three
+pairs with fenced headers match all four words. Both pairs with early
+headers also match at EFI with selector 0x18001000. Preserve all flags.
+A repeated event on a sticky bit can leave an identical snapshot.
+
+`make test-pro112-preserve` combines the measured initial wrapper state and
+later PCI observations in a synthetic fixture. Archives alone fail admission.
+Only with simulated ownership, reset evidence and drain does either baseline
+complete two clock/reset phases (28 requests including eight RAM stores).
+The model stops before MAC access. No PCI stores, flag clearing, driver or
+DMA. Each of 89,088 single-bit changes across 58 checkpoints and 112 late or
+invalid operations stopped the attempt without retry. ASan and UBSan passed,
+as did 144 Pro11,2 Python tests. These checkpoints are model observations,
+not additional hardware samples. Next test independent completion evidence
+for posted writes and same-bit recurrence offline before considering native
+initialization. Keep native attachment blocked.
+
+### Cold and warm ACPI and BCM4360 comparison · 21 December 2026
+
+Ubuntu reached poweroff.target before the cold run of 6e16d02b5a964d92.
+On each boot the two walks matched byte for byte across 21 objects
+(60,342 bytes). XSDT and RSDT pointed to the same 16 children. Neither
+listed HEST. The logged signatures, addresses, order and lengths matched
+across boots. The logs do not contain all table bytes for cross-boot comparison.
+
+The BCM4360 endpoint status, BAR0, D11 selector and all four AER header
+words matched across boots and between EFI and the fenced capture.
+The candidate write still covers BAR0 +0x43c and +0x43d. RP03 Device
+Status was 0x0010 cold and 0x0011 warm. Neither header freshness nor
+exclusive ownership follows from this repeat. Keep clearing disabled.
+
+The single Command fence held through exit. No driver attachment or
+DMA grant. Four snapshots verified, all 396 prior files unchanged.
+Ubuntu verified PCI recovery, clean exFAT, unchanged GRUB and no
+pending boot selection.
+
+### Native ACPI roots agree, no HEST · 21 December 2026
+
+Warm reboot 6e16d02b5a964d92 (12ce690bc) passed. Both native walks
+matched across 21 objects and 60,342 bytes per pass. XSDT and RSDT
+referenced the same 16 children. Neither advertised HEST. The FADT
+references to FACS and DSDT also validated. The extra 100-byte RSDT
+at 0x7ad8e0fc accounts for the difference from the reconstruction.
+All other logged signatures, addresses and lengths matched in order.
+
+This establishes absence of a static HEST declaration at the observed
+boot checkpoint. It does not establish exclusive AER ownership or rule
+out independent firmware handling. Keep native clearing disabled.
+Next compare the same image after poweroff, including both root sets
+and the earlier PCI observations. The PCIe service gaps remain open.
+
+The existing single BCM4360 Command fence held through exit. No driver
+attachment, DMA grant, AML evaluation or AER acknowledgement by this
+probe. All four snapshots matched archive replay and 392 prior files
+were unchanged. Ubuntu verified PCI recovery, clean exFAT, unchanged
+GRUB and no pending one-shot entry.
+
+### Native root inventory scope · 21 December 2026
+
+From f52da91a3, main ed685b4dd reviewed. Dedicated Pro11,2 diagnostic
+only. Walk both advertised ACPI roots twice under the existing Wi-Fi
+fence. Compare every table byte and report HEST presence or refusal.
+Touch the fence hook, diagnostic build/selection and host tests. Keep
+EFI, recovery, companion pins and ordinary boot unchanged.
+
+### Offline ACPI enumeration and HEST results · 21 December 2026
+
+Both preceding Ubuntu journals produced the same **synthetic** RSDP and
+XSDT walk. The 16 static slots plus DSDT and FACS reached all 18 saved
+files once. The journal supplies locations and ordering for the model.
+The original root bytes and pointer order are unverified. The three
+dynamic CPU SSDTs remain outside the static walk. No HEST was observed.
+**Firmware-first handling remains unresolved.** No Apple exception,
+native status clearing, driver attachment or DMA grant follows.
+
+`tools/pro112_hest.py` accepts immutable table images indexed by address
+in memory. It checks both RSDP checksums where applicable, every advertised
+root, slot divisibility, duplicate and conflicting references, table
+ranges, checksums and both pointer widths in the Pro FADT. FACS has no
+SDT checksum. The strict model refuses disagreement between RSDT and
+XSDT child sets, missing images and unvisited images. Bounds are 128
+slots, 1 MiB per table, 8 MiB total and 256 HEST sources. These are
+fixture limits. No partial result qualifies as a complete walk.
+
+The HEST revision 1 decoder follows ACPICA actbl1.h. It handles types
+0–2 and 6–11, variable machine-check banks, global and specific PCIe
+sources, segment and BDF, AER fields, and generic source relationships.
+It reports disabled, overlapping, firmware-first and GHES-assist flags
+separately. A global bridge descriptor does not identify the endpoint.
+Unknown types or ambiguous IDs stop decoding. Register descriptors are
+data only. The parser never follows status blocks or acknowledgment
+addresses. Structural decoding does not validate firmware behavior.
+
+Run `python3 tools/pro112_hest.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG`,
+`python3 tools/pro112_hest.py --hest HEST.dat` or
+`python3 -m unittest discover -s tools -p 'test_pro112_hest.py'`.
+Tests reached a synthetic HEST in slot 128, rejected each missing image
+and 344 rechecksummed root mutations, and checked all source truncations.
+An independent local iASL template with corrected count and unique IDs
+decoded eight sources. The physical laptop supplied no HEST fixture.
+
+Next qualify a bounded read-only native root inventory using the firmware
+memory map, including address coverage, explicit failure receipts and
+two matching complete reads. Preserve the existing fence and avoid AML,
+status blocks and all device writes. The PCIe service gaps remain separate.
+### ACPI root and HEST model scope · 21 December 2026
+
+From 99cd144b5, main ed685b4dd reviewed. Add Pro11,2 offline root
+enumeration, HEST decoding and negative fixtures in tools plus this
+record. Reconstruct missing root bytes only in RAM. No native changes,
+companion updates, firmware calls or device access.
+
+### PCIe service and firmware-first findings · 21 December 2026
+
+**Decline an Apple ownership override for this profile.** Keep the
+existing observer and fence boundaries. Do not advertise the synthetic
+0x17 support mask, run PCI0 AML, clear inherited status or attach based
+on these archives. The Linux Apple policy skips negotiation on a system
+with its own PCIe service stack. A matching model and Ubuntu message
+cannot supply the missing SrvrOS services. A platform exception would
+need both an explicit authority basis and independent service evidence.
+
+The warm and cold sessions of 53e79b39ab4daa8f used e469ea8c1. Kernel
+and boot sources were unchanged through f7b854da5. The host audit pins
+the release manifest and kernel, checks reviewed symbols, verifies both
+sets of four snapshots and replays the PCI and fence evidence. Service
+gaps below are source-review conclusions for that image. Symbol names
+alone cannot prove service coverage.
+
+| Area | Evidence and limit |
+|---|---|
+| Extended configuration | Checked ECAM adoption and diagnostic reads on bus 02. Conventional writes take eight-bit offsets. The live uACPI probe denies PCI stores in `ports/srvros/uacpi/kernel/probe.c`. |
+| Link management | Link Control 0x0043 on RP03 and 0x0143 on the endpoint. Both have ASPM bits 3 and only the endpoint has CLKREQ enabled. No demonstrated SrvrOS ASPM or clock power transition and restoration policy. |
+| Interrupts | Both MSI enables clear. The reviewed IRQ dispatcher handles 16 line vectors and IOAPIC routing. No demonstrated PCI MSI allocation, programming, delivery and teardown for this path. |
+| Error handling | Device Control reporting bits 0xe on RP03 and zero on the endpoint. RP03 returned zero at +0x100. Endpoint AER was present. The observer in `kernel/diagnostics/pro112_aer.c` samples status without providing root notification, attribution, acknowledgement or recovery. Root AER elsewhere was not established. |
+
+The 18 saved ACPI files include FACS and DSDT plus 16 entries consistent
+with the XSDT length in both preceding Ubuntu journals. Each journal
+adds three dynamic CPU SSDTs. Neither inventory shows HEST. No GHES
+or other firmware-first claim was observed in the reviewed extracts.
+FADT boot architecture 0x0001 sets neither No MSI nor No ASPM. These
+are negative observations. The raw XSDT pointers were not captured,
+the file capture skips dynamic subdirectories, and the native logs
+do not attest to a complete firmware error-source inventory.
+`kernel/src/acpi.c` remembers up to 32 tables and skips failed child
+checksums. Generic enumeration alone cannot prove absence of HEST or
+exclude independent firmware handling.
+
+Next model a checked, complete native root-table inventory offline,
+including missed or invalid children, HEST global and route-specific
+PCIe sources, generic hardware error sources and unknown source types.
+Even a complete inventory without HEST would leave the service gaps.
+
+Run `python3 tools/pro112_services.py ARCHIVE PAYLOAD WARM_RUN COLD_RUN`.
+ARCHIVE holds the saved acpi directory and two kernel journal extracts
+in cat format named by the preceding boot IDs without hyphens plus .log.
+The checks require the ACPI inventory, dynamic load markers, bridge
+ownership message and any firmware error handling messages.
+Run `python3 -m unittest discover -s tools -p 'test_pro112_services.py'`.
+### PCIe service and firmware-first audit scope · 21 December 2026
+
+From f7b854da5, main ed685b4dd reviewed. Compare saved firmware, both
+boot pairs, linked diagnostic and current kernel sources against the
+Apple ownership hypothesis. Host checks and documentation only. No
+native, shared subsystem or dependency changes.
+
+### Per-boot PCI0 decision and bounded RAM ECAM simulation · 21 December 2026
+
+**Both real archives remain denied.** The Ubuntu wording “OS assumes
+control of” matches the [Linux Apple special case](https://github.com/torvalds/linux/blob/master/drivers/acpi/pci_root.c#L526-L536),
+which can bypass PCI0 negotiation entirely. Neither that message nor an
+echoed control mask supplies a current SrvrOS grant.
+
+The offline fixture uses the [Linux support baseline](https://github.com/torvalds/linux/blob/master/drivers/acpi/pci_root.c#L34-L37)
+as a synthetic policy. Mask 0x17 assumes extended configuration, ASPM,
+clock power management and MSI. These capabilities, exclusive servicing
+and absence of firmware-first handling still need independent evidence.
+The model requires completed query then request responses for this same
+boot and bridge, revision 1, three DWORDs, exact AER and PCIe capability
+control (0x18), no error and no OSCC change. It pairs isolated ACPICA
+outputs in Python. This cannot demonstrate a live firmware transition.
+
+Across the two RP03 profiles, four hypothetical non-Darwin cases reached
+both RAM operations. Eight Darwin cases stopped on a UUID error or OSCC
+change. The fixture checks the unique adopted window, saved evidence,
+Command fence and endpoint and upstream profiles on both operations and
+through exit. Only two ordered 32-bit endpoint masks are accepted,
+0x2000 at 0xe0200110 then 0x8000 at 0xe0200104. RAM readback follows
+each. Uncertain completion terminates the sequence without retry. A
+same-bit race can still be invisible. No physical ECAM writer exists in
+the model. No live AML execution or change to the boot image.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro112_ownership.py'`
+and `python3 tools/pro112_ownership.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG WARM_SESSION COLD_SESSION`.
+The tests sweep both 16-bit offset spaces and every single-bit change
+in both 12-byte responses. Next audit actual SrvrOS service capabilities
+and firmware-first evidence before choosing any native ownership policy.
+### Offline ownership and ECAM simulation scope · 21 December 2026
+
+From c86b1982a, main ed685b4dd reviewed. Limit work to Pro11,2 host
+models, fixtures and this record. Bind synthetic PCI0 negotiation to
+one boot and test a restricted RAM-only endpoint status clear against
+the paired archives. No native changes, hardware access or pin changes.
+
+### PCI0 ownership and BCM4360 configuration review · 21 December 2026
+
+**Keep native AER clearing disabled.** The two preceding Ubuntu journals
+report that PNP0A08:00 assumed AER and PCIeCapability control. The platform
+support mask is separate. Neither Linux boot establishes a SrvrOS grant.
+No PCI0 negotiation or returned control/status record was found in the
+reviewed SrvrOS path. A bus-master fence does not transfer AER ownership.
+
+The archived Apple DSDT defines the serialized PCI host bridge `_OSC`.
+SSDT5 supplies DTBP via P0P2.LDIS. The processor methods in SSDT9 have
+different scope. With the host UUID, revision 1, three DWORDs and
+synthetic support DWORD zero, the isolated ACPICA fixture exercised
+24 query/request combinations. It substitutes RAM for the GNVS fields
+and P0P2 link bit. It never runs the firmware initializers.
+
+* For OSYS 0x07dc both AER (0x08) and capability control (0x10) pass
+  through. DTBP can strip PME (0x04). An echoed mask alone proves little.
+* For OSYS 0x2710 (Darwin), NEXP zero returns the UUID error bit even
+  though the request bits remain in the buffer. With NEXP set the
+  method assigns OSCC even on a query. The method also assigns SUPP
+  and CTRL before branching. A live query cannot be treated as read-only.
+
+MCFG segment zero spans buses 00–9b. Ubuntu flags partial bridge
+coverage, but bus 02 lies inside it. Both archived native runs adopted
+the checked ECAM window once. EFI uses PCI I/O configuration reads.
+In the kernel, endpoint 02:00.0 maps to 0xe0200000, so the AER status
+DWORDs are at 0xe0200104 and 0xe0200110. The diagnostic extended reader
+requires a unique mapped match, segment zero and aligned offsets
+0x100–0xffc. It has no CF8 fallback. Callers still need identity,
+route and value checks. The conventional write APIs use eight-bit
+offsets. Narrowing would alias Command/Status (0x04) and BAR0 (0x10).
+There is no corresponding public extended writer. The existing
+16-bit Command fence is a separate operation.
+
+Next model an explicit per-boot ownership decision with the real support
+bits, control dependencies, rejected and partial returns, and competing
+firmware ownership. Keep the default denial and avoid live AML execution.
+A future extended access design needs an independent review.
+
+Offline reproduction with ACPICA tools and a saved journal in cat format:
+
+```sh
+python3 tools/pro112_osc.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG
+python3 -m unittest discover -s tools -p 'test_pro112_osc.py'
+mkdir -p build/tests
+cc -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+  -I kernel/include -I shared/include tools/test_pro112_osc_pci.c \
+  -Wl,--gc-sections -o build/tests/pro112-osc-pci
+build/tests/pro112-osc-pci
+```
+
+The host test executed the actual PCI reader against RAM over all
+65,536 offsets with port I/O trapped. Optimized and UBSan runs passed.
+### Offline PCI ownership review scope · 21 December 2026
+
+From 4a5e76ebe, main ed685b4dd reviewed. Inspect archived Pro11,2
+PCI0 AML, Ubuntu journal and MCFG against the diagnostic PCI path.
+Limit work to host fixtures, evidence checks and this record. No native
+changes, hardware calls, attachment, DMA or companion changes.
+
+### Offline BCM4360 selective clearing result · 21 December 2026
+
+Both 53e79b39ab4daa8f archives qualify as historical inputs. Neither
+establishes exclusive AER ownership or engine idle. **No native clear
+is qualified.** The default model refuses both. The alternative assumes
+exclusive ownership in memory and samples a synthetic fenced state.
+See the [Linux AER ownership and status handling](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/aer.c)
+and [PCI register definitions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h).
+
+The model retains the original four words and checks the exact profile
+before and after each simulated operation. It applies only the endpoint
+Advisory Non-Fatal bit (0x2000 at 0x110), then the nonfatal Completer
+Abort bit (0x8000 at 0x104), both as 32-bit write-one-to-clear masks.
+This order preserves the first-error record if the first readback fails.
+It is a hypothesis for testing. No mask, severity, control, Command,
+PCI Status, Device Status or RP03 field is cleared. In particular, the
+endpoint Signaled Target Abort and Non-Fatal Error Detected summaries
+can remain set even when both modeled AER bits are zero.
+
+After the abort clears, stored header contents and the first-error
+pointer cannot date an event. The model accepts retained or retired
+contents, guards the other control bits, and stops at the first failed
+sample, unexpected change, reassertion or uncertain completion. There
+is no retry or rollback of lost evidence. Hold and exit are discrete
+samples with no claim about intervening time. A different racing bit
+survives. Another occurrence of the same pending bit can coalesce and
+be lost. A later zero cannot rule it out.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro112_aer_clear.py'`
+and `python3 tools/pro112_aer_clear.py ARCHIVED_SESSION`. Both RP03
+profiles passed. Eight corrupted archive copies were rejected locally.
+Next review archived ACPI ownership evidence and the actual PCI
+configuration access path before considering any physical clear.
+The existing native fence verifier requires unchanged inherited status.
+
+### Offline inherited error clearing scope · 21 December 2026
+
+From 30acf99df, main ed685b4dd reviewed. Limit changes to a Pro11,2
+Python model, tests and this record. Replay the paired EFI archives,
+simulate selective write-one-to-clear behavior and inject failures under
+the observed fence. No hardware backend, native change or companion change.
+
+### BCM4360 cold and warm EFI comparison · 21 December 2026
+
+Ubuntu reached poweroff.target before the cold repeat of 53e79b39ab4daa8f.
+Both boots used the same qualified image. All six pre-Limine selector
+reads returned D11 (0x18001000). All eight four-word headers matched
+across EFI and the fenced kernel. BAR0 and endpoint AER status matched.
+RP03 Device Status was 0x0010 cold and 0x0011 warm.
+
+The candidate two-byte write to BAR0 +0x43c was already logged at both
+EFI checkpoints. Poweroff alone cannot establish that the endpoint lost
+power or distinguish a retained record from a recurring transaction.
+The selector at transaction time remains unknown. Do not replay the write.
+
+EFI inherited Command 0x0006. The kernel fence held at 0x0402 through
+exit. No STA attachment or DMA grant. All four cold snapshots matched
+archive replay. All 388 prior files survived unchanged. Ubuntu verified
+PCI recovery, clean exFAT, unchanged GRUB and no pending boot selection.
+
+### BCM4360 header present before Limine · 21 December 2026
+
+Warm reboot 53e79b39ab4daa8f (e469ea8c1) passed. Before Limine the
+primary BAR0 selector read 0x18001000 (D11) before, between and after
+two AER header samples. Both matched both fenced kernel copies across
+all four words. Completer Abort and Advisory Non-Fatal were already set.
+The candidate Memory Write from requester 00:00.0 covers BAR0 bytes
++0x43c and +0x43d. This establishes the checkpoint window only. The
+event-time selector, writer, data and age of the header remain unknown.
+Do not replay the write. Repeat the paired observation after poweroff
+to compare against this warm boot.
+
+EFI inherited Command 0x0006 and performed only PCI configuration reads.
+The kernel switched Command once to 0x0402 and verified it through exit.
+No driver attachment, DMA grant, BAR access, selector write or error
+clearing. Both workspace VM cases and offline fault tests passed. All
+four native snapshots matched archive replay and 384 prior files were
+unchanged. Ubuntu verified PCI recovery, clean exFAT, unchanged GRUB
+and no pending boot selection.
+
+### Pre-Limine BCM4360 header and selector scope · 21 December 2026
+
+From 449b5fb56, reviewed main ed685b4dd, unchanged companion pins.
+Extend only a dedicated EFI observer and its RAM importer, trial selection
+and offline checks. Bracket two endpoint AER header reads with primary
+selector samples and compare to the kernel capture after the PCI fence.
+No attachment, DMA grant, BAR access, selector write or error clearing.
+
+### BCM4360 cold and warm AER headers match · 21 December 2026
+
+The cold repeat and warm run used the same qualified d4820ad610024399
+image (6a5d6be89). Ubuntu recorded poweroff.target before the cold run.
+Two prior poweroffs yielded no new USB sessions and remain inconclusive.
+
+Both copies on each successful boot matched across all four header words.
+BAR0 was identical. Both decoded as a Memory Write from requester 00:00.0
+covering bytes +0x43c and +0x43d relative to the observed BAR0. RP03 Device
+Status was 0x0010 cold and 0x0011 warm. Endpoint status remained 0x0012,
+with Completer Abort and Advisory Non-Fatal already visible in EFI.
+
+If the primary window selected D11 revision 42 at the time of the request,
+the [Broadcom AC layout](https://github.com/RMerl/asuswrt-merlin/blob/master/release/src-rt-6.x.4708/include/d11.h#L240-L275)
+places the 16-bit receive queue 1 buffer end pointer (rcv_bm_ep_q1) there.
+The legacy layout labels the same offset rcmta_size. Offline review of
+the pinned STA 6.30.223.271 object found no direct +0x43c entry in 1,277
+records across the four revision 42 initialization tables. The two examined
+direct D11 write paths skip revision 42. This leaves indirect accesses and
+other software unresolved.
+
+The repeat establishes matching observations. The event-time selector,
+write payload, writer and freshness remain unknown. A retained header and
+a recurring transaction could produce the same result. Do not replay it.
+A useful next comparison would capture the header and primary selector
+in EFI before Limine, subject to separate read-only qualification.
+
+Both fences held through exit after a single Command change from 0x0006
+to 0x0402. No driver attachment, DMA grant or BAR access. Four snapshots
+matched archive replay per successful boot. All 380 prior files survived
+the cold repeat unchanged. Ubuntu recovery verified PCI binding, clean
+exFAT, unchanged GRUB and no pending one-shot selection.
+
+### BCM4360 fenced AER header capture · 21 December 2026
+
+Warm reboot d4820ad610024399 (6a5d6be89) passed. EFI, early kernel and
+ECAM status agreed. The first poll found no pending transactions. Command
+changed once from 0x0006 to 0x0402 and held through exit. After the 20 ms
+hold, all three profile checks passed around two matching four-dword reads
+of the endpoint AER header. Boot and exit records matched. No BAR access,
+error clearing, driver attachment or DMA grant. Engine idle remains unproven.
+
+The candidate is a three-dword Memory Write header with requester 00:00.0,
+length one dword and first/last byte enables 3/0. Relative to both observed
+BAR0 samples, the two enabled bytes are +0x43c and +0x43d. The diagnostic
+only read the log. The write data, originating software, BAR and window
+selection at the event, and freshness of the recorded transaction remain
+unknown. The pre-Limine checkpoint measured status, not the packet header.
+Do not replay the write. Investigate the rev 42 register layout offline
+and compare a cold capture before drawing conclusions about repeatability.
+
+Replay locally with `python3 tools/pro112_aerlog.py SESSION_DIRECTORY RELEASE`.
+Four snapshots matched archive replay, 376 prior files were unchanged, and
+Ubuntu recovered its original PCI binding, clean exFAT and default boot.
+Raw words remain in the local evidence archive.
+
+### BCM4360 native header capture scope · 21 December 2026
+
+From ec184ae0b (main ed685b4dd reviewed), add a dedicated Retina diagnostic
+using the existing EFI helper, PCI Command fence, guarded ECAM reads and
+offline header decoder. Two copies of endpoint 0x11c through 0x128 only
+after confirmed drain and hold. No driver, DMA grant, BAR mapping, reset
+experiment or error acknowledgement. Kernel diagnostics, staging and host
+tests only. Companion pins unchanged.
+
+### BCM4360 AER header log offline qualification · 21 December 2026
+
+Both 35c975e6d326c851 EFI archives passed the offline prerequisites.
+Endpoint 02:00.0 reports AER at 0x100, capability 0x13c10001. Control
+0xaf has first error pointer 15, matching the sole unmasked uncorrectable
+status bit 0x8000 (Completer Abort). **Neither archive contains the packet
+header.** This identifies an error class, without identifying a transaction.
+
+The proposed conventional header spans four endpoint configuration dwords
+at 0x11c, 0x120, 0x124 and 0x128. See the Linux
+[register definitions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h)
+and [TLP log reader](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/tlp.c).
+No root error registers, prefixes, BAR or vendor windows are needed.
+The host model requires an established fence, then checks RP03 routing,
+endpoint identity, Command 0x0402, device/link and exact AER state before,
+between and after two copies. It refuses any failed or all-ones dword,
+changed profile or mismatched copy. No retries or status clearing.
+
+Run `make test-pro112-aer-header`. For archived evidence use
+`python3 tools/pro112_aer_header.py qualify SESSION_DIRECTORY 35c975e6d326c851`.
+For an offline fixture use
+`python3 tools/pro112_aer_header.py decode 04000001 00e25a0f 0200011c 00000000`.
+That synthetic Type 0 configuration read illustrates numeric dword order.
+The decoder covers conventional memory, I/O, configuration and completion
+headers with 8-bit tags. A completion cannot recover the full request address.
+A candidate does not establish freshness or causation. Keep raw headers local.
+
+Both RP03 profiles rejected interruptions and one-bit changes at all 68
+modeled read positions each. Sixteen altered archive replays were refused.
+No native reader is connected. Next qualify the exact access sequence in
+a dedicated diagnostic under the existing fence, before any header loads
+on hardware. Keep the driver detached and never grant DMA.
+
+### BCM4360 header log qualification scope · 21 December 2026
+
+On 8896ba3a6 (main ed685b4dd reviewed), qualify a fixed endpoint AER
+header read plan against archived observations and synthetic fixtures.
+Decode candidate TLP headers offline. Tools and host tests only, with
+unchanged pins. No live access, acknowledgements, attachment or DMA.
+
+### BCM4360 errors already visible in EFI · 21 December 2026
+
+Warm reboot and cold start passed on the same qualified 35c975e6d326c851
+image (bcedfd3cb). Ubuntu journals confirmed reboot.target and poweroff.target.
+The EFI helper ran after GRUB and before Limine. Both records matched the
+release and exposed the endpoint AER capability at 0x100 (0x13c10001).
+
+| EFI observation | Cold | Warm |
+| --- | --- | --- |
+| RP03 Device Status before and after endpoint reads | 0x0010 | 0x0011 |
+| BCM4360 Device Status | 0x0012 | 0x0012 |
+| Completer Abort | 0x8000 | 0x8000 |
+| Advisory Non-Fatal | 0x2000 | 0x2000 |
+
+Only RP03 Correctable Error Detected differed. Standard fields matched both
+early kernel samples. Endpoint AER matched before and after enumeration and
+at the final fence check. The flags predate Limine on both paths. These
+sticky bits cannot identify the triggering transaction, exclude recurrence,
+or distinguish retained state from activity by firmware, GRUB or the first
+EFI reads. Poweroff does not establish removal of all power to the card.
+
+The EFI observer used configuration reads only. SrvrOS inherited Command
+0x0006 and wrote 0x0402 once per boot. Bus mastering remained off through
+exit. No driver attachment, DMA grant, BAR access or error acknowledgement.
+Engine idle remains unproven. Four snapshots per boot matched replay, with
+368 warm and 372 cold prior files unchanged. Ubuntu recovered its original
+PCI binding and selectors, clean exFAT, unchanged GRUB and no pending boot.
+
+Next review whether the endpoint AER header log can be sampled read-only
+and decoded offline to identify the failed request. Keep attachment blocked.
+
+### BCM4360 pre-Limine checkpoint scope · 21 December 2026
+
+On 95d61ed39 (reviewed main ed685b4dd), adapt the Pro12,1 EFI PCI I/O
+and RAM handoff pattern to a dedicated Pro11,2 observer. Stage it between
+GRUB and Limine only in the qualified Retina diagnostic. Compare standard
+status with the existing two early samples and ECAM, retaining the same
+Command fence. No new PCI writes, BAR access, attachment, DMA or NVRAM
+record. Dependencies remain at the recorded pins.
+
+### BCM4360 early status after cold and warm starts · 21 December 2026
+
+Both unattended runs passed on da7055c7c24af915 (b91569ca0), with the
+same qualified manifest. Ubuntu recorded a reboot and a poweroff respectively.
+The first workspace-present VM timed out in Settings. Both VM cases passed
+on the byte-identical rerun.
+
+| PCIe observation | Cold | Warm |
+| --- | --- | --- |
+| RP03 Device Status before first endpoint ID read | 0x0010 | 0x0011 |
+| BCM4360 Device Status after board identification | 0x0012 | 0x0012 |
+| First endpoint AER uncorrectable / correctable, before enumeration | 0x8000 / 0x2000 | 0x8000 / 0x2000 |
+
+RP03 Correctable Error Detected differed before this probe addressed the
+card. Reading the endpoint left RP03 status unchanged. Each early sample
+matched its pre-ECAM repeat and the corresponding pre-scan fields. Neither
+link nor the sampled error flags changed across enumeration. Completer Abort
+and Advisory Non-Fatal remained set at the last fence check on both boots.
+
+The first standard status read follows the loader and board identification.
+Extended AER first becomes observable via validated ECAM. These sticky flags
+cannot date the events or establish a firmware cause. To narrow the window,
+review a read-only pre-kernel checkpoint before the loader starts SrvrOS.
+
+Both runs inherited Command 0x0006. One write changed it to 0x0402 and
+bus mastering stayed disabled through exit. No driver attachment, DMA grant,
+BAR access, reset experiment or error clearing. Four snapshots per run
+matched replay. All 360 warm and 364 cold pre-existing files were unchanged.
+Ubuntu recovered the original PCI binding and selectors, clean exFAT,
+unchanged GRUB and no pending boot request.
+
+### BCM4360 earliest handoff scope · 21 December 2026
+
+On a88e903d5 (main ed685b4dd reviewed separately) add a dedicated
+Pro11,2 RAM-only observer in the diagnostic build, boot code and tools.
+Compare fixed standard configuration status via restored CF8 selection
+after board identification and before ECAM preparation against the existing
+ECAM samples bracketing enumeration. Keep the established PCI Command
+fence. No BAR access, reset, error acknowledgement, driver or DMA grant.
+Next checkpoint is host tests, VM qualification and an unattended run.
+
+### BCM4360 matched cold and warm returns · 21 December 2026
+
+**Both passive trials passed on 7ccbe2b38c84a70f (313e3ea72).**
+The qualification manifest matched across runs. Ubuntu journals confirmed
+poweroff.target before the cold run and reboot.target before the warm run.
+The D11 clock image pins the observed RP03 value across enumeration,
+the two PCI passes and the fence checks. The prior incomplete run below
+is preserved separately.
+
+| Observation | Cold start | Warm reboot |
+| --- | --- | --- |
+| RP03 Device Status | 0x0010 | 0x0011 |
+| BCM4360 Device Status | 0x0012 | 0x0012 |
+| Endpoint AER uncorrectable / correctable | 0x8000 / 0x2000 | 0x8000 / 0x2000 |
+| Link | Gen1 ×1 | Gen1 ×1 |
+| BAR0 / BAR2 bases | 0xa0600000 / 0xa0400000 | 0xa0600000 / 0xa0400000 |
+| D11 IOCTL / IOST | 0 / 0x1008 | 0 / 0x1008 |
+| D11 reset control / status | 1 / 0 | 1 / 0 |
+
+Only bit 16 of RP03 +0x48 differed in both 35-dword passes. Correctable
+Error Detected was set only after warm reboot. The endpoint's Completer
+Abort and Advisory Non-Fatal bits were already present before enumeration
+on both boots. No acknowledgements were issued. Sticky bits cannot
+distinguish retained errors from errors newly raised during startup.
+
+On both boots the sole endpoint Command write changed 0006 to 0402.
+Transactions Pending was clear on poll one. Bus mastering stayed off
+through exit. Both D11 samples per boot matched, all mappings retired
+and all three table frames were released. No STA attachment, DMA grant,
+selector, MMIO or bridge writes. Both four-log archives replayed, and
+all 352 cold and 356 warm pre-existing workspace files were unchanged.
+Both automatic checks verified Ubuntu binding and selectors, clean exFAT,
+unchanged GRUB, Ubuntu first and no pending boot request.
+
+Cold start reproduced the baseline with D11 in reset. It does not prove
+power removal, retirement of posted writes or recovery after a failed
+write. Keep native resets and attachment disabled. Next inspect the
+earliest available endpoint error evidence and firmware handoff offline
+before considering additional passive instrumentation.
+
+### BCM4360 cold versus warm comparison · 21 December 2026
+
+Release cd0b12ba3e20b20c (2cc117995) after Ubuntu reboot.target
+and poweroff.target. Both cold and warm endpoint snapshots agreed
+before and after enumeration, including AER 8000/2000, DevSta 0012,
+link 1011 and both BAR pairs. The only change across the two 35-word
+configuration passes was RP03 +48, 0011000e warm versus 0010000e cold.
+Correctable Error Detected was clear on the cold boot. The existing
+exact gate stopped before any Command write, with zero D11 loads.
+Inherited Command 0006 remained unfenced. No STA or DMA activation.
+All four logs archived, 348 prior files unchanged, USB clean, Ubuntu
+binding, GRUB and firmware defaults verified automatically.
+
+Next on #681, scope a two-profile gate to the D11 clock diagnostic
+alone. Pin the exact observation across enumeration and all subsequent
+checks. Keep all endpoint restrictions and the same read list. Test
+both profiles and drift, then qualify and compare new native sessions.
+No root port writes, driver attachment or DMA enablement. Local branch
+7216acd08 with unchanged pins, upstream ed685b4dd inspected separately.
+
+### BCM4360 offline RP03 recovery and cold start · 21 December 2026
+
+**Keep native secondary bus reset disabled.** The saved evidence cannot
+meet the admission conditions. A cold-start comparison is the next
+read-only investigation. Air6,1's separate cold/warm AHCI records and
+Pro8,1's cold Wi-Fi trials are procedural precedents only.
+
+The host-only model in tools/test_pro112_rp03.inc runs under
+`make test-pro112-attach`. Start with an uncertain D11 owner. Require
+exclusive RP03 topology, the expected aperture and route, independent
+containment and drain evidence, and the fenced endpoint profile. Simulate
+one secondary reset pulse, checking deassertion and link loss. Require two
+consecutive stable Gen1 x1 link observations with training clear within
+16 polls. The pulse bounds of 2–4 ticks and all transitions are synthetic,
+not hardware timings. Stable link alone cannot advance the reset epoch.
+
+With independent full-reset evidence, verify identity, power, interrupt
+mode, selectors, link and clean error state. Only intact or unassigned
+BAR pairs are accepted. Model their restoration with decode off and
+upper halves already zero. Verify each change before returning to
+Command 0402. Never replay 0006, W1C status or vendor registers. Require
+two fresh D11 observations. Any uncertainty blocks reuse of the attempt.
+There is no simulated driver attach, DMA or physical I/O in this model.
+
+A separate cold path requires shutdown and fresh boot witnesses, a newer
+confirmed device reset, a newly fenced firmware profile and fresh samples.
+It never restores the old image. A simulated partial BAR failure recovered
+only with this extra evidence. A warm restart, repeated epoch, or the
+archived nonfatal status and AER values still fails. Positive fixtures
+assume clean post-reset status and independent containment. The model
+cannot show whether a laptop shutdown actually removes power to ARPT.
+
+Host checks on 59fe4c1a9 with local main 86f982578 and unchanged pins
+covered 174 rejection cases with retries blocked, interruption at each
+checkpoint, late link training, held reset, partial restoration, stale
+receipts and cold handoff. Repeated the 13-session PCI audit unchanged.
+Host ASan and UBSan checks passed. The pinned private STA object was uninstrumented.
+Run `make test-pro112-fence test-pro112-attach` and the matched private
+host replay below. No native candidate was built or installed.
+
+Next compare separately labeled cold and warm boot receipts for PCI
+status, AER, topology, selectors and the passive D11 profile. Preserve
+errors and quarantine on missing evidence. No admission from boot type.
+
+### BCM4360 PCIe recovery evidence · 21 December 2026
+
+**No qualified same-boot recovery after uncertain D11 state.** Keep
+the function fenced and unavailable for the rest of that boot. A fresh
+boot requires new admission checks. A warm reboot by itself is no proof
+of power loss or a complete device reset. Even the model's shorter
+pre-write retry needs independent request retirement evidence.
+
+Reviewed the saved Ubuntu 20261215-155055 verbose PCI inventory, privileged
+PCI snapshot, archived DSDT and 13 native fence sessions on 738a883ed
+(cached main 86f982578). No physical access. PCI field definitions were
+checked against the installed Linux pci_regs.h.
+
+| Mechanism | Evidence and decision |
+| --- | --- |
+| PCIe FLR | 02:00.0 DevCap reports FLReset-. Native captures omit Device Capabilities +0xb0. Do not infer support from DevCtl. |
+| Advanced Features FLR | Both captures show the standard chain PM → MSI → vendor → PCIe, without capability 0x13. |
+| D3hot → D0 | NoSoftRst+ in Ubuntu and PMCSR bit 3 set in both 0x4008 and 0x4108. No reset guarantee. |
+| Secondary bus reset | 00:1c.2 has secondary and subordinate 02. Only 02:00.0 appeared. Candidate for an offline model only. BridgeCtl Reset- shows state. No evidence of complete chip reset, isolation during link loss or safe configuration restoration. |
+| Slot or firmware power | RP03 reports PwrCtrl-. The saved DSDT contains no _RST or _PR3. RP03._PS3/_PS0 conditionally reach APPD/APPU, which can skip EC.APWC power cycling under OSDW/WOWE/TAPD and link conditions. WAPS also changes vendor configuration. ARPT.PSTA references +0x44 while captured PMCSR is +0x4c. Do not replay these methods as a reset recipe. |
+| D11 reset or chip watchdog | No verified full-device scope or completion evidence. No recovery writes authorized. |
+
+Each native Command transition 0006 → 0402 saw Transactions Pending
+clear on poll one. The hold sample intervals ranged from 20,090 to
+20,107 µs and the exit checks passed. The pending bit cannot establish
+retirement of old posted writes, a lost request or internal work. The
+exit marker restore=reset describes planned handoff. It is not an
+observation of reset completion. VT-d translation was disabled at the
+samples. Sticky AER 8000/2000 cannot exclude recurrence.
+
+In kernel/diagnostics/air_bcm4360.c, drained() polls pending only.
+pool_owned() requires separate retirement and mapping checks, and
+Device Status 0x12 fails its 0x2e mask. Preserve the Air checks.
+No archived evidence can supply the model's full-reset or drain token.
+
+Host regression and saved-session replay passed. Four altered inventory
+copies and 39 altered fence receipts were rejected in memory.
+
+```sh
+make test-pro112-fence test-pro112-attach
+python3 -B tools/pro112_reset_audit.py "$pci_resources" "$snapshot" "${sessions[@]}"
+```
+
+Next model the RP03 reset boundary offline, requiring exclusive topology,
+retained containment, no outstanding work, independent reset confirmation,
+link and configuration revalidation, and two matching D11 observations.
+Keep the branch quarantined whenever any prerequisite is unavailable.
+
+### BCM4360 offline D11 recovery · 21 December 2026
+
+The host replay now retains a device owner outside the STA fixture.
+Cleanup, a new guard, elapsed time or a late good read cannot by
+themselves authorize another sequence. This conservative policy is
+specific to D11. Earlier non-D11 stores in the fixture remain denied.
+
+* Allow a fresh qualification for transient failures only before any
+  D11 store passed validation, with the PCI fence intact and all requests
+  accounted for. Require two distinct acquisitions after the failure
+  barrier matching IOCTL 0, IOST 0x1008, reset 1 and status 0.
+* Require a full device reset after any possibly effective D11 write,
+  including a failure at the start of phase two. Also require one for
+  a missing reply without drain evidence, lost fence, profile mismatch,
+  invalid sequencing or untrusted time. A timeout with a late reply
+  accounted for differs from a request that is still outstanding.
+* A confirmed external full reset advances the simulated device epoch.
+  Require the fence and two new matching samples again before admission.
+  Reject duplicate or old evidence. No compensating writes or automatic
+  physical resets exist in this model.
+
+Using the private host recipe below on 668a038e8 plus these changes,
+with main 86f982578 and the same pinned STA and archived sessions, 211
+of 222 injected failures required simulated full reset evidence. The
+other 11 passed fresh qualification without reset. All 222 two-phase
+retries succeeded. The failures include 166 guard cases, 48 elapsed
+expirations and eight new interruptions immediately after store approval.
+All eight required reset. Public host tests covered 96 profile and
+sample-position combinations plus loss of containment and stale evidence.
+Host ASan and UBSan results matched with the private object uninstrumented.
+
+No physical writes, driver attachment or DMA. Reset confirmation and
+drain evidence are synthetic inputs. Before considering native recovery,
+determine offline what evidence the platform can actually supply and
+keep the device quarantined when confirmation is unavailable.
+
+### BCM4360 offline D11 elapsed time · 21 December 2026
+
+Extended 3692e3bd1 on #681 with a deterministic host clock. The guard
+checks time at request issue and completion, on simulated waits, and on
+watchdog samples without a reply. Each sequence has its own inclusive
+6,000 µs deadline plus the existing requested-delay and retry limits.
+The second can start at the exact end of the first budget. A single
+outstanding request has a unique ticket that survives neither completion
+nor failure. Tickets are never reused across polls, sequences or attempts.
+
+With the archived sessions and pinned object, the private command below
+passed 134 additional runs (38 on time, 48 expirations and 48 fresh
+retries). Final readbacks at 5,999 and 6,000 µs passed. At 6,001 µs the
+guard stopped before the next MAC request. Late and absent replies were
+injected separately at every nominal read in both sequences. The harness
+also rejected 6,813 deliberately replayed obsolete tickets.
+
+Initial status readiness followed virtual time with 2 µs reads and
+10 µs waits. In a separate 500-busy-response test, changing status latency
+from 1 to 2 µs exhausted the elapsed budget with unchanged requested waits.
+Scheduler overrun, backward time, overflow and overlapping requests were
+also covered. Existing 167 observation and 342 guarded runs passed.
+Host ASan and UBSan results matched with the private object uninstrumented.
+
+This is a timing model. It cannot interrupt a blocking physical load or
+establish hardware response times. No native attachment, device I/O or
+DMA. Next model recovery from uncertain clock and reset state with
+independent containment after a missing or late reply.
+
+### BCM4360 offline D11 supervision · 21 December 2026
+
+The host guard in `tools/test_pro112_d11_guard.h` checks both reset
+sequences independently of the response script. It checks offset, width,
+direction, proposed value and readback before returning data. The second
+sequence requires the measured IOST 0x1008 and modeled IOCTL 5 with reset
+released. No MMIO store reaches hardware or changes the mock registers.
+
+A ready result after 500 busy responses and a release on attempt nine
+are accepted. Busy response 501, a ninth unsuccessful release, a denied
+read or unexpected bits stop the attempt. A separate 6,000 us limit on
+requested delays per sequence permits one 500 x 10 us wait plus overhead.
+This is an offline policy. It does not measure elapsed hardware time.
+Two waits of 301 busy replies each exhaust the cumulative budget.
+
+The first error remains latched. The harness exits before the next MAC
+request, checks the simulated PCI configuration and scratch contents,
+clears its private arena and verifies no attachment or DMA. A retry always
+uses a fresh fixture. Device state after an actual failure remains unknown.
+
+Used the private command below with both archived sessions and the same
+pinned STA object on f26949480 plus these changes (main 86f982578).
+The 167 original observations passed. Of 342 supervised runs, 166 were
+injected failures, 166 clean retries and ten successful boundary tests.
+The cases cover both phases, every nominal request position, all four
+polls per phase, stuck reset, stale readbacks, status drift and delays.
+The public host tests also exercise the guard without the private object.
+The host ASan and UBSan runs passed with the private object uninstrumented.
+
+Next model elapsed time and delayed completion across sequence boundaries
+before considering native use. Keep physical writes, attachment and DMA
+disabled.
+
+### BCM4360 offline D11 clock and reset replay · 21 December 2026
+
+Both observations from `cd0b12ba3e20b20c` matched the initial fixture
+(IOCTL 0, IOST 0x1008, reset control 1, reset status 0). The first
+sequence reads IOCTL and polls status without first reading reset control.
+All responses after attempted writes are synthetic. The pinned host STA
+object sees a synthetic board, the recorded EROM and the existing pattern
+fixture. Every MMIO store is denied.
+
+The driver requests IOCTL 7, reset assertion, reset release and IOCTL 5.
+After the pattern check, the second sequence reads IOST, sees the modeled
+IOCTL 5 and checks reset control again. It requests the same 7 and 5.
+Only flipping IOST bit 0 in a 32-bit sweep changed those requests to
+0x2007 and 0x2005. This explains the prior all-ones fixture result.
+
+At each of four status polls per sequence the driver accepts a ready
+response after 500 busy reads. After 501 busy or denied reads it continues
+anyway. It also reaches the next MAC control request after nine failed
+reset releases or zero clock readbacks. The harness stops at that request
+(+0x120) before allowing any effect. These are request counts, not elapsed
+hardware timings. Keep native writes and attachment blocked. Next test
+an independent guard that stops on invalid readback or timeout before
+further requests and treats the device state as unknown.
+
+Run the existing private host recipe with both archived session directories
+and the pinned external object. Supplying PRO112_CLOCK_SESSION checks the
+clock evidence against the fixture before the private replay.
+
+```sh
+make BCM4360_DIR="$abi" BCM4360_STA="$sta" PRO112_SESSION="$erom" \
+  PRO112_CLOCK_SESSION="$clock" test-pro112-d11clock test-pro112-attach test-pro112-attach-local
+```
+
+Passed 167 clock runs including 28 interrupted request positions and two
+delay aborts, each followed by a clean retry. Checked PCI fixture recovery,
+scratch contents, arena clearing and zero DMA activity. Cleanup after an
+abort is by the host harness. ASan and UBSan on the harness reproduced the
+same results with the private object uninstrumented. No physical access,
+native attachment, DMA or hardware recovery test.
+
+### BCM4360 D11 clock control observation · 21 December 2026
+
+Source `2cc117995` adds the separate `pro112-d11clock` diagnostic on
+unchanged pins. Build with `make pro112-d11clock test-pro112-d11clock`
+and qualify with `SRVROS_PRO112_D11CLOCK=1 tools/trial qualify retina --uuid <workspace-uuid>`.
+Replay with `python3 tools/pro112_d11clock.py SESSION`.
+
+Reuses the Pro boardid fence, existing secondary selector and the
+corrected RO/UC/NX wrapper page. The sole BCM4360 write sets PCI
+Command to 0402 until reset. Two fixed 32-bit sequences at BAR0
++1804, +1800, +1500, +1408, +1804. Require status 0, reset asserted
+and IOST 1008 hex before reading IOCTL, then status 0 again. Reject
+IOCTL at or above ffff or equal to dead, any drift or lost guard.
+Require 22 total loads, matching boot and exit records and cleanup.
+No BAR, selector, clock or reset writes. No driver attachment or DMA
+enablement.
+
+[BCMA register definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+identify IOCTL bit 0 as CLK and bit 1 as FGC. Preserve other bits
+without interpretation. This captures configuration only. It cannot
+measure clock activity or prove core readiness.
+
+The host tests covered profile loss, all eleven fence boundaries,
+invalid IOCTL, drift, cleanup and all four CLK/FGC combinations.
+The mapping sanitizer run passed. Local replay rejected the previous
+D11 session and 24 modified boot/exit records.
+Both exact-image VM cases and staging passed for `cd0b12ba3e20b20c`.
+
+**Native pass.** Both reads of BAR0 +1408 returned 00000000. CLK
+and FGC were clear. Reset control was 1 and IOST 1008 hex both times.
+All four reset status checks returned zero. D11 remained in reset
+at the observations. Do not infer PHY accessibility or core readiness.
+
+The single Command write held 0402 through exit. All ten wrapper loads
+and twelve fixed loads completed. Both mappings retired and all three
+page-table frames were freed. The four logs matched archive replay and
+all 344 prior workspace files were preserved. Ubuntu's PCI binding and
+standard header matched the preboot baseline.
+
+The automatic Ubuntu checker read grubenv while grub2-common was
+recording boot success. It reported an invalid environment block and
+stopped. The read-only fallback confirmed clean exFAT, unchanged
+selectors, Ubuntu first and no GRUB or firmware override.
+The local launcher now orders future checks after grub2-common
+and grub-initrd-fallback. Unit verification and simulated launcher tests
+passed. Confirmation of that ordering on a fresh boot is pending.
+
+Keep attachment and DMA disabled. Next use these measured initial
+values in the offline clock and reset model. Test timeouts and recovery
+before considering any native change to clock control or reset.
+
+### BCM4360 D11 wrapper page correction · 21 December 2026
+
+The first image pre-set the Accessed bit only on BAR0 page 3
+(ChipCommon). Emulating the CPU setting it on page 1 during a healthy
+wrapper load reproduced the observed stop after one load with three
+frames freed. The original log does not identify the rejected check
+or contain the reset status. This explains a reproducible failure mode
+without establishing what the device returned.
+
+Source `95b9391c4` pre-sets Accessed on BAR0 page 1 for this diagnostic
+only. The page remains RO/UC/NX. Exact checks and read order remain
+unchanged. A stopped probe now reports the failed stage and only
+values already read after unmapping. No retry or extra device accesses.
+The host fixture simulates the page walk and verifies that an unexpected
+writable bit still stops after the first read. Host suite and sanitized
+mapping harness passed.
+Both VM cases and staging passed for `da65a2ac574c9635`.
+
+**Native read-only wrapper pass.** Both samples returned reset status
+0 before and after, reset control 1 and IOST 1008 hex. D11 was held in
+reset at both observations. The DMA64 capability bit was set and the
+BIST error bit was clear. The remaining 0008 bit is uninterpreted.
+This does not establish core readiness, engine idle or DMA isolation.
+
+The single PCI Command write held 0402 through the exit check.
+All eight wrapper loads and 12 fixed loads completed. No selector or
+MMIO writes, reset changes, driver attachment or DMA enablement.
+Both mappings retired and three frames were freed. All four snapshots
+matched archive replay. All 340 prior files were unchanged. Ubuntu
+recovered the binding and selectors, clean exFAT, unchanged GRUB,
+Ubuntu first and no pending boot override.
+
+Next qualify a passive wrapper I/O control read at BAR0 +1408 under
+the same fence to check clock and forced-clock bits alongside reset.
+Keep core and PHY access on hold while reset is asserted.
+
+### BCM4360 D11 wrapper observation · 21 December 2026
+
+Source `27e18c92b` on #681 with unchanged pins. Replayed the Pro EROM
+and full R11 evidence. D11 rev 42 has primary 18001000 and wrapper
+18101000. [Linux BCMA PCI](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+uses BAR0 slice 1 for wrapper reads. The Gen2 secondary selector at
+70 already names this page. [BCMA definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+and [core code](https://github.com/torvalds/linux/blob/master/drivers/bcma/core.c)
+identify IOST, reset control and reset status. These references guide
+the access choice. They do not prove a particular firmware state.
+
+Build `make pro112-d11state test-pro112-d11state`, qualify with
+`SRVROS_PRO112_D11STATE=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and replay with `python3 tools/pro112_d11state.py SESSION`. The image
+reuses the exact boardid fence object and temporary RO/UC/NX mappings.
+One PCI Command write to 0402 holds until reset. Require both fixed
+ChipCommon samples to match the unit profile. Recheck the PCI fence,
+windows, cache and page tables before each aligned 32-bit load.
+
+Each pass reads BAR0 +1804, +1800, +1500, +1804 in that order.
+Stop on nonzero reset status, reset control outside 0/1, IOST at
+or above ffff or equal to dead, or drift. No retry, window switch,
+reset, clock change, board read, STA, queue or DMA enablement. Expect
+12 fixed loads and eight wrapper loads. A stable asserted reset is
+reportable. Treat all-zero samples as inconclusive and BIST errors as
+a stop for further work. IOST bit 12 describes DMA width capability
+only. No sample establishes core readiness or DMA isolation.
+
+Host fixtures covered both reset values, all four busy guard positions,
+drift, invalid responses, all nine fence-loss boundaries and cleanup.
+The mapping harness passed ASan/UBSan. The synthetic replay rejected
+the prior fullrom session and 20 boot/exit mutations.
+
+The first exact-image VM cases passed but a separate installer check
+rejected the workspace-present log. Help interrupted the first byte
+of the desktop-bundle launch line. That attempt was retained and no
+installation was attempted from it.
+The second workspace-present VM timed out at the 125% scale step.
+It showed another Help interruption in the bundle launch. Host-only
+fix `d1d8bc446` verified both split Help records by reconstructing
+the exact bundle announcement and requiring the app 8 launch receipt.
+Ten trial preparation tests passed, including malformed records.
+
+The unchanged guest image `75f1d358e7700d61` passed both fresh VM
+cases and installer staging at `d1d8bc446`. The archived current and
+pinned recovery copies matched the installed bytes before preparation.
+
+**Native stop after one wrapper load.** Boot and exit logged 13 total
+loads, no successful wrapper rows and no capability rows. The image
+suppressed values on failure. Reset status is unknown. The fence held
+through exit after one write. Both mappings retired, all three frames
+were freed and no driver attached. All four snapshots matched archive
+replay and all 336 prior files were unchanged. The one-command Ubuntu
+check verified clean exFAT, unchanged GRUB, Ubuntu first, no override
+and matching PCI selectors. The temporary service removed itself.
+
+Follow-up scope on #681 covers the missing CPU Accessed bit on BAR0
+page 1, a host page-walk regression and bounded stop reporting. Keep
+the same fence, read list, identity gates, exact mapping checks and
+cleanup. No selector, reset or BAR writes, driver attachment or DMA.
+
+### BCM4360 full R11 shadow diagnostic · 21 December 2026
+
+Source `061059494` adds the dedicated `pro112-fullrom` image on unchanged
+pins. Build with `make pro112-fullrom test-pro112-fullrom`. Use
+`SRVROS_PRO112_FULLROM=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and replay saved evidence with `python3 tools/pro112_fullrom.py SESSION`.
+No change to Home or the default image.
+
+The one PCI Command write changes 0006 to 0402 until reset. Require
+the fixed chip and ChipCommon profile. Check the fence, selectors and
+read-only mapping before each halfword. Require four SROM guards and
+two valid identical 234-word passes. Verify the scratch wipe and
+retire the temporary BAR tree. No selector writes, BAR writes, serial
+commands, raw board export, driver attachment or DMA enablement.
+The successful count is 484 loads including 12 identification and
+capability loads and four guard reads. A rejected image is a stop,
+even if cleanup succeeded.
+
+Host mapping and decoder tests passed including ASan/UBSan on the
+mapping harness. A local synthetic replay rejected the previous
+five-word capture and 18 changes to boot or exit evidence.
+
+The first two workspace-present VM runs timed out waiting for Settings
+focus. Both serial captures split the focus line around Text shutdown
+and split the job-detached line around a canvas timing record. Host fix
+`b74666046` requires a reconstructed notice and matching Text PID,
+window, stage, lane and focus target. Both logs replayed successfully
+with the updated parser, including rejection of the wrong target.
+
+Both fresh VM cases passed on rerun for `3a9fddd469b4de30` at
+`b74666046`. Stage and recovery archive checks passed.
+
+**Native pass on this unit.** Both 234-word reads passed the full R11
+CRC and matched word for word. The shadow identifies 106b:0112 revision
+2420, distinct from PCI 106b:0134. Four SROM guards passed. The fence
+held after one write and one poll through the exit check. Scratch was
+cleared, both mappings were removed and all three page-table frames
+were freed. No raw shadow contents were saved.
+
+Live collection and archive replay matched all four logs. All 332
+prior files were unchanged. Ubuntu recovered its prior PCI binding,
+Command and selector values. exFAT was clean and Ubuntu remained first
+with no pending boot override.
+
+**Next** review passive D11 wrapper I/O and reset status access under
+the same fence before any new hardware trial. This result establishes
+the fixed shadow's integrity only. The board data source selected by
+STA and its reported identity are still unknown. Hold native attachment
+and DMA enablement.
+
+### BCM4360 offline R11 validation · 21 December 2026
+
+Run `make test-pro112-r11` with a host C compiler. This uses fabricated
+word arrays only. No STA object, saved session or hardware is required.
+The freestanding validator in `kernel/diagnostics/pro112_r11.h` had no
+native caller at this stage. Its callbacks model the shadow and SROM control only.
+They do not establish device ownership or disable bus mastering.
+
+* Require control `0x23` immediately before and after each pass. Read
+  234 halfwords in ascending order at BAR0 offsets `0x3800..0x39d2`.
+  Stop on a failed guard, load or image check without retry or fallback.
+* Reject word 0 equal to zero or `0xffff` as a conservative local policy.
+  The zero exclusion is stricter than the STA replay. Require words
+  2/3/64/65 equal to `0112/106b/0634/2420` in hex and revision 11 in
+  the low byte of word 233. PCI product `0134` remains separate.
+* Check all 468 bytes per pass, low byte first, including the final
+  stored byte. Reflected CRC-8 starts at `ff`, uses feedback `ab` and
+  requires residue `9f`. Compare every word across independently valid
+  images. Return only verdict and counts. Wipe both scratch arrays
+  on every return with supplied scratch.
+
+The normal and ASan/UBSan runs passed. Cases included all 7,488 one-bit
+faults across two passes, 468 interrupted loads, 24 guard failures,
+wrong lengths, byte order, erased images, resealed identity changes,
+valid 64/220-word prefixes with a bad full footer, changes to each of
+229 variable words and distinct valid images with an identical footer.
+The plain synthetic fixture matched the STA replay footer `d50b`.
+A freestanding compilation had no unresolved symbols.
+
+Replayed the 13 archived sessions and the public and private host suites
+from the review below. The original boardid rejection remained expected.
+The earlier shadow evidence covered only five identity fields. The
+subsequent native check above required
+the PCI fence write described below. The offline tests used no hardware,
+native attachment, queue setup or DMA.
+
+### BCM4360 attachment readiness review · 21 December 2026
+
+**Hold native attachment.** Reviewed #681 at `d3903f967` against
+main `86f982578`. No new hardware observations or changes to Home.
+Current Pro acceptance ends at fenced diagnostics. The private host
+model uses synthetic device memory and deliberately stops before
+queue access. A successful Pro STA attach, GET_REVINFO and clean
+detach have never been observed.
+
+#### Evidence replayed
+
+Replayed 13 distinct archived session directories using the diagnostic
+decoders below. Twelve passed. The original boardid decoder reproduced
+its expected word 2 rejection after three loads. Its independent fence
+receipt passed. The later shadowid capture explains the mismatch.
+All 13 recovery records showed clean exFAT, Ubuntu default and no boot
+override. These are historical checks, not a live status report.
+
+| Area | Established on this unit | Still open |
+| --- | --- | --- |
+| PCI | RP03 → 02:00.0, 14e4:43a0 rev 3, PCI 106b:0134, D0, BARs and capabilities stable | AER 8000/2000 predates generic enumeration. Sticky flags can hide recurrence. |
+| Containment | Nine runs held Command 0402 to exit with pending transactions clear. Include-all VT-d translation was off at both observations. | No proof of internal engine idle or DMA isolation. Ubuntu's group is not SrvrOS containment. |
+| Mapping | 520 pages verified RO, UC, NX and retired without aliases. Primary selector restored after EROM and PCIe probes. | No writable BAR qualification, full secondary selector transaction or reset recovery after STA. |
+| Chip | Two 76-word ROM passes, ChipCommon 43, D11 42, PCIe Gen2 index 3 agrees with 3801. Fixed SROM control 23. | No measured D11 wrapper status, reset state, PHY version, radio ID or OTP layout. |
+| Board | Five shadow fields agree across passes, R11 signature 0634, 106b:0112 rev 2420. | CRC over 234 words, actual board-data source and driver-reported identity remain unknown. |
+
+#### Recommended order and stop conditions
+
+1. **Completed in the full R11 trial above.** Validate the
+   complete fixed-window R11 shadow in memory. First qualify the reader
+   offline with good, truncated, erased, corrupt and drifting inputs.
+   Require the exact device, idle SROM guard before and after each of two
+   bounded 234-halfword passes, stable populated word zero, signature,
+   format, identity, full CRC and identical passes. Log only verdicts,
+   counts and non-unique identity fields. Scrub buffers. Do not export
+   station addresses, calibration, raw board words or OTP. A failed
+   check stops the trial. No fallback to a shorter image or OTP commands.
+   This can avoid device MMIO writes, but the earlier native boot arrived
+   with Command 0006. Re-establishing 0402 requires a PCI configuration
+   write. **Do not run under a zero-physical-write constraint.**
+2. **Confirm ownership and passive state.** Recheck the exact path, BAR
+   sizes and aliases, D0, link, MSI/INTx, AER, fence and pending state at
+   entry, after each stage and at exit. Require no competing owner.
+   Review each register for read side effects and power requirements
+   before proposing a narrow passive sample. Priorities are D11 wrapper
+   I/O and reset state, D11 capabilities and PHY version if accessible,
+   then ChipCommon control, PMU status and OTP layout. Reject dead,
+   unstable or unsupported replies. Never feed unvalidated layout data
+   into STA. An exploratory synthetic layout caused SIGFPE. If clocks,
+   resets or selectors must change, stop and plan a separate transaction.
+3. **Separate active prerequisites.** The Air path redirects legacy
+   wrapper selections from PCIe capability ac to Gen2 window 70.
+   Validate only EROM-owned pages with exact readback, restoration of
+   all five selectors and unchanged capability state. Determine internal
+   idle/reset and recovery behavior independently. Radio address writes,
+   scratch tests, GPIO, PMU, OTP commands and reset requests are active
+   operations. A denied synthetic store does not establish safe hardware
+   effects. Require a reviewed, bounded policy and independent recovery
+   for each necessary operation. Do not replay a write trace on hardware.
+4. **Close software gaps before any attach-only image.** Keep the
+   [Air owner](../../kernel/diagnostics/air_bcm4360.c) and
+   [Air revision checks](../../kernel/diagnostics/bcm4360_sta.c) intact.
+   They require bus 3 and board 0117 rev 2205. The Pro host guard is
+   test-only. Add a separate Pro owner and fail-closed admission.
+   Distinguish PCI, shadow and STA identities. The first GET_REVINFO
+   result belongs to a future isolated observation, never a preapproved
+   identity. Resolve unsupported layouts and error 17 cleanup. Test
+   independent rollback on mismatch, timeout and selector loss, including
+   arena ownership, timers, mappings and reset return. Qualify the
+   untested queue boundary offline before considering any native STA run.
+
+The 312 wrapper cases stopped 296 first queue requests and returned
+error 19 cleanly on 16 allocation failures. They exercised no queue
+configuration or DMA. The synthetic type 11 and 2069 radio combination
+only reached that boundary. Reaching it is not proof of physical radio
+identity. Normal error 17 left a 2,336-byte block live on this path.
+Host scrubbing contains that failure without establishing driver cleanup.
+
+Any later attach-only trial must keep bus mastering disabled, avoid
+radio startup and packet DMA, qualify the exact image and demonstrate
+unattended return, clean USB, PCI and Ubuntu recovery. DMA isolation,
+interrupt delivery, association and Home are separate later decisions.
+No physical tests, driver attachment or DMA were performed in this review.
+
+Host rerun used the pinned object and recorded EROM with the private
+recipe below. Public attach, WLAN, peer/remapper, fence, BAR, selector,
+window switch, EROM, ChipCommon, board, shadow and PCIe index targets
+passed. Keep the private binaries and raw captures local.
+### BCM4360 wrapper status and host allocation · 20 December 2026
+
+The host replay continues only after the synthetic radio pair 4 and
+2069. It checks the first 32-bit BAR0 +1500 read, one ordinary
+304-byte client allocation and, if that succeeds, the second +1500
+read. [Linux BCMA definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+identify wrapper +500 as I/O status and bit 12 as DMA64 capability.
+Both status samples are synthetic. No DMA service is supplied.
+
+The arena starts this step at 38,224 bytes used. The 16-byte header
+and zeroed payload bring the exact-fit capacity to 38,544. At 38,224
+or 38,543 the driver returned error 19 without the second read. All
+16 failures released the earlier 2,336-byte PHY block exactly once
+and left no outstanding allocations or timers. This failure path is
+distinct from the prior error 17 path.
+
+In 296 successful allocations the next attempted access depended on
+the second status sample. Bit 12 clear led to 142 read attempts at
++220. Bit 12 set led to 154 write attempts at +228, including denied
+second reads that returned all ones. Changing the first sample alone
+did not change this choice. The harness intercepted both directions
+before any queue load, store or handler. The escape preserves live
+counts (28,713 bytes and two timers) so these stops do not test normal
+driver teardown. The owner dropped references, restored selectors
+and scrubbed the arena. Neither DMA allocation nor mapping was called.
+
+The 312 cases cover independent 68-pattern sweeps, missing responses,
+exact fit, one byte either side, no remaining room and full capacity.
+Clean retry, existing regression suites and both host sanitizer runs
+passed (vendor object uninstrumented). Same host targets below.
+No physical access, applied MMIO stores, native attachment, queue
+configuration, DMA, pin changes or boot. The unit's actual wrapper
+status remains unknown.
+
+### BCM4360 offline radio identification · 20 December 2026
+
+On the synthetic type 11 path the second radio halfword controlled
+whether this replay returned error 17. [Linux D11 definitions](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h)
+place the radio address at +3d8 and data at +3da. The fixture checks
+the denied 16-bit address requests 0 and 1 in order, then supplies
+only the selected data reads. The MAC and PHY readbacks stay denied.
+
+* With address 0 returning 4, only 0x2069 among 0x2000–0x20ff advanced.
+  Flipping each of its 16 bits separately also returned error 17.
+* With address 1 returning 0x2069, all 256 low-byte inputs and all
+  single-bit changes to 4 at address 0 advanced. Denying the first
+  read still advanced. Denying the second, reversing the pair or
+  returning all ones failed across the same five allowed layouts.
+* All 574 cases checked the 19 D11 requests. In 283 cases the harness
+  interrupted the client at the next 32-bit BAR0 +1500 request, before
+  supplying [wrapper I/O status at +500](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+  or permitting the next client allocation. These stops cannot establish
+  successful attachment or normal release. A separate exploratory replay
+  with that read denied observed a 304-byte allocation and a repeated
+  status request. The permanent test stops earlier.
+* The 291 normal error 17 returns still had one live 2,336-byte block.
+  This driver-side cleanup issue remains open. All cases checked selector
+  restoration and arena scrubbing. The final retry returned cleanly.
+
+This isolates one later failure path. No physical radio ID, revision or
+board identity was measured. Public and private host suites, ChipCommon,
+PCIe and shadow regressions and both sanitizer harnesses passed with
+the vendor object uninstrumented. Same host targets below. No applied
+MMIO stores, native attachment, DMA, pin changes or boot. Next isolate
+the wrapper status and allocation boundary offline, stopping before
+any queue configuration.
+
+### BCM4360 OTP layout extension and D11 return · 20 December 2026
+
+The [Broadcom ChipCommon header](https://github.com/StreamUnlimited/broadcom-bcmdhd-4359/blob/master/include/sbchipc.h)
+places the OTP layout extension at +4c and defines a ten-bit fuse
+field. This host replay revalidated the captured SROM control 0x23.
+The extension, layout, OTP data and type 11 PHY remain synthetic.
+
+* Across the five allowed layouts (0, 64, 128, 256, 512), each of
+  68 extension inputs led to the same requests. The client reread
+  +190 then requested sixteen +18 commands 80000400 through 8000040f.
+  Each followed the same +14, +f4 and +1c prefix. No claim that the
+  extension is unused elsewhere or that physical OTP data matches.
+* Five denied extension reads, sixteen one-bit data inputs and sixteen
+  read-error positions also reached the request to restore +190 to
+  0x23. A read error ended the scan at the affected command. Four
+  persistent busy or denied-data cases stopped at the harness limit
+  of 4,096 polls on the first or last command.
+* In all 377 completed cases the fixture checked the switch to D11
+  and all 19 subsequent requests. These included address requests 0
+  and 1 at +3d8 with reads at +3da, MAC control at +120 and PHY
+  operations at +3fc/+3fe. See the [Linux D11 register map](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h).
+  With all four D11 reads denied the driver returned error 17 normally.
+  One 2,336-byte allocation remained outstanding with its header live
+  and no matching free. Earlier intentional stops could not establish
+  this. The host verified selector return, full arena scrubbing and a
+  clean retry. The driver-side release issue remains unresolved.
+
+All 381 new cases, prior replay, public admission, ChipCommon, PCIe,
+shadow identity and host sanitizer checks passed (private object
+uninstrumented). Use the host targets below. No hardware access,
+applied MMIO stores, native attachment, DMA, pin changes or boot.
+Next isolate the radio data responses at +3da in host memory while
+holding MAC control and PHY readbacks fixed.
+
+### BCM4360 offline OTP status and command replay · 20 December 2026
+
+The prior captured SROM control `0x23` was revalidated with the CC
+decoder. Only the post-completion model was extended. OTP status,
+layout and data are synthetic. [Linux ChipCommon definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h)
+identify status bit 8 as the hardware-region programmed indicator,
+and command bits 28, 29 and 31 as read error, value and busy.
+
+After initial completion the client read +10 then +190. Each bit
+request attempted zero stores to +14 and +f4, read +1c, requested
+a command at +18 and polled +18. All stores stayed denied. Command
+columns ran from 30 to 3f hex. Status bit 8 or bit 12 of the first
+assembled halfword triggered another +190 read and columns 00–0f.
+A denied status read also took this path via the all-ones fallback.
+A read error ended the current pass immediately. Errors in the first
+pass still led to the second. Completed and error paths stopped at
+the next 32-bit ChipCommon +4c read, before returning a value.
+
+Synthetic +1c layouts 0x40, 0x80, 0x100 and 0x200 selected rows
+0, 1, 3 and 7. Row ff came from the zero-layout control. These
+results do not identify the laptop's OTP geometry or contents.
+An exploratory host process terminated with SIGFPE on synthetic
+layout 0x20000. The cause is unresolved. The post-completion harness
+accepts only the five tested layouts and checks rejection of that
+input and all ones. Do not infer arbitrary layout support.
+
+The 131 cases covered 68 status patterns, 16 one-bit data patterns,
+32 error positions, ten layout cases, denied status and four bounded
+stalls. Persistent busy and denied data reads stopped at the local
+4,096-sample bound. Clean retry, prior host suites, ChipCommon, PCIe,
+shadow identity and both sanitizer harnesses passed (vendor object
+uninstrumented). Same test targets below. No hardware, applied MMIO
+writes, DMA, native attachment, pin changes or boot. Next inspect
+the +4c request offline with layout inputs still restricted.
+
+### BCM4360 ChipCommon polling replay · 20 December 2026
+
+Revalidated both +190 reads from release `21bf9ac3928b0a4e` with
+`python3 -B tools/pro112_ccinfo.py SESSION`. The post-PHY replay reads
+the same `0x23` from the model's banked fixture. The first requested
+store was `0x33`, setting OTP select according to the [Linux ChipCommon
+definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h).
+All stores were denied. Subsequent status inputs are synthetic.
+
+* If PMU resource status +60c bit 8 was clear, the client requested
+  resource index 8 at +620, read +624 and +618 and requested minimum
+  mask 0x100 at +618 with both inputs zero. It polled +60c up to
+  2,001 times after the initial sample, then +10 up to 301 times for
+  bit 12. With the resource present on recheck it advanced even when
+  bit 12 stayed clear. An initially present resource skipped both waits.
+* When the resource stayed absent the client requested mask zero,
+  polled for bit 12 to clear and requested the original +190 value
+  0x23. The test stopped before the D11 +3e6 request. This verifies
+  the requested sequence only. No physical restoration was tested.
+* On the available path three +1c layout reads preceded a denied
+  0x84000000 request at +18. Clearing busy bit 31 on read 1, 2, 64
+  or 4,096 led to a +10 read, where the test stopped. Denied reads
+  yielded all ones. Both this fallback and a scripted persistent busy
+  value exhausted the local 4,096-read bound. No driver timeout is
+  inferred from that limit.
+
+The same host targets below passed 31 timing and fallback cases, 32
+single-bit cases, a clean retry and the prior regression suites.
+Both host harnesses passed ASan and UBSan (private object uninstrumented).
+Intentional stops preserve live allocation counts. The fixture checked
+selector return and full arena scrubbing. No hardware access, applied
+MMIO writes, native attachment, DMA, pin changes or boot. Next model
+the post-completion +10 response offline, retaining the write fence.
+
+### BCM4360 allocation and PHY exchange · 20 December 2026
+
+The host fixture traced one allocation after the synthetic version
+read on each of three paths. Full-capacity and exact-fit runs agreed.
+The adapter still had a live size header for that block before the
+outer owner scrubbed the arena. No matching free was requested.
+
+| Synthetic type (decimal) | Block bytes | Peak arena bytes | Normal return or stop |
+| --- | ---: | ---: | --- |
+| 8 | 1,536 | 37,360 | Error 17 with 1,536 outstanding |
+| 10 | 3,296 | 39,120 | Error 17 with 3,296 outstanding |
+| 11 | 2,336 | 38,224 | Deliberate interruption at next bank |
+
+At one byte below each peak the allocator refused the request, all
+three paths returned error 17 with zero bytes outstanding and none
+issued a PHY address request. Types 8 and 10 have a missing release
+on these synthetic paths. The injected stop for type 11 interrupts
+a live client, so its outstanding count cannot establish a leak.
+The fixture preserves the receipt, checks full arena scrubbing and
+runs a clean retry. No changes to the vendor object or native adapter.
+
+With synthetic type 11 the replay recorded eleven 16-bit requests
+at D11 +3fc, each followed by a 16-bit read at +3fe. Address order
+in hex was `739 73a 725 729 721 728 720 408 417 416 00b`. Every
+selector store was denied. Scripted values came from host memory only.
+Four version variants used zero, all ones, address-dependent data,
+all reads denied and each read denied separately. All reached the
+same next request, a 32-bit ChipCommon +190 read with selectors
+18000000 and 18100000. The harness stops before this read via the
+existing timeout escape. This does not establish actual PHY data or
+whether later logic consumes those responses.
+
+Nine capacity cases, 60 data cases and a clean retry passed alongside
+the prior host suites and PCIe and shadow identity regressions. Use
+the same host targets below. Both host harness variants passed ASan
+and UBSan with the vendor object uninstrumented. Pins unchanged, no
+hardware access, native attachment, applied MMIO writes, DMA or boot.
+Next reuse the recorded ChipCommon +190 value offline and bound the
+following poll before permitting any further simulated responses.
+
+### BCM4360 offline PHY version gate · 20 December 2026
+
+On the synthetic R11 path after the scratch comparison, changing the
+16-bit D11 PHY version changed the error 17 outcome. [Linux D11
+definitions](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h)
+identify MAC capabilities at +15c, PHY version at +3e0, type bits
+11:8 and PHY address/data at +3fc/+3fe. No physical values inferred.
+
+* With each of 68 synthetic MAC capability values, PHY version ffff
+  reproduced error 17 and 0b01 reached a 16-bit write request of 0739
+  at +3fc. The latter version is an Air-based hypothesis only.
+* After +15c the driver read +1500 and +1408, requested 2007 at +1408,
+  requested reset at +1800 and polled +1804. See [wrapper registers](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h).
+  All-ones reset control resulted in nine clear requests. Already-clear
+  control yielded zero, asserted then cleared yielded one. The respective
+  poll counts were 20, 2 and 4 groups. All-ones status took 501 reads per
+  group. Returning zero on read 1, 2 or 500 ended each group there.
+  The final sequence included 2005 at +1408 and a MAC control request
+  before +3e0. All 24 combinations preserved the version split.
+* With four revision/analog combinations for each of 16 types, decimal
+  types 2, 4, 5, 6, 7, 9 and 11 reached another register request.
+  All other types returned 17. Types 8 and 10 retained 1,536 and 3,296
+  allocated bytes respectively on normal error return. This is an
+  unresolved cleanup issue in the synthetic paths.
+
+The 224 cases stop advancing paths before the first post-version access
+via the adapter's timeout escape. That intentional interruption retains
+allocation counts and is neither attachment nor normal driver cleanup.
+The harness checks reference retirement, selector restoration, zero
+applied MMIO writes and a scrubbed 4 MiB arena on every run. No DMA
+callback, physical access, native changes, boot or pin changes.
+
+Run the same host targets below. Admission, private replay, PCIe and
+shadow identity regressions passed. ASan and UBSan passed for both
+host harnesses (vendor object uninstrumented). Next investigate the
+outstanding allocation paths and the bounded +3fc/+3fe exchange offline.
+
+### BCM4360 pattern readback · 20 December 2026
+
+The pinned host replay on the synthetic R11 image exposed two checks
+that can end in error 14. The test compares the first 87 compressed
+requests with the denied-read baseline. With selectors `18001000` and
+`18101000` it mirrors two halfwords in per-run scratch. Each access
+requires a `+160` selector request of `00010000` and a read there.
+The adapter still rejects every MMIO store. Offsets here are hex.
+
+| Scratch operation at +164 and +166 | Observed outcome |
+| --- | --- |
+| Save original, request 55aa / aa55, read both | Either missing or corrupted half ends in 14 |
+| Request aa55 / 55aa, read both | Either missing or corrupted half ends in 14 |
+| Both pairs matched | Driver requests both original words back, then zero at +18c and a 32-bit read at +120 |
+
+**Failed comparisons did not request restoration.** The last pattern
+remained in scratch until the harness discarded it. Any future physical
+test would need independent cleanup. None is enabled here.
+
+A denied +120 read, zero, all ones and every single-bit change to
+bits 0–30 of `04000400` or `84000400` ended in 14. Both unchanged
+values progressed, so the high bit made no difference in this sweep.
+The replay then requested +15c, repeated wrapper activity and ended
+with a denied 16-bit read at +3e0 and error 17. That final request
+alone does not establish the cause. Next isolate those reads offline.
+
+All 79 cases passed, including five starting word pairs. Reuse the
+host targets below. Public admission, prior private replay, PCIe and
+shadow identity regressions passed. ASan and UBSan passed on both
+host harnesses (vendor object uninstrumented). Each case checked
+selector return, no applied MMIO writes, no DMA callback, no successful
+attachment or revision query and clean resource retirement. No native
+changes, hardware access, pin changes or boot.
+
+### BCM4360 post-shadow requests · 20 December 2026
+
+Host-only R11 replay with PCIe word `3801`. The [Linux ChipCommon
+definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h)
+name the initial core offsets below. Values are attempted stores in a
+synthetic replay. Denied reads supply all ones, and no write feeds a read.
+
+| Relative offset | Requests after the single ChipControl writeback |
+| --- | --- |
+| 058, 05c | GPIO pull-up and pull-down, one 32-bit zero each |
+| 600 | PMU control read then write of input OR 0200 in all 68 input cases |
+| 608, 66c | PMU status read, crystal measurement request 80000000, read, zero |
+| 1e0, 620, 628 | Read 1e0, select resource 6, request timer 00200001 |
+| 660, 664 | Select PLL indices 6 and e, request 09048562 for each |
+
+Later requests included BAR0 offsets 3600, 061c and 21e0, followed by a
+primary selection of 18001000. With secondary selector 18101000 the
+replay polled BAR0 +1804 ([wrapper reset status +804](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)).
+The baseline made 20 runs of 501 denied reads. Injecting zero only on
+sample 1, 2 or 500 of each run yielded 20, 40 or 10,000 total polls.
+The final sequence used +160 and attempted halfword patterns 55aa at
++164 and aa55 at +166 before denied readbacks. Error 14 persisted with
+short polls. These observations do not establish the physical reset
+state, safe GPIO values or a unique reason for the error.
+
+The baseline denied 10,064 reads and 42 writes including ChipControl.
+The private test compares the 105 requests after collapsing poll runs,
+including both selectors, widths, directions and attempted values.
+All 72 cases preserved the sequence except for the predicted PMU value
+and poll lengths. No applied MMIO writes, DMA callback, revision query
+or outstanding allocations. Run the host targets below. Public and
+private harness sanitizer checks passed (vendor object uninstrumented),
+as did PCIe and shadow identity regressions. Pins and native code
+unchanged. Next isolate the final pattern readback in host scratch
+memory while continuing to deny all device writes.
+
+### BCM4360 synthetic shadow scans · 20 December 2026
+
+The offline STA replay with PCIe word `3801` supports a fallback
+explanation for the short scans. A synthetic 234-word revision 11 image
+with word zero `0001`, signature `0634`, the observed identity fields
+and a valid CRC skipped both shorter scans. Flipping one footer bit
+restored both. The synthetic payload contains no actual calibration
+or station address. No real board checksum was captured.
+
+The other 32 cases independently varied three nested checksums, two
+signatures at word 64 and two values of word zero. The byte update
+matches bcm4331_probe.c. Each full prefix has residue `9f` when valid.
+The shorter prefixes carry synthetic revision bytes 9 and 3.
+
+| Word zero | Longest valid prefix | Sequential scans | Reached next blocked write |
+| --- | --- | --- | --- |
+| 0001 | 234 | 234 | Only with 0634 |
+| 0001 | 220 | 234, 220 | Only with 5372 |
+| 0001 | 64 | 234, 220, 64 | Both signatures |
+| 0001 | None | 234, 220, 64 | Neither |
+| ffff | Any or none | 234, 220, 64 | Neither |
+
+Each scan made one denied ChipControl writeback matching its input.
+Where the replay advanced, the first additional denied access was a
+32-bit ChipCommon `+058` write after the final writeback. Subsequent
+unmodelled accesses were denied too. These runs ended with error 14,
+the others with error 1. Neither error identifies a single cause.
+All cases exited before revision query with zero applied MMIO writes,
+no DMA callback and clean selector and resource checks.
+
+Reproduce with the host targets below. All 34 cases, the earlier
+ChipControl sweep, public admission tests, PCIe and shadow identity
+regressions passed. Both host harness variants passed ASan and UBSan
+with the private object uninstrumented. No native changes or boot.
+Next trace `+058` and subsequent requests offline with writes denied.
+
+### BCM4360 ChipControl offline replay · 20 December 2026
+
+With the measured PCIe word `3801` and the incomplete synthetic board
+image, each 32-bit ChipCommon `+0x28` read preceded one ascending run
+of 16-bit shadow reads. Each attempted write repeated that pass's input.
+
+| Pass | Shadow word indices | Cumulative reads at write |
+| --- | --- | ---: |
+| 1 | 0–233 | 234 |
+| 2 | 0–219 | 454 |
+| 3 | 0–63 | 518 |
+
+When reads were denied, all three requests carried the adapter's
+`ffffffff` fallback. In 68 rotating and four stable replays each pass
+saw zero, all ones, alternating bits and every single-set and single-clear
+bit. All 216 requests matched, including when the previous pass had a
+different value. The host wrapper forwarded every request to the usual
+denial path. Each scripted replay accepted 616 reads, rejected exactly
+three writes and ended at error 1 before revision query. Selector,
+allocation, timer and packet cleanup passed. No DMA callback was present.
+
+Run `make test-pro112-attach test-pro112-pciepi test-pro112-shadowid`
+and the private `test-pro112-attach-local` recipe below. Both host
+harness variants also passed ASan and UBSan (vendor object uninstrumented).
+Only the host fixture changed. No native attachment or hardware access.
+
+This resembles saving and restoring a value around shadow reads.
+The live register value, write side effects and sequence with valid
+board data remain unknown. Keep writes prohibited. Next compare the
+incomplete fixture with a valid synthetic board image offline before
+drawing conclusions about retries or the attach failure.
+
+### BCM4360 PCIe Gen2 shadow word 0 · 20 December 2026
+
+Source `53a0172c3` continues #681 from 8b6aafd3d with unchanged pins,
+origin/main 86f982578 inspected. Linux [BCMA PCIe Gen2 definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_pcie2.h)
+locate SPROM word zero at core-relative `+800`. The
+[host PCI accessor](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+uses switched access for this core. The [Broadcom-derived fixup](https://android.googlesource.com/kernel/google-modules/wlan/syna/dhd43752p/%2B/refs/tags/android-16.0.0_r0.10/siutils.c)
+checks the PCI core index in that shadow. The Pro EROM places PCIe
+Gen2 at `18003000`. This is distinct from ChipCommon shadow word zero.
+
+The pinned private **host-only** replay swept the high nibble from 0
+through 15 with low bits `456`. Only index 3 avoided a PCIe shadow
+write request. The other 15 each requested one 16-bit write. All were
+blocked. Three ChipControl writes were blocked in each case. No real
+device or driver admission was involved. Replay via the same private
+`test-pro112-attach-local` command documented below.
+
+Build `make pro112-pciepi test-pro112-pciepi`, qualify Retina with
+`SRVROS_PRO112_PCIEPI=1` and replay `python3 tools/pro112_pciepi.py SESSION`.
+The isolated image disables bus mastering, verifies the fixed chip ID
+and ROM pointer, temporarily selects PCIe Gen2 through PCI offset
+`80`, reads the same 16-bit word twice, then restores the D11 selector
+when still owned. Require cleanup, delayed and exit checks. Report a
+stable index even if it differs from the model. No correction, MMIO
+writes, DMA grant or native STA. Host faults, sanitizer checks, replay,
+selector, EROM and board regressions passed. Release `82a48d83d0514a33` passed
+both exact-image VM cases and staging.
+
+**Native read and selector restoration passed** in session
+`session-00066316eb0a6993-00`. Both halfword loads returned `3801`.
+Index 3 matches the EROM and model. No PCIe shadow correction is
+indicated on this unit. Command stayed `0402` after fencing through
+exit. The prior PCIe error flags were unchanged. Exactly two PCI
+selector stores selected `18003000` and restored `18001000`. The
+delayed and exit checks matched. Both mappings were removed, three
+frames freed and no MMIO writes or native driver attachment occurred.
+
+All four archived logs matched. All 328 prior files were unchanged.
+The two previously observed USB hub child descriptor failures recurred.
+Ubuntu restored Command `0006`, link and driver binding. Both postboot
+PCI snapshots matched the preboot selectors and status. exFAT was
+clean, Ubuntu remained first and neither one-shot boot was set.
+
+The host regression now sweeps both low-bit patterns `456` and `801`.
+Only `3456` and `3801` avoided a PCIe shadow write request across the
+32 cases. With `3801`, the first rejected access was ChipCommon
+`+028`. The model blocked all three ChipControl writes and retired
+cleanly after error 1 before GET_REVINFO. Next investigate ChipControl
+offline with all native writes to it still prohibited by the diagnostic.
+The synthetic board image is incomplete and cannot establish the live
+driver sequence.
+
+### BCM4360 shadow observation · 20 December 2026
+
+Source `3630725bd` continues #681 on the same pins. The strict
+`pro112-boardid` check below still rejects a mismatch. The separate
+`pro112-shadowid` image checks the same PCI identity, disabled bus
+mastering, selectors, ChipCommon profile, rev-11 signature and format.
+It compares the same five shadow words across two guarded passes
+independently of the PCI subsystem. The verifier reports the PCI and
+shadow values separately, flags blank or erased IDs and never grants
+driver admission. No additional offsets, DMA grant or MMIO writes.
+
+Build `make pro112-shadowid test-pro112-shadowid`, qualify Retina
+with `SRVROS_PRO112_SHADOWID=1` and replay via
+`python3 tools/pro112_shadowid.py SESSION`. Both verifiers reject the
+failed prior run. Stable mismatches, empty IDs, product/vendor drift,
+failure cleanup, sanitizer checks and boot/exit comparisons were tested
+offline. Release `06d536d5505f3b15` passed both VM cases and
+staging checks. **Native shadow observation passed** in session
+`session-00066316b24baf7e-00`. Both passes found signature `0634`,
+format 11, shadow vendor/product `106b:0112` and revision `2420`.
+PCI remained `106b:0134`. This explains the prior product rejection.
+Keep both identities separate. The bounded read cannot verify the
+whole-image CRC or establish which board the private driver will report.
+
+The four SROM guards and ten shadow loads completed with no selector
+or MMIO writes. Command stayed `0402` through exit after fencing.
+PCIe error flags did not change. Both mappings retired, three frames
+were freed and all four archived logs matched. Two hub child descriptor
+failures recurred as in the prior two trials. All 324 preexisting files
+matched. Ubuntu restored Command `0006`, selectors, link and driver.
+exFAT was clean, Ubuntu first and neither one-shot selection was set.
+
+The host fixture now uses the observed identity fields with remaining
+bytes erased. Two private replays still encountered PCIe Gen2 `+800`
+as the first blocked register. Each covered 234 synthetic shadow words
+in 518 reads and blocked four writes before error 1 and clean retirement.
+The 28 synthetic cases and sanitizer checks passed. Next review the
+PCIe Gen2 access offline before considering any additional hardware
+reads. Keep native STA and DMA disabled during diagnostics.
+
+### BCM4360 shadow identification · 20 December 2026
+
+Source `b0e47043c` continues #681 on the same pins with origin/main
+`86f982578` inspected. Build `make pro112-boardid test-pro112-boardid`
+and qualify Retina with `SRVROS_PRO112_BOARDID=1`. Replay via
+`python3 tools/pro112_boardid.py SESSION`.
+
+The unattended image requires Command `0402`, the five recorded PCI
+selectors, the same chip, ROM pointer and both full ChipCommon samples.
+Four SROM control checks bracket two passes of 16-bit shadow reads.
+Each pass follows the [Broadcom revision 11 word layout](https://android.googlesource.com/kernel/msm/%2B/b25668b0a8d7683319d5d8210b417dbb205d1c7f/drivers/net/wireless/bcmdhd/include/bcmsrom_fmt.h).
+
+| Word | BAR0 offset | Check |
+| --- | --- | --- |
+| 64 | `3880` | Signature `0634` |
+| 233 | `39d2` | Format 11, stable upper byte |
+| 2 | `3804` | Subsystem product `0134` |
+| 3 | `3806` | Subsystem vendor `106b` |
+| 65 | `3882` | Matching nonzero, non-erased revision |
+
+The status-only count remains 12. The mapping total includes those 12
+loads, four guards and ten shadow loads. Failure suppresses revision
+output. No full-image CRC verification, serial commands, selector or
+MMIO writes, driver attachment or bus-master re-enable. A matching
+shadow does not establish STA GET_REVINFO or IOMMU isolation.
+
+The register, cleanup and PCI fence fixtures passed under ASan and
+UBSan. Log replay rejected incomplete and inconsistent evidence.
+Release `975b331e6d009086` passed both exact-stage workspace VM cases.
+**Physical identity check failed** in session `session-0006631648bc51d9-00`.
+The first SROM guard, signature and format passed. Word 2 differed
+from `0134`. The image stopped before vendor and revision and did not
+log the mismatching value. The missing status summary failed collection.
+All four logs matched on archival replay. Both mappings retired with
+three frames freed, Command stayed `0402` until reset and selectors
+were unchanged. Ubuntu recovered its PCI binding and all 320 prior
+files matched.
+
+### BCM4360 ChipCommon validation · 20 December 2026
+
+Source `0189a1c21` continues #681 on the same matched pins, with
+`origin/main` at `86f982578` when inspected. Build `make pro112-ccinfo`
+and qualify Retina with `SRVROS_PRO112_CCINFO=1`. Replay with
+`python3 tools/pro112_ccinfo.py SESSION`. This unattended RAM fixture
+uses the existing bus-master fence and fixed BAR0 page. After the ID
+and EROM pointer match, two passes compare capabilities, chip status
+and extended capabilities. PMU capabilities require local PMU and the
+SROM control read requires the SPROM capability. Absent optional fields
+are recorded as null. Reject busy SROM, dead reads, drift, unexpected
+selectors or incomplete cleanup. No ChipControl, board data, selector
+writes, radio, DMA grant or native STA. Reference the Linux BCMA
+[register definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h),
+[PMU detection](https://github.com/torvalds/linux/blob/master/drivers/bcma/driver_chipcommon_pmu.c)
+and [SPROM presence check](https://github.com/torvalds/linux/blob/master/drivers/bcma/sprom.c).
+
+Host tests passed for conditional reads, failure paths, replay, staging,
+EROM regression and the synthetic attach suite including ASan/UBSan.
+The expanded host model accepts validated wrapper pages through both
+`70` and legacy `ac`. Two private replays each read 518 halfwords over
+all 234 synthetic shadow words at fixed BAR0 `3800..39d3`. Only the
+candidate subsystem pair was populated. The first denied register read
+was PCIe Gen2 `+800`. All four attempted MMIO writes were blocked.
+Cleanup passed after error 1 before GET_REVINFO. This establishes an
+access pattern only. Actual board contents, vendor and revision remain
+unconfirmed.
+
+Release `21bf9ac3928b0a4e` passed the exact-stage VM checks with and
+without the workspace. **Native fixed-window validation passed** in
+`session-000663147e7eb1f0-00`. Two passes agreed on all five fields.
+
+| ChipCommon field | Offset | Value |
+| --- | --- | --- |
+| Capabilities | `004` | `58680001` |
+| Chip status | `02c` | `00000a4d` |
+| Extended capabilities | `0ac` | `00000003` |
+| PMU capabilities | `604` | `10a22b11` |
+| SROM control | `190` | `00000023` |
+
+SROM reports present with the 4K size code. OTP is present but
+unselected and the controller was idle. Twelve loads included the
+fixed ID and pointer. No shadow reads or MMIO writes occurred.
+All five selectors matched through exit, Command stayed at `0402`
+after fencing and the PCIe error flags were unchanged. Both mappings
+retired with three frames freed. All four logs matched the archive and
+all 316 prior files matched. Ubuntu restored Command `0006`, selectors,
+driver and link. exFAT was clean, Ubuntu first, no pending boot.
+
+Replaying the measured fields with synthetic board data twice reproduced
+the same access counts and refusals. The host test now uses these
+measurements. Next assess a bounded, read-only shadow identity check
+without capturing calibration data or personal identifiers. Keep PCIe
+Gen2 `+800`, ChipControl, DMA and native attachment blocked.
+
+### BCM4360 private attach model · 20 December 2026
+
+**Offline only. Native attach remains disabled.** The hosted adapter
+uses bus 2, the Pro endpoint snapshot with command `0402`, and anonymous
+memory. It translates legacy STA window writes at `ac` to `70`, preserves
+the PCIe capability and restricts selectors to the five core pages, eight
+Broadcom wrappers and ROM. Only ID, pointer and ROM loads are modeled.
+Radio preparation and a DMA master callback are rejected.
+
+`make test-pro112-attach test-pro112-erom test-air72-bcm4360` passed.
+The 28 synthetic cases also passed under ASan and UBSan, including
+failed query, timer reclamation, packet leak, pending detach, timeout,
+restore failure and retry. The synthetic success fixture uses a made-up
+revision and Air PHY/radio assumptions. PCI subsystem `106b:0134` alone
+cannot establish STA board identity. Unknown revision fails admission.
+
+With the pinned local amd64 object, set `BCM4360_STA` to its path,
+`BCM4360_DIR` to a private directory outside the checkout and
+`PRO112_SESSION` to the accepted EROM session directory. Run
+`make test-air72-bcm4360-local test-pro112-attach-local` with those
+variables on the make command line. Keep the object, binaries and
+capture local.
+
+The missing-device case failed cleanly. Two replays each covered all
+76 verified ROM words in 89 allowed register reads including ID and
+pointer. First denied read was ChipCommon `+2c`. Returning all ones
+for denied reads led to 527 denied reads in total and four blocked
+writes (one 16-bit PCIe Gen2 `+800`, three 32-bit ChipCommon `+28`).
+This sequence depends on the synthetic responses. The driver returned
+error 1 before GET_REVINFO, peaked at 7,264 allocated bytes and left no
+allocations, timers or packets. The owner restored the remaining secondary
+selector, verified the complete configuration and wiped the arena.
+
+Next review the requested ChipCommon fields for read side effects and
+model board-data access offline. Keep writes blocked. Real board vendor,
+revision, PHY and radio still require independent evidence.
+
+### BCM4360 enumeration ROM · 20 December 2026
+
+**Two 76-word passes matched on this unit.** Source `02fd6d68e`,
+release `ee334d1f5edf50f1`, session `session-0006631406834d34-00`.
+Build with `make pro112-erom test-pro112-erom`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_EROM=1` and replay the saved session with
+`python3 tools/pro112_erom.py <session-directory>`.
+
+After confirming fixed ID `15034360` and pointer `1810a000`, the trial
+read the ROM twice under one selection. It made 154 BAR loads in total.
+These are backplane addresses from the descriptors, not host addresses.
+The D11, CR4 and USB revisions match Ubuntu's three exposed BCMA cores.
+
+| Broadcom core | ID | Rev | Primary page | Wrapper pages |
+| --- | --- | ---: | --- | --- |
+| ChipCommon | `800` | 43 | `18000000` | `18100000`, `18105000` |
+| D11 | `812` | 42 | `18001000` | `18101000` |
+| ARM CR4 | `83e` | 2 | `18002000` | `18102000`, `18106000` |
+| PCIe Gen2 | `83c` | 1 | `18003000` | `18103000`, `18107000` |
+| USB device | `81a` | 17 | `18004000` | `18104000` |
+
+The first offline decoder rejected the ARM default component `43b:fff`.
+The corrected replay checks all five ARM components (`135`, `367`,
+`366`, `301`, `fff`) separately, including the default component's
+wide final size and slave wrapper at `1810b000`. See the Linux
+[BCMA identifiers](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma.h)
+and [descriptor fields](https://github.com/torvalds/linux/blob/master/drivers/bcma/scan.h).
+The full profile is specific to this capture. No descriptor supplied a
+device address for a subsequent hardware access.
+
+The two selector writes restored `18001000` before unmapping. The
+delayed and pre-exit checks passed. All 520 mappings retired, three
+table frames were freed and no aliases remained. Command held at
+`0402` through exit. Existing AER flags stayed unchanged. Translation
+was off at both VT-d samples. No driver, radio or DMA grant.
+
+Ubuntu restored Command `0006`, all five window fields, PCI binding,
+link, D0 and BCMA state. Two USB hub child descriptor failures recurred.
+All four logs replayed and all 312 prior files matched. The exFAT check
+passed, Ubuntu remained first and both one-shot overrides cleared.
+
+Next use these observed descriptors to test the private attach path
+offline. Keep board revision and driver cleanup as separate checks
+before a native attach trial. Wrapper access and engine idle remain
+unverified.
+
+### BCM4360 primary selector restoration · 20 December 2026
+
+**Primary window switch and restoration passed on this unit.** Source
+`9eca46ec0`, release `c4af368072e75880`, session
+`session-0006630b0988dc2d-00`. Build with
+`make pro112-winswitch test-pro112-winswitch`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_WINSWITCH=1` and replay with
+`python3 tools/pro112_winswitch.py <session-directory>`.
+
+After one Command write from `0006` to `0402`, Transactions Pending
+was clear at the first poll. The trial saved `18001000` at PCI offset
+`80`, selected `1810a000` and read it back. The second selector write
+restored `18001000`. Immediate, 20 ms delayed and pre-exit readbacks
+matched. Companion window checks passed, the existing AER flags stayed
+unchanged and bus mastering remained disabled through the exit check.
+
+The trial did not map the BARs, read the ROM, attach a driver or
+operate the radio. Both VT-d samples showed translation disabled.
+The selector result does not establish DMA isolation or engine idle.
+
+Ubuntu restored Command `0006`, D0, link, BARs, `bcma-pci-bridge`,
+three BCMA cores and IOMMU group state. Both USB hub child descriptor
+failures recurred. All four logs replayed and all 308 prior files matched.
+All five window fields matched in both Ubuntu samples before and both
+samples after the trial. The exFAT check passed. Ubuntu remained first
+with both one-shot overrides clear.
+
+Next combine the read-only BAR mapping and selector rollback for a
+bounded enumeration ROM read. Verify the Pro core layout before using
+any wrapper addresses and keep bus mastering disabled.
+
+### BCM4360 selector and fixed ChipCommon identification · 20 December 2026
+
+**Both fixed reads passed without a selector write.** Source
+`159b50c69`, release `cd3d34f84ffc58ab`, session
+`session-0006630accf983fb-00`. Build with
+`make pro112-selector test-pro112-selector`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_SELECTOR=1` and replay with
+`python3 tools/pro112_selector.py <session-directory>`.
+
+All four native checkpoints matched the Ubuntu window samples.
+PCI offset `80` held `18001000`, consistent with D11 in the Air
+layout. Offset `70` held `18101000`. Offsets `74`, `78` and `84`
+were zero. The [fixed ChipCommon page](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+allowed two 32-bit reads while the primary window stayed in place.
+
+| BAR0 offset | Physical address | Register | Observed |
+| --- | --- | --- | --- |
+| `0x3000` | `0xa0603000` | ChipCommon ID | `0x15034360` (BCM4360 rev 3) |
+| `0x30fc` | `0xa06030fc` | Enumeration ROM pointer | `0x1810a000` |
+
+Both values match the Air's silicon checks. The probe did not follow
+the pointer. Command stayed `0402` through exit after one PCI write,
+and the existing AER flags stayed unchanged. Both VT-d samples showed
+translation disabled. All 520 page mappings retired, with 1,040
+invalidations, three frames freed and no remaining BAR aliases.
+No driver attachment, radio operation or DMA isolation acceptance.
+
+Ubuntu restored Command `0006`, link, D0, BARs, `bcma-pci-bridge`,
+three cores and IOMMU group state. Two USB hub child descriptor
+failures recurred. All four logs replayed and 304 prior files matched.
+The exFAT check passed. Ubuntu remained first and both overrides cleared.
+
+Next rehearse saving, switching and restoring only the primary selector
+with bus mastering disabled and no BAR loads. Verify exact restoration
+before attempting a bounded read of the Pro's enumeration ROM.
+
+### BCM4360 BAR mapping rehearsal · 20 December 2026
+
+**Temporary mapping and cleanup passed on this unit.** Source
+`54672dd69`, release `f4bf0952fa3efac9`, session
+`session-0006630a9fe9d25e-00`. Build with `make pro112-barmap
+test-pro112-barmap`, qualify the RAM Retina recipe with
+`SRVROS_PRO112_BARMAP=1` and replay with
+`python3 tools/pro112_barmap.py <session-directory>`.
+
+One Command write changed `0006` to `0402`. Transactions Pending was
+clear on the first poll and bus mastering remained disabled through
+the exit check. The pre-existing AER flags stayed unchanged. Both
+VT-d observations showed translation disabled.
+
+The trial used the empty slot from the retired VT-d mapping to publish
+8 BAR0 pages and 512 BAR2 pages as supervisor-only, read-only, uncached
+and non-executable. It verified the page tables in RAM without loading
+device registers. Both mappings were removed, all 1,040 invalidations
+completed, all three table frames were freed and the final inventory
+found no remaining BAR aliases.
+
+Ubuntu restored Command `0006`, D0, link, BARs, `bcma-pci-bridge`, all
+three BCMA cores and IOMMU group state. Two USB hub child descriptor
+failures recurred. All four logs replayed, all 300 prior files matched
+and exFAT was clean. Ubuntu remained first with both overrides clear.
+
+No driver attached in SrvrOS. Internal engine idle and DMA isolation
+remain unproven. Next check the BAR0 window selector and establish
+which chip identification registers can be read without changing it.
+
+### BCM4360 bus-master disable · 20 December 2026
+
+**PCI disable and reset recovery passed.** Source `b5a89fe00`, release
+`668c04371a203eab`, session `session-0006630a287700b8-00`. Build with
+`make pro112-fence test-pro112-fence` and qualify the RAM Retina recipe
+with `SRVROS_PRO112_FENCE=1`. Replay the four saved logs with
+`python3 tools/pro112_fence.py <session-directory>`.
+
+Both VT-d samples still showed translation off. Both temporary
+mappings retired. One 16-bit Command write at 02:00.0 changed
+`0006` to `0402`, disabling bus mastering and masking INTx while
+preserving memory decode. Transactions Pending was already clear on
+the first poll. Command held at the delayed check 20.09 ms later and
+at the final check 2.03 s after readback. PCI Status `0810`, Device
+Status `0012` and existing AER flags `8000` and `2000` stayed unchanged.
+SrvrOS left the card fenced until reset. No BAR access or driver attach.
+
+Ubuntu recovered Command `0006`, D0, x1 at 2.5 GT/s, the same BARs,
+`bcma-pci-bridge`, three BCMA cores and the same single-device DMA-FQ
+group. Two USB hub children again failed descriptor enumeration.
+All four storage logs matched and all 296 prior files were unchanged.
+The exFAT check passed. Ubuntu remained first with both boot overrides clear.
+
+PCI checks do not prove internal engine idle or DMA isolation. Next
+rehearse a temporary read-only BAR mapping and teardown with mastering
+disabled, without register loads, selector writes or driver attachment.
+
+### BCM4360 DMA isolation check · 20 December 2026
+
+**Driver remains detached.** Source `f960e3dbe`, release
+`dc2b973cd5ace2ff`, session `session-00066309fd6dfa72-00`.
+The two sets of 12 register reads matched, with a 71,864 µs gap
+between sampling intervals. Both temporary windows retired and released
+their claims. There were no remapper writes or BCM4360 BAR accesses.
+
+| Include-all unit at `0xfed91000` | Native observation |
+| --- | --- |
+| VER, CAP, ECAP | `10`, `00d2008020660462`, `f010da` matched Ubuntu dmar1 |
+| GSTS | `41000000` in all four bracket reads, translation disabled |
+| RTADDR | Nonzero and stable. No table walk or ownership inference |
+| Requester `0200` | PCI command `0006` before and after enumeration, bus mastering enabled |
+
+The two samples show no active VT-d translation for this unit at those
+times. They cannot establish continuous state, DMA activity, quiescence
+or isolation by other mechanisms. The Linux IOMMU group describes Ubuntu
+only. Both PCIe error flags were unchanged across enumeration. All four
+logs replayed and all 292 prior USB files matched. Two USB hub children
+again failed descriptor enumeration without disrupting log storage.
+The Transactions Pending bit was clear in all four endpoint Device
+Status observations (`0012`). Ubuntu remained first with neither boot
+override armed, recovery verified and exFAT clean.
+
+**Next checkpoint.** Before adapting the Air attach path, inventory
+outstanding transactions and design a separate, bounded bus-master
+disable and readback test on the exact Pro endpoint. Check quiescence
+and recovery before driver initialization. Keep packet DMA disabled.
+Do not reprogram the shared remapper or follow the inherited root.
+
+### Include-all remapper rehearsal · 20 December 2026
+
+Source `18ded26af`, release `99da057b1a1274be`, session
+`session-00066309df175074-00`. Both 45-table passes mapped the
+include-all page at `0xfed91000` with no register loads or writes.
+Both mappings retired, all four page-table frames were released,
+and boot, ECAM, window and exit evidence matched. All 288 prior
+workspace files were unchanged. Both AER flags persisted across
+enumeration. This establishes no DMA permission.
+
+Ubuntu remained first, no boot override was armed and exFAT was clean.
+Build the separate sampler with `make pro112-remap test-pro112-peer`,
+qualify with `SRVROS_PRO112_REMAP=1` and replay with
+`python3 tools/pro112_peer.py <session-directory> --sample`.
+The sampler is a separate two-pass read-only image using the
+same window and the Haswell status sampler. Read only VER, CAP, ECAP,
+GSTS and RTADDR. Check the unit identity against Ubuntu. Do not follow
+the table pointer, program the unit, enable the radio or attach STA.
+
+### BCM4360 enumeration boundaries · 20 December 2026
+
+Source `85d7b9e96`, release `fab40cd565a42038`, session
+`session-0006630990948d5d-00`. Both VM cases passed. Native boot and
+exit logs agreed. All 286 prior files matched. Two USB hub children
+again failed enumeration, with successful logging.
+
+No sampled RP03 or endpoint field changed across the generic PCI scan.
+After the firmware checks and ECAM adoption but before enumeration,
+the card already had UE `8000`, mask `0`, severity `62030`, CE `2000`,
+CE mask `2000` and control `af` (first-error pointer 15). The unmasked
+Completer Abort was nonfatal and the Advisory Non-Fatal indication
+was masked. Both status words were zero in the earlier Ubuntu snapshot.
+RP03 returned zero at `100h`, so no root AER block was assumed. No
+acknowledgement or reset. Earlier activity and repeated sticky errors
+cannot be distinguished. Both BARs remained unmapped.
+
+Linux routes requester `0200` alone in group 12 to dmar1 at
+`fed91000`. The pinned DMAR puts the GPU and its RMRR in a separate
+scope. Native isolation remains unverified. First rehearse mapping
+the include-all unit with register loads compiled out. Build with
+`make pro112-peer test-pro112-peer`, qualify the RAM Retina image with
+`SRVROS_PRO112_PEER=1` and replay with `tools/pro112_peer.py`.
+
+### BCM4360 error timing and isolation · scope
+
+Continue #681 on the tested inventory pins. Add an opt-in PCI observer
+at ECAM adoption and after the generic scan. Compare RP03 and ARPT
+status, masks and first-error fields. Then qualify the include-all
+remapper independently. No status clears, BAR access, driver start,
+DMA changes or radio operations. Standard Home remains unchanged.
+
+### Native BCM4360 baseline · 19 December 2026
+
+Source `dddacfa30`, release `1402e14f65c8aab1`, session
+`session-0006630901f22c13-00`. Both exact-image VM cases passed.
+On this board ECAM was adopted once. Both samples after PCI enumeration
+matched across 14 upstream and 21 endpoint configuration dwords. Each
+of four boot CPU walks covered 45 tables and 16,928 leaves. Neither BAR
+overlapped the RAM catalog or any present CPU leaf (8 + 512 pages using
+Linux lengths). No BAR loads, sizing writes, driver attach or flag clears.
+
+Endpoint D0, command `0006` (memory decode and bus mastering already
+enabled), status `0810`, Device Status `0012`, link `1011`, MSI disabled,
+INTA with line 0. PMCSR `4108` has PME enabled compared with Ubuntu
+`4008`. RP03 command `0007` and link status `7011` compared with Ubuntu
+`0407` and `3011`. Endpoint AER showed Completer Abort `00008000` and
+Advisory Non-Fatal `00002000` on both passes. The earlier Ubuntu snapshot
+had zero for both. The samples cannot date the errors or identify a cause.
+
+Boot and exit snapshots matched on replay. All 284 prior files survived,
+exFAT was clean, Ubuntu remained first and neither one-shot was armed.
+Two USB hub children failed descriptor enumeration. USB logging succeeded.
+The collector initially rejected two unsupported receipt labels. Exact
+exit-line matching verified the unchanged evidence.
+
+**Next checkpoint.** Compare endpoint and upstream error state before
+and after general PCI enumeration. Capture masks, severity and first-error
+information where available without clearing status. Establish DMA isolation
+separately before any attach or device programming.
+
+Build with `make pro112-wlan test-pro112-wlan`. Use
+`SRVROS_PRO112_WLAN=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and the ordinary one-shot RAM trial procedure. VM coverage exercises
+the generic Retina fallback. On this board the guest saves the PCI
+results without launching the desktop. Replay the matching session with
+`python3 tools/pro112_wlan.py <session-directory>`. Review PCI and PCIe
+status, AER, power and bus mastering separately even when both passes
+match. A complete sample reports absent CPU mappings at that instant
+only. It grants no DMA or interrupt authority.
+
+### Internal BCM4360 inventory · 19 December 2026
+
+Branch `device/macbookpro11-2/bcm4360-inventory` starts from `70224da1b`
+with the merged Home pins. Scope is Linux PCI and ACPI observation,
+replay of existing SrvrOS logs and host driver checks. Regular Home
+remains offline. No native driver or radio operation is accepted here.
+
+| Observation | Pro11,2 result |
+| --- | --- |
+| Firmware | `Mac-3CBD00234E554E41`, `MBP112.88Z.0142.B00.1708080655` |
+| PCI path | Intel `8086:8c14` at `00:1c.2` → `02:00.0`, class `028000` |
+| Card | `14e4:43a0` rev 03, Apple subsystem `106b:0134` |
+| Register BAR0 | `0xa0600000`, 32 KiB, 64-bit non-prefetchable |
+| RAM BAR2 | `0xa0400000`, 2 MiB, 64-bit non-prefetchable |
+| Capabilities | PM `48`, MSI `58`, vendor `68`, PCIe `ac` (hex offsets) |
+| Live Linux | D0, PCIe x1 at 2.5 GT/s, `bcma-pci-bridge`, sole member of IOMMU group 12 |
+| Linux BCMA cores | 802.11 `812` rev 42, ARM CR4 `83e` rev 2, USB device `81a` rev 17 |
+
+Five archived SrvrOS exit logs, including standard Home `4deaeec621b0bae8`,
+agree on the endpoint, vendor/device and BAR0. They log IRQ 0. Linux
+routes IRQ 18. Neither establishes a working SrvrOS interrupt path.
+
+The live DSDT, MCFG and DMAR checksums and hashes matched the December 15
+capture. Offline disassembly placed ARPT at `_SB.PCI0.RP03.ARPT`, address
+zero. RP03.WAPS contains the subsystem literal `0x0134106b`. No power
+method was invoked. MCFG covers segment zero buses 00–9b at `0xe0000000`.
+The DMAR graphics scope is separate from the include-all unit at
+`0xfed91000`. Table coverage does not establish live translation state.
+
+Linux showed command `0006`, status `0810` (signaled target abort) and
+PCIe Device Status `0012` (nonfatal flag). Both endpoint AER status
+registers and Linux AER totals were zero. The earlier Linux capture also
+showed both flags. No status was cleared. Record the native baseline
+before any change to PCI command, window selectors or power state.
+
+The uninstalled Ubuntu `broadcom-sta-dkms` package
+`6.30.223.271-29ubuntu1` contained the AMD64 object pinned by the Makefile.
+The private host check passed with the extracted object via `BCM4360_STA`
+and an external private `BCM4360_DIR`. It matched the chip ID and retired
+after a simulated absent device. The synthetic Air controller, display
+profile and input tests passed. Keep the package, object and linked
+artifacts private. No Ubuntu module installation or credentials are needed
+for those checks.
+
+**Driver differences.** The [Air6,1
+path](macbookair6-1.md#internal-bcm4360-attach) expects bus 3, subsystem
+`106b:0117` and different addresses. Its STA check requires board `0117`
+revision `2205`. Pro board revision, PHY, radio and device configuration
+remain unknown. Do not infer them from the PCI subsystem or relax the Air
+checks. The Air attach procedure changes PCI state and selectors, so it
+is a separate milestone.
 
 ### Automatic battery monitoring
 

@@ -319,7 +319,7 @@ USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type 
 FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c kernel/src/fs/ext2.c
 # Host recipes compile the registry and its built-in drivers together.
 FS_HEADERS := kernel/src/fs/ext4_browse.inc kernel/src/fs/ext4_fc_ops.inc kernel/src/fs/ext4_fast_commit.inc kernel/src/fs/ext_orphans.inc kernel/src/fs/ext_dx.inc kernel/src/fs/iso9660.inc kernel/src/fs/read_stream.inc kernel/src/fs/ext4_write.inc kernel/src/fs/ext4_read.inc kernel/src/fs/ext3_jbd.inc kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
-KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
+KERNEL_HEADERS := kernel/src/drivers/controller_dma.h kernel/src/drivers/storage_binding.h kernel/src/memory/pmm_dma.h kernel/src/arch/x86_64/pci_claim.inc kernel/src/pci_claim_internal.h kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_C += kernel/diagnostics/package_audit_core.c
@@ -1107,6 +1107,31 @@ $(PRO112_ECAM_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 -include $(PRO112_ECAM_OBJ:.o=.d)
 PRO112_ECAM_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kernel/src/memory/vmm.c.o build/kernel/src/main.c.o build/kernel/src/limine_requests.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ))
 build/pro112-ecam/srvros.elf: $(PRO112_ECAM_OBJ) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Only the ECAM handoff is shared with the display diagnostics.
+.PHONY: pro112-wlan
+.PHONY: test-pro112-wlan
+test-pro112-wlan: build/tests/pro112-wlan$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_wlan.py
+build/tests/pro112-wlan$(HOST_EXE): tools/test_pro112_wlan.c kernel/diagnostics/pro112_aer.c kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+pro112-wlan: build/pro112-wlan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_WLAN_OBJ := build/pro112-wlan/main.o build/pro112-wlan/baseline.o build/pro112-wlan/pci.o build/pro112-wlan/aer.o
+build/pro112-wlan/pci.o: kernel/src/arch/x86_64/pci.c
+build/pro112-wlan/aer.o: kernel/diagnostics/pro112_aer.c
+build/pro112-wlan/main.o: kernel/src/main.c
+# Only the standalone inventory samples the extra PCI pair. Peer/fence
+# derivatives continue to link baseline.o with their original read list.
+build/pro112-wlan/observe.o: private WLAN_FLAGS := -DSRVROS_PRO112_PCI_PAIR
+build/pro112-wlan/observe.o build/pro112-wlan/baseline.o: kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc
+build/pro112-wlan/observe.o $(PRO112_WLAN_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_WLAN $(WLAN_FLAGS) -c $(filter %.c,$^) -o $@
+-include build/pro112-wlan/observe.d $(PRO112_WLAN_OBJ:.o=.d)
+build/pro112-wlan/srvros.elf: $(PRO112_WLAN_OBJ:%/baseline.o=%/observe.o) $(filter-out %/main.o %/workspace_log.o %/pci.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Isolate the pre-display RAM census from both earlier Pro images.
@@ -3957,6 +3982,78 @@ test-hda: build/tests/hda-host$(HOST_EXE)
 build/tests/hda-host$(HOST_EXE): tools/test_hda.c kernel/src/drivers/hda_core.c kernel/src/drivers/hda_codec.c kernel/include/srvros/hda_core.h kernel/include/srvros/hda_codec.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_hda.c kernel/src/drivers/hda_core.c kernel/src/drivers/hda_codec.c -o $@
+
+PCI_CLAIM_HEADERS := kernel/src/arch/x86_64/msi_pci.h kernel/include/srvros/pci_claim.h kernel/src/arch/x86_64/pci_claim.inc kernel/src/pci_claim_internal.h
+build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/ecam-pci$(HOST_EXE) build/tests/hsw-alias-ecam$(HOST_EXE) build/pro112-ecam/pci.o build/pro112-wlan/pci.o: $(PCI_CLAIM_HEADERS)
+
+DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
+# Disposable one-CPU Q35 only. No diagnostic entry in a native payload.
+.PHONY: test-vtd-kernel-q35
+test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) -B -m unittest discover -s tools -p test_vtd_q35_supervisor.py
+	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
+VTD_STORAGE := build/vtd-q35/ahci.o build/vtd-q35/xhci.o
+$(VTD_STORAGE): build/vtd-q35/%.o: kernel/src/drivers/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_TRANSLATED_STORAGE -c $< -o $@
+-include $(VTD_STORAGE:.o=.d)
+build/vtd-q35/drain.o: kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
+build/vtd-q35/srvros.elf: build/vtd-q35/guest.o build/vtd-q35/drain.o $(VTD_STORAGE) $(filter-out build/kernel/src/drivers/ahci.c.o build/kernel/src/drivers/xhci.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=pci_init $(filter %.o,$^) -o $@
+build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
+-include build/vtd-q35/guest.d
+
+.PHONY: test-msi
+test-core: test-msi
+test-msi: build/tests/msi$(HOST_EXE)
+	$<
+build/tests/msi$(HOST_EXE): tools/test_msi.c tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/msi.c kernel/src/arch/x86_64/msi_pci.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_MSI_HOST_TEST -I kernel/include -I shared/include -ffunction-sections -Wl,--gc-sections $< kernel/src/arch/x86_64/msi.c -o $@
+
+.PHONY: test-vtd-dmar
+test-core: test-vtd-dmar
+test-vtd-dmar: build/tests/vtd-dmar$(HOST_EXE)
+	$<
+build/tests/vtd-dmar$(HOST_EXE): tools/test_vtd_dmar.c kernel/src/arch/x86_64/vtd_dmar.c kernel/include/srvros/vtd_dmar.h kernel/diagnostics/pro112_dmar.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
+VTD_LEGACY := kernel/src/arch/x86_64/vtd_legacy.c kernel/src/arch/x86_64/vtd_queue.c
+.PHONY: test-vtd-legacy test-vtd-legacy-q35
+test-core: test-vtd-legacy
+test-vtd-legacy: build/tests/vtd-legacy$(HOST_EXE) build/tests/vtd-queue$(HOST_EXE)
+	$<
+	build/tests/vtd-queue$(HOST_EXE)
+build/tests/vtd-queue$(HOST_EXE): tools/test_vtd_queue.c $(VTD_LEGACY) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< $(VTD_LEGACY) -o $@
+build/tests/vtd-legacy$(HOST_EXE): tools/test_vtd_legacy.c tools/vtd_guest_queue.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c $(VTD_LEGACY) -Wl,--gc-sections -o $@
+test-vtd-legacy-q35: build/tests/vtd-legacy$(HOST_EXE)
+	$(PYTHON) -B tools/test_vtd_legacy_q35.py $(QEMU) $<
+
+.PHONY: test-dma-domain
+test-core: test-dma-domain
+test-dma-domain: build/tests/dma-domain$(HOST_EXE)
+	$<
+build/tests/dma-domain$(HOST_EXE): tools/test_dma.c $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@
+
+.PHONY: test-pci-claim
+test-core: test-pci-claim
+test-pci-claim: build/tests/pci-claim$(HOST_EXE)
+	$<
+build/tests/pci-claim$(HOST_EXE): tools/test_pci_claim.c tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/include/srvros/pci.h $(PCI_CLAIM_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-pci-config
 test-core: test-pci-config
@@ -7694,6 +7791,559 @@ build/tests/pro112-series-gate%.o: tools/test_air61_read_gate.c kernel/diagnosti
 	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
 build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
 	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+# Pro11,2 WLAN include-all remapper rehearsal. Keep the graphics image separate.
+.PHONY: pro112-peer pro112-remap test-pro112-peer
+.PHONY: pro112-vtdstate test-pro112-vtdstate
+pro112-vtdstate: build/pro112-vtdstate/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_VTD_STATE_OBJ := $(addprefix build/pro112-vtdstate/,$(PRO112_SERIES_NAMES) alias-core.o)
+$(PRO112_VTD_STATE_OBJ): private REMAP_FLAGS := -DSRVROS_PRO112_VTD_STATE -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+pro112-remap: build/pro112-remap/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+pro112-peer: build/pro112-peer/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_PEER_OBJ := $(addprefix build/pro112-peer/,$(PRO112_SERIES_NAMES) alias-core.o)
+PRO112_REMAP_OBJ := $(addprefix build/pro112-remap/,$(PRO112_SERIES_NAMES) alias-core.o)
+$(PRO112_REMAP_OBJ): private REMAP_FLAGS := -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+build/pro112-vtdstate/main.o build/pro112-remap/main.o build/pro112-peer/main.o: kernel/src/main.c
+build/pro112-vtdstate/main.o build/pro112-remap/main.o build/pro112-peer/main.o: private PEER_FLAGS := -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_ECAM
+build/pro112-vtdstate/workspace_log.o build/pro112-remap/workspace_log.o build/pro112-peer/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-vtdstate/workspace_log.o build/pro112-remap/workspace_log.o build/pro112-peer/workspace_log.o: private PEER_FLAGS := $(filter-out -DSRVROS_PRO112_DISPLAY,$(PRO112_SERIES_FLAGS))
+build/pro112-vtdstate/alias-core.o build/pro112-remap/alias-core.o build/pro112-peer/alias-core.o: kernel/diagnostics/haswell_alias_core.c
+build/pro112-vtdstate/vmm.o build/pro112-remap/vmm.o build/pro112-peer/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc
+build/pro112-vtdstate/vmm.o build/pro112-remap/vmm.o build/pro112-peer/vmm.o: CFLAGS += -DSRVROS_AIR61_READ_WINDOW
+build/pro112-vtdstate/bridge.o build/pro112-remap/bridge.o build/pro112-peer/bridge.o: kernel/diagnostics/air61_read_gate.c
+build/pro112-vtdstate/report.o build/pro112-remap/report.o build/pro112-peer/report.o: kernel/diagnostics/air61_read_report.c
+build/pro112-vtdstate/envelope.o build/pro112-remap/envelope.o build/pro112-peer/envelope.o: kernel/diagnostics/air61_read_envelope.c
+build/pro112-vtdstate/gate0.o build/pro112-remap/gate0.o build/pro112-vtdstate/gate1.o build/pro112-remap/gate1.o build/pro112-peer/gate0.o build/pro112-peer/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-vtdstate/gate0.o build/pro112-remap/gate0.o build/pro112-peer/gate0.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=0
+build/pro112-vtdstate/gate1.o build/pro112-remap/gate1.o build/pro112-peer/gate1.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=1
+$(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ) $(PRO112_VTD_STATE_OBJ): private PEER_FLAGS ?= $(PRO112_SERIES_FLAGS)
+$(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ) $(PRO112_VTD_STATE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PEER_FLAGS) $(REMAP_FLAGS) -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d) $(PRO112_VTD_STATE_OBJ:.o=.d)
+build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
+build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
+.PHONY: pro112-census test-pro112-census
+pro112-census: build/pro112-census/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_CENSUS_OBJ := $(addprefix build/pro112-census/,main.o pci.o census.o)
+build/pro112-census/main.o: kernel/src/main.c
+build/pro112-census/main.o: private CENSUS_FLAGS := -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_PEER -DSRVROS_PRO112_VTD_STATE -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+build/pro112-census/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+build/pro112-census/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_CENSUS_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CENSUS_FLAGS) -DSRVROS_PRO112_CENSUS -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_ECAM -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_CENSUS_OBJ:.o=.d)
+build/pro112-census/srvros.elf: $(PRO112_CENSUS_OBJ) $(filter-out %/main.o,$(PRO112_VTD_STATE_OBJ)) $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-routehold/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-vtdstate/srvros.elf: $(PRO112_VTD_STATE_OBJ) $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-routehold/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-ccclock/srvros.elf build/pro112-pmustat/srvros.elf build/pro112-pmuctl/srvros.elf build/pro112-chipword/srvros.elf build/pro112-roots/srvros.elf build/pro112-efilog/srvros.elf build/pro112-aerlog/srvros.elf build/pro112-efipci/srvros.elf build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Dedicated command-only BCM4360 fence. No private STA or radio objects.
+.PHONY: pro112-fence test-pro112-fence
+pro112-fence: build/pro112-fence/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_FENCE_OBJ := build/pro112-fence/main.o build/pro112-fence/fence.o
+build/pro112-fence/main.o: kernel/src/main.c
+build/pro112-fence/fence.o: kernel/diagnostics/pro112_fence.c
+.PHONY: pro112-handoff test-pro112-handoff
+PRO112_HANDOFF_OBJ := build/pro112-handoff/main.o build/pro112-handoff/fence.o
+pro112-handoff: build/pro112-handoff/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-handoff/srvros.elf: $(PRO112_HANDOFF_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-handoff/main.o: kernel/src/main.c
+build/pro112-handoff/fence.o: kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_handoff.inc
+$(PRO112_HANDOFF_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF
+-include $(PRO112_HANDOFF_OBJ:.o=.d)
+test-pro112-handoff: build/tests/pro112-handoff$(HOST_EXE) test-pro112-fence test-pro112-wlan
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_handoff.py
+build/tests/pro112-handoff$(HOST_EXE): tools/test_pro112_handoff.c kernel/diagnostics/pro112_handoff.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+.PHONY: test-pro112-aer-header
+test-pro112-aer-header: test-pro112-efipci
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_aer_header.py
+
+.PHONY: pro112-efipci test-pro112-efipci
+PRO112_EFIPCI_OBJ := build/pro112-efipci/main.o build/pro112-efipci/observer.o
+pro112-efipci: build/pro112-efipci/srvros.elf build/pro112-efipci/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-efipci/srvros.elf: $(PRO112_EFIPCI_OBJ) build/pro112-handoff/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-efipci/main.o: kernel/src/main.c
+build/pro112-efipci/observer.o: kernel/diagnostics/pro112_efipci.c
+$(PRO112_EFIPCI_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF -DSRVROS_PRO112_EFIPCI
+-include $(PRO112_EFIPCI_OBJ:.o=.d)
+build/pro112-efipci/P112PCI.EFI: boot/pro112/pci.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+test-pro112-efipci: test-pro112-handoff $(ZIG)
+	$(ZIG) test boot/pro112/pci.zig
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_efipci.py
+.PHONY: pro112-aerlog test-pro112-aerlog
+test-pro112-aerlog: test-pro112-aer-header build/tests/pro112-aerlog$(HOST_EXE)
+	build/tests/pro112-aerlog$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_aerlog.py
+build/tests/pro112-aerlog$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro112_aerlog.inc tools/test_pro112_aerlog_main.inc kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c kernel/diagnostics/pro112_aerlog.inc kernel/diagnostics/pro112_handoff.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_AERLOG -DSRVROS_PRO112_HANDOFF -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
+PRO112_AERLOG_OBJ := build/pro112-aerlog/fence.o build/pro112-aerlog/observer.o
+pro112-aerlog: build/pro112-aerlog/srvros.elf build/pro112-efipci/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-aerlog/srvros.elf: $(PRO112_AERLOG_OBJ) build/pro112-efipci/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-aerlog/fence.o: kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_handoff.inc kernel/diagnostics/pro112_aerlog.inc
+build/pro112-aerlog/observer.o: kernel/diagnostics/pro112_efipci.c
+$(PRO112_AERLOG_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_AERLOG
+-include $(PRO112_AERLOG_OBJ:.o=.d)
+.PHONY: pro112-efilog test-pro112-efilog
+pro112-efilog: build/pro112-efilog/srvros.elf build/pro112-efilog/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-efilog/srvros.elf: build/pro112-efilog/observer.o build/pro112-aerlog/fence.o build/pro112-efipci/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-efilog/observer.o: kernel/diagnostics/pro112_efipci.c
+build/pro112-efilog/observer.o: private override CFLAGS += -DSRVROS_PRO112_EFILOG -DSRVROS_PRO112_AERLOG
+-include build/pro112-efilog/observer.d
+build/pro112-efilog/P112PCI.EFI: boot/pro112/efilog.zig boot/pro112/pci.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+test-pro112-efilog: test-pro112-aerlog
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_efilog.py
+.PHONY: pro112-roots test-pro112-roots
+PRO112_ROOTS_OBJ := build/pro112-roots/fence.o build/pro112-roots/roots.o
+pro112-roots: build/pro112-roots/srvros.elf build/pro112-efilog/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-roots/srvros.elf: $(PRO112_ROOTS_OBJ) build/pro112-efilog/observer.o build/pro112-efipci/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-roots/fence.o: kernel/diagnostics/pro112_fence.c
+build/pro112-roots/roots.o: kernel/diagnostics/pro112_roots.c
+$(PRO112_ROOTS_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_AERLOG -DSRVROS_PRO112_ROOTS
+-include $(PRO112_ROOTS_OBJ:.o=.d)
+test-pro112-roots: test-pro112-efilog
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro112_roots.c -o build/tests/pro112-roots
+	build/tests/pro112-roots
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_roots.py
+$(PRO112_ROOTS_OBJ) build/pro112-efilog/observer.o $(PRO112_AERLOG_OBJ) $(PRO112_EFIPCI_OBJ) $(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_FENCE_OBJ:.o=.d)
+build/pro112-fence/srvros.elf: $(PRO112_FENCE_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+# Private command-only link. Keep the VT-d writer out of every native image.
+.PHONY: pro112-route-hold
+pro112-route-hold: build/pro112-routehold/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_HOLD := build/pro112-routehold
+PRO112_HOLD_OBJ := $(addprefix $(PRO112_HOLD)/,pci.o ioapic.o fence.o hold.o)
+$(PRO112_HOLD)/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+$(PRO112_HOLD)/ioapic.o: kernel/src/arch/x86_64/ioapic.c
+$(PRO112_HOLD)/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_HOLD)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_HOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+$(PRO112_HOLD)/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/pro112_dmar.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_DMAR -c $< -o $@
+-include $(PRO112_HOLD)/fw-adapter.d
+-include $(PRO112_HOLD_OBJ:.o=.d)
+$(PRO112_HOLD)/srvros.elf: $(PRO112_HOLD_OBJ) build/pro112-fence/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Reserve the returned Pro PCI set and I/O APIC inputs around the existing
+# command-only fence. Keep the extended read-only inventory separate.
+.PHONY: pro112-peerhold test-pro112-peerhold
+PRO112_PEERHOLD_OBJ := $(addprefix build/pro112-peerhold/,main.o pci.o hold.o census.o)
+build/pro112-peerhold/main.o: kernel/src/main.c
+build/pro112-peerhold/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+build/pro112-peerhold/hold.o: kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_peer_hold.inc
+build/pro112-peerhold/census.o: kernel/diagnostics/pro112_census.c
+PRO112_PEERHOLD_FLAGS := -DSRVROS_PRO112_PEERHOLD -DSRVROS_PRO112_CENSUS -DSRVROS_PRO112_HOLD -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+$(PRO112_PEERHOLD_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_PEERHOLD_OBJ:.o=.d)
+pro112-peerhold: build/pro112-peerhold/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-peerhold/srvros.elf: $(PRO112_PEERHOLD_OBJ) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: pro112-usbplan test-pro112-usbplan
+PRO112_USBPLAN_OBJ := $(addprefix build/pro112-usbplan/,main.o xhci.o plan.o)
+build/pro112-usbplan/main.o: kernel/src/main.c
+build/pro112-usbplan/xhci.o: kernel/src/drivers/xhci.c
+build/pro112-usbplan/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_USBPLAN_OBJ): kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_USBPLAN_OBJ:.o=.d)
+pro112-usbplan: build/pro112-usbplan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_USB_COMMON := $(filter-out %/main.o,$(PRO112_PEERHOLD_OBJ)) $(PRO112_HOLD)/ioapic.o $(PRO112_HOLD)/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ)) \
+        $(filter-out %/main.o %/pci.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) \
+        build/pro112-display/fw-core.o $(PRO112_HOLD)/fw-adapter.o build/pro112-display/cache-walk.o \
+        $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/ioapic.c.o,$(PRO112_ECAM_BASE)) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-usbplan/srvros.elf: $(PRO112_USBPLAN_OBJ) $(PRO112_USB_COMMON)
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: pro112-usbspan test-pro112-usbspan
+PRO112_USBSPAN_OBJ := build/pro112-usbspan/xhci.o build/pro112-usbspan/plan.o
+build/pro112-usbspan/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc
+build/pro112-usbspan/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_USBSPAN_OBJ): kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_USBSPAN_OBJ:.o=.d)
+pro112-usbspan: build/pro112-usbspan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbspan/srvros.elf: build/pro112-usbplan/main.o $(PRO112_USBSPAN_OBJ) $(PRO112_USB_COMMON)
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: pro112-irqquiet test-pro112-irqquiet
+PRO112_IRQQUIET_OBJ := $(addprefix build/pro112-irqquiet/,main.o hold.o quiet.o lapic.o)
+build/pro112-irqquiet/main.o: kernel/src/main.c
+build/pro112-irqquiet/hold.o: kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_peer_hold.inc
+build/pro112-irqquiet/quiet.o: kernel/diagnostics/pro112_irq_quiet.c
+build/pro112-irqquiet/lapic.o: kernel/src/arch/x86_64/lapic.c
+$(PRO112_IRQQUIET_OBJ): kernel/diagnostics/pro112_irq_quiet.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_IRQQUIET -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_IRQQUIET_OBJ:.o=.d)
+pro112-irqquiet: build/pro112-irqquiet/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-irqquiet/srvros.elf: $(PRO112_IRQQUIET_OBJ) $(PRO112_USBSPAN_OBJ) $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+.PHONY: pro112-usbevents test-pro112-usbevents
+build/pro112-usbevents/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_events.inc kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -c $< -o $@
+-include build/pro112-usbevents/xhci.d
+pro112-usbevents: build/pro112-usbevents/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbevents/srvros.elf: $(PRO112_IRQQUIET_OBJ) build/pro112-usbevents/xhci.o build/pro112-usbspan/plan.o $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbevents$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc tools/test_pro112_usb_events.inc kernel/diagnostics/pro112_usb_events.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbevents$(HOST_EXE).d
+test-pro112-usbevents: build/tests/pro112-usbevents$(HOST_EXE) test-pro112-irqquiet
+	$< normal
+	$< low
+	$< high
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_events.py
+
+.PHONY: pro112-usbidle test-pro112-usbidle
+build/pro112-usbidle/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -c $< -o $@
+build/pro112-usbidle/plan.o: kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -c $< -o $@
+-include build/pro112-usbidle/xhci.d build/pro112-usbidle/plan.d
+pro112-usbidle: build/pro112-usbidle/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbidle/srvros.elf: $(PRO112_IRQQUIET_OBJ) build/pro112-usbidle/xhci.o build/pro112-usbidle/plan.o $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbidle$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc tools/test_pro112_usb_idle.inc tools/test_pro112_usb_events.inc kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbidle$(HOST_EXE).d
+test-pro112-usbidle: build/tests/pro112-usbidle$(HOST_EXE) test-pro112-usbevents
+	$< normal
+	$< low
+	$< high
+	$< blocked
+	$< timer
+	$< head
+	$< stalled
+	$< missing
+	$< repeated
+	$< restarted
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_idle.py
+
+.PHONY: pro112-usbowner test-pro112-usbowner
+build/pro112-usbowner/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_owner.inc kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -DSRVROS_PRO112_USBOWNER -c $< -o $@
+-include build/pro112-usbowner/xhci.d
+pro112-usbowner: build/pro112-usbowner/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-usbowner/srvros.elf: $(PRO112_IRQQUIET_OBJ) build/pro112-usbowner/xhci.o build/pro112-usbidle/plan.o $(filter-out build/pro112-peerhold/hold.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbowner$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc tools/test_pro112_usb_owner.inc tools/test_pro112_usb_idle.inc tools/test_pro112_usb_events.inc kernel/diagnostics/pro112_usb_owner.inc kernel/diagnostics/pro112_usb_idle.inc kernel/diagnostics/pro112_usb_events.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -DSRVROS_PRO112_USBOWNER -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -DSRVROS_PRO112_USBOWNER $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbowner$(HOST_EXE).d
+test-pro112-usbowner: build/tests/pro112-usbowner$(HOST_EXE) test-pro112-usbidle
+	$< normal
+	$< low
+	$< high
+	$< drift
+	$< enabled
+	$< early
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_owner.py
+
+# One private terminal image. No terminal writer in the readback-only profile.
+.PHONY: pro112-usbstop test-pro112-usbstop
+PRO112_STOP := build/pro112-usbstop
+PRO112_STOP_FLAGS := -DSRVROS_PRO112_USBSPAN -DSRVROS_PRO112_USBEVENTS -DSRVROS_PRO112_USBIDLE -DSRVROS_PRO112_USBOWNER -DSRVROS_PRO112_USBSTOP
+PRO112_STOP_OBJ := $(addprefix $(PRO112_STOP)/,main.o xhci.o plan.o quiet.o hold.o census.o fence.o)
+$(PRO112_STOP)/main.o: kernel/src/main.c
+$(PRO112_STOP)/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_stop.inc
+$(PRO112_STOP)/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_STOP)/quiet.o: kernel/diagnostics/pro112_irq_quiet.c
+$(PRO112_STOP)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_STOP)/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_STOP)/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_STOP_OBJ): kernel/diagnostics/pro112_usb_stop.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_STOP_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_STOP_OBJ:.o=.d)
+pro112-usbstop: $(PRO112_STOP)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(PRO112_STOP)/srvros.elf: $(PRO112_STOP_OBJ) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
+
+# The post-halt Command store is absent even from the USB stop image.
+.PHONY: pro112-usbdma test-pro112-usbdma
+PRO112_DMA := build/pro112-usbdma
+PRO112_DMA_FLAGS := $(PRO112_STOP_FLAGS) -DSRVROS_PRO112_USBDMA
+PRO112_DMA_OBJ := $(addprefix $(PRO112_DMA)/,main.o xhci.o pci.o census.o)
+$(PRO112_DMA)/main.o: kernel/src/main.c
+$(PRO112_DMA)/xhci.o: kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_dma.inc
+$(PRO112_DMA)/pci.o: kernel/src/arch/x86_64/pci.c $(PCI_CLAIM_HEADERS)
+$(PRO112_DMA)/census.o: kernel/diagnostics/pro112_census.c
+$(PRO112_DMA_OBJ): kernel/diagnostics/pro112_usb_dma.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_DMA_OBJ:.o=.d)
+pro112-usbdma: $(PRO112_DMA)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(PRO112_DMA)/srvros.elf: $(PRO112_DMA_OBJ) $(addprefix $(PRO112_STOP)/,plan.o quiet.o hold.o fence.o) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
+
+build/tests/pro112-usbdma$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-logdisk$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-logdisk$(HOST_EXE).d
+build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
+-include build/tests/pro112-usbdma$(HOST_EXE).d build/tests/pro112-dma-guard$(HOST_EXE).d
+test-pro112-usbdma: build/tests/pro112-usbdma$(HOST_EXE) build/tests/pro112-dma-guard$(HOST_EXE) test-pro112-usbstop
+	@set -e; for t in normal hub-mouse hub-both extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
+	build/tests/pro112-dma-guard$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_dma.py
+
+build/tests/pro112-usbstop$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_stop.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_STOP_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_STOP_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-stop-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
+-include build/tests/pro112-usbstop$(HOST_EXE).d build/tests/pro112-stop-guard$(HOST_EXE).d
+test-pro112-usbstop: build/tests/pro112-usbstop$(HOST_EXE) build/tests/pro112-stop-guard$(HOST_EXE) test-pro112-usbowner
+	@set -e; for t in normal fence save mounted busy writable wrong-disk pending dequeue ie handoff root address slot no-exit claims timeout late irq eint ip reassert stalled-clock lost storage cap fast-clock; do $< $$t; done
+	build/tests/pro112-stop-guard$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_stop.py
+
+build/tests/pro112-irqquiet$(HOST_EXE): tools/test_pro112_peer_hold.c tools/test_pro112_irq_quiet.inc kernel/diagnostics/pro112_irq_quiet.c kernel/diagnostics/pro112_irq_quiet.h kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+build/tests/pro112-irq-bank$(HOST_EXE): tools/test_pro112_irq_bank.c kernel/src/arch/x86_64/lapic.c kernel/diagnostics/pro112_irq_quiet.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+test-pro112-irqquiet: build/tests/pro112-irqquiet$(HOST_EXE) build/tests/pro112-irq-bank$(HOST_EXE) test-pro112-usbspan
+	$<
+	build/tests/pro112-irq-bank$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_irq_quiet.py
+
+build/tests/pro112-usbspan$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_span.inc kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_span.inc kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_PRO112_USBSPAN $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usbspan$(HOST_EXE).d
+test-pro112-usbspan: build/tests/pro112-usbspan$(HOST_EXE) test-pro112-usbplan
+	$< normal
+	$< low
+	$< high
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_span.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_peer_release.py
+
+build/tests/pro112-usbplan$(HOST_EXE): tools/test_pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-usb-retained$(HOST_EXE): tools/test_pro112_usb_retained.c kernel/src/drivers/xhci.c kernel/diagnostics/pro112_usb_plan.c kernel/diagnostics/pro112_usb_plan.h $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-usb-retained$(HOST_EXE).d
+test-pro112-usbplan: build/tests/pro112-usbplan$(HOST_EXE) build/tests/pro112-usb-retained$(HOST_EXE) build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	build/tests/pro112-usb-retained$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_usb_plan.py
+
+# Reopen one read-only UC page after the WLAN fence. Never link the test writer.
+.PHONY: pro112-draincheck test-pro112-draincheck
+PRO112_CHECK := build/pro112-draincheck
+PRO112_CHECK_OBJ := $(addprefix $(PRO112_CHECK)/,main.o hold.o drain.o window.o)
+$(PRO112_CHECK)/main.o: kernel/src/main.c
+$(PRO112_CHECK)/hold.o: kernel/diagnostics/pro112_route_hold.c
+$(PRO112_CHECK)/drain.o: kernel/diagnostics/pro112_drain.c
+$(PRO112_CHECK)/window.o: kernel/diagnostics/pro112_drain_window.c
+$(PRO112_CHECK_OBJ): kernel/diagnostics/pro112_drain.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_CHECK_OBJ:.o=.d)
+pro112-draincheck: $(PRO112_CHECK)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# Same fenced profile, plus EFI metadata and boot CPU SMI observations.
+.PHONY: pro112-fwmap test-pro112-fwmap
+PRO112_FWMAP := build/pro112-fwmap
+PRO112_FWMAP_OBJ := $(addprefix $(PRO112_FWMAP)/,main.o fwmap.o)
+$(PRO112_FWMAP)/main.o: kernel/src/main.c
+$(PRO112_FWMAP)/fwmap.o: kernel/diagnostics/pro112_fwmap.c kernel/diagnostics/pro112_efi_read.h
+$(PRO112_FWMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_FWMAP_OBJ:.o=.d)
+pro112-fwmap: $(PRO112_FWMAP)/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/tests/pro112-fwmap$(HOST_EXE): tools/test_pro112_fwmap.c kernel/diagnostics/pro112_fwmap.c kernel/diagnostics/pro112_efi_read.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_fwmap.py
+
+# Disposable OVMF only. Never stage this program on a native boot volume.
+.PHONY: vm-pro112-efi-release
+vm-pro112-efi-release: $(ZIG)
+	$(ZIG) test boot/pro112/active_vm.zig
+	$(ZIG) test boot/pro112/snp_vm.zig
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_efi_release_vm.py
+	@mkdir -p build/pro112-efi-release
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall boot/pro112/release_vm.zig -femit-bin=build/pro112-efi-release/fixture.efi
+	$(PYTHON) -B tools/pro112_efi_release_vm.py build/pro112-efi-release/fixture.efi
+
+# Record pre-Limine protocol users, reusing the fenced firmware-map kernel.
+.PHONY: pro112-eficlients test-pro112-eficlients
+PRO112_CLIENTS := build/pro112-eficlients
+PRO112_CLIENT_OBJ := $(addprefix $(PRO112_CLIENTS)/,main.o observer.o xhci.o plan.o)
+$(PRO112_CLIENTS)/xhci.o: kernel/src/drivers/xhci.c
+$(PRO112_CLIENTS)/plan.o: kernel/diagnostics/pro112_usb_plan.c
+$(PRO112_CLIENTS)/main.o: kernel/src/main.c
+$(PRO112_CLIENTS)/observer.o: kernel/diagnostics/pro112_efipci.c kernel/diagnostics/pro112_efi_read.h
+$(PRO112_CLIENT_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_EFICLIENTS -DSRVROS_PRO112_LOGDISK -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_CLIENT_OBJ:.o=.d)
+$(PRO112_CLIENTS)/P112PCI.EFI: boot/pro112/eficlients.zig boot/pro112/clients.zig boot/pro112/pci.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+pro112-eficlients: $(PRO112_CLIENTS)/srvros.elf $(PRO112_CLIENTS)/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+test-pro112-eficlients: $(ZIG) test-pro112-fwmap test-pro112-efipci build/tests/pro112-logdisk$(HOST_EXE)
+	@set -e; for t in normal bad-port bad-id bad-hub bad-speed extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do build/tests/pro112-logdisk$(HOST_EXE) $$t; done
+	$(ZIG) test boot/pro112/clients.zig
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_eficlients.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_efi_dependencies.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_logdisk.py
+
+PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
+        $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
+$(PRO112_FWMAP)/srvros.elf: $(PRO112_FWMAP_OBJ) $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
+$(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
+$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(filter-out $(PRO112_DMA)/xhci.o $(PRO112_STOP)/plan.o,$(PRO112_CHECK_COMMON))
+$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf:
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
+
+build/tests/pro112-drain-window$(HOST_EXE): tools/test_pro112_drain_window.c kernel/diagnostics/pro112_drain_window.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_DRAINCHECK -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/pro112_drain.c -o $@
+test-pro112-draincheck: build/tests/pro112-drain-window$(HOST_EXE) test-pro112-drain test-pro112-usbdma
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_drain_check.py
+
+.PHONY: test-pro112-drain test-pro112-drain-q35
+build/tests/pro112-drain$(HOST_EXE): tools/test_pro112_drain.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_DRAIN_TEST $(filter %.c,$^) -o $@
+test-pro112-drain: build/tests/pro112-drain$(HOST_EXE)
+	$<
+test-pro112-drain-q35: build/tests/pro112-drain$(HOST_EXE)
+	$(PYTHON) -B tools/test_pro112_drain_q35.py $(QEMU) $<
+
+# Link the same freestanding object to a test transport. Never part of a boot image.
+.PHONY: test-pro112-isolation test-pro112-isolation-q35
+build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/diagnostics/pro112_isolation.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/tests/pro112-isolation$(HOST_EXE): tools/test_pro112_isolation.c build/tests/pro112-isolation.o
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -no-pie $^ -o $@
+build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+test-pro112-peerhold: build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_peer_hold.py
+build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+	$<
+	build/tests/pro112-route-hold$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_route_hold.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_peer_routes.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_recovery_paths.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_storage_window.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_stall_trace.py
+build/tests/pro112-irq.bin: tools/test_pro112_irq.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) -target x86_64-freestanding-none -c $< -o $@.o
+	$(LD) -m elf_x86_64 -Ttext=0 --oformat=binary $@.o -o $@
+test-pro112-isolation-q35: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-irq.bin
+	$(PYTHON) tools/test_pro112_usbstop_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_isolation_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_takeover_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_four_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_shared_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_sata_q35.py $(QEMU) $<
+	$(PYTHON) tools/test_pro112_flush_q35.py $(QEMU) $<
+
+test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_fence.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_reset_audit.py
+build/tests/pro112-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
+
+build/tests/pro112-remap-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-remap$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-remap-gate0.o build/tests/pro112-remap-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+build/tests/pro112-census$(HOST_EXE): tools/test_pro112_census.c kernel/diagnostics/pro112_census.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Ikernel/include -Ishared/include $< -o $@
+test-pro112-census: build/tests/pro112-census$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_census.py
+build/tests/pro112-vtdstate-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_VTD_STATE -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-vtdstate$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-vtdstate-gate0.o build/tests/pro112-vtdstate-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_PRO112_VTD_STATE -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+test-pro112-vtdstate: build/tests/pro112-vtdstate$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_vtd_state.py
+build/tests/pro112-peer-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-peer$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-peer-gate0.o build/tests/pro112-peer-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+test-pro112-peer: build/tests/pro112-peer$(HOST_EXE) build/tests/pro112-remap$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_peer.py
+
 .PHONY: test-pro112-sample
 test-core: test-pro112-sample
 test-pro112-sample: build/tests/pro112-sample$(HOST_EXE) build/tests/pro112-series$(HOST_EXE)
@@ -12797,6 +13447,371 @@ vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 .PHONY: test-pro121-cpu-all
 test-pro121-cpu-all: test-pro121-peer test-ioapic
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake
+
+.PHONY: pro112-barmap test-pro112-barmap
+pro112-barmap: build/pro112-barmap/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_BARMAP_OBJ := build/pro112-barmap/main.o build/pro112-barmap/fence.o build/pro112-barmap/barmap.o
+build/pro112-barmap/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-barmap/main.o: kernel/src/main.c
+build/pro112-barmap/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_BARMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_BARMAP_OBJ:.o=.d)
+build/pro112-barmap/srvros.elf: $(PRO112_BARMAP_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+test-pro112-barmap: build/tests/pro112-barmap$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_barmap.py
+build/tests/pro112-barmap$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+
+.PHONY: pro112-selector test-pro112-selector
+pro112-selector: build/pro112-selector/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_SELECTOR_OBJ := build/pro112-selector/main.o build/pro112-selector/fence.o build/pro112-selector/barmap.o
+build/pro112-selector/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-selector/main.o: kernel/src/main.c
+build/pro112-selector/fence.o: kernel/diagnostics/pro112_fence.c
+# Same PCI fence and five words, independent shadow/PCI comparison.
+.PHONY: pro112-d11clock test-pro112-d11clock
+pro112-d11clock: build/pro112-d11clock/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-d11clock/srvros.elf: build/pro112-d11clock/barmap.o build/pro112-d11clock/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-d11clock/fence.o: kernel/diagnostics/pro112_fence.c
+build/tests/pro112-d11clock-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c
+build/pro112-d11clock/fence.o build/tests/pro112-d11clock-fence$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_BOARDID -DSRVROS_PRO112_D11CLOCK
+-include build/pro112-d11clock/fence.d
+build/pro112-d11clock/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
+build/pro112-d11clock/main.o: kernel/src/main.c
+build/pro112-d11clock/main.o build/pro112-d11clock/barmap.o build/tests/pro112-d11clock$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_D11STATE -DSRVROS_PRO112_D11CLOCK
+-include build/pro112-d11clock/barmap.d build/pro112-d11clock/main.d
+test-pro112-d11clock: build/tests/pro112-d11clock$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE) test-pro112-d11state
+	$<
+	$(word 2,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_d11clock.py
+build/tests/pro112-d11clock$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
+
+.PHONY: pro112-d11state test-pro112-d11state
+pro112-d11state: build/pro112-d11state/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-d11state/srvros.elf: build/pro112-d11state/barmap.o build/pro112-d11state/main.o build/pro112-boardid/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-d11state/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
+build/pro112-d11state/main.o: kernel/src/main.c
+build/pro112-d11state/main.o build/pro112-d11state/barmap.o build/tests/pro112-d11state$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_D11STATE
+-include build/pro112-d11state/barmap.d build/pro112-d11state/main.d
+test-pro112-d11state: build/tests/pro112-d11state$(HOST_EXE) test-pro112-fullrom
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_d11state.py
+build/tests/pro112-d11state$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
+
+.PHONY: pro112-fullrom test-pro112-fullrom
+pro112-fullrom: build/pro112-fullrom/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-fullrom/srvros.elf: build/pro112-fullrom/barmap.o build/pro112-fullrom/main.o build/pro112-boardid/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-fullrom/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc kernel/diagnostics/pro112_fullrom.inc kernel/diagnostics/pro112_r11.h
+build/pro112-fullrom/main.o: kernel/src/main.c
+build/pro112-fullrom/main.o build/pro112-fullrom/barmap.o build/tests/pro112-fullrom$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_BOARDID -DSRVROS_PRO112_FULLROM
+-include build/pro112-fullrom/barmap.d build/pro112-fullrom/main.d
+test-pro112-fullrom: build/tests/pro112-fullrom$(HOST_EXE) test-pro112-shadowid test-pro112-r11
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_fullrom.py
+build/tests/pro112-fullrom$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc kernel/diagnostics/pro112_fullrom.inc kernel/diagnostics/pro112_r11.h
+
+.PHONY: pro112-shadowid test-pro112-shadowid
+pro112-shadowid: build/pro112-shadowid/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-shadowid/srvros.elf: build/pro112-shadowid/barmap.o build/pro112-boardid/main.o build/pro112-boardid/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-shadowid/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc
+build/pro112-shadowid/barmap.o build/tests/pro112-shadowid$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_BOARDID -DSRVROS_PRO112_SHADOWID
+-include build/pro112-shadowid/barmap.d
+test-pro112-shadowid: build/tests/pro112-shadowid$(HOST_EXE) test-pro112-boardid
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_shadowid.py
+build/tests/pro112-shadowid$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc
+
+.PHONY: pro112-boardid test-pro112-boardid
+PRO112_BOARD_OBJ := build/pro112-boardid/main.o build/pro112-boardid/barmap.o build/pro112-boardid/fence.o
+PRO112_BOARD_TEST := build/tests/pro112-boardid$(HOST_EXE) build/tests/pro112-boardid-fence$(HOST_EXE)
+pro112-boardid: build/pro112-boardid/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-boardid/srvros.elf: $(PRO112_BOARD_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-boardid/main.o: kernel/src/main.c
+build/pro112-boardid/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc
+build/pro112-boardid/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_BOARD_OBJ) $(PRO112_BOARD_TEST): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_BOARDID
+-include $(PRO112_BOARD_OBJ:.o=.d)
+test-pro112-boardid: $(PRO112_BOARD_TEST) test-pro112-ccinfo
+	$(word 1,$^)
+	$(word 2,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_boardid.py
+build/tests/pro112-boardid$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_boardid.inc
+build/tests/pro112-boardid-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c
+
+.PHONY: pro112-chipword test-pro112-chipword
+pro112-chipword: build/pro112-chipword/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# Use the D11 clock fence only. It pins the observed RP03 status and
+# D11 selectors without linking the D11 register reader.
+build/pro112-chipword/srvros.elf: Makefile build/pro112-chipword/barmap.o build/pro112-chipword/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-chipword/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-chipword/main.o: kernel/src/main.c
+build/pro112-chipword/main.o build/pro112-chipword/barmap.o build/tests/pro112-chipword$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CHIPWORD
+-include build/pro112-chipword/barmap.d build/pro112-chipword/main.d
+test-pro112-chipword: test-pro112-selector build/tests/pro112-chipword$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE)
+	$(word 2,$^)
+	$(word 3,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_chipword.py
+build/tests/pro112-chipword$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+
+.PHONY: pro112-pmuctl test-pro112-pmuctl
+pro112-pmuctl: build/pro112-pmuctl/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# Use the D11 clock fence only. It pins the observed RP03 status and
+# D11 selectors without linking the D11 register reader.
+build/pro112-pmuctl/srvros.elf: Makefile build/pro112-pmuctl/barmap.o build/pro112-pmuctl/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-pmuctl/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-pmuctl/main.o: kernel/src/main.c
+build/pro112-pmuctl/main.o build/pro112-pmuctl/barmap.o build/tests/pro112-pmuctl$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_PMUCTL
+-include build/pro112-pmuctl/barmap.d build/pro112-pmuctl/main.d
+test-pro112-pmuctl: test-pro112-selector build/tests/pro112-pmuctl$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE)
+	$(word 2,$^)
+	$(word 3,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_pmuctl.py
+build/tests/pro112-pmuctl$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+
+.PHONY: pro112-pmustat test-pro112-pmustat
+pro112-pmustat: build/pro112-pmustat/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# Use the D11 clock fence only. It pins the observed RP03 status and
+# D11 selectors without linking the D11 register reader.
+build/pro112-pmustat/srvros.elf: Makefile build/pro112-pmustat/barmap.o build/pro112-pmustat/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-pmustat/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-pmustat/main.o: kernel/src/main.c
+build/pro112-pmustat/main.o build/pro112-pmustat/barmap.o build/tests/pro112-pmustat$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_PMUSTAT
+-include build/pro112-pmustat/barmap.d build/pro112-pmustat/main.d
+test-pro112-pmustat: test-pro112-selector build/tests/pro112-pmustat$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE)
+	$(word 2,$^)
+	$(word 3,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_pmustat.py
+build/tests/pro112-pmustat$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+
+.PHONY: pro112-ccclock test-pro112-ccclock
+pro112-ccclock: build/pro112-ccclock/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+# Use the D11 clock fence only. It pins the observed RP03 status and
+# D11 selectors without linking the D11 register reader.
+build/pro112-ccclock/srvros.elf: Makefile build/pro112-ccclock/barmap.o build/pro112-ccclock/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-ccclock/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-ccclock/main.o: kernel/src/main.c
+build/pro112-ccclock/main.o build/pro112-ccclock/barmap.o build/tests/pro112-ccclock$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCCLOCK
+-include build/pro112-ccclock/barmap.d build/pro112-ccclock/main.d
+test-pro112-ccclock: test-pro112-selector build/tests/pro112-ccclock$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE)
+	$(word 2,$^)
+	$(word 3,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_ccclock.py
+build/tests/pro112-ccclock$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+
+.PHONY: pro112-ccinfo test-pro112-ccinfo
+pro112-ccinfo: build/pro112-ccinfo/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-ccinfo/srvros.elf: build/pro112-ccinfo/barmap.o build/pro112-ccinfo/main.o build/pro112-selector/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-ccinfo/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-ccinfo/main.o: kernel/src/main.c
+build/pro112-ccinfo/main.o build/pro112-ccinfo/barmap.o build/tests/pro112-ccinfo$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO
+-include build/pro112-ccinfo/barmap.d build/pro112-ccinfo/main.d
+test-pro112-ccinfo: test-pro112-selector build/tests/pro112-ccinfo$(HOST_EXE)
+	$(word 2,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_ccinfo.py
+build/tests/pro112-ccinfo$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+build/pro112-d11clock/fence.o build/pro112-d11clock/main.o build/pro112-d11clock/barmap.o build/pro112-d11state/main.o build/pro112-d11state/barmap.o build/pro112-fullrom/main.o build/pro112-fullrom/barmap.o build/pro112-shadowid/barmap.o $(PRO112_BOARD_OBJ) $(PRO112_SELECTOR_OBJ) build/pro112-ccinfo/main.o build/pro112-ccinfo/barmap.o build/pro112-chipword/main.o build/pro112-chipword/barmap.o build/pro112-pmuctl/main.o build/pro112-pmuctl/barmap.o build/pro112-ccclock/main.o build/pro112-pmustat/main.o build/pro112-ccclock/barmap.o build/pro112-pmustat/barmap.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(CCINFO_FLAGS) -DSRVROS_PRO112_SELECTOR -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_SELECTOR_OBJ:.o=.d)
+build/pro112-selector/srvros.elf: $(PRO112_SELECTOR_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+
+test-pro112-selector: build/tests/pro112-selector-fence$(HOST_EXE) build/tests/pro112-selector-map$(HOST_EXE)
+	$(word 1,$^)
+	$(word 2,$^)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_selector.py
+build/tests/pro112-selector-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c
+build/tests/pro112-selector-map$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
+build/tests/pro112-d11clock-fence$(HOST_EXE) build/tests/pro112-d11clock$(HOST_EXE) build/tests/pro112-d11state$(HOST_EXE) build/tests/pro112-fullrom$(HOST_EXE) build/tests/pro112-shadowid$(HOST_EXE) $(PRO112_BOARD_TEST) build/tests/pro112-selector-fence$(HOST_EXE) build/tests/pro112-selector-map$(HOST_EXE) build/tests/pro112-ccinfo$(HOST_EXE) build/tests/pro112-chipword$(HOST_EXE) build/tests/pro112-pmuctl$(HOST_EXE) build/tests/pro112-ccclock$(HOST_EXE) build/tests/pro112-pmustat$(HOST_EXE): $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(CCINFO_FLAGS) -DSRVROS_PRO112_SELECTOR -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
+
+.PHONY: pro112-winswitch test-pro112-winswitch
+pro112-winswitch: build/pro112-winswitch/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_WINSWITCH_OBJ := build/pro112-winswitch/main.o build/pro112-winswitch/fence.o
+build/pro112-winswitch/main.o: kernel/src/main.c
+build/pro112-winswitch/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_WINSWITCH_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_WINSWITCH_OBJ:.o=.d)
+build/pro112-winswitch/srvros.elf: $(PRO112_WINSWITCH_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+
+test-pro112-winswitch: build/tests/pro112-winswitch$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_winswitch.py
+build/tests/pro112-winswitch$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_winswitch.inc kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
+
+.PHONY: pro112-erom test-pro112-erom
+pro112-erom: build/pro112-erom/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_EROM_OBJ := build/pro112-erom/main.o build/pro112-erom/fence.o build/pro112-erom/barmap.o
+build/pro112-erom/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-erom/main.o: kernel/src/main.c
+build/pro112-erom/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_EROM_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_EROM -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_EROM_OBJ:.o=.d)
+build/pro112-erom/srvros.elf: $(PRO112_EROM_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+
+test-pro112-erom: build/tests/pro112-erom$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_erom.py
+build/tests/pro112-erom$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro112_barmap.c tools/test_pro112_erom.inc kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_winswitch.inc kernel/diagnostics/pro112_erom.inc kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_EROM -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
+
+.PHONY: pro112-pciepi test-pro112-pciepi
+pro112-pciepi: build/pro112-pciepi/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_PCIEPI_OBJ := build/pro112-pciepi/main.o build/pro112-pciepi/fence.o build/pro112-pciepi/barmap.o
+build/pro112-pciepi/barmap.o: kernel/diagnostics/pro112_barmap.c
+build/pro112-pciepi/main.o: kernel/src/main.c
+build/pro112-pciepi/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_PCIEPI_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_PCIEPI -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_PCIEPI_OBJ:.o=.d)
+build/pro112-pciepi/srvros.elf: $(PRO112_PCIEPI_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+
+test-pro112-pciepi: build/tests/pro112-pciepi$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_pciepi.py
+build/tests/pro112-pciepi$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro112_barmap.c tools/test_pro112_pciepi.inc kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_winswitch.inc kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_PCIEPI -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
+
+# Host RAM only. No device backend or private driver dependency.
+.PHONY: test-pro112-preserve
+test-pro112-preserve: build/tests/pro112-preserve$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_inherited.py
+build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_resources.h tools/test_pro112_resource_recovery.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_completion.inc tools/test_pro112_omit.inc tools/test_pro112_reset_timing.inc tools/test_pro112_hold.inc tools/test_pro112_containment.inc tools/test_pro112_propagation.inc tools/test_pro112_reassert.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+# Hosted attach only. The local variant streams a verified session into the
+# model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
+.PHONY: test-pro112-attach test-pro112-attach-local
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_echo.inc tools/pro112_query.h tools/test_pro112_query.inc tools/test_pro112_policy.inc tools/test_pro112_resources.h tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
+PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
+test-pro112-attach: build/tests/pro112-attach$(HOST_EXE) build/tests/pro112-air-access$(HOST_EXE)
+	$<
+	build/tests/pro112-air-access$(HOST_EXE)
+build/tests/pro112-air-access$(HOST_EXE): tools/test_pro112_air_access.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h kernel/diagnostics/bcm4360_scan.inc Makefile
+	@mkdir -p $(@D)
+	$(PRO112_ATTACH_CC) $< -o $@
+build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
+	@mkdir -p $(@D)
+	$(PRO112_ATTACH_CC) $< -o $@
+
+# Unlinked Pro owner. Exercise the freestanding objects with host stubs.
+PRO112_OWNER_OBJ := build/pro112-owner/pro112_owner.o build/pro112-owner/bcm4360_sta.o build/pro112-owner/sha256.o
+build/pro112-owner/pro112_owner.o: kernel/diagnostics/pro112_owner.c
+build/pro112-owner/bcm4360_sta.o: kernel/diagnostics/bcm4360_sta.c
+build/pro112-owner/sha256.o: kernel/src/sha256.c
+$(PRO112_OWNER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -DSRVROS_PRO112_OWNER -c $(filter %.c,$^) -o $@
+-include $(PRO112_OWNER_OBJ:.o=.d)
+.PHONY: pro112-owner-objects
+pro112-owner-objects: $(PRO112_OWNER_OBJ)
+
+PRO112_OWNER_CC := $(PRO112_ATTACH_CC) -no-pie -DSRVROS_PRO112_OWNER -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include
+PRO112_OWNER_TEST := tools/test_pro112_owner.c tools/test_pro112_owner_erom.inc tools/test_pro112_owner_return.inc tools/test_pro112_owner_pi.inc \
+                     tools/test_pro112_owner_srom.inc tools/test_pro112_owner_chipstop.inc tools/test_pro112_owner_d11pair.inc \
+                     $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
+.PHONY: test-pro112-owner test-pro112-owner-local test-pro112-after-echo-local
+test-pro112-after-echo-local: $(PRO112_OWNER_TEST) tools/test_pro112_owner_after.inc $(BCM4360_DIR)/sta.o
+	@test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_PCIEPI_SESSION))" && \
+		test -n "$(strip $(PRO112_CHIPWORD_SESSION))" && test -n "$(strip $(PRO112_SHADOWID_SESSION))" && test -n "$(strip $(PRO112_FULLROM_SESSION))" || \
+		{ echo "Protected continuation requires clock, EROM, Gen2, ChipControl, shadow identity and full ROM sessions" >&2; exit 1; }
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $(BCM4360_DIR)/sta.o" | sha256sum -c -
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE -DPRO112_AFTER_ECHO -Wl,--wrap=osl_malloc,--wrap=osl_mfree,--wrap=osl_readl,--wrap=osl_writel,--wrap=pro112_stop_attach,--wrap=osl_pci_write_config,--wrap=osl_pci_read_config \
+		$< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-after-echo"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-after-echo" "$(PRO112_CLOCK_SESSION)" --after-echo \
+		--erom "$(PRO112_SESSION)" --pciepi "$(PRO112_PCIEPI_SESSION)" --chipword "$(PRO112_CHIPWORD_SESSION)" \
+		--shadow-product "$(PRO112_SHADOWID_SESSION)" "$(PRO112_FULLROM_SESSION)" $(if $(strip $(PRO112_PMUCTL_SESSION)),--pmuctl "$(PRO112_PMUCTL_SESSION)") \
+		$(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)") \
+		$(if $(strip $(PRO112_CCCLOCK_SESSION)),--ccclock "$(PRO112_CCCLOCK_SESSION)")
+
+test-pro112-owner: $(PRO112_OWNER_TEST)
+	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test
+	ulimit -c 0; timeout 30 build/pro112-owner/test
+
+test-pro112-owner-local: $(PRO112_OWNER_TEST) $(BCM4360_DIR)/sta.o
+ifneq ($(strip $(PRO112_SHADOWID_SESSION) $(PRO112_FULLROM_SESSION)),)
+	@test -n "$(strip $(PRO112_SHADOWID_SESSION))" && test -n "$(strip $(PRO112_FULLROM_SESSION))" && test -n "$(strip $(PRO112_CHIPWORD_SESSION))" || \
+		{ echo "R11 product replay requires the shadow identity, full ROM and ChipControl sessions" >&2; exit 1; }
+endif
+ifneq ($(strip $(PRO112_CHIPWORD_SESSION)),)
+	@test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_PCIEPI_SESSION))" || \
+		{ echo "ChipControl replay requires the clock, EROM and PCIe Gen2 sessions" >&2; exit 1; }
+endif
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $(BCM4360_DIR)/sta.o" | sha256sum -c -
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner"
+	ulimit -c 0; timeout 30 "$(BCM4360_DIR)/test-owner"
+ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
+ifneq ($(strip $(PRO112_SESSION)),)
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE -DPRO112_ROM_FAULTS -Wl,--wrap=osl_readl,--wrap=osl_readw,--wrap=osl_writel,--wrap=pro112_stop_attach,--wrap=osl_pci_write_config,--wrap=osl_pci_read_config $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner-cuts"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)" --erom "$(PRO112_SESSION)" \
+		$(if $(strip $(PRO112_PCIEPI_SESSION)),--pciepi "$(PRO112_PCIEPI_SESSION)") \
+		$(if $(strip $(PRO112_CHIPWORD_SESSION)),--chipword "$(PRO112_CHIPWORD_SESSION)") \
+		$(if $(strip $(PRO112_SHADOWID_SESSION)),--shadow-product "$(PRO112_SHADOWID_SESSION)" "$(PRO112_FULLROM_SESSION)") \
+		--cuts "$(BCM4360_DIR)/test-owner-cuts"
+else
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)"
+endif
+endif
+
+# Private, host-only STA. The clock validator also checks the complete
+# archived fence. This does not perform or authorize native attachment.
+.PHONY: test-pro112-query-local pro112-build-replay
+pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
+	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
+
+.PHONY: test-pro112-pmu-views-local
+test-pro112-pmu-views-local: pro112-build-replay
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" --pmu-views
+ifneq ($(strip $(PRO112_PMUCTL_SESSION) $(PRO112_PMUSTAT_SESSION) $(PRO112_CCCLOCK_SESSION)),)
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" \
+		$(if $(strip $(PRO112_PMUCTL_SESSION)),--pmuctl "$(PRO112_PMUCTL_SESSION)") $(if $(strip $(PRO112_PMUSTAT_SESSION)),--pmustat "$(PRO112_PMUSTAT_SESSION)") \
+		$(if $(strip $(PRO112_CCCLOCK_SESSION)),--ccclock "$(PRO112_CCCLOCK_SESSION)")
+endif
+
+.PHONY: test-pro112-echo-local test-pro112-echo-cuts-local
+test-pro112-echo-local test-pro112-echo-cuts-local: pro112-build-replay
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" $(if $(findstring -cuts-,$@),--echo-cuts,--compare-echo)
+
+.PHONY: test-pro112-query-cuts-local
+test-pro112-query-local test-pro112-query-cuts-local: pro112-build-replay
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" $(if $(findstring -cuts-,$@),--cuts,--compare-chipcontrol)
+
+test-pro112-attach-local: pro112-build-replay build/tests/pro112-air-access$(HOST_EXE) tools/fixtures/pro112-ubuntu-pci-pair.txt
+ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
+	$(PYTHON) -B tools/pro112_d11clock.py "$(PRO112_CLOCK_SESSION)" --replay-profile >/dev/null
+endif
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --stages
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --base-probe
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --descriptors
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --access-policy | build/tests/pro112-air-access$(HOST_EXE) --compare
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --ubuntu-pair tools/fixtures/pro112-ubuntu-pci-pair.txt | build/tests/pro112-air-access$(HOST_EXE) --ubuntu-pair
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --phy-source tools/fixtures/pro112-ubuntu-pci-pair.txt tools/fixtures/pro112-ubuntu-radio.txt | build/tests/pro112-air-access$(HOST_EXE) --phy-source
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --board-source tools/fixtures/pro112-ubuntu-pci-pair.txt tools/fixtures/pro112-ubuntu-sta.txt
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"
+
+# Synthetic, host-only shadow checks. No firmware, device or STA dependency.
+.PHONY: test-pro112-r11
+test-pro112-r11: build/tests/pro112-r11$(HOST_EXE)
+	$<
+build/tests/pro112-r11$(HOST_EXE): tools/test_pro112_r11.c kernel/diagnostics/pro112_r11.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
 .PHONY: test-air62-scanout
 test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready

@@ -58,6 +58,43 @@ class PrepareReturnTests(unittest.TestCase):
         with patch.object(prep, "inspect_host", return_value=sample):
             return prep.prepare(self.q, self.previous, self.root / "archive", self.run_root, False)
 
+    def test_reconstruct_both_efi_client_reports_from_serial(self):
+        import pro112_eficlients
+        from test_pro112_eficlients import log, RELEASE
+        receipt = json.loads(self.q.read_bytes())
+        manifest = receipt["manifest"]
+        manifest["sha256"][prep.boot.PRO112_EFI] = "a"*64
+        inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}
+        release = prep.boot.release_id(inputs, self.version)
+        manifest["release"] = release
+        digest = hashlib.sha256((json.dumps(manifest, indent=2) + "\n").encode()).hexdigest()
+        stage = dict(release=release, manifest=manifest, manifest_sha256=digest)
+        prep.write_json(self.root / "stage.json", stage)
+        receipt.update(stage)
+        text = log(False).replace(RELEASE, release) + "\ndeskhelp: page=retina-trial\n"
+        for case, result in receipt["cases"].items():
+            path = self.root / case / prep.RESULT
+            result.update(release=release, manifest_sha256=digest)
+            prep.write_json(path, result)
+            path.with_name(self.serial.name).write_text(text)
+            result["efi_clients"] = pro112_eficlients.vm(text, release)
+        prep.write_json(self.q, receipt)
+        self.assertEqual(prep.qualification(self.q), receipt)
+        for case in prep.CASES:
+            path = (self.root / case / prep.RESULT).with_name(self.serial.name)
+            path.write_text(text.replace("watchdog=1", "watchdog=2"))
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                prep.qualification(self.q)
+            path.write_text(text)
+        del receipt["cases"]["missing"]["efi_clients"]
+        prep.write_json(self.q, receipt)
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            prep.qualification(self.q)
+        path = (self.root / "missing" / prep.RESULT).with_name(self.serial.name)
+        path.write_text(log(False, legacy=True).replace(RELEASE, release))
+        with self.assertRaisesRegex(ValueError, "Mixed EFI"):
+            prep.qualification(self.q)
+
     def test_ram_broker_requires_both_original_serial_logs(self):
         import pro112_broker
         from test_pro112_broker import LOG
@@ -131,6 +168,22 @@ class PrepareReturnTests(unittest.TestCase):
         for bad in (b"app=8", b"retina-trial", b"starting", b"d=13", b"async=yes"):
             self.assertFalse(prep.retina_help_opened(text.replace(bad, b"other").splitlines()))
         self.assertFalse(prep.retina_help_opened(text.splitlines()[:-1]))
+
+    def test_help_preempts_bundle(self):
+        bundle = b"desktop-bundle: launched id=srvros.help root=/fat/apps/Help.app"
+        launch = b"desktop-launch: app=8 pid=7 exec_us=123 async=yes"
+        for n in range(1, len(bundle)):
+            lines = [bundle[:n]+b"deskhelp: page=retina-trial", b"deskhelp: starting",
+                     bundle[n:], launch]
+            self.assertTrue(prep.retina_help_opened(lines))
+            lines.insert(2, b"deskd: preferences revision=1 status=1 text=16")
+            self.assertTrue(prep.retina_help_opened(lines))
+            self.assertFalse(prep.retina_help_opened(lines[:-1]))
+            for i in range(len(lines)):
+                broken = lines.copy()
+                broken[i] += b"!"
+                self.assertFalse(prep.retina_help_opened(broken))
+            self.assertFalse(prep.retina_help_opened(lines[:-1]+[launch.replace(b"app=8", b"app=7")]))
 
     def test_wrong_case_or_manifest(self):
         path = self.root / "missing" / prep.RESULT

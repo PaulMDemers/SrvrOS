@@ -288,6 +288,15 @@ def observed_receipts(markers, data):
                 key, separator, _ = line.partition(b":")
                 if separator and key + separator in prefixes:
                     found.add(key + separator)
+    # The original unattended WLAN run recorded labels for two full lines.
+    # Require the exact successful exit evidence, never a partial or review line.
+    wlan = {
+        "pro112-wlan: baseline=": b"pro112-wlan: baseline=complete attach=0 BAR_access=0",
+        "pro112-wlan: saving baseline": b"pro112-wlan: saving baseline and returning to Ubuntu",
+    }
+    for marker, line in wlan.items():
+        if marker in markers and line in data.get("exit.log", b"").splitlines():
+            found.add(marker.encode())
     # Only accept a complete leading version or Pro11,2 panel readiness token.
     for marker in markers:
         if marker == "pro112-panel: ready=1" or re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):

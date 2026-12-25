@@ -3,14 +3,26 @@
 #include <srvros/air61_window.h>
 #ifdef SRVROS_AIR61_REGISTER_SAMPLE
 #include <srvros/x86_cache.h>
-#define AIR61_SAMPLE_ADMISSIONS 13u
+#define AIR61_SAMPLE_ADMISSIONS (AIR61_READ_SLOTS+1u)
 struct air61_sample_admission {
  bool attempted;unsigned msr_reads,efer_reads;uint64_t efer;
  struct x86_cache_snapshot cache;
 };
 #endif
 #define AIR61_READ_PASSES 2u
+#ifdef SRVROS_PRO112_VTD_STATE
+#if !defined(SRVROS_AIR61_REGISTER_SAMPLE) || !defined(SRVROS_PRO112_PEER) || !defined(SRVROS_PRO112_SAMPLE) || defined(SRVROS_PRO112_FENCE)
+#error Extended register inventory requires the dedicated read-only Pro peer build
+#endif
+#define AIR61_READ_SLOTS 27u
+#else
 #define AIR61_READ_SLOTS 12u
+#endif
+/* Each extra pre-load stability check re-copies MCFG and DMAR. */
+#define AIR61_READ_FIRMWARE_BYTES (3996u+(AIR61_READ_SLOTS-12u)*(60u+136u))
+/* At most 9+18 unaligned firmware words, two four-word window
+ * paths, and at most four HHDM translations per word. */
+#define AIR61_READ_WORD_CAP (AIR61_WINDOW_WORD_CAP+(AIR61_READ_SLOTS-12u)*(9u+18u+8u)*5u)
 #define AIR61_READ_PARENT_FLAGS 0x23ull
 #define AIR61_READ_LEAF (AIR61_WINDOW_LEAF|0x20ull)
 #define AIR61_READ_GAP_MIN_US 20000u

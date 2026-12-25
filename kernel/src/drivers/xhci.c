@@ -41,6 +41,9 @@ static struct usb_counts *worker_pass;
 #include "air61_delivery.h"
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#define CONTROLLER_BIND xhci_bind_dma
+#include "controller_dma.h"
+#undef CONTROLLER_BIND
 #include <srvros/scheduler.h>
 #include <srvros/sha256.h>
 #include <srvros/timer.h>
@@ -1000,7 +1003,19 @@ static void rt_write64(uint64_t offset, uint64_t value) {
     mmio_write64(xhci.rt_base + offset, value);
 }
 
+#ifdef SRVROS_PRO112_USBIDLE
+static bool idle_doorbell(uint64_t index,uint32_t value);
+#endif
 static void db_write32(uint64_t index, uint32_t value) {
+#ifdef SRVROS_PRO112_USBIDLE
+    if (!idle_doorbell(index,value)) return;
+#endif
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(xhci.pci,DMA_RUNNING)) {
+        dma_domain_quarantine(binding.domain);
+        return;
+    }
+#endif
     __atomic_thread_fence(__ATOMIC_RELEASE);
     mmio_write32(xhci.db_base + index * 4, value);
 }
@@ -1055,6 +1070,10 @@ static void write_link_trb(struct xhci_trb *ring, uint64_t ring_phys, bool cycle
         .control = (XHCI_TRB_TYPE_LINK << 10) | (1u << 1) | (cycle ? 1u : 0u),
     };
 }
+
+#ifdef SRVROS_PRO112_USBSPAN
+#include "../../diagnostics/pro112_usb_span.inc"
+#endif
 
 static uint32_t port_speed(uint32_t portsc) {
     return (portsc >> 10) & 0xfu;
@@ -1134,6 +1153,9 @@ static bool claim_firmware_ownership(void) {
             return false;
         }
         if ((header & 0xffu) == XHCI_EXT_CAP_LEGACY) {
+#ifdef SRVROS_PRO112_USBOWNER
+            owner_legacy(offset,header);
+#endif
             mmio_write32(offset, header | XHCI_LEGACY_OS_OWNED);
             uint64_t attempts = XHCI_RESET_TIMEOUT;
             while ((mmio_read32(offset) & XHCI_LEGACY_BIOS_OWNED) != 0 && attempts-- != 0) {
@@ -1252,6 +1274,9 @@ static bool reset_controller(void) {
         return false;
     }
 
+#ifdef SRVROS_PRO112_USBOWNER
+    (void)owner_check(0);
+#endif
     op_write32(XHCI_OP_USBCMD, op_read32(XHCI_OP_USBCMD) | XHCI_USBCMD_HCRST);
     for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
         if ((op_read32(XHCI_OP_USBCMD) & XHCI_USBCMD_HCRST) == 0) {
@@ -1266,6 +1291,9 @@ static bool reset_controller(void) {
         console_write("xhci: controller not ready timeout\n");
         return false;
     }
+#ifdef SRVROS_PRO112_USBOWNER
+    (void)owner_check(1);
+#endif
     return true;
 }
 
@@ -1382,6 +1410,13 @@ static void reset_connected_ports(void) {
     uint8_t stable[XHCI_MAX_PORTS] = {0};
     bool handled[XHCI_MAX_PORTS] = {false};
     for (uint64_t i = 0; i < count; i++) {
+#ifdef SRVROS_PRO112_LOGDISK
+        /* Skip even the initial PORTSC power/change writes on other ports. */
+        if (!allow_boot_port(i)) {
+            handled[i]=true;
+            continue;
+        }
+#endif
         struct xhci_port_state *port = &xhci.ports[i];
         uint32_t state = op_read32(port_offset(i));
         port->initial_portsc = port->portsc = state;
@@ -1433,11 +1468,12 @@ static void reset_connected_ports(void) {
 }
 
 static bool alloc_frame_zero(uint64_t *phys_out, void **virt_out) {
-    uint64_t physical = pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    uint64_t physical = controller_page();
     if (physical == 0) {
         return false;
     }
-    void *virt = pmm_phys_to_virt(physical);
+    void *virt = controller_cpu(physical);
+    if (!virt) return false;
     zero_bytes(virt, PMM_FRAME_SIZE);
     *phys_out = physical;
     *virt_out = virt;
@@ -1458,19 +1494,20 @@ static bool allocate_scratchpads(void) {
         return true;
     }
     uint64_t pages = ((uint64_t)xhci.scratchpad_count * sizeof(uint64_t) + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE;
-    uint64_t array_phys = pmm_alloc_frames_tagged(pages, PMM_FRAME_DMA);
+    uint64_t array_phys = controller_pages(pages);
     if (array_phys == 0) {
         return false;
     }
-    uint64_t *array = pmm_phys_to_virt(array_phys);
+    uint64_t *array = controller_cpu(array_phys);
+    if (!array) return false;
     zero_bytes(array, pages * PMM_FRAME_SIZE);
     for (uint16_t i = 0; i < xhci.scratchpad_count; i++) {
         void *buffer;
         if (!alloc_frame_zero(&array[i], &buffer)) {
             for (uint16_t j = 0; j < i; j++) {
-                pmm_free_frame(array[j]);
+                controller_drop(array[j]);
             }
-            pmm_free_frame_range(array_phys, pages);
+            controller_drop_range(array_phys, pages);
             xhci.scratchpads_allocated = 0;
             return false;
         }
@@ -1521,6 +1558,9 @@ static bool allocate_runtime_structures(void) {
 }
 
 static void program_rings(void) {
+#ifdef SRVROS_PRO112_USBSPAN
+    span_program();
+#endif
     op_write32(XHCI_OP_CONFIG, xhci.max_slots);
     op_write64(XHCI_OP_DCBAAP, xhci.dcbaa_phys);
     op_write64(XHCI_OP_CRCR, xhci.command_ring_phys | 1u);
@@ -1608,6 +1648,9 @@ static bool poll_event(struct xhci_trb *event_out) {
 
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     copy_trb(event_out, event);
+#ifdef SRVROS_PRO112_USBEVENTS
+    event_observe(event_out);
+#endif
 #ifdef SRVROS_PRO112_POINTER
     ptr112_polled=ptr112_seen[xhci.event_dequeue];
     ptr112_polled_depth=ptr112_depth[xhci.event_dequeue];
@@ -1686,6 +1729,9 @@ static bool submit_command_trb(const struct xhci_trb *source, uint64_t expected_
     uint64_t command_phys = xhci.command_ring_phys + index * sizeof(struct xhci_trb);
     struct xhci_trb trb = *source;
     trb.control = (trb.control & ~1u) | (xhci.command_cycle ? 1u : 0u);
+#ifdef SRVROS_PRO112_USBSPAN
+    span_command(&trb, index);
+#endif
     copy_trb(&xhci.command_ring[index], &trb);
     xhci.command_enqueue++;
     if (xhci.command_enqueue == XHCI_TRB_COUNT - 1) {
@@ -1727,6 +1773,9 @@ static uint64_t ring_push_owned(struct xhci_trb *ring,
     uint64_t trb_phys = ring_phys + index * sizeof(struct xhci_trb);
     struct xhci_trb trb = *source;
     trb.control = (trb.control & ~1u) | ((*cycle != defer) ? 1u : 0u);
+#ifdef SRVROS_PRO112_USBSPAN
+    span_transfer(ring, ring_phys, index, &trb);
+#endif
     copy_trb(&ring[index], &trb);
     *enqueue = index + 1;
     if (*enqueue == XHCI_TRB_COUNT - 1) {
@@ -2740,7 +2789,7 @@ static bool configure_trackpad_endpoint(struct xhci_device *device) {
     t->ring=virt; t->cycle=true;
     write_link_trb(t->ring,t->ring_phys,true);
     if (!alloc_frame_zero(&t->buffer_phys,&virt)) {
-        pmm_free_frame(t->ring_phys); t->ring_phys=0; t->ring=0; return false;
+        controller_drop(t->ring_phys); t->ring_phys=0; t->ring=0; return false;
     }
     t->buffer=virt;
     setup_trackpad_input_context(device);
@@ -3868,7 +3917,7 @@ bool xhci_stop(void) {
 
 static bool reclaim_page(uint64_t *physical,unsigned *budget) {
     if(*physical && *budget) {
-        pmm_free_frame(*physical);*physical=0;(*budget)--;xhci.reclaimed_frames++;
+        controller_drop(*physical);*physical=0;(*budget)--;xhci.reclaimed_frames++;
     }
     return *physical!=0;
 }
@@ -3897,6 +3946,10 @@ static bool reclaim_device_pages(struct xhci_device *d,unsigned *budget) {
 }
 
 bool xhci_reclaim(void) {
+#ifdef SRVROS_TRANSLATED_STORAGE
+    /* Legacy reclaim cannot prove whole-pool retirement. */
+    return false;
+#endif
     uint64_t flags=event_irq_save();
     if(!xhci_stop()) {event_irq_restore(flags);return false;}
     if(xhci.reclaimed) {event_irq_restore(flags);return true;}
@@ -3938,13 +3991,13 @@ bool xhci_reclaim(void) {
         }
     }
     if(xhci.scratchpad_array_phys) {
-        uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+        uint64_t *array=controller_cpu(xhci.scratchpad_array_phys);
         while(budget && xhci.scratchpads_allocated) {
             uint64_t index=--xhci.scratchpads_allocated;
             (void)reclaim_page(&array[index],&budget);
         }
         if(!xhci.scratchpads_allocated && budget>=xhci.scratchpad_array_pages) {
-            pmm_free_frame_range(xhci.scratchpad_array_phys,xhci.scratchpad_array_pages);
+            controller_drop_range(xhci.scratchpad_array_phys,xhci.scratchpad_array_pages);
             budget-=xhci.scratchpad_array_pages;xhci.reclaimed_frames+=xhci.scratchpad_array_pages;
             xhci.scratchpad_array_phys=xhci.scratchpad_array_pages=0;
         }
@@ -4150,6 +4203,14 @@ void xhci_pro121_poll_audit(bool start) {
 
 static void poll_hid_events_once(void) {
     uint64_t flags = event_irq_save();
+#ifdef SRVROS_PRO112_USBIDLE
+    /* Refuse before building input or hub TRBs, including direct probes. */
+    if (logger_window.logger) {
+        idle_refuse(11);
+        event_irq_restore(flags);
+        return;
+    }
+#endif
     if(xhci.stopping) {event_irq_restore(flags);return;}
     xhci.poll_users++;
     for (uint64_t i = 0; i < XHCI_MAX_DEVICES; i++) {
@@ -4991,6 +5052,11 @@ static bool enumerate_device(struct xhci_device *device) {
     device->hotplug_managed=true;
     if(!read_device_descriptors(device,&total_length))return false;
     device->stage = "select-interface";
+#ifdef SRVROS_PRO112_LOGDISK
+    if (usb_trace.base)
+        return direct_workspace(device) && parse_storage_config(device,total_length) &&
+            enumerate_storage(device);
+#endif
     if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
     if (!parse_hid_input_config(device, total_length, &configuration)) {
@@ -5024,6 +5090,9 @@ static bool enumerate_device(struct xhci_device *device) {
             hub_like ? " hub" : "");
         return true;
     }
+#ifdef SRVROS_PRO112_USBDMA
+    if (dma_defer_hid(device)) return true;
+#endif
     if (device->hid_keyboard) parse_trackpad_config(device,total_length);
     device->stage = "set-config";
     if (!set_configuration(device, configuration)) {
@@ -5278,8 +5347,20 @@ static void enumerate_boot_tree(void) {
 }
 
 static void enumerate_connected_ports(void) {
+#ifdef SRVROS_PRO112_LOGDISK
+    if (usb_trace.base) {
+        /* No tree walk, HID worker or hotplug fallback, even on failure. */
+        bool ready=allow_boot_port(PRO112_PORT-1) && enumerate_port(PRO112_PORT-1) && idle_reserve();
+        console_printf("pro112-logdisk: port=" PRO112_STRING(PRO112_PORT)
+                       " slot=" PRO112_STRING(PRO112_LOGGER) " ready=%u\n",(uint64_t)ready);
+        return;
+    }
+#endif
     enumerate_boot_tree();
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
+#ifdef SRVROS_PRO112_USBIDLE
+        if (idle_reserve()) return;
+#endif
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid", xhci_poll_worker, 0, xhci_io_service_ready);
         if (!xhci_poll_worker_started) {
             console_write("xhci: hid poll worker failed\n");
@@ -5307,6 +5388,15 @@ static bool bringup_command_path(void) {
         return false;
     }
     xhci.stage = "start";
+#ifdef SRVROS_TRANSLATED_STORAGE
+    /* ERSTBA publication may fetch the segment table immediately.
+     * Require the reset controller to be halted and the isolated DMA
+     * pool active before publishing even the first ring address. */
+    uint32_t state=op_read32(XHCI_OP_USBSTS),command=op_read32(XHCI_OP_USBCMD);
+    if (!(state&XHCI_USBSTS_HCH) || (state&XHCI_USBSTS_CNR) ||
+        (command&(XHCI_USBCMD_RUN|XHCI_USBCMD_INTE|XHCI_USBCMD_HCRST)) ||
+        !controller_start()) return false;
+#endif
     program_rings();
     if (!start_controller()) {
         console_write("xhci: run timeout\n");
@@ -5334,9 +5424,13 @@ void xhci_init(void) {
         return;
     }
 
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(xhci.pci,DMA_SETUP)) return;
+#else
     uint16_t command = pci_read_config16(xhci.pci, 0x04);
     command |= 0x0006;
     pci_write_config16(xhci.pci, 0x04, command);
+#endif
 
     xhci.stage = "map-mmio";
     xhci.mmio_phys = bar_mmio_base(xhci.pci);
@@ -5784,21 +5878,25 @@ static bool wifi_scan_diagnosis_requested;
 #include "pro121_dma_audit.h"
 /* Mirror the boot controller's retained allocation fields, including
  * retired transfer rings. Never walk transfer descriptors or device links. */
-bool pro121_xhci_pages(pro121_dma_visit visit) {
+static bool xhci_retained_pages(pro121_dma_visit visit, uint16_t controller, bool require_logger) {
     uint64_t flags=event_irq_save();
     bool ok=visit && xhci.operational && xhci.controller_owned && !xhci.stopping &&
-        !xhci.stopped && xhci.pci && xhci.pci->vendor_id==0x8086 && xhci.pci->device_id==0x9cb1 &&
+        !xhci.stopped && xhci.pci && xhci.pci->vendor_id==0x8086 && xhci.pci->device_id==controller &&
         !xhci.pci->bus && xhci.pci->device==20 && !xhci.pci->function &&
         xhci.scratchpad_count==16 && xhci.scratchpads_allocated==16 && xhci.scratchpad_array_pages==1 &&
         visit(xhci.dcbaa_phys,1) && visit(xhci.command_ring_phys,1) &&
         visit(xhci.event_ring_phys,1) && visit(xhci.erst_phys,1) && visit(xhci.scratchpad_array_phys,1);
     if(ok) {
-        const volatile uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+        const volatile uint64_t *array=controller_cpu(xhci.scratchpad_array_phys);
         ok=array!=NULL;
         for(unsigned i=0;ok && i<16;i++) ok=visit(array[i],1);
     }
+    bool logger=false;
     for(unsigned i=0;ok && i<XHCI_MAX_DEVICES;i++) {
         const struct xhci_device *d=&xhci.devices[i];
+        if(require_logger && d->present && d->configured && !d->removed && d->storage.block &&
+           !d->storage.failed && !d->bulk_failed && d->vendor_id==0x13fe && d->product_id==0x6700 &&
+           d->bulk_buffer_phys && d->bulk_ep[0].ring_phys && d->bulk_ep[1].ring_phys) logger=true;
         if(d->network || d->firmware.attempted) {ok=false;break;}
         const uint64_t pages[]={
             d->input_context_phys,d->output_context_phys,d->ep0_ring_phys,d->descriptor_buffer_phys,
@@ -5810,8 +5908,17 @@ bool pro121_xhci_pages(pro121_dma_visit visit) {
             if(pages[j]) ok=visit(pages[j],1);
     }
     event_irq_restore(flags);
-    return ok;
+    return ok && (!require_logger || logger);
 }
+
+bool pro121_xhci_pages(pro121_dma_visit visit) {
+    return xhci_retained_pages(visit,0x9cb1,false);
+}
+#ifdef SRVROS_PRO112_USBPLAN
+bool pro112_usb_retained(pro121_dma_visit visit) {
+    return xhci_retained_pages(visit,0x8c31,true);
+}
+#endif
 #include "xhci_hotplug.inc"
 
 #if defined(SRVROS_AIR62_PRESENT) || defined(SRVROS_AIR71_INPUT)

@@ -33,12 +33,12 @@ static AIR61_SAMPLE_CODE bool rw_check(unsigned phase){
  * redundant internal clock samples are coalesced by bounded access scopes. Census
  * entry counts keep their original meaning; mapper path words have a separate
  * fixed budget and all phases share this operation's100ms lifetime. */
-static AIR61_SAMPLE_CODE bool rw_ram_address(uint64_t pa){return pa && pa<=RW_ADDR && !(pa&4095) && pa!=AIR61_WINDOW_PA && pa!=AIR61_WINDOW_PA+4096;}
+static AIR61_SAMPLE_CODE bool rw_ram_address(uint64_t pa){return pa && pa<=RW_ADDR && !(pa&4095) && pa!=0xfed90000ull && pa!=0xfed91000ull;}
 static AIR61_SAMPLE_CODE bool rw_ram(uint64_t pa){rc.view.window.ram_checks++;return rw.io.ram(rw.io.ctx,rw.current,pa);}
 static AIR61_SAMPLE_CODE bool rw_raw(uint64_t pa,unsigned i,uint64_t *out){
  if(!rc.access_scope || !rw_ram_address(pa) || i>=512 || !rw_guard())return rw_fault("RAM-address");
  if(!rw_ram(pa) || !rw_guard())return rw_fault("RAM-source");
- if(!rc.in_census){if(rc.view.window.words>=AIR61_WINDOW_WORD_CAP)return rw_fault("word-cap");rc.view.window.words++;}
+ if(!rc.in_census){if(rc.view.window.words>=AIR61_READ_WORD_CAP)return rw_fault("word-cap");rc.view.window.words++;}
 rc.view.window.raw_loads++;
 #ifdef SRVROS_AIR61_WINDOW_HOST_TEST
  return aw_test_load(pa,i,out) || rw_fault("RAM-load");
@@ -178,7 +178,13 @@ static AIR61_SAMPLE_CODE bool rw_refuse(void){
  rc.view.window.claimed=false;rc.view.window.state=AIR61_WINDOW_REFUSED;return false;
 }
 static AIR61_SAMPLE_CODE bool rw_reentry(void){rw_fault("reentry");rc.view.window.claimed=true;return rw_poison();}
-static const uint32_t rw_offsets[AIR61_READ_SLOTS]={0x1c,0,0x0c,8,0x0c,0x14,0x10,0x14,0x24,0x20,0x24,0x1c};
+static const uint32_t rw_offsets[AIR61_READ_SLOTS]={0x1c,0,0x0c,8,0x0c,0x14,0x10,0x14,0x24,0x20,0x24,0x1c
+#ifdef SRVROS_PRO112_VTD_STATE
+ /* FSTS brackets high/low/high DWORDs of IQH, IQT, IQA and IRTA.
+  * End with another GSTS. No command, acknowledgement or table walk. */
+ ,0x34,0x84,0x80,0x84,0x8c,0x88,0x8c,0x94,0x90,0x94,0xbc,0xb8,0xbc,0x34,0x1c
+#endif
+};
 static AIR61_SAMPLE_CODE bool rw_wait_gap(void){
  if(!rw.current)return true;
  uint64_t previous=rw.pass[0].view.slot_end;
@@ -250,7 +256,7 @@ static AIR61_SAMPLE_CODE bool rw_touch_text(void){
  for(uint64_t va=begin;va<end;va+=4096){
   uint64_t pre[4],post[4];
   if(!rw_text_path(va,pre) || !rw_tick())return false;
-  if(rc.view.window.words>=AIR61_WINDOW_WORD_CAP)return rw_fault("word-cap");
+  if(rc.view.window.words>=AIR61_READ_WORD_CAP)return rw_fault("word-cap");
   rc.view.window.words++;rc.view.window.raw_loads++;rc.view.window.logical_reads++;
 #ifdef SRVROS_AIR61_WINDOW_HOST_TEST
   extern bool air61_sample_test_text_read(uint64_t);
@@ -357,6 +363,18 @@ static AIR61_SAMPLE_CODE bool rw_sample_word_valid(unsigned i){
  uint32_t value=rc.view.values[i];
  if(value==UINT32_MAX || (i==1 && !value))return rw_fault("target-unavailable");
  unsigned previous=i==4?2:i==7?5:i==10?8:i==11?0:i;
+#ifdef SRVROS_PRO112_VTD_STATE
+ if(i==11){
+  const uint32_t *v=rc.view.values;
+  /* Bind any additional load to the observed Pro dmar1 profile. */
+  if(v[0]!=0x41000000 || v[1]!=0x10 || v[2]!=0xd20080 || v[3]!=0x20660462 ||
+     v[5] || v[6]!=0xf010da || v[8]>=128 || !(v[8]|v[9]) || (v[9]&4095))
+   return rw_fault("target-profile");
+ }
+ if(i==15 || i==18 || i==21 || i==24)previous=i-2;
+ if(i==25)previous=12;
+ if(i==26)previous=0;
+#endif
  if(previous!=i && value!=rc.view.values[previous])return rw_fault("target-torn-bracket");
  if(rw.current && value!=rw.pass[0].view.values[i])return rw_fault("target-sample-changed");
  return true;

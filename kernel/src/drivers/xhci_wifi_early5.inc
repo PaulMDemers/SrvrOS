@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 /* Opt-in fixed161 calibration comparison. Every page is published once and
  * retained until machine reset. No payload inspection, resubmission or network
@@ -26,7 +27,7 @@ static bool wifi_early5_layout(void){
  struct xhci_device *d=wifi_cal5.d;struct xhci_bulk_endpoint *ep=&wifi_cal5.ep;
  if(!wifi_early5.attempted || !d || !wifi_cal5.configured || !wifi_early5.ring ||
     ep->ring_phys!=wifi_early5.ring || (uintptr_t)ep->ring!=wifi_early5.ring_pointer ||
-    ep->ring!=pmm_phys_to_virt(ep->ring_phys) || ep->dci!=9 || ep->packet!=512 ||
+    ep->ring!=controller_cpu(ep->ring_phys) || ep->dci!=9 || ep->packet!=512 ||
     !ep->cycle || wifi_early5.published>WIFI_EARLY5_SLOTS ||
     wifi_early5.completed>wifi_early5.published || ep->enqueue!=wifi_early5.published ||
     (wifi_early5.armed && wifi_early5.published!=WIFI_EARLY5_SLOTS))return false;
@@ -36,7 +37,7 @@ static bool wifi_early5_layout(void){
   xhci.command_ring_phys,xhci.event_ring_phys,ep->ring_phys};
  for(unsigned i=0;i<WIFI_EARLY5_SLOTS;i++){
   uint64_t p=wifi_early5.physical[i];
-  if(!p || (p&4095) || (uintptr_t)pmm_phys_to_virt(p)!=wifi_early5.pointers[i])return false;
+  if(!p || (p&4095) || (uintptr_t)controller_cpu(p)!=wifi_early5.pointers[i])return false;
   for(unsigned n=0;n<sizeof used/sizeof used[0];n++)if(p==used[n])return false;
   for(unsigned n=0;n<i;n++)if(p==wifi_early5.physical[n])return false;
   const struct xhci_trb *td=&ep->ring[i];

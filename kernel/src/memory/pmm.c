@@ -1,4 +1,5 @@
 #include "pmm_boot_dma.h"
+#include "pmm_dma.h"
 #include <srvros/console.h>
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
@@ -6,7 +7,7 @@
 
 #include <stddef.h>
 
-#define PMM_TAG_COUNT 8
+#define PMM_TAG_COUNT (PMM_FRAME_DMA_PINNED + 1)
 #define PMM_POISON_FREE 0xcc
 
 static uint8_t *bitmap;
@@ -451,6 +452,10 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
             halt_forever();
         }
         enum pmm_frame_tag tag = (enum pmm_frame_tag)frame_tags[frame + i];
+        if (tag == PMM_FRAME_DMA_PINNED) {
+            console_write("pmm: free intersects pinned DMA memory\n");
+            halt_forever();
+        }
         if (tag == PMM_FRAME_RESERVED) {
             console_printf("pmm: free reserved frame=%u phys=%x\n",
                 frame + i,
@@ -463,6 +468,9 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
                 (frame + i) * PMM_FRAME_SIZE);
             halt_forever();
         }
+    }
+    /* Validate the entire range before poisoning even its first byte. */
+    for (uint64_t i = 0; i < count; i++) {
         uint8_t *bytes = pmm_phys_to_virt((frame + i) * PMM_FRAME_SIZE);
         for (uint64_t j = 0; j < PMM_FRAME_SIZE; j++) {
             bytes[j] = PMM_POISON_FREE;
@@ -489,6 +497,19 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
         }
     }
     irq_restore(flags);
+}
+
+bool pmm_dma_retire(uint64_t physical, uint64_t frames) {
+    uint64_t flags = irq_save();
+    if (!pmm_frames_have_tag(physical, frames, PMM_FRAME_DMA_PINNED)) {
+        irq_restore(flags);
+        return false;
+    }
+    for (uint64_t i = 0; i < frames; ++i)
+        set_frame_tag(physical / PMM_FRAME_SIZE + i, PMM_FRAME_DMA);
+    pmm_free_frame_range(physical, frames);
+    irq_restore(flags);
+    return true;
 }
 
 uint64_t pmm_ram_frames(void) { return ram_count; }
@@ -545,6 +566,8 @@ const char *pmm_tag_name(enum pmm_frame_tag tag) {
         return "user";
     case PMM_FRAME_KERNEL_STACK:
         return "kernel-stack";
+    case PMM_FRAME_DMA_PINNED:
+        return "dma-pinned";
     case PMM_FRAME_DMA:
         return "dma";
     default:

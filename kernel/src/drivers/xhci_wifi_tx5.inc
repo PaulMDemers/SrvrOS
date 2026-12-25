@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 static bool (*wifi_tx5_nop_child)(void);
 /* Dedicated OUT04/DCI8 ownership preview. Empty ring only,no TD/doorbell or
@@ -18,7 +19,7 @@ static bool wifi_tx5_owned(void){
  if(!wifi_tx5_requested || !wifi_tx5.active || wifi_tx5.failed || !d || d!=wifi_cal5.d || wifi_tx5.phase>7 ||
  !wifi_cal5_cleanup_held() || !wifi_peer5_owned(&wifi_peer5,&wifi_cal5.window) || !wifi_peer5.binding.complete ||
  !wifi_handoff5_equal(&wifi_peer5.binding,&wifi_tx5.peer,sizeof wifi_tx5.peer) || !wifi_tx5.ring_phys ||
- wifi_tx5.ring_phys!=wifi_tx5.pin_phys || (uintptr_t)wifi_tx5.ring!=wifi_tx5.pin_pointer || wifi_tx5.ring!=pmm_phys_to_virt(wifi_tx5.ring_phys) || !wifi_handoff5_equal(d->input_context,wifi_tx5.expected,4096))return false;
+ wifi_tx5.ring_phys!=wifi_tx5.pin_phys || (uintptr_t)wifi_tx5.ring!=wifi_tx5.pin_pointer || wifi_tx5.ring!=controller_cpu(wifi_tx5.ring_phys) || !wifi_handoff5_equal(d->input_context,wifi_tx5.expected,4096))return false;
  const unsigned dci[]={0,9,11,16};
  for(unsigned n=0;n<4;n++)for(unsigned j=0;j<8;j++)if(context_read32(d->output_context,dci[n],j)!=wifi_tx5.other[n][j])return false;
  for(unsigned i=0;i<XHCI_TRB_COUNT;i++){

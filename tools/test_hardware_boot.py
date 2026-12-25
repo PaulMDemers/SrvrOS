@@ -5042,11 +5042,123 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_pro112_ecam_private_kernel(self):
-        for name in ("limine-binary/BOOTX64.EFI", "pro112-ecam/srvros.elf", "initramfs.tar"):
+        self.check_pro112_private_kernel("ecam")
+
+    def test_pro112_wlan_private_kernel(self):
+        self.check_pro112_private_kernel("wlan")
+
+    def test_pro112_peer_private_kernel(self):
+        self.check_pro112_private_kernel("peer")
+
+    def test_pro112_eficlients_private_kernel(self):
+        helper = self.root / "build/pro112-eficlients/P112PCI.EFI"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_bytes(b"EFI PCI client observer")
+        release = self.stage / self.check_pro112_private_kernel("eficlients")
+        self.assertEqual((release / boot.PRO112_EFI).read_bytes(), helper.read_bytes())
+        cfg = boot.grub_config("1111-2222", release.name, None, pro112_releases={release.name})
+        self.assertEqual(cfg.count(boot.PRO112_EFI), 1)
+        self.assertLess(cfg.index(boot.PRO112_EFI), cfg.index("BOOTX64.EFI"))
+
+    def test_pro112_fwmap_private_kernel(self):
+        self.check_pro112_private_kernel("fwmap")
+
+    def test_pro112_draincheck_private_kernel(self):
+        self.check_pro112_private_kernel("draincheck")
+
+    def test_pro112_usbdma_private_kernel(self):
+        self.check_pro112_private_kernel("usbdma")
+
+    def test_pro112_usbstop_private_kernel(self):
+        self.check_pro112_private_kernel("usbstop")
+
+    def test_pro112_usbowner_private_kernel(self):
+        self.check_pro112_private_kernel("usbowner")
+
+    def test_pro112_usbidle_private_kernel(self):
+        self.check_pro112_private_kernel("usbidle")
+
+    def test_pro112_usbevents_private_kernel(self):
+        self.check_pro112_private_kernel("usbevents")
+
+    def test_pro112_irqquiet_private_kernel(self):
+        self.check_pro112_private_kernel("irqquiet")
+
+    def test_pro112_usbspan_private_kernel(self):
+        self.check_pro112_private_kernel("usbspan")
+
+    def test_pro112_usbplan_private_kernel(self):
+        self.check_pro112_private_kernel("usbplan")
+
+    def test_pro112_peerhold_private_kernel(self):
+        self.check_pro112_private_kernel("peerhold")
+
+    def test_pro112_census_private_kernel(self):
+        self.check_pro112_private_kernel("census")
+
+    def test_pro112_vtdstate_private_kernel(self):
+        self.check_pro112_private_kernel("vtdstate")
+
+    def test_pro112_remap_private_kernel(self):
+        self.check_pro112_private_kernel("remap")
+
+    def test_pro112_pciepi_private_kernel(self):
+        self.check_pro112_private_kernel("pciepi")
+
+    def test_pro112_handoff_private_kernel(self):
+        self.check_pro112_private_kernel("handoff")
+
+    def test_pro112_d11clock_private_kernel(self):
+        self.check_pro112_private_kernel("d11clock")
+
+    def test_pro112_d11state_private_kernel(self):
+        self.check_pro112_private_kernel("d11state")
+
+    def test_pro112_fullrom_private_kernel(self):
+        self.check_pro112_private_kernel("fullrom")
+
+    def test_pro112_shadowid_private_kernel(self):
+        self.check_pro112_private_kernel("shadowid")
+
+    def test_pro112_boardid_private_kernel(self):
+        self.check_pro112_private_kernel("boardid")
+
+    def test_pro112_pmuctl_private_kernel(self):
+        self.check_pro112_private_kernel("pmuctl")
+
+    def test_pro112_routehold_private_kernel(self):
+        self.check_pro112_private_kernel("routehold")
+
+    def test_pro112_ccclock_private_kernel(self):
+        self.check_pro112_private_kernel("ccclock")
+
+    def test_pro112_pmustat_private_kernel(self):
+        self.check_pro112_private_kernel("pmustat")
+
+    def test_pro112_ccinfo_private_kernel(self):
+        self.check_pro112_private_kernel("ccinfo")
+
+    def test_pro112_erom_private_kernel(self):
+        self.check_pro112_private_kernel("erom")
+
+    def test_pro112_winswitch_private_kernel(self):
+        self.check_pro112_private_kernel("winswitch")
+
+    def test_pro112_selector_private_kernel(self):
+        self.check_pro112_private_kernel("selector")
+
+    def test_pro112_barmap_private_kernel(self):
+        self.check_pro112_private_kernel("barmap")
+
+    def test_pro112_fence_private_kernel(self):
+        self.check_pro112_private_kernel("fence")
+
+    def check_pro112_private_kernel(self, profile):
+        for name in ("limine-binary/BOOTX64.EFI", f"pro112-{profile}/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
-        with patch.dict(boot.os.environ, {"SRVROS_PRO112_ECAM": "1"}), patch.object(
+        with patch.dict(boot.os.environ, {f"SRVROS_PRO112_{profile.upper()}": "1"}), patch.object(
                 boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
             with self.assertRaisesRegex(ValueError, "dedicated Retina"):
                 boot.stage(workspace_volume="0e535900")
@@ -5054,8 +5166,9 @@ class InstallTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Choose one"):
                     boot.stage(desktop_retina=True, desktop_volume="0e535900")
             release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
-        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-ecam/srvros.elf")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), f"pro112-{profile}/srvros.elf")
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
+        return release
 
     def test_retina_trial_uses_firmware_default(self):
         version = "ram-usb-v1-retina-desktop-0e535900"

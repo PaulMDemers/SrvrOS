@@ -51,7 +51,9 @@ static bool packed_u16(uint8_t *out,unsigned cap,unsigned *at,unsigned n){return
 static unsigned zeroes(unsigned at){unsigned n=0;while(at+n<total && !raw[at+n] && n<32767)n++;return n;}
 static bool pack(uint8_t *out,unsigned cap,unsigned *written){
  unsigned dest=0;const char magic[]=
-#ifdef SRVROS_PRO112_SAMPLE
+#ifdef SRVROS_PRO112_VTD_STATE
+ "Z4PRO112";
+#elif defined(SRVROS_PRO112_SAMPLE)
  "Z3PRO112";
 #elif defined(SRVROS_PRO112_SERIES)
  "Z0PRO112";
@@ -79,7 +81,9 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
  const struct air61_read_series_result *series=vmm_air61_read_window_result();
  if(series->state!=AIR61_READ_COMPLETE || series->busy || !series->attempted || series->fault || series->started!=2 || series->retired!=2 || !air61_read_gates_equal())return false;
  encoded=true;total=0;failed=false;
- #ifdef SRVROS_PRO112_SAMPLE
+#ifdef SRVROS_PRO112_VTD_STATE
+ bytes((const uint8_t *)"R4PRO112",8);
+#elif defined(SRVROS_PRO112_SAMPLE)
  bytes((const uint8_t *)"R3PRO112",8);
 #elif defined(SRVROS_PRO112_SERIES)
  bytes((const uint8_t *)"R0PRO112",8);
@@ -97,13 +101,15 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
   const struct air61_window_evidence *e=&v->evidence;
   const struct hac_result *c=&v->census;
   const struct ecam_boot_gate_result *g=pass?air61_read_gate_result1():air61_read_gate_result0();
-  if(r->state!=AIR61_WINDOW_RETIRED || r->claimed || r->fault || !e->linked || !e->retired || v->slots!=12 || v->source_coalescings!=1 || g->phases!=2 || g->firmware_bytes!=3996 || c->status!=1 || c->pages>64 || c->bytes[0]>HAC_DATA_CAP || c->bytes[1]>HAC_DATA_CAP)return false;
+  if(r->state!=AIR61_WINDOW_RETIRED || r->claimed || r->fault || !e->linked || !e->retired || v->slots!=AIR61_READ_SLOTS || v->source_coalescings!=1 || g->phases!=2 || g->firmware_bytes!=AIR61_READ_FIRMWARE_BYTES || c->status!=1 || c->pages>64 || c->bytes[0]>HAC_DATA_CAP || c->bytes[1]>HAC_DATA_CAP)return false;
   for(unsigned p=0;p<2;p++)for(unsigned q=0;q<2;q++)if(g->firmware[p].sample[q].count>128)return false;
   unsigned length_at=total;put(0,4);unsigned begin=total;
   #ifdef SRVROS_AIR61_REGISTER_SAMPLE
-  if(v->attempts!=12 || v->reads!=12)return false;
-#ifdef SRVROS_PRO112_SAMPLE
-  bytes((const uint8_t *)"R3PAS112",8);
+  if(v->attempts!=AIR61_READ_SLOTS || v->reads!=AIR61_READ_SLOTS)return false;
+#ifdef SRVROS_PRO112_VTD_STATE
+ bytes((const uint8_t *)"R4PAS112",8);
+#elif defined(SRVROS_PRO112_SAMPLE)
+ bytes((const uint8_t *)"R3PAS112",8);
 #else
   bytes((const uint8_t *)"R2PASS61",8);
 #endif
@@ -140,7 +146,7 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
    put(a->attempted,1);put(a->msr_reads,4);put(a->efer_reads,4);put(a->efer,8);cache(&a->cache);
   }
 #endif
-  for(unsigned i=0;i<12;i++){put(v->offsets[i],4);words(v->before[i],4);words(v->after[i],4);
+  for(unsigned i=0;i<AIR61_READ_SLOTS;i++){put(v->offsets[i],4);words(v->before[i],4);words(v->after[i],4);
 #ifdef SRVROS_AIR61_REGISTER_SAMPLE
    put(v->values[i],4);put(v->load_begin[i],8);put(v->load_end[i],8);
 #endif

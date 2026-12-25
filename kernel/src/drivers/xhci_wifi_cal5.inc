@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 #include <srvros/mt76_discovery5.h>
 /* Explicit fixed161/20MHz owner. Pages/ring survive every outcome until reset. */
@@ -39,7 +40,7 @@ static bool wifi_cal5_cleanup_held(void){
  if(!wifi_cal5.cleanup_enabled)return true;
  if(!wifi_cal5.stopped || !wifi_cal5.cleanup_frozen || wifi_cal5.cleanup_pending || wifi_cal5.cleanup_failed || wifi_cal5.cleanup_posts>8 || wifi_cal5.cleanup_completed>wifi_cal5.cleanup_posts)return false;
  for(unsigned i=0;i<8;i++){
-  if(!wifi_cal5.cleanup_physical[i] || (uintptr_t)wifi_cal5.cleanup_buffer[i]!=wifi_cal5.cleanup_pin[i] || wifi_cal5.cleanup_buffer[i]!=pmm_phys_to_virt(wifi_cal5.cleanup_physical[i]))return false;
+  if(!wifi_cal5.cleanup_physical[i] || (uintptr_t)wifi_cal5.cleanup_buffer[i]!=wifi_cal5.cleanup_pin[i] || wifi_cal5.cleanup_buffer[i]!=controller_cpu(wifi_cal5.cleanup_physical[i]))return false;
   for(unsigned j=0;j<4096;j++)if(wifi_cal5.cleanup_buffer[i][j]!=wifi_cal5.cleanup_snapshot[i][j])return false;
  }
  return true;
@@ -58,7 +59,7 @@ static bool wifi_cal5_layout(void){
  if(wifi_early5.requested)return wifi_early5_layout();
  struct xhci_device *d=wifi_cal5.d;struct mt76_rx_window_plan *p=&wifi_cal5.plan;
  if(!d || !wifi_cal5.configured || !mt76_rx5_window_plan_valid(p) || p->ring!=wifi_cal5.ep.ring_phys || p->ring!=wifi_cal5.pin_ring || (uintptr_t)wifi_cal5.ep.ring!=wifi_cal5.pin_rptr ||
-    wifi_cal5.ep.ring!=pmm_phys_to_virt(p->ring) || wifi_cal5.ep.dci!=9 || wifi_cal5.ep.packet!=512 ||
+    wifi_cal5.ep.ring!=controller_cpu(p->ring) || wifi_cal5.ep.dci!=9 || wifi_cal5.ep.packet!=512 ||
     !wifi_cal5.ep.cycle || wifi_cal5.posts>8 || wifi_cal5.cleanup_posts>8 || (!wifi_cal5.cleanup_enabled && wifi_cal5.cleanup_posts) || wifi_cal5.ep.enqueue!=wifi_cal5.posts+wifi_cal5.cleanup_posts ||
     p->slot!=d->slot_id || p->first_index || p->budget_us!=10000000)return false;
  const uint64_t used[]={d->ep0_ring_phys,d->descriptor_buffer_phys,d->input_context_phys,d->output_context_phys,
@@ -66,13 +67,13 @@ static bool wifi_cal5_layout(void){
  for(unsigned n=0;n<9;n++){
   uint64_t phys=n?p->physical[n-1]:p->ring;
   if(wifi_prime5_alias(phys))return false;
-  if(n && (p->buffer[n-1]!=pmm_phys_to_virt(phys) || phys!=wifi_cal5.pin_pages[n-1] || (uintptr_t)p->buffer[n-1]!=wifi_cal5.pin_v[n-1]))return false;
+  if(n && (p->buffer[n-1]!=controller_cpu(phys) || phys!=wifi_cal5.pin_pages[n-1] || (uintptr_t)p->buffer[n-1]!=wifi_cal5.pin_v[n-1]))return false;
   for(unsigned i=0;i<sizeof used/sizeof used[0];i++)if(phys==used[i])return false;
  }
  if(wifi_cal5.cleanup_enabled){
   for(unsigned i=0;i<8;i++){
    uint64_t phys=wifi_cal5.cleanup_physical[i];
-   if(!phys || (phys&4095) || wifi_cal5.cleanup_buffer[i]!=pmm_phys_to_virt(phys) || (uintptr_t)wifi_cal5.cleanup_buffer[i]!=wifi_cal5.cleanup_pin[i] || phys==p->ring)return false;
+   if(!phys || (phys&4095) || wifi_cal5.cleanup_buffer[i]!=controller_cpu(phys) || (uintptr_t)wifi_cal5.cleanup_buffer[i]!=wifi_cal5.cleanup_pin[i] || phys==p->ring)return false;
    for(unsigned j=0;j<9;j++)if(phys==used[j])return false;
    for(unsigned j=0;j<8;j++)if(phys==p->physical[j] || (j<i && phys==wifi_cal5.cleanup_physical[j]))return false;
    const struct xhci_trb *td=&wifi_cal5.ep.ring[(wifi_survey5_partial()?wifi_cal5.posts:8)+i];

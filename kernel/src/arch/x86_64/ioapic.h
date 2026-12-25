@@ -19,4 +19,13 @@ bool ioapic_mask_gsi(uint32_t gsi,bool masked);
  * saved and current routes must be masked with no pending delivery/remote IRR. */
 bool ioapic_restore_masked_gsi(uint32_t gsi, uint32_t low, uint32_t high);
 
+/* CPU0. Pin an existing route without changing its mask or delivery.
+ * Several users may hold the same stable route. Delivery status and
+ * remote IRR may move on a live route. Release requires both clear.
+ * A changed route permanently retains exclusion for this boot. */
+struct ioapic_hold { uint64_t generation; };
+bool ioapic_hold_gsi(struct ioapic_hold *, uint32_t gsi, uint32_t low, uint32_t high);
+bool ioapic_hold_check(const struct ioapic_hold *);
+bool ioapic_hold_release(struct ioapic_hold *);
+
 #endif

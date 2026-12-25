@@ -2,7 +2,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <srvros/haswell_alias_context.h>
+#ifdef SRVROS_PRO112_PEER
+/* Separate image, fixed Pro include-all DRHD. Never a runtime selector. */
+#define AIR61_WINDOW_PA 0xfed91000ull
+#else
 #define AIR61_WINDOW_PA 0xfed90000ull
+#endif
 #define AIR61_WINDOW_VA 0xffffc001f3250000ull
 #define AIR61_WINDOW_LEAF (AIR61_WINDOW_PA|0x8000000000000019ull)
 #define AIR61_WINDOW_WORD_CAP 65536u

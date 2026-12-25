@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 static unsigned wifi_tune_channel(struct xhci_device *d) {
     struct xhci_wifi_mcu *m=&d->firmware.mcu;
     return m->scan_mode?(m->scan.active && m->scan.index<3?mt76_scan_channel(m->scan.index):0):6;
@@ -65,9 +66,9 @@ static bool wifi_tune_owned(void *context,bool clean) {
     if(m->scan_mode && !wifi_scan_history_owned(d))return false;
     uint64_t now[18];wifi_channel_identity(d,now);
     for(unsigned i=0;i<18;i++)if(!now[i] || now[i]!=t->identity[i])return false;
-    if(d->firmware.buffer==m->buffer || pmm_phys_to_virt(d->descriptor_buffer_phys)!=d->descriptor_buffer ||
-       pmm_phys_to_virt(d->firmware.buffer_phys)!=d->firmware.buffer || pmm_phys_to_virt(m->buffer_phys)!=m->buffer ||
-       pmm_phys_to_virt(d->firmware.ep.ring_phys)!=d->firmware.ep.ring || pmm_phys_to_virt(m->response.ring_phys)!=m->response.ring)return false;
+    if(d->firmware.buffer==m->buffer || controller_cpu(d->descriptor_buffer_phys)!=d->descriptor_buffer ||
+       controller_cpu(d->firmware.buffer_phys)!=d->firmware.buffer || controller_cpu(m->buffer_phys)!=m->buffer ||
+       controller_cpu(d->firmware.ep.ring_phys)!=d->firmware.ep.ring || controller_cpu(m->response.ring_phys)!=m->response.ring)return false;
     return clean || ((!m->receive_mode || !m->receive.attempted || (m->receive.complete && !m->receive.failed)) && !t->forward_failed && !t->state.failed && m->window.state.complete && !m->window.state.failed &&
         m->window.state.stopped && wifi_window_owned(d,true) && m->discovery.complete && !m->discovery.failed &&
         mt76_ant_fields_valid(&m->ant_fields) && mt76_trim_fields_valid(&m->trim_fields));

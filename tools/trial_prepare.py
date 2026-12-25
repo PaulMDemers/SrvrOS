@@ -43,6 +43,17 @@ def retina_help_opened(lines):
     for i, line in enumerate(lines):
         if line == marker:
             return True
+        # Help can interrupt its bundle announcement before the launch
+        # receipt. Only rejoin the exact split line and matching launch.
+        if (line.endswith(marker) and i+3 < len(lines) and
+                lines[i+1] == b"deskhelp: starting"):
+            j = i+2
+            if re.fullmatch(rb"deskd: preferences revision=[0-9]+ status=[0-9]+(?: [a-z_]+=-?[0-9]+){1,32}", lines[j]):
+                j += 1
+            if (j+1 < len(lines) and lines[j] and
+                    line[:-len(marker)] + lines[j] == b"desktop-bundle: launched id=srvros.help root=/fat/apps/Help.app" and
+                    re.fullmatch(rb"desktop-launch: app=8 pid=[1-9][0-9]* exec_us=[0-9]+ async=yes", lines[j+1])):
+                return True
         if (line.startswith(b"desktop-launch: ") and line.endswith(marker) and
                 i+2 < len(lines) and lines[i+1] == b"deskhelp: starting"):
             launch = line[:-len(marker)] + lines[i+2]
@@ -67,13 +78,25 @@ def qualification(path):
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
             manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
                                            for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live", "-pro112-forced", "-pro112-apps", "-pro112-interactive", "-pro112-interactive-home", "-pro112-interactive-home-unified")}, "Wrong recipe, volume or release")
-    require(set(manifest["sha256"]) == set(boot.FILES) and
+    files = set(boot.FILES)
+    if boot.PRO112_EFI in manifest["sha256"] and manifest["config_version"] == f"ram-usb-v1-retina-desktop-{volume}":
+        files.add(boot.PRO112_EFI)
+    require(set(manifest["sha256"]) == files and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}
     require(boot.release_id(inputs, manifest["config_version"]) == release, "Qualified release ID mismatch")
     for case in CASES:
         result = json.loads((path.parent / case / RESULT).read_bytes())
         validate_vm(case, result, staged)
+        require("efi_clients" not in result, "Unexpected inline EFI client proof")
+        if boot.PRO112_EFI in files:
+            serial = (path.parent / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace")
+            if "efi_clients" in receipt["cases"][case] or "pro112-efilinks:" in serial:
+                import pro112_eficlients
+                result["efi_clients"] = pro112_eficlients.vm(serial, release)
+            else:
+                import pro112_efipci
+                pro112_efipci.vm(serial, release)
         if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
             # Reconstruct the extra proof from the raw VM log. The generic
             # smoke result has only desktop and workspace fields.
@@ -86,6 +109,8 @@ def qualification(path):
             else:
                 result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
         require(result == receipt["cases"][case], f"Saved {case} VM result disagrees with qualification")
+    require(len({"efi_clients" in receipt["cases"][case] for case in CASES}) == 1,
+            "Mixed EFI client profiles")
     serial = path.parent / "present/build/review/hardware-grub-serial.log"
     require(retina_help_opened(serial.read_bytes().splitlines()),
             "Workspace-present VM did not record the opening Retina Help topic")
@@ -96,7 +121,8 @@ def boot_selection(release, previous):
     cfg = boot.GRUB_CFG.read_text()
     host.check_ubuntu_default(Path("/etc/default/grub").read_text(), cfg)
     esp_uuid = subprocess.check_output(["findmnt", "-nr", "-M", str(boot.ESP), "-o", "UUID"], text=True).strip()
-    require(boot.grub_config(esp_uuid, release, previous) in cfg, "Generated GRUB release entries differ from handoff")
+    observers = {r for r in (release, previous) if r and (boot.BASE / r / boot.PRO112_EFI).is_file()}
+    require(boot.grub_config(esp_uuid, release, previous, pro112_releases=observers) in cfg, "Generated GRUB release entries differ from handoff")
     env = subprocess.check_output(["grub-editenv", "/boot/grub/grubenv", "list"], text=True).splitlines()
     require(not any(line.startswith("next_entry=") and line != "next_entry=" for line in env),
             "GRUB already has a pending one-shot selection")

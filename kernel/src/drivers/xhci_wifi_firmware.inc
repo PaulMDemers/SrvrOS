@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Firmware transport shared by diagnostics and Home. No RF setup here. */
 static bool wifi_firmware_owned(struct xhci_device *d) {
     return !xhci.stopping && !d->removed && !d->retiring && d->firmware.active && d->firmware.configured && !d->firmware.failed &&
@@ -35,13 +36,13 @@ static bool configure_wifi_firmware(struct xhci_device *d) {
     write_link_trb(f->ep.ring,f->ep.ring_phys,true);
     /* A 16K-aligned 16K window inside eight frames never crosses a 64K TRB
      * boundary. Retain all allocations even after uncertain configure errors. */
-    f->allocation=pmm_alloc_frames_tagged(8,PMM_FRAME_DMA);
+    f->allocation=controller_pages(8);
     if(!f->allocation)return false;
     f->buffer_phys=(f->allocation+16383)&~16383ull;
-    f->buffer=pmm_phys_to_virt(f->buffer_phys);
-    f->scratch_phys=pmm_alloc_frames_tagged(4,PMM_FRAME_DMA);
+    f->buffer=controller_cpu(f->buffer_phys);
+    f->scratch_phys=controller_pages(4);
     if(!f->scratch_phys)return false;
-    f->scratch=pmm_phys_to_virt(f->scratch_phys);
+    f->scratch=controller_cpu(f->scratch_phys);
     struct usb_setup_packet setup={.request_type=0,.request=9,.value=1};int actual;
     if(!control_transfer_internal(d,&setup,0,0,false,&actual))return false;
     zero_bytes(d->input_context,PMM_FRAME_SIZE);

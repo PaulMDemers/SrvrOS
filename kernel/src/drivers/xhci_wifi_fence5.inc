@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Dormant bounded native binding. No boot flag or caller enables this owner.
  * CPU0/IRQ serialized;the separately verified caller freezes BOTH ledger
  * directions between begin/step calls and closes publication on every false.
@@ -337,7 +338,7 @@ static bool wifi_fence5_service_hub(void){
      !d->ep0_ring || !d->ep0_ring_phys || (d->ep0_ring_phys&4095) ||
      !d->descriptor_buffer || !d->descriptor_buffer_phys || (d->descriptor_buffer_phys&4095) ||
      d->ep0_ring_phys==d->descriptor_buffer_phys ||
-     d->ep0_ring!=pmm_phys_to_virt(d->ep0_ring_phys) || d->descriptor_buffer!=pmm_phys_to_virt(d->descriptor_buffer_phys) ||
+     d->ep0_ring!=controller_cpu(d->ep0_ring_phys) || d->descriptor_buffer!=controller_cpu(d->descriptor_buffer_phys) ||
      wifi_fence5_previous_alias(d->ep0_ring_phys) || wifi_fence5_previous_alias(d->descriptor_buffer_phys) ||
      d->ep0_ring_phys==xhci.command_ring_phys || d->ep0_ring_phys==xhci.event_ring_phys)return true;
   uint64_t pointer=e.parameter_low|((uint64_t)e.parameter_high<<32);

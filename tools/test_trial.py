@@ -311,6 +311,15 @@ class TrialTest(unittest.TestCase):
         (self.logs.parent / trace.GRUB).write_bytes(trace.seed(RELEASE)[trace.GRUB])
         self.assertFalse(self.report()[2])
 
+    def test_pro112_wlan_receipts(self):
+        for label, suffix in (("pro112-wlan: baseline=", "complete attach=0 BAR_access=0"),
+                              ("pro112-wlan: saving baseline", " and returning to Ubuntu")):
+            line = (label + suffix).encode()
+            for name, raw, expected in (("exit.log", line, True), ("boot.log", line, False),
+                                        ("exit.log", line + b"0", False), ("exit.log", b"echo " + line, False),
+                                        ("exit.log", (label + "review").encode(), False)):
+                self.assertEqual(trial.observed_receipts([label], {name: raw})[label], expected)
+
     def test_pro112_panel_receipt(self):
         marker = "pro112-panel: ready=1"
         for line, expected in ((marker + " initial=505", True), (marker + "0", False),

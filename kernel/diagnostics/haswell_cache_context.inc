@@ -1,6 +1,9 @@
 /* Uses the parent's exact firmware/PCI gates. CPU table RAM only; no data alias
  * dereference, map, MSR/control write or VT-d register read. */
 #include <srvros/haswell_cache_context.h>
+#ifdef SRVROS_PRO112_DMAR
+#include "pro112_dmar.h"
+#endif
 #define HCC_UNIT 0xfed90000ull
 #define HCC_WINDOW 0xffffc001f3250000ull
 static struct hfw_result hcc_fw[2];
@@ -108,6 +111,11 @@ static bool hcc_run(bool (*alias)(void),bool deferred) {
  unsigned status=2;const struct hfw_io fw_io={.identity=identity,.catalog=catalog,.table=table,.now=now,.progress=progress};
  console_write("hsw-cache-progress: read-only Haswell CPU/cache and page-table RAM; VT-d target never dereferenced\n");
  if(!hfw_capture(&hcc_fw[0],&fw_io,pin))goto done;
+#ifdef SRVROS_PRO112_DMAR
+ /* The SHA-pinned copies agree within each capture. hcc_fw_equal
+  * requires the post-census capture to repeat this exact table. */
+ if(!pro112_dmar_matches(hcc_fw[0].sample[0].dmar,HFW_DMAR_BYTES))goto done;
+#endif
  if(!deferred)hfw_report(&hcc_fw[0]);
  status=3;
  if(!hcc_resource_catalog())goto done;

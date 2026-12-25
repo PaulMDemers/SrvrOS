@@ -67,6 +67,22 @@ ISR_NOERR 44
 ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
+ISR_NOERR 96
+ISR_NOERR 97
+ISR_NOERR 98
+ISR_NOERR 99
+ISR_NOERR 100
+ISR_NOERR 101
+ISR_NOERR 102
+ISR_NOERR 103
+ISR_NOERR 104
+ISR_NOERR 105
+ISR_NOERR 106
+ISR_NOERR 107
+ISR_NOERR 108
+ISR_NOERR 109
+ISR_NOERR 110
+ISR_NOERR 111
 ISR_NOERR 128
 
 .global isr_spurious
@@ -266,3 +282,22 @@ isr_stub_table:
     .quad isr45
     .quad isr46
     .quad isr47
+
+.global msi_stub_table
+msi_stub_table:
+    .quad isr96
+    .quad isr97
+    .quad isr98
+    .quad isr99
+    .quad isr100
+    .quad isr101
+    .quad isr102
+    .quad isr103
+    .quad isr104
+    .quad isr105
+    .quad isr106
+    .quad isr107
+    .quad isr108
+    .quad isr109
+    .quad isr110
+    .quad isr111

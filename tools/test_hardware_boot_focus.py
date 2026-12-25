@@ -36,3 +36,16 @@ class SettingsFocus(unittest.TestCase):
         self.assertFalse(settings_refocused(text.replace('d_us=110', 'bad'), 14))
         self.assertFalse(settings_refocused(text.replace('pid=15', 'pid=16', 1), 14))
         self.assertFalse(settings_refocused(text.split('kd: focused')[0], 14))
+
+    def test_canvas_splits_detach(self):
+        notice = "text-runtime: job-detached window=1"
+        for n in range(1, len(notice)):
+            text = ("desapp-timing: pid=9 role=2 window=1 stage=close-ack edge=event at_us=123 elapsed_us=0 lane=0\n"
+                    + notice[:n] + "app-timing: pid=9 role=2 window=1 stage=canvas-unmap edge=begin at_us=456 elapsed_us=0 lane=1\n"
+                    + notice[n:] + "\nkd: focused pid=8 window=1 identity=2")
+            self.assertTrue(settings_refocused(text, 8))
+            self.assertFalse(settings_refocused(text, 9))
+            self.assertFalse(settings_refocused(text.replace("pid=9", "pid=7", 1), 8))
+            self.assertFalse(settings_refocused(text.replace("lane=1", "lane=0"), 8))
+            self.assertFalse(settings_refocused(text.replace("1\nkd", "2\nkd"), 8))
+            self.assertFalse(settings_refocused(text.split("kd: focused")[0], 8))

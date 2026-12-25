@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Receive-only validation for the measured A6150. The trial tunes both
  * synthesizers on 161 and 10, then samples channel 10 through bulk IN. */
 enum {
@@ -176,11 +177,11 @@ static bool bu_rx_configure(struct bu_rx *rx) {
     write_link_trb(ep->ring,ep->ring_phys,true);
     const unsigned pages=BU_RX_BYTES/PMM_FRAME_SIZE;
     rx->slots=bu_rx_preserved_station(rx)?BU_STA_RX_BUFFERS:BU_RX_DEPTH;
-    uint64_t phys=pmm_alloc_frames_tagged((rx->slots+1)*pages-1,PMM_FRAME_DMA);
+    uint64_t phys=controller_pages((rx->slots+1)*pages-1);
     if(!phys)return false;
     /* Consecutive 32 KiB aligned buffers cannot cross an xHCI 64 KiB boundary. */
     phys=(phys+BU_RX_BYTES-1)&~(uint64_t)(BU_RX_BYTES-1);
-    rx->phys=phys;rx->buffer=pmm_phys_to_virt(phys);
+    rx->phys=phys;rx->buffer=controller_cpu(phys);
     if(!rx->buffer)return false;
     zero_bytes(d->input_context,PMM_FRAME_SIZE);
     context_write32(d->input_context,0,1,1u|(1u<<BU_RX_DCI));

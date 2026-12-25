@@ -5,6 +5,9 @@
 #include <srvros/console.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#define CONTROLLER_BIND ahci_bind_dma
+#include "controller_dma.h"
+#undef CONTROLLER_BIND
 #include <srvros/vmm.h>
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
@@ -291,7 +294,7 @@ static uint32_t fis_status(const volatile uint32_t *fis, unsigned byte_offset) {
 
 static void trace_owned_fis(struct ahci_port_state *s, const struct ahci_disk *disk) {
     if (!disk || !disk->fis_phys || s->fb != disk->fis_phys) return;
-    const volatile uint32_t *fis = pmm_phys_to_virt(disk->fis_phys);
+    const volatile uint32_t *fis = controller_cpu(disk->fis_phys);
     __asm__ volatile ("mfence" : : : "memory");
     s->pio = fis_status(fis, 0x20);
     s->d2h = fis_status(fis, 0x40);
@@ -336,20 +339,22 @@ static bool allocate_port_memory(struct ahci_disk *disk) {
      * only this attempt; timeout-owned backing follows the pinned policy. */
     uint64_t pages[4]={0};
     for(unsigned i=0;i<4;i++) {
-        pages[i]=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+        pages[i]=controller_page();
         if(!pages[i]) {
-            while(i)pmm_free_frame(pages[--i]);
+            while(i)controller_drop(pages[--i]);
             return false;
         }
     }
     disk->command_list_phys=pages[0];disk->fis_phys=pages[1];
     disk->command_table_phys=pages[2];disk->io_buffer_phys=pages[3];
 
-    disk->command_list = pmm_phys_to_virt(disk->command_list_phys);
-    disk->command_table = pmm_phys_to_virt(disk->command_table_phys);
-    disk->io_buffer = pmm_phys_to_virt(disk->io_buffer_phys);
+    disk->command_list = controller_cpu(disk->command_list_phys);
+    disk->command_table = controller_cpu(disk->command_table_phys);
+    disk->io_buffer = controller_cpu(disk->io_buffer_phys);
+    void *received=controller_cpu(disk->fis_phys);
+    if (!disk->command_list || !disk->command_table || !disk->io_buffer || !received) return false;
     zero_memory(disk->command_list, 4096);
-    zero_memory((void *)pmm_phys_to_virt(disk->fis_phys), 4096);
+    zero_memory(received, 4096);
     zero_memory(disk->command_table, 4096);
     zero_memory(disk->io_buffer, 4096);
     return true;
@@ -631,6 +636,9 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
     if (switched_address_space) {
         vmm_switch_address_space(kernel_address_space);
     }
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(binding.device,DMA_RUNNING)) goto out;
+#endif
     if (!ensure_mmio_mapping()) {
         goto out;
     }
@@ -734,6 +742,10 @@ ready_bound:
             goto failed;
         }
     }
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!controller_ready(binding.device,DMA_RUNNING) || port->ci || port->sact ||
+        port->ie || (hba->ghc & 2)) goto out;
+#endif
     port->ci = 1;
     commands_issued++;
     if (scratch_operation) {
@@ -1009,6 +1021,30 @@ static void make_disk_name(char *name, uint64_t index) {
     name[5] = '\0';
 }
 
+#ifdef SRVROS_TRANSLATED_STORAGE
+/* Bus mastering is controller-wide. This profile only provisions port
+ * zero. Reject even a non-ATA or sleeping second link, and never stop
+ * another engine with work outstanding. */
+static bool translated_ports_idle(uint32_t implemented,bool stopped) {
+    if (!(implemented&1) || implemented==UINT32_MAX || hba->pi!=implemented ||
+        !controller_ready(binding.device,DMA_SETUP)) return false;
+    for (unsigned i=1;i<32;i++) {
+        if (!(implemented&(1u<<i))) continue;
+        volatile struct hba_port *other=&hba->ports[i];
+        uint32_t link=other->ssts;
+        if (link || other->ci || other->sact) {
+            if ((link&0xf)==3)
+                console_printf("ahci: refusing unprovisioned link on port %u before DMA\n",(uint64_t)i);
+            return false;
+        }
+        if (stopped && (other->ie ||
+            (other->cmd&(HBA_PORT_CMD_ST|HBA_PORT_CMD_FRE|HBA_PORT_CMD_CR|HBA_PORT_CMD_FR))))
+            return false;
+    }
+    return true;
+}
+#endif
+
 static bool prepare_port(struct ahci_disk *disk, uint8_t port_index, volatile struct hba_port *port,
     struct ahci_port_trace *trace) {
     disk->failed = false;
@@ -1016,6 +1052,12 @@ static bool prepare_port(struct ahci_disk *disk, uint8_t port_index, volatile st
     disk->port = port;
     disk->port_index = port_index;
 
+#ifdef SRVROS_TRANSLATED_STORAGE
+    /* The first binding covers one polled disk. Reject old commands
+     * before changing its engine or publishing any new address. */
+    if (port_index || port->ci || port->sact || !controller_ready(binding.device,DMA_SETUP))
+        return false;
+#endif
     bool stopped = stop_port(port);
     trace_port(trace, AHCI_TRACE_AFTER_STOP, port, port_index, NULL);
     if (!stopped) return false;
@@ -1047,7 +1089,25 @@ static enum ahci_probe_result init_port(uint8_t port_index, volatile struct hba_
     make_disk_name(disk->name, disk_count);
     trace_port(trace, AHCI_TRACE_BEFORE_STOP, port, port_index, NULL);
     if (trace && (port->ci || port->sact)) return AHCI_PROBE_UNSAFE;
+#ifdef SRVROS_TRANSLATED_STORAGE
+    uint32_t implemented=hba->pi;
+    if (port_index || port->ci || port->sact || !translated_ports_idle(implemented,false))
+        return AHCI_PROBE_UNSAFE;
+    for (unsigned i=1;i<32;i++) {
+        if (!(implemented&(1u<<i))) continue;
+        volatile struct hba_port *other=&hba->ports[i];
+        if (other->ssts || other->ci || other->sact || !stop_port(other)) return AHCI_PROBE_UNSAFE;
+        other->ie=0;
+    }
+#endif
     if (!prepare_port(disk, port_index, port, trace)) return AHCI_PROBE_UNSAFE;
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (!translated_ports_idle(implemented,true)) return AHCI_PROBE_UNSAFE;
+    if (port->ci || port->sact || port->ie || (hba->ghc&2) ||
+        (port->clb | ((uint64_t)port->clbu<<32))!=disk->command_list_phys ||
+        (port->fb | ((uint64_t)port->fbu<<32))!=disk->fis_phys ||
+        !controller_start()) return AHCI_PROBE_UNSAFE;
+#endif
     disk->probe_partition = trace != NULL;
     enable_fis(disk, trace);
     if (trace) {
@@ -1107,9 +1167,13 @@ static bool init_controller(const struct pci_device *device, struct ahci_port_tr
 #ifdef SRVROS_AHCI_QEMU_VERIFY
     if (trace || !vm_controller(device)) return false;
 #endif
+#ifdef SRVROS_TRANSLATED_STORAGE
+    if (trace || !controller_ready(device,DMA_SETUP)) return false;
+#else
     uint16_t command = pci_read_config16(device, PCI_COMMAND);
     command |= PCI_COMMAND_MEMORY_SPACE | PCI_COMMAND_BUS_MASTER;
     pci_write_config16(device, PCI_COMMAND, command);
+#endif
 
     uint32_t abar = pci_read_config32(device, 0x10 + AHCI_BAR * 4) & 0xfffffff0u;
     if (abar == 0) {
@@ -1235,7 +1299,7 @@ static bool ata_health_snapshot(struct ahci_disk *d) {
     bool ok=issue_command(d,ATA_CMD_SMART,0,0,false);
     h->pending=0;
     if (!ok) return false;
-    const volatile uint32_t *fis=pmm_phys_to_virt(d->fis_phys);
+    const volatile uint32_t *fis=controller_cpu(d->fis_phys);
     if (!(d->port->is & 1) || fis[16]!=0x00504034) {
         console_write("ahci: missing SMART status FIS\n");
         return false;
@@ -1392,7 +1456,7 @@ static enum ahci_probe_result air61_link_reset(struct ahci_disk *disk, struct ah
     trace->reset_result = "refused";
     if ((control & HBA_PORT_DET_MASK) || !air61_reset_idle(disk) || !timer_reference_ready())
         return AHCI_PROBE_FAILED;
-    const volatile uint32_t *fis = pmm_phys_to_virt(disk->fis_phys);
+    const volatile uint32_t *fis = controller_cpu(disk->fis_phys);
     __asm__ volatile ("mfence" : : : "memory");
     if (fis_status(fis, 0x40)) return AHCI_PROBE_FAILED;
 

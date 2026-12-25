@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/packet_observation.h>
 #include <srvros/dhcp_radio5.h>
 /* Explicit v135:independent live owner,never widens historical WPA/data bounds.
@@ -166,8 +167,8 @@ static bool wifi_stream5_base(void){
  for(unsigned i=0;i<8;i++)if(!wifi_handoff5_equal(wifi_cal5.plan.buffer[i],wifi_stream5.old_pages[i],4096))return false;
  const unsigned dcis[]={0,11,16};for(unsigned i=0;i<3;i++)for(unsigned j=0;j<8;j++)if(context_read32(d->output_context,dcis[i],j)!=wifi_stream5.context[i][j])return false;
  for(unsigned dir=0;dir<2;dir++){
-  if(!wifi_stream5.physical[dir] || (uintptr_t)wifi_stream5.ring[dir]!=wifi_stream5.pointers[dir] || wifi_stream5.ring[dir]!=pmm_phys_to_virt(wifi_stream5.physical[dir]) || wifi_stream5.dma.ring[dir]!=wifi_stream5.physical[dir] || !wifi_handoff5_equal(wifi_stream5.ring[dir],wifi_stream5.shadow[dir],16*(wifi_stream5_link_index()+1)))return false;
-  for(unsigned p=0;p<4;p++){const struct mt76_dma5_page *l=&wifi_stream5.dma.pages[dir][p];if(l->lease.page!=wifi_stream5.pages[dir][p] || (uintptr_t)wifi_stream5.buffer[dir][p]!=wifi_stream5.pointers[2+dir*4+p] || wifi_stream5.buffer[dir][p]!=pmm_phys_to_virt(l->lease.page))return false;
+  if(!wifi_stream5.physical[dir] || (uintptr_t)wifi_stream5.ring[dir]!=wifi_stream5.pointers[dir] || wifi_stream5.ring[dir]!=controller_cpu(wifi_stream5.physical[dir]) || wifi_stream5.dma.ring[dir]!=wifi_stream5.physical[dir] || !wifi_handoff5_equal(wifi_stream5.ring[dir],wifi_stream5.shadow[dir],16*(wifi_stream5_link_index()+1)))return false;
+  for(unsigned p=0;p<4;p++){const struct mt76_dma5_page *l=&wifi_stream5.dma.pages[dir][p];if(l->lease.page!=wifi_stream5.pages[dir][p] || (uintptr_t)wifi_stream5.buffer[dir][p]!=wifi_stream5.pointers[2+dir*4+p] || wifi_stream5.buffer[dir][p]!=controller_cpu(l->lease.page))return false;
    if((!dir || l->state==MT76_DMA5_FREE) && !wifi_handoff5_equal(wifi_stream5.buffer[dir][p],wifi_stream5.page_shadow[dir][p],4096))return false;}
  }
  return true;
@@ -637,7 +638,7 @@ static bool wifi_stream5_inspect(void){
  const uint64_t fixed[]={d->ep0_ring_phys,d->descriptor_buffer_phys,d->input_context_phys,d->output_context_phys,d->firmware.buffer_phys,d->firmware.ep.ring_phys,d->firmware.mcu.buffer_phys,d->firmware.mcu.response.ring_phys,xhci.command_ring_phys};for(unsigned i=0;i<9;i++)wifi_stream5.fixed[i]=fixed[i];
  uint64_t allocated[10]={0};for(unsigned i=0;i<10;i++){void *p;uint64_t phys;
   if(wifi_stream5.connection_mode){
-   phys=pmm_alloc_frame_tagged(PMM_FRAME_DMA);if(!phys || !(p=pmm_phys_to_virt(phys)))return false;
+   phys=controller_page();if(!phys || !(p=controller_cpu(phys)))return false;
   }else if(!alloc_frame_zero(&phys,&p))return false;
   for(unsigned j=0;j<9;j++)if(phys==fixed[j])return false;
   for(unsigned j=0;j<i;j++)if(phys==allocated[j])return false;

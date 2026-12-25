@@ -71,3 +71,29 @@ projected from the pinned Linux v7.0 `mt76x0_frequency_plan` and PHY operation
 order; channel1 equals the existing accepted synthesizer helper. It contains
 no firmware or device identifiers. This is a host fixture, not native tuning
 acceptance. See [the channel planner](../../kernel/include/srvros/mt76_channel_plan.h).
+
+`pro112-ubuntu-pci-pair.txt` is the operator-provided output on
+MacBookPro11,2, 2026-12-21, from two read-only Ubuntu passes one second
+apart. Each pass used `setpci -s 0000:02:00.0 00.l 2c.l 88.l d4.l d4.l 88.l 00.l`.
+The first and last dwords bracket the endpoint ID. The second identifies
+the Apple subsystem. The middle four give both fields in reverse order
+on the second read. This supplies only the two additional inputs to the
+hosted BCM4360 comparison. It establishes no firmware or SrvrOS boot value.
+
+`pro112-ubuntu-radio.txt` records one Ubuntu measurement on the
+MacBookPro11,2 internal BCM4360 on 2026-12-21. The local diagnostic
+reported the raw PHY word and D11 selector replies in the same order
+as [Linux b43 for core 42](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4546-L4556).
+Word 0 is the full radio revision and word 1 is the radio ID.
+The host test checks the whole line because the STA query preserves
+only four revision bits. See the [unit record](../../docs/machines/macbookpro11-2.md#current-handoff)
+for capture conditions. No native permissions follow from this fixture.
+
+`pro112-ubuntu-sta.txt` records one live GET_REVINFO result on the
+MacBookPro11,2 internal BCM4360 on 2026-12-22. The temporary Ubuntu
+diagnostic queried Broadcom STA before network registration. The
+hosted board test compares the output of the reference case to this
+line before changing any simulated input. The line includes the
+driver's board ID, revision and detach counters. See the
+[unit record](../../docs/machines/macbookpro11-2.md#current-handoff)
+for the separate R11 product, kernel warning and recovery checks.

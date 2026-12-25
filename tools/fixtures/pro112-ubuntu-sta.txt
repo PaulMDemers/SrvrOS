@@ -1,0 +1,1 @@
+pro112sta v1 pci=0000:02:00.0 ioctl=98 rc=0 device=14e4:43a0 board=106b:0134 rev=2420 chip=4360 chiprev=3 core=42 phy=11 phyrev=1 analog=0 radio=42069000 bus=1 nvram=0 pending=0 bytes=0

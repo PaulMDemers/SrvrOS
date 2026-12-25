@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Netgear A6150 digital-only firmware download over its USB2 bulk OUT pipe.
  * Bound to the verified firmware 30.20.0 and the independently captured
  * port-4 descriptor. The staging queue never enables MAC TX or baseband/RF. */
@@ -199,12 +200,12 @@ static bool bu_configure_out_pipe(struct xhci_device *d,struct xhci_bulk_endpoin
 }
 
 static bool bu_configure_out(struct bu_upload *up,bool station) {
-    uint64_t phys=pmm_alloc_frames_tagged(3,PMM_FRAME_DMA);
+    uint64_t phys=controller_pages(3);
     if(!phys)return false;
     /* One Normal TRB may not span a 64 KiB boundary. Keep its two pages
      * inside the same window even if the first allocation ends at 64 KiB. */
     if((phys&0xffffu)+BU_BLOCK_BYTES+BU_DESC_BYTES+1>0x10000u)phys+=PMM_FRAME_SIZE;
-    up->packet_phys=phys;up->packet=pmm_phys_to_virt(phys);
+    up->packet_phys=phys;up->packet=controller_cpu(phys);
     /* The Linux management OUT endpoint for the same adapter uses zero. */
     unsigned average=station?BU_STATION_OUT_AVERAGE:BU_BLOCK_BYTES+BU_DESC_BYTES;
     up->endpoint_ready=up->packet && bu_configure_out_pipe(up->device,&up->out,BU_OUT_DCI,average);

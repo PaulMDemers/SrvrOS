@@ -20,6 +20,27 @@ const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t irq) {ret
 bool vmm_map_page(uint64_t v,uint64_t p,uint64_t flags) {assert(v==IOAPIC_VIRTUAL_BASE && p==info.address && (flags&VMM_PAGE_CACHE_DISABLE));return true;}
 void console_write(const char *text) {(void)text;}
 void console_printf(const char *text,...) {(void)text;}
+static void shared_holds(void) {
+    struct ioapic_hold a={0},b={0};
+    uint32_t low=registers[0x38];
+    written=0;
+    assert(!ioapic_hold_gsi(&a,20,low^1,0));
+    assert(ioapic_hold_gsi(&a,20,low,0) && ioapic_hold_gsi(&b,20,low,0));
+    struct ioapic_hold copy=a;
+    assert(!ioapic_hold_check(&copy) && !ioapic_hold_release(&copy));
+    assert(!ioapic_init() && !ioapic_route_isa_irq(9,45) && !ioapic_mask_gsi(20,true));
+    assert(!ioapic_prepare_gsi(20,44,true,true) && !written);
+    registers[0x38]|=REMOTE_IRR|DELIVERY;
+    assert(ioapic_hold_check(&a) && !ioapic_hold_release(&a));
+    registers[0x38]=low;
+    assert(ioapic_hold_release(&a) && !ioapic_mask_gsi(20,true));
+    assert(ioapic_hold_release(&b) && ioapic_mask_gsi(20,true));
+    assert(ioapic_hold_gsi(&a,20,registers[0x38],0));
+    assert(!ioapic_restore_masked_gsi(20,IOAPIC_REDIR_MASKED,0));
+    assert(ioapic_mask_gsi(9,true) && ioapic_hold_release(&a));
+    assert(!ioapic_hold_release(&a));
+}
+
 int main(void) {
     uint32_t low,high;assert(!ioapic_read_gsi(9,&low,&high));
     registers[IOAPIC_VER]=23<<16;assert(ioapic_init());
@@ -47,7 +68,20 @@ int main(void) {
     assert(ioapic_restore_masked_gsi(9,IOAPIC_REDIR_MASKED,0));
     assert(registers[0x22]==IOAPIC_REDIR_MASKED && registers[0x23]==0);
     assert(!ioapic_mask_gsi(9,false));
+    shared_holds();
     info.gsi_base=32;written=0;assert(ioapic_init());assert(!ioapic_prepare_gsi(9,41,true,true));assert(ioapic_prepare_gsi(41,41,true,true));
     registers[IOAPIC_VER]=255<<16;assert(!ioapic_init());assert(!ioapic_mask_gsi(41,false));
+    registers[IOAPIC_VER]=23<<16;
+    written=0;
+    assert(ioapic_init());
+    struct ioapic_hold a={0},b={0};
+    assert(ioapic_hold_gsi(&a,41,IOAPIC_REDIR_MASKED,0));
+    assert(ioapic_hold_gsi(&b,41,IOAPIC_REDIR_MASKED,0));
+    registers[0x23]=0x01000000;
+    assert(ioapic_read_gsi(41,&low,&high));
+    registers[0x23]=0;
+    assert(!ioapic_hold_check(&a) && !ioapic_hold_release(&b));
+    assert(!ioapic_init() && !ioapic_mask_gsi(41,true) && ioapic_mask_gsi(42,true));
+    puts("ioapic: PASS shared holds, pending delivery, peer service and retained route changes");
     puts("ioapic: PASS masked prepare/order, explicit polarity/trigger, live/pending-route refusal, register bounds, readback failure and legacy routing");
 }

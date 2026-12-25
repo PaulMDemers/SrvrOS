@@ -99,6 +99,27 @@ static void test_tag_range(void) {
 #include "test_pro112_reserve.inc"
 #endif
 
+static void test_pinned_dma(void) {
+    reset();
+    uint64_t first=pmm_alloc_frame(), pinned=pmm_alloc_frames_tagged(2,PMM_FRAME_DMA_PINNED);
+    assert(pinned==first+4096);
+    memset(pmm_phys_to_virt(first),0x7b,3*4096);
+    uint64_t before=free_count;
+    expect_halt=true;
+    if (!setjmp(trap)) {
+        pmm_free_frame_range(first,3);
+        abort();
+    }
+    expect_halt=false;
+    irq_restore(1);
+    assert(free_count==before && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==2);
+    for (unsigned i=0;i<3*4096;i++) assert(((uint8_t *)pmm_phys_to_virt(first))[i]==0x7b);
+    assert(!pmm_dma_retire(first,3) && !pmm_dma_retire(pinned,3));
+    assert(pmm_dma_retire(pinned,2) && !pmm_dma_retire(pinned,2));
+    assert(irq_enabled && free_count==before+2 && !pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
+    assert(pmm_alloc_frames(2)==pinned);
+}
+
 int main(void) {
 #ifdef SRVROS_PRO112_DISPLAY
     test_display_reservation();
@@ -110,7 +131,7 @@ int main(void) {
     assert(!pmm_frame_has_tag(1,PMM_FRAME_RESERVED));
     assert(!pmm_frame_has_tag(FRAMES*4096ull,PMM_FRAME_RESERVED));
     assert(!pmm_frame_has_tag(0x100000,PMM_FRAME_PAGE_TABLE));
-    assert(!pmm_frame_has_tag(0,(enum pmm_frame_tag)8));
+    assert(!pmm_frame_has_tag(0,(enum pmm_frame_tag)PMM_TAG_COUNT));
     uint64_t tagged=pmm_alloc_frame_tagged(PMM_FRAME_PAGE_TABLE);
     assert(tagged && pmm_frame_has_tag(tagged,PMM_FRAME_PAGE_TABLE));
     bitmap_set(tagged/4096,false);assert(!pmm_frame_has_tag(tagged,PMM_FRAME_PAGE_TABLE));
@@ -128,6 +149,7 @@ int main(void) {
     ram.base++;ram.length-=2;assert(count_ram_frames(&map)==20);
     ram.base=UINT64_MAX-10;ram.length=100;assert(count_ram_frames(&map)==6);
     uint8_t *memory = malloc((size_t)FRAMES * 4096); assert(memory); hhdm = (uint64_t)memory;
+    test_pinned_dma();
     const uint64_t floors[] = {0x4000000, 0x2000000, 0x100000};
     for (unsigned f = 0; f < 3; f++) {
         reset();

@@ -123,6 +123,19 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_PRO112_IRQQUIET
+#include "../diagnostics/pro112_irq_quiet.h"
+#endif
+#ifdef SRVROS_PRO112_USBPLAN
+#include "../diagnostics/pro112_usb_plan.h"
+#endif
+#ifdef SRVROS_PRO112_CENSUS
+extern bool pro112_census(unsigned);
+#ifdef SRVROS_PRO112_FWMAP
+extern void pro112_fwmap_sample(unsigned);
+extern void pro112_fwmap_screen(void);
+#endif
+#endif
 #include <srvros/workqueue.h>
 #include <srvros/xhci.h>
 #include <srvros/mt76_probe.h>
@@ -1384,7 +1397,49 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
 #ifdef SRVROS_PRO112_BROKER
 #include "../diagnostics/pro112_broker.inc"
 #endif
+#ifdef SRVROS_PRO112_USBSTOP
+#include "../diagnostics/pro112_usb_stop.h"
+#ifdef SRVROS_PRO112_USBDMA
+#include "../diagnostics/pro112_usb_dma.h"
+#endif
+/* USB cannot record its own terminal stop. Keep the result on the
+ * internal screen long enough for a session-matched external photo. */
+static void pro112_stop_screen(bool saved) {
+    struct pro112_stop_result r={0};
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_write("Pro11,2   USB unmounted   Checking terminal shutdown...\n");
+    console_sync();
+    bool ok=pro112_stop_once(saved,&r);
+    const char *session=workspace_log_directory();
+    if (session) for (const char *p=session;*p;p++) if (*p=='/') session=p+1;
+#ifdef SRVROS_PRO112_USBDMA
+    struct pro112_dma_result dma={0};
+    ok=ok && pro112_dma_once(&dma);
+    console_printf("USB DMA %s   %s\n",ok?"PASS":"REFUSED",session ? session : "missing");
+#else
+    console_printf("USB STOP %s   %s\n",ok?"PASS":"REFUSED",session ? session : "missing");
+#endif
+    console_printf("events=%u bells=%u writes=%u fault=%u\n",r.events,r.bells,(uint64_t)r.writes,(uint64_t)r.fault);
+    console_printf("samples=%u elapsed_us=%u ticks=%u\n",(uint64_t)r.samples,r.us,r.ticks);
+    if (ok) console_write("Halted   EINT=0   IP=0   IE=0   PCI and IRQ holds retained\n");
+#ifdef SRVROS_PRO112_USBDMA
+    console_printf("pci_writes=%u checks=%u us=%u ticks=%u fault=%u\n",
+        (uint64_t)dma.writes,(uint64_t)dma.samples,dma.us,dma.ticks,(uint64_t)dma.fault);
+    if (ok) console_write("USB Command=2   stable=" PRO112_STRING(PRO112_PAGES) "   pinned=128   released=0\n");
+#endif
+#ifdef SRVROS_PRO112_FWMAP
+    pro112_fwmap_screen();
+#endif
+    console_write("Photograph this screen. Returning to Ubuntu in 25 seconds.\n");
+    console_sync();
+    for (unsigned i=0;i<250;i++) if (!timer_delay_us(100000)) break;
+}
+#endif
 static void retina_desktop_trial(const char *cmdline) {
+#ifdef SRVROS_PRO112_USBSTOP
+    bool stop_trial=false;
+#endif
 #ifdef SRVROS_PRO112_BROKER
     broker112_report();
 #endif
@@ -1413,6 +1468,9 @@ static void retina_desktop_trial(const char *cmdline) {
     extern bool pro112_shadow_stop(void);
     bool hold_clean=true;
 #endif
+#ifdef SRVROS_PRO112_IRQQUIET
+    if (!sound_trial && display_profile_is_pro112_board()) pro112_peer_before_log();
+#endif
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
@@ -1433,6 +1491,36 @@ static void retina_desktop_trial(const char *cmdline) {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
         bool launch=true;
+#ifdef SRVROS_PRO112_WLAN
+        if (display_profile_is_pro112_board() && !sound_trial) {
+            launch=false;
+#ifdef SRVROS_PRO112_FENCE
+            extern void pro112_fence_exit(void);
+#ifdef SRVROS_PRO112_USBPLAN
+            pro112_usb_check(1);
+#endif
+            pro112_fence_exit();
+#endif
+#ifdef SRVROS_PRO112_PEERHOLD
+#ifdef SRVROS_PRO112_USBSTOP
+            stop_trial=true;
+            bool planned=pro112_census(3) && pro112_stop_prepare();
+            console_printf("pro112-usbstop: planned=%u after_unmount=1 witness=screen\n",(uint64_t)planned);
+#ifdef SRVROS_PRO112_USBDMA
+            console_printf("pro112-usbdma: planned=%u after_halt=1 pages=" PRO112_STRING(PRO112_PAGES) " release=0\n",(uint64_t)planned);
+#ifdef SRVROS_PRO112_FWMAP
+            pro112_fwmap_sample(4);
+#endif
+#endif
+#else
+            (void)pro112_census(3);
+#endif
+#elif defined(SRVROS_PRO112_CENSUS)
+            (void)pro112_census(2);
+#endif
+            boot_status("pro112-wlan: saving baseline and returning to Ubuntu\n");
+        }
+#endif
 #ifdef SRVROS_PRO112_BROKER
         launch=broker112.vm;
 #endif
@@ -1481,6 +1569,9 @@ static void retina_desktop_trial(const char *cmdline) {
     }
 #endif
     if (!workspace_active() || workspace_unmount()) {
+#ifdef SRVROS_PRO112_USBSTOP
+        if (stop_trial) pro112_stop_screen(saved);
+#endif
         console_printf("retina-trial: saved=%u USB unmounted=yes; returning to Ubuntu\n", (uint64_t)saved);
         console_sync();
         arch_reboot_unattended();
@@ -3072,6 +3163,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+#ifdef SRVROS_PRO112_HANDOFF
+    extern void pro112_handoff(unsigned, const char *);
+    if (display_profile_is_pro112_board()) pro112_handoff(0,cmdline);
+#endif
     if (display_profile_is_air62()) {
         console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
             display_profile_is_air62_board() ? "matched" : "unverified");
@@ -3099,6 +3194,10 @@ void kmain(void) {
         console_write("scheduler: idle worker failed\n");
     }
     vmm_init();
+#ifdef SRVROS_PRO112_EFIPCI
+    extern void pro112_efipci_report(void);
+    pro112_efipci_report();
+#endif
     timer_reference_init();
 #ifdef SRVROS_AIR71_AP_TIMER
     extern bool air_timer_early(const char *,bool *);
@@ -3295,6 +3394,16 @@ void kmain(void) {
     if (keyboard_ready) {
         ioapic_route_isa_irq(1, 33);
     }
+#ifdef SRVROS_PRO112_IRQQUIET
+    bool quiet112=display_profile_is_pro112_board() &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if (quiet112) {
+        pro112_irq_begin();
+        console_write("pro112-serial: receive_irq=0 route=none\n");
+    } else
+#endif
     if (ioapic_route_isa_irq(4, 36)) {
         serial_enable_interrupts();
     }
@@ -3389,10 +3498,14 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
 #ifdef SRVROS_PRO112_ECAM
+#ifdef SRVROS_PRO112_IRQQUIET
+    bool retina_ecam=quiet112;
+#else
     bool retina_ecam=display_profile_is_pro112_board() &&
         cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
         cmdline_has_token(cmdline,"srvros.storage=ram") &&
         !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+#endif
     if(retina_ecam) {
 #if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
         bootlog_extend_capture_to(BOOTLOG_EXTENDED_CAPTURE_CAPACITY);
@@ -3401,7 +3514,16 @@ void kmain(void) {
 #else
         bootlog_extend_capture();
 #endif
+#ifdef SRVROS_PRO112_HANDOFF
+        pro112_handoff(1,cmdline);
+#endif
         boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
+#ifdef SRVROS_PRO112_WLAN
+        boot_status("\nPro11,2: observing PCIe errors before and after PCI enumeration\n");
+#endif
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(0);
+#endif
         bool prepared=haswell_ecam_boot_prepare();
         if((prepared && !haswell_ecam_boot_handoff()) ||
            vmm_ecam_boot_result()->state==ECAM_POISONED)
@@ -3417,6 +3539,120 @@ void kmain(void) {
         console_printf("pro112-ecam: state=%u adopted=%u invalidations=%u vt_d_reads=0 gpu_writes=0\n",
             (uint64_t)r->state,(uint64_t)r->adoptions,(uint64_t)r->invalidations);
         if(r->state!=ECAM_ACTIVE)haswell_ecam_boot_failure_report();
+#ifdef SRVROS_PRO112_WLAN
+        extern bool pro112_wlan_baseline(const struct limine_memmap_response *);
+        boot_status("Pro11,2: checking BCM4360 PCI state and CPU mappings\n");
+        bool clean=r->state==ECAM_ACTIVE && pro112_wlan_baseline(memmap_request.response);
+        console_printf("pro112-wlan: baseline=%s attach=0 BAR_access=0\n", clean?"complete":"review");
+#ifdef SRVROS_PRO112_PEER
+#ifdef SRVROS_PRO112_SAMPLE
+        extern bool haswell_air61_register_sample(void);
+#ifdef SRVROS_PRO112_CENSUS
+        boot_status("Pro11,2: sampling shared PCI devices before USB startup\n");
+        clean = clean && r->invalidations == 39936 && cmdline_tokens_unique(cmdline) && pro112_census(0);
+#endif
+#ifdef SRVROS_PRO112_VTD_STATE
+        boot_status("Pro11,2: reading VT-d fault, queue and interrupt state twice\n");
+        console_write("pro112-vtdstate: unit=1 passes=2 slots=27 writes=0 fence=0 attach=0\n");
+#else
+        boot_status("Pro11,2: checking Wi-Fi VT-d translation status twice, read only\n");
+#endif
+#else
+        extern bool haswell_air61_read_qualify(void);
+        boot_status("Pro11,2: checking Wi-Fi VT-d mapping and removal without register loads\n");
+#endif
+        bool captured=clean && r->invalidations==39936 && timer_reference_ready() &&
+            cmdline_tokens_unique(cmdline) && haswell_alias_context_run();
+        console_printf("pro112-alias: v=1 phase=post-pci complete=%u vt_d_reads=0 gpu_writes=0\n",(uint64_t)captured);
+        console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+#ifdef SRVROS_PRO112_SAMPLE
+        bool retired=captured && haswell_air61_register_sample();
+        console_printf("pro112-peer: unit=1 attempted=%u retired=%u sample=1 writes=0 attach=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#ifdef SRVROS_PRO112_CENSUS
+        bool peers_checked = retired && pro112_census(1);
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(1);
+#endif
+        (void)peers_checked;
+#endif
+#ifdef SRVROS_PRO112_FENCE
+        extern void pro112_fence_once(bool, const char *);
+#ifdef SRVROS_PRO112_PCIEPI
+        boot_status("Pro11,2: disabling BCM4360 bus mastering before PCIe inspection\n");
+#elif defined(SRVROS_PRO112_EROM)
+        boot_status("Pro11,2: disabling BCM4360 bus mastering before ROM inventory\n");
+#elif defined(SRVROS_PRO112_WINSWITCH)
+        boot_status("Pro11,2: disabling Wi-Fi bus mastering, switching and restoring BAR0 without ROM reads\n");
+#else
+        boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
+#endif
+#ifdef SRVROS_PRO112_PEERHOLD
+        pro112_fence_once(peers_checked, cmdline);
+#ifdef SRVROS_PRO112_USBPLAN
+        if (peers_checked && pro112_census(2)) {
+#ifdef SRVROS_PRO112_DRAINCHECK
+            extern void pro112_drain_check(const struct limine_memmap_response *);
+            pro112_drain_check(memmap_request.response);
+#ifdef SRVROS_PRO112_FWMAP
+            pro112_fwmap_sample(2);
+#endif
+#endif
+            pro112_usb_begin();
+        }
+#else
+        if (peers_checked) (void)pro112_census(2);
+#endif
+#else
+        pro112_fence_once(retired, cmdline);
+#endif
+#ifdef SRVROS_PRO112_BARMAP
+        extern void pro112_barmap_once(const struct limine_memmap_response *);
+#ifdef SRVROS_PRO112_PCIEPI
+        boot_status("Pro11,2: reading PCIe shadow word zero twice and restoring BAR0\n");
+#elif defined(SRVROS_PRO112_EROM)
+        boot_status("Pro11,2: comparing two Wi-Fi ROM reads and restoring BAR0\n");
+#elif defined(SRVROS_PRO112_D11CLOCK)
+        boot_status("Pro11,2: reading D11 wrapper clock control with bus mastering off\n");
+#elif defined(SRVROS_PRO112_D11STATE)
+        boot_status("Pro11,2: reading D11 wrapper reset and I/O status with bus mastering off\n");
+#elif defined(SRVROS_PRO112_FULLROM)
+        boot_status("Pro11,2: verifying two 234-word Wi-Fi shadow reads with bus mastering off\n");
+#elif defined(SRVROS_PRO112_BOARDID)
+        boot_status("Pro11,2: checking five Wi-Fi board words twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_CCCLOCK)
+        boot_status("Pro11,2: reading Wi-Fi ChipCommon clock status twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_PMUSTAT)
+        boot_status("Pro11,2: reading Wi-Fi PMU status twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_PMUCTL)
+        boot_status("Pro11,2: reading Wi-Fi PMU control twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_CHIPWORD)
+        boot_status("Pro11,2: reading Wi-Fi ChipControl twice with bus mastering off\n");
+#elif defined(SRVROS_PRO112_CCINFO)
+        boot_status("Pro11,2: comparing Wi-Fi capabilities and status, no board data reads\n");
+#elif defined(SRVROS_PRO112_SELECTOR)
+        boot_status("Pro11,2: checking fixed Wi-Fi chip ID without changing the BAR0 window\n");
+#else
+        boot_status("Pro11,2: checking fenced Wi-Fi BAR mappings and removal, no register loads\n");
+#endif
+        pro112_barmap_once(memmap_request.response);
+#ifdef SRVROS_PRO112_EROM
+        extern void pro112_erom_finish(void);
+        pro112_erom_finish();
+#elif defined(SRVROS_PRO112_PCIEPI)
+        extern void pro112_pi_finish(void);
+        pro112_pi_finish();
+#endif
+#endif
+#endif
+#else
+        bool retired=captured && haswell_air61_read_qualify();
+        console_printf("pro112-peer: unit=1 attempted=%u retired=%u reads=0 writes=0 attach=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#endif
+#endif
+        boot_status("Pro11,2: BCM4360 check finished, starting USB log collection\n");
+#endif
     }
 #endif
     pro_native=pro_home && laptop_pro121_identity();
@@ -3467,6 +3703,11 @@ void kmain(void) {
     if (pro112_observe) intel_client=INTEL_BOOT_OBSERVER;
 #endif
     if(map62)intel_client=INTEL_BOOT_BLOCKED;
+#ifdef SRVROS_PRO112_PEERHOLD
+    /* The RAM diagnostic returns via the boot framebuffer. The legacy
+     * Intel initializer requests a PCI Command write even on a no-op. */
+    if (retina_ecam) intel_client=INTEL_BOOT_BLOCKED;
+#endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
@@ -3944,6 +4185,18 @@ void kmain(void) {
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
     xhci_init();
+#ifdef SRVROS_PRO112_PEERHOLD
+    if (retina_ecam) {
+        extern void pro112_peer_after_usb(void);
+        pro112_peer_after_usb();
+#ifdef SRVROS_PRO112_USBPLAN
+        pro112_usb_check(0);
+#ifdef SRVROS_PRO112_FWMAP
+        pro112_fwmap_sample(3);
+#endif
+#endif
+    }
+#endif
     if(air_wifi) {
         air_wifi=xhci_wifi_home_ready();
         console_printf("air-edimax: adapter=%s\n",air_wifi?"ready":"unavailable");
@@ -4765,8 +5018,14 @@ void kmain(void) {
 #else
     const bool scoped_init62=false;
 #endif
+#ifdef SRVROS_PRO112_USBSTOP
+    pro112_init_begin();
+#endif
     bool init_ready = !air61_preinit && !scoped_init62 && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
+#ifdef SRVROS_PRO112_USBSTOP
+    pro112_init_end(init_ready);
+#endif
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
         cmdline_has_token(cmdline,"srvros.http-network-vm=1") && cmdline_has_token(cmdline,"srvros.storage=ram"),

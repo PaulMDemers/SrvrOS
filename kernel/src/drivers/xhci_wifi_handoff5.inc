@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 #include <srvros/xhci_wifi_radio_bank.h>
 #include <srvros/mt76_handoff5.h>
 static bool wifi_peer5_requested;
@@ -35,7 +36,7 @@ static bool wifi_handoff5_owned(void *c,bool cleanup){
  !mt76_handoff5_plan_valid(&wifi_handoff5.plan) || wifi_handoff5.plan.generation!=wifi_power5.plan.generation ||
  wifi_handoff5.plan.old_ring!=wifi_cal5.plan.ring || wifi_handoff5.plan.old_dequeue!=wifi_cal5.stop_dequeue || wifi_handoff5.plan.old_posts!=wifi_cal5.posts || wifi_handoff5.plan.cleanup_posts!=wifi_cal5.cleanup_posts || wifi_handoff5.plan.protected_count!=(wifi_cal5.cleanup_enabled?25u:17u) || !wifi_cal5_cleanup_held() ||
  wifi_handoff5.plan.new_ring!=wifi_handoff5.new_physical || (uintptr_t)wifi_handoff5.ring!=wifi_handoff5.new_pointer ||
- wifi_handoff5.ring!=pmm_phys_to_virt(wifi_handoff5.new_physical) || !wifi_channel_vco5_owned(&wifi_channel_vco5) ||
+ wifi_handoff5.ring!=controller_cpu(wifi_handoff5.new_physical) || !wifi_channel_vco5_owned(&wifi_channel_vco5) ||
  !wifi_handoff5_equal(&wifi_cal5,wifi_handoff5.cal,sizeof wifi_cal5) || !wifi_handoff5_equal(&wifi_power5,wifi_handoff5.power,sizeof wifi_power5) ||
  !wifi_handoff5_equal(wifi_cal5.ep.ring,wifi_handoff5.old_ring,4096) || !wifi_handoff5_context())return false;
  const uint64_t protected[]={d->ep0_ring_phys,d->descriptor_buffer_phys,d->input_context_phys,d->output_context_phys,d->firmware.buffer_phys,d->firmware.ep.ring_phys,d->firmware.mcu.buffer_phys,d->firmware.mcu.response.ring_phys,xhci.command_ring_phys};

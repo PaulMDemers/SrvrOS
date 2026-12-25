@@ -1,3 +1,4 @@
+#include "controller_dma.h"
 /* Explicit bounded channel receive. The old main RX ledger is immutable;
  * all fresh pages remain allocated after completion, stop and every failure. */
 static uint8_t *wifi_receive_data(const struct xhci_wifi_receive *r){return r->retry.posted?r->retry.buffer:r->buffer;}
@@ -11,14 +12,14 @@ static bool wifi_receive_dequeue_valid(struct xhci_wifi_receive *r,uint64_t deq)
 static bool wifi_receive_layout_for(struct xhci_device *d,struct xhci_wifi_receive *r) {
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct xhci_wifi_retry *retry=&r->retry;struct xhci_wifi_burst *b=&r->burst;
     if(!r->ep.ring || !r->buffer || !r->ep.ring_phys || !r->buffer_phys ||
-       r->ep.ring!=pmm_phys_to_virt(r->ep.ring_phys) || r->buffer!=pmm_phys_to_virt(r->buffer_phys) ||
+       r->ep.ring!=controller_cpu(r->ep.ring_phys) || r->buffer!=controller_cpu(r->buffer_phys) ||
        r->identity[0]!=(uintptr_t)r->ep.ring || r->identity[1]!=r->ep.ring_phys ||
        r->identity[2]!=(uintptr_t)r->buffer || r->identity[3]!=r->buffer_phys ||
        !r->identity[4] || !r->identity[5] || r->identity[4]!=(uintptr_t)xhci.command_ring || r->identity[5]!=xhci.command_ring_phys ||
        r->ep.dci!=9 || r->ep.packet!=512 || !r->ep.cycle ||
        r->ep.enqueue!=(b->enabled?b->posts:r->posted?(retry->posted?2u:1u):0u) || retry->enabled!=m->scan_retry_mode || b->enabled!=m->scan_batch_mode)return false;
     if(retry->enabled){
-        if(!m->scan_mode || !retry->buffer || retry->buffer!=pmm_phys_to_virt(retry->physical) ||
+        if(!m->scan_mode || !retry->buffer || retry->buffer!=controller_cpu(retry->physical) ||
            retry->identity[0]!=(uintptr_t)retry->buffer || retry->identity[1]!=retry->physical)return false;
         if(retry->posted){
             if(!retry->attempted || !r->posted || retry->events!=1 ||
@@ -31,7 +32,7 @@ static bool wifi_receive_layout_for(struct xhci_device *d,struct xhci_wifi_recei
         if(!m->scan_mode || retry->enabled || b->posts>9 || b->posts!=(r->posted?r->ep.enqueue:0) ||
            b->buffer[0]!=r->buffer || b->physical[0]!=r->buffer_phys || b->first>1)return false;
         for(unsigned i=0;i<9;i++){
-            if(!b->buffer[i] || b->buffer[i]!=pmm_phys_to_virt(b->physical[i]) ||
+            if(!b->buffer[i] || b->buffer[i]!=controller_cpu(b->physical[i]) ||
                b->pin_pointer[i]!=(uintptr_t)b->buffer[i] || b->pin_physical[i]!=b->physical[i])return false;
             pages[i+1]=b->physical[i];
         }
