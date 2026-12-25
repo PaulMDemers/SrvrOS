@@ -135,9 +135,9 @@ a staging image. Once every dirty region has been composed and uploaded, the
 desktop submits one frame. The driver copies into the inactive resource's backing,
 fences its transfer, selects that completed resource for scanout and fences its
 flush. It alternates two resources, never updating the current scanout resource.
-There are no per-frame allocations or mapping-registry entries. This first path
-copies the complete frame, so it favors a clear ownership contract over partial
-transfer optimization.
+Each resource accumulates its own damage until the next transfer. The first
+transfer to each resource covers the full frame. There are no per-frame
+allocations or mapping-registry entries.
 
 Copy/zero work checkpoints at most every 64 KiB; command waits periodically
 checkpoint with finite clock/count limits. The existing scheduler I/O gate keeps
@@ -162,6 +162,47 @@ VirtIO command ordering, not host compositor vblank or physical tear-free output
 At this checkpoint, the supported mode was the inherited 32-bit BGRX resolution;
 live resizing, native acceleration and adaptive refresh were outside its scope.
 
+
+### Multiple VirtIO outputs
+
+On each presentation acquisition, the [driver](../kernel/src/drivers/virtio_gpu_probe.c)
+reads the enabled scanouts from the fenced display-info response. The
+[kernel interface](../kernel/include/srvros/virtio_gpu_probe.h) retains all
+16 slot positions, including gaps. A connector reports the device's suggested
+origin and size. The configured primary mode can differ from that suggestion.
+Changes are discovered when the desktop reacquires presentation.
+
+- `srvros.virtio-gpu=present` continues to drive only slot 0.
+- `srvros.virtio-gpu=mirror` submits the same desktop at the primary
+  resolution to every enabled slot. Each has its own pair of resources.
+- Kernel callers using `VGPU_INDEPENDENT` supply a separate BGRX image and
+  damage for each output. Secondary images use the advertised dimensions.
+  This interface is exercised by the host driver tests. Extended window
+  placement and a desktop API for separate images remain future work.
+
+All outputs share a single desktop lease, queue and device reset. The driver
+checks the total page-rounded budget before allocating backing memory
+(32 MiB per buffer set, 64 MiB total). A failed command retires the whole
+set. If reset fails, the driver quarantines the allocations. Frame and byte
+counters aggregate work across scanouts.
+
+With the ordinary ISO staging tree and exFAT image already built, run these
+checks sequentially. The mirror test requires Linux, QEMU with the D-Bus
+display backend, `dbus-run-session` and `gdbus`.
+
+```sh
+tools/host-env.sh make -j3 build/kernel/srvros.elf
+tools/host-env.sh make test-virtio-gpu-probe test-display-present
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --kernel build/kernel/srvros.elf --mirror
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --kernel build/kernel/srvros.elf
+```
+
+The mirror test enables the second QEMU display on a private bus before
+the desktop starts. It compares both screens before and after moving a
+window, then checks reset and console recovery. Captures and serial evidence
+are in `build/review/virtio-gpu-mirror/`. The separate primary test covers
+scrolling, process death and reacquisition. Physical Intel connector detection
+and live hotplug require additional driver work.
 
 ### Verified checkpoint
 

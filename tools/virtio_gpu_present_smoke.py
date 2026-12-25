@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -33,20 +34,25 @@ def ppm(path, min_colors=16):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--boot-wait", type=int, default=100)
+    parser.add_argument("--kernel", type=Path, help="stage this kernel in the disposable test ISO")
+    parser.add_argument("--mirror", action="store_true", help="exercise two outputs on a private QEMU D-Bus display")
     args = parser.parse_args()
+    if args.mirror and not os.environ.get("SRVROS_MIRROR_SESSION"):
+        os.execvp("dbus-run-session", ["dbus-run-session", "--", "env", "SRVROS_MIRROR_SESSION=1",
+                                      sys.executable, *sys.argv])
     if not 10 <= args.boot_wait <= 180:
         parser.error("--boot-wait must be between 10 and 180")
     root = Path(__file__).resolve().parents[1]
-    out = root / "build/review/virtio-gpu-present"
+    out = root / "build/review" / ("virtio-gpu-mirror" if args.mirror else "virtio-gpu-present")
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").unlink(missing_ok=True)
-    metadata = provenance(root)
+    metadata = provenance(root, args.kernel)
     output = bytearray(); consumed = 0
     with tempfile.TemporaryDirectory(prefix="srvros-virtio-present-") as directory:
         tmp = Path(directory); disk = tmp / "disk.exfat"
         shutil.copyfile(root / "build/srvros.exfat", disk)
-        iso = build_iso(str(root), str(tmp), 1280, 800, os.environ.copy(),
-                        cmdline="srvros.virtio-gpu=present")
+        iso = build_iso(str(root), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
+                        cmdline="srvros.virtio-gpu=mirror" if args.mirror else "srvros.virtio-gpu=present")
         port = choose_port(30001, 38000)
         command = ["qemu-system-x86_64", "-M", "q35", "-m", "512M", "-cdrom", iso, "-boot", "d",
                    "-vga", "none", "-device", "virtio-vga", "-drive", f"if=none,id=disk,file={disk},format=raw",
@@ -54,6 +60,11 @@ def main():
                    "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
                    "-serial", f"tcp:127.0.0.1:{port},server=on,wait=off",
                    "-qmp", f"unix:{tmp / 'qmp'},server=on,wait=off", "-display", "none", "-monitor", "none", "-no-reboot"]
+        if args.mirror:
+            command[command.index("virtio-vga")] = "virtio-vga,id=vgpu,max_outputs=2"
+            command[command.index("-display") + 1] = "dbus"
+        if (args.kernel or args.mirror) and os.access("/dev/kvm", os.W_OK):
+            command.extend(["-enable-kvm", "-cpu", "host"])
         (out / "command.json").write_text(json.dumps(command, indent=2)+"\n")
         serial = qmp = process = None
         with (out / "qemu.log").open("wb") as errors:
@@ -93,10 +104,24 @@ def main():
                 def shot(name, min_colors=16, delay=.5):
                     time.sleep(delay); path = out / f"{name}.ppm"
                     qmp.call("screendump", {"filename": str(path)})
-                    return ppm(path, min_colors)
+                    image = ppm(path, min_colors)
+                    if args.mirror and name.startswith("desktop-"):
+                        secondary = out / f"{name}-secondary.ppm"
+                        qmp.call("screendump", {"filename": str(secondary), "device": "vgpu", "head": 1})
+                        other = ppm(secondary, min_colors)
+                        # Consecutive captures can straddle a cursor blink.
+                        if image[:2] != other[:2] or sum(a != b for a, b in zip(image[2], other[2])) > 3000:
+                            raise AssertionError(f"second scanout differs at {name}")
+                    return image
 
                 wait(b"virtio-gpu-present: ready", args.boot_wait, boot=True)
                 wait(b"srv> ", args.boot_wait, boot=True)
+                if args.mirror:
+                    subprocess.run(["gdbus", "call", "--session", "--dest", "org.qemu",
+                                    "--object-path", "/org/qemu/Display1/Console_1",
+                                    "--method", "org.qemu.Display1.Console.SetUIInfo",
+                                    "310", "190", "1280", "0", "1280", "800"], check=True, timeout=5)
+                    time.sleep(1)
                 first_start=len(output)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"deskd: ready;");wait(b"deskd: commit")
@@ -112,6 +137,17 @@ def main():
                 wait(b"deskd: gfx-present end");wait(b"deskd: exited");wait(b"srv> ")
                 serial.sendall(b"run /fat/bin/guifail --console-muted\n")
                 wait(b"guifail: console-muted=0");wait(b"srv> ");shot("console-after-exit", min_colors=2)
+                if args.mirror:
+                    decoded = bytes(output).decode(errors="replace")
+                    if not re.search(r"virtio-gpu-present: frames=\d+ .* reset=ok", decoded):
+                        raise AssertionError("missing verified GPU reset")
+                    if has_fatal_exception(decoded) or re.search(r"\b(?:FAIL|PANIC)\b", decoded) or "gfx-present frame failed" in decoded:
+                        raise AssertionError("guest failure; see serial.log")
+                    (out / "result.json").write_text(json.dumps({"status":"PASS", "heads":2,
+                        "checks":["mirrored desktop", "drag updates on both displays", "console restore"],
+                        "provenance":metadata}, indent=2)+"\n")
+                    print(f"virtio-gpu-mirror: PASS both scanouts and recovery; evidence: {out}")
+                    return
                 # The existing study supplies deterministic scrolling and exits itself.
                 scroll_start=len(output)
                 serial.sendall(b"run /fat/bin/deskd --scroll-smoke\n")
