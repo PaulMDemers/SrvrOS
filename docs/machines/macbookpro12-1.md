@@ -6481,3 +6481,29 @@ file IDs only for relevant images. Omit controller and output device path
 walks and the Apple EG2 query. Retain all PCI checks, release checks,
 guarded reporting and automatic return. No graphics method invocation,
 driver disconnects, GPU writes, remapper activation or device timing changes.
+
+#### EFI graphics provider rehearsal · 2026-12-24
+
+Release `012ca513ffe45f54` from `7f59a0fae` is staged locally in
+`hardware-macbookpro12-1/efi-providers-9c7f92d24`. It records whether
+each existing PCI ID read failed so a successful all-ones result can
+be distinguished from an EFI error. There are no additional PCI reads.
+
+The OVMF test with synthetic display data resolved all three methods
+on each output. Image 1 also managed 00:02.0, image 2 was a client and
+image 3 provided the console output. The three USB snapshots agreed.
+Missing handoff and missing USB controls refused import and saving,
+respectively. The previous PCI, full route and metadata refusal records
+decoded unchanged. Host tests passed. The exact candidate refused the
+foreign VM, consumed the GRUB selection once and returned to default.
+The kernel halted without a handoff. A local copy of the archived PCI
+slot passed restoration after each of three injected write failures.
+
+The dry run preserved Home, recovery and the Ubuntu loaders and projected
+33.16 MiB free on the EFI volume after replacing only the archived PCI
+trial. No selection is pending. Native providers remain unverified.
+From the candidate directory run `sudo python3 -I launch.py --run`
+and allow GOP CHECK to run unattended. After Ubuntu returns run
+`python3 -IB collect.py`, `python3 -IB verify-return.py` and
+`python3 -IB compare-linux.py --after`. Even a complete provider match
+grants no permission to change display state or GPU mappings.
