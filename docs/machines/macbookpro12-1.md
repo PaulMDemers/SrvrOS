@@ -7762,3 +7762,27 @@ variant. The optional replay takes `cache-a5fd425aab55b9ec` and
 are under `protection-66a90131a`. Hardware takeover remains blocked.
 No changes to native code or boot media. No new boot would establish
 the required external access policy from configuration alone.
+
+### 2026-12-25 · Air and Pro DMA requirements by phase
+
+On `ea2dfc1e4` compare both Air startup and steady-state drivers with
+main `df3c86d9c` and the Pro host model. Check exactly which addresses
+the Air peer tables cover and when, including storage, the high pair
+and the extra desktop allocation. Limit changes to hosted checks and
+records. No kernel, device, remapper or boot changes.
+
+The [phase comparison](macbookpro12-1-air-ownership.md#dma-reassessment-on-december-25)
+found no basis for a stronger permanent Pro DMA barrier under the
+Air runtime assumptions. Both Airs restore the temporary peer root
+before allocating the second desktop image. A targeted host walk found
+that neither Air root protects the six hypothetical Pro high runs.
+All four successful Air controls returned peer state. Twelve injected
+activation, SSD and Wi-Fi failures stopped before reset and plane arm.
+Both 22-mode desktop suites and the peer tests passed. The new walker
+also passed with address and undefined behavior sanitizers. Local
+evidence is in `parity-ea2dfc1e4`.
+
+Keep the stronger continuous model as a fault test. The first Pro
+takeover and handback remain unqualified. No permission to change the
+shared remapper, SSD, Wi-Fi, GPU, PSR or production scheduling. No VM
+or hardware trial was needed for this reassessment.
