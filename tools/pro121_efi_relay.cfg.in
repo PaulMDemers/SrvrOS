@@ -1,0 +1,42 @@
+# One cleared selection, two launches of the same release from the same ESP.
+if [ "$default" = "srvros-pro-@RELEASE@" ]; then
+    set timeout_style=menu
+    set timeout=8
+    menuentry 'SrvrOS GOP TRACE @SHORT@ - one boot only' --id srvros-pro-@RELEASE@ {
+        echo 'GOP TRACE A - selected @SHORT@. Leave AC and USB connected.'
+        echo 'Photograph a stopped screen, then restart manually.'
+        set next_entry=unverified
+        set failure='one-shot clearance failed'
+        if [ "$boot_once" = true ]; then
+            if load_env next_entry; then
+                if [ -z "$next_entry" ]; then
+                    insmod part_gpt
+                    insmod fat
+                    insmod chain
+                    set failure='EFI volume unavailable'
+                    if search --no-floppy --fs-uuid --set=root @UUID@; then
+                        set failure='entry probe load failed'
+                        if chainloader /EFI/srvros/@RELEASE@/loader/PROBOOT.EFI pro121-entry; then
+                            echo 'GOP TRACE B - starting EFI entry probe'
+                            set failure='entry probe failed'
+                            if boot; then
+                                echo 'GOP TRACE C - EFI entry confirmed'
+                                set failure='survey load failed'
+                                if chainloader /EFI/srvros/@RELEASE@/loader/PROBOOT.EFI pro121-survey; then
+                                    echo 'GOP TRACE D - starting provider survey'
+                                    set failure='survey returned to GRUB'
+                                    boot
+                                fi
+                            fi
+                        fi
+                    fi
+                fi
+            fi
+        fi
+        echo "GRUB STOPPED - $failure"
+        echo 'Photograph this screen. Then power off and restart for Ubuntu.'
+        while [ "1" = "1" ]; do
+            sleep 30
+        done
+    }
+fi

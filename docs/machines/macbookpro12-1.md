@@ -6639,3 +6639,20 @@ restarting. On return use `python3 -IB collect.py`, then
 `python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`
 for a consistent report. If there is no report, preserve the failed
 collection and use `python3 -IB check-installed.py` for recovery.
+
+#### GOP HOLD return and GRUB reporting · 2026-12-24
+
+The last visible line was GOP HOLD 3/3. The display stayed there.
+GRUB printed this after loading `e210b883cd4a9f3e` and before starting
+the EFI application. The new Ubuntu boot had a cleared selection.
+All 562 USB files were unchanged. Installed payload, standard entries,
+Ubuntu loaders and 26 Linux PCI identities verified. See
+`hardware-macbookpro12-1/efi-hold-b7e46373f/return.json`. This proves
+neither a hang inside the survey nor that EFI console output was visible.
+
+From `e19500bb1`, checked against main `129adf847` and Pro11,2
+`2ed55d9b3`, isolate EFI entry from the provider survey. Let GRUB
+report a successful entry round trip and display cleanly unwound
+EFI refusals. Retain the indefinite photo stop, protected kernel,
+unchanged USB timing, SSD continuity, Wi-Fi fence, and existing GPU
+and remapper restrictions. No diagnostic disk writes from EFI.

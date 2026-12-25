@@ -57,7 +57,8 @@ if [[ ${1:-} == --agents ]]; then
     # The foreign probe here must return to the VM launcher. Exercise the
     # non-returning native EFI image independently under the GRUB monitor.
     if [[ ${2:-} == providers || ${2:-} == hold ]]; then native=providers; vector=providers_vector; fi
-    if [[ ${2:-} == hold ]]; then payload=build/pro121-agents/hold-vm.elf; fi
+    if [[ ${2:-} == relay ]]; then native=relay; vector=relay_vector; fi
+    if [[ ${2:-} == hold || ${2:-} == relay ]]; then payload=build/pro121-agents/hold-vm.elf; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
     mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi
@@ -93,6 +94,23 @@ menuentry 'SrvrOS trial' --id srvros-current {
     chainloader /EFI/BOOT/LAUNCH.EFI
 }
 GRUB
+    if [[ ${2:-} == relay ]]; then
+        # Call the same image twice. The entry-only call cannot touch the
+        # model or publish a handoff. Exactly two survey traces must follow.
+        sed -i '/^menuentry .*SrvrOS trial/,$d' "$tmp/grub.cfg"
+        cat >>"$tmp/grub.cfg" <<'GRUB'
+menuentry 'SrvrOS trial' --id srvros-current {
+    if chainloader /EFI/srvros/0000000000000001/loader/PROBOOT.EFI pro121-entry; then
+        if boot; then
+            echo 'GOP TRACE C - EFI entry confirmed'
+            chainloader /EFI/srvros/0000000000000001/loader/PROBOOT.EFI pro121-survey
+            boot
+        fi
+    fi
+    halt
+}
+GRUB
+    fi
     grub-script-check "$tmp/grub.cfg"
     grub-mkstandalone -O x86_64-efi --locales= --fonts= --modules='fat chain search search_fs_file normal loadenv' \
         -o "$tmp/GRUB.EFI" "boot/grub/grub.cfg=$tmp/grub.cfg"
@@ -157,7 +175,7 @@ run_guest() {
 }
 run_guest 33
 {
-    printf 'started\nforeign refused\n'
+    if [[ ${2:-} != relay ]]; then printf 'started\nforeign refused\n'; fi
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
@@ -179,7 +197,13 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --agents ]]; then
         dest=build/pro121-agents
         requirement=--require-routes
-        if [[ $vector == providers_vector ]]; then
+        if [[ $vector == relay_vector ]]; then
+            dest=$dest/relay
+            requirement=--require-providers
+            test "$(grep -aFc 'GOP TRACE C - EFI entry confirmed' "$tmp/serial")" = 1
+            if grep -aq 'PRO STEP' "$tmp/serial"; then exit 1; fi
+            echo 'PASS entry confirmed by GRUB without EFI progress output'
+        elif [[ $vector == providers_vector ]]; then
             dest=$dest/providers
             requirement=--require-providers
             # The real producer must stop at PCI on foreign hardware.
@@ -225,7 +249,7 @@ STEPS
     # synthetic EFI producer. The normal loader must leave the record absent.
     mcopy -o -i "$disk" build/limine-binary/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
     mcopy -i "$disk" "$tmp/limine.conf" ::/EFI/BOOT/limine.conf
-    if [[ ${2:-} == hold ]]; then
+    if [[ ${2:-} == hold || ${2:-} == relay ]]; then
         # A missing handoff can be recorded, but must not trigger a reboot.
         run_guest 33
         printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nsave refused\n' | cmp - "$tmp/result"

@@ -10,6 +10,7 @@ pub var last: []const u8 = "entry";
 pub fn show(comptime label: []const u8) void {
     if (!enabled) return;
     if (@hasDecl(@import("root"), "hold_failure")) last = label;
+    if (@hasDecl(@import("root"), "grub_report")) return;
     const console = efi.system_table.con_out orelse return;
     const bs = efi.system_table.boot_services orelse return;
     const text = std.unicode.utf8ToUtf16LeStringLiteral("\r\nPRO STEP " ++ label ++ "\r\n");
