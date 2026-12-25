@@ -35,6 +35,8 @@ class CaptureTests(unittest.TestCase):
             text=subprocess.check_output([str(exe),'--pro121-fence'+suffix],text=True)
             return text,pro121_backing(text,capture_result(text,pro121=True)['inherited_layout'])
         text,b=fixture('s')
+        self.assertIn('intel-connector: v=1 transcoder=3 port=A pipe=0 link=edp source=2560x1600',text)
+        self.assertNotIn('intel-connector:',self.text)
         report=pro121_fences(text,b)
         self.assertEqual(report['windows'],{0:dict(first=0,end=8192,pitch=10240,y=0)})
         self.assertEqual(report['candidate_page'],8192)

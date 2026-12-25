@@ -16,6 +16,7 @@
 #define GFX_FLAG_PRO112_DESKTOP 0x00000080ull
 /* Positive pre-write delay replies require an explicit desktop declaration. */
 #define GFX_FLAG_SCANLINE_HINT 0x00000100ull
+#define GFX_FLAG_SIDE_BY_SIDE 0x00000200ull
 #define GFX_MODE_MAX 7
 
 /* Index 0 is inherited geometry; other entries are QEMU guest presets, not

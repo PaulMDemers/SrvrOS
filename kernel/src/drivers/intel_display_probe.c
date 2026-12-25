@@ -227,6 +227,13 @@ static bool report_inherited(const struct intel_capture_result *r) {
                 (uint64_t)n,(uint64_t)i,(uint64_t)p[0],(uint64_t)p[1],(uint64_t)p[2],(uint64_t)p[3],(uint64_t)p[4]);
         }
     }
+    for(unsigned i=0;i<INTEL_CAPTURE_TRANS;i++) {
+        struct intel_display_route route;
+        if(intel_display_route(r,i,&route))
+            console_printf("intel-connector: v=1 transcoder=%u port=%s pipe=%u link=%s source=%ux%u\n",
+                (uint64_t)i,((const char *[]){"A","B","C","D","E"})[route.port],
+                (uint64_t)route.pipe,route.link,(uint64_t)route.source_width,(uint64_t)route.source_height);
+    }
     console_printf("intel-display-relation: v=1 active_planes=%u linear_relation=%u ggtt_backing=unproven\n",(uint64_t)r->active_planes,(uint64_t)r->linear_relation);
     return r->status==INTEL_CAPTURE_OBSERVED;
 }

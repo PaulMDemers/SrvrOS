@@ -62,8 +62,13 @@ static void display_layout(struct session *s,unsigned old_scale,int old_width,in
             target=d->windows[i].frame;w->restore=d->windows[i].restore;w->maximized=d->windows[i].maximized;
         } else if(w->maximized) {
             unsigned mode=DESKTOP_MAXIMIZE_PLACEMENT;struct desk_rect placed;
-            for(unsigned side=DESKTOP_TILE_LEFT;side<=DESKTOP_TILE_RIGHT;side++)if(desktop_window_placement(old_width,old_height,w->restore,side,&placed) && !memcmp(&placed,&previous,sizeof(placed)))mode=side;
-            (void)desktop_window_placement(canvas->width,canvas->height,w->restore,mode,&target);
+            struct desk_rect old=desktop_viewport(old_width,old_height,s->side_by_side,
+                (int64_t)previous.x+previous.w/2);
+            struct desk_rect view=desktop_viewport(canvas->width,canvas->height,s->side_by_side,
+                old.x?canvas->width-1:0);
+            for(unsigned side=DESKTOP_TILE_LEFT;side<=DESKTOP_TILE_RIGHT;side++)
+                if(desktop_place_in(old,w->restore,side,&placed) && !memcmp(&placed,&previous,sizeof(placed)))mode=side;
+            (void)desktop_place_in(view,w->restore,mode,&target);
         }
         w->frame=target;
         if(old_scale!=session_scale(s) || previous.w!=target.w || previous.h!=target.h || c->awaiting) {

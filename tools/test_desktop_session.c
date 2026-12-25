@@ -1689,6 +1689,17 @@ int main(int argc,char **argv) {
     maximize(&s,0);assert(!memcmp(&original,&s.scene.windows[0].frame,sizeof(original)));
     desk_damage_init(&s.damage,1280,800);
     s.scene.windows[0].frame=original;
+    /* A spanning window follows its center, then keeps its restore frame. */
+    s.side_by_side=1;
+    s.scene.windows[0].frame.x=350;
+    maximize(&s,0);
+    assert(s.scene.windows[0].frame.x==648 && s.scene.windows[0].frame.w==624);
+    arrange_window(&s,0,DESKTOP_TILE_RIGHT);
+    assert(s.scene.windows[0].frame.x==964 && s.scene.windows[0].frame.w==308);
+    maximize(&s,0);
+    assert(s.scene.windows[0].frame.x==350 && s.scene.windows[0].frame.w==original.w);
+    s.side_by_side=0;
+    s.scene.windows[0].frame=original;
     struct srv_key_event placement_key={.usage=SRV_KEY_LEFT,.modifiers=SRV_KEY_META|SRV_KEY_ALT,.flags=SRV_KEY_DOWN_EVENT};
     assert(arrange_shortcut(&placement_key)==GLOBAL_TILE_LEFT);placement_key.flags|=SRV_KEY_REPEAT;assert(!arrange_shortcut(&placement_key));placement_key.flags=0;assert(!arrange_shortcut(&placement_key));
     placement_key.flags=SRV_KEY_DOWN_EVENT;placement_key.modifiers|=SRV_KEY_CTRL;assert(!arrange_shortcut(&placement_key));

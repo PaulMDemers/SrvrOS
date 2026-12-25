@@ -996,12 +996,12 @@ static void report_virtio_present_end(bool restored) {
         stats.transferred_bytes, restored ? "ok" : "failed");
 }
 
-static bool virtio_mirror;
+static enum virtio_gpu_layout virtio_layout;
 static bool begin_virtio_present(void) {
-    return virtio_gpu_present_begin_layout(virtio_mirror ? VGPU_MIRROR : VGPU_PRIMARY);
+    return virtio_gpu_present_begin_layout(virtio_layout);
 }
 
-static const struct display_present_backend virtio_present_backend = {
+static struct display_present_backend virtio_present_backend = {
     .use_inherited_staging = true,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
@@ -3883,8 +3883,13 @@ void kmain(void) {
             virtio_rng_stop();
         }
     }
-    virtio_mirror = cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror");
-    if (virtio_mirror || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
+    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=extend")) {
+        virtio_layout = VGPU_SIDE_BY_SIDE;
+        virtio_present_backend.side_by_side = true;
+    } else if (cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror")) {
+        virtio_layout = VGPU_MIRROR;
+    }
+    if (virtio_layout != VGPU_PRIMARY || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
         bool ready = r && r->framebuffer_count && r->framebuffers &&
             display_present_prepare(r->framebuffers[0], &virtio_present_backend);
