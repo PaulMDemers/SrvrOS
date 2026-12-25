@@ -109,7 +109,7 @@ void __wrap_pci_init(void) {
     dropped=scenario("srvros.vtd-test=storage-tail-lost") || scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
-    bool run=retire || scenario("srvros.vtd-test=domains") ||
+    bool run=retire || scenario("srvros.vtd-test=domains") || scenario("srvros.vtd-test=missing-receipt") ||
         scenario("srvros.vtd-test=loaded") || scenario("srvros.vtd-test=inactive-queue");
     inventory(run);
     if (run) run_domains();

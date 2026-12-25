@@ -1,4 +1,4 @@
-#include "pci_claim_fixture.h"
+#include "dma_fixture.h"
 #include <srvros/msi.h>
 #include "../kernel/src/arch/x86_64/lapic.h"
 
@@ -37,13 +37,33 @@ static bool stopped(void *ctx) {
     return !e->deny;
 }
 
+static bool guard(void *ctx,uint16_t id) {
+    struct endpoint *e=ctx;
+    return id==e->request.target.source;
+}
+static bool ready(void *ctx) { return ctx!=NULL; }
+static bool unused_map(void *ctx,const struct dma_mapping *map) {
+    (void)ctx; (void)map;
+    return false;
+}
+static bool unused_sync(void *ctx,const struct dma_mapping *map,bool device) {
+    (void)device;
+    return unused_map(ctx,map);
+}
+static void bind_domain(struct endpoint *e) {
+    const struct dma_provider io={e,guard,guard,unused_map,unused_sync,ready,ready,unused_map,ready,NULL};
+    assert(dma_domain_open(&e->domain,&e->claim,&io,32));
+    assert(dma_msi_ready(&e->claim,DMA_MSI_ENABLE));
+    assert(!dma_msi_ready(&e->claim,DMA_MSI_QUIESCE) && !dma_msi_ready(&e->claim,DMA_MSI_RETIRE));
+}
+
 static void setup(struct endpoint *e,unsigned n) {
     const struct pci_device *p=devices+n;
     assert(pci_claim_open(&e->claim,&p,1));
     e->request=(struct msi_request){&e->claim,{requester_id(p),n+1,MSI_FIRST+n,n},
                                    &e->ticket,e,serve,stopped};
     assert(!msi_reserve(&e->route,&e->request));
-    assert(pci_claim_attach(&e->claim,&e->domain));
+    bind_domain(e);
     msi_test_masked=false;
     assert(!msi_reserve(&e->route,&e->request));
     msi_test_masked=true;
@@ -91,7 +111,7 @@ static void deliver(struct endpoint *e,bool serviced) {
 }
 
 int main(void) {
-    inventory();
+    memory_setup();
     static struct endpoint all[MSI_COUNT];
     while (device_count<MSI_COUNT) {
         devices[device_count]=(struct pci_device){.bus=1,.device=device_count,.vendor_id=0x1234};
@@ -102,6 +122,9 @@ int main(void) {
     for (unsigned n=1;n<MSI_COUNT;++n) {
         struct endpoint *e=&all[n];
         setup(e,n);
+        assert(dma_domain_drain(&e->domain));
+        assert(!msi_switch(&e->route,devices+n,true) && msi_live(&e->route));
+        assert(!dma_domain_close(&e->domain) && dma_domain_state(&e->domain)==DMA_DRAINED);
         if (n==1) {
             e->deny=true;
             deliver(e,true);
@@ -140,9 +163,10 @@ int main(void) {
             assert(pci_claim_state(&e->claim)==PCI_QUARANTINED);
             assert(!pci_claim_detach(&e->claim,&e->domain));
         } else {
-            assert(pci_claim_detach(&e->claim,&e->domain) && pci_claim_release(&e->claim));
+            assert(dma_domain_close(&e->domain) && pci_claim_release(&e->claim));
             const struct pci_device *p=devices+n;
-            assert(pci_claim_open(&e->claim,&p,1) && pci_claim_attach(&e->claim,&e->domain));
+            assert(pci_claim_open(&e->claim,&p,1));
+            bind_domain(e);
             e->ticket=(struct vtd_ticket){0};
             assert(!msi_reserve(&e->route,&e->request));
         }
@@ -151,5 +175,7 @@ int main(void) {
         assert(msi_live(&peer->route));
     }
     assert(peer->calls==15);
+    current=MSI_FIRST;
+    assert(!msi_quiesce(&peer->route) && pci_claim_state(&peer->claim)==PCI_QUARANTINED);
     puts("PASS dedicated MSI service, LAPIC EOI, failed drains, ticket identity, late delivery and peer continuity");
 }

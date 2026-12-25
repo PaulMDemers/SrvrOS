@@ -9,7 +9,7 @@
 struct dma_domain { uint64_t generation; };
 struct dma_buffer { uint64_t generation; };
 enum dma_direction { DMA_TO_DEVICE=1, DMA_FROM_DEVICE=2, DMA_BIDIRECTIONAL=3 };
-enum dma_state { DMA_CLOSED, DMA_BUSY, DMA_SETUP, DMA_RUNNING, DMA_DRAINED, DMA_QUARANTINED };
+enum dma_state { DMA_CLOSED, DMA_BUSY, DMA_SETUP, DMA_RUNNING, DMA_DRAINED, DMA_QUARANTINED, DMA_SEALED };
 
 struct dma_mapping {
     uint64_t physical, iova, bytes;
@@ -50,19 +50,44 @@ enum dma_state dma_domain_state(const struct dma_domain *);
  * disable before drain can succeed. The provider owns engine/IRQ order. */
 bool dma_provider_master(struct dma_domain *, const struct pci_device *, bool enable);
 bool dma_domain_start(struct dma_domain *);
+/* Close admission irreversibly. A previously admitted callback may still
+ * be running (DMA_BUSY). Keep mappings, IRQ service and completion paths
+ * alive until drain. Drain also closes admission on entry. */
+bool dma_domain_seal(struct dma_domain *);
+bool dma_domain_pending(const struct dma_domain *, unsigned *count);
 bool dma_domain_drain(struct dma_domain *);
 bool dma_domain_close(struct dma_domain *);
 bool dma_domain_quarantine(struct dma_domain *);
 
 /* Map only in setup, using page-aligned IOVA and length. The CPU owns
  * the buffer until sync_for_device. Only access the returned CPU pointer
- * while CPU-owned. Unmap after drain and CPU sync. */
+ * while CPU-owned. Unmap after drain, CPU sync and MSI retirement. */
 bool dma_alloc_buffer(struct dma_domain *, struct dma_buffer *, uint64_t iova,
                       uint64_t bytes, enum dma_direction);
 void *dma_cpu_address(struct dma_domain *, const struct dma_buffer *);
 bool dma_sync_for_device(struct dma_domain *, const struct dma_buffer *);
 bool dma_sync_for_cpu(struct dma_domain *, const struct dma_buffer *);
 bool dma_unmap_buffer(struct dma_domain *, struct dma_buffer *);
+
+/* CPU0, up to DMA_REQUEST_LIMIT disjoint device-owned ranges per domain.
+ * Offset is relative to the mapping, including for an assigned pool span.
+ * Drivers must publish every covered operation through this call. The
+ * broker cannot see raw doorbells, firmware work or other bus masters.
+ * The bounded callback runs with IRQs masked after reservation. Save the
+ * ticket in driver-owned storage before ringing the doorbell. Never retain
+ * the request pointer. A false callback result quarantines the domain.
+ * Complete exactly once after verifying hardware completion, including
+ * from the IRQ handler during drain. A ticket does not replace CPU sync,
+ * interrupt retirement, or the provider's independent hardware drain. */
+#define DMA_REQUEST_LIMIT 64
+struct dma_request {
+    uint64_t ticket, iova, bytes;
+    enum dma_direction direction;
+};
+typedef bool (*dma_publish_fn)(void *ctx, const struct dma_request *request);
+bool dma_submit(struct dma_domain *, const struct dma_buffer *, uint64_t offset,
+                uint64_t bytes, enum dma_direction, dma_publish_fn publish, void *ctx);
+bool dma_complete(struct dma_domain *, uint64_t ticket);
 
 /* Persistent controller structures such as rings. The entire pool is
  * assigned to one device. Never place credentials or unrelated data in

@@ -15,7 +15,7 @@ REJECTIONS = {"storage-stale": "stale drain refused before submission",
               "storage-claim-loss": "lost claim refused before submission",
               "storage-drain-lost": "lost drain reply quarantined without retry"}
 HELD = ("storage-exclusive", "storage-tail-lost")
-CASES = ("inventory", "domains", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
+CASES = ("inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
          "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
          "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, *supervisor.HALTS)
 
@@ -139,6 +139,10 @@ def trial(qemu, kernel, case):
                 if case in HELD:
                     markers.append("retired source still fenced")
                 markers.append("inherited pages unchanged")
+        elif case == "missing-receipt":
+            markers += ["four-level translation", "idle source missing receipt, fenced and pinned, peer DMA and MSI live"]
+            if "selective invalidation confirmed" in log or "no pending tickets" in log:
+                raise RuntimeError("retired a mapping with an outstanding request")
         elif case in ("loaded", "inactive-queue"):
             markers.append("loaded root and IRTA refused" if case == "loaded" else "inactive IQA refused")
             if "vtd-guest: four-level translation" in log:
@@ -154,6 +158,9 @@ def trial(qemu, kernel, case):
             markers.insert(2, "storage phase 0")
             markers.insert(4, "storage phase 1")
             markers.append("storage phase 2")
+        if "distinct DMA payloads" in markers and case != "domains":
+            markers.insert(markers.index("distinct DMA payloads")+1,
+                           "DMA admission sealed, late request refused, no pending tickets")
         markers.append("result=pass")
         indices = [log.find("vtd-guest: "+marker) for marker in markers]
         if (p.returncode != 33 or indices != sorted(indices) or "vtd-guest: refused" in log or

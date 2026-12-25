@@ -16,6 +16,8 @@ static struct endpoint {
     const struct pci_device *device;
     volatile uint32_t *bar;
     volatile unsigned served;
+    volatile uint64_t in_flight;
+    bool interrupt_completion;
     unsigned n,maps;
     bool master,switching,enabled;
 } dev[2];
@@ -237,7 +239,9 @@ static void wait_complete(struct endpoint *p,unsigned count);
  * handler and master enabled while the last accepted write completes.
  * With IF clear, observe the pending MSI before allowing its one EOI. */
 static bool finish_outstanding(struct endpoint *p) {
+    unsigned pending;
     if (dma_domain_state(&p->domain)!=DMA_BUSY || !(p->bar[0x98/4]&1) ||
+        !dma_domain_pending(&p->domain,&pending) || pending!=1 || !p->in_flight ||
         !msi_live(&p->route) || !equal(before) || !stable() ||
         dma_domain_drain(&p->domain) || dma_unmap_buffer(&p->domain,&p->output)) return false;
     if (scenario("srvros.vtd-test=storage-halt-work")) {
@@ -268,7 +272,7 @@ static bool drain(void *ctx) {
         !idle(p) || !change_master(p,false) ||
         !msi_switch(&p->route,p->device,false)) return false;
     p->enabled=false;
-    return msi_quiesce(&p->route);
+    return !p->in_flight && msi_quiesce(&p->route);
 }
 static bool unmap(void *ctx,const struct dma_mapping *m) {
     struct endpoint *p=ctx;
@@ -278,9 +282,14 @@ static bool detach(void *ctx) { return retired && stopped(ctx) && equal(after); 
 
 static bool serve(void *ctx) {
     struct endpoint *p=ctx;
-    if (!p->master || p->bar[0x24/4]!=0x100 || (p->bar[0x98/4]&1)) return false;
+    if (!p->master || !p->interrupt_completion || !p->in_flight ||
+        p->bar[0x24/4]!=0x100 || (p->bar[0x98/4]&1)) return false;
     p->bar[0x64/4]=0x100;
     if (!idle(p)) return false;
+    /* Lose only the driver's completion receipt, after servicing the MSI. */
+    if ((p!=dev || !scenario("srvros.vtd-test=missing-receipt")) &&
+        !dma_complete(&p->domain,p->in_flight)) return false;
+    p->in_flight=0;
     p->served=p->served+1;
     return true;
 }
@@ -313,13 +322,19 @@ static void setup_endpoint(unsigned n) {
     CHECK(dma_sync_for_device(&p->domain,&p->input) && dma_sync_for_device(&p->domain,&p->output));
 }
 
-static void issue(struct endpoint *p,unsigned offset,bool write) {
-    CHECK(idle(p) && msi_live(&p->route) && dma_domain_state(&p->domain)==DMA_RUNNING);
+static bool ring_doorbell(void *ctx,const struct dma_request *request) {
+    struct endpoint *p=ctx;
+    bool write=request->direction==DMA_FROM_DEVICE;
+    unsigned pending;
+    if (!idle(p) || !msi_live(&p->route) || p->in_flight ||
+        !dma_domain_pending(&p->domain,&pending) || pending!=1) return false;
+    p->in_flight=request->ticket;
+    p->interrupt_completion=write;
     volatile uint64_t *r=(volatile uint64_t *)p->bar;
-    r[0x80/8]=write ? DATA : INPUT+offset;
-    r[0x88/8]=write ? OUTPUT+offset : DATA;
-    r[0x90/8]=8;
-    if (write && p==dev && offset==8 && scenario("srvros.vtd-test=storage-halt-silent")) {
+    r[0x80/8]=write ? DATA : request->iova;
+    r[0x88/8]=write ? request->iova : DATA;
+    r[0x90/8]=request->bytes;
+    if (write && p==dev && request->iova==OUTPUT+8 && scenario("srvros.vtd-test=storage-halt-silent")) {
         /* Last accepted request. Stop before even reading the reply or
          * reporting the pending transfer to the outside observer. */
         __asm__ volatile("cli; mfence":::"memory");
@@ -327,13 +342,24 @@ static void issue(struct endpoint *p,unsigned offset,bool write) {
         for (;;) __asm__ volatile("hlt":::"memory");
     }
     r[0x98/8]=write ? 7 : 1;
-    CHECK(r[0x98/8]&1);
+    return r[0x98/8]&1;
+}
+static void issue(struct endpoint *p,unsigned offset,bool write) {
+    CHECK(dma_submit(&p->domain,write ? &p->output : &p->input,offset,8,
+                     write ? DMA_FROM_DEVICE : DMA_TO_DEVICE,ring_doorbell,p));
 }
 static void wait_complete(struct endpoint *p,unsigned count) {
     uint64_t limit=timer_monotonic_us()+2000000;
     for (unsigned i=0;i<5000000;i++) {
         if (!(p->bar[0x98/4]&1) && p->served==count) {
             CHECK(stable() && idle(p) && msi_live(&p->route));
+            if (!p->interrupt_completion) {
+                CHECK(dma_complete(&p->domain,p->in_flight));
+                p->in_flight=0;
+            }
+            unsigned pending;
+            bool lost=p==dev && p->interrupt_completion && scenario("srvros.vtd-test=missing-receipt");
+            CHECK(!p->in_flight && dma_domain_pending(&p->domain,&pending) && pending==(unsigned)lost);
             return;
         }
         CHECK(timer_monotonic_us()<limit);
@@ -399,6 +425,28 @@ static void run_domains(void) {
     for (unsigned i=0;i<2;i++) wait_complete(&dev[i],0);
     for (unsigned i=0;i<2;i++) issue(&dev[i],0,true);
     for (unsigned i=0;i<2;i++) wait_complete(&dev[i],1);
+    if (scenario("srvros.vtd-test=missing-receipt")) {
+        struct endpoint *p=dev;
+        struct lapic_vector_state irq;
+        CHECK(idle(p) && p->served==1 && lapic_vector_snapshot(targets[0].vector,&irq) && !irq.bits);
+        CHECK(dma_domain_seal(&p->domain) && !dma_sync_for_cpu(&p->domain,&p->output));
+        CHECK(!dma_domain_drain(&p->domain) && stopped(p) && !msi_live(&p->route));
+        CHECK(dma_domain_state(&p->domain)==DMA_QUARANTINED &&
+              pci_claim_state(&p->claim)==PCI_QUARANTINED && !pci_claim_release(&p->claim));
+        CHECK(!dma_domain_drain(&p->domain) && !dma_unmap_buffer(&p->domain,&p->output));
+        for (unsigned i=0;i<2;i++)
+            CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_DMA_PINNED));
+        CHECK(equal(before));
+        verify_copy(dev+1,1);
+        issue(dev+1,8,false);
+        wait_complete(dev+1,1);
+        issue(dev+1,8,true);
+        wait_complete(dev+1,2);
+        verify_copy(dev+1,2);
+        CHECK(equal(before) && stopped(p));
+        console_write("vtd-guest: idle source missing receipt, fenced and pinned, peer DMA and MSI live\n");
+        finish(true);
+    }
     for (unsigned i=0;i<2;i++) verify_copy(&dev[i],1);
     CHECK(equal(before));
     console_write("vtd-guest: distinct DMA payloads at identical IOVAs and two MSI handlers verified\n");
@@ -447,11 +495,15 @@ static void retire_first(void) {
         issue(p,8,true);
     }
     unsigned completions=exclusive ? 2 : 1;
+    CHECK(dma_domain_seal(&p->domain) && dma_domain_state(&p->domain)==DMA_SEALED);
+    CHECK(!dma_submit(&p->domain,&p->input,0,8,DMA_TO_DEVICE,ring_doorbell,p));
     CHECK(dma_domain_drain(&p->domain) && stopped(p));
+    console_write("vtd-guest: DMA admission sealed, late request refused, no pending tickets\n");
     verify_copy(p,completions);
     if (exclusive)
         console_write("vtd-guest: accepted write retired, pending MSI served, final payload verified\n");
     CHECK(dma_sync_for_cpu(&p->domain,&p->input));
+    CHECK(!dma_unmap_buffer(&p->domain,&p->output) && dma_domain_state(&p->domain)==DMA_DRAINED);
     CHECK(equal(before));
     /* Queue a second transfer on the peer. Start the write leg before
      * touching the retiring context and leave the interrupt enabled. */

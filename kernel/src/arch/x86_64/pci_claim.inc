@@ -149,6 +149,14 @@ bool pci_claim_bound(const struct pci_claim *key, const struct dma_domain *domai
     return ok;
 }
 
+bool pci_claim_irq_released(const struct pci_claim *key,const struct dma_domain *domain) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=domain && r && r->state==PCI_ATTACHED && r->binding==domain && !r->route;
+    registry_unlock(flags);
+    return ok;
+}
+
 bool pci_claim_pin_msi(struct pci_claim *key, const struct msi_route *route) {
     uint64_t flags=registry_lock();
     struct pci_reservation *r=reservation(key);

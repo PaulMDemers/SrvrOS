@@ -4009,9 +4009,9 @@ build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR
 test-core: test-msi
 test-msi: build/tests/msi$(HOST_EXE)
 	$<
-build/tests/msi$(HOST_EXE): tools/test_msi.c tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/msi.c kernel/src/arch/x86_64/msi_pci.h $(KERNEL_HEADERS)
+build/tests/msi$(HOST_EXE): tools/test_msi.c kernel/src/arch/x86_64/msi.c kernel/src/arch/x86_64/msi_pci.h $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_MSI_HOST_TEST -I kernel/include -I shared/include -ffunction-sections -Wl,--gc-sections $< kernel/src/arch/x86_64/msi.c -o $@
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_MSI_HOST_TEST $< kernel/src/arch/x86_64/msi.c kernel/src/dma.c -Wl,--gc-sections -o $@
 
 .PHONY: test-vtd-dmar
 test-core: test-vtd-dmar
@@ -4038,8 +4038,12 @@ test-vtd-legacy-q35: build/tests/vtd-legacy$(HOST_EXE)
 
 .PHONY: test-dma-domain
 test-core: test-dma-domain
-test-dma-domain: build/tests/dma-domain$(HOST_EXE)
-	$<
+test-dma-domain: build/tests/dma-domain$(HOST_EXE) build/tests/dma-requests$(HOST_EXE)
+	build/tests/dma-domain$(HOST_EXE)
+	build/tests/dma-requests$(HOST_EXE)
+build/tests/dma-requests$(HOST_EXE): tools/test_dma_requests.c $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@
 build/tests/dma-domain$(HOST_EXE): tools/test_dma.c $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@

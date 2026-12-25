@@ -7,6 +7,10 @@
 struct dma_domain;
 bool pci_claim_attach(struct pci_claim *, const struct dma_domain *);
 bool pci_claim_bound(const struct pci_claim *, const struct dma_domain *);
+/* MSI teardown and mapping removal are ordered in both directions. */
+enum dma_msi_step { DMA_MSI_ENABLE, DMA_MSI_QUIESCE, DMA_MSI_RETIRE };
+bool dma_msi_ready(const struct pci_claim *, enum dma_msi_step);
+bool pci_claim_irq_released(const struct pci_claim *, const struct dma_domain *);
 bool pci_claim_detach(struct pci_claim *, const struct dma_domain *);
 bool pci_claim_master(struct pci_claim *, const struct dma_domain *, const struct pci_device *, bool enable);
 struct msi_route;

@@ -64,7 +64,7 @@ bool msi_reserve(struct msi_route *key,const struct msi_request *r) {
         if (s->key && (s->key==key || r->ticket==s->request.ticket ||
             r->target.interrupt_index==s->request.target.interrupt_index)) return false;
     }
-    if (!pci_claim_pin_msi(r->claim,key)) return false;
+    if (!dma_msi_ready(r->claim,DMA_MSI_ENABLE) || !pci_claim_pin_msi(r->claim,key)) return false;
     struct slot *s=&slots[v-MSI_FIRST];
     key->generation=v-MSI_FIRST+1;
     *s=(struct slot){key,*r,key->generation,ACTIVE,false};
@@ -83,6 +83,7 @@ bool msi_switch(struct msi_route *key,const struct pci_device *device,bool enabl
     struct slot *s=lookup(key);
     if (s->enabled==enable) return false;
     const struct msi_request *r=&s->request;
+    if (enable && !dma_msi_ready(r->claim,DMA_MSI_ENABLE)) return false;
     busy=true;
     bool ok=apic(r->target.vector,0) &&
             pci_claim_msi_switch(r->claim,key,device,r->target.interrupt_index,enable) &&
@@ -125,11 +126,13 @@ static bool transition(struct msi_route *key,bool retire) {
     if (!s || s->state!=(retire ? QUIET : ACTIVE)) return false;
     const struct msi_request *r=&s->request;
     uint8_t v=r->target.vector;
+    enum dma_msi_step step=retire ? DMA_MSI_RETIRE : DMA_MSI_QUIESCE;
     s->state=CHECKING;
     busy=true;
-    bool ok=!s->enabled && attached(s) && apic(v,0) && (retire ? completed(r) : fresh(r->ticket)) &&
+    bool ok=!s->enabled && attached(s) && dma_msi_ready(r->claim,step) &&
+            apic(v,0) && (retire ? completed(r) : fresh(r->ticket)) &&
             r->stopped(r->ctx) && s->state==CHECKING && masked() && attached(s) &&
-            apic(v,0) && (retire ? completed(r) : fresh(r->ticket));
+            dma_msi_ready(r->claim,step) && apic(v,0) && (retire ? completed(r) : fresh(r->ticket));
     busy=false;
     if (!ok) return retain(s);
     if (retire) {
