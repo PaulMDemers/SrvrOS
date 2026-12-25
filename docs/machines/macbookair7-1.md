@@ -3,6 +3,37 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland desktop experiment
+
+2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
+Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux
+Qt 6.10.2 client passed typing, clicking, resize and shutdown through the
+bridge with a test desktop. The QEMU Wayland regression passed with the
+C client and Weston. Early runs hit interleaved serial records. The
+[Qt check](../wayland.md#qt-widgets-bring-up) compiles the sample and
+QCoreApplication for SrvrOS. Linking and running guest Qt remain open.
+No physical or default image changes.
+
+2026-12-24. Local font experiment on OS `e26d9f797` and ports `5ac836255`
+with widgets `7ddcbd3e6` and apps `4ffe2abfd`. The desktop host suite and
+[Wayland guest](../wayland.md) passed. QEMU/KVM exercised Fontconfig
+family selection, HarfBuzz ligatures and Arabic shaping, FreeType grayscale
+rendering, editing and resize. An earlier run split a retirement message
+across serial writers. The rerun captured all three retirements and clean
+exits. No physical or system-wide font changes.
+
+2026-12-24. Keyboard follow-up from OS `15cf1a7d0` and ports `7ce034550`.
+The host and disposable guest checked the 85-key US map. QEMU/KVM passed
+modifier combinations, title editing, native focus changes and Escape in
+Weston simple-shm. The desktop ABI and standard image are unchanged.
+
+2026-12-24. The opt-in [Wayland bridge](../wayland.md) passed the desktop
+host suite and disposable QEMU/KVM test with the upstream simple-shm
+client and native Text. Local work is based on OS `cc7b0298d`, ports
+`c17707b05`, apps `4ffe2abfd` and widgets `7ddcbd3e6`. The port
+adaptation and OS consumer were tested together. No physical staging
+or shared scanout changes.
+
 ## Saved Home trackpad timing
 
 Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169
