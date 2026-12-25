@@ -22,8 +22,8 @@ bool timer_delay_us(uint64_t delay) {
             if (inject("dma-reenable")) fenced_dma=false;
             if (inject("dma-event")) xhci.event_ring[xhci.event_dequeue].control=xhci.event_cycle;
             if (inject("dma-interrupt")) regs[INTR/4]|=1;
-            if (inject("dma-bell")) db_write32(2,2);
-            if (inject("dma-last") && ++dma_delays==5) ram[62][4095]^=1;
+            if (inject("dma-bell")) db_write32(PRO112_LOGGER,2);
+            if (inject("dma-last") && ++dma_delays==5) ram[SPAN_PAGES-1][4095]^=1;
         }
 #endif
         if (!inject("stalled-clock")) tick+=inject("fast-clock") ? 2 : 1;
@@ -41,7 +41,7 @@ bool timer_delay_us(uint64_t delay) {
         if (!strcmp(scenario,"head")) xhci.event_ring[xhci.event_dequeue].control=xhci.event_cycle;
         if (!strcmp(scenario,"blocked")) {
             unsigned before=bell_writes;
-            db_write32(2,2);
+            db_write32(PRO112_LOGGER,2);
             assert(bell_writes==before && logger_window.fault==2);
         }
     }
@@ -50,6 +50,9 @@ bool timer_delay_us(uint64_t delay) {
 
 static void idle_fixture_begin(void) {
     assert(!logger_window.logger && idle_doorbell(0,0));
+#ifdef SRVROS_PRO112_LOGDISK
+    assert(!xhci_hotplug_start() && logger_window.fault==10 && !hid_spawns && !hotplug_spawns);
+#else
     /* The same driver must retain normal startup outside the reservation. */
     assert(xhci_hotplug_start() && hid_spawns==1 && hotplug_spawns==1);
     assert(hotplug_enabled && xhci_poll_worker_started);
@@ -57,8 +60,9 @@ static void idle_fixture_begin(void) {
     hid_spawns=hotplug_spawns=0;
     assert(!idle_reserve() && logger_window.fault);
     xhci_poll_worker_started=false;
+#endif
     logger_window.fault=0;
-    assert(idle_reserve() && logger_window.logger==&xhci.devices[1]);
+    assert(idle_reserve() && logger_window.logger==&xhci.devices[PRO112_LOGGER-1]);
     assert(!pro112_usb_revocation_model());
 }
 
@@ -99,7 +103,7 @@ static void idle_fixture_submit(struct xhci_device *d,unsigned in,uint64_t ptr) 
             case 7: xhci.sync_users=0; break;
             default: break;
             }
-            db_write32(i==8 ? 8 : 2,i==9 ? 1 : d->bulk_dci);
+            db_write32(i==8 ? 8 : PRO112_LOGGER,i==9 ? 1 : d->bulk_dci);
             assert(bell_writes==before && logger_window.fault);
             logger_window=saved; /* Only the host test can reset a refusal. */
             xhci.storage_sync_owner=d;
@@ -111,10 +115,10 @@ static void idle_fixture_submit(struct xhci_device *d,unsigned in,uint64_t ptr) 
             if (i==6) d->bulk_buffer_phys--;
         }
     }
-    db_write32(2,d->bulk_dci);
+    db_write32(PRO112_LOGGER,d->bulk_dci);
     assert(bell_writes==before+1 && (!logger_window.fault || !strcmp(scenario,"repeated")));
     if (!before && strcmp(scenario,"repeated")) {
-        db_write32(2,d->bulk_dci);
+        db_write32(PRO112_LOGGER,d->bulk_dci);
         assert(bell_writes==1 && logger_window.fault);
         logger_window.fault=0;
     }

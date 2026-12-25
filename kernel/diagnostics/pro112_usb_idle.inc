@@ -19,13 +19,29 @@ static bool idle_refuse(unsigned cause) {
 
 /* Only the board-specific allocator can establish usb_trace.base. A VM
  * or a failed native preflight keeps ordinary recovery behaviour. */
+#ifdef SRVROS_PRO112_LOGDISK
+static bool allow_boot_port(uint64_t index) {
+    return !usb_trace.base || (index==PRO112_PORT-1 && owner_device());
+}
+
+static bool direct_workspace(const struct xhci_device *d) {
+    return d && d->slot_id==PRO112_LOGGER && d->port_id==PRO112_PORT && d->speed==3 &&
+        !d->parent_slot_id && !d->hub_port_id && !d->route_string &&
+        d->vendor_id==0x13fe && d->product_id==0x6700;
+}
+#endif
+
 static bool idle_reserve(void) {
     if (logger_window.logger) {
         idle_refuse(9);
         return true;
     }
     if (!usb_trace.base) return false;
-    struct xhci_device *d=device_by_slot(2);
+    struct xhci_device *d=device_by_slot(PRO112_LOGGER);
+#ifdef SRVROS_PRO112_LOGDISK
+    if (!direct_workspace(d) || xhci.hubs_seen || xhci.hid_keyboards || xhci.hid_mice)
+        return idle_refuse(1);
+#endif
     if (!d || d->vendor_id!=0x13fe || d->product_id!=0x6700 || !d->storage.block ||
         network_count || xhci_poll_worker_started || hotplug_enabled ||
         usb_trace.failure || event_trace.fault || usb_trace.count!=SPAN_RINGS)
@@ -40,15 +56,21 @@ static bool idle_reserve(void) {
 /* The desktop starts hotplug after mounting the workspace. Hotplug
  * would create a new input service even if enumeration skipped it. */
 static bool idle_block_hotplug(void) {
+#ifdef SRVROS_PRO112_LOGDISK
+    if (usb_trace.base && !logger_window.logger) {
+        idle_refuse(10);
+        return true;
+    }
+#endif
     if (!logger_window.logger) return false;
     if (logger_window.hotplug_checked || usb_trace.next!=1 ||
         xhci_poll_worker_started || hotplug_enabled || xhci.poll_users ||
-        logger_window.logger!=device_by_slot(2) || logger_window.fault) {
+        logger_window.logger!=device_by_slot(PRO112_LOGGER) || logger_window.fault) {
         idle_refuse(10);
         return true;
     }
     logger_window.hotplug_checked=true;
-    console_printf("pro112-logger: slot=2 hotplug=0 worker=0\n");
+    console_printf("pro112-logger: slot=" PRO112_STRING(PRO112_LOGGER) " hotplug=0 worker=0\n");
     return true;
 }
 
@@ -58,7 +80,7 @@ static bool idle_block_hotplug(void) {
 static bool idle_doorbell(uint64_t index,uint32_t value) {
     struct xhci_device *d=logger_window.logger;
     if (!d) return true;
-    if (logger_window.closed || index!=2 || d!=device_by_slot(2) ||
+    if (logger_window.closed || index!=PRO112_LOGGER || d!=device_by_slot(PRO112_LOGGER) ||
         !d->bulk_pending || d->bulk_dci!=value || !xhci.sync_users ||
         xhci.storage_sync_owner!=d || xhci.command_pending || xhci.stopping)
         return idle_refuse(2);
@@ -149,9 +171,9 @@ static void idle_report(unsigned phase,bool ok) {
         console_printf("pro112-usbidle: refused phase=%u fault=%u samples=%u bells=%u\n",
             (uint64_t)phase,(uint64_t)logger_window.fault,(uint64_t)logger_window.samples,logger_window.bells);
     } else if (!phase) {
-        console_printf("pro112-usbidle: phase=0 worker=0 logger=2 pending=0 bells=0\n");
+        console_printf("pro112-usbidle: phase=0 worker=0 logger=" PRO112_STRING(PRO112_LOGGER) " pending=0 bells=0\n");
     } else {
-        console_printf("pro112-usbidle: phase=1 worker=0 logger=2 pending=0 bells=%u in=%u out=%u samples=6 begin=%u end=%u ticks=%u revoked_model=1 published=0 released=0\n",
+        console_printf("pro112-usbidle: phase=1 worker=0 logger=" PRO112_STRING(PRO112_LOGGER) " pending=0 bells=%u in=%u out=%u samples=6 begin=%u end=%u ticks=%u revoked_model=1 published=0 released=0\n",
             logger_window.bells,logger_window.incoming,logger_window.outgoing,
             logger_window.start,logger_window.end,logger_window.ticks);
     }

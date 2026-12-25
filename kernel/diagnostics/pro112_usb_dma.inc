@@ -20,7 +20,7 @@ static bool dma_defer_hid(struct xhci_device *d) {
 }
 
 /* A successful controller stop is required before touching Command.
- * Compare only the 63 driver-issued pages. Never follow a DMA pointer
+ * Compare only the driver-issued pages. Never follow a DMA pointer
  * from a register, copy bytes to the log, publish a map or free a page. */
 static struct {
     bool attempted, armed, taken;

@@ -95,11 +95,14 @@ static void populate(void) {
     deliver(reply(34,0,0,2u<<24,1,0));
 #endif
     command(XHCI_TRB_TYPE_NOOP,NULL);
-    for (unsigned slot=1;slot<=8;slot++) {
+    for (unsigned slot=1;slot<=SPAN_SLOTS;slot++) {
         struct xhci_device *d=&xhci.devices[slot-1];
         d->present=true;
         d->speed=3;
         d->port_id=slot;
+#ifdef SRVROS_PRO112_LOGDISK
+        d->port_id=PRO112_PORT;
+#endif
         d->slot_id=slot;
         d->ep0_max_packet=64;
         assert(allocate_device_runtime(d));
@@ -128,11 +131,11 @@ static void populate(void) {
         if (hub_inputs & (1u<<slot)) hub_input(d);
         if (slot==7) assert(!dma_defer_hid(d));
 #endif
-        if (slot==2 || slot==8) {
-            d->vendor_id=slot==2 ? 0x13fe : 0x05ac;
-            d->product_id=slot==2 ? 0x6700 : 0x8406;
+        if (slot==PRO112_LOGGER || slot==8) {
+            d->vendor_id=slot==PRO112_LOGGER ? 0x13fe : 0x05ac;
+            d->product_id=slot==PRO112_LOGGER ? 0x6700 : 0x8406;
             d->configured=true;
-            if (slot==2) d->storage.block=(void *)&ram;
+            if (slot==PRO112_LOGGER) d->storage.block=(void *)&ram;
             for (unsigned j=0;j<2;j++) {
                 d->bulk_ep[j].dci=2+j;
                 d->bulk_ep[j].ring=new_ring(&d->bulk_ep[j].ring_phys);
@@ -161,7 +164,7 @@ static void populate(void) {
 }
 
 static void faults(void) {
-    struct xhci_device *d=&xhci.devices[1];
+    struct xhci_device *d=&xhci.devices[PRO112_LOGGER-1];
     struct xhci_bulk_endpoint *ep=&d->bulk_ep[0];
     struct xhci_trb t={.parameter_low=d->bulk_buffer_phys,.status=4096,.control=1u<<10};
     struct xhci_trb cmd={.control=(12u<<10)|(2u<<24),.parameter_low=d->input_context_phys};
@@ -206,7 +209,7 @@ int main(int argc,char **argv) {
     fixture=!strcmp(argv[1],"--fixture");
 #ifdef SRVROS_PRO112_USBIDLE
 #ifdef SRVROS_PRO112_USBSTOP
-    stop_case=argv[1];
+    stop_case=fixture ? "normal" : argv[1];
 #ifdef SRVROS_PRO112_USBDMA
     if (!strcmp(stop_case,"hub-mouse")) hub_inputs=1u<<5;
     if (!strcmp(stop_case,"hub-both")) hub_inputs=(1u<<5)|(1u<<4);
@@ -224,6 +227,9 @@ int main(int argc,char **argv) {
     xhci.controller_owned=xhci.operational=true;
     xhci.page_size=1;
     xhci.hcs_params2=16u<<27;
+#ifdef SRVROS_PRO112_LOGDISK
+    for (unsigned i=0;i<21;i++) assert(allow_boot_port(i));
+#endif
     pro112_usb_begin();
     if (offered!=TEST_BASE) {
         uint64_t n;
@@ -242,15 +248,35 @@ int main(int argc,char **argv) {
     span_program();
 #endif
     assert(!usb_trace.failure);
+#ifdef SRVROS_PRO112_LOGDISK
+    for (unsigned i=0;i<21;i++) assert(allow_boot_port(i)==(i==4));
+    pci.device_id++;
+    for (unsigned i=0;i<21;i++) assert(!allow_boot_port(i));
+    pci.device_id--;
+#endif
     populate();
-    assert(usb_trace.count==14 && usb_trace.slots==8);
+    assert(usb_trace.count==SPAN_RINGS && usb_trace.slots==SPAN_SLOTS);
 #ifdef SRVROS_PRO112_USBDMA
+#ifdef SRVROS_PRO112_LOGDISK
+    if (inject("bad-port") || inject("bad-id") || inject("bad-hub") || inject("bad-speed")) {
+        struct xhci_device *d=device_by_slot(PRO112_LOGGER);
+        if (inject("bad-port")) d->port_id++;
+        if (inject("bad-id")) d->product_id++;
+        if (inject("bad-hub")) d->parent_slot_id=3;
+        if (inject("bad-speed")) d->speed=1;
+        assert(!direct_workspace(d) && !idle_reserve() && logger_window.fault);
+        assert(!xhci_hotplug_start() && !hid_spawns && !hotplug_spawns);
+        pro112_usb_check(0);
+        assert(!accepted && refused==1 && !pro112_stop_prepare() && !stores && !pci_stores);
+        return 0;
+    }
+#endif
     if (inject("extra-pages")) {
-        struct xhci_device *mouse=device_by_slot(5);
+        struct xhci_device *mouse=device_by_slot(SPAN_SLOTS==1 ? PRO112_LOGGER : 5);
         mouse->interrupt_ring=new_ring(&mouse->interrupt_ring_phys);
         mouse->interrupt_buffer=new_page(&mouse->interrupt_buffer_phys);
         uint64_t pages;
-        assert(pro112_usb_issued(&pages) && pages==65);
+        assert(pro112_usb_issued(&pages) && pages==SPAN_PAGES+2);
         pro112_usb_check(0);
         assert(refused==1 && !accepted && !pro112_stop_prepare());
         struct pro112_stop_result r={0};
@@ -277,7 +303,7 @@ int main(int argc,char **argv) {
     idle_fixture_hotplug();
     clock_us=2705000;
 #endif
-    for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[1],i&1);
+    for (unsigned i=0;i<150;i++) push_bulk(&xhci.devices[PRO112_LOGGER-1],i&1);
     assert(usb_trace.wraps==2);
 #if defined(SRVROS_PRO112_USBEVENTS) && !defined(SRVROS_PRO112_USBIDLE)
     transfer_reply(7,3,input->trackpad.trb,13,4);

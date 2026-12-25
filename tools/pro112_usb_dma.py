@@ -6,6 +6,7 @@ import re
 
 import pro112_usb_stop as stop
 from pro112_binding import require
+from pro112_usb_plan import direct_workspace
 from pro112_peer import verify
 from pro112_vtd_state import inventory_return
 
@@ -49,15 +50,20 @@ def deferred_inputs(boot, final):
 
 
 def plan(boot, final, observation):
+    direct = direct_workspace(boot, final)
+    require(direct == observation["usb_plan"].get("direct_workspace", False), "changed USB profile")
+    expected = PLAN.replace("pages=63", "pages=28") if direct else PLAN
     lines = final.splitlines()
-    require(PREFIX not in boot and [s for s in lines if PREFIX in s] == [PLAN] and
-            lines.index(PLAN) == lines.index(stop.PLAN)+1, "missing, mixed or refused DMA plan")
+    require(PREFIX not in boot and [s for s in lines if PREFIX in s] == [expected] and
+            lines.index(expected) == lines.index(stop.PLAN)+1, "missing, mixed or refused DMA plan")
     require(observation["usb_stop"]["planned"] is True and
             observation["usb_plan"]["pinned_pages"] == 128 and
-            observation["usb_plan"]["retained_pages"] == 63 and
+            observation["usb_plan"]["retained_pages"] == (28 if direct else 63) and
             not observation["usb_plan"]["published"], "wrong retained USB pool")
     result = dict(planned=True, terminal_result="unobserved", memory_reuse_authorized=False,
                   native_takeover_authorized=False)
+    if direct:
+        result["direct_workspace"] = True
     deferred = deferred_inputs(boot, final)
     if deferred:
         result["ep0_only"] = deferred
@@ -66,8 +72,10 @@ def plan(boot, final, observation):
 
 def witness(observation, text):
     lines = text.removesuffix("\n").split("\n")
+    direct = observation["usb_dma"].get("direct_workspace", False)
+    expected = RESULT.replace("stable=63", "stable=28") if direct else RESULT
     require(observation["usb_dma"]["planned"] is True and len(lines) == 6 and
-            lines[0].startswith("USB DMA PASS   ") and lines[5] == RESULT, "incomplete USB DMA screen")
+            lines[0].startswith("USB DMA PASS   ") and lines[5] == expected, "incomplete USB DMA screen")
     # Reuse the earlier halt checks, including the exact session and final transfer delta.
     lines[0] = lines[0].replace("USB DMA PASS", "USB STOP PASS", 1)
     report = stop.witness(observation, "\n".join(lines[:4]))
@@ -76,7 +84,7 @@ def witness(observation, text):
     elapsed, ticks = map(int, detail.groups())
     require(50000 <= elapsed <= 150000 and ticks <= elapsed//10000+1, "inconsistent DMA clock")
     report["usb_dma"] = dict(command_before=6, command_after=2, pci_writes=1, checks=6,
-                             elapsed_us=elapsed, ticks=ticks, stable_pages=63,
+                             elapsed_us=elapsed, ticks=ticks, stable_pages=28 if direct else 63,
                              bus_master_enabled=False, posted_writes_drained=False,
                              independent_containment_proven=False)
     return report

@@ -35,6 +35,9 @@ def receipts(boot, final, submissions):
         m = ROW.fullmatch(lines[indices[-1]])
         require(m and int(m[1]) == phase, "invalid USB event record")
         row = dict(zip(COUNTERS+PENDING, map(int, m.groups()[1:])))
+        if submissions.get("slots") == 1:
+            require(not any(row[k] for k in ["input", *PENDING]) and row["bulk"] == row["in"]+row["out"],
+                    "non-workspace transfer")
         submitted = submissions["snapshots"][phase]
         require(row["commands"] == submitted["commands"] and row["in"] == submitted["logger_in"] and
                 row["out"] == submitted["logger_out"] and row["bulk"] >= row["in"]+row["out"] and

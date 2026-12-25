@@ -94,7 +94,7 @@ static bool event_transfer(unsigned i,uint64_t pointer,unsigned cc,unsigned resi
     } else if (r->kind==EP_INPUT) {
         n->input++;
     } else {
-        if (r->slot==2) {
+        if (r->slot==PRO112_LOGGER) {
             if (cc!=1) return false;
             if (r->kind==EP_IN) n->incoming++;
             else n->outgoing++;

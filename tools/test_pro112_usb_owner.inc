@@ -19,7 +19,7 @@ static void xhci_test_write32(uint64_t at,uint32_t value) {
     if (terminal.attempted) { stop_store(at,value); return; }
 #endif
     assert(!(at&3) && at<sizeof regs);
-    if (at==8) {
+    if (at==4*PRO112_LOGGER) {
         assert(value==2 || value==3);
         bell_writes++;
         return;

@@ -1,4 +1,4 @@
-/* The regular xHCI fixture supplies the original 63 pages, nine readback
+/* The regular xHCI fixture supplies the expected pages, nine readback
  * pairs and logger traffic. Only the workspace, clock and PCI guards are
  * simulated here. test_pro112_peer_hold exercises the real guards. */
 static bool mounted=true,logging=true;
@@ -82,20 +82,20 @@ static void stop_fixture(void) {
     assert(ready!=inject("fence"));
     /* Exit snapshot and unmount produce two further completions. */
     if (!inject("no-exit")) {
-        push_bulk(&xhci.devices[1],0);
-        push_bulk(&xhci.devices[1],1);
+        push_bulk(&xhci.devices[PRO112_LOGGER-1],0);
+        push_bulk(&xhci.devices[PRO112_LOGGER-1],1);
     }
     mounted=inject("mounted");
     logging=inject("busy");
-    if (inject("storage")) xhci.devices[1].storage.busy=true;
+    if (inject("storage")) xhci.devices[PRO112_LOGGER-1].storage.busy=true;
     if (inject("cap")) usb_owner.offset=XHCI_MMIO_MAP_SIZE;
-    if (inject("pending")) xhci.devices[1].bulk_pending=true;
+    if (inject("pending")) xhci.devices[PRO112_LOGGER-1].bulk_pending=true;
     if (inject("dequeue")) regs[(INTR+XHCI_INTR_ERDP)/4]^=16;
     if (inject("ie")) regs[INTR/4]|=2;
     if (inject("handoff")) regs[LEGACY_CAP/4]|=1u<<16;
     if (inject("root")) xhci.dcbaa[2]^=4096;
     if (inject("address")) xhci.rt_base+=32;
-    if (inject("slot")) xhci.devices[1].slot_disabled=true;
+    if (inject("slot")) xhci.devices[PRO112_LOGGER-1].slot_disabled=true;
     struct pro112_stop_result r={0};
     bool ok=pro112_stop_once(!inject("save"),&r);
     bool success=inject("normal");
@@ -114,11 +114,11 @@ static void stop_fixture(void) {
     if (stores) {
         assert(!xhci.operational && xhci.stopping && logger_window.closed && xhci.stopped==ok);
         unsigned bells=bell_writes;
-        db_write32(2,2);
+        db_write32(PRO112_LOGGER,2);
         assert(bell_writes==bells && stores==expected);
     }
     if (ok) {
-        unsigned expected_events=188;
+        unsigned expected_events=SPAN_SLOTS==1 ? 160 : 188;
 #ifdef SRVROS_PRO112_USBDMA
         expected_events-=(unsigned)__builtin_popcount(hub_inputs);
 #endif

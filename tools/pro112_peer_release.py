@@ -228,7 +228,7 @@ def review(root, payloads, screen=None):
                                                pro112_irq_quiet,
                                                pro112_usb_span, pro112_usb_plan)
                      if list(profile.MARKERS) == run["expected_receipts"]), None)
-    if run["expected_receipts"] == list(pro112_eficlients.LEGACY_MARKERS):
+    if run["expected_receipts"] in (list(pro112_eficlients.LEGACY_MARKERS), list(pro112_eficlients.DISK_MARKERS)):
         verifier = pro112_eficlients
     require(verifier is not None, "unknown USB hold profile")
     require(screen is None or verifier in (pro112_eficlients, pro112_fwmap, pro112_drain_check, pro112_usb_dma, pro112_usb_stop), "screen requires a terminal USB return")

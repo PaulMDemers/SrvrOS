@@ -8115,6 +8115,11 @@ build/tests/pro112-usbdma$(HOST_EXE): tools/test_pro112_usb_retained.c tools/tes
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+build/tests/pro112-logdisk$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-logdisk$(HOST_EXE).d
 build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
@@ -8207,26 +8212,30 @@ test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
 # Record pre-Limine protocol users, reusing the fenced firmware-map kernel.
 .PHONY: pro112-eficlients test-pro112-eficlients
 PRO112_CLIENTS := build/pro112-eficlients
-PRO112_CLIENT_OBJ := $(addprefix $(PRO112_CLIENTS)/,main.o observer.o)
+PRO112_CLIENT_OBJ := $(addprefix $(PRO112_CLIENTS)/,main.o observer.o xhci.o plan.o)
+$(PRO112_CLIENTS)/xhci.o: kernel/src/drivers/xhci.c
+$(PRO112_CLIENTS)/plan.o: kernel/diagnostics/pro112_usb_plan.c
 $(PRO112_CLIENTS)/main.o: kernel/src/main.c
 $(PRO112_CLIENTS)/observer.o: kernel/diagnostics/pro112_efipci.c kernel/diagnostics/pro112_efi_read.h
 $(PRO112_CLIENT_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_EFICLIENTS -c $(firstword $(filter %.c,$^)) -o $@
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_FWMAP -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_EFICLIENTS -DSRVROS_PRO112_LOGDISK -c $(firstword $(filter %.c,$^)) -o $@
 -include $(PRO112_CLIENT_OBJ:.o=.d)
 $(PRO112_CLIENTS)/P112PCI.EFI: boot/pro112/eficlients.zig boot/pro112/clients.zig boot/pro112/pci.zig $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
 pro112-eficlients: $(PRO112_CLIENTS)/srvros.elf $(PRO112_CLIENTS)/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-test-pro112-eficlients: $(ZIG) test-pro112-fwmap test-pro112-efipci
+test-pro112-eficlients: $(ZIG) test-pro112-fwmap test-pro112-efipci build/tests/pro112-logdisk$(HOST_EXE)
+	@set -e; for t in normal bad-port bad-id bad-hub bad-speed extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do build/tests/pro112-logdisk$(HOST_EXE) $$t; done
 	$(ZIG) test boot/pro112/clients.zig
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_eficlients.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_logdisk.py
 
 PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \
         $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
 $(PRO112_FWMAP)/srvros.elf: $(PRO112_FWMAP_OBJ) $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
 $(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
-$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
+$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(filter-out $(PRO112_DMA)/xhci.o $(PRO112_STOP)/plan.o,$(PRO112_CHECK_COMMON))
 $(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf:
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 

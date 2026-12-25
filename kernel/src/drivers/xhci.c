@@ -1410,6 +1410,13 @@ static void reset_connected_ports(void) {
     uint8_t stable[XHCI_MAX_PORTS] = {0};
     bool handled[XHCI_MAX_PORTS] = {false};
     for (uint64_t i = 0; i < count; i++) {
+#ifdef SRVROS_PRO112_LOGDISK
+        /* Skip even the initial PORTSC power/change writes on other ports. */
+        if (!allow_boot_port(i)) {
+            handled[i]=true;
+            continue;
+        }
+#endif
         struct xhci_port_state *port = &xhci.ports[i];
         uint32_t state = op_read32(port_offset(i));
         port->initial_portsc = port->portsc = state;
@@ -5045,6 +5052,11 @@ static bool enumerate_device(struct xhci_device *device) {
     device->hotplug_managed=true;
     if(!read_device_descriptors(device,&total_length))return false;
     device->stage = "select-interface";
+#ifdef SRVROS_PRO112_LOGDISK
+    if (usb_trace.base)
+        return direct_workspace(device) && parse_storage_config(device,total_length) &&
+            enumerate_storage(device);
+#endif
     if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
     if (!parse_hid_input_config(device, total_length, &configuration)) {
@@ -5335,6 +5347,15 @@ static void enumerate_boot_tree(void) {
 }
 
 static void enumerate_connected_ports(void) {
+#ifdef SRVROS_PRO112_LOGDISK
+    if (usb_trace.base) {
+        /* No tree walk, HID worker or hotplug fallback, even on failure. */
+        bool ready=allow_boot_port(PRO112_PORT-1) && enumerate_port(PRO112_PORT-1) && idle_reserve();
+        console_printf("pro112-logdisk: port=" PRO112_STRING(PRO112_PORT)
+                       " slot=" PRO112_STRING(PRO112_LOGGER) " ready=%u\n",(uint64_t)ready);
+        return;
+    }
+#endif
     enumerate_boot_tree();
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
 #ifdef SRVROS_PRO112_USBIDLE

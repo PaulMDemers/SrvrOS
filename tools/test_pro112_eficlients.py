@@ -102,7 +102,7 @@ class Clients(unittest.TestCase):
 
     def test_vm_never_matches_card(self):
         self.assertEqual(clients.vm(log(False), RELEASE)["checked"], 21)
-        for bad in [log(), log(False)+"\npro112-fence: writes=1", log(False).replace("closed=21", "closed=20")]:
+        for bad in [log(), log(False)+clients.DISK, log(False)+"\npro112-fence: writes=1", log(False).replace("closed=21", "closed=20")]:
             with self.assertRaises(ValueError):
                 clients.vm(bad, RELEASE)
 
@@ -124,6 +124,13 @@ class Clients(unittest.TestCase):
             manifest.write_text('{"sha256":{"loader/P112PCI.EFI":"digest"}}')
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.DISK_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "workspace profile"):
+                clients.verify_return(d, d)
+            record["observation"]["usb_plan"] = dict(direct_workspace=True)
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.DISK_MARKERS, clients.session)
+            del record["observation"]["usb_plan"]
             run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.LEGACY_MARKERS)))
             with self.assertRaisesRegex(ValueError, "agent profile"):
                 clients.verify_return(d, d)

@@ -14,19 +14,37 @@ MARKERS = (*HOLD_MARKERS, PREFIX)
 RECEIPT = re.compile(r"pro112-usbplan: phase=0 rid=160 pinned=128 pages=([1-9][0-9]{1,2}) "
                      r"retained=\1 tables=(9|10|11) levels=4 irq=0 published=0 grant=0")
 STORAGE = "xhci: storage slot=2 vendor=0x00000000000013fe product=0x0000000000006700 stage=storage-ready"
+DISK = "pro112-logdisk:"
+READY = DISK + " port=5 slot=1 ready=1"
+DIRECT_STORAGE = STORAGE.replace("slot=2", "slot=1")
+
+
+def direct_workspace(boot, final):
+    if DISK not in boot and DISK not in final:
+        return False
+    for log in (boot, final):
+        require([s for s in log.splitlines() if DISK in s or "xhci: storage " in s] ==
+                [DIRECT_STORAGE, READY], "wrong workspace disk or changed discovery")
+        require(not any(s in log for s in ("xhci: hub ", "xhci: hid ", "xhci: slot=",
+                                           "usb-hotplug:", "usb-hub:",
+                                           "pro112-usbhid:")), "unexpected USB device activity")
+    return True
 
 
 def receipts(boot, final):
+    direct = direct_workspace(boot, final)
     first = [line for line in boot.splitlines() if PREFIX in line]
     require(len(first) == 1, "missing or repeated USB plan")
     match = RECEIPT.fullmatch(first[0])
     require(match and 28 <= int(match[1]) <= 128, "invalid USB plan")
+    require(not direct or int(match[1]) == 28, "wrong direct workspace extent")
+    discovery = [DIRECT_STORAGE, READY] if direct else [STORAGE]
     last = first[0].replace("phase=0", "phase=1")
     require([line for line in final.splitlines() if PREFIX in line] == [*first, last],
             "changed, refused or missing USB plan")
     for is_exit, log in enumerate((boot, final)):
         anchors = ["xhci: firmware handoff=OS-owned", "xhci: scratchpads allocated=16 array=",
-                   STORAGE, USB_READY, first[0], BLOCKED, "workspace-log: snapshot=boot.log "]
+                   *discovery, USB_READY, first[0], BLOCKED, "workspace-log: snapshot=boot.log "]
         if is_exit:
             anchors += ["workspace-log: durable snapshot=boot.log ", "hsw-sample-ref:", last,
                         "pro112-route: phase=3 ", "pro112-fence-end:"]
@@ -35,7 +53,7 @@ def receipts(boot, final):
             hits = [i for i, line in enumerate(log.splitlines()) if line.startswith(anchor)]
             require(len(hits) == 1 and hits[0] > previous, "misplaced USB checkpoint " + anchor)
             previous = hits[0]
-    return dict(requester="0000:00:14.0", pinned_pages=128, retained_pages=int(match[1]),
+    return dict(direct_workspace=direct, requester="0000:00:14.0", pinned_pages=128, retained_pages=int(match[1]),
                 image_pages=int(match[2]), levels=4, interrupt_entries=0, published=False,
                 dma_granted=False, hardware_isolation_proven=False)
 

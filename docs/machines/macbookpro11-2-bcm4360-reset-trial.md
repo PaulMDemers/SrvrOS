@@ -2577,6 +2577,50 @@ child cannot confirm the new branch on hardware. Require the unchanged
 The normal driver, VM input and directly connected topcase retain their
 existing paths.
 
+### Direct workspace diagnostic · 24 December 2026
+
+The return from `beb5e97a8e42ed1c` matched one session and all four
+files. Both optional HID descriptor reads failed on this boot. The
+third child of the hub never acquired a slot. Slots 6 and 7 now held
+the keyboard and card reader. Losing one pair of contexts, a control
+ring and its buffer accounts for the four missing pages. All 59
+issued pages were visited. The exact 63-page check refused before
+the submission walk. Both live inspection and archive replay lacked
+the same five dependent markers. The photo confirmed stop fault 2
+with zero terminal USB register and PCI writes. The later hotplug
+messages show removal and reattachment after the refusal. They cannot
+establish what caused the earlier enumeration change.
+
+Ubuntu recovered with the original PCI state, boot default and 508
+unchanged workspace files. The helper again closed 25 references and
+found one WLAN agent linked to a child outside the PCI list. The six
+CPU 0 samples remained at 13 SMIs across 7,708,835 µs. The WLAN
+Command fence ran. Remapping remained off at the observations.
+
+For `pro112-eficlients` only, once the native DMA pool is active,
+limit port power and reset writes and device discovery to root port
+5 of the matched xHCI controller. The ordinary controller reset and
+port status reads still cover the whole controller. Require one
+direct high-speed `13fe:6700` storage device in slot 1. Skip tree
+discovery, input and worker startup even if reservation fails. A VM
+without the native pool retains ordinary USB discovery.
+
+Require `pro112-logdisk: port=5 slot=1 ready=1` in both logs, four
+commands, three endpoint rings and exactly 28 retained pages. These
+are 21 controller pages, two contexts, the EP0 ring and buffer, two
+bulk rings and one shared bulk buffer. All 128 pages stay pinned.
+Require all 31 markers, a clean unmount, matching terminal photo
+with 28 stable pages and the ordinary Ubuntu recovery checks.
+Preserve the earlier 63-page replay profile separately. Do not
+switch profiles based on a failed count.
+
+A successful return can only establish bounded logger shutdown and
+the observed PCI fence. The image remains unpublished. Exclusive
+firmware release, hardware DMA and interrupt isolation, fresh read
+and write drain completion and recovery independent of a stalled
+module remain prerequisites for attachment. Do not disconnect the EFI
+driver, grant DMA, release pages or run the wireless module here.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

@@ -4,6 +4,18 @@
 #include <stdint.h>
 
 /* Private peer-hold trial only. No publication or release operation. */
+/* Two fixed images. Never infer a topology from the observed allocation. */
+#ifdef SRVROS_PRO112_LOGDISK
+#define PRO112_PORT 5
+#define PRO112_LOGGER 1
+#define PRO112_PAGES 28
+#else
+#define PRO112_LOGGER 2
+#define PRO112_PAGES 63
+#endif
+#define PRO112_STRING_(x) #x
+#define PRO112_STRING(x) PRO112_STRING_(x)
+
 #ifdef SRVROS_PRO112_USBSPAN
 uint64_t pro112_usb_issued(uint64_t *pages);
 bool pro112_usb_submissions(unsigned phase);

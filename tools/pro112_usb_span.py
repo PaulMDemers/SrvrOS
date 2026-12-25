@@ -6,15 +6,19 @@ import re
 
 from pro112_binding import require
 from pro112_peer import verify
-from pro112_usb_plan import MARKERS as PLAN_MARKERS, USB_READY
+from pro112_usb_plan import MARKERS as PLAN_MARKERS, USB_READY, direct_workspace
 from pro112_vtd_state import inventory_return
 
 PREFIX = "pro112-usbspan:"
 MARKERS = (*PLAN_MARKERS, PREFIX)
 ARRAY = re.compile(r"xhci: scratchpads allocated=16 array=0x([0-9a-f]{16})")
-ROW = re.compile(r"pro112-usbspan: phase=([01]) slots=8 rings=14 covered=63 commands=([1-9][0-9]{0,2}) "
-                 r"transfers=([1-9][0-9]{0,9}) in=([1-9][0-9]{0,9}) out=([1-9][0-9]{0,9}) "
-                 r"wraps=(0|[1-9][0-9]{0,9})")
+
+def submission_row(slots, rings, pages):
+    return re.compile(r"pro112-usbspan: phase=([01]) " +
+                      f"slots={slots} rings={rings} covered={pages} " +
+                      r"commands=([1-9][0-9]{0,2}) "
+                      r"transfers=([1-9][0-9]{0,9}) in=([1-9][0-9]{0,9}) out=([1-9][0-9]{0,9}) "
+                      r"wraps=(0|[1-9][0-9]{0,9})")
 
 
 def check_initial_extent(boot, final):
@@ -29,13 +33,17 @@ def check_initial_extent(boot, final):
         require([line for line in final.splitlines() if line.startswith("pro112-usbplan:")][:1] == rows,
                 "changed initial USB refusal")
         pages, visited, tables = map(int, match.groups())
-        if pages != 63 and pages == visited and 9 <= tables <= 11:
-            raise ValueError(f"USB plan refused before logging: {pages} retained pages, expected 63")
+        expected = 28 if direct_workspace(boot, final) else 63
+        if pages != expected and pages == visited and 9 <= tables <= 11:
+            raise ValueError(f"USB plan refused before logging: {pages} retained pages, expected {expected}")
         raise ValueError("initial USB plan refused")
 
 
 def submissions(boot, final, plan):
-    require(plan["retained_pages"] == 63 and plan["pinned_pages"] == 128 and
+    direct = plan.get("direct_workspace", False)
+    slots, rings, pages = (1, 3, 28) if direct else (8, 14, 63)
+    pattern = submission_row(slots, rings, pages)
+    require(plan["retained_pages"] == pages and plan["pinned_pages"] == 128 and
             not plan["published"] and not plan["dma_granted"], "wrong controller image")
     records = []
     for phase, log in enumerate((boot, final)):
@@ -46,7 +54,7 @@ def submissions(boot, final, plan):
             # The driver allocates the DCBAA first, then the array.
             array = arrays[0]
             base = int(ARRAY.fullmatch(array)[1], 16) - 4096
-            last = base + 63*4096 - 1
+            last = base + pages*4096 - 1
             require(base % 4096 == 0 and 1 << 24 <= base and base+128*4096 <= 0x7af7a000 and
                     plan["image_pages"] == 9 + ((base >> 21) != (last >> 21)) +
                     ((base >> 30) != (last >> 30)), "USB pool or table extent changed")
@@ -67,10 +75,10 @@ def submissions(boot, final, plan):
 
     snapshots = []
     for phase, row in enumerate(records):
-        match = ROW.fullmatch(row)
+        match = pattern.fullmatch(row)
         require(match and int(match[1]) == phase, "invalid or refused USB submission record")
         commands, transfers, incoming, outgoing, wraps = map(int, match.groups()[1:])
-        require(21 <= commands <= 63 and incoming + outgoing <= transfers and
+        require((commands == 4 if direct else 21 <= commands <= 63) and incoming + outgoing <= transfers and
                 wraps * 63 <= transfers, "impossible submission totals")
         snapshots.append(dict(commands=commands, transfers=transfers, logger_in=incoming,
                               logger_out=outgoing, wraps=wraps))
@@ -80,7 +88,7 @@ def submissions(boot, final, plan):
             delta["logger_in"] + delta["logger_out"] <= delta["transfers"] and
             0 <= delta["wraps"] <= delta["transfers"] and late["wraps"] > 0,
             "missing logger traffic, new command or counter regression")
-    return dict(slots=8, rings=14, covered_pages=63, above_low_reservation=True,
+    return dict(slots=slots, rings=rings, covered_pages=pages, above_low_reservation=True,
                 snapshots=snapshots, delta=delta, hardware_fetches_proven=False,
                 prior_work_drained=False, takeover_authorized=False)
 

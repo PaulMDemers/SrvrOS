@@ -20,22 +20,26 @@ ROW = re.compile(PREFIX + r" phase=1 worker=0 logger=2 pending=0 bells=([1-9][0-
 
 
 def receipts(boot, final, report):
+    direct = report.get("usb_plan", {}).get("direct_workspace", False)
+    logger = LOGGER.replace("slot=2", "slot=1") if direct else LOGGER
+    entry = ENTRY.replace("logger=2", "logger=1") if direct else ENTRY
+    pattern = re.compile(ROW.pattern.replace("logger=2", "logger=1")) if direct else ROW
     for phase, log in enumerate((boot, final)):
         lines = log.splitlines()
-        require([s for s in lines if "pro112-logger:" in s or "usb-hotplug:" in s] == [LOGGER],
+        require([s for s in lines if "pro112-logger:" in s or "usb-hotplug:" in s] == [logger],
                 "missing logger reservation or hotplug restarted")
-        anchors = [ENTRY, "irq: enabling interrupts", WORKSPACE, LOGGER, "pro112-irqquiet: phase=3 "]
+        anchors = [entry, "irq: enabling interrupts", WORKSPACE, logger, "pro112-irqquiet: phase=3 "]
         previous = -1
         for anchor in anchors:
             positions = [i for i, line in enumerate(lines) if line.startswith(anchor)]
             require(len(positions) == 1 and positions[0] > previous, "misplaced USB worker check")
             previous = positions[0]
         indices = [i for i, line in enumerate(lines) if PREFIX in line]
-        require(len(indices) == phase+1 and lines[indices[0]] == ENTRY, "missing or mixed idle records")
+        require(len(indices) == phase+1 and lines[indices[0]] == entry, "missing or mixed idle records")
         for i, index in enumerate(indices):
             require(index+1 < len(lines) and lines[index+1].startswith(f"{EVENT} phase={i} "),
                     "detached idle record")
-    m = ROW.fullmatch(lines[indices[1]])
+    m = pattern.fullmatch(lines[indices[1]])
     require(m, "refused or malformed idle interval")
     bells, incoming, outgoing, start, end, ticks = map(int, m.groups())
     window = re.findall(r"^workspace-log: durable snapshot=window\.log monotonic_us=([0-9]+)$", final, re.M)

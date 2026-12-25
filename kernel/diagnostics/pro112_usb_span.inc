@@ -2,7 +2,11 @@
  * Never dereference a controller-supplied pointer, read a payload or issue
  * a transaction. A fault invalidates the receipt without interrupting
  * recovery logging. The ordinary driver still owns all submissions. */
-enum { SPAN_SLOTS=8, SPAN_PAGES=63, SPAN_RINGS=14 };
+#ifdef SRVROS_PRO112_LOGDISK
+enum { SPAN_SLOTS=1, SPAN_PAGES=PRO112_PAGES, SPAN_RINGS=3 };
+#else
+enum { SPAN_SLOTS=8, SPAN_PAGES=PRO112_PAGES, SPAN_RINGS=14 };
+#endif
 enum span_kind { EP_CONTROL, EP_INPUT, EP_OUT, EP_IN };
 struct span_ring {
     uint64_t address, buffer;
@@ -95,10 +99,13 @@ static bool span_endpoint(const struct xhci_device *d,unsigned dci,bool evaluate
     } else {
         unsigned in=dci==d->bulk_ep[1].dci;
         if (dci!=d->bulk_ep[in].dci || (dci&1)!=in ||
-            (d->slot_id==2 && (d->vendor_id!=0x13fe || d->product_id!=0x6700))) return false;
+            (d->slot_id==PRO112_LOGGER && (d->vendor_id!=0x13fe || d->product_id!=0x6700))) return false;
         address=d->bulk_ep[in].ring_phys; ring=d->bulk_ep[in].ring;
         buffer=d->bulk_buffer_phys; cpu=d->bulk_buffer; kind=in ? EP_IN : EP_OUT;
     }
+#ifdef SRVROS_PRO112_LOGDISK
+    if (kind==EP_INPUT) return false;
+#endif
     uint64_t ptr=context_read32(d->input_context,dci+1,2) |
         (uint64_t)context_read32(d->input_context,dci+1,3)<<32;
     if (!span_link(ring,address) || !span_page(buffer,cpu)) return false;
@@ -194,8 +201,8 @@ static void span_transfer(const struct xhci_trb *ring,uint64_t address,uint64_t 
                 usb_trace.wraps++;
                 r->position=0;
             }
-            if (r->slot==2 && r->kind==EP_IN) usb_trace.logger_in++;
-            if (r->slot==2 && r->kind==EP_OUT) usb_trace.logger_out++;
+            if (r->slot==PRO112_LOGGER && r->kind==EP_IN) usb_trace.logger_in++;
+            if (r->slot==PRO112_LOGGER && r->kind==EP_OUT) usb_trace.logger_out++;
             return;
         }
     }
@@ -257,7 +264,8 @@ bool pro112_usb_submissions(unsigned phase) {
                        (uint64_t)usb_trace.count,commands,transfers);
         return false;
     }
-    console_printf("pro112-usbspan: phase=%u slots=8 rings=14 covered=63 commands=%u transfers=%u in=%u out=%u wraps=%u\n",
-                   (uint64_t)phase,commands,transfers,prior_in,prior_out,wraps);
+    console_printf("pro112-usbspan: phase=%u slots=%u rings=%u covered=%u commands=%u transfers=%u in=%u out=%u wraps=%u\n",
+                   (uint64_t)phase,(uint64_t)SPAN_SLOTS,(uint64_t)SPAN_RINGS,(uint64_t)SPAN_PAGES,
+                   commands,transfers,prior_in,prior_out,wraps);
     return true;
 }

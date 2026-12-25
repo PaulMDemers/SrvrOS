@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from pro112_binding import require
+from pro112_usb_plan import DISK
 import pro112_efipci
 import pro112_fwmap as fw
 from pro112_peer_routes import CARD, PORT, SMBUS, USB, SATA
@@ -15,6 +16,7 @@ PREFIX = "pro112-eficlients:"
 LEGACY_MARKERS = (*fw.MARKERS, PREFIX, "pro112-efipci:")
 LINKS = "pro112-efilinks:"
 MARKERS = (*LEGACY_MARKERS, LINKS)
+DISK_MARKERS = (*MARKERS, DISK)
 LINK_ROW = re.compile(LINKS + r" drivers=([0-9]{1,3}) children=([0-9]{1,3}) linked=([0-9]{1,3}) "
                       r"pci_children=([0-9]{1,3}) shared=([0-9]{1,3}) targets=([0-9]{1,2})")
 TARGETS = (CARD, PORT, SMBUS, USB, SATA, RP05)
@@ -85,7 +87,7 @@ def vm(log, release, *, legacy=False):
     report = inventory(extract(log))
     require(("relationships" in report) != legacy, "wrong EFI agent profile")
     require(report["release"] == release and not all(report["devices"][k]["present"] for k in (PORT, CARD))
-            and fw.PREFIX not in log and "pro112-fence:" not in log, "unexpected Mac route on VM")
+            and DISK not in log and fw.PREFIX not in log and "pro112-fence:" not in log, "unexpected Mac route on VM")
     return report
 
 
@@ -115,7 +117,11 @@ def session(folder):
 def verify_return(root, archive):
     run = json.loads((root / "run.json").read_text())
     legacy = run.get("expected_receipts") == list(LEGACY_MARKERS)
-    result = inventory_return(root, archive, LEGACY_MARKERS if legacy else MARKERS, session)
+    direct = run.get("expected_receipts") == list(DISK_MARKERS)
+    markers = DISK_MARKERS if direct else LEGACY_MARKERS if legacy else MARKERS
+    result = inventory_return(root, archive, markers, session)
+    require(result["observation"].get("usb_plan", {}).get("direct_workspace", False) == direct,
+            "wrong workspace profile")
     require(("relationships" in result["observation"]["efi_clients"]) != legacy, "wrong EFI agent profile")
     require(result["observation"]["efi_clients"]["release"] == run["release"], "wrong EFI release")
     manifest = json.loads((archive / run["release"] / "manifest.json").read_text())

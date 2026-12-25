@@ -143,7 +143,7 @@ static bool exact_image(void) {
 bool pro112_usb_revocation_model(void) {
     static uint64_t revoked[TABLES*WORDS] __attribute__((aligned(4096)));
     static bool attempted;
-    if (attempted || plan.failed || plan.next!=1 || plan.pages!=63 || !exact_image()) return false;
+    if (attempted || plan.failed || plan.next!=1 || plan.pages!=PRO112_PAGES || !exact_image()) return false;
     attempted=true;
     if (construct(revoked)!=plan.tables || revoked[0]!=((MODEL_BASE+4*PAGE)|1)) return false;
     for (unsigned i=1;i<TABLES*WORDS;i++) if (revoked[i]) return false;
@@ -161,7 +161,7 @@ void pro112_usb_check(unsigned phase) {
         pro112_usb_retained(retained) && plan.visited == plan.pages;
     if (ok && !phase) plan.tables = construct(image);
 #ifdef SRVROS_PRO112_USBSPAN
-    ok = ok && plan.pages == 63 && pro112_usb_submissions(phase);
+    ok = ok && plan.pages == PRO112_PAGES && pro112_usb_submissions(phase);
 #endif
     if (!ok || plan.failed || !exact_image()) {
         plan.failed = true;
@@ -177,7 +177,7 @@ void pro112_usb_check(unsigned phase) {
 #ifdef SRVROS_PRO112_USBSTOP
 #include "pro112_usb_stop.h"
 bool pro112_stop_pool(void) {
-    return !plan.failed && plan.next==2 && plan.visited==63 && plan.pages==63 &&
+    return !plan.failed && plan.next==2 && plan.visited==PRO112_PAGES && plan.pages==PRO112_PAGES &&
         pmm_frames_have_tag(plan.base,CAPACITY,PMM_FRAME_DMA_PINNED) && exact_image();
 }
 #endif

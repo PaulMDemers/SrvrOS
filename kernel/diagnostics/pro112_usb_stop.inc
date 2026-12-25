@@ -20,7 +20,7 @@ static bool stop_fail(unsigned reason) {
 static bool stop_empty(void) {
     struct event_totals n;
     struct xhci_device *d=logger_window.logger;
-    if (!d || d!=device_by_slot(2) || !d->storage.block || d->storage.failed || d->bulk_failed ||
+    if (!d || d!=device_by_slot(PRO112_LOGGER) || !d->storage.block || d->storage.failed || d->bulk_failed ||
         d->storage.busy || d->storage.retiring || d->storage.retired || d->storage.initializing ||
         usb_owner.offset<32 || (usb_owner.offset&3) || usb_owner.offset>XHCI_MMIO_MAP_SIZE-8 ||
         !logger_window.hotplug_checked || logger_window.fault || logger_window.samples!=6 ||

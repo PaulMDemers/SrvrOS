@@ -1421,7 +1421,7 @@ static void pro112_stop_screen(bool saved) {
 #ifdef SRVROS_PRO112_USBDMA
     console_printf("pci_writes=%u checks=%u us=%u ticks=%u fault=%u\n",
         (uint64_t)dma.writes,(uint64_t)dma.samples,dma.us,dma.ticks,(uint64_t)dma.fault);
-    if (ok) console_write("USB Command=2   stable=63   pinned=128   released=0\n");
+    if (ok) console_write("USB Command=2   stable=" PRO112_STRING(PRO112_PAGES) "   pinned=128   released=0\n");
 #endif
 #ifdef SRVROS_PRO112_FWMAP
     pro112_fwmap_screen();
@@ -1502,7 +1502,7 @@ static void retina_desktop_trial(const char *cmdline) {
             bool planned=pro112_census(3) && pro112_stop_prepare();
             console_printf("pro112-usbstop: planned=%u after_unmount=1 witness=screen\n",(uint64_t)planned);
 #ifdef SRVROS_PRO112_USBDMA
-            console_printf("pro112-usbdma: planned=%u after_halt=1 pages=63 release=0\n",(uint64_t)planned);
+            console_printf("pro112-usbdma: planned=%u after_halt=1 pages=" PRO112_STRING(PRO112_PAGES) " release=0\n",(uint64_t)planned);
 #ifdef SRVROS_PRO112_FWMAP
             pro112_fwmap_sample(4);
 #endif
