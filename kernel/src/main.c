@@ -3953,11 +3953,23 @@ void kmain(void) {
         }
     }
     if (cmdline_has_token(cmdline, "srvros.virtio-gpu=extend")) {
-        virtio_layout = VGPU_SIDE_BY_SIDE;
-        virtio_present_backend.side_by_side = true;
+        virtio_layout = VGPU_EXTENDED;
+        static const char key[] = "srvros.virtio-layout=";
+        for (const char *p = cmdline; *p;) {
+            while (*p && char_is_separator(*p)) ++p;
+            const char *start = p;
+            while (!char_is_separator(*p)) ++p;
+            size_t i = 0;
+            while (i < sizeof(key) - 1 && start + i < p && start[i] == key[i]) ++i;
+            if (i != sizeof(key) - 1) continue;
+            if (!virtio_gpu_set_geometry(start + i, p))
+                console_write("virtio-gpu: invalid layout, using device suggestions\n");
+            break;
+        }
     } else if (cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror")) {
         virtio_layout = VGPU_MIRROR;
     }
+    if (virtio_layout != VGPU_PRIMARY) virtio_present_backend.viewports = virtio_gpu_present_viewports;
     if (virtio_layout != VGPU_PRIMARY || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
         bool ready = r && r->framebuffer_count && r->framebuffers &&

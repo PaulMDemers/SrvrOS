@@ -170,10 +170,12 @@ reads the enabled scanouts from the fenced display-info response. The
 [kernel interface](../kernel/include/srvros/virtio_gpu_probe.h) retains all
 16 slot positions, including gaps. A connector reports the device's suggested
 origin and size. The configured primary mode can differ from that suggestion.
-Slot 0 must stay enabled. Mirror sessions also consume the VirtIO display
-event bit at frame boundaries. The driver clears that bit before the fenced
-query so a change during the query remains pending. An idle desktop sees
-changes on its next submission. Other layouts refresh on reacquisition.
+Slot 0 must stay enabled. Mirror and extended sessions clear the VirtIO
+display event bit before a fenced query at a frame boundary. A change during
+the query stays pending. While idle, `deskd` checks about every 250 ms
+during an active lease. With no event or damage, this reads the event bit
+and skips copying, transferring and flipping the frame. Other modes still
+refresh on acquisition.
 
 - `srvros.virtio-gpu=present` continues to drive only slot 0.
 - `srvros.virtio-gpu=mirror` submits the same desktop at the primary
@@ -181,19 +183,43 @@ changes on its next submission. Other layouts refresh on reacquisition.
   and retains its buffers until reset. Reconnect repaints both buffers as
   they rotate. A newly discovered slot that would exceed the aggregate
   budget remains visible in inventory without receiving frames.
-- `srvros.virtio-gpu=extend` requires slots 0 and 1 and an even staging
-  width. It splits the desktop horizontally. For example, a 1280×800
-  staging image gives two 640×800 displays. Each has independent damage
-  tracking, including updates that cross the seam. The desktop uses
-  `GFX_FLAG_SIDE_BY_SIDE` to open windows on the pointer's display, keep
-  dialogs with their parent, and center, tile or maximize within a display.
-  Dragging crosses the seam. Snap previews use the pointer's local edge.
-  The menu and dock span one canvas. Unplug and arbitrary monitor sizes
-  in this mode remain follow-up work.
+- `srvros.virtio-gpu=extend` projects the bounding box of the connected
+  monitors onto the fixed staging image. Each axis scales independently.
+  Each head selects a rectangle from the same completed buffer. Shared
+  edges round to the same pixel. Unplug disables that head and reprojects
+  the remaining screens. A single connected monitor fills the canvas.
+  Reconnect uses the existing buffer pair.
 - Kernel callers using `VGPU_INDEPENDENT` supply a separate BGRX image and
   damage for each output. Secondary images use the advertised dimensions.
   The host driver tests exercise this interface. The desktop still uses
   a single staging image.
+
+By default the extended desktop uses the device's suggested rectangles.
+If a host omits positions, specify a layout at boot. For example, to put
+two displays across the top and a third below the first, use
+
+```text
+srvros.virtio-gpu=extend srvros.virtio-layout=0,0,640,800:640,0,640,800:0,800,640,480
+```
+
+List up to 16 `x,y,width,height` tuples in slot order, starting at slot 0.
+Values are integers from 0 through 16384. Sizes must be positive. Omitted
+trailing slots use device suggestions. Invalid syntax discards the override.
+Only enabled slots contribute to the bounds. Overlaps or unusably small
+projections fall back to equal columns. On a 1280×800 desktop this example
+gives two 640×800 views while only slots 0 and 1 are connected. Plugging
+in slot 2 gives two 640×500 views above a 640×300 view and a gap.
+
+The size-negotiated [layout](../shared/include/srvros/display_layout.h)
+at the end of `gfx_info` reports physical canvas rectangles by slot when
+extended presentation is active. `GFX_FLAG_LIVE_OUTPUTS` enables polling.
+Mirror mode has no separate desktop rectangles. `GFX_FLAG_SIDE_BY_SIDE`
+describes the original two equal columns. The desktop projects rectangles
+to logical coordinates for opening dialogs, snapping, centering and
+maximizing. The pointer stays visible while crossing gaps. Windows follow
+their slot on rearrangement and move to a remaining display on unplug.
+Client minimum sizes still apply on small displays. The menu, dock and
+Wayland output still use one canvas.
 
 All outputs share a single desktop lease, queue and device reset. The driver
 checks the total page-rounded budget before allocating backing memory
@@ -202,7 +228,7 @@ set. If reset fails, the driver quarantines the allocations. Frame and byte
 counters aggregate work across scanouts.
 
 Run these checks sequentially with a matched kernel and desktop. The
-two-display tests require Linux, QEMU with the D-Bus display backend,
+multi-display tests require Linux, QEMU with the D-Bus display backend,
 `dbus-run-session` and `gdbus`. For an incremental build, `--kernel` and
 `--disk` select the kernel and exFAT image for the disposable guest.
 
@@ -218,7 +244,9 @@ tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py
 The mirror test adds a display after the first frame, disconnects it during
 a window move and reconnects it in the same session. It compares captures
 on both outputs. The extended test moves a window across the seam and
-checks the exact right-hand tile and distinct display images. Both check
+checks the exact right-hand tile and distinct display images. It removes
+and reconnects the second display while idle, then adds and removes the
+third display and checks all three screenshot dimensions. Both check
 reset and console recovery. Evidence is in `build/review/virtio-gpu-mirror/`
 and `build/review/virtio-gpu-extend/`. The primary test covers scrolling,
 process death and reacquisition.

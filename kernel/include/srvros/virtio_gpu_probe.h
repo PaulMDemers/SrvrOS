@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <srvros/display_layout.h>
 
 enum virtio_gpu_probe_status {
     VGPU_PROBE_UNAVAILABLE,
@@ -46,13 +47,17 @@ bool virtio_gpu_present_begin(void);
 /* A lease snapshots the device's enabled scanouts by their actual slot.
  * Primary keeps the configured desktop size. Independent secondary outputs
  * take their advertised size. Mirror uses the primary mode on all outputs
- * and fans out the existing frame/damage calls. Side by side splits the
- * existing staging image equally across scanouts 0 and 1. Mirror consumes
- * display-change events at frame boundaries. All share one reset domain. */
-#define VGPU_SCANOUTS 16u
-enum virtio_gpu_layout { VGPU_PRIMARY, VGPU_INDEPENDENT, VGPU_MIRROR, VGPU_SIDE_BY_SIDE };
+ * and fans out the existing frame/damage calls. Extended outputs use
+ * separate viewports of a double-buffered staging image. Both live layouts
+ * consume display-change events at frame boundaries. All share one reset domain. */
+#define VGPU_SCANOUTS SRV_DISPLAY_SLOTS
+enum virtio_gpu_layout { VGPU_PRIMARY, VGPU_INDEPENDENT, VGPU_MIRROR, VGPU_EXTENDED };
 struct virtio_gpu_connector { uint32_t x, y, width, height; };
+/* Optional boot-time geometry per slot, before prepare. */
+bool virtio_gpu_set_geometry(const char *value, const char *end);
 bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout);
+/* Cached snapshot only, under the external presenter's serialization. */
+void virtio_gpu_present_viewports(struct srv_display_layout *out);
 bool virtio_gpu_present_connector(uint32_t slot, struct virtio_gpu_connector *out);
 /* Independent layout only. Each source must be valid kernel BGRX storage
  * for the selected mode, with the same lifetime and damage rules as primary. */

@@ -5,6 +5,16 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-25. OS baseline `471eb6ec4`, ports `d2be59c1`. A disposable Q35
+guest with the [extended layout](../display-presentation.md#multiple-virtio-outputs)
+went from two displays to one, two, three and back to two without further
+input. The third display produced an L-shaped layout with two 640×500 views
+and one 640×300 view. The snapped client resized at every transition.
+Idle mirror reconnect, single-display recovery and GPU reset passed.
+The explicit boot layout supplies geometry when host positions overlap.
+No physical trial or boot media changes. Physical Intel hotplug and
+Wayland per-monitor membership remain open.
+
 2026-12-24. OS `0cbd6cded`, ports `d2be59c1`. A disposable Q35 guest
 added and reconnected a second mirror while the desktop was running.
 The extended test snapped a window across two 640×800 outputs to
