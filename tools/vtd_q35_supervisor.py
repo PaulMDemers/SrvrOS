@@ -1,4 +1,5 @@
 """External watchdog and read-only observations for disposable SrvrOS Q35 guests."""
+from contextlib import nullcontext
 import re
 import signal
 import socket
@@ -7,15 +8,16 @@ import subprocess
 import threading
 import time
 
+import vtd_q35_smc as smc
 from test_intel_peer_dma_q35 import PAGE, Qtest, VTD
 
 # Observe a normal progress message. TCO is already armed before handoff.
 # A missing final report must never prevent the independent timer firing.
 SILENT = "distinct DMA payloads at identical IOVAs and two MSI handlers verified"
-TCO_LOST = "both DMA barriers unavailable, claim and ticket retained"
+BARRIERS_LOST = "both DMA barriers unavailable, claim and ticket retained"
 TCO = ("storage-tco-silent", "storage-tco-lost")
 INHIBITED = "storage-tco-inhibited"
-HALTS = {TCO[0]: (1, SILENT), TCO[1]: (1, TCO_LOST),
+HALTS = {TCO[0]: (1, SILENT), TCO[1]: (1, BARRIERS_LOST),
          "storage-halt-silent": (1, SILENT),
          "storage-halt-drain": (0, "submitting drain, old tables retained, no storage writes"),
          "storage-halt-work": (1, "closing submission, final write busy, one storage flush complete"),
@@ -153,21 +155,38 @@ def supervise(args, folder, case):
     # For TCO runs only the emulated chipset can produce a successful
     # stop. Observe both submissions starting at normal progress, never
     # wait for the loss report to start a timer.
-    flushed, message = HALTS[case]
+    model = smc.Controller(case) if case in smc.CASES else None
+    if model:
+        flushed, message = 1, BARRIERS_LOST if case == "storage-smc-lost" else SILENT
+    else:
+        flushed, message = HALTS[case]
     chipset = case in TCO
-    checkpoint = SILENT if chipset else message
+    checkpoint = SILENT if chipset or model else message
     channel = folder/"supervisor.sock"
     path = folder/"serial"
     args = [*args, "-qtest", f"unix:{channel},server=on,wait=off", "-qtest-log", "/dev/null"]
-    with path.open("wb") as out, subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT) as vm:
+    with (model or nullcontext(), path.open("wb") as out,
+          subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT,
+                           pass_fds=model.attach(args) if model else ()) as vm):
         deadline = time.monotonic()+50
         watchdog = None
         try:
+            if model:
+                model.serve(vm)
+                if case in smc.REFUSAL:
+                    model.verify(vm.wait(timeout=9))
+                    log = path.read_text(errors="replace").replace("\r", "")
+                    markers = ["cold remapper verified twice", smc.REFUSAL[case]]
+                    if case != "storage-smc-ack":
+                        markers.append("result=pass")
+                    ordered(log, markers)
+                    require(log.rstrip().endswith(markers[-1]), "unexpected work after SMC refusal")
+                    return log, None
             while ("vtd-guest: "+checkpoint).encode() not in path.read_bytes():
                 require(vm.poll() is None and time.monotonic() < deadline, "guest missed halt checkpoint")
                 time.sleep(0.01)
             start = time.monotonic()
-            if not chipset:
+            if not chipset and not model:
                 watchdog = threading.Timer(1.5, vm.kill)
                 watchdog.start()
             with socket.socket(socket.AF_UNIX) as conn:
@@ -215,16 +234,18 @@ def supervise(args, folder, case):
                                 time.sleep(0.05)
                             require(checks >= 3, "insufficient post-completion observations")
                             print(f"Observed pending read and write, pending MSI and {checks} late arena checks")
-            status = vm.wait(timeout=8 if chipset else 3)
+            status = vm.wait(timeout=8 if chipset or model else 3)
             elapsed = time.monotonic()-start
-            if chipset:
+            if model:
+                model.verify(status)
+            elif chipset:
                 require(status == 0 and 2.4 <= elapsed < 8, "missing or late chipset poweroff")
                 print(f"Observed ICH9 exit {case} after {elapsed:.3f}s, checking watchdog trace")
             else:
                 require(status == -signal.SIGKILL and 1.5 <= elapsed < 3, "missing or late outside stop")
             log = path.read_text(errors="replace").replace("\r", "")
             halted(log, flushed, message)
-            if not chipset:
+            if not chipset and not model:
                 print(f"PASS external containment {case} after {elapsed:.3f}s, both VT-d images verified")
             return log, first
         except Exception:

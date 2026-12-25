@@ -791,11 +791,12 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 33 single-CPU cases,
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 41 single-CPU cases,
 including [exclusive handoff](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026),
 a [lost completion](#kernel-dma-request-ownership), two
 [independent stops](#independent-dma-containment) and three
-[chipset watchdog cases](#chipset-recovery-without-cpu0).
+[chipset watchdog cases](#chipset-recovery-without-cpu0). Eight cases use
+a separate [SMC timer model](#smc-timer-model-in-q35).
 The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
@@ -2343,6 +2344,62 @@ The reads establish a baseline for comparison with a later SrvrOS
 sample. They cannot distinguish byte order at zero, exclude changes
 between reads, or establish power state across an SMC or LPC stall.
 No timer value, job or reboot policy was changed on the Mac.
+
+### SMC timer model in Q35
+
+The [diagnostic reader](../../kernel/diagnostics/pro112_smc_timer.h)
+uses the existing [read-only SMC transport](../../kernel/src/drivers/smc_transport.c).
+Each observation verifies both readable descriptors and the matching
+job on either side of the two timer bytes. It rejects a lost lease,
+backwards clock, expired 500 ms observation or changed job without
+publishing a partial result or retrying. The caller must already
+own and serialize the transport. There is no registration with the
+Mac desktop service. The [host tests](../../tools/test_pro112_timer_reader.c)
+cover every guard position and changes to metadata, job and clock.
+
+The [Q35 adapter](../../kernel/diagnostics/vtd_q35_smc.inc) connects
+to a [separate controller model](../../tools/vtd_q35_smc.py) through
+a private virtual UART. Ordinary COM2 carried firmware traffic during
+the first run. That run was rejected. The dedicated UART uses 0x508 in
+this disposable VM only. The model accepts a fixed six-second duration
+and a single simulated shutdown selection. Neither message is an SMC
+port write. The modeled flags (0xc0), big-endian seconds and job 1
+are test assumptions. The [key catalog](https://floe.github.io/smc_util/)
+describes a countdown. A [QEMU proposal](https://www.mail-archive.com/qemu-devel%40nongnu.org/msg1217520.html)
+assumes that selecting a job arms it. Neither establishes the clock
+origin on this machine.
+
+Require both fields clear, then stage and read back the duration
+while the job is zero. Reject a delay of 500 ms or more before job
+selection even if the duration still looks fresh. Check the job
+and a decrement before handoff. Recheck before the first storage
+grant and final EDU operation. Use the earlier staging time for
+the guest's remaining budget. Readbacks cannot extend it.
+
+| Case suffix after `storage-smc-` | Observation required |
+| --- | --- |
+| `held`, `foreign` | Leave a nonzero inherited job or a duration with job zero untouched. |
+| `stage`, `stale` | A lost duration reply or delayed selection prevents sending the job. |
+| `stuck` | The pair reads back correctly but the countdown never advances. Refuse DMA. |
+| `ack` | The controller accepts the shutdown job and drops its reply. No retry, cancellation or DMA. The outside timer still ends the VM. |
+| `silent` | Count from job selection. CPU0 halts immediately after the final submission without reporting the write. |
+| `lost` | Count from duration staging. The CPU keeps spinning after both independent DMA barriers fail. |
+
+The observer checks every request and rejects a late refresh. In the
+six refusal cases it requires the nine original PCI fences with no
+subsequent control change or DMA. In the two active cases it requires
+the pending transfer, the late write on the original pinned page, the
+pending MSI and the unchanged remapper image. A timer outside the guest
+terminates the QEMU process. The harness starts a fresh recovery VM
+and checks both original disk images, including the exact number of
+completed SATA writes. This demonstrates guest behavior under the
+model. Physical shutdown, radio power loss and automatic restart
+remain unverified.
+
+```sh
+make test-pro112-smc-timer
+make test-vtd-kernel-q35
+```
 
 ### Evidence needed to change the decision
 

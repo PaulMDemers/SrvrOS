@@ -3986,8 +3986,15 @@ build/tests/pci-config-host$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) 
 DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x86_64/pci.c kernel/src/memory/pmm.c kernel/src/dma.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
 # Disposable one-CPU Q35 only. No diagnostic entry in a native payload.
-.PHONY: test-vtd-kernel-q35
-test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+.PHONY: test-vtd-kernel-q35 test-pro112-smc-timer
+test-pro112-smc-timer: build/tests/pro112-timer-reader$(HOST_EXE)
+	$<
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_smc_timer.py
+build/tests/pro112-timer-reader$(HOST_EXE): tools/test_pro112_timer_reader.c tools/smc_model.h kernel/diagnostics/pro112_smc_timer.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/smc_transport.c -o $@
+
+test-vtd-kernel-q35: build/vtd-q35/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI test-pro112-smc-timer
 	$(PYTHON) -B -m unittest discover -s tools -p test_vtd_q35_supervisor.py
 	$(PYTHON) -B tools/test_vtd_kernel_q35.py $(QEMU) $<
 VTD_STORAGE := build/vtd-q35/ahci.o build/vtd-q35/xhci.o

@@ -41,7 +41,7 @@ static bool reply(void *ctx,uint64_t address,uint32_t *value) {
 }
 static bool block_dma(void *ctx,uint16_t id) {
     CHECK(ctx==&stop_key && id==0x30 && !blocks++ && !dma_cutoff_trip(&stop_key));
-    if (pci_only || tco_lost) return false;
+    if (pci_only || lost_barriers) return false;
     struct vtd_job job=stop_job();
     struct vtd_queue_io io={ctx,independent,inspect,image_ok,submit_stop,reply};
     struct vtd_block block={actual,PAGES,visible};

@@ -12,7 +12,7 @@
 extern void __real_pci_init(void);
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 static const struct pci_device *edu[2],*controller[2];
-static bool cutoff,pci_only,tco,tco_lost;
+static bool cutoff,pci_only,tco,smc_model,lost_barriers;
 static bool storage,extra_port,paired,exclusive,recovery;
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
@@ -98,9 +98,15 @@ void __wrap_pci_init(void) {
     extra_port=scenario("srvros.vtd-test=storage-extra");
     recovery=scenario("srvros.vtd-test=storage-recover-0") || scenario("srvros.vtd-test=storage-recover-1") ||
         scenario("srvros.vtd-test=storage-recover-2");
-    tco_lost=scenario("srvros.vtd-test=storage-tco-lost");
-    tco=tco_lost || scenario("srvros.vtd-test=storage-tco-silent") || scenario("srvros.vtd-test=storage-tco-inhibited");
-    exclusive=tco || scenario("srvros.vtd-test=storage-exclusive") || scenario("srvros.vtd-test=storage-stale") ||
+    smc_model=scenario("srvros.vtd-test=storage-smc-held") || scenario("srvros.vtd-test=storage-smc-ack") ||
+        scenario("srvros.vtd-test=storage-smc-stale") ||
+        scenario("srvros.vtd-test=storage-smc-stage") || scenario("srvros.vtd-test=storage-smc-foreign") ||
+        scenario("srvros.vtd-test=storage-smc-stuck") || scenario("srvros.vtd-test=storage-smc-silent") ||
+        scenario("srvros.vtd-test=storage-smc-lost");
+    lost_barriers=scenario("srvros.vtd-test=storage-tco-lost") || scenario("srvros.vtd-test=storage-smc-lost");
+    tco=scenario("srvros.vtd-test=storage-tco-lost") || scenario("srvros.vtd-test=storage-tco-silent") ||
+        scenario("srvros.vtd-test=storage-tco-inhibited");
+    exclusive=smc_model || tco || scenario("srvros.vtd-test=storage-exclusive") || scenario("srvros.vtd-test=storage-stale") ||
         scenario("srvros.vtd-test=storage-unreleased") || scenario("srvros.vtd-test=storage-claim-loss") ||
         scenario("srvros.vtd-test=storage-drain-lost") || scenario("srvros.vtd-test=storage-tail-lost") ||
         scenario("srvros.vtd-test=storage-halt-drain") || scenario("srvros.vtd-test=storage-halt-tail") ||

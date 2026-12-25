@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 
+import vtd_q35_smc as smc
 import vtd_q35_supervisor as supervisor
 import vtd_q35_trace as trace
 
@@ -17,7 +18,7 @@ REJECTIONS = {"storage-stale": "stale drain refused before submission",
 HELD = ("storage-exclusive", "storage-tail-lost")
 CASES = ("cutoff-pci", "cutoff-vtd", "inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
          "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
-         "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, supervisor.INHIBITED, *supervisor.HALTS)
+         "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, supervisor.INHIBITED, *supervisor.HALTS, *smc.CASES)
 
 
 def prepare(folder, qemu, kernel, ovmf, case):
@@ -77,11 +78,12 @@ def trial(qemu, kernel, case):
             inhibited = "on" if case == supervisor.INHIBITED else "off"
             args.extend(["-global", "ICH9-LPC.enable_tco=on", "-global", "ICH9-LPC.noreboot="+inhibited,
                          "-action", "watchdog=poweroff"])
-        traced = tco or case in REJECTIONS or case in HELD or case in supervisor.HALTS
+        model = case in smc.CASES
+        traced = model or tco or case in REJECTIONS or case in HELD or case in supervisor.HALTS
         if traced:
-            trace.enable(args, folder, tco)
-        if case in supervisor.HALTS:
-            flushed, _ = supervisor.HALTS[case]
+            trace.enable(args, folder, tco or model)
+        if model or case in supervisor.HALTS:
+            flushed = int(case in smc.ACTIVE) if model else supervisor.HALTS[case][0]
             fallback = folder/"fallback"
             fallback.mkdir()
             boot = prepare(fallback, qemu, kernel, ovmf, "storage-recover-"+str(flushed))
@@ -90,7 +92,16 @@ def trial(qemu, kernel, case):
             if tco:
                 events = trace.timer(log, events, False)
                 print("PASS two TCO expirations, no guest refresh, chipset poweroff")
-            trace.verify(log, events, "storage-halt-silent" if tco else case, observed)
+            if case in smc.REFUSAL:
+                rows = events.splitlines()
+                first = trace.fence()[0]
+                supervisor.require(rows.count(first) == 1 and rows[rows.index(first):] == trace.fence(),
+                                   "unexpected write or device activity after SMC refusal")
+            else:
+                if model:
+                    supervisor.ordered(log, ["SMC job stable, countdown advanced before handoff",
+                                             "adjacent root and IRTA", "storage phase 0"])
+                trace.verify(log, events, "storage-halt-silent" if tco or model else case, observed)
             supervisor.disks(sata, usb, flushed)
             # Fresh CPU, RAM, firmware variables and boot disk. Keep the
             # original data drives without reseeding or repairing either.

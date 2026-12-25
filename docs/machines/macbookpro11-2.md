@@ -10,6 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### SMC timer investigation · 25 December 2026
+
+The [live Ubuntu capture](macbookpro11-2-bcm4360-reset-trial.md#live-smc-timer-observations)
+replayed at `c46b4b9f8` showed `NATJ=00` and `NATi=0000` in all three
+samples across 2.015 seconds. The Linux selector returned to index 0.
+These are idle observations on this Mac. No timer setting or job was
+written and no recovery event occurred.
+
+The [Q35 timer model](macbookpro11-2-bcm4360-reset-trial.md#smc-timer-model-in-q35)
+runs outside CPU0. Both active cases recovered the original disks
+after a late write, one with a silent CPU halt and one after losing
+both DMA barriers. Six further cases refused DMA before handoff.
+The separate reader uses the kernel SMC transport. The two simulated
+control messages are confined to the test guest's virtual UART.
+
+The 40-case Q35 suite passed. After adding the stale-duration case
+and checking both possible timer origins, all eight SMC cases passed
+on the rebuilt guest. The reader passed ASan and UBSan. The SMC
+service, 52 Pro RX cases, 342 Pro Python tests and 10 observer tests
+passed. The ordinary kernel linked without the timer fixture.
+
+**Next hardware question.** Can an already running SMC countdown
+complete a shutdown independently of a stalled host and remove power
+from both card functions? Verify the timer semantics, owner and an
+independent recording path first. Keep Wi-Fi fenced during trigger
+qualification. Even an observed shutdown needs the
+[card-side measurements](macbookpro11-2-bcm4360-rails.md#independent-progress-and-restart-timing)
+before treating it as a reset. No native activation or change to the
+installed diagnostic, boot selection or recovery.
+
 ### Recovery without CPU0 · 25 December 2026
 
 At `d4b6214fe` the [Q35 chipset timer](macbookpro11-2-bcm4360-reset-trial.md#chipset-recovery-without-cpu0)

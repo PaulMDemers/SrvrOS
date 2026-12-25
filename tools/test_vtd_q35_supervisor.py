@@ -171,3 +171,77 @@ class ChipsetRecovery(unittest.TestCase):
                               (remaining+"0x1", remaining+"0x0"), (trigger, ""), (reload, "")):
             with self.assertRaises(RuntimeError):
                 trace.timer(log, events.replace(before, after), False)
+
+
+class SmcController(unittest.TestCase):
+    # Supply a complete scripted guest without a serial device. Independently
+    # specify framing, widths, byte order and the only allowed action.
+    read = (b"\x13NATJ\x06\x13NATi\x06"
+            b"\x10NATJ\x01\x10NATi\x02\x10NATJ\x01")
+    stage = b"D\x00\x06"
+    select = b"S\x01"
+
+    @staticmethod
+    def controller(case, stream):
+        from unittest.mock import Mock
+        import io
+        model = monitor.smc.Controller("storage-smc-"+case)
+        model.guest = Mock()
+        model.port = Mock()
+        model.port.recv = io.BytesIO(stream).read
+        return model
+
+    def test_wrong_duration_width_order_or_job(self):
+        for op in (b"S\x01", b"D\x06\x00", b"D\x00\x00", self.stage+self.read+b"S\x02",
+                   self.stage+self.read+self.stage):
+            model = self.controller("silent", self.read+op)
+            with self.assertRaises(RuntimeError):
+                model.serve(None)
+            self.assertIsNone(model.clock)
+
+    def test_no_followup_operation_after_refusal(self):
+        for case, script in (("held", self.read), ("foreign", self.read),
+                             ("stage", self.read+self.stage),
+                             ("stale", self.read+self.stage+self.read)):
+            model = self.controller(case, script+self.select)
+            model.serve(None)
+            with self.assertRaises(RuntimeError):
+                model.verify(33)
+
+    def test_count_from_earliest_event_and_expire_without_reply(self):
+        from unittest.mock import Mock, patch
+        import signal
+        for case in ("silent", "lost", "ack"):
+            script = self.read+self.stage+self.read+self.select
+            if case != "ack":
+                script += 4*self.read
+            model = self.controller(case, script)
+            vm = Mock()
+            vm.poll.return_value = None
+            now = [10.0]
+            # A 250 ms staging gap distinguishes the two timer origins.
+            def sample_time():
+                return now[0]
+
+            def on_byte(data):
+                if data == b"D":
+                    now[0] += 0.25
+
+            model.port.sendall.side_effect = on_byte
+            with patch.object(monitor.smc.time, "monotonic", sample_time), \
+                    patch.object(monitor.smc.threading, "Timer") as timer:
+                model.serve(vm)
+                delay, expire = timer.call_args.args
+                self.assertEqual(delay, 5.75 if case == "lost" else 6)
+                timer.return_value.start.assert_called_once()
+                if case == "ack":
+                    self.assertEqual(model.readings, [(0, 0), (0, 6)])
+                    self.assertNotIn(b"S", [args[0][0] for args in model.port.sendall.call_args_list])
+                with self.assertRaises(RuntimeError):
+                    model.verify(-signal.SIGKILL)
+                now[0] += delay
+                expire()
+                vm.kill.assert_called_once()
+                with self.assertRaises(RuntimeError):
+                    model.verify(33)
+                self.assertEqual(model.fired-model.origin, 6)
