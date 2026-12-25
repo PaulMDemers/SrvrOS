@@ -61,6 +61,8 @@ pub const Scenario = enum(u8) {
     snp_missing = 0xac,
     snp_matched = 0xad,
     snp_split = 0xae,
+    snp_late = 0xaf,
+    snp_collected = 0xb0,
 };
 
 pub fn main() efi.Status {
@@ -271,7 +273,7 @@ fn run(bs: *Services, scenario: Scenario) !void {
     // connected. Otherwise a firmware timer can transmit before our first
     // GetStatus. Never consume an unexpected prior return and proceed.
     const snp = switch (scenario) {
-        .snp_unknown, .snp_missing, .snp_split, .snp_matched => true,
+        .snp_unknown, .snp_missing, .snp_split, .snp_matched, .snp_late, .snp_collected => true,
         else => false,
     };
     if (snp) _ = bs.raiseTpl(.callback);
@@ -293,7 +295,9 @@ fn run(bs: *Services, scenario: Scenario) !void {
     const driver = agent orelse return error.NoDriver;
     if (driver == disk_driver) return error.SharedBootDriver;
     try before.compare(&try Clients.read(bs, target), null, false);
-    if (snp) return @import("snp_vm.zig").run(bs, guard.networks.target, scenario);
+    // Only the two late-submission experiments return here. They leave the
+    // caller arena allocated even after the target interfaces disappear.
+    if (snp) try @import("snp_vm.zig").run(bs, guard.networks.target, scenario);
     const Window = @import("active_vm.zig").Window;
     var window: ?Window = switch (scenario) {
         .contained, .write_blocked, .half_drain, .gap_halt => try Window.start(bs, target.handle, rig.peer.handle, scenario),
@@ -317,7 +321,7 @@ fn run(bs: *Services, scenario: Scenario) !void {
     if (try after.manager(target) != null or !std.meta.eql(target, try Device.read(bs, target.handle))) return error.NotReleased;
     try guard.check(bs, rig, false);
     log("released target=0 peer=3 disk=ok command=7", .{});
-    if (scenario == .released) halt();
+    if (scenario == .released or snp) halt();
     if (window) |*w| try w.check();
     // The fixture never asks EXCLUSIVE to displace a managing driver.
     try after.compare(&try Clients.read(bs, target), null, false);

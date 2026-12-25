@@ -111,6 +111,10 @@ class SnpTest(unittest.TestCase):
         header = struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65536, 1)
         first, last = [struct.pack("<4I", 1, 1, 64, 64) + frame for frame in snp.FRAMES]
         snp.capture(header + first + last)
+        snp.capture(header + first, 1)
+        for body in (last, first + last):
+            with self.assertRaises(RuntimeError):
+                snp.capture(header + body, 1)
         for body in (b"", first, last + first, first + first, first + last[:-1],
                      first + last + b"x", last + first + last,
                      first + last[:12] + bytes(4) + last[16:]):
@@ -131,6 +135,12 @@ class SnpTest(unittest.TestCase):
         self.data = snp.arena("snp_split")
 
     def command(self, op, address, size=None):
+        if op == "writeq":
+            self.assertEqual(address, snp.ACK)
+            self.assertEqual(size, len(self.acks)+1)
+            self.acks.append(size)
+            struct.pack_into("<Q", self.data, address - snp.ROOT, size)
+            return
         if op == "read":
             if snp.ROOT <= address < snp.ROOT + 3*snp.PAGE:
                 offset = address - snp.ROOT
@@ -140,6 +150,55 @@ class SnpTest(unittest.TestCase):
             return int.from_bytes(data, "big")
         self.assertIn(op, ("readl", "readq"))
         return self.registers[address - snp.BARS[0]]
+
+    def late_start(self, name):
+        self.acks = []
+        self.data = snp.late_arena(name, 1)
+        self.registers[0x3810] = self.registers[0x3818] = 0
+        self.descriptors[:16] = bytes(16)
+        previous = snp.acknowledge(name, self, None)
+        self.data = snp.late_arena(name, 2)
+        self.registers[0x3810] = self.registers[0x3818] = 1
+        self.descriptors[:16] = self.descriptors[-16:]
+        self.copies[self.ring+4096] = snp.FRAMES[1]
+        return previous
+
+    def test_late_return_and_missing_return_at_wrap(self):
+        for name, other in zip(snp.LATE, reversed(snp.LATE)):
+            with self.subTest(name=name):
+                self.copies[self.ring+4096] = snp.FRAMES[0]
+                previous = self.late_start(name)
+                with self.assertRaises(RuntimeError):
+                    snp.acknowledge(other, self, previous)
+                self.assertEqual(self.acks, [1])
+                snp.acknowledge(name, self, previous)
+                self.assertEqual(self.acks, [1, 2])
+                self.assertEqual(self.data, snp.late_arena(name, 3))
+                # Release invalidates every firmware-owned packet pointer.
+                self.registers[0x3800] = 0
+                snp.observe(name, self, 3)
+                self.registers[0x3800] = self.ring
+                self.data[0] ^= 1
+                with self.assertRaises(RuntimeError):
+                    snp.observe(name, self, 3)
+
+    def test_no_ack_on_drift_stale_bytes_or_wrong_copy(self):
+        name = "snp_late"
+        previous = self.late_start(name)
+        for array, offset in ((self.data, snp.ACK-snp.ROOT), (self.data, 2*snp.PAGE+24),
+                              (self.descriptors, 16), (self.descriptors, 255),
+                              (self.registers, 0x3810), (self.registers, 0x3818)):
+            array[offset] ^= 1
+            with self.assertRaises(RuntimeError):
+                snp.acknowledge(name, self, previous)
+            array[offset] ^= 1
+        self.copies[self.ring+4096] = snp.FRAMES[0]
+        with self.assertRaises(RuntimeError):
+            snp.acknowledge(name, self, previous)
+        struct.pack_into("<Q", self.descriptors, 0, self.ring+8192)
+        with self.assertRaisesRegex(RuntimeError, "ring change"):
+            snp.acknowledge(name, self, previous)
+        self.assertEqual(self.acks, [1])
 
     def test_split_caller_requires_independent_record(self):
         snp.observe("snp_split", self)

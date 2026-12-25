@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-24. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-25. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,16 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Late firmware submission · 25 December 2026
+
+On `2352483ad`, test whether driver removal distinguishes a collected
+buffer from one submitted through a second alias after an empty poll.
+Limit changes to the disposable Q35 EFI release fixture, host checks,
+tests and notes. Check both sides of the late submission before
+disconnect. Keep the caller pages allocated. Halt at release and
+require a fresh boot from the unchanged disposable disk. Stop on
+unexpected traffic or changed peer state. Keep the Mac unchanged.
 
 ### Simple Network reference return · 24 December 2026
 

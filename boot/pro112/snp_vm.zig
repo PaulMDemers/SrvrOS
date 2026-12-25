@@ -68,6 +68,56 @@ fn receiveBuffer(net: *Net) !usize {
     return @intFromPtr(ptr);
 }
 
+fn submit(net: *Net, bytes: []u8, i: usize) !usize {
+    const frame = bytes[page * i ..][0..64];
+    const header = [_]u8{ 0x52, 0x54, 0, 1, 2, 4, 0x52, 0x54, 0, 1, 2, 3, 0x88, 0xb5 };
+    @memcpy(frame[0..header.len], &header);
+    frame[14] = @intCast(i + 1);
+    try net.transmit(0, frame, null, null, null);
+    return @intFromPtr(frame.ptr);
+}
+
+// The supervisor checks the live ring and caller pages before acknowledging
+// each checkpoint. It enforces the deadline externally, even if EFI stalls.
+fn checkpoint(ack: *volatile usize, step: usize) !void {
+    if (ack.* != step - 1) return error.EarlyAck;
+    fixture.log("snp checkpoint={d}", .{step});
+    while (ack.* == step - 1) std.atomic.spinLoopHint();
+    if (ack.* != step) return error.WrongAck;
+}
+
+fn lateSubmission(nets: [3]*Net, bytes: []u8, collect: bool) !void {
+    const records: *volatile [9]usize = @ptrFromInt(base + 2 * page);
+    var producer: [2]usize = undefined;
+    var receipts: [4]usize = undefined;
+    producer[0] = try submit(nets[0], bytes, 0);
+    records[0] = producer[0];
+    receipts[0] = try receiveBuffer(nets[2]);
+    receipts[1] = try receiveBuffer(nets[2]);
+    try reconcile(producer[0..1], receipts[0..2]);
+    records[2] = receipts[0];
+    records[3] = receipts[1];
+    records[6] = 1;
+    records[7] = 2;
+    try checkpoint(&records[8], 1);
+
+    // A different alias is still allowed to submit after that empty poll.
+    // Keep the two poll intervals separate. Never discard the first zero.
+    producer[1] = try submit(nets[1], bytes, 1);
+    records[1] = producer[1];
+    records[6] = 2;
+    if (collect) {
+        receipts[2] = try receiveBuffer(nets[2]);
+        receipts[3] = try receiveBuffer(nets[2]);
+        try reconcile(producer[1..], receipts[2..]);
+        records[4] = receipts[2];
+        records[5] = receipts[3];
+        records[7] = 4;
+    }
+    try checkpoint(&records[8], 2);
+    fixture.log("snp late=1 collected={d} pinned=3", .{@intFromBool(collect)});
+}
+
 pub fn run(bs: *efi.tables.BootServices, handles: [3]efi.Handle, scenario: fixture.Scenario) !void {
     var nets: [3]*Net = undefined;
     for (handles, 0..) |h, i| {
@@ -80,18 +130,17 @@ pub fn run(bs: *efi.tables.BootServices, handles: [3]efi.Handle, scenario: fixtu
     const bytes = std.mem.sliceAsBytes(pages);
     if (@intFromPtr(bytes.ptr) != base) return error.WrongArena;
     @memset(bytes, 0);
-    const records: *volatile [8]usize = @ptrFromInt(base + 2 * page);
-    // Keep the three opens until VM destruction. The caller already raised
-    // TPL before connecting the controller to exclude callback activity.
+    // The caller raised TPL before connecting to exclude normal callbacks.
     if (try receiveBuffer(nets[2]) != 0) return error.PriorReturn;
+    if (scenario == .snp_late or scenario == .snp_collected) {
+        try lateSubmission(nets, bytes, scenario == .snp_collected);
+        for (handles) |h| try bs.closeProtocol(h, Net, efi.handle, null);
+        return;
+    }
+    const records: *volatile [8]usize = @ptrFromInt(base + 2 * page);
     var submitted: [2]usize = undefined;
     for (0..2) |i| {
-        const frame = bytes[page * i ..][0..64];
-        const header = [_]u8{ 0x52, 0x54, 0, 1, 2, 4, 0x52, 0x54, 0, 1, 2, 3, 0x88, 0xb5 };
-        @memcpy(frame[0..header.len], &header);
-        frame[14] = @intCast(i + 1);
-        try nets[i].transmit(0, frame, null, null, null);
-        submitted[i] = @intFromPtr(frame.ptr);
+        submitted[i] = try submit(nets[i], bytes, i);
         records[i] = submitted[i];
     }
     // Model loss of the predecessor's last submission record, or interruption

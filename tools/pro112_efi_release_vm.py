@@ -34,11 +34,13 @@ CASES = {
     "snp_missing": (0xac, snp.message("snp_missing")),
     "snp_split": (0xae, snp.message("snp_split")),
     "snp_matched": (0xad, snp.message("snp_matched")),
+    "snp_late": (0xaf, snp.message("snp_late") + RELEASE),
+    "snp_collected": (0xb0, snp.message("snp_collected") + RELEASE),
     "recovery": (0xa5, "fixture driver=1 peer=3 disk=ok writes=0\nPASS\n"),
 }
 STALLS = {"released": 7, "fenced": 0x403, "silent": 0x403,
           "write_blocked": 7, "half_drain": 7, "gap_halt": 7, "contained": 0x403,
-          **dict.fromkeys(snp.CASES, 7)}
+          **dict.fromkeys(snp.CASES, 7), **dict.fromkeys(snp.LATE, 7)}
 OVMF = Path("/usr/share/OVMF")
 
 
@@ -117,6 +119,8 @@ def supervise(proc, directory, name):
                 if previous is not None and previous != current:
                     raise RuntimeError("firmware queue changed after halt")
                 previous = current
+            if name in snp.LATE:
+                snp.observe(name, pci, 3)
         time.sleep(max(0, start + 1.5 - time.monotonic()))
         if proc.poll() is not None:
             raise RuntimeError("unexpected guest exit")
@@ -149,7 +153,7 @@ def expected_accesses(name):
         expected += active.before_release(name)
     challenge = name in ("gap_halt", "contained")
     fence = STALLS.get(name) == 0x403
-    if name in ("wrong_driver", "released") or challenge or fence:
+    if name in ("wrong_driver", "released", *snp.LATE) or challenge or fence:
         expected += card + peers
     if challenge:
         expected += active.transfer(1)
@@ -200,7 +204,7 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
     # Preserve the machine configuration across each stop and fresh boot.
     profile = recovered_from if name == "recovery" else name
     iommu = profile in active.CASES
-    isolated = profile in snp.CASES
+    isolated = profile in snp.CASES or profile in snp.LATE
     machine = "q35,kernel-irqchip=split" if iommu and not tcg else "q35"
     args = [
         "qemu-system-x86_64", "-nodefaults", "-display", "none", "-no-reboot",
@@ -226,10 +230,22 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as proc:
         try:
             deadline = time.monotonic() + (60 if tcg else 20)
+            step, previous = 1, None
             while proc.poll() is None:
                 data = trace.read_bytes() if trace.exists() else b""
                 if not expected.startswith(data) or time.monotonic() > deadline:
                     raise RuntimeError(f"{name} unexpected or timed out {data!r}")
+                if name in snp.LATE and step <= 2:
+                    marker = (f"scenario {name}\n" + snp.checkpoints(step)).encode()
+                    if len(data) > len(marker):
+                        raise RuntimeError("skipped SNP checkpoint")
+                    if data == marker:
+                        snp.capture((directory / "frames").read_bytes(), step)
+                        with channel(directory / "pci") as stream:
+                            previous = snp.acknowledge(name, Qtest(stream), previous)
+                        print(f"{name} verified {step} frame(s), ring head={previous[1]}, "
+                              f"private copy reuse={int(step == 2)}", flush=True)
+                        step += 1
                 if halted and data == expected:
                     supervise(proc, directory, name)
                     break
@@ -244,7 +260,7 @@ def boot(directory, disk, name, tcg, *, recovered_from=None):
                 proc.kill()
                 proc.wait(timeout=3)
     verify_trace(name, (directory / "trace").read_text().splitlines())
-    if name in snp.CASES:
+    if name in snp.CASES or name in snp.LATE:
         snp.capture((directory / "frames").read_bytes())
     print(expected.decode().strip(), flush=True)
 
