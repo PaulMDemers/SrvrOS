@@ -10,6 +10,17 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Active EFI handoff investigation · 24 December 2026
+
+On #754, test whether the disposable OVMF guest can retire queued
+e1000 work, contain DMA and legacy interrupts through a targeted
+disconnect, and preserve peer traffic before the PCI fence. Scope
+the experiment to the VM-only EFI application, its Q35 supervisor and
+tests. Require independent device completion, fresh read and write
+drain completion, blocked traffic on the old mapping, a working peer
+and an externally supervised restart. Stop on any disagreement.
+No native payload, physical reset, remapper operation or new boot.
+
 ### WLAN management inventory verified · 24 December 2026
 
 Release `76acc602bd055dfa` at `66bb31b26` passed all 35 markers,
