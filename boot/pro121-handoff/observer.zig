@@ -354,14 +354,18 @@ fn prepare(comptime Source: type, p: *Page, b: *Boot, release: u64, nonce: u64, 
 fn stop() noreturn {
     while (true) asm volatile ("pause");
 }
+const progress = @import("provider_progress.zig");
 pub fn launch(comptime Source: type) !Status {
+    progress.show("01  Observer entered - PCI inventory");
     const bs = efi.system_table.boot_services orelse return error.NoServices;
     if (@hasDecl(@import("root"), "agents")) try @import("root").agents.capture(bs, Source != Native);
+    progress.show("07  Graphics device checks");
     const device = try Source.find(bs);
     const st = efi.system_table;
     for (st.configuration_table[0..st.number_of_table_entries]) |item|
         if (equal(item.vendor_guid, tag) or equal(item.vendor_guid, boot_tag)) return error.Duplicate;
     var release: u64 = 0;
+    progress.show("08  Loading child bootloader");
     const child = try childImage(bs, &release);
     errdefer _ = bs._unloadImage(child);
     const base = (try device.cfg(0x5c)) & 0xfff00000;
@@ -370,6 +374,8 @@ pub fn launch(comptime Source: type) !Status {
     defer bs.freePages(pages) catch stop();
     const p: *Page = @ptrCast(pages.ptr);
     const b: *Boot = @ptrCast(&pages[1]);
+    // Last console operation before sampling the CPU, SMI count and display.
+    progress.show("09  Final surveys and loader handoff");
     var owner = try prepare(Source, p, b, release, Native.nonce(), device);
     @memset(std.mem.asBytes(b), 0);
     try bs.installConfigurationTable(&boot_tag, b);
@@ -384,13 +390,17 @@ pub fn launch(comptime Source: type) !Status {
     return .aborted;
 }
 pub fn main() Status {
-    return launch(Native) catch |err| {
+    const status = launch(Native) catch |err| {
         if (@hasDecl(@import("root"), "reportRefusal")) @import("root").reportRefusal(err);
         return switch (err) {
             error.ForeignDevice, error.NoPci => .unsupported,
             else => .aborted,
         };
     };
+    // A returned child is distinct from a refusal before StartImage.
+    // Report after cleanup, without changing the child unload path.
+    if (@hasDecl(@import("root"), "provider_survey")) @import("root").reportRefusal(error.ChildReturned);
+    return status;
 }
 
 // Inspect a mapped x64 EFI table and final map. No firmware calls.

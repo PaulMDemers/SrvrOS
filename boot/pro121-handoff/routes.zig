@@ -294,6 +294,8 @@ fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
 // Encoded RIDs are one-based so that 00:00.0 is distinct from unknown.
 pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
     if (outputs.len == 0 or outputs.len > data.outputs.len) return error.OutputLimit;
+    const progress = @import("provider_progress.zig");
+    progress.show("02  Enumerating loaded images");
     mark(1, 0, "image list");
     try loadImages(bs);
     if (!providers) {
@@ -304,6 +306,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
     }
     for (outputs, 0..) |h, i| {
         for (outputs[0..i]) |other| if (h == other) return error.Duplicate;
+        progress.output(i);
         mark(3, i + 1, "graphics output");
         const o = &data.outputs[i];
         const index: u32 = @intCast(i + 1);
@@ -341,6 +344,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             for (entries[0..count]) |e| if (managing(e)) try edge(bs, e, index, 4, 0);
         }
     }
+    progress.show("04  PCI driver bindings");
     for (devices, 0..) |s, i| {
         mark(5, i + 1, "PCI binding");
         const rid = 1 + @as(u32, s.rid);
@@ -354,7 +358,10 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             if (child != 0 or (relevant and e.attributes != .by_child_controller)) try edge(bs, e, child, 1, rid);
         }
     }
-    if (providers) return providerFiles(bs);
+    if (providers) {
+        progress.show("05  Reading provider file IDs");
+        return providerFiles(bs);
+    }
     mark(6, 0, "EG2");
     if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
         defer bs.freePool(@ptrCast(handles.ptr)) catch {};

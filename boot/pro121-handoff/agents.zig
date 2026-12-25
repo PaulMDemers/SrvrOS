@@ -265,8 +265,10 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         } else {
             routes.trace(bs, devices, list, clients, get, compare) catch |err| {
                 if (!routes.decline(err)) return err;
+                @import("provider_progress.zig").show("SKIP  Provider lookup declined - PCI only");
             };
         }
+        @import("provider_progress.zig").show("06  Rechecking outputs and PCI clients");
         try routes.confirm(bs, list);
         routes.step = "client recheck";
     } else return error.NoGop;

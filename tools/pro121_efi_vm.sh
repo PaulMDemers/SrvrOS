@@ -179,6 +179,20 @@ if [[ $kernel == yes ]]; then
         if [[ $vector == providers_vector ]]; then
             dest=$dest/providers
             requirement=--require-providers
+            # The real producer must stop at PCI on foreign hardware.
+            # The synthetic path must then announce both outputs in order.
+            python3 - "$tmp/serial" <<'STEPS'
+import re, sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_bytes()
+seen = re.findall(rb'PRO STEP (\S+)|Pro EFI stopped - ([^\r\n]+)', raw)
+steps = [(step or reason).decode('ascii') for step, reason in seen]
+want = ['01', 'PCI inventory / ForeignDevice',
+        '01', '02', '03.1', '03.2', '04', '05', '06', '07', '08', '09']
+if steps != want:
+    raise SystemExit(f'Unexpected provider progress {steps!r}')
+print('PASS provider progress', *steps)
+STEPS
         elif [[ $vector == pci_vector ]]; then
             dest=$dest/pci
             requirement=--require-pci-only

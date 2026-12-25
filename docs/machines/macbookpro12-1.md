@@ -6531,3 +6531,14 @@ is installed. See `return.json` and `recheck.log`. Before another trial,
 distinguish EFI entry, image enumeration, output inspection, binding
 lookup and child loader handoff with visible stage markers. Keep the
 same protected reporting and return conditions.
+
+#### Locating the provider interruption · 2026-12-24
+
+From `aa1c83dcd`, checked against main `505f425fc` and Pro11,2 bringup
+`2ed55d9b3`, instrument the dedicated Pro12,1 EFI provider profile
+and its VM counterpart. Record the last visible step if there is no USB
+receipt. Use the existing EFI text console before the timed handoff.
+Keep console calls and delays outside the paired GPU surveys, exit
+callback and kernel. Preserve the existing one-shot return, release
+checks, refusal paths and hardware restrictions. A screen marker proves
+entry into a step only. Require a consistent saved receipt for attribution.
