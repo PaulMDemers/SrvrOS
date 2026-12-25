@@ -25,7 +25,10 @@ bytes, or `import` for a direct transfer. The default bundle extension is
 also produces v2. Give it a new output path and a publication directory; use
 `inspect-export` and `reconcile-export` after interruption. The
 [fresh installation workflow](disk-installation.md#restore-a-streaming-v2-bundle-into-a-fresh-image)
-restores a v2 bundle into a separately provisioned image.
+restores a v2 bundle into a separately provisioned image. Offline provisioning,
+used-image profile inspection and export require exFAT. When preparing a
+profile installation, specify `--exfat build/srvros.exfat --identity-bound`.
+The default ext4 installation does not support these offline operations.
 
 The [v2-only qualification](assets/evidence/portable-v2-only/manifest.json) verifies the graphical export of a
 small v2 bundle, interrupted import and chooser recovery, and reopening the

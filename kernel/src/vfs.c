@@ -893,8 +893,9 @@ bool vfs_register_readonly_file(const char *path,uint64_t size,const void *priva
 }
 
 bool vfs_register_readonly_symlink(const char *path,const char *target,uint64_t size) {
-    const struct vfs_metadata metadata={.mode=VFS_MODE_IFLNK|0777,.nlink=1};
     uint64_t flags=vfs_view_write_begin();
+    /* Native symlinks have no persisted VFS identity. */
+    const struct vfs_metadata metadata={.mode=VFS_MODE_IFLNK|0777,.nlink=1,.inode=allocate_inode(true)};
     bool ok=target && size && vfs_register_file_with_metadata_impl(
         path,size,target,NULL,NULL,&metadata,false,true);
     vfs_view_write_end(flags);

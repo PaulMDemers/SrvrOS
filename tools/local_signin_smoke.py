@@ -47,7 +47,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True):
+def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True, fs="exfat"):
     original = installation.identity_config
     original_esp = installation.ESP_MIB
     if mode not in ('local', 'desktop', 'recovery') or (mode == 'recovery') != (root_guid is not None):
@@ -57,15 +57,15 @@ def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True)
         # its ESP boots the actual target's system partition when transplanted.
         if mode == 'recovery':
             def recovery_config(_guid, *args, **kwargs):
-                return original(root_guid, auth='recovery')
+                return original(root_guid, auth='recovery', fs=fs)
             installation.identity_config = recovery_config
         # Older console fixtures use a compact ESP. The import proof also
         # exercises offline export, so it keeps the standard layout.
         if compact_esp:
             installation.ESP_MIB = 288
         plan = installation.prepare(stage, ROOT / 'build/kernel/srvros.elf',
-            ROOT / 'build/limine-binary/BOOTX64.EFI', volume or ROOT / 'build/srvros.exfat',
-            ROOT / 'build/userspace/init.elf', identity_bound=True,
+            ROOT / 'build/limine-binary/BOOTX64.EFI', init=ROOT / 'build/userspace/init.elf',
+            **{fs: volume or ROOT / ('build/srvros.' + fs)}, identity_bound=True,
             console_auth=(mode == 'local'), desktop_auth=(mode == 'desktop'))
         ready = installation.apply(stage)
     finally:
@@ -75,8 +75,8 @@ def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True)
         raise RuntimeError('installer plan does not contain the requested console-auth choice')
     if (plan.get('desktop_auth') is True) != (mode == 'desktop'):
         raise RuntimeError('installer plan does not contain the requested desktop-auth choice')
-    target_guid = root_guid or ready['gpt']['exfat_partition_guid']
-    expected = original(target_guid, auth=mode)
+    target_guid = root_guid or ready['gpt'][fs + '_partition_guid']
+    expected = original(target_guid, auth=mode, fs=fs)
     if plan.get('config', '').encode('ascii') != expected:
         raise RuntimeError('installer generated an unexpected identity-bound EFI configuration')
     if (stage / 'limine.conf').read_bytes() != expected:
@@ -252,7 +252,8 @@ def write_data(disk, offset, data):
 
 
 class VM:
-    def __init__(self, disk, out, label, args, mode):
+    def __init__(self, disk, out, label, args, mode, *, fs="exfat"):
+        self.fs = fs
         self.disk, self.out, self.label, self.args, self.mode = disk, out, label, args, mode
         self.output = bytearray(); self.cursor = 0
         self.extra_redactions = []
@@ -292,7 +293,7 @@ class VM:
                       'store-blocked': b'local-auth: sign-in unavailable. Restart in explicit recovery mode.',
                       'root-recovery': b'No fallback volume or repair was selected.'}
             self.wait(prompt[self.mode], self.args.boot_wait)
-            if self.mode != 'root-recovery' and b'installed-root: selected device=ahci0p2 format=exfat-v1 role=system' not in self.output:
+            if self.mode != 'root-recovery' and f'installed-root: selected device=ahci0p2 format={self.fs}-v1 role=system'.encode() not in self.output:
                 raise RuntimeError('installed identity-selected root missing')
             if self.mode == 'root-recovery' and b'installed-root: recovery reason=filesystem-recovery' not in self.output:
                 raise RuntimeError('strict sidecar refusal reason missing')

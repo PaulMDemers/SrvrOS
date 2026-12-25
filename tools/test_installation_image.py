@@ -47,6 +47,42 @@ class InstallationImageTests(unittest.TestCase):
     def prepare(self):
         return image.prepare(self.target, self.kernel, self.boot, self.exfat, self.init)
 
+    def test_default_ext4_and_recovery_refusals(self):
+        disk = self.root / 'build/srvros.ext4'
+        disk.parent.mkdir()
+        command = [sys.executable, str(Path(image.__file__).resolve()), 'prepare', str(self.target),
+                   '--kernel', str(self.kernel), '--bootx64', str(self.boot), '--init', str(self.init)]
+        # Minimal superblock fixture for the plan checks. QEMU exercises a real filesystem.
+        data = bytearray(65536)
+        struct.pack_into('<I', data, 1024 + 4, 64)
+        struct.pack_into('<HH', data, 1024 + 56, 0xef53, 1)
+        struct.pack_into('<III', data, 1024 + 92, 4, 0x42, 1)
+        struct.pack_into('<I', data, 1024 + 224, 8)
+        for offset, value in ((56, 0), (58, 2), (92, 0), (96, 0x46), (232, 1), (4, 63)):
+            bad = data.copy()
+            bad[1024 + offset] = value
+            disk.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                image.prepare(self.target, self.kernel, self.boot, init=self.init, ext4=disk)
+            self.assertFalse(self.target.exists())
+        data[1024 + 101] = 4  # metadata_csum
+        data[1024 + 373] = 1
+        disk.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            image.prepare(self.target, self.kernel, self.boot, init=self.init, ext4=disk)
+        struct.pack_into('<I', data, 2044, image.ext4_checksum(data[1024:2044]))
+        disk.write_bytes(data)
+        result = subprocess.run(command, cwd=self.root, capture_output=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan['selection']['format'], 'ext4-v1')
+        self.assertIn('srvros.root-format=ext4-v1', plan['config'])
+        self.assertIn(plan['gpt']['ext4_partition_guid'], plan['config'])
+        self.assertEqual(image.validate_plan(self.target)[0], plan)
+        for change in ({'selection': None}, {'version': 1},
+                       {'config': plan['config'].replace('ext4-v1', 'exfat-v1')}):
+            with self.assertRaises(ValueError):
+                image.validate_identity_plan(dict(plan, **change))
+
     def test_refuses_existing_target_and_source_alias(self):
         for target in (self.exfat, self.root):
             with self.assertRaises(FileExistsError):
@@ -280,11 +316,13 @@ class InstallationImageTests(unittest.TestCase):
 
     def test_recovery_config_cli_canonical_and_read_only(self):
         guid = str(uuid.uuid4())
-        expected = image.identity_config(guid, auth='recovery')
+        expected = image.identity_config(guid, auth='recovery', fs='ext4')
         before = sorted(self.root.iterdir())
         command = [sys.executable, str(Path(image.__file__).resolve()), 'console-recovery-config']
         proc = subprocess.run(command + [guid], capture_output=True, check=True)
         self.assertEqual(proc.stdout, expected)
+        legacy = subprocess.run(command + [guid, '--filesystem', 'exfat'], capture_output=True, check=True)
+        self.assertEqual(legacy.stdout, image.identity_config(guid, auth='recovery'))
         self.assertIn(b'srvros.auth=recovery', proc.stdout)
         self.assertEqual(proc.stdout.count(b'/srvros\n'), 1)
         self.assertEqual(sorted(self.root.iterdir()), before)
