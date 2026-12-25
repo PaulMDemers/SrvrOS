@@ -746,6 +746,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   for page ownership and rollback. With the Node images built, run
   `python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso`
   for a two-process physical memory and reclamation check.
+  Use `--node-debug` for the [M43 server debugger](node-port.md#server-debugging-in-srvr-code-m43).
+  It checks breakpoints, object expansion, stepping and HTTP totals in
+  guest JavaScript and TypeScript servers with both language servers active.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

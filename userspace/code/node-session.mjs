@@ -1,0 +1,128 @@
+// The editor owns the debuggee. Only accept the loopback endpoint emitted
+// by this child before any application code runs. Never forward its port.
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
+import { createInterface } from 'node:readline'
+import { geometry } from './tools.mjs'
+
+export function inspectorEndpoint (line) {
+  return /^Debugger listening on (ws:\/\/127\.0\.0\.1:\d+\/[a-f0-9-]+)$/.exec(line)?.[1]
+}
+
+export class NodeSession {
+  constructor (ui, debug, doc, update, test) {
+    this.ui = ui
+    this.debug = debug
+    this.doc = doc
+    this.update = update
+    this.test = test
+    this.kind = 'node'
+    this.title = 'Node  ' + doc.base
+    this.project = basename(doc.project)
+    this.lines = []
+    this.history = []
+    this.scroll = 0
+    this.running = true
+  }
+
+  page (up) {
+    const { rows } = geometry(this.ui.width, this.ui.height)
+    const offset = this.scroll + (up === null ? 0 : up ? rows : -rows)
+    this.scroll = Math.max(0, Math.min(this.history.length - rows, offset))
+    const end = this.history.length - this.scroll
+    this.lines = this.history.slice(Math.max(0, end - rows), end)
+    this.update(this)
+  }
+
+  log (line) {
+    this.history.push(line.slice(0, 512))
+    if (this.history.length > 500) this.history.shift()
+    this.page(null)
+    if (this.test) console.error('Node output', line.slice(0, 160))
+  }
+
+  stop () {
+    this.stopped = true
+    if (this.debug.target === this) this.debug.disconnect()
+    if (this.child && this.child.exitCode === null) this.child.kill('SIGKILL')
+    return this.closed
+  }
+
+  disconnected (message) {
+    clearTimeout(this.timer)
+    if (!this.stopped && message !== 'Node finished' && message !== 'Debugger disconnected') {
+      this.log(message)
+      this.stop()
+    }
+  }
+
+  async execute (program, args, inspect = false) {
+    const cwd = this.doc.project
+    const child = this.child = spawn(program, args, {
+      cwd, env: { ...process.env, PWD: cwd }, stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const closed = once(child, 'close')
+    if (inspect) {
+      this.timer = setTimeout(() => {
+        this.log('Timed out waiting for Node inspector')
+        this.stop()
+      }, 120000)
+    }
+    let attached = false
+    createInterface({ input: child.stdout }).on('line', line => this.log(line))
+    createInterface({ input: child.stderr }).on('line', line => {
+      const endpoint = inspect && !attached && inspectorEndpoint(line)
+      if (!endpoint) return this.log(line)
+      if (this.stopped) return
+      attached = true
+      clearTimeout(this.timer)
+      try {
+        this.debug.connect(cwd, { endpoint, target: this, test: this.test })
+      } catch (err) {
+        this.log(err.message)
+        this.stop()
+      }
+    })
+    const [code, signal] = await closed
+    this.child = undefined
+    return signal || code
+  }
+
+  async run () {
+    const { project, path, base } = this.doc
+    let entry = path
+    try {
+      if (/\.[cm]?ts$/.test(path)) {
+        const tool = 'node_modules/.bin/tsc'
+        const tsc = [project, process.cwd()].map(dir => join(dir, tool)).find(existsSync)
+        if (!tsc) throw new Error('Install TypeScript in the project or workspace')
+        this.output = mkdtempSync(join(project, '.srvr-code-'))
+        this.log('Compiling ' + base)
+        const code = await this.execute(tsc, ['--ignoreConfig', '--noCheck', '--target', 'es2022',
+          '--module', 'nodenext', '--rewriteRelativeImportExtensions', '--inlineSourceMap',
+          '--inlineSources', '--rootDir', project, '--outDir', this.output, path])
+        if (this.stopped) return
+        if (code !== 0) throw new Error('TypeScript exit ' + code)
+        entry = join(this.output, relative(project, path).replace(/ts$/, 'js'))
+        if (!existsSync(entry)) throw new Error('Missing TypeScript output for ' + base)
+      }
+      this.log('Starting ' + base)
+      const code = await this.execute(process.execPath, ['--inspect-brk=127.0.0.1:0', entry], true)
+      this.result = this.stopped ? 'Stopped' : 'exit ' + code
+    } catch (err) {
+      this.result = err.message
+      this.log(err.message)
+    } finally {
+      clearTimeout(this.timer)
+      if (this.debug.target === this) this.debug.disconnect('Node finished')
+      if (this.output) {
+        try { rmSync(this.output, { recursive: true, force: true }) } catch (err) { this.log(err.message) }
+      }
+      this.running = false
+      this.result ??= 'Stopped'
+      this.update(this, 'Node ' + base + ' ' + this.result)
+    }
+  }
+}

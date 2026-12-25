@@ -3,7 +3,7 @@ import { readFile, stat, readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 
 function included (entry) {
-  return (entry.isDirectory() || entry.isFile()) && !['.git', 'dist', 'node_modules'].includes(entry.name)
+  return (entry.isDirectory() || entry.isFile()) && !entry.name.startsWith('.srvr-code-') && !['.git', 'dist', 'node_modules'].includes(entry.name)
 }
 
 // Read one directory per expansion. Keep dependency trees, generated output

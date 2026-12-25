@@ -27,7 +27,12 @@ static int numeric(int family) {
     struct addrinfo *result = NULL;
     hints.ai_family = family;
     hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICHOST;
+    hints.ai_flags = AI_NUMERICSERV;
+    CHECK("numeric-service", getaddrinfo("localhost", "http", &hints, &result) == EAI_NONAME && !result);
+    CHECK("ephemeral-port", getaddrinfo("localhost", "0", &hints, &result) == 0 &&
+          result && ((const struct sockaddr_in *)result->ai_addr)->sin_port == 0);
+    freeaddrinfo(result);
+    hints.ai_flags |= AI_NUMERICHOST;
     CHECK("numeric-resolve", getaddrinfo("192.0.2.123", "443", &hints, &result) == 0);
     CHECK("numeric-shape", result && !result->ai_next && result->ai_family == AF_INET &&
           result->ai_socktype == SOCK_STREAM && result->ai_protocol == IPPROTO_TCP &&

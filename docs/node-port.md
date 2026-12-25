@@ -229,8 +229,8 @@ can change between runs. The earlier KVM run used a fixed guest port.
 The matched host checks include `test-net-lifetime`, `test-socket-calls`,
 `test-socket-try-io`, `test-net-query`, `test-dns-response`,
 `test-net-transfer` and `test-socket-aliases`. The port is still limited
-to IPv4 and plain HTTP in these checks. Resolving localhost does not
-enable local TCP loopback. File notifications can be coalesced or repeated.
+to IPv4 and plain HTTP in these checks. M43 later added TCP loopback for
+`127.0.0.1`. File notifications can be coalesced or repeated.
 
 ### Running the journal manually
 
@@ -3225,8 +3225,8 @@ python3 tools/node_code.py --silver --kvm --interactive --reopen \
 The [debugger](../userspace/code/debug.mjs) in the SrvrOS guest speaks the
 Chrome DevTools Protocol to the Vite application running in a dedicated
 Linux Chromium window. The editor, language servers, terminal, npm and
-Vite run in QEMU. This mode debugs client-side code. The SrvrOS Node
-binary still builds without the Node inspector.
+Vite run in QEMU. This mode debugs client-side code. M43 adds a separate
+[Node launch mode](#server-debugging-in-srvr-code-m43).
 
 Use a trusted project, a Linux Chromium binary and a matching chromedriver.
 The [runner](../tools/node_code_debug.py) starts a separate temporary
@@ -3467,6 +3467,72 @@ last byte of one page while a previous image is live, injects mapping
 failure, forks, retires the original process first and checks final
 frame reclamation. It verifies writable, partial and BSS pages stay
 private and that ownership flags never reach the page tables.
+
+## Server debugging in Srvr Code (M43)
+
+The full Node runtime now includes the native V8 inspector, Node protocol
+handlers and `node:inspector`. The [launcher](../userspace/code/node-session.mjs)
+starts the saved entry file in its package directory with
+`--inspect-brk=127.0.0.1:0`. It reads the assigned WebSocket URL from
+the new child's stderr. The [debugger](../userspace/code/debug.mjs)
+runs inside SrvrOS. No browser, host debugger or inspector port forward
+is required. Use trusted projects and guest processes. An inspector
+client can control the debuggee.
+
+On a newly staged disk, open a saved JS or TS server file. Set a breakpoint
+with F9 or the gutter and launch with Ctrl G. A hollow breakpoint fills when
+V8 binds a matching executable location. Node pauses on entry. The debugger
+steps over up to four unmapped TypeScript prologue statements on entry. Use Ctrl R to
+continue to the first breakpoint, or to pause running code.
+
+- Ctrl J steps over, F11 steps into and Ctrl U steps out.
+- Left and Right select mapped stack frames. Up and Down select variables.
+  Enter expands one level of own data properties without calling getters.
+- Ctrl D toggles output while running or after exit. Esc hides the output
+  panel. F12 detaches and Ctrl G stops a running child, including a detached one.
+  The debugger disconnects when Node reports it is waiting to exit.
+- Vite browser debugging and Node debugging share one session slot.
+
+The launcher runs JavaScript directly. For `.ts`, `.cts` and `.mts`, it uses
+the project or workspace TypeScript compiler with NodeNext modules, ES2022
+and inline source maps. This is a standalone emit with `--ignoreConfig`
+and `--noCheck`. It does not apply project-specific path aliases, copy
+assets or run a bundler. The language server handles diagnostics separately.
+Emitted files live in a temporary directory under the package and are
+removed on session exit. Breakpoints and stack frames use the original
+source lines. Scope is the launched process and mapped package files.
+Worker attachment and arbitrary remote targets are outside this workflow.
+
+Run the [HTTP exercises](../tools/node_code_server.py) with
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+Add `--from-workspace build/node-linux/m36/suite.ext2` to reuse a clean
+M36 seed. For manual use add `--interactive --workspace PATH` with a
+new disk path. The runner prints the two loopback HTTP URLs. Each example
+serves one request. Only the automated fixture session enables variable
+and child output tracing. Rebuild older editor disks from their seed to
+install the new debugger modules.
+
+### M43 verification
+
+The Linux cross-build used the pinned Node 24.16.0 source, the native
+inspector generators, the updated [resolver](../userspace/lib/include/netdb.h)
+and libc++ `bind.cpp`. Rebuild the SDK and kernel together for
+[TCP loopback](posix-supported-profile.md). The kernel host test in
+`make test-net-lifetime` connects two processes, checks listener scope,
+transfers data and checks that no frames reach the Ethernet sink.
+
+In KVM with 1,152 MiB and a copy of the M36 workspace, Silver launched
+Code with TypeScript and Oxlint. Both entries paused at line 1. Requests
+used `/?qty=6` and the inspector port stayed inside the guest.
+
+| Entry | Breakpoint and expanded object | Step over | Step out and HTTP 200 |
+| --- | --- | --- | --- |
+| `service.js` | Line 5, quantity 6 and price 75 | Line 6, subtotal 450 | Line 13, total 495 |
+| `checkout.ts` | Line 10, units 6 and price 80 | Line 11, amount 480 | Line 18, total 360 |
+
+Both children exited zero. The editor and desktop closed cleanly.
+The source files were unchanged, the emit directory was gone and the
+workspace passed e2fsck. Captures are in `build/node-linux/silver-captures`.
 
 ## Historical runtime notes
 

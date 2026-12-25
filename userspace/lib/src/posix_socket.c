@@ -38,6 +38,7 @@ struct posix_socket {
     int type;
     int protocol;
     uint16_t port;
+    int loopback;
     int listener_fd;
     uint32_t peer_ip;
     uint16_t peer_port;
@@ -830,6 +831,14 @@ int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
             return -1;
         }
     }
+    if (socket->type == SOCK_STREAM) {
+        uint32_t ip = sockaddr_ip_to_srv(in->sin_addr.s_addr);
+        if ((ip >> 24) == 127 && ip != INADDR_LOOPBACK) {
+            errno = EINVAL;
+            return -1;
+        }
+        socket->loopback = ip == INADDR_LOOPBACK;
+    }
     socket->port = port;
     return 0;
 }
@@ -865,13 +874,14 @@ int listen(int fd, int backlog) {
     uint64_t object_generation = socket_object_generations[socket - sockets];
     socket->connecting = 1;
     int ttl = socket->ipv4_ttl_preference;
-    long listener = ttl
-        ? ipv4_ttl_call(SRV_NET_TTL_LISTEN, socket->port, ttl, 0, 0)
+    int scoped = socket->loopback;
+    long listener = (ttl || scoped)
+        ? ipv4_ttl_call(scoped ? SRV_NET_TTL_LOOPBACK : SRV_NET_TTL_LISTEN, socket->port, ttl, 0, 0)
         : srv_net_listen(socket->port);
     if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
     socket->connecting = 0;
     if (listener < 0) {
-        if (ttl) return ipv4_ttl_result(listener);
+        if (ttl || scoped) return ipv4_ttl_result(listener);
         errno = EADDRINUSE;
         return -1;
     }
@@ -1171,6 +1181,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
             }
         } else {
             port = socket->port;
+            if (socket->loopback) ip = INADDR_LOOPBACK;
         }
         return fill_sockaddr(ip, port, addr, addrlen);
     }
@@ -2647,10 +2658,11 @@ int srv_getaddrinfo_trace(const char *node,
     if (trace) *trace = (struct srv_resolver_trace){0};
     uint16_t port = 0;
     struct in_addr address;
-    if (res == 0 || !parse_service(service, &port)) {
-        return EAI_SERVICE;
-    }
+    if (res == 0) return EAI_SERVICE;
     *res = 0;
+    if (!parse_service(service, &port)) {
+        return hints && (hints->ai_flags & AI_NUMERICSERV) ? EAI_NONAME : EAI_SERVICE;
+    }
     int numeric_only = hints != 0 && (hints->ai_flags & AI_NUMERICHOST);
     /* This resolver constructs only sockaddr_in results. A numeric caller
      * requesting another family must not get an IPv4 result or trigger DNS. */

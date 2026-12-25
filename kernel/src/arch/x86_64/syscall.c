@@ -3650,11 +3650,11 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
     }
 
     int64_t handle, fd;
-    if (op == SRV_NET_TTL_LISTEN) {
-        if (a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
+    if (op == SRV_NET_TTL_LISTEN || op == SRV_NET_TTL_LOOPBACK) {
+        if (a > UINT16_MAX || (!b && op == SRV_NET_TTL_LISTEN) || b > UINT8_MAX || c || d)
             return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
-        handle = net_listen_with_ttl((uint16_t)a, (uint8_t)b);
+        handle = net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
         fd = handle < 0 ? SRV_ERR_ADDRINUSE :
             process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
         if (handle >= 0 && fd < 0) net_close((uint64_t)handle);

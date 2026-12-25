@@ -724,7 +724,20 @@ IPv4 TCP listeners with port zero receive an available port in
 49152–60999 from the same allocator as outbound TCP connections. Selection
 takes place at `listen()`. Use `getsockname()` on the listening descriptor
 to retrieve the assigned port. The allocator skips existing listeners
-and active or closing connections. This does not add local TCP loopback.
+and active or closing connections.
+
+On the ordinary network worker, IPv4 TCP supports local connections
+to `127.0.0.1`. A listener bound to that address accepts local connections
+only. A wildcard listener also accepts local clients. The kernel uses a
+bounded queue of 32 segments feeding the TCP receive path and never sends
+these segments through the Ethernet driver. It rejects loopback addresses
+on incoming TCP frames. The listener and connection limits are shared
+with external traffic. This requires the network stack and worker to be
+running. Other 127/8 aliases, IPv6 and UDP loopback are outside this change.
+The libc wrapper requests a loopback listener through the scoped listen
+operation on the IPv4 TTL syscall. An older kernel rejects that operation.
+Use a matching kernel and SDK. The resolver accepts `AI_NUMERICSERV`
+and returns `EAI_NONAME` for a named service when this flag is set.
 
 Native TCP descriptors retain their existing sharing restrictions. On final
 close, remaining retransmission and FIN state survives creator exit under the

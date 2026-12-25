@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
+import { NodeSession } from './node-session.mjs'
 import { Debugger } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
@@ -34,7 +35,7 @@ class Document {
     const info = statSync(this.path)
     if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
     this.web = /^(tsconfig|jsconfig)(\..*)?\.json$/.test(this.base) ? 'jsonc' : webModes[extname(this.path).toLowerCase()]
-    this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' })[extname(this.path)]
+    this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.cjs': 'javascript', '.mjs': 'javascript', '.cts': 'typescript', '.mts': 'typescript', '.jsx': 'javascriptreact' })[extname(this.path)]
     this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
     if (this.saved.includes('\0')) throw new Error('Binary file')
     this.text = this.saved
@@ -119,9 +120,10 @@ let confirmExit = false
 let timer
 let generation = 0
 
+let nodeSession
 const debug = ui.debug = new Debugger(status => {
   if (debug.pause) ui.panel = { kind: 'debug' }
-  else if (ui.panel?.kind === 'debug') ui.panel = null
+  else if (ui.panel?.kind === 'debug') ui.panel = nodeSession?.running ? nodeSession : null
   paint(status)
 }, frame => {
   const doc = openFile(frame.file)
@@ -403,6 +405,11 @@ function selectItem (panel) {
 
 function panelKey (panel, usage, code, modifiers, char) {
   if (!panel.items) {
+    if (panel.kind === 'node') {
+      if (usage === 41) return showPanel(null, 'Ready')
+      if (usage === 75 || usage === 78) panel.page(usage === 75)
+      return
+    }
     if (usage === 41 && !panel.running) return showPanel(null, 'Ready')
     if ((modifiers & 0x22) && (usage === 75 || usage === 78)) panel.page(usage === 75)
     else panel.send(usage, code, modifiers)
@@ -432,7 +439,7 @@ function key (usage, code, modifiers) {
   const char = code >= 32 ? String.fromCodePoint(code) : ''
   generation++
   if (ctrl && usage === 20) {
-    if (!confirmExit && (docs.some(d => d.dirty) || task?.running || shell?.running)) {
+    if (!confirmExit && (docs.some(d => d.dirty) || task?.running || shell?.running || nodeSession?.running)) {
       confirmExit = true
       return showPanel(null, 'Ctrl Q again to discard edits and stop sessions')
     }
@@ -443,6 +450,16 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (ctrl && usage === 10) {
+    if (nodeSession?.running) return nodeSession.stop()
+    if (debug.ws || vite || changingServer) return paint('Stop Vite or detach the debugger first')
+    if (!/\.[cm]?[jt]s$/.test(doc.path) || /\.d\.[cm]?ts$/.test(doc.path)) return paint('Open a Node JS or TS entry file')
+    if (docs.some(d => d.project === doc.project && d.dirty)) return paint('Save project edits before debugging')
+    nodeSession = new NodeSession(ui, debug, doc, panelUpdate, trace && existsSync(join(import.meta.dirname, 'node-test')))
+    showPanel(nodeSession, 'Launching Node')
+    nodeSession.closed = nodeSession.run()
+    return
+  }
   if (usage === 69) {
     if (debug.ws) return debug.disconnect()
     if (!vite) return paint('Start Vite with F5 first')
@@ -465,6 +482,9 @@ function key (usage, code, modifiers) {
       return paint()
     }
     return
+  }
+  if (ctrl && usage === 7 && nodeSession) {
+    return showPanel(ui.panel === nodeSession ? null : nodeSession, 'Debug output')
   }
   if (debug.ws && ctrl && usage === 21) return debug.call('Debugger.pause').catch(report)
   if (usage === 61 || (ctrl && usage === 53)) {
@@ -538,6 +558,7 @@ function key (usage, code, modifiers) {
   } else if (usage === 58 || usage === 59) {
     return command(doc, usage === 58 ? 'hover' : 'fix').catch(report)
   } else if (usage === 62) {
+    if (nodeSession?.running) return paint('Stop Node with Ctrl G first')
     if (!changingServer) changingServer = toggle(doc).catch(report).finally(() => { changingServer = null })
     return
   } else if (usage === 65 && doc.issues.length) {
@@ -631,7 +652,7 @@ stopping = true
 clearTimeout(timer)
 clearTimeout(searchTimer)
 debug.disconnect()
-await Promise.all([shell?.close(), task?.close()])
+await Promise.all([shell?.close(), task?.close(), nodeSession?.running && nodeSession.stop()])
 await starting
 await changingServer
 if (vite) await stopVite()

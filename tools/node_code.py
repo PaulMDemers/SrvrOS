@@ -43,21 +43,24 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs']:
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs']:
         files[name] = Path('userspace/code') / name
     from node_code_web import bundle, vue_project, TABS
     files.update(bundle(args.build))
+    tabs = [MAIN, REACT] + (TABS if args.web else [])
+    commands = ['mkdir /code']
+    if args.node_debug:
+        from node_code_server import stage_server
+        tabs = stage_server(tmp, commands)
     if args.silver:
         config = tmp / 'project.json'
-        config.write_text(json.dumps({'files': [MAIN, REACT] + (TABS if args.web else []),
+        config.write_text(json.dumps({'files': tabs,
                                       'trace': True, 'compact': args.compact}))
         files['workspace.json'] = config
-    commands = ['mkdir /code']
     if args.web:
         vue_project(volume, tmp, args.build, commands)
-    if args.debug:
-        from node_code_debug import stage_client
-        stage_client(args, tmp, commands, files)
+    from node_code_debug import stage_client
+    stage_client(args, tmp, commands, files)
     for name, source in files.items():
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
@@ -316,6 +319,9 @@ def test(args):
             if args.chromium:
                 original[COMPONENT] = original[COMPONENT].replace(b'Get started', b'SrvrOS Get started', 1)
         args.display = 'gtk' if args.interactive else 'none'
+        if args.node_debug:
+            from node_code_server import run
+            return run(args, tmp, volume, image, captures, finish_editor)
         if args.debug:
             from node_code_debug import run
             return run(args, tmp, volume, image, captures, finish_editor)
@@ -373,6 +379,7 @@ if __name__ == '__main__':
                         help='verify full web tooling and executable sharing in 1152 MiB')
     parser.add_argument('--compact', action='store_true', help='stage Silver without the separate Oxlint process')
     parser.add_argument('--web', action='store_true', help='include Vue and exercise web language support')
+    parser.add_argument('--node-debug', action='store_true', help='debug local JS and TS HTTP services in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
     parser.add_argument('--interactive', action='store_true', help='drive the editor in a QEMU GTK window')
@@ -388,6 +395,8 @@ if __name__ == '__main__':
         parser.error('--compact needs a new Silver --web or --interactive disk')
     if options.web and (not options.silver or (options.debug and not options.interactive)):
         parser.error('--web requires --silver and runs separately from the automated debugger test')
+    if options.node_debug and (not options.silver or options.debug or options.web or options.compact):
+        parser.error('--node-debug requires full --silver and runs separately from --debug or --web')
     if options.debug and (not options.silver or not options.chromium):
         parser.error('--debug requires --silver and --chromium')
     if options.interactive and not options.workspace:

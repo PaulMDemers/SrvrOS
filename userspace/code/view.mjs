@@ -56,7 +56,7 @@ export function view (ui) {
   text(23, 13, '<>', 0x0d2330)
   text(60, 10, 'Srvr Code', ink, 2)
   label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - (w >= 950 ? 658 : 470)) / 10)), search === null ? dim : teal)
-  if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.ws ? 'DEBUGGING' : 'F12   Debug', paused ? gold : debug?.ws ? teal : dim)
+  if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.target ? 'NODE DEBUG' : debug?.ws ? 'DEBUGGING' : 'Ctrl G   Node', paused ? gold : debug?.ws ? teal : dim)
   const modes = doc.web ? [doc.web === 'vue' ? 'Vue SFC' : doc.web.toUpperCase()] : ui.compact ? ['TypeScript'] : ['TypeScript', 'Oxlint']
   for (const [i, name] of modes.entries()) {
     const sx = w - 230 + 131 * i
@@ -216,7 +216,7 @@ export function view (ui) {
       if (pane.running && pane.y < rows && pane.x < columns) rect(18 + pane.x * 10, top + 43 + pane.y * 22, 2, 19, teal)
     }
     rect(0, h - 34, w, 34, 0x184a50)
-    label(16, h - 28, pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
+    label(16, h - 28, pane.kind === 'node' ? 'Ctrl G   Stop or restart     Ctrl D   Toggle output     Esc   Hide     Page Up / Down   History' : pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
       (pane.kind === 'shell' ? 'F4' : 'F7') + '   Hide      Ctrl C   Interrupt      Shift Page Up / Down   History', 0xd6fff7)
   }
   if (popup) {

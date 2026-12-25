@@ -785,11 +785,41 @@ static void ephemeral_listeners(void) {
     assert(allocate_tcp_port() == port);
 }
 
+static void loopback_listener(void) {
+    reset();
+    local_ip = 0x0a00020f;
+    uint64_t listener = net_listen_scoped(0, 0, true);
+    uint32_t ip;
+    uint16_t port;
+    assert((int64_t)listener > 0 && !net_sockname(listener, &ip, &port));
+    assert(ip == TCP_LOOPBACK && port && net_listen(port) < 0);
+    assert(!alloc_connection(port, 0x0a000202, 50001, local_mac));
+    caller = child();
+    uint64_t client = net_connect_try(TCP_LOOPBACK, port);
+    assert((int64_t)client > 0);
+    drain_local_tcp();
+    caller = creator();
+    uint64_t peer = net_accept(listener, NULL, 0, NULL, true);
+    assert((int64_t)peer > 0 && !net_sockname(peer, &ip, &port) && ip == TCP_LOOPBACK);
+    assert(net_respond(peer, "local", 5, true) == 5);
+    drain_local_tcp();
+    caller = child();
+    char data[5];
+    assert(net_read(client, data, 5, true) == 5 && !memcmp(data, "local", 5));
+    assert(!net_close(client));
+    drain_local_tcp();
+    caller = creator();
+    assert(net_read(peer, data, 1, true) == 0);
+    assert(!net_close(peer) && !net_close(listener));
+    drain_local_tcp();
+    assert(!frames && !local_count);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"close")) final_close(false);
     else if(!strcmp(argv[1],"pending")) final_close(true);
-    else if(!strcmp(argv[1],"ephemeral")) ephemeral_listeners();
+    else if(!strcmp(argv[1],"ephemeral")) { ephemeral_listeners(); loopback_listener(); }
     else if(!strcmp(argv[1],"inherited")) inherited_connection();
     else if(!strcmp(argv[1],"backlog")) inherited_backlog();
     else if(!strcmp(argv[1],"abort")) abort_controls();

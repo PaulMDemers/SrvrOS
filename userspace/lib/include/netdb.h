@@ -6,6 +6,7 @@
 #define AI_PASSIVE 0x01
 #define AI_NUMERICHOST 0x04
 #define AI_ADDRCONFIG 0x20
+#define AI_NUMERICSERV 0x400
 #define EAI_AGAIN -3
 #define EAI_FAIL -4
 #define EAI_FAMILY -6

@@ -84,7 +84,10 @@ _Static_assert(TCP_SEGMENT_PAYLOAD_MAX <= SRV_SOCKET_TCP_TRY_COPY_MAX, "TCP send
 #define NET_HANDLE_MASK 0xf000000000000000ull
 #define NET_HANDLE_VALUE_MASK 0x0fffffffffffffffull
 
+#define TCP_LOOPBACK 0x7f000001u
+
 struct net_listener {
+    bool loopback;
     bool used;
     uint64_t id;
     uint32_t refs;
@@ -1441,7 +1444,7 @@ static struct tcp_connection *alloc_connection(uint16_t local_port,
     uint16_t remote_port,
     const uint8_t *remote_mac) {
     struct net_listener *listener = find_listener_for_port(local_port);
-    if (listener == 0) {
+    if (!listener || (listener->loopback && remote_ip != TCP_LOOPBACK)) {
         return 0;
     }
 
@@ -1791,6 +1794,41 @@ static uint32_t tcp_receive_advance(uint8_t flags, uint16_t payload_length) {
     return advance;
 }
 
+/* Local sends use the regular TCP receive path, but never the NIC. Queue
+ * them so ACKs cannot recurse into a sender before it publishes sequence
+ * numbers and transmit history. A full ring applies transport backpressure. */
+#define TCP_LOCAL_SLOTS 32
+struct local_segment {
+    uint16_t length;
+    uint8_t bytes[ETH_HEADER_SIZE + 20 + 1500];
+};
+static struct local_segment local_segments[TCP_LOCAL_SLOTS];
+static unsigned local_head, local_count;
+
+static bool transmit_tcp(const uint8_t *mac, uint32_t dst, uint8_t *segment,
+                         uint16_t length, uint8_t ttl) {
+    if (dst != TCP_LOOPBACK) {
+        write_be16(segment + 16, tcp_checksum(local_ip, dst, segment, length));
+        return send_ipv4_packet_from(mac, local_ip_bytes, dst, IP_PROTO_TCP, segment, length, ttl);
+    }
+    uint64_t flags = bounded_connection_lock();
+    if (local_count == TCP_LOCAL_SLOTS || length > 1500) {
+        bounded_connection_unlock(flags);
+        return false;
+    }
+    struct local_segment *slot = &local_segments[(local_head + local_count) % TCP_LOCAL_SLOTS];
+    uint8_t *ip = slot->bytes + ETH_HEADER_SIZE;
+    write_be32(ip + 12, TCP_LOOPBACK);
+    write_be32(ip + 16, TCP_LOOPBACK);
+    write_be16(segment + 16, tcp_checksum(TCP_LOOPBACK, dst, segment, length));
+    copy_bytes(ip + 20, segment, length);
+    slot->length = length;
+    local_count++;
+    net_request_poll();
+    bounded_connection_unlock(flags);
+    return true;
+}
+
 static bool send_tcp_segment_at(struct tcp_connection *connection,
     uint16_t local_port,
     uint32_t seq,
@@ -1823,10 +1861,8 @@ static bool send_tcp_segment_at(struct tcp_connection *connection,
     if (payload_length != 0) {
         copy_bytes(segment + header_length, payload, payload_length);
     }
-    write_be16(segment + 16, tcp_checksum(local_ip, connection->remote_ip, segment, tcp_length));
-
-    if (!send_ipv4_packet_from(connection->remote_mac, local_ip_bytes, connection->remote_ip,
-            IP_PROTO_TCP, segment, tcp_length, connection->ipv4_ttl)) {
+    if (!transmit_tcp(connection->remote_mac, connection->remote_ip,
+            segment, tcp_length, connection->ipv4_ttl)) {
         return false;
     }
 
@@ -1875,17 +1911,17 @@ static bool send_tcp_segment(struct tcp_connection *connection,
     uint8_t flags,
     const uint8_t *payload,
     uint16_t payload_length) {
+    bool local = connection->remote_ip == TCP_LOOPBACK;
+    uint64_t irq = local ? bounded_connection_lock() : 0;
     uint32_t seq = connection->local_seq;
-    if (!tcp_tx_has_space(connection, flags, payload_length)) {
-        return false;
+    bool sent = tcp_tx_has_space(connection, flags, payload_length) &&
+        send_tcp_segment_at(connection, local_port, seq, flags, payload, payload_length);
+    if (sent) {
+        tcp_record_tx(connection, local_port, seq, flags, payload, payload_length);
+        connection->local_seq += tcp_sequence_advance(flags, payload_length);
     }
-    if (!send_tcp_segment_at(connection, local_port, seq, flags, payload, payload_length)) {
-        return false;
-    }
-
-    tcp_record_tx(connection, local_port, seq, flags, payload, payload_length);
-    connection->local_seq += tcp_sequence_advance(flags, payload_length);
-    return true;
+    if (local) bounded_connection_unlock(irq);
+    return sent;
 }
 
 static void send_tcp_reset(const uint8_t *dst_mac,
@@ -1919,9 +1955,7 @@ static void send_tcp_reset(const uint8_t *dst_mac,
     write_be16(segment + 14, 0);
     write_be16(segment + 16, 0);
     write_be16(segment + 18, 0);
-    write_be16(segment + 16, tcp_checksum(local_ip, dst_ip, segment, sizeof(segment)));
-
-    (void)send_ipv4_packet(dst_mac, dst_ip, IP_PROTO_TCP, segment, sizeof(segment));
+    (void)transmit_tcp(dst_mac, dst_ip, segment, sizeof(segment), 0);
 }
 
 static void close_connection(struct tcp_connection *connection) {
@@ -2666,6 +2700,8 @@ static void handle_ipv4(const uint8_t *frame, uint16_t length) {
     if (ip[9] == IP_PROTO_ICMP) {
         handle_icmp(frame, length, ip, header_length, payload_length, src_ip);
     } else if (ip[9] == IP_PROTO_TCP) {
+        /* Only the in-kernel queue may supply local TCP endpoints. */
+        if ((src_ip >> 24) == 127 || (ip[16] == 127)) return;
         /* The ordinary RX worker is preemptible. Match the socket reader's
          * IRQ exclusion across compaction, wakeup and sequence publication.
          * Cover one TCP segment, leaving the driver poll outside this scope. */
@@ -2777,6 +2813,22 @@ static bool resident_quiet(void) {
         bounded_connection.quiet() && probe_worker_table_empty();
 }
 
+static void drain_local_tcp(void) {
+    for (unsigned i = 0; i < TCP_LOCAL_SLOTS; i++) {
+        uint64_t flags = bounded_connection_lock();
+        if (!local_count) {
+            bounded_connection_unlock(flags);
+            break;
+        }
+        struct local_segment *slot = &local_segments[local_head];
+        handle_tcp(slot->bytes, ETH_HEADER_SIZE + 20 + slot->length,
+                   slot->bytes + ETH_HEADER_SIZE, 20, slot->length, TCP_LOOPBACK);
+        local_head = (local_head + 1) % TCP_LOCAL_SLOTS;
+        local_count--;
+        bounded_connection_unlock(flags);
+    }
+}
+
 static void net_worker(void *arg) {
     (void)arg;
 
@@ -2786,6 +2838,7 @@ static void net_worker(void *arg) {
             continue;
         }
         uint64_t generation=rx_signal_generation;
+        drain_local_tcp();
         uint64_t received;
         bool quiet=false;
         if(normal_worker_connection) {
@@ -4554,7 +4607,7 @@ int64_t net_list(uint64_t index, struct srv_net_info *info) {
             info->pid = listener->owner != 0 ? process_pid(listener->owner) : 0;
             info->rx_queued = listener_pending_count(listener->port);
             info->rx_capacity = NET_PENDING_REQUESTS;
-            info->local_ip = local_ip;
+            info->local_ip = listener->loopback ? TCP_LOOPBACK : local_ip;
             info->local_port = listener->port;
             copy_state_name(info->state_name, sizeof(info->state_name), "LISTEN");
             return (int64_t)(slot + 1);
@@ -4578,7 +4631,7 @@ int64_t net_list(uint64_t index, struct srv_net_info *info) {
             info->tx_available = tcp_tx_available_payload(connection);
             info->close_deadline = connection->close_deadline;
             info->last_activity_tick = connection->last_activity_tick;
-            info->local_ip = local_ip;
+            info->local_ip = connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
             info->remote_ip = connection->remote_ip;
             info->local_port = connection->local_port;
             info->remote_port = connection->remote_port;
@@ -4758,7 +4811,7 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
     return -1;
 }
 
-int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
+int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
     /* An independent listener would outlive the user-controlled connection
      * and prevent probe_worker_table_empty() at disconnect. This policy
      * also holds during the gap between connection generations. */
@@ -4780,7 +4833,7 @@ int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
 
     for (uint64_t i = 0; i < NET_LISTENERS; i++) {
         if (listeners[i].used && listeners[i].port == port) {
-            if (listeners[i].owner != owner) {
+            if (listeners[i].owner != owner || listeners[i].loopback != loopback) {
                 return -1;
             }
             /* A configured open cannot change an already shared listener. */
@@ -4803,6 +4856,7 @@ int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
             listeners[i].owner = owner;
             listeners[i].port = port;
             listeners[i].ipv4_ttl = ttl;
+            listeners[i].loopback = loopback;
             if (next_listener_id == 0) {
                 next_listener_id = 1;
             }
@@ -4811,6 +4865,10 @@ int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
     }
 
     return -1;
+}
+
+int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
+    return net_listen_scoped(port, ttl, false);
 }
 
 int64_t net_listen(uint16_t port) {
@@ -5028,7 +5086,7 @@ int64_t net_sockname(uint64_t handle, uint32_t *ip_out, uint16_t *port_out) {
         if (listener == 0) {
             return -1;
         }
-        *ip_out = local_ip;
+        *ip_out = listener->loopback ? TCP_LOOPBACK : local_ip;
         *port_out = listener->port;
         return 0;
     }
@@ -5038,7 +5096,7 @@ int64_t net_sockname(uint64_t handle, uint32_t *ip_out, uint16_t *port_out) {
         if (connection == 0) {
             return -1;
         }
-        *ip_out = local_ip;
+        *ip_out = connection->remote_ip == TCP_LOOPBACK ? TCP_LOOPBACK : local_ip;
         *port_out = connection->local_port;
         return 0;
     }
@@ -5168,7 +5226,9 @@ int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
 
     uint8_t remote_mac[6];
     /* Do not even allocate a client port before cache-only route admission. */
-    if (!arp_cache_lookup(route_next_hop(remote_ip), remote_mac)) return SRV_ERR_AGAIN;
+    if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
+    if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
+    else if (!arp_cache_lookup(route_next_hop(remote_ip), remote_mac)) return SRV_ERR_AGAIN;
     struct tcp_connection *connection = alloc_client_connection(remote_ip, remote_port, remote_mac);
     if (!connection) return -1;
     uint64_t id = connection->id;
@@ -5185,7 +5245,9 @@ int64_t net_connect_with_ttl(uint32_t remote_ip, uint16_t remote_port, bool nonb
     }
 
     uint8_t remote_mac[6];
-    if (!resolve_route_mac(remote_ip, remote_mac)) {
+    if ((remote_ip >> 24) == 127 && remote_ip != TCP_LOOPBACK) return -1;
+    if (remote_ip == TCP_LOOPBACK) clear_bytes(remote_mac, sizeof(remote_mac));
+    else if (!resolve_route_mac(remote_ip, remote_mac)) {
         return -1;
     }
 

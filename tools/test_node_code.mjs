@@ -213,3 +213,34 @@ test('debug panel hit testing tracks scrolled frames and variables', () => {
   assert.deepEqual(hit(ui, 640, top + 43), { variable: 17 - rows })
   assert.equal(hit(ui, 640, top + 4), undefined)
 })
+
+test('Node accepts the launched inspector loopback banner and maps only project scripts', async () => {
+  const { inspectorEndpoint } = await import('../userspace/code/node-session.mjs')
+  const { nodeFile } = await import('../userspace/code/debug.mjs')
+  const endpoint = 'ws://127.0.0.1:41423/186fb058-9102-4964-953c-fcff026ff26a'
+  assert.equal(inspectorEndpoint('Debugger listening on ' + endpoint), endpoint)
+  assert.equal(inspectorEndpoint('Debugger listening on ws://localhost:41423/abc'), undefined)
+  assert.equal(inspectorEndpoint('log Debugger listening on ' + endpoint), undefined)
+  const project = '/vol/demo'
+  assert.equal(nodeFile(project, 'file:///vol/demo/server.cjs'), '/vol/demo/server.cjs')
+  assert.equal(nodeFile(project, 'node:fs'), undefined)
+  assert.equal(nodeFile(project, 'file:///vol/demo/node_modules/pkg/index.js'), undefined)
+  assert.equal(nodeFile(project, 'file:///vol/demo2/test.js'), undefined)
+  const output = project + '/.srvr-code-123'
+  const compiled = source => nodeFile(project, 'file://' + output + '/server.js',
+    'data:application/json;base64,' + Buffer.from(JSON.stringify({ sources: [source] })).toString('base64'), output)
+  assert.equal(compiled('../server.ts'), '/vol/demo/server.ts')
+  assert.equal(compiled('../../server.ts'), undefined)
+})
+
+test('Node waits for exit notification and drops the inspector before child cleanup', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const events = []
+  debug.target = { disconnected: message => events.push(message) }
+  debug.ws = { readyState: 1, send: text => events.push(JSON.parse(text).method), close: () => events.push('closed') }
+  await debug.message({ method: 'NodeRuntime.waitingForDisconnect' })
+  assert.deepEqual(events, ['Debugger.disable', 'closed', 'Node finished'])
+  assert.equal(debug.target, undefined)
+  assert.equal(debug.ws, null)
+})
