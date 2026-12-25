@@ -27,7 +27,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -37,7 +37,7 @@ def decode(log, agents, vm):
         return dict(zip(keys, map(int, m.groups())))
 
     s = row('routes', 'version efi kernel outputs loaded images links grants')
-    check(s['version'] == 2 and not s['grants'] and 1 <= s['loaded'] <= 512
+    check(s['version'] == 2 and not s['grants'] and s['loaded'] <= 512
           and 0 < s['kernel'] <= 128 and s['efi'] == agents['summary']['checked']
           and 0 < s['outputs'] <= 4 and s['outputs'] == agents['summary']['gops']
           and s['images'] <= 16 and s['links'] <= 48, 'inconsistent route header')
@@ -65,6 +65,20 @@ def decode(log, agents, vm):
     missing = sorted(kernel.keys()-efi.keys())
     changed = sorted(k for k in efi.keys() & kernel.keys()
                      if any(efi[k][field] != kernel[k][field] for field in ('id', 'cr')))
+
+    if not s['loaded']:
+        failure = row('route-refused', 'stage item reason grants')
+        stage, item, reason, grants = failure.values()
+        phases = (None, 'loaded image', 'PCI path', 'GOP', 'GOP path', 'PCI binding', 'EG2')
+        reasons = (None, 'missing image', 'invalid range', 'unsupported path', 'binding mismatch',
+                   'link or image capacity', 'access denied', 'client lookup', 'missing GOP')
+        limits = (0, 512, s['efi'], s['outputs'], s['outputs'], s['efi'], 16)
+        check(0 < stage < len(phases) and item <= limits[stage] and (item or stage in (1, 6))
+              and 0 < reason < len(reasons) and not (lines or grants or s['images'] or s['links']),
+              'invalid PCI-only observation')
+        return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
+                    outputs=[], images={}, links=[], loaded_count=0,
+                    refusal=dict(code=[stage, item, reason], stage=phases[stage], item=item, reason=reasons[reason]))
 
     def ref(n):
         if not n:

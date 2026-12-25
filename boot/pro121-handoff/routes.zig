@@ -47,12 +47,52 @@ const Routes = extern struct {
     outputs: [4]Output,
     image: [16]Image,
     links: [48]Edge,
+    stage: u32 = 0,
+    item: u32 = 0,
+    reason: u32 = 0,
 };
 comptime {
-    if (@sizeOf(Routes) != 3600) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3612) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
+pub var step: []const u8 = "PCI inventory";
+var phase: u32 = 0;
+var index_in_phase: u32 = 0;
+fn mark(stage: u32, item: usize, name: []const u8) void {
+    step = name;
+    phase = stage;
+    index_in_phase = @intCast(item);
+}
+
+// Only optional metadata lookup failures qualify for a PCI-only receipt.
+// Never downgrade a drift, duplicate, privileged operation, release failure,
+// invalid client snapshot or resource error. Discard every partial link.
+pub fn decline(err: anyerror) bool {
+    const reason: u32 = switch (err) {
+        error.NoImages, error.Image => 1,
+        error.ImageOverflow => 2,
+        error.PathLimit, error.PathSize, error.End, error.PciNode, error.AdrNode => 3,
+        error.Binding => 4,
+        error.ImageLimit, error.EdgeLimit => 5,
+        error.AccessDenied => 6,
+        error.Information => 7,
+        error.Gop => 8,
+        else => return false,
+    };
+    if (phase == 0 or phase > 6) return false;
+    data.loaded = 0;
+    data.images = 0;
+    data.edges = 0;
+    @memset(std.mem.asBytes(&data.outputs), 0);
+    @memset(std.mem.asBytes(&data.image), 0);
+    @memset(std.mem.asBytes(&data.links), 0);
+    data.stage = phase;
+    data.item = index_in_phase;
+    data.reason = reason;
+    return true;
+}
 pub fn reset() void {
+    mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
     data.magic = 0x32524750;
     refs = @splat(null);
@@ -103,7 +143,7 @@ const Path = struct {
         self.* = .{};
         const path = (try bs.openProtocol(DP, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return false;
         const result = self.parse(@ptrCast(path));
-        try bs.closeProtocol(h, DP, efi.handle, null);
+        bs.closeProtocol(h, DP, efi.handle, null) catch return error.ReleaseFailed;
         try result;
         return self.len != 0;
     }
@@ -120,6 +160,7 @@ fn loadImages(bs: *Services) !void {
     defer bs.freePool(@ptrCast(list.ptr)) catch {};
     if (list.len == 0 or list.len > ranges.len) return error.Limit;
     for (list, 0..) |h, i| {
+        mark(1, i + 1, "loaded image");
         for (list[0..i]) |old| if (h == old) return error.Duplicate;
         const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Image;
         const base = @intFromPtr(p.image_base);
@@ -132,7 +173,7 @@ fn loadImages(bs: *Services) !void {
                 file = file_path.file;
             } else |_| {}
         }
-        try bs.closeProtocol(h, Loaded, efi.handle, null);
+        bs.closeProtocol(h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
         if (size > std.math.maxInt(usize) - base) return error.ImageOverflow;
         ranges[i] = .{ .h = h, .base = base, .size = size, .file = file };
     }
@@ -167,7 +208,7 @@ fn agent(bs: *Services, h: Handle) !u32 {
     const match = binding.binding == h;
     const version = binding.version;
     const image = binding.image;
-    try bs.closeProtocol(h, DriverBinding, efi.handle, null);
+    bs.closeProtocol(h, DriverBinding, efi.handle, null) catch return error.ReleaseFailed;
     if (!match) return error.Binding;
     const n = try identify(image);
     const ref = &data.image[n - 1];
@@ -209,7 +250,7 @@ fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
         if (m.frame_buffer_base == 0xb0000000 and m.frame_buffer_size >= 2560 * 1600 * 4) o.flags |= 4;
         if (m.frame_buffer_size > 0) o.flags |= 32;
     }
-    try bs.closeProtocol(h, Gop, efi.handle, null);
+    bs.closeProtocol(h, Gop, efi.handle, null) catch return error.ReleaseFailed;
     for (ptrs, 0..) |ptr, i| o.methods[i] = try method(ptr);
 }
 
@@ -218,10 +259,15 @@ fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
 // Encoded RIDs are one-based so that 00:00.0 is distinct from unknown.
 pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
     if (outputs.len == 0 or outputs.len > data.outputs.len) return error.OutputLimit;
+    mark(1, 0, "image list");
     try loadImages(bs);
-    for (devices, 0..) |s, i| _ = try paths[i].read(bs, s.handle);
+    for (devices, 0..) |s, i| {
+        mark(2, i + 1, "PCI device path");
+        _ = try paths[i].read(bs, s.handle);
+    }
     for (outputs, 0..) |h, i| {
         for (outputs[0..i]) |other| if (h == other) return error.Duplicate;
+        mark(3, i + 1, "graphics output");
         const o = &data.outputs[i];
         const index: u32 = @intCast(i + 1);
         if (h == efi.system_table.console_out_handle) o.flags |= 1;
@@ -229,9 +275,10 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             o.handle_rid = 1 + @as(u32, s.rid);
         };
         const n = try get(bs, h, &Gop.guid, &entries);
-        try inspectGop(bs, h, o);
-        const m = try get(bs, h, &Gop.guid, &post);
+        const inspection = inspectGop(bs, h, o);
+        const m = get(bs, h, &Gop.guid, &post) catch return error.Recheck;
         const stats = try compare(entries[0..n], post[0..m], efi.handle);
+        try inspection;
         o.entries = stats.entries;
         o.modes = stats.modes;
         for (entries[0..n]) |e| {
@@ -239,6 +286,8 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             o.managers += 1;
             try edge(bs, e, index, 2, 0);
         }
+        mark(4, i + 1, "output path");
+        if (@hasDecl(@import("root"), "simulate_path_failure") and i == 0) return error.End;
         if (try output_path.read(bs, h)) {
             o.flags |= 2;
             o.nodes = output_path.nodes;
@@ -249,12 +298,13 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             }
             matchPath(o, &output_path, devices);
             const count = try get(bs, h, &DP.guid, &entries);
-            const after = try get(bs, h, &DP.guid, &post);
+            const after = get(bs, h, &DP.guid, &post) catch return error.Recheck;
             _ = try compare(entries[0..count], post[0..after], efi.handle);
             for (entries[0..count]) |e| if (managing(e)) try edge(bs, e, index, 4, 0);
         }
     }
     for (devices, 0..) |s, i| {
+        mark(5, i + 1, "PCI binding");
         const rid = 1 + @as(u32, s.rid);
         var relevant = s.rid == 16 or s.rid == 24 or s.rid == 216;
         for (data.outputs[0..outputs.len]) |o| {
@@ -263,20 +313,21 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
         for (clients(s)) |e| {
             if (!managing(e)) continue;
             const child = if (e.attributes == .by_child_controller) outputIndex(outputs, e.controller_handle) else 0;
-            if (@intFromEnum(e.attributes) & 16 != 0) data.devices[i].drivers += 1;
             if (child != 0 or (relevant and e.attributes != .by_child_controller)) try edge(bs, e, child, 1, rid);
         }
     }
+    mark(6, 0, "EG2");
     if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
         defer bs.freePool(@ptrCast(handles.ptr)) catch {};
         if (handles.len > 16) return error.Limit;
-        for (handles) |h| {
+        for (handles, 0..) |h, i| {
+            mark(6, i + 1, "EG2 binding");
             var rid: u32 = 0;
             for (devices) |s| if (s.handle == h) {
                 rid = 1 + @as(u32, s.rid);
             };
             const n = try get(bs, h, &eg2, &entries);
-            const m = try get(bs, h, &eg2, &post);
+            const m = get(bs, h, &eg2, &post) catch return error.Recheck;
             _ = try compare(entries[0..n], post[0..m], efi.handle);
             for (entries[0..n]) |e| {
                 if (!managing(e)) continue;
@@ -285,6 +336,12 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             }
         }
     }
+}
+pub fn countDriver(i: usize) void {
+    data.devices[i].drivers += 1;
+}
+pub fn confirm(bs: *Services, outputs: []const Handle) !void {
+    mark(0, 0, "output list recheck");
     const again = (try bs.locateHandleBuffer(.{ .by_protocol = &Gop.guid })) orelse return error.NoGop;
     defer bs.freePool(@ptrCast(again.ptr)) catch {};
     if (!std.mem.eql(Handle, outputs, again)) return error.Drift;
@@ -321,4 +378,22 @@ test "only unique loaded image ranges produce an owner" {
     try std.testing.expect(try method(4352) == 0);
     try std.testing.expect(try method(4608) == 0);
     try std.testing.expect(try method(4095) == 0);
+}
+
+test "PCI-only result erases partial claims and cannot hide unsafe failures" {
+    reset();
+    inventory(0, 16, 0x162b8086, 0);
+    countDriver(0);
+    mark(4, 1, "output path");
+    data.images = 1;
+    data.image[0].flags = 3;
+    data.outputs[0].methods[0] = 1;
+    data.loaded = 3;
+    data.edges = 1;
+    data.links[0].image = 1;
+    inline for (.{ error.ReleaseFailed, error.Drift, error.Duplicate, error.NoAgent, error.Limit, error.OutOfResources, error.UnexpectedClient }) |err| try std.testing.expect(!decline(err));
+    try std.testing.expect(decline(error.End));
+    try std.testing.expect(data.devices[0].drivers == 1 and data.devices[0].rid == 16 and data.stage == 4 and data.item == 1 and data.reason == 3);
+    try std.testing.expect(data.images == 0 and data.loaded == 0 and data.edges == 0);
+    inline for (.{ "outputs", "links", "image" }) |field| try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&@field(data, field)), 0));
 }

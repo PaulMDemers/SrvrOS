@@ -20,6 +20,11 @@ static void print_routes(void) {
             ((uint64_t)d->device_id<<16)|d->vendor_id,
             ((uint64_t)d->class_code<<24)|(d->subclass<<16)|(d->prog_if<<8)|d->revision);
     }
+    if(routes.stage) {
+        console_printf("pro121-route-refused: stage=%u item=%u reason=%u grants=0\n",
+            (uint64_t)routes.stage,(uint64_t)routes.item,(uint64_t)routes.reason);
+        return;
+    }
     for(unsigned i=0;i<original.gops;i++) {
         const struct route_output *o=&routes.out[i];
         console_printf("pro121-gop: index=%u flags=%u nodes=%u pci=%u adr=%u path=%u handle=%u entries=%u modes=%u managers=%u query=%u set=%u blt=%u\n",

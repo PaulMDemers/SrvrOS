@@ -17,8 +17,9 @@ struct route_report {
     struct route_output out[4];
     struct route_image image[16];
     struct route_link link[48];
+    uint32_t stage,item,reason;
 };
-_Static_assert(sizeof(struct route_report)==3600,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3612,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -31,13 +32,26 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     if(!a->checked || a->checked>128 || !a->gops || a->gops>4 ||
-       r->magic!=0x32524750 || !r->loaded || r->loaded>512 || r->images>16 || r->edges>48)return false;
+       r->magic!=0x32524750 || r->loaded>512 || r->images>16 || r->edges>48)return false;
     for(unsigned i=0;i<a->checked;i++) {
         const struct route_device *d=r->dev+i;
         if(d->rid>65535 || d->drivers>128 || route_present(r,i,d->rid+1))return false;
         for(unsigned j=0;j<3;j++)if(d->rid==target[j] &&
             (d->id!=a->rows[j].id || d->drivers!=a->rows[j].drivers))return false;
     }
+    for(unsigned i=0;i<3;i++)
+        if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present)return false;
+    if(r->stage) {
+        /* A failed metadata lookup has no publishable graphics records. */
+        const uint32_t limit[]={0,512,a->checked,a->gops,a->gops,a->checked,16};
+        return r->stage<=6 && r->item<=limit[r->stage] &&
+            (r->item || r->stage==1 || r->stage==6) &&
+            r->reason>=1 && r->reason<=8 && !r->images && !r->edges && !r->loaded &&
+            vacant(r->out,sizeof(r->out)) && vacant(r->image,sizeof(r->image)) &&
+            vacant(r->link,sizeof(r->link)) &&
+            vacant(r->dev+a->checked,sizeof(r->dev)-a->checked*sizeof(r->dev[0]));
+    }
+    if(!r->loaded || r->reason || r->item)return false;
     for(unsigned i=0;i<r->images;i++) {
         const struct route_image *v=r->image+i;
         if(v->flags>7 || (!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
@@ -59,8 +73,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
         }
         if(l->kind==3 && l->output && l->mode!=8)return false;
     }
-    for(unsigned i=0;i<3;i++)if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present ||
-                                drivers[i]!=a->rows[i].drivers)return false;
+    for(unsigned i=0;i<3;i++)if(drivers[i]!=a->rows[i].drivers)return false;
     for(unsigned i=0;i<a->gops;i++) {
         const struct route_output *o=r->out+i;
         if(o->flags>63 || o->nodes>63 || o->pci>256 || !!(o->flags&2)!=!!o->nodes ||

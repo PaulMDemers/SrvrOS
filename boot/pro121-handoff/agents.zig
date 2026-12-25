@@ -106,7 +106,7 @@ const ChildSnapshot = struct {
 var child_before: ChildSnapshot = .{};
 var child_after: ChildSnapshot = .{};
 
-const routes = @import("routes.zig");
+pub const routes = @import("routes.zig");
 const Pci = @import("observer.zig").Pci;
 const selected = [_]u16{ 0x10, 0x18, 0xd8 };
 const ids = [_]u32{ 0x162b8086, 0x160c8086, 0x9ca08086 };
@@ -244,13 +244,20 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
     }
     for (devices, 0..) |*s, i| {
         s.rid = try location(bs, s.handle, synthetic, i);
+        for (clients(s.*)) |e| {
+            if (driver(e)) routes.countDriver(i);
+        }
         for (devices[0..i]) |old| if (old.rid == s.rid) return error.Duplicate;
     }
     if (try bs.locateHandleBuffer(.{ .by_protocol = &efi.protocol.GraphicsOutput.guid })) |list| {
         defer bs.freePool(@ptrCast(list.ptr)) catch {};
         if (list.len > 128) return error.Limit;
         report.gops = @intCast(list.len);
-        try routes.trace(bs, devices, list, clients, get, compare);
+        routes.trace(bs, devices, list, clients, get, compare) catch |err| {
+            if (!routes.decline(err)) return err;
+        };
+        try routes.confirm(bs, list);
+        routes.step = "client recheck";
     } else return error.NoGop;
     for (devices) |s| {
         for (selected, 0..) |target, i| {
@@ -277,6 +284,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         report.checked += 1;
     }
     if (report.checked != report.released) return error.Close;
+    routes.step = "graphics handoff";
 }
 
 // Only scalar counts and PCI identity are published. Do not call EFI at exit.

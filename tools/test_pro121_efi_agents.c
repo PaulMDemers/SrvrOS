@@ -27,5 +27,12 @@ int main(void) {
     REFUSE(link[0].image,0); REFUSE(link[1].rid,30); REFUSE(out[0].path,9);
     REFUSE(out[0].methods[2],2); REFUSE(out[0].managers,0); REFUSE(image[0].flags,2);
     REFUSE(dev[2].id,123); REFUSE(link[2].output,0); REFUSE(link[2].mode,2);
+    REFUSE(reason,1); REFUSE(item,1); REFUSE(stage,1);
+    routes=(struct route_report){.magic=0x32524750,.stage=4,.item=1,.reason=3,
+        .dev={{16,0x162b8086,0,1},{24,0x160c8086,0,1}}};
+    assert(valid_routes(&routes,&a));
+    REFUSE(stage,0); REFUSE(stage,7); REFUSE(item,0); REFUSE(item,2); REFUSE(reason,9);
+    REFUSE(out[0].methods[0],1); REFUSE(image[0].flags,1); REFUSE(link[0].mode,8);
+    REFUSE(dev[1].rid,25); REFUSE(dev[2].rid,50); REFUSE(loaded,1);
     return 0;
 }

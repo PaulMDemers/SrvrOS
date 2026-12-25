@@ -6307,3 +6307,19 @@ Compare EFI-only, kernel-only and changed devices, including unreadable
 identities. Check each method image against path, binding and consumer
 evidence. A pre-exit association provides no post-exit exclusion guarantee.
 No physical route result or hardware grant yet.
+
+#### Missing output routing receipt · 2026-12-24
+
+The Mac returned to Ubuntu after the one-shot for `af7f6d00f77290bc`.
+The boot ID changed and the selector cleared. The installed image, menu,
+Ubuntu loaders, desktop and recovery matched their verified copies.
+All 554 files on the mounted USB, including the metadata index, matched
+the preflight hashes. No new session was present. The screen was
+unattended. The last executed stage is unknown. Treat this as incomplete.
+Preserve the launch and comparison in `efi-routes-a4ac32fbd/return.json`.
+
+From `1ecd4dae4` after checking main `0dbe6a14d` and Pro11,2 bringup
+`2ed55d9b3`, localize early failures in the Pro12,1 EFI client diagnostic.
+Keep PCI identity and release checks independent of optional route data.
+Never accept partial driver attribution. Retain all platform safety gates,
+the existing USB reporting path, automatic return and zero hardware grants.

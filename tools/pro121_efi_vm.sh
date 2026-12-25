@@ -53,7 +53,9 @@ mmd -i "$disk" ::/EFI ::/EFI/BOOT ::/EFI/srvros ::/EFI/srvros/0000000000000001 "
 mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
 if [[ ${1:-} == --agents ]]; then
     mcopy -i "$disk" build/pro121-agents/native.efi ::/EFI/BOOT/NATIVE.EFI
-    mcopy -i "$disk" build/pro121-agents/vector.efi "$loader/PROBOOT.EFI"
+    vector=vector
+    if [[ ${2:-} == partial ]]; then vector=partial; fi
+    mcopy -i "$disk" "build/pro121-agents/$vector.efi" "$loader/PROBOOT.EFI"
 else
     mcopy -i "$disk" "$out/observer.efi" ::/EFI/BOOT/NATIVE.EFI
     mcopy -i "$disk" "$out/vector.efi" "$loader/PROBOOT.EFI"
@@ -169,8 +171,19 @@ if [[ $kernel == yes ]]; then
     fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
     if [[ ${1:-} == --agents ]]; then
-        cp "$tmp"/{boot,session-a,exit}.log build/pro121-agents/
-        python3 tools/pro121_efi_agents.py "$tmp/exit.log" --vm --require-routes
+        dest=build/pro121-agents
+        requirement=--require-routes
+        if [[ $vector == partial ]]; then
+            dest=$dest/partial
+            requirement=--require-path-refusal
+        fi
+        mkdir -p "$dest"
+        cp "$tmp"/{boot,session-a,exit}.log "$dest/"
+        for snapshot in boot session-a exit; do
+            python3 tools/pro121_efi_agents.py "$tmp/$snapshot.log" --vm "$requirement" >"$tmp/$snapshot.json"
+            cmp "$tmp/boot.json" "$tmp/$snapshot.json"
+        done
+        cat "$tmp/exit.json"
     fi
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/

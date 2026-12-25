@@ -55,6 +55,19 @@ class Agents(unittest.TestCase):
         drift = routes().replace(f'kernel=16 id={IDS[0]}', 'kernel=16 id=1')
         self.assertEqual(decode(drift)['routes']['changed'], ['00:02.0'])
 
+    def test_no_attribution_after_refusal(self):
+        log = routes().split('pro121-gop:')[0].replace('loaded=30 images=2 links=4', 'loaded=0 images=0 links=0')
+        full = log + 'pro121-route-refused: stage=4 item=1 reason=3 grants=0'
+        r = decode(full)['routes']
+        self.assertEqual(r['efi_only'], ['00:00.0'])
+        self.assertEqual(r['refusal']['code'], [4, 1, 3])
+        self.assertFalse(r['outputs'] or r['links'] or r['images'])
+        for bad in [log, full.replace('item=1', 'item=3'), full.replace('reason=3', 'reason=0'),
+                    full.replace('links=0', 'links=1'), full + '\npro121-gop: index=1',
+                    routes() + '\npro121-route-refused: stage=4 item=1 reason=3 grants=0']:
+            with self.assertRaises(ValueError):
+                decode(bad)
+
     def test_route_rejection(self):
         for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
                          ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),

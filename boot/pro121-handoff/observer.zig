@@ -384,9 +384,12 @@ pub fn launch(comptime Source: type) !Status {
     return .aborted;
 }
 pub fn main() Status {
-    return launch(Native) catch |err| switch (err) {
-        error.ForeignDevice, error.NoPci => .unsupported,
-        else => .aborted,
+    return launch(Native) catch |err| {
+        if (@hasDecl(@import("root"), "reportRefusal")) @import("root").reportRefusal(err);
+        return switch (err) {
+            error.ForeignDevice, error.NoPci => .unsupported,
+            else => .aborted,
+        };
     };
 }
 
