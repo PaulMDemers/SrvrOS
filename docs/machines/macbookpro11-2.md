@@ -27,12 +27,19 @@ pages and no releases. Fourteen other masters remained enabled.
 Ubuntu recovered the PCI baseline, peer paths, unchanged boot default
 and all 532 prior files.
 
-Next through #753, identify the managing agents and follow child
-controller edges across two snapshots. Check all inventoried PCI
-functions for shared agents. Bound the private EFI helper, kernel import
-and replay to metadata. Stop on a boot device, PCI child, drift or
-overflow. No protocol invocation on the child, disconnect, remapper
-writes, DMA grant or stall injection.
+The [management inventory](macbookpro11-2-bcm4360-reset-trial.md#wlan-management-dependencies--24-december-2026)
+from `66bb31b26` through #753 follows child-controller links and
+checks shared management agents across every inventoried PCI function.
+Both Retina VM cases for `76acc602bd055dfa` closed all seven references
+and reported no Mac child. The installed and fallback images matched
+their archives. The new diagnostic is staged and unarmed.
+
+Next, run one supervised warm boot on the same direct USB port. Collect
+on the first Ubuntu return. Require one session, four files, 35 markers,
+all declared management rows and a matching terminal photograph. Do not
+disconnect firmware drivers, enable DMA, modify remapping or induce a
+stall. Exclusive ownership, continuous isolation, DMA retirement and
+independent recovery remain open.
 
 ### Two matching image handles on the WLAN child · 24 December 2026
 
