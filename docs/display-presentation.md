@@ -345,7 +345,7 @@ link plan. There is no native caller yet. The
 independent owner. The read-only hotplug observation remains read-only.
 
 On this split-PCH profile, the external AUX control registers are at BAR0
-offsets `0xe4110` and `0xe4210`. Both share a page. The provider restricts
+offsets `0xe4110` and `0xe4210`. Both share a page. The discovery entry point restricts
 stores to the selected control register and the first two data words.
 The longest request is five bytes. It accepts only a receiver capability
 read, an EDID offset of 0 or 128, a 16-byte EDID read or an address-only
@@ -378,6 +378,57 @@ native grant, mapping verification and recovery procedure still need
 qualification before an AUX trial. Source activation separately needs clock,
 PHY, pipe, scanout backing, watermark and restoration ownership. HDMI, MST,
 Thunderbolt routing, audio and desktop publication remain outside this test.
+
+### Broadwell external link trial
+
+The separate `bdw_dp_trial_external` diagnostic runs one activation and
+shutdown cycle. The [source sequence](../kernel/diagnostics/intel_bdw_dp_link.inc)
+supports direct SST on DDI B or C using **pipe B only**. The internal eDP
+path stays on pipe A. No boot recipe, hardware ownership grant or desktop
+output is installed by these tests.
+
+The [native page resolver](../kernel/diagnostics/intel_bdw_dp_window.c)
+expects pinned mappings at a reserved kernel virtual base plus each
+Air7,1 BAR0 register offset. Before every direct access it uses
+[the VMM](../kernel/src/memory/vmm.c) to check the current kernel root,
+physical page, supervisor permissions, NX, 4 KiB leaf, PAT index 3 and
+exact write permission. The owner must independently verify effective UC,
+exclude other aliases, hold the hardware and supply an immutable grant.
+Only the AUX page needs writes for discovery. The trial also uses writable
+DDI, transcoder B and pipe B pages. The register allowlist limits stores
+within those pages, including the DDI page shared with the panel.
+
+1. Reserve a dark, preconfigured pipe. The owner must stage its LCPLL
+   selection, port and transcoder clocks, PHY translations, timings,
+   watermarks and pinned linear XRGB8888 surface. The provider compares
+   the register image with the discovered mode and M/N ratios, and checks
+   the original panel route and live surface. A mismatch prevents arming.
+2. Recheck the sink and use bounded DPCD requests for power, coding,
+   bandwidth, lane configuration, patterns and status. The longest training
+   request uses three AUX data registers. Check the selected PHY entry for
+   each drive change, the shared lane setting, clock recovery, equalization,
+   alignment and idle completion before switching to normal symbols.
+3. Enable the external transcoder, pipe and plane, check the live surface,
+   advancing frames, final link status and FIFO underrun latch. Disarm the
+   plane, wait across two frame boundaries, then disable the pipe,
+   transcoder, DDI buffer and transport. Verify the dark source. The trial
+   leaves the prepared resources with their owner and does not restore
+   the receiver's prior power or DPCD settings.
+4. Accept only a successful return. Check `activated`, `restored` and
+   `retained` independently on failure. Uncertain stores, lost ownership
+   after programming or incomplete retirement require keeping the grant
+   and all resources pinned until reset.
+
+The host and Q35 tests above exercise both ports with register callbacks
+and synthetic pages. Run `tools/host-env.sh make test-vmm-kernel-alias`
+to test the page-table checks separately. Physical acceptance still
+requires a cable-to-HPD trace, a qualified owner and staged image, an
+attended recovery plan and evidence of visible output and panel continuity.
+
+Register references include Linux v6.12
+[DDI training and idle sequencing](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_ddi.c#L3342-L3439),
+[transcoder, buffer and clock fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3512-L3768)
+and Linux v5.15 [pipe B scanout registers](https://github.com/torvalds/linux/blob/v5.15/drivers/gpu/drm/i915/i915_reg.h#L6352-L6374).
 
 ### Verified checkpoint
 

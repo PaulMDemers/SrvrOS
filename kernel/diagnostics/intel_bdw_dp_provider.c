@@ -22,6 +22,11 @@ struct channel {
     uint32_t ctl, ddi, hpd;
     uint64_t base, last, start;
     bool dirty;
+    const struct bdw_dp_route *route;
+    const struct bdw_dp_plan *plan;
+    uint32_t transport, buffer, original, function;
+    uint8_t drive;
+    bool enabled, prepared;
 };
 
 static bool fault(struct channel *c, enum bdw_aux_fault reason)
@@ -35,7 +40,8 @@ static bool held(void *ctx, enum bdw_dp_port port)
     struct channel *c = ctx;
     const struct bdw_dp_grant *g = &c->grant;
     return (port == g->port && display_access_pinned(&g->exclusion) &&
-            g->held(g->ctx, port, g->epoch)) || fault(c, BDW_AUX_GRANT);
+            g->held(g->ctx, port, g->epoch) &&
+            (!c->route || c->route->reserved(g->ctx, c->route))) || fault(c, BDW_AUX_GRANT);
 }
 
 static uint64_t now(void *ctx)
@@ -75,10 +81,13 @@ static volatile uint32_t *mapped_word(struct channel *c, uint32_t reg, bool stor
     return page + (reg & 4095u) / 4;
 }
 
+static bool link_register(const struct channel *, uint32_t, bool);
+
 static bool read_reg(struct channel *c, uint32_t reg, uint32_t *v)
 {
     if ((reg & 3) || (reg != INTEL_HPD_SDEISR && reg != WELL && reg != RAWCLK &&
-        reg != c->ddi && reg != c->ddi + 0x40 && (reg < c->ctl || reg > c->ctl + 20)))
+        reg != c->ddi && reg != c->ddi + 0x40 && (reg < c->ctl || reg > c->ctl + 20) &&
+        !link_register(c, reg, false)))
         return fault(c, BDW_AUX_PROTOCOL);
     if (!access_ok(c)) return false;
     if (c->grant.resolve_uc) {
@@ -107,6 +116,10 @@ static bool ready(struct channel *c)
         return fault(c, BDW_AUX_POWER);
     if (!read_reg(c, RAWCLK, &v) || v == UINT32_MAX || (v & 0x3ff) != c->grant.rawclk_mhz)
         return fault(c, BDW_AUX_CLOCK);
+    if (c->transport)
+        return (read_reg(c, c->ddi, &v) && v == c->buffer &&
+                read_reg(c, c->ddi + 0x40, &v) && v == c->transport) ||
+               fault(c, BDW_AUX_ROUTE);
     if (!read_reg(c, c->ddi, &v) || (v & ((1u << 31) | 0x80)) != 0x80 ||
         !read_reg(c, c->ddi + 0x40, &v) || (v & (1u << 31)))
         return fault(c, BDW_AUX_ROUTE);
@@ -123,9 +136,11 @@ static bool idle(struct channel *c)
     return fault(c, BDW_AUX_BUSY);
 }
 
-static bool write_reg(struct channel *c, uint32_t reg, uint32_t value)
+static bool store(struct channel *c, uint32_t reg, uint32_t value, bool source)
 {
-    if (reg != c->ctl && reg != c->ctl + 4 && reg != c->ctl + 8)
+    if (source ? !link_register(c, reg, true) :
+        (reg != c->ctl && reg != c->ctl + 4 && reg != c->ctl + 8 &&
+         (reg != c->ctl + 12 || !c->prepared)))
         return fault(c, BDW_AUX_PROTOCOL);
     if (!connected(c, c->grant.epoch)) return false;
     enum intel_gt_write w;
@@ -138,12 +153,20 @@ static bool write_reg(struct channel *c, uint32_t reg, uint32_t value)
         w = c->grant.write(c->grant.ctx, reg, value);
     }
     if (w != GT_WRITE_NONE) {
-        c->dirty = true;
+        if (source) c->result->source_writes++;
+        else c->dirty = true;
         c->result->writes++;
     }
     if (w != GT_WRITE_DONE) return fault(c, BDW_AUX_IO);
     return access_ok(c);
 }
+
+static bool write_reg(struct channel *c, uint32_t reg, uint32_t value)
+{
+    return store(c, reg, value, false);
+}
+
+#include "intel_bdw_dp_link.inc"
 
 /* Only DPCD 0..15, EDID offset 0/128, a 16-byte MOT read or a STOP. */
 static bool allowed(const uint8_t *tx, unsigned size)
@@ -160,7 +183,7 @@ static bool aux(void *ctx, const uint8_t *tx, unsigned size, uint8_t *rx, unsign
 {
     struct channel *c = ctx;
     *received = 0;
-    if (!allowed(tx, size)) return fault(c, BDW_AUX_PROTOCOL);
+    if (!allowed(tx, size) && !link_request(c, tx, size)) return fault(c, BDW_AUX_PROTOCOL);
     c->start = now(c);
     if (!c->start || !idle(c)) return false;
     for (unsigned i = 0; i < size; i += 4) {
@@ -212,12 +235,12 @@ static bool profile(struct channel *c, const struct intel_capture_result *captur
             intel_hpd_capture_matches(capture, &id)) || fault(c, BDW_AUX_PROFILE);
 }
 
-bool bdw_dp_probe_external(struct bdw_dp_probe *out, const struct intel_capture_result *capture,
-                           const struct bdw_dp_grant *g)
+static bool probe(struct bdw_dp_probe *out, const struct intel_capture_result *capture,
+                  const struct bdw_dp_grant *g, const struct bdw_dp_route *route)
 {
     if (!out) return false;
     *out = (struct bdw_dp_probe){.fault = BDW_AUX_INPUT};
-    if (!capture || !g || (g->port != BDW_DP_B && g->port != BDW_DP_C) ||
+    if ((route && !route->reserved) || !capture || !g || (g->port != BDW_DP_B && g->port != BDW_DP_C) ||
         !g->epoch || !g->rawclk_mhz || g->rawclk_mhz >= 0x3ff ||
         (g->max_lanes != 1 && g->max_lanes != 2 && g->max_lanes != 4) ||
         !g->held || !g->identity || !g->now || !g->delay ||
@@ -226,17 +249,33 @@ bool bdw_dp_probe_external(struct bdw_dp_probe *out, const struct intel_capture_
     out->fault = BDW_AUX_GRANT;
     if (display_access_pinned(&g->exclusion) || !display_access_pin(&g->exclusion)) return false;
     struct channel c = {
-        .grant = *g, .result = out, .base = capture->mmio_base,
+        .route = route, .grant = *g, .result = out, .base = capture->mmio_base,
         .ctl = g->port == BDW_DP_B ? AUX_B : AUX_C,
         .ddi = 0x64000u + 0x100u * g->port, .hpd = 1u << (20 + g->port)
     };
     const struct bdw_dp_io io = {
         .ctx = &c, .port = g->port, .epoch = g->epoch, .max_lanes = g->max_lanes,
-        .held = held, .connected = connected, .now = now, .delay = delay, .aux = aux
+        .held = held, .connected = connected, .now = now, .delay = delay, .aux = aux,
+        .source = route ? link_source : 0, .live = route ? link_live : 0
     };
     struct bdw_dp_session session = {0};
     out->fault = BDW_AUX_OK;
     bool ok = profile(&c, capture) && idle(&c) && bdw_dp_discover(&session, &io);
+    if (ok && route) {
+        c.plan = &session.plan;
+        ok = bdw_dp_activate(&session);
+        if (ok) {
+            /* Sample again after the final AUX exchange. Even a rejected
+             * last frame must run the normal retirement path. */
+            struct bdw_dp_live last = {0};
+            out->activated = link_live(&c, &last) && last.enabled && !last.underrun;
+            if (!out->activated) session.error = DP_SCANOUT;
+            ok = bdw_dp_disable(&session) && out->activated;
+        }
+        out->recovery = session.recovery;
+        out->equalization = session.equalization;
+        out->restored = session.source_touched && session.state == DP_RETIRED;
+    }
     out->transactions = session.transactions;
     out->error = session.error;
     if (out->writes && (c.dirty || session.state == DP_RETAINED ||
@@ -252,4 +291,20 @@ bool bdw_dp_probe_external(struct bdw_dp_probe *out, const struct intel_capture_
     out->sink = session.sink;
     out->plan = session.plan;
     return true;
+}
+
+bool bdw_dp_probe_external(struct bdw_dp_probe *out, const struct intel_capture_result *capture,
+                           const struct bdw_dp_grant *g)
+{
+    return probe(out, capture, g, 0);
+}
+
+bool bdw_dp_trial_external(struct bdw_dp_probe *out, const struct intel_capture_result *capture,
+                           const struct bdw_dp_grant *g, const struct bdw_dp_route *route)
+{
+    if (!route) {
+        if (out) *out = (struct bdw_dp_probe){.fault = BDW_AUX_INPUT};
+        return false;
+    }
+    return probe(out, capture, g, route);
 }
