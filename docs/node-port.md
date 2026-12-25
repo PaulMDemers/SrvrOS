@@ -3975,6 +3975,48 @@ selects the disk calculation while retaining another local change. It
 undoes and redoes the merge, saves, and checks the restarted applications,
 relocated breakpoints and logpoints, and the unmounted workspace contents.
 
+## Git staging, commits and merge resolution (M52)
+
+Open a file in a trusted local repository and press **Ctrl Shift G**.
+Srvr Code finds the nearest repository under the workspace and runs the
+bundled SrvrOS Git 2.56.1 client. For a new project use
+`/vol/code/git init` from its directory in the terminal. Set the repository's
+`user.name` and `user.email` with `/vol/code/git config` before committing.
+
+| Key | Source Control |
+| --- | --- |
+| Up, Down, R | Select a path or refresh branch, index and working tree |
+| Enter | Open the file or review its unmerged index stages |
+| D, I | Compare index to disk or HEAD to index. Esc returns to the list |
+| S, U | Stage a saved file or unstage it while preserving the working copy |
+| C, Enter | Type a one-line message and commit the entire index |
+| Esc | Cancel the message or close Source Control |
+
+During a merge, Enter reads Git stages 1, 2 and 3 (base, ours and theirs).
+B toggles the base view. Use Tab to visit each overlap and 1, 2, 3 or 4 to
+keep ours, theirs, both or the base. Enter applies the combined result to
+the buffer after checking the index stages and disk again. Ctrl S saves.
+Return to Source Control and stage the resolution explicitly. Git writes
+the merge parents when you commit. Changing staged content while typing a
+message requires a fresh review.
+
+The panel works at file granularity. Renames appear as deletion and addition.
+Review supports regular UTF-8 text with both sides present, including add/add,
+within the 2 MiB editor and command output limits. Resolve delete/modify,
+binary and custom merge cases separately. Use a standard repository with a
+`.git` directory. Panel commits disable hooks and signing. Remote operations
+and starting a merge are outside the panel.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` on Linux with
+Git installed. Optionally add `--from-workspace PATH` for a private copy of
+a fresh M34/M36 disk. For manual use add `--interactive --workspace NEW.ext2`
+and use `--reopen` in place of `--from-workspace PATH` on subsequent launches.
+The automated suite creates a conflicting two-branch npm workspace with
+Linux Git, resolves it in Silver and commits a separate JavaScript edit.
+It checks the TypeScript order total and JavaScript HTTP response in the
+guest, then extracts the repository for Linux Git fsck, history, tree and
+index checks. Captures are under `build/node-linux/silver-captures/git-*.png`.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

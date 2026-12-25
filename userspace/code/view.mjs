@@ -47,8 +47,39 @@ export function view (ui) {
     label(14, 48, status)
     return commands.join('\n') + '\nP\n'
   }
+  if (ui.git && !ui.review) {
+    const { branch, items, index, busy, error, message, merge } = ui.git
+    const rows = Math.max(1, Math.floor((h - 246) / 30))
+    const start = Math.max(0, index - rows + 1)
+    rect(0, 0, w, h, 0x0e1625)
+    rect(0, 0, w, 56, 0x1c2940)
+    label(22, 17, 'SOURCE CONTROL     /     ' + (branch || 'Git'), ink)
+    label(w - 280, 17, busy ? 'Working...' : merge ? 'MERGE IN PROGRESS' : items.length + ' changed files', merge ? gold : teal)
+    label(22, 75, 'INDEX', dim)
+    label(122, 75, 'WORKTREE', dim)
+    label(256, 75, 'PATH', dim)
+    if (!items.length && !busy && !error) label(22, 123, 'Working tree clean', teal)
+    items.slice(start, start + rows).forEach(({ path, code, conflict }, i) => {
+      const y = 108 + i * 30
+      if (index === i + start) rect(12, y, w - 24, 30, 0x284665)
+      if (conflict) label(22, y + 5, 'CONFLICT    Enter', red)
+      else {
+        text(38, y + 4, code[0], teal)
+        text(150, y + 4, code[1], gold)
+      }
+      text(256, y + 4, path.slice(-Math.floor((w - 280) / 10)))
+    })
+    rect(0, h - 123, w, 123, panel)
+    if (error) label(22, h - 111, error.slice(0, Math.floor((w - 48) / 9)), red)
+    else if (message !== undefined) text(22, h - 111, 'Message   ' + message.slice(-Math.floor((w - 180) / 10)) + '|', teal)
+    else label(22, h - 111, status, teal)
+    label(22, h - 74, message !== undefined ? 'Enter   Commit staged changes     Esc   Cancel' :
+      'S   Stage      U   Unstage      C   Commit      R   Refresh      Enter   Open / resolve', ink)
+    label(22, h - 38, 'D   Working diff      I   Staged diff      Up / Down   Select      Esc   Close', dim)
+    return commands.join('\n') + '\nP\n'
+  }
   if (ui.review) {
-    const { chunks, doc, conflicts, index, top, offset, warning, base } = ui.review
+    const { git, diff, chunks, doc, conflicts, index, top, offset, warning, base } = ui.review
     const split = Math.floor(w / 2)
     const cols = Math.floor((split - 84) / 10)
     const rows = Math.floor((h - 185) / 23)
@@ -56,11 +87,11 @@ export function view (ui) {
     const current = conflicts[index]
     rect(0, 0, w, h, 0x0e1625)
     rect(0, 0, w, 48, 0x1c2940)
-    label(18, 13, 'COMPARE     /     ' + doc.base.slice(0, 30), ink)
-    label(w - 285, 13, current ? 'Conflict ' + (index + 1) + ' of ' + conflicts.length + '      ' + remaining + ' unresolved' : 'No overlapping edits', remaining ? gold : teal)
+    label(18, 13, (git ? 'GIT MERGE' : diff || 'COMPARE') + '     /     ' + doc.base.slice(0, 30), ink)
+    label(w - 285, 13, diff ? 'Read only' : current ? 'Conflict ' + (index + 1) + ' of ' + conflicts.length + '      ' + remaining + ' unresolved' : 'No overlapping edits', remaining ? gold : teal)
     rect(0, 48, w, 39, panel)
-    label(18, 57, base ? 'BASE     Last saved' : 'LOCAL     Editor buffer', base ? violet : gold)
-    label(split + 18, 57, 'DISK     Current file', teal)
+    label(18, 57, diff ? diff === 'Staged' ? 'HEAD' : 'INDEX' : git ? base ? 'BASE     Stage 1' : 'OURS     Stage 2' : base ? 'BASE     Last saved' : 'LOCAL     Editor buffer', base ? violet : gold)
+    label(split + 18, 57, git ? 'THEIRS     Stage 3' : diff === 'Staged' ? 'INDEX' : 'DISK     Current file', teal)
     for (const chunk of chunks) {
       if (chunk.row >= top + rows) break
       if (chunk.row + chunk.height <= top) continue
@@ -82,9 +113,9 @@ export function view (ui) {
     }
     rect(split - 1, 48, 2, h - 139, line)
     rect(0, h - 91, w, 91, 0x1c2940)
-    label(18, h - 82, warning || (current ? 'Choice   ' + (current.choice || 'pending') + '      1   Local      2   Disk      3   Both      4   Base      Tab   Next conflict' : 'Independent edits combine automatically'), warning ? red : gold)
-    label(18, h - 54, 'B   ' + (base ? 'Show local' : 'Show base') + '       Arrows   Scroll       Enter   Apply to editor       Esc   Cancel', ink)
-    label(18, h - 26, 'Ctrl S saves after review. The disk stays unchanged until then.', dim)
+    label(18, h - 82, diff ? 'Read only     Arrows   Scroll     Esc   Back to Git' : warning || (current ? 'Choice   ' + (current.label || 'pending') + (git ? '      1   Ours      2   Theirs' : '      1   Local      2   Disk') + '      3   Both      4   Base      Tab   Next conflict' : 'Independent edits combine automatically'), warning ? red : gold)
+    if (!diff) label(18, h - 54, 'B   ' + (base ? git ? 'Show ours' : 'Show local' : 'Show base') + '       Arrows   Scroll       Enter   Apply to editor       Esc   Cancel', ink)
+    if (!diff) label(18, h - 26, git ? 'Ctrl S to save after review. Stage the resolved file with Ctrl Shift G, then S.' : 'Ctrl S saves after review. The disk stays unchanged until then.', dim)
     return commands.join('\n') + '\nP\n'
   }
   const lines = doc.text.split('\n')
@@ -197,7 +228,7 @@ export function view (ui) {
     if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
     rect(0, h - 34, w, 34, 0x184a50)
     label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
-      'Ctrl S   Save     Ctrl N   Compare     Ctrl P   Search     F4   Terminal     F7   npm scripts     Ctrl Space   Complete', 0xd6fff7)
+      'Ctrl S   Save     Ctrl N   Compare     Ctrl P   Search     F4   Terminal     F7   npm scripts     Ctrl Shift G   Git', 0xd6fff7)
     text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
   } else if (paused) {
     const { top, rows } = geometry(w, h)

@@ -27,3 +27,14 @@ $(NODE_RUNTIME_BUILD)/code-pty: userspace/code/pty.c $(DESK_WIDGETS_A) $(USER_LI
 	mkdir -p $(@D)
 	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -c $< -o $@.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(DESK_WIDGETS_A) $(USER_LIB_A) -o $@
+
+# Reuse the self-hosted Git port and its matched SDK for the editor disk.
+CODE_GIT := $(NODE_RUNTIME_BUILD)/code-git
+$(CODE_GIT) $(CODE_GIT).licenses &: tools/node_code_git.py build/ports/tinycc/.sdk \
+    ports/srvros/tinycc/cc.c ports/srvros/ar/stage.py \
+    $(wildcard ports/srvros/git/* ports/srvros/curl/* ports/srvros/mbedtls/* ports/upstream/zlib/*.[ch]) \
+    ports/upstream/git/git-2.56.1.tar.xz ports/upstream/curl/curl-8.24.0.tar.xz \
+    ports/upstream/mbedtls/mbedtls-3.6.8.tar.bz2
+	$(PYTHON) tools/node_code_git.py $(CODE_GIT)
+
+test-node-silver test-node-code: $(CODE_GIT) $(CODE_GIT).licenses

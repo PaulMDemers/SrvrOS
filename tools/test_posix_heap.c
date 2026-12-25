@@ -62,6 +62,14 @@ static uint32_t sample(void) {
     return state;
 }
 int main(void) {
+    /* A large fixed-stack image may leave less than Git's 1 MiB buffer. */
+    used=sizeof(arena)-(512u<<10);
+    unsigned char *buffer=test_malloc(1u<<20);
+    assert(buffer && mapped && test_usable(buffer)>=(1u<<20));
+    buffer[(1u<<20)-1]=1;
+    test_free(buffer);
+    assert(!mapped && !heap_tail);
+    used=0;
     unsigned char *p[2048]={0};
     size_t size[2048]={0};
     for (unsigned i=0;i<100000;i++) {

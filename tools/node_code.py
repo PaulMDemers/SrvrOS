@@ -43,12 +43,17 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs', 'merge.mjs']:
+    files['git'] = args.build / 'code-git'
+    files['git.licenses'] = args.build / 'code-git.licenses'
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs', 'merge.mjs', 'git.mjs']:
         files[name] = Path('userspace/code') / name
     from node_code_web import bundle, vue_project, TABS
     files.update(bundle(args.build))
     tabs = [MAIN, REACT] + (TABS if args.web else [])
     commands = ['mkdir /code']
+    if args.git:
+        from node_code_history import stage as stage_git
+        tabs = stage_git(tmp, commands)
     if args.node_debug:
         from node_code_server import stage_server
         tabs = stage_server(tmp, commands)
@@ -65,6 +70,7 @@ def stage(args, tmp, volume, image):
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
     commands.append('set_inode_field /code/pty mode 0100755')
+    commands.append('set_inode_field /code/git mode 0100755')
     commands.append('set_inode_field /code/screen mode 0100755')
     subprocess.run(['debugfs', '-w', '-f', '-', volume.resolve()], cwd=tmp,
                    text=True, input='\n'.join(commands) + '\n', check=True)
@@ -319,6 +325,9 @@ def test(args):
             if args.chromium:
                 original[COMPONENT] = original[COMPONENT].replace(b'Get started', b'SrvrOS Get started', 1)
         args.display = 'gtk' if args.interactive else 'none'
+        if args.git:
+            from node_code_history import run
+            return run(args, tmp, volume, image, captures, finish_editor)
         if args.node_debug:
             from node_code_server import run
             return run(args, tmp, volume, image, captures, finish_editor)
@@ -384,6 +393,7 @@ if __name__ == '__main__':
     parser.add_argument('--node-inspector', help='explicit WebSocket URL for interactive Ctrl H attach')
     parser.add_argument('--remote-map-base', help='trusted HTTP(S) base mirroring sourcemaps under remote-root')
     parser.add_argument('--remote-root', help='absolute package directory on the remote Node host')
+    parser.add_argument('--git', action='store_true', help='exercise Git staging and merge commits in Silver')
     parser.add_argument('--node-debug', action='store_true', help='debug Node services, workers and a remote report in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
@@ -405,6 +415,8 @@ if __name__ == '__main__':
         parser.error('use --node-inspector and --remote-root together with --interactive --silver')
     if options.node_inspector and options.debug:
         parser.error('choose either Node or browser attachment for this session')
+    if options.git and (not options.silver or options.node_debug or options.debug or options.web or options.compact):
+        parser.error('--git requires full --silver and runs separately from other suites')
     if options.node_debug and (not options.silver or options.debug or options.web or options.compact):
         parser.error('--node-debug requires full --silver and runs separately from --debug or --web')
     if options.debug and (not options.silver or not options.chromium):

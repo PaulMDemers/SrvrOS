@@ -1,0 +1,169 @@
+"""Create a disposable conflicted repository, drive Silver and verify guest commits with Linux Git."""
+from http.client import HTTPConnection
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import time
+
+from node_code_server import SHOP, ENTRIES
+from node_linux_apps import App, LOCAL, expose_port
+from node_react import mounted
+from node_runtime_smoke import read_for
+
+PRICE = 'packages/pricing/src/price.ts'
+SHIP = 'packages/pricing/shipping.js'
+
+
+def git(root, *args, check=True):
+    env = dict(PATH=os.environ['PATH'], GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+    return subprocess.run(['git', *args], cwd=root, env=env, capture_output=True, check=check)
+
+
+def stage(tmp, commands):
+    root = tmp / 'shop'
+    shutil.copytree(SHOP, root)
+    git(root, 'init', '-b', 'main', '--template=', '--object-format=sha1')
+    git(root, 'config', 'user.name', 'Silver Fixture')
+    git(root, 'config', 'user.email', 'fixture@example.invalid')
+    git(root, 'config', 'core.filemode', 'false')
+    (root / '.gitignore').write_text('node_modules/\ndist/\n*.tsbuildinfo\n.srvr-code-*\npackage-lock.json\n')
+    price = root / PRICE
+    original = price.read_text()
+    price.write_text(original.replace('gross / 5', 'gross / 8'))
+    git(root, 'add', '.')
+    git(root, 'commit', '-m', 'base')
+    git(root, 'checkout', '-b', 'discount')
+    price.write_text(original)
+    git(root, 'commit', '-am', 'discount')
+    git(root, 'checkout', 'main')
+    price.write_text(original.replace('gross / 5', 'gross / 4'))
+    git(root, 'commit', '-am', 'pricing')
+    result = git(root, 'merge', '--no-commit', 'discount', check=False)
+    if result.returncode != 1 or git(root, 'ls-files', '-u').stdout.count(b'\n') != 3:
+        raise RuntimeError('expected a three-stage price conflict')
+    (root / SHIP).write_text((root / SHIP).read_text().replace('weight * 2', 'weight * 3'))
+    commands.append('mkdir /shop')
+    for file in sorted(root.rglob('*')):
+        path = file.relative_to(tmp)
+        commands.append(f'mkdir /{path}' if file.is_dir() else f'write {path} /{path}')
+    return ENTRIES[:4]
+
+
+def exercise(app, qmp, captures, port):
+    def key(name):
+        if '-' in name:
+            qmp.call('human-monitor-command', {'command-line': 'sendkey ' + name})
+            time.sleep(.3)
+        else:
+            qmp.key(name)
+
+    def action(name, expected, timeout=100):
+        start = len(app.data)
+        if name:
+            key(name)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            app.data += read_for(app.serial, .4)
+            lines = app.data[start:].decode(errors='replace')
+            if expected in lines:
+                print(lines.strip(), flush=True)
+                return
+            if 'Git error ' in lines.rpartition('\n')[0] or 'Code window closed' in lines:
+                break
+        raise RuntimeError(f'expected {expected!r}: {app.data[-1400:]!r}')
+
+    def shot(name):
+        time.sleep(.6)
+        qmp.call('screendump', {'filename': str((captures / (name + '.png')).resolve()), 'format': 'png'})
+
+    def commit(message):
+        action('c', 'Git commit message')
+        for ch in message:
+            key('spc' if ch == ' ' else ch)
+        action('ret', 'Git committed ')
+
+    app.wait(b'Code price.ts 1 Checked', 300)
+    action('ctrl-shift-g', 'Git status main 2')
+    shot('git-status')
+    action('ret', 'Git conflicts 1')
+    shot('git-merge')
+    action('2', 'Conflict 1 chose theirs')
+    action('ret', 'Merged price.ts')
+    action('ctrl-s', 'Saved')
+    action('ctrl-shift-g', 'Git status main 2')
+    action('s', 'Git staged ' + PRICE)
+    commit('merge discount')
+    action('d', 'Git diff Working tree')
+    key('esc')
+    action('s', 'Git staged ' + SHIP)
+    action('u', 'Git unstaged ' + SHIP)
+    action('s', 'Git staged ' + SHIP)
+    action('i', 'Git diff Staged')
+    shot('git-staged')
+    key('esc')
+    commit('adjust shipping')
+    shot('git-clean')
+    key('esc')
+    action('f6', 'Code order.ts 1 Checked')
+    action('ctrl-g', 'Paused order.ts:1 ', 300)
+    action('ctrl-r', 'Node output Order total 240')
+    app.wait(b'Node order.ts exit 0')
+    key('esc')
+    key('f6')
+    action('f6', 'Code dispatch.js 1 Checked')
+    action('ctrl-g', 'Paused dispatch.js:1 ')
+    action('ctrl-r', 'Node output Dispatch ready 23')
+    http = HTTPConnection(LOCAL, port, timeout=30)
+    try:
+        http.request('GET', '/', headers={'Connection': 'close'})
+        response = http.getresponse()
+        if response.status != 200 or json.load(response) != {'cost': 23}:
+            raise RuntimeError('incorrect dispatch response')
+        print('Dispatch HTTP 200 cost 23', flush=True)
+    finally:
+        http.close()
+    action('ctrl-g', 'Node dispatch.js Stopped')
+    key('ctrl-q')
+
+
+def run(args, tmp, volume, image, captures, finish_editor):
+    def disk(command):
+        subprocess.run(['debugfs', '-w', '-R', command, volume.resolve()], cwd=tmp, check=True)
+
+    if not args.interactive:
+        (tmp / 'node-test').write_text('trace fixture variables')
+        disk('write node-test /code/node-test')
+    try:
+        with mounted(args, tmp, image, volume, memory='1152M') as (serial, qmp):
+            if not args.reopen:
+                App(serial, '-C /vol/shop install --offline --no-audit --no-fund --ignore-scripts',
+                    program='npm').finish(0, timeout=300)
+            port = expose_port(qmp, 3182)
+            app = App(serial, '--bundle /fat/apps/Code.app', program='deskd')
+            if not args.interactive:
+                exercise(app, qmp, captures, port)
+            finish_editor(app, qmp, True, 86400 if args.interactive else 180)
+    finally:
+        if not args.interactive:
+            disk('rm /code/node-test')
+    if args.interactive:
+        return
+    dest = tmp / 'verify'
+    dest.mkdir()
+    subprocess.run(['debugfs', '-R', 'rdump /shop ' + str(dest.resolve()), volume], check=True)
+    root = dest / 'shop'
+    git(root, 'fsck', '--full')
+    if git(root, 'status', '--porcelain').stdout or git(root, 'ls-files', '-u').stdout:
+        raise RuntimeError('expected clean index and worktree')
+    if git(root, 'log', '-2', '--format=%s').stdout.splitlines() != [b'adjust shipping', b'merge discount']:
+        raise RuntimeError('wrong commits')
+    parents = git(root, 'show', '-s', '--format=%P', 'HEAD^').stdout.split()
+    if parents != [git(tmp / 'shop', 'rev-parse', ref).stdout.strip() for ref in ('main', 'discount')]:
+        raise RuntimeError('wrong merge parents')
+    if (git(root, 'show', 'HEAD:' + PRICE).stdout != (SHOP / PRICE).read_bytes() or
+            git(root, 'show', 'HEAD^:' + SHIP).stdout != (SHOP / SHIP).read_bytes() or
+            git(root, 'show', 'HEAD:' + SHIP).stdout != (tmp / 'shop' / SHIP).read_bytes()):
+        raise RuntimeError('incorrect staged contents')
+    print('Linux Git fsck, merge parents, independent staged commits and clean worktree passed')

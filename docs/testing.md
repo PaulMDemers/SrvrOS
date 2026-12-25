@@ -774,6 +774,10 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M51](node-port.md#side-by-side-comparison-and-three-way-merge-m51)
   reviews independent and conflicting edits, undo and redo, restart
   results and breakpoint positions after three-way merges.
+  Use `--git` separately for [M52](node-port.md#git-staging-commits-and-merge-resolution-m52).
+  The guest resolves a real Git conflict, stages, unstages and commits files
+  and runs the edited packages. Linux Git verifies both commits and the index.
+  Run `node --test tools/test_node_code_git.mjs` for host Git coverage.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

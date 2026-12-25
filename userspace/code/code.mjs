@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSy
 import { basename, dirname, extname, relative, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
+import { Git, repository } from './git.mjs'
 import { compare, mergedText } from './merge.mjs'
 import { anchors, relocate, sourceText, subscriptions } from './external.mjs'
 import { language } from './language.mjs'
@@ -325,7 +326,7 @@ async function check (doc) {
   if (version !== doc.version || stopping || !docs.includes(doc)) return
   doc.issues = issues
   doc.checked = true
-  if (doc === ui.active && !ui.panel && !project.focus && !ui.popup && ui.search === null) paint('Checked')
+  if (doc === ui.active && !ui.panel && !ui.git && !ui.review && !project.focus && !ui.popup && ui.search === null) paint('Checked')
 }
 
 async function start () {
@@ -630,6 +631,105 @@ function managePoints (usage, char, ctrl) {
   paint()
 }
 
+async function gitKey (usage, char) {
+  let panel = ui.git
+  if (panel?.busy) return
+  if (!panel) {
+    const root = repository(ui.active.path, process.cwd())
+    if (!root) return paint('No Git repository. Run /vol/code/git init in the project terminal.')
+    ui.popup = ui.search = null
+    panel = ui.git = { client: new Git(root), items: [], index: 0 }
+    usage = 21
+  } else if (usage === 41 || usage === 10 && !char) {
+    if (panel.message !== undefined) delete panel.message
+    else ui.git = null
+    return paint('Ready')
+  }
+  const { client, items, index } = panel
+  const item = items[index]
+  const path = item && join(client.root, item.path)
+  panel.error = ''
+  if (panel.message !== undefined && usage !== 40) {
+    if (usage === 42) panel.message = panel.message.slice(0, -1)
+    else if (char && panel.message.length < 240) panel.message += char
+    return paint()
+  }
+  if (usage === 81 || usage === 82) {
+    if (items.length) panel.index = (index + items.length + (usage === 81 ? 1 : -1)) % items.length
+    return paint()
+  }
+  panel.busy = true
+  paint('Git working')
+  let status
+  try {
+    if (panel.message !== undefined) {
+      const id = await client.commit(panel.message, panel.snapshot)
+      delete panel.message
+      status = 'Git committed ' + id
+    } else if (usage === 6) {
+      if (items.some(row => row.conflict)) throw new Error('Resolve and stage conflicts before committing')
+      if (!panel.merge && !items.some(row => row.staged)) throw new Error('Stage changes first')
+      if (!panel.snapshot) throw new Error('Refresh Git status before committing')
+      panel.message = ''
+      status = 'Git commit message'
+      return
+    } else if (usage === 40 && item) {
+      const doc = openFile(path)
+      if (item.conflict) {
+        if (doc.dirty || doc.external || sourceText(path) !== doc.text) throw new Error('Save or reload before reviewing Git stages')
+        const stages = await client.stages(item)
+        const review = compare(stages.base, stages.ours, stages.theirs)
+        const first = review.conflicts[0] || review.chunks.find(chunk => chunk.kind !== 'same')
+        activate(doc)
+        ui.review = { ...review, doc, version: doc.version, disk: doc.text, git: { client, item, listing: stages.listing },
+          top: Math.max(0, (first?.row || 0) - 6) }
+        status = 'Git conflicts ' + review.conflicts.length
+      } else {
+        activate(doc)
+        status = 'Opened ' + doc.base
+      }
+      ui.git = null
+      return
+    } else if (item && (usage === 7 || usage === 12)) {
+      if (item.conflict) throw new Error('Press Enter to review the conflict')
+      const staged = usage === 12
+      if (staged && !item.staged) throw new Error('No staged changes')
+      const blob = ref => client.command('cat-file', 'blob', ref + ':' + item.path)
+      const left = staged ? item.code[0] === 'A' ? '' : await blob('HEAD')
+        : item.code === '??' || item.code[0] === 'D' ? '' : await blob('')
+      const right = staged ? item.code[0] === 'D' ? '' : await blob('')
+        : item.code[1] === 'D' ? '' : sourceText(path)
+      if (left.includes('\0') || right.includes('\0')) throw new Error('Binary diff unavailable')
+      const review = compare(left, left, right)
+      ui.review = { ...review, doc: { base: basename(path) }, diff: staged ? 'Staged' : 'Working tree',
+        top: Math.max(0, (review.chunks.find(chunk => chunk.kind !== 'same')?.row || 0) - 6) }
+      status = 'Git diff ' + ui.review.diff
+      return
+    } else if (usage === 22 && item) {
+      if (docs.some(doc => doc.path === path && (doc.dirty || doc.external))) throw new Error('Save or reload before staging')
+      await client.stage(item)
+      status = 'Git staged ' + item.path
+    } else if (usage === 24 && item) {
+      await client.unstage(item)
+      status = 'Git unstaged ' + item.path
+    } else if (usage !== 21) return
+    panel.snapshot = null
+    const state = await client.status()
+    if (state.merge || state.items.some(row => row.staged)) panel.snapshot = await client.snapshot()
+    Object.assign(panel, state)
+    const focus = state.items.findIndex(row => join(client.root, row.path) === (path || ui.active.path))
+    panel.index = focus >= 0 ? focus : Math.max(0, Math.min(index, state.items.length - 1))
+    status ??= 'Git status ' + state.branch + ' ' + state.items.length
+    if (trace) console.error('Git index', state.items.map(row => row.code + ' ' + row.path).join(' | '))
+  } catch (error) {
+    panel.error = error.message
+    status = 'Git error ' + error.message
+  } finally {
+    panel.busy = false
+    paint(status)
+  }
+}
+
 function startReview (doc) {
   const disk = sourceText(doc.path)
   const review = compare(doc.saved, doc.text, disk)
@@ -640,22 +740,33 @@ function startReview (doc) {
   paint('Compare ' + doc.base + ' conflicts ' + review.conflicts.length)
 }
 
-function reviewKey (usage) {
+async function reviewKey (usage) {
   const review = ui.review
   const { doc, conflicts, disk, index } = review
   const item = conflicts[index]
   const rows = Math.max(1, Math.floor((ui.height - 185) / 23))
-  if (usage === 41) { ui.review = null; return paint('Comparison closed') }
+  if (review.busy) return
+  if (usage === 41 || (usage === 40 && review.diff)) { ui.review = null; return paint('Comparison closed') }
   if (usage === 40) {
     if (conflicts.some(chunk => !chunk.choice)) {
       review.warning = 'Resolve every conflict before applying'
       return paint(review.warning)
     }
+    if (review.git) {
+      review.busy = true
+      const { client, item, listing } = review.git
+      try {
+        if (listing !== await client.command('ls-files', '-u', '-z', '--', item.path)) {
+          review.warning = 'Index changed. Close and review again.'
+          return paint(review.warning)
+        }
+      } finally { review.busy = false }
+    }
     ui.review = null
     if (doc.version !== review.version || sourceText(doc.path) !== disk) {
       return paint('File changed during review. Ctrl N to compare again')
     }
-    if (disk === doc.saved) return paint('Comparison closed')
+    if (!review.git && disk === doc.saved) return paint('Comparison closed')
     const result = mergedText(review)
     if (Buffer.byteLength(result) > 2 * 1024 * 1024) return paint('Merge exceeds the 2 MiB editor limit')
     const before = settings.points.get(doc.path)
@@ -688,14 +799,15 @@ function reviewKey (usage) {
   if (usage === 43 && item) {
     review.index = (index + 1) % conflicts.length
     review.top = Math.max(0, conflicts[review.index].row - 4)
-  } else if (usage === 5) review.base = !review.base
+  } else if (!review.diff && usage === 5) review.base = !review.base
   else if (usage === 79 || usage === 80) review.offset = Math.max(0, review.offset + (usage === 79 ? 8 : -8))
   else if (usage === 74) review.top = 0
   else if (usage === 77) review.top = review.rows
   else if ([81, 82, 75, 78].includes(usage)) review.top += (usage === 81 || usage === 78 ? 1 : -1) * (usage < 80 ? rows : 1)
   else if (item && usage >= 30 && usage <= 33) {
     item.choice = ['local', 'disk', 'both', 'base'][usage - 30]
-    return paint('Conflict ' + (index + 1) + ' chose ' + item.choice)
+    item.label = review.git ? ['ours', 'theirs', 'both', 'base'][usage - 30] : item.choice
+    return paint('Conflict ' + (index + 1) + ' chose ' + item.label)
   }
   review.top = Math.max(0, Math.min(review.top, review.rows - rows))
   paint()
@@ -722,7 +834,8 @@ function key (usage, code, modifiers) {
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
   if (ui.breakpoints) return managePoints(usage, char, ctrl)
-  if (ui.review) return reviewKey(usage)
+  if (ui.review) return reviewKey(usage).catch(report)
+  if (ui.git || (ctrl && (modifiers & 0x22) && usage === 10 && !terminalInput && !doc.remote)) return gitKey(usage, char).catch(report)
   if (ctrl && usage === 17 && !terminalInput && !doc.remote) return startReview(doc)
   if (ctrl && !terminalInput && (modifiers & 0x22) && usage === 21 && !doc.remote) {
     if (doc.dirty && doc.confirmReload !== generation - 1) {
@@ -911,15 +1024,15 @@ for await (const line of events) {
     painting = false
     if (changed) { changed = false; paint() }
   }
-  if (type === 'W' && ui.review) reviewKey(+a > 0 ? 81 : 82)
-  if (type === 'W' && !stopping && !ui.expression && !ui.breakpoints && !ui.review) {
+  if (type === 'W' && ui.review) reviewKey(+a > 0 ? 81 : 82).catch(report)
+  if (type === 'W' && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
     if (debug.current.pause) key(+a > 0 ? 81 : 82, 0, 0)
     else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints && !ui.review) {
+  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++
