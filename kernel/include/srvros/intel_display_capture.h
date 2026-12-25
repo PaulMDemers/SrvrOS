@@ -72,6 +72,9 @@ struct intel_hpd_watch {
     uint8_t levels[INTEL_HPD_SAMPLES]; /* B, C, D in bits 0, 1, 2 */
     uint32_t elapsed_us[INTEL_HPD_SAMPLES];
 };
+/* Revalidate a retired Air7,1 observation. This supplies no ownership. */
+bool intel_hpd_capture_matches(const struct intel_capture_result *,
+                               const struct intel_capture_identity *);
 void intel_hpd_observe(struct intel_hpd_watch *, const struct intel_capture_result *,
                        const struct intel_capture_io *);
 

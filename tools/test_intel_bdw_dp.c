@@ -338,6 +338,8 @@ static void lifecycle(enum fault fault)
     assert(s.recovery <= 10 && s.equalization <= 5);
 }
 
+void test_bdw_dp_provider(const uint8_t *edid);
+
 int main(int argc, char **argv)
 {
 #if __STDC_HOSTED__
@@ -358,6 +360,9 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 #endif
+    struct fixture monitor;
+    init(&monitor, OK);
+    test_bdw_dp_provider(monitor.edid);
     decode_tests();
     discovery_tests();
     single_lane();
