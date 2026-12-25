@@ -6935,3 +6935,33 @@ against bounded fixtures. Preserve the previous collector's limits
 and separate the locations of high bits. Do not infer a particular
 firmware implementation from the presence of a high bit. No changes
 to controller path lookup, hardware access or normal desktop behavior.
+
+The relay in `aca2524ed` uses provider version 3. Each source records
+file, end and other type markers independently. The parser advances
+by the declared length and accepts a fixed-size node at its normal size
+or a marked aligned size with zero padding. It requires a complete
+single-instance path with a unique, nonzero file ID for attribution.
+A marked terminator alone does not establish a marked file node.
+Keep checking the management links as well as any Air file ID match.
+
+Host checks covered mixed and aligned fixtures, both Air references,
+every truncation of the aligned example, nonzero padding, duplicate
+IDs and conflicts. Kernel and host validation agreed on 2,048 cases
+spanning versions 2 and 3, both sources, every status byte and presence
+or absence of an ID. Both earlier native reports replayed unchanged.
+OVMF supplied ordinary nodes with both paths agreeing for each image.
+The normal VM, missing handoff, missing USB, exact-stage foreign refusal,
+missing loader, simulated client change, manual restart and direct kernel
+halt checks passed. The previous slot was restored in a local fixture
+after each of three injected write failures. The dry run projected
+33.14 MiB free on the ESP. Marked layouts still need physical evidence.
+
+Release `d3e0b7da884dba32` is staged locally and uninstalled in
+`hardware-macbookpro12-1/efi-markers-bd893e2ae`. With USB and AC
+connected, run `sudo python3 -I launch.py --run` from that directory.
+Allow automatic selection and return. Photograph the entire display
+if stopped and restart manually. After return run `python3 -IB collect.py`,
+`python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`
+in order. Preserve any failed collection and check recovery with
+`python3 -IB check-installed.py`. Compare each output and managing
+driver by role against the preceding session.
