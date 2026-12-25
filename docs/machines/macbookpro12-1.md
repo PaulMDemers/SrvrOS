@@ -6601,3 +6601,41 @@ may return automatically. From `b7e46373f`, checked against main
 kernel return decision. Keep protected logging, device checks and
 recovery. Demonstrate a persistent failure screen, cleared selection
 and default boot after manual restart in the VM.
+
+#### GOP HOLD rehearsal · 2026-12-24
+
+Release `e210b883cd4a9f3e` from `a47b2c0bc` is staged locally in
+`hardware-macbookpro12-1/efi-hold-b7e46373f`. Use the dedicated
+`hold.efi`, `hold.elf` and `tools/pro121_efi_hold.cfg.in` for this
+trial. GRUB waits indefinitely on load or selection errors. On refusal,
+including optional lookup errors, EFI shows the failing operation, reason
+and last step, requests cancellation of the firmware boot watchdog and
+halts with interrupts disabled. There is no timed failure reboot.
+Once EFI exits the kernel retains its existing display restrictions.
+A kernel halt may leave only the last screen visible. An unexpected
+firmware or hardware reset can preempt all software failure handling.
+
+When safe, the kernel preserves even a negative report on USB. Only a
+consistent import with two resolved outputs, each with three methods
+in a single loaded image, can authorize reset after guarded save and
+unmount. Neither output attribution nor a successful return grants
+permission to change graphics state.
+
+Host tests and `make vm-pro121-hold` passed. The successful VM returned
+to default. Missing handoff produced a negative USB receipt without
+reset permission. Missing USB also blocked reset. In the exact-stage VM,
+the foreign device error remained visible at the same halted instruction
+across two samples 12 seconds apart. A manual VM restart reached default.
+A missing observer stopped in GRUB. Both cases cleared the one-shot.
+See `efi.png`, `grub.png` and `stage-vm.log`. Direct kernel entry halted.
+The first rehearsal was interrupted during the GRUB control and retained
+separately. The complete repeat passed. Three injected slot write
+failures restored the archived diagnostic. Dry run verified 33.16 MiB
+projected EFI free, Home, recovery, USB, loaders and PCI inventory.
+
+No physical launch yet. Run `sudo python3 -I launch.py --run` in the
+candidate directory. Photograph a stopped screen before manually
+restarting. On return use `python3 -IB collect.py`, then
+`python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`
+for a consistent report. If there is no report, preserve the failed
+collection and use `python3 -IB check-installed.py` for recovery.
