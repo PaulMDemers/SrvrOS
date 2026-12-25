@@ -3501,7 +3501,7 @@ assets or run a bundler. The language server handles diagnostics separately.
 Emitted files live in a temporary directory under the package and are
 removed on session exit. Breakpoints and stack frames use the original
 source lines. Scope is the launched process and mapped package files.
-Worker attachment and arbitrary remote targets are outside this workflow.
+See [M44](#worker-debugging-remote-attachment-and-typescript-projects-m44) for workers, remote attachment and project builds.
 
 Run the [HTTP exercises](../tools/node_code_server.py) with
 `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
@@ -3533,6 +3533,81 @@ used `/?qty=6` and the inspector port stayed inside the guest.
 Both children exited zero. The editor and desktop closed cleanly.
 The source files were unchanged, the emit directory was gone and the
 workspace passed e2fsck. Captures are in `build/node-linux/silver-captures`.
+
+## Worker debugging, remote attachment and TypeScript projects (M44)
+
+Use a newly staged editor disk with M43's Node runtime and kernel.
+The [debugger](../userspace/code/debug.mjs) enables NodeWorker before
+releasing a launched process. New workers pause on entry. Ctrl L cycles
+through Main and attached workers, including workers that are still
+running. The header and call stack identify the selected thread. Each
+thread keeps its own protocol requests, script IDs, pause state, frames
+and variables. F9 shares source breakpoints across threads. Ctrl R,
+Ctrl J, F11 and Ctrl U control the selected thread. A worker can pause
+while the main thread continues. Exiting the selected worker returns
+focus to Main. F12 detaches the whole session.
+
+### Attach to a running Node process
+
+Use an inspector you control and a trusted connection. The inspector
+can control the remote process. Keep the listener private and avoid
+publishing the WebSocket URL in source control or logs.
+
+Open the matching local package and press Ctrl H (Debug → Attach Node).
+The editor reads `/vol/code/attach.json` on each attach. Its `endpoint`
+is the explicit inspector WebSocket URL reachable from the guest.
+Set `remoteRoot` to the absolute POSIX path of the matching package on
+the remote host, without a trailing slash. The debugger maps file URLs
+under that directory to the active package, skips dependencies and
+requires real local files. The local files must match the running code.
+There is no source transfer or endpoint discovery. Use F12 to detach.
+The editor never owns or terminates an attached process.
+
+For interactive QEMU runs, supply `--node-inspector "$INSPECTOR_URL"`
+and `--remote-root "$REMOTE_PACKAGE"` alongside `--interactive --silver`
+and `--workspace PATH` to [node_code.py](../tools/node_code.py).
+The runner stages the attachment for that session and removes the file
+after unmount. QEMU user networking uses `10.0.2.2` for the Linux host.
+The test uses a dedicated host process listening on host loopback.
+Use a separate session for browser debugging.
+
+### Select a TypeScript project
+
+Set the following field in the entry package's `package.json` and use
+Ctrl G on a saved TypeScript file.
+
+```json
+{
+  "srvrCode": {
+    "tsconfig": "tsconfig.debug.json"
+  }
+}
+```
+
+The [launcher](../userspace/code/node-session.mjs) runs the installed
+TypeScript compiler with `--project`. The config must resolve inside the
+package. TypeScript handles inheritance, file selection, module format,
+target and type checking. The launcher forces JavaScript and declaration
+emit, incremental metadata and inline maps with source content, redirects
+outputs into the session directory, and identifies the entry by its map.
+It stops on a compiler error or excluded entry. Without the field, Ctrl G
+uses the M43 standalone emit. This is a single project compilation.
+Runtime alias resolution, asset copying, project-reference builds and
+external source maps for remote bundles remain outside this workflow.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+or add `--from-workspace build/node-linux/m36/suite.ext2` for a clean
+seed. The [Silver test](../tools/node_code_server.py) uses 1,152 MiB,
+both language servers, four [example files](../tools/fixtures/node-debug)
+and a Linux Node executable on PATH. The JavaScript HTTP total is 495.
+The checkout uses [an inherited configuration](../tools/fixtures/node-debug/tsconfig.debug.json)
+and returns 360 after stepping through its TypeScript source. The
+worker invoice shows a count of 7, rate of 12, credit of 4, gross of 84
+and result of 80. The remote report uses three records totaling 180.
+The attached Linux process finishes after detach and reports an average
+of 60. The test checks source preservation and temporary output cleanup.
 
 ## Historical runtime notes
 

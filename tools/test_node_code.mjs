@@ -240,7 +240,60 @@ test('Node waits for exit notification and drops the inspector before child clea
   debug.target = { disconnected: message => events.push(message) }
   debug.ws = { readyState: 1, send: text => events.push(JSON.parse(text).method), close: () => events.push('closed') }
   await debug.message({ method: 'NodeRuntime.waitingForDisconnect' })
-  assert.deepEqual(events, ['Debugger.disable', 'closed', 'Node finished'])
+  assert.deepEqual(events, ['NodeWorker.disable', 'Debugger.disable', 'closed', 'Node finished'])
   assert.equal(debug.target, undefined)
   assert.equal(debug.ws, null)
+})
+
+test('Node worker sessions separate overlapping request IDs and return to main on exit', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const sent = []
+  debug.target = {}
+  debug.call = async (method, params) => {
+    assert.equal(method, 'NodeWorker.sendMessageToWorker')
+    const { id, method: command } = JSON.parse(params.message)
+    sent.push([params.sessionId, id, command])
+    await debug.message({ method: 'NodeWorker.receivedMessageFromWorker', params: {
+      sessionId: params.sessionId, message: JSON.stringify({ id, result: { thread: params.sessionId } })
+    } })
+  }
+  await Promise.all(['a', 'b'].map(sessionId => debug.message({
+    method: 'NodeWorker.attachedToWorker',
+    params: { sessionId, workerInfo: { workerId: sessionId }, waitingForDebugger: sessionId === 'a' }
+  })))
+  assert.deepEqual(sent.slice(0, 2), [['a', 1, 'Debugger.enable'], ['b', 1, 'Debugger.enable']])
+  assert.deepEqual(sent.filter(x => x[2] === 'Runtime.runIfWaitingForDebugger'), [['a', 3, 'Runtime.runIfWaitingForDebugger']])
+  debug.cycle()
+  assert.equal(debug.current.label, 'Worker a')
+  assert.equal((await debug.current.call('Debugger.pause')).thread, 'a')
+  debug.toggle('/vol/app/main.js', 5)
+  debug.cycle()
+  assert(debug.current.has('/vol/app/main.js', 5))
+  assert.notEqual(debug.current.scripts, debug.scripts)
+  await debug.message({ method: 'NodeWorker.detachedFromWorker', params: { sessionId: 'b' } })
+  assert.equal(debug.current, debug)
+  assert.equal(debug.workers.size, 1)
+})
+
+test('tsconfig selection stays inside the package and emit lookup uses the actual inline map', async t => {
+  const { debugConfig, emittedEntry } = await import('../userspace/code/node-session.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-build-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const output = join(root, 'out')
+  mkdirSync(output)
+  assert.equal(debugConfig(root), undefined)
+  const pkg = join(root, 'package.json')
+  const config = join(root, 'tsconfig.local.json')
+  writeFileSync(config, '{}')
+  writeFileSync(pkg, JSON.stringify({ srvrCode: { tsconfig: 'tsconfig.local.json' } }))
+  assert.equal(debugConfig(root), config)
+  symlinkSync('/etc/hosts', join(root, 'other.json'))
+  writeFileSync(pkg, JSON.stringify({ srvrCode: { tsconfig: 'other.json' } }))
+  assert.throws(() => debugConfig(root), /inside this package/)
+  const file = join(output, 'api.js')
+  const map = Buffer.from(JSON.stringify({ sources: ['../src/api.ts'] })).toString('base64')
+  writeFileSync(file, '//# sourceMappingURL=data:application/json;base64,' + map)
+  assert.equal(emittedEntry(root, join(root, 'src/api.ts'), output, [file]), file)
+  assert.throws(() => emittedEntry(root, join(root, 'api.ts'), output, [file]), /not emitted/)
 })

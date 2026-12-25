@@ -1,4 +1,6 @@
-"""Exercise Srvr Code's guest-local Node debugger through Silver and HTTP."""
+"""Exercise local and remote Node debugging through Silver."""
+from contextlib import contextmanager
+import re
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -12,18 +14,62 @@ from node_react import mounted
 from node_runtime_smoke import read_for
 
 SOURCE = Path('tools/fixtures/node-debug')
-FILES = ('service.js', 'checkout.ts')
+FILES = ('service.js', 'checkout.ts', 'worker.js', 'remote.js')
 
 
 def stage_server(tmp, commands):
     commands.append('mkdir /server')
-    for name in (*FILES, 'package.json', 'tsconfig.json'):
+    for name in (*FILES, 'package.json', 'tsconfig.json', 'tsconfig.debug.json'):
         shutil.copyfile(SOURCE / name, tmp / name)
         commands.append(f'write {name} /server/{name}')
     return ['server/' + name for name in FILES]
 
 
-def exercise(app, qmp, captures, ports):
+@contextmanager
+def attachment(args, tmp, volume):
+    # Only the test owns a remote process. Interactive targets remain
+    # under the user's control even if the VM exits unexpectedly.
+    child = None
+    config = tmp / 'attach.json'
+    staged = False
+    try:
+        if args.interactive:
+            if not args.node_inspector:
+                yield None
+                return
+            endpoint, root = args.node_inspector, args.remote_root
+        else:
+            rows = tmp / 'rows.json'
+            rows.write_text(json.dumps([{'amount': x} for x in [30, 60, 90]]))
+            child = subprocess.Popen(['node', '--inspect=127.0.0.1:0', SOURCE / 'remote.js', rows],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            banner = child.stderr.readline().strip()
+            match = re.fullmatch(r'Debugger listening on ws://127\.0\.0\.1:(\d+/[a-f0-9-]+)', banner)
+            if not match:
+                raise RuntimeError('Linux Node inspector did not start')
+            if child.stdout.readline().strip() != 'Report ready':
+                raise RuntimeError('Remote report failed to initialize')
+            endpoint, root = 'ws://10.0.2.2:' + match[1], str(SOURCE.resolve())
+        listing = subprocess.check_output(['debugfs', '-R', 'ls -p /code', volume])
+        if b'/attach.json/' in listing:
+            raise FileExistsError('Refusing to replace an existing code/attach.json')
+        config.write_text(json.dumps(dict(endpoint=endpoint, remoteRoot=root)))
+        subprocess.run(['debugfs', '-w', '-R', 'write attach.json /code/attach.json',
+                        volume.resolve()], cwd=tmp, check=True)
+        if read(volume, '/code/attach.json') != config.read_bytes():
+            raise FileExistsError('Cannot stage code/attach.json')
+        staged = True
+        yield child
+    finally:
+        if child:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+        if staged:
+            subprocess.run(['debugfs', '-w', '-R', 'rm /code/attach.json', volume], check=True)
+
+
+def exercise(app, qmp, captures, ports, remote):
     def ctrl(key):
         qmp.call('human-monitor-command', {'command-line': 'sendkey ctrl-' + key})
         time.sleep(.3)
@@ -77,8 +123,52 @@ def exercise(app, qmp, captures, ports):
             http.close()
         app.wait(f'Node {name} exit 0'.encode())
         qmp.key('esc')
-        if name == FILES[0]:
-            qmp.key('f6')
+        qmp.key('f6')
+    app.wait(b'Node output Compiling checkout.ts with tsconfig.debug.json')
+    app.wait(b'Code worker.js 1 Checked')
+    ctrl('home')
+    for _ in range(4):
+        qmp.key('down')
+    qmp.key('f9')
+    app.wait(b'Breakpoint worker.js:5')
+    pause(lambda: ctrl('g'), 'Paused worker.js:1 ')
+    pause(lambda: ctrl('r'), 'Paused worker.js:1 ', 'Worker ')
+    ctrl('l')
+    app.wait(b'Thread Main')
+    ctrl('l')
+    app.wait(b'Thread Worker ')
+    pause(lambda: ctrl('r'), 'Paused worker.js:5 ', 'Worker ', 'count=7')
+    pause(lambda: qmp.key('ret'), 'rate=12', 'credit=4')
+    shot('worker-locals')
+    pause(lambda: ctrl('j'), 'Paused worker.js:6 ', 'gross=84')
+    ctrl('r')
+    app.wait(b'Node output Invoice due 80')
+    app.wait(b'Node worker.js exit 0')
+    qmp.key('esc')
+    qmp.key('f6')
+    app.wait(b'Code remote.js 1 Checked')
+    ctrl('home')
+    for _ in range(4):
+        qmp.key('down')
+    qmp.key('f9')
+    app.wait(b'Breakpoint remote.js:5')
+    ctrl('h')
+    app.wait(b'Inspector bound remote.js:5')
+    app.wait(b'Remote inspector connected')
+
+    def request_report():
+        remote.stdin.write('report\n')
+        remote.stdin.flush()
+
+    pause(request_report, 'Paused remote.js:5 ', 'count=3')
+    pause(lambda: ctrl('j'), 'Paused remote.js:6 ', 'total=180')
+    shot('remote-step')
+    qmp.key('f12')
+    app.wait(b'Debugger disconnected')
+    stdout, _ = remote.communicate(timeout=30)
+    if remote.returncode or json.loads(stdout) != {'count': 3, 'total': 180, 'average': 60}:
+        raise RuntimeError('incorrect remote report after detach')
+    print('Linux Node completed report after guest detach', flush=True)
     ctrl('q')
 
 
@@ -93,14 +183,15 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if read(volume, '/code/node-test') != marker.read_bytes():
             raise RuntimeError('failed to enable fixture tracing')
     try:
-        with mounted(args, tmp, image, volume, memory='1152M') as (serial, qmp):
+        with attachment(args, tmp, volume) as remote, mounted(
+                args, tmp, image, volume, memory='1152M') as (serial, qmp):
             ports = [expose_port(qmp, p) for p in (3180, 3181)]
             app = App(serial, '--bundle /fat/apps/Code.app', program='deskd')
             if args.interactive:
-                for name, port in zip(FILES, ports):
+                for name, port in zip(FILES[:2], ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
             else:
-                exercise(app, qmp, captures, ports)
+                exercise(app, qmp, captures, ports, remote)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)
     finally:
         if not args.interactive:
@@ -110,6 +201,6 @@ def run(args, tmp, volume, image, captures, finish_editor):
             if read(volume, '/server/' + name) != (SOURCE / name).read_bytes():
                 raise RuntimeError('debugger modified ' + name)
         listing = subprocess.check_output(['debugfs', '-R', 'ls /server', volume])
-        if b'.srvr-code-' in listing:
+        if b'.srvr-code-' in listing or b' dist ' in listing:
             raise RuntimeError('temporary compiler output was left behind')
         print('Silver Node inspector JS and TS workflows passed')

@@ -56,7 +56,9 @@ export function view (ui) {
   text(23, 13, '<>', 0x0d2330)
   text(60, 10, 'Srvr Code', ink, 2)
   label(238, 13, (search === null ? doc.name : 'Find   ' + search + '|').slice(0, Math.floor((w - (w >= 950 ? 658 : 470)) / 10)), search === null ? dim : teal)
-  if (w >= 950) label(w - 406, 13, paused ? 'PAUSED' : debug?.target ? 'NODE DEBUG' : debug?.ws ? 'DEBUGGING' : 'Ctrl G   Node', paused ? gold : debug?.ws ? teal : dim)
+  const thread = debug?.label || (debug?.target?.remoteRoot ? 'Remote' : '')
+  const state = paused ? 'PAUSED' : debug?.target ? 'NODE DEBUG' : debug?.ws ? 'DEBUGGING' : 'Ctrl G   Node'
+  if (w >= 950) label(w - 406, 13, thread ? thread + (paused ? ' PAUSED' : '') : state, paused ? gold : debug?.ws ? teal : dim)
   const modes = doc.web ? [doc.web === 'vue' ? 'Vue SFC' : doc.web.toUpperCase()] : ui.compact ? ['TypeScript'] : ['TypeScript', 'Oxlint']
   for (const [i, name] of modes.entries()) {
     const sx = w - 230 + 131 * i
@@ -160,7 +162,7 @@ export function view (ui) {
     rect(0, top, w, h - top, 0x101a2a)
     rect(0, top, w, 36, 0x233149)
     rect(split, top, 1, h - top, line)
-    label(18, top + 7, 'CALL STACK   ' + paused.frames.length, gold)
+    label(18, top + 7, 'CALL STACK   ' + paused.frames.length + (debug.target ? '    ' + (debug.label || 'Main') + '   Ctrl L' : ''), gold)
     label(split + 16, top + 7, 'VARIABLES   ' + paused.vars.length, teal)
     label(w - 207, top + 7, 'Enter   Inspect object', dim)
     if (!paused.frames.length) label(18, top + 45, 'Outside project code', dim)

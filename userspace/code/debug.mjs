@@ -56,6 +56,8 @@ export class Debugger {
   constructor (change, locate) {
     this.change = change
     this.locate = locate
+    this.workers = new Map()
+    this.current = this
     this.points = new Map()
     this.scripts = new Map()
     this.pending = new Map()
@@ -73,6 +75,7 @@ export class Debugger {
     else points.add(line)
     this.change((points.has(line) ? 'Breakpoint ' : 'Removed ') + basename(file) + ':' + (line + 1))
     this.sync(file)
+    for (const worker of this.workers.values()) worker.sync(file)
   }
 
   sync (file) {
@@ -93,6 +96,7 @@ export class Debugger {
         const { breakpointId } = await this.call('Debugger.setBreakpoint', { location })
         if (this.scripts.get(file) !== script) return
         script.bindings.set(line, breakpointId)
+        if (this.test) console.error('Inspector bound', where)
         this.change('Bound ' + where)
       }
     }).catch(error => { if (this.scripts.get(file) === script) this.change(error.message) })
@@ -109,6 +113,66 @@ export class Debugger {
       this.pending.set(id, { resolve, reject, timer })
       this.ws.send(JSON.stringify({ id, method, params }))
     })
+  }
+
+  select (thread) {
+    this.current = thread
+    if (thread.pause?.frame) this.locate(thread.pause.frame)
+    this.change('Thread ' + (thread.label || 'Main'))
+  }
+
+  cycle () {
+    const threads = [this, ...this.workers.values()]
+    this.select(threads[(threads.indexOf(this.current) + 1) % threads.length])
+  }
+
+  async attachWorker ({ sessionId, workerInfo, waitingForDebugger }) {
+    // Each isolate owns a separate script ID space, request queue and scopes.
+    const worker = new Debugger(status => {
+      if (this.workers.get(sessionId) !== worker) return
+      if (worker === this.current) this.change(status)
+    }, frame => {
+      if (this.workers.get(sessionId) !== worker) return
+      this.current = worker
+      this.locate(frame)
+    })
+    worker.parent = this
+    worker.label = 'Worker ' + workerInfo.workerId
+    worker.project = this.project
+    worker.points = this.points
+    worker.target = this.target
+    worker.test = this.test
+    worker.entrySteps = this.target.output ? 4 : 0
+    this.workers.set(sessionId, worker)
+    worker.ws = {
+      readyState: 1,
+      send: message => {
+        this.call('NodeWorker.sendMessageToWorker', { sessionId, message }).catch(err => {
+          if (this.workers.get(sessionId) !== worker) return
+          this.dropWorker(sessionId, err.message)
+          this.call('NodeWorker.detach', { sessionId }).catch(() => {})
+        })
+      }
+    }
+    try {
+      await worker.call('Debugger.enable')
+      await worker.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
+      if (waitingForDebugger) await worker.call('Runtime.runIfWaitingForDebugger')
+      if (this.test) console.error('Attached', worker.label)
+    } catch (error) {
+      if (this.workers.get(sessionId) === worker) {
+        this.dropWorker(sessionId, error.message)
+        await this.call('NodeWorker.detach', { sessionId })
+      }
+    }
+  }
+
+  dropWorker (sessionId, reason) {
+    const worker = this.workers.get(sessionId)
+    if (!worker) return
+    this.workers.delete(sessionId)
+    worker.clear(reason)
+    if (this.current === worker) this.select(this)
   }
 
   connect (project, { endpoint, origin, test, target }) {
@@ -132,7 +196,8 @@ export class Debugger {
         if (target) {
           await this.call('NodeRuntime.notifyWhenWaitingForDisconnect', { enabled: true })
           await this.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
-          this.change('Node inspector connected')
+          await this.call('NodeWorker.enable', { waitForDebuggerOnStart: true })
+          this.change(target.remoteRoot ? 'Remote inspector connected' : 'Node inspector connected')
           await this.call('Runtime.runIfWaitingForDebugger')
           return
         }
@@ -155,8 +220,22 @@ export class Debugger {
   disconnect (message = 'Debugger disconnected') {
     const ws = this.ws
     if (!ws) return
-    this.ws = null
     const target = this.target
+    for (const worker of this.workers.values()) worker.clear(message)
+    this.workers.clear()
+    this.current = this
+    this.clear(message)
+    if (ws.readyState === 1) {
+      if (target) ws.send(JSON.stringify({ id: ++this.next, method: 'NodeWorker.disable' }))
+      ws.send(JSON.stringify({ id: ++this.next, method: 'Debugger.disable' }))
+    }
+    ws.close()
+    this.change(message)
+    target?.disconnected?.(message)
+  }
+
+  clear (message) {
+    this.ws = null
     this.target = undefined
     this.epoch++
     this.pause = null
@@ -166,10 +245,6 @@ export class Debugger {
       reject(new Error(message))
     }
     this.pending.clear()
-    if (ws.readyState === 1) ws.send(JSON.stringify({ id: ++this.next, method: 'Debugger.disable' }))
-    ws.close()
-    this.change(message)
-    target?.disconnected(message)
   }
 
   async message ({ id, result, error, method, params }) {
@@ -182,14 +257,20 @@ export class Debugger {
       else request.resolve(result)
       return
     }
+    if (method === 'NodeWorker.attachedToWorker') return this.attachWorker(params)
+    if (method === 'NodeWorker.detachedFromWorker') return this.dropWorker(params.sessionId, 'Worker exited')
+    if (method === 'NodeWorker.receivedMessageFromWorker') {
+      return this.workers.get(params.sessionId)?.message(JSON.parse(params.message))
+    }
     if (method === 'NodeRuntime.waitingForDisconnect' && this.target) {
       return this.disconnect('Node finished')
     }
     if (method === 'Debugger.scriptParsed') {
-      const file = this.target
-        ? nodeFile(this.project, params.url, params.sourceMapURL, this.target.output)
+      let file = this.target
+        ? nodeFile(this.target.remoteRoot || this.project, params.url, params.sourceMapURL, this.target.output)
         : projectFile(this.project, this.origin, params.url)
       if (!file) return
+      if (this.target?.remoteRoot) file = this.project + file.slice(this.target.remoteRoot.length)
       try { if (realpathSync(file) !== file) return } catch { return }
       const map = sourceMapper(params.sourceMapURL, file)
       if (!map) return this.change('No source map for ' + basename(file))
@@ -242,6 +323,8 @@ export class Debugger {
       }
       this.entrySteps = 0
       if (!frames.length) {
+        const root = this.parent || this
+        root.current = this
         this.pause = { frames, vars: [], index: 0 }
         return this.change('Paused outside project. Ctrl R to resume')
       }
@@ -260,6 +343,7 @@ export class Debugger {
     const pause = this.pause
     const frame = pause.frames[index]
     Object.assign(pause, { index, frame, vars: [], selected: 0 })
+    if (!this.parent) this.current = this
     this.locate(frame)
     const scopes = frame.scopes.filter(s => ['local', 'block', 'catch', 'closure', 'module'].includes(s.type)).slice(0, 5)
     const lists = await Promise.all(scopes.map(s => this.properties(s.object.objectId)))

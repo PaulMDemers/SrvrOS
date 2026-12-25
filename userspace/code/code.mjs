@@ -122,7 +122,8 @@ let generation = 0
 
 let nodeSession
 const debug = ui.debug = new Debugger(status => {
-  if (debug.pause) ui.panel = { kind: 'debug' }
+  ui.debug = debug.current
+  if (debug.current.pause) ui.panel = { kind: 'debug' }
   else if (ui.panel?.kind === 'debug') ui.panel = nodeSession?.running ? nodeSession : null
   paint(status)
 }, frame => {
@@ -138,8 +139,9 @@ function paint (status) {
   painting = true
   const doc = ui.active
   stamp = ['Code', doc.base, doc.version, ui.status, ...doc.issues.map(d => d.tag)].join(' ')
-  if (trace && debug.test && debug.pause?.frame && ui.status.startsWith('Paused ')) {
-    const vars = debug.pause.vars.filter(v => !v.id).slice(0, 12)
+  if (trace && debug.test && debug.current.pause?.frame && ui.status.startsWith('Paused ')) {
+    const vars = debug.current.pause.vars.filter(v => !v.id).slice(0, 12)
+    if (debug.current.label) stamp += ' ' + debug.current.label
     stamp += ' ' + vars.map(v => v.name + '=' + v.value.replace(/[\r\n]/g, ' ')).join(' ')
   }
   screen.stdin.write(view(ui))
@@ -450,6 +452,18 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (ctrl && usage === 15 && debug.target) return debug.cycle()
+  if (ctrl && usage === 11) {
+    if (debug.ws || nodeSession?.running || vite || changingServer) return paint('Stop or detach the current session first')
+    const config = join(import.meta.dirname, 'attach.json')
+    if (!existsSync(config)) return paint('Configure code/attach.json with endpoint and remoteRoot')
+    if (docs.some(d => d.project === doc.project && d.dirty)) return paint('Save project edits before attaching')
+    const { endpoint, remoteRoot } = JSON.parse(readFileSync(config, 'utf8'))
+    const url = new URL(endpoint)
+    if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password ||
+        typeof remoteRoot !== 'string' || !remoteRoot.startsWith('/') || remoteRoot.includes('\0') || remoteRoot.endsWith('/')) return paint('Invalid Node inspector configuration')
+    return debug.connect(doc.project, { endpoint, target: { remoteRoot }, test: trace && existsSync(join(import.meta.dirname, 'node-test')) })
+  }
   if (ctrl && usage === 10) {
     if (nodeSession?.running) return nodeSession.stop()
     if (debug.ws || vite || changingServer) return paint('Stop Vite or detach the debugger first')
@@ -468,14 +482,14 @@ function key (usage, code, modifiers) {
     return debug.connect(vite.project, JSON.parse(readFileSync(config, 'utf8')))
   }
   if (usage === 66) return debug.toggle(doc.path, doc.position().line)
-  if (debug.pause) {
-    const state = debug.pause
+  if (debug.current.pause) {
+    const state = debug.current.pause
     const action = ctrl ? ({ 21: 'resume', 13: 'stepOver', 24: 'stepOut' })[usage]
       : usage === 68 ? (modifiers & 0x22 ? 'stepOut' : 'stepInto') : undefined
-    if (action) return debug.call('Debugger.' + action).catch(report)
-    if (usage === 40) return debug.expand().catch(report)
+    if (action) return debug.current.call('Debugger.' + action).catch(report)
+    if (usage === 40) return debug.current.expand().catch(report)
     if ((usage === 79 || usage === 80) && state.frames.length) {
-      return debug.frame((state.index + state.frames.length + (usage === 79 ? 1 : -1)) % state.frames.length).catch(report)
+      return debug.current.frame((state.index + state.frames.length + (usage === 79 ? 1 : -1)) % state.frames.length).catch(report)
     }
     if ((usage === 81 || usage === 82) && state.vars.length) {
       state.selected = (state.selected + state.vars.length + (usage === 81 ? 1 : -1)) % state.vars.length
@@ -486,7 +500,7 @@ function key (usage, code, modifiers) {
   if (ctrl && usage === 7 && nodeSession) {
     return showPanel(ui.panel === nodeSession ? null : nodeSession, 'Debug output')
   }
-  if (debug.ws && ctrl && usage === 21) return debug.call('Debugger.pause').catch(report)
+  if (debug.ws && ctrl && usage === 21) return debug.current.call('Debugger.pause').catch(report)
   if (usage === 61 || (ctrl && usage === 53)) {
     if (ui.panel === shell && shell) return showPanel(null, 'Ready')
     if (!shell?.running) shell = terminal(ui, doc.project, null, panelUpdate)
@@ -589,7 +603,7 @@ for await (const line of events) {
     if (changed) { changed = false; paint() }
   }
   if (type === 'W' && !stopping) {
-    if (debug.pause) key(+a > 0 ? 81 : 82, 0, 0)
+    if (debug.current.pause) key(+a > 0 ? 81 : 82, 0, 0)
     else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
@@ -607,12 +621,12 @@ for await (const line of events) {
           debug.toggle(ui.active.path, target.breakpoint)
           continue
         }
-        if (debug.pause) {
-          if (target?.frame !== undefined) debug.frame(target.frame).catch(report)
+        if (debug.current.pause) {
+          if (target?.frame !== undefined) debug.current.frame(target.frame).catch(report)
           if (target?.variable !== undefined) {
-            debug.pause.selected = target.variable
+            debug.current.pause.selected = target.variable
             paint()
-            debug.expand().catch(report)
+            debug.current.expand().catch(report)
           }
           continue
         }

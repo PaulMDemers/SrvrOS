@@ -2,13 +2,39 @@
 // by this child before any application code runs. Never forward its port.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
+import { pathToFileURL } from 'node:url'
+import { nodeFile } from './debug.mjs'
 import { geometry } from './tools.mjs'
 
 export function inspectorEndpoint (line) {
   return /^Debugger listening on (ws:\/\/127\.0\.0\.1:\d+\/[a-f0-9-]+)$/.exec(line)?.[1]
+}
+
+// Only opt into project builds explicitly. Frontend tsconfigs frequently
+// contain references to projects unrelated to the requested server entry.
+export function debugConfig (project) {
+  const pkg = join(project, 'package.json')
+  if (!existsSync(pkg)) return
+  const name = JSON.parse(readFileSync(pkg, 'utf8')).srvrCode?.tsconfig
+  if (name === undefined) return
+  const file = realpathSync(resolve(project, name))
+  if (!file.startsWith(project + sep) || !file.endsWith('.json')) {
+    throw new Error('Choose a tsconfig inside this package')
+  }
+  return file
+}
+
+export function emittedEntry (project, path, output, emitted) {
+  for (const line of emitted) {
+    const file = resolve(project, line)
+    if (!file.startsWith(output + sep) || !/\.[cm]?js$/.test(file)) continue
+    const map = readFileSync(file, 'utf8').match(/\/\/# sourceMappingURL=(data:[^\s]+)\s*$/)?.[1]
+    if (nodeFile(project, pathToFileURL(file).href, map, output) === path) return file
+  }
+  throw new Error('Entry not emitted by the selected tsconfig')
 }
 
 export class NodeSession {
@@ -71,7 +97,10 @@ export class NodeSession {
       }, 120000)
     }
     let attached = false
-    createInterface({ input: child.stdout }).on('line', line => this.log(line))
+    createInterface({ input: child.stdout }).on('line', line => {
+      if (!inspect && line.startsWith('TSFILE: ')) this.emitted.push(line.slice(8))
+      else this.log(line)
+    })
     createInterface({ input: child.stderr }).on('line', line => {
       const endpoint = inspect && !attached && inspectorEndpoint(line)
       if (!endpoint) return this.log(line)
@@ -99,13 +128,21 @@ export class NodeSession {
         const tsc = [project, process.cwd()].map(dir => join(dir, tool)).find(existsSync)
         if (!tsc) throw new Error('Install TypeScript in the project or workspace')
         this.output = mkdtempSync(join(project, '.srvr-code-'))
-        this.log('Compiling ' + base)
-        const code = await this.execute(tsc, ['--ignoreConfig', '--noCheck', '--target', 'es2022',
+        const config = debugConfig(project)
+        this.emitted = []
+        this.log('Compiling ' + base + (config ? ' with ' + basename(config) : ''))
+        const code = await this.execute(tsc, config ? [
+          '--project', config, '--outDir', this.output, '--noEmit', 'false',
+          '--declaration', '--declarationDir', join(this.output, 'types'), '--emitDeclarationOnly', 'false',
+          '--incremental', '--tsBuildInfoFile', join(this.output, 'build.tsbuildinfo'),
+          '--sourceMap', 'false', '--inlineSourceMap', '--inlineSources', '--sourceRoot', '',
+          '--listEmittedFiles', '--pretty', 'false'
+        ] : ['--ignoreConfig', '--noCheck', '--target', 'es2022',
           '--module', 'nodenext', '--rewriteRelativeImportExtensions', '--inlineSourceMap',
           '--inlineSources', '--rootDir', project, '--outDir', this.output, path])
         if (this.stopped) return
         if (code !== 0) throw new Error('TypeScript exit ' + code)
-        entry = join(this.output, relative(project, path).replace(/ts$/, 'js'))
+        entry = config ? emittedEntry(project, path, this.output, this.emitted) : join(this.output, relative(project, path).replace(/ts$/, 'js'))
         if (!existsSync(entry)) throw new Error('Missing TypeScript output for ' + base)
       }
       this.log('Starting ' + base)
