@@ -8,6 +8,7 @@
 #define PRO121_PROVIDERS 0x31564f50u
 #define PRO121_PROVIDER_PATHS 0x32564f50u
 #define PRO121_MARKED_PATHS 0x33564f50u
+#define PRO121_PANEL 0x34564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -15,6 +16,10 @@ struct route_output {
 };
 struct route_image {uint32_t flags,version,file[4];};
 struct route_link {uint32_t output,kind,rid,image,mode;};
+struct panel_report {
+    uint32_t synthetic,gpu,core,output,entries,drivers,children,child,same_agent;
+    uint32_t instances,instance,gpu_nodes,child_nodes,output_nodes,backlight,connector,passes;
+};
 struct route_report {
     uint32_t magic,images,edges,loaded;
     struct route_device dev[128];
@@ -23,8 +28,9 @@ struct route_report {
     struct route_link link[48];
     uint32_t stage,item,reason;
     uint32_t id_errors[4];
+    struct panel_report panel;
 };
-_Static_assert(sizeof(struct route_report)==3628,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3696,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -35,7 +41,7 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     return false;
 }
 static inline bool provider_profile(uint32_t magic) {
-    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS;
+    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS || magic==PRO121_PANEL;
 }
 /* POV2 preserves the v1 flag bits. Each loaded image must report both
  * bounded outcomes from file_paths.zig. Only a unique FV node yields an ID. */
@@ -60,6 +66,35 @@ static inline bool valid_image_paths(const struct route_image *v, bool marked) {
     if(!relative || relative>16 || relative==12 || !full || full>16)return false;
     return (relative==4 || full==4)==!vacant(v->file,sizeof(v->file));
 }
+static inline bool valid_panel(const struct route_report *r,const struct agent_report *a) {
+    static const uint32_t broadwell[4]={0x0cb4e51b,0x4afea3ca,0x38cbb6b5,0xe3aed17e};
+    static const uint32_t core[4]={0x4ddeafa4,0x4b9df480,0x3a1e9b88,0xd65b60e6};
+    const struct panel_report *p=&r->panel;
+    if(r->stage || p->synthetic>1 || p->passes!=2 || a->gops!=2 ||
+       !p->output || p->output>2 || !p->gpu || p->gpu>r->images ||
+       !p->core || p->core>r->images || p->drivers!=1 ||
+       !p->child || p->child>p->children || p->children>16 ||
+       p->entries<=p->children || p->entries>128 || p->same_agent>1 ||
+       !p->instance || p->instance>p->instances || p->instances>128 ||
+       !p->gpu_nodes || p->gpu_nodes>=p->child_nodes ||
+       p->child_nodes>=p->output_nodes || p->output_nodes>63 ||
+       p->backlight>1 || p->connector>1 || a->rows[0].drivers!=1)return false;
+    const struct route_output *o=&r->out[p->output-1],*console=&r->out[2-p->output];
+    if((o->flags&1) || !(console->flags&1))return false;
+    for(unsigned i=0;i<3;i++)if(o->methods[i]!=p->core)return false;
+    unsigned found=0;
+    for(unsigned i=0;i<r->edges;i++) {
+        const struct route_link *l=&r->link[i];
+        if(l->kind==1 && l->rid==17 && l->mode==16 && l->image==p->gpu)found++;
+    }
+    if(found!=1 || (r->image[p->gpu-1].flags&7)!=3)return false;
+    if(!p->synthetic) {
+        if(!(o->flags&4) || !(console->flags&4))return false;
+        for(unsigned i=0;i<4;i++)
+            if(r->image[p->gpu-1].file[i]!=broadwell[i] || r->image[p->core-1].file[i]!=core[i])return false;
+    }
+    return true;
+}
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     const bool providers=provider_profile(r->magic);
@@ -78,6 +113,9 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     }
     for(unsigned i=0;i<3;i++)
         if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present)return false;
+    if(r->magic==PRO121_PANEL) {
+        if(!valid_panel(r,a))return false;
+    } else if(!vacant(&r->panel,sizeof(r->panel)))return false;
     if(r->magic==PRO121_PCI_ONLY) {
         return !r->images && !r->edges && !r->loaded &&
             vacant(r->out,sizeof(*r)-offsetof(struct route_report,out)) &&
@@ -97,8 +135,8 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(!r->loaded || r->reason || r->item)return false;
     for(unsigned i=0;i<r->images;i++) {
         const struct route_image *v=r->image+i;
-        if(r->magic==PRO121_PROVIDER_PATHS || r->magic==PRO121_MARKED_PATHS) {
-            if(!valid_image_paths(v,r->magic==PRO121_MARKED_PATHS))return false;
+        if(r->magic==PRO121_PROVIDER_PATHS || r->magic==PRO121_MARKED_PATHS || r->magic==PRO121_PANEL) {
+            if(!valid_image_paths(v,r->magic!=PRO121_PROVIDER_PATHS))return false;
         } else if(v->flags>7)return false;
         if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
            (!(v->flags&2) && (v->version || (v->flags&4))))return false;

@@ -217,6 +217,7 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
 #ifdef PRO121_EFI_AGENTS
     if(result==PRO121_EFI_READY || result==PRO121_EFI_CONSISTENT) {
         if(!valid_agents(&boot.agents,x->synthetic))return PRO121_EFI_COPY;
+        if(boot.routes.magic==PRO121_PANEL && boot.routes.panel.synthetic!=x->synthetic)return PRO121_EFI_COPY;
         if(!valid_routes(&boot.routes,&boot.agents))return PRO121_EFI_COPY;
         if(begin) {
             original=boot.agents;

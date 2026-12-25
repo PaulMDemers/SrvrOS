@@ -47,6 +47,25 @@ int main(void) {
     assert(valid_routes(&both,&two) && !providers_complete(&both,&two));
     both.out[1].methods[0]=both.out[1].methods[2]=2;
     assert(providers_complete(&both,&two));
+    struct route_report panel=both;
+    panel.magic=PRO121_PANEL;
+    panel.out[0].flags=37;
+    panel.out[1].flags=36;
+    panel.image[0]=(struct route_image){.flags=0x0c4403,.file={0x0cb4e51b,0x4afea3ca,0x38cbb6b5,0xe3aed17e}};
+    panel.image[1]=(struct route_image){.flags=0x0c4401,.file={0x4ddeafa4,0x4b9df480,0x3a1e9b88,0xd65b60e6}};
+    panel.panel=(struct panel_report){.gpu=1,.core=2,.output=2,.entries=8,.drivers=1,.children=6,
+        .child=3,.same_agent=1,.instances=2,.instance=1,.gpu_nodes=2,.child_nodes=3,.output_nodes=4,
+        .backlight=1,.connector=1,.passes=2};
+    assert(providers_complete(&panel,&two));
+#define PANEL_BAD(field,n) do {struct route_report v=panel; v.field=n; assert(!valid_routes(&v,&two));} while(0)
+    PANEL_BAD(panel.drivers,2); PANEL_BAD(panel.children,17); PANEL_BAD(panel.child,7);
+    PANEL_BAD(panel.child,0); PANEL_BAD(panel.entries,6); PANEL_BAD(panel.gpu,2);
+    PANEL_BAD(panel.core,1); PANEL_BAD(panel.output,1); PANEL_BAD(panel.instance,3);
+    PANEL_BAD(panel.synthetic,2); PANEL_BAD(panel.backlight,2); PANEL_BAD(panel.connector,2);
+    PANEL_BAD(panel.passes,1); PANEL_BAD(panel.child_nodes,4); PANEL_BAD(panel.gpu_nodes,3);
+    PANEL_BAD(image[0].file[3],0); PANEL_BAD(image[1].file[3],0);
+    PANEL_BAD(magic,PRO121_MARKED_PATHS); PANEL_BAD(out[1].flags,32);
+#undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));
     both.image[0].flags=0x0c0103;

@@ -8,6 +8,7 @@ const Entry = efi.tables.ProtocolInformationEntry;
 const DP = efi.protocol.DevicePath;
 const Gop = efi.protocol.GraphicsOutput;
 const Loaded = efi.protocol.LoadedImage;
+const panel = @import("panel.zig");
 const path_report = @hasDecl(@import("root"), "grub_report");
 const files = @import("file_paths.zig");
 const providers = @hasDecl(@import("root"), "provider_survey");
@@ -54,9 +55,10 @@ const Routes = extern struct {
     item: u32 = 0,
     reason: u32 = 0,
     id_errors: [4]u32 = @splat(0),
+    panel_report: panel.Report = .{},
 };
 comptime {
-    if (@sizeOf(Routes) != 3628) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3696) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
 pub var step: []const u8 = "PCI inventory";
@@ -99,7 +101,7 @@ pub fn reset() void {
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = if (path_report) 0x33564f50 else if (providers) 0x31564f50 else 0x32524750;
+    data.magic = if (path_report) 0x34564f50 else if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted
@@ -297,11 +299,55 @@ pub fn describeDrift(before: []const Entry, after: []const Entry, status: []cons
 pub fn borrowGop(bs: *Services, h: Handle) !*Gop {
     return (try bs.openProtocol(Gop, h, .{ .get_protocol = .{} })) orelse error.Gop;
 }
-fn inspectGop(bs: *Services, h: Handle, o: *Output, borrow: bool) !void {
+const Surface = struct { methods: [3]usize, base: u64, size: u64 };
+var observed: [4]Surface = undefined;
+
+fn confirmOutput(bs: *Services, h: Handle, index: u32) !void {
+    const g = try borrowGop(bs, h);
+    const mode: *const ?*Gop.Mode = @ptrCast(&g.mode);
+    const m = mode.* orelse return error.NoMode;
+    const sample = Surface{ .methods = .{ @intFromPtr(g._query_mode), @intFromPtr(g._set_mode), @intFromPtr(g._blt) }, .base = m.frame_buffer_base, .size = m.frame_buffer_size };
+    if (!std.meta.eql(observed[index - 1], sample)) return error.SurfaceChanged;
+}
+
+fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptime get: anytype, comptime compare: anytype) !void {
+    step = "panel providers";
+    if (outputs.len != 2) return error.OutputCount;
+    var gpu: ?Handle = null;
+    for (devices) |s| if (s.rid == 16) {
+        gpu = s.handle;
+    };
+    var r: panel.Report = .{};
+    for (data.links[0..data.edges]) |l| {
+        if (l.kind == 1 and l.rid == 17 and l.mode & 16 != 0) {
+            if (r.gpu != 0 or l.mode != 16) return error.PciOwner;
+            r.gpu = l.image;
+        }
+    }
+    if (r.gpu == 0) return error.NoPciOwner;
+    for (data.outputs[0..2], 1..) |o, i| {
+        if (o.flags & 1 != 0) continue;
+        if (r.output != 0 or o.methods[0] == 0 or o.methods[0] != o.methods[1] or o.methods[0] != o.methods[2]) return error.NoPanelProvider;
+        r.core = o.methods[0];
+        r.output = @intCast(i);
+    }
+    if (r.output == 0) return error.NoActiveOutput;
+    if (!@hasDecl(@import("root"), "panel_fixture")) {
+        const broadwell = guid(0x0cb4e51b, 0xa3ca, 0x4afe, .{ 0xb5, 0xb6, 0xcb, 0x38, 0x7e, 0xd1, 0xae, 0xe3 });
+        const core = guid(0x4ddeafa4, 0xf480, 0x4b9d, .{ 0x88, 0x9b, 0x1e, 0x3a, 0xe6, 0x60, 0x5b, 0xd6 });
+        if (data.image[r.gpu - 1].flags & 7 != 3 or !std.mem.eql(u8, std.mem.asBytes(&data.image[r.gpu - 1].file), std.mem.asBytes(&broadwell))) return error.WrongPciDriver;
+        if (!std.mem.eql(u8, std.mem.asBytes(&data.image[r.core - 1].file), std.mem.asBytes(&core))) return error.WrongGopProvider;
+        if (data.outputs[0].flags & 4 == 0 or data.outputs[1].flags & 4 == 0 or observed[0].size != observed[1].size) return error.WrongSurface;
+    }
+    data.panel_report = try panel.capture(bs, gpu orelse return error.NoGpu, outputs[r.output - 1], refs[r.core - 1] orelse return error.NoImage, &eg2, DriverBinding, get, compare, &step, r, confirmOutput);
+}
+
+fn inspectGop(bs: *Services, h: Handle, o: *Output, borrow: bool, index: usize) !void {
     const g = if (borrow) try borrowGop(bs, h) else (try bs.openProtocol(Gop, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Gop;
     const ptrs = [_]usize{ @intFromPtr(g._query_mode), @intFromPtr(g._set_mode), @intFromPtr(g._blt) };
     const mode: *const ?*Gop.Mode = @ptrCast(&g.mode);
     if (mode.*) |m| {
+        if (path_report) observed[index] = .{ .methods = ptrs, .base = m.frame_buffer_base, .size = m.frame_buffer_size };
         if (m.frame_buffer_base == 0xb0000000 and m.frame_buffer_size >= 2560 * 1600 * 4) o.flags |= 4;
         if (m.frame_buffer_size > 0) o.flags |= 32;
     }
@@ -337,7 +383,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
         };
         const n = try get(bs, h, &Gop.guid, &entries);
         const borrow = Audit != void and try Audit.check(h, entries[0..n], "pre-GOP");
-        const inspection = inspectGop(bs, h, o, borrow);
+        const inspection = inspectGop(bs, h, o, borrow, i);
         // Uncertain release must never be hidden by a second failure.
         if (inspection) |_| {} else |err| if (err == error.ReleaseFailed) return err;
         const m = get(bs, h, &Gop.guid, &post) catch return error.Recheck;
@@ -395,7 +441,9 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
     }
     if (providers) {
         progress.show("05  Reading provider file IDs");
-        return providerFiles(bs, get, compare);
+        try providerFiles(bs, get, compare);
+        if (path_report) try panelSurvey(bs, devices, outputs, get, compare);
+        return;
     }
     mark(6, 0, "EG2");
     if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
@@ -481,4 +529,5 @@ test "PCI-only result erases partial claims and cannot hide unsafe failures" {
 
 test {
     _ = @import("file_paths.zig");
+    _ = @import("panel.zig");
 }

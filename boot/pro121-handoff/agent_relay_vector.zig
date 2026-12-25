@@ -4,6 +4,7 @@ pub const agents = relay.agents;
 pub const provider_survey = true;
 pub const hold_failure = true;
 pub const grub_report = true;
+pub const panel_fixture = true;
 pub const reportRefusal = relay.reportRefusal;
 
 const std = @import("std");

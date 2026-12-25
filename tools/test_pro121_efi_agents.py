@@ -142,6 +142,28 @@ class Agents(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(text.replace(marker, marker.replace('version=2', 'version=1')))
 
+    def test_panel_evidence(self):
+        marker = 'pro121-providers: version=4 device_paths=1 eg2=1 grants=0 errors0=0 errors1=0 errors2=0 errors3=0'
+        text = routes().replace('pro121-gop: index=1', marker + '\npro121-gop: index=1')
+        text = text.replace('flags=42 nodes=3 pci=17 adr=1 path=17', 'flags=37 nodes=0 pci=0 adr=0 path=0')
+        text = text.replace('flags=1 nodes=0', 'flags=36 nodes=0')
+        text = text.replace('flags=3 version=16 a=0 b=0 c=0 d=0',
+                            'flags=803843 version=16 a=213181723 b=1258202058 c=952874677 d=3819884926')
+        text = text.replace('flags=1 version=0 a=0 b=0 c=0 d=0',
+                            'flags=803841 version=0 a=1306439588 b=1268642944 c=975084424 d=3596312806')
+        text += ('\npro121-eg2: synthetic=0 gpu=1 core=2 output=2 entries=8 drivers=1 children=6 child=3 same_agent=1'
+                 '\npro121-panel: instances=2 instance=1 gpu_nodes=2 child_nodes=3 output_nodes=4 backlight=1 connector=1 passes=2 grants=0')
+        r = decode(text)['routes']
+        self.assertEqual(r['eg2']['child'], 3)
+        self.assertEqual(r['panel']['instance'], 1)
+        for a,b in [('synthetic=0','synthetic=1'), ('core=2','core=1'), ('gpu=1','gpu=2'),
+                    ('child=3','child=7'), ('child_nodes=3','child_nodes=4'), ('passes=2','passes=1'),
+                    ('instance=1','instance=0'), ('a=1306439588','a=1'), ('eg2=1','eg2=0')]:
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                decode(text.replace(a,b))
+        with self.assertRaises(ValueError):
+            decode(text.split('pro121-panel:')[0])
+
     def test_route_rejection(self):
         for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
                          ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),

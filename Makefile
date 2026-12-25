@@ -6157,6 +6157,7 @@ $(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
 .PHONY: test-pro121-agents vm-pro121-agents vm-pro121-agents-partial vm-pro121-pci vm-pro121-providers
 test-pro121-agents: $(ZIG)
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/panel_services_test.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agent_relay.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/routes.zig

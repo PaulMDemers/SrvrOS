@@ -48,7 +48,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -104,10 +104,14 @@ def decode(log, agents, vm):
             check(not failed or device['id'] == device['cr'] == 0xffffffff, 'contradictory PCI read status')
             device['id_read_failed'] = failed
         version = marker.pop('version')
-        check(version in (1, 2, 3) and marker == dict(device_paths=0, eg2=0, grants=0), 'invalid provider profile')
+        panel_mode = int(version == 4)
+        check(version in (1, 2, 3, 4) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
-        if version == 3:
+        if version == 4:
+            check(s['loaded'] and s['outputs'] == 2, 'incomplete panel survey')
+            profile['panel_survey'] = True
+        if version >= 3:
             profile['node_markers'] = True
         profile['providers_only'] = True
 
@@ -189,6 +193,27 @@ def decode(log, agents, vm):
                   and not (kind == 1 and mode == 8 and not out), 'bad controller link')
         r['protocol'] = ('PCI I/O', 'GOP', 'EG2', 'DevicePath')[kind-1]
         links.append(r)
+    if profile.get('panel_survey'):
+        eg2 = row('eg2', 'synthetic gpu core output entries drivers children child same_agent')
+        panel = row('panel', 'instances instance gpu_nodes child_nodes output_nodes backlight connector passes grants')
+        check(eg2['synthetic'] == int(vm) and len(outputs) == 2 and eg2['output'] in (1, 2)
+              and eg2['drivers'] == 1 and 1 <= eg2['child'] <= eg2['children'] <= 16
+              and eg2['children'] < eg2['entries'] <= 128 and eg2['same_agent'] <= 1
+              and 1 <= panel['instance'] <= panel['instances'] <= 128
+              and 0 < panel['gpu_nodes'] < panel['child_nodes'] < panel['output_nodes'] <= 63
+              and panel['backlight'] <= 1 and panel['connector'] <= 1
+              and panel['passes'] == 2 and not panel['grants'], 'invalid panel observation')
+        output = outputs[eg2['output'] - 1]
+        owners = [l['image'] for l in links if l['kind'] == 1 and l['rid'] == 17 and l['mode'] == 16]
+        check(owners == [eg2['gpu']] and images[eg2['gpu']]['binding'] and images[eg2['gpu']]['loaded']
+              and not images[eg2['gpu']]['differing_versions'] and not output['console']
+              and sum(o['console'] for o in outputs) == 1 and output['method_image'] == eg2['core']
+              and all(o['method_image'] for o in outputs), 'inconsistent EG2 provider references')
+        if not vm:
+            check(all(o['pro_framebuffer'] for o in outputs)
+                  and images[eg2['gpu']]['air_reference'] == 'Broadwell EG2'
+                  and images[eg2['core']]['air_reference'] == 'Core EG2', 'unexpected Pro display stack')
+        profile.update(eg2=eg2, panel=panel)
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

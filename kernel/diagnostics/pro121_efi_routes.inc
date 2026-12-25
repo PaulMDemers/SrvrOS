@@ -25,8 +25,9 @@ static void print_routes(void) {
         return;
     }
     if(provider_profile(routes.magic))
-        console_printf("pro121-providers: version=%u device_paths=0 eg2=0 grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
-            (uint64_t)(routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+        console_printf("pro121-providers: version=%u device_paths=%u eg2=%u grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
+            (uint64_t)(routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+            (uint64_t)(routes.magic==PRO121_PANEL),(uint64_t)(routes.magic==PRO121_PANEL),
             (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
             (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
     if(routes.stage) {
@@ -51,5 +52,14 @@ static void print_routes(void) {
         const struct route_link *l=&routes.link[i];
         console_printf("pro121-link: output=%u kind=%u rid=%u image=%u mode=%u\n",
             (uint64_t)l->output,(uint64_t)l->kind,(uint64_t)l->rid,(uint64_t)l->image,(uint64_t)l->mode);
+    }
+    if(routes.magic==PRO121_PANEL) {
+        const struct panel_report *p=&routes.panel;
+        console_printf("pro121-eg2: synthetic=%u gpu=%u core=%u output=%u entries=%u drivers=%u children=%u child=%u same_agent=%u\n",
+            (uint64_t)p->synthetic,(uint64_t)p->gpu,(uint64_t)p->core,(uint64_t)p->output,
+            (uint64_t)p->entries,(uint64_t)p->drivers,(uint64_t)p->children,(uint64_t)p->child,(uint64_t)p->same_agent);
+        console_printf("pro121-panel: instances=%u instance=%u gpu_nodes=%u child_nodes=%u output_nodes=%u backlight=%u connector=%u passes=%u grants=0\n",
+            (uint64_t)p->instances,(uint64_t)p->instance,(uint64_t)p->gpu_nodes,(uint64_t)p->child_nodes,
+            (uint64_t)p->output_nodes,(uint64_t)p->backlight,(uint64_t)p->connector,(uint64_t)p->passes);
     }
 }

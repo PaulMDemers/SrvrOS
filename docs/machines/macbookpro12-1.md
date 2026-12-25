@@ -7017,3 +7017,15 @@ The local evidence directory is
 `hardware-macbookpro12-1/efi-markers-bd893e2ae`. See `return.json`,
 `comparison.json` and `provider-roles.json`. Run
 `python3 -IB compare-providers.py` there to repeat the role comparison.
+
+#### 2026-12-25 · Private graphics clients and active panel branch
+
+From `8496ff763`, after reviewing main `dfe22e520`, Pro11,2
+`2ed55d9b3` and open PRs, restrict work to the Pro observer,
+diagnostic import and evidence checks. Compare the GPU's private EG2
+client with the actual CoreEG2 method image and match the active
+non-console GOP to ConOut and a single EG2 child. Repeat observations
+without assuming child order or Air topology. No invocation of Apple
+methods, binding changes, hardware writes, new ownership grants,
+production scheduling or device timing changes. Keep Ubuntu, Home
+and recovery available and retain the photo stop on failure.
