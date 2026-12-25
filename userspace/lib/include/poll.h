@@ -23,8 +23,16 @@ struct pollfd {
 #define POLLHUP SRV_POLLHUP
 #define POLLNVAL SRV_POLLNVAL
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int poll(struct pollfd *fds, nfds_t nfds, int timeout);
 
 int ppoll(struct pollfd *fds,nfds_t nfds,const struct timespec *timeout,const sigset_t *mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -5,6 +5,18 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Native Qt build from OS `a3f66ef40`, rebased on
+`505f425fc` with merged ports `28482b66` (SrvrPorts #41).
+The static QtCore executable passed the [event loop test](../wayland.md#native-qt-event-loop)
+in a disposable Q35 guest with KVM. It received the worker's queued signal
+and UTF-8 socket data, then exited with status 0. The host Qt Widgets
+interaction test passed again. The [Widgets client](../wayland.md#native-qt-widgets-window)
+linked with the static Wayland platform and xdg-shell plugins. QEMU
+rendered the greeting, text field and button. Clicking changed the
+native title. The client and bridge exited cleanly. The combined
+C demo, Weston and Qt smoke passed. Qt keyboard mapping remains open.
+No changes to the default ISO or physical hardware.
+
 2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
 Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux
 Qt 6.10.2 client passed typing, clicking, resize and shutdown through the
