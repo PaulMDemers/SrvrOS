@@ -10,6 +10,30 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### WLAN image references present at entry · 24 December 2026
+
+Release `ed856f90d3a6c690` at `4d2e42e78` passed all 34 markers in
+one session. Four files, the terminal photograph and the first Ubuntu
+return matched. Each of Device Path and Simple Network already had one
+open with the image handle before the helper's first open. Both lists
+matched at all three checkpoints. Both references remain counted.
+The helper closed its 25 PCI references. The WLAN child exposed 18
+protocols, 56 entries and 193 opens. Six management entries had no
+agent match with the parent driver or six selected PCI functions.
+This completes the inventory check. Firmware release remains unproven.
+
+USB shutdown verified 325 final completions, Command 2, 28 stable
+pages and no releases. Fourteen other masters remained enabled.
+Ubuntu recovered the PCI baseline, peer paths, unchanged boot default
+and all 532 prior files.
+
+Next through #753, identify the managing agents and follow child
+controller edges across two snapshots. Check all inventoried PCI
+functions for shared agents. Bound the private EFI helper, kernel import
+and replay to metadata. Stop on a boot device, PCI child, drift or
+overflow. No protocol invocation on the child, disconnect, remapper
+writes, DMA grant or stall injection.
+
 ### Two matching image handles on the WLAN child · 24 December 2026
 
 Release `20827880330f31e7` at `5cfed5193` matched one session, four
