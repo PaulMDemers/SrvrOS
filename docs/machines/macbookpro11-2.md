@@ -24,12 +24,20 @@ All 325 final USB requests completed. Command 2, 28 stable pages, 128
 pinned, zero released and no sampled SMI change verified. Ubuntu
 restored the PCI baseline and boot default. All 524 prior files survived.
 
-Next on main through #751, compare every child entry before classifying
-zero counts and observer references, including overlap and management
-agents shared with recovery devices. Limit changes to the private Pro11,2
-observer, kernel import and offline checks. Preserve the refusal and
-withhold authority. Require both VM cases before a supervised boot.
-Keep Ubuntu and the known-good fallback. No new device writes.
+The [updated observer](macbookpro11-2-bcm4360-reset-trial.md#matched-efi-comparison-refusal--24-december-2026)
+from `5cfed5193` through #751 compares every child entry before grouping
+zero counts and observer references. A stable but suspect comparison
+reports the overlap and management links to recovery devices. It still
+refuses the inventory. Both exact-stage Retina VM cases passed for
+`20827880330f31e7` with all seven PCI references closed. The installed
+diagnostic and fallback matched their archives.
+
+Next, run the staged, unarmed candidate once under supervision. Keep
+the direct USB port, photograph the terminal result and collect on
+the first Ubuntu return. Check all four groups on reason 23. Require
+33 markers for success. No new device writes, firmware disconnect or
+attachment. Exclusive ownership, continuous DMA and interrupt isolation,
+drain completion and independent stall recovery remain open.
 
 ### EFI child inventory refused · 24 December 2026
 
