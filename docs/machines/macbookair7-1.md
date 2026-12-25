@@ -3,7 +3,55 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native display outputs
+
+2026-12-24. OS `89ae74d46`, ports `d2be59c1`. The host VirtIO model
+verified independent images and damage in slots 0 and 3, resource budgets,
+reset and quarantine. The sanitizer run and display lease tests passed.
+Q35 with two 1280×800 VirtIO outputs mirrored the desktop before and after
+a window move and restored the console. The primary-only guest also passed
+scrolling, compositor and supervisor termination and reacquisition with
+the same kernel. See [multiple outputs](../display-presentation.md#multiple-virtio-outputs).
+No physical trial or boot media changes. Next steps include live connector
+refresh and extended desktop placement.
+
 ## Wayland desktop experiment
+
+2026-12-24. Wayland output lifecycle and stale runtime cleanup from OS
+`129adf847` with ports `d2be59c1`. Linux Qt checked a simulated second
+display, repositioning, unplug, reconnect and surface membership. A paired
+client and server checked a bind racing with unplug and a late release.
+The disposable Q35 guest exercised one framebuffer, keyboard, C demo,
+Weston, Qt and collection of a deliberately abandoned runtime. The disk
+check found no leftovers. Hardware connector discovery and physical
+hotplug remain untested. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Wayland output and runtime directories from OS `6f738500b`
+and ports `d2be59c1`. The disposable Q35 guest checked output versions
+1 and 4 at 1280×800, owner-only runtime permissions, keyboard input
+and clean client shutdown. The Linux Qt fixture observed a second mode
+at 1440×900 logical pixels and checked failed launches and safe cleanup.
+No physical display or storage testing. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Qt XKB integration from OS `60f256b42` and ports `28482b66`,
+with the tested ports tree merged in `d2be59c1` (SrvrPorts #42).
+Qt consumed the Wayland seat's US map through static libxkbcommon in a
+disposable Q35 guest. Shift, Caps Lock, Backspace, punctuation and Return
+produced `Hello, Qt Widgets!`. Ctrl+A, Backspace and a button click restored
+`Hello, SrvrOS`. The window retired and both client and bridge exited
+cleanly. No physical trials or changes to the default image.
+
+2026-12-24. Native Qt build from OS `a3f66ef40`, rebased on
+`505f425fc` with merged ports `28482b66` (SrvrPorts #41).
+The static QtCore executable passed the [event loop test](../wayland.md#native-qt-event-loop)
+in a disposable Q35 guest with KVM. It received the worker's queued signal
+and UTF-8 socket data, then exited with status 0. The host Qt Widgets
+interaction test passed again. The [Widgets client](../wayland.md#native-qt-widgets-window)
+linked with the static Wayland platform and xdg-shell plugins. QEMU
+rendered the greeting, text field and button. Clicking changed the
+native title. The client and bridge exited cleanly. The combined
+C demo, Weston and Qt smoke passed. Qt keyboard mapping remains open.
+No changes to the default ISO or physical hardware.
 
 2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
 Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux

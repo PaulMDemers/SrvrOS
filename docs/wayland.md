@@ -3,8 +3,9 @@
 This experimental bridge runs a single software-rendered xdg-shell window
 inside an ordinary SrvrOS application bundle. The normal desktop and ISO
 build have no new dependencies. The bridge is a development target for
-trusted clients. A Linux Qt Widgets client now exercises this bridge in a
-host test. The guest still uses the C demo and Weston.
+trusted clients. The C demo, Weston and a static Qt Widgets application
+run in QEMU. A Linux host test exercises the same Qt sample against a
+test desktop. A separate QtCore test runs without opening a window.
 
 ## Build and test
 
@@ -97,6 +98,74 @@ indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+## Display output
+
+The [output manager](../userspace/wayland/outputs.c) reads a complete
+[desktop snapshot](../userspace/wayland/outputs.h) on startup, on native
+window configuration and every 100 ms while the bridge runs. It tracks up
+to eight monitors by stable ID, with logical origin, size and a flag for
+whether this window intersects each monitor. An empty snapshot disconnects
+every output. A failed or malformed query after startup keeps the previous
+layout intact.
+
+Each connected monitor gets its own version 4 `wl_output`. A client receives
+geometry and the current preferred mode. Version 2 adds scale and a done
+event, version 3 supports release, and version 4 adds a stable name such
+as `SRV-1` and a description. Changes send only the affected geometry or
+mode and a version-appropriate done event. A mapped surface enters each
+intersecting output, including late bindings, and leaves when it moves
+off, unmaps or the monitor disconnects. On unplug the bridge announces
+removal after leave. It accepts binds in flight for five seconds and keeps
+old resources inert until released. Reconnecting reuses the monitor name
+with a new registry ID.
+
+The native graphics API currently supplies one framebuffer at (0, 0).
+The bridge divides its dimensions by the desktop scale, rounding up.
+It uses the startup hint until the first configuration supplies the session
+scale. The native canvas expands logical pixels, so the Wayland buffer scale
+is 1. Physical measurements and refresh rate are unknown and reported as
+zero. [VirtIO mirror mode](display-presentation.md#multiple-virtio-outputs)
+presents that one logical desktop to multiple virtual displays. Exposing
+separate outputs to Wayland still needs a desktop layout and window
+placement API. Physical connectors also need device-specific drivers.
+
+The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
+Qt fixture adds a second display, moves it to the left, reverses the
+snapshot order, unplugs and reconnects it, and changes the primary to
+2880×1800 at 2×. It checks registry events, membership and the resulting
+1440×900 mode. An [in-process test](../tools/test_wayland_outputs.c)
+uses a socket pair and a controlled clock to exercise stale bindings,
+invalid snapshots and removal of the last display.
+
+## Private runtime directory
+
+The bridge creates a fresh `/fat/tmp/wl-run-XXXXXX` with `mkdtemp` for
+each launch. It verifies directory type, effective user ownership and mode
+`0700` before starting the child. Both `XDG_RUNTIME_DIR` and `TMPDIR`
+point there. The bridge creates its keymap file there too. Directory
+creation or validation failure stops the launch.
+
+The [runtime helper](../userspace/wayland/runtime.c) holds a nonblocking
+write lock on a private `.srvros-wayland` lease for the launch. Once spawn
+succeeds it records the directory name and child PID. After reaping the
+child the bridge verifies file and directory identities, unlinks its own
+lease and removes the empty directory. A replacement directory or leftover
+client file is preserved and reported as a cleanup failure.
+
+Before each launch the bridge looks for abandoned `wl-run-XXXXXX`
+directories in the same parent. It requires a private owner-matched
+directory, a single regular mode-0600 lease with the expected record, an
+available lock and confirmation that the client PID is absent. It skips
+symlinks, hard-linked leases, extra files, live or inaccessible processes,
+and incomplete or missing records. A crash before recording the PID can
+therefore leave a directory for manual inspection. Cleanup never recurses.
+Processes running as the same user share the same trust boundary.
+
+The Linux fixture checks failed launches, replacements, locks, live PIDs
+and malformed or nonempty directories. The guest leaves a lease behind
+on purpose, then checks the disposable disk for leftovers after subsequent
+launches.
+
 ## Keyboard contract
 
 The bridge advertises a version 2 seat with the name `seat0`. A client
@@ -141,7 +210,7 @@ or choose fallback fonts for missing glyphs.
 ## Qt Widgets bring-up
 
 [Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
-push button. Two separate checks exercise it. Both need the rebuilt
+push button. The host test and compiler probe need the rebuilt
 Wayland port above. See the [Qt port notes](../ports/srvros/qtbase/PORT.md)
 for host packages, source versions and flags.
 
@@ -166,6 +235,53 @@ and a null attachment after destroying the xdg role. Native window sizing
 and the native arrow remain in control. The bridge accepts opaque-region
 hints and continues to copy full frames. It rejects window margins.
 
+### Native Qt event loop
+
+With the same SDK, Wayland port, host tools and ISO, run the following
+from the OS checkout.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build core
+tools/host-env.sh python3 tools/qt_core_smoke.py
+```
+
+The [QtCore test](../tools/test_qt_core.cpp) starts a worker thread from
+a timer. The worker writes UTF-8 text to a Unix socket. The main loop
+must receive both the socket notification and the queued thread completion
+signal before the deadline. The disposable QEMU guest must print the success
+marker and report status zero for the launched PID. The ISO stays unchanged.
+
+### Native Qt Widgets window
+
+To build both guest executables in one pass, use `--build widgets` instead
+of `--build core`. Start with the Wayland and font builds above. The
+target uses static Qt 6.10.2 with FreeType, HarfBuzz, the Wayland platform
+plugin and the xdg-shell plugin.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build widgets
+tools/host-env.sh python3 tools/qt_core_smoke.py
+tools/host-env.sh python3 tools/wayland_smoke.py --qt
+```
+
+The optional test places `srvros_hello.elf`, the bridge and the DejaVu
+fonts in `HelloQt.app` on a disposable disk. The bridge hands the client
+its Wayland socket. The test checks the rendered heading, line edit and
+button. It types `Qt Widgets!` using Shift, Caps Lock and Backspace, then
+presses Return. Ctrl+A and Backspace clear the field before a click on
+**Say hello**. The Qt test build of the bridge logs the requested titles
+on the guest serial console. The test checks both greetings, clean exits
+and repaints in the title, heading and field. The frames are saved under
+`build/review/wayland/qt-{widgets,typed,clicked}.png`. The standard
+image does not contain Qt.
+
+To keep a preview, append `--save-demo build/wayland/output-preview` to the
+last command using a new output directory. Use the graphical QEMU command
+above, changing both occurrences of `font-preview` to `output-preview`.
+At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
+Type a name and press Return or click **Say hello**. An empty field
+uses SrvrOS as the name.
+
 ## Limits
 
 The tested profile uses a single seat, one surface, one outstanding frame
@@ -177,5 +293,6 @@ This proof does not qualify arbitrary clients, real hardware, sustained
 performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-The next milestone is linking the static Qt libraries and platform plugins
-into a guest application and running the interaction test inside QEMU.
+The C demo and native Qt client use libxkbcommon with the seat's US
+keymap. Other layouts, Compose and input method editors are outside the
+tested subset. Continue to use trusted clients in a disposable guest.

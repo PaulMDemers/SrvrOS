@@ -1,6 +1,8 @@
 /* Linux test double for the native desktop side of the actual Wayland bridge. */
+#include "../userspace/wayland/outputs.h"
 #include <srvros/desk_connection.h>
 #include <srvros/key_event.h>
+#include <srvros/gfx.h>
 #include <srvros/sys.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +13,27 @@ static struct desk_app *app;
 static uint32_t pixels[640 * 400];
 static int stage, greeted;
 static long next;
+
+int gfx_info(struct gfx_info *info) {
+    /* Change the desktop mode and session scale at the resize. The canvas
+     * fixture continues to capture logical pixels for the image checks. */
+    if (stage >= 9) *info = (struct gfx_info){.width = 2880, .height = 1800};
+    else *info = (struct gfx_info){.width = 1280, .height = 800};
+    return 0;
+}
+
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale) {
+    if (framebuffer_output(layout, scale) < 0) return -1;
+    if (stage < 2 || (stage >= 6 && stage < 9)) return 1;
+    layout[1] = (struct monitor){.id = 2, .x = stage < 4 ? 1280 : -1024,
+                                 .width = 1024, .height = 768, .intersects = stage >= 4};
+    if (stage >= 4) {
+        struct monitor first = layout[0];
+        layout[0] = layout[1];
+        layout[1] = first;
+    }
+    return 2;
+}
 
 long srv_monotonic_us(void) {
     struct timespec ts;
@@ -61,6 +84,7 @@ int desk_connection_poll(struct desk_connection *connection, struct desk_app **w
     } else if (stage == 8) {
         if (!greeted) return 0;
         event->type = DESK_CONFIGURE;
+        app->scale = 2;
         app->width = 640;
         app->height = 400;
         next = 0;

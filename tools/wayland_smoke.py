@@ -22,9 +22,10 @@ from pack_runtime_elf import runtime_elf
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/review/wayland'
 BUILD = ROOT / 'build/wayland'
+QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 
 
-def check_retirements(output):
+def check_retirements(output, expected=3):
     # Serial writes are preemptible. Only splice out complete, recognized
     # client messages interrupting a retirement line. Keep the required
     # deskd text, exact PID and ordering checks even for split records.
@@ -32,23 +33,29 @@ def check_retirements(output):
     records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
     retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
     exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
-    if len(exits) != 3 or len(set(exits)) != 3 or retired != exits:
+    if len(exits) != expected or len(set(exits)) != expected or retired != exits:
         raise RuntimeError('Missing compositor retirement or clean process exit')
 
 
-def compile_guests(tmp):
+def compile_guests(tmp, qt=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
+    for unit in ('outputs', 'runtime'):
+        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
+                        '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
     for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
                             ('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
+        flags = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt and name == 'bridge' else []
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
-                        '-c', ROOT / src, '-o', obj], check=True)
+                        *flags, '-c', ROOT / src, '-o', obj], check=True)
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
+        if name == 'invalid':
+            libs.append(tmp / 'runtime.o')
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
         if name == 'demo':
@@ -59,6 +66,7 @@ def compile_guests(tmp):
             libs.extend(fonts / 'lib' / f'lib{dep}.a'
                         for dep in ('fontconfig', 'expat', 'freetype', 'harfbuzz'))
         if side == 'server':
+            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o'])
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
 
@@ -98,7 +106,7 @@ def bundle(tmp, name, program):
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
-    if program == 'demo':
+    if program in ('demo', QT_CLIENT):
         resources = app / 'Contents/resources'
         resources.mkdir()
         for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
@@ -114,10 +122,30 @@ def bundle(tmp, name, program):
     return f'--bundle={app}'
 
 
-def disk(tmp):
+def check_qt_frame(name):
+    # The guest opens a 480x320 surface at (33, 108). Check ink in the
+    # heading and button, and the white background of the empty line edit.
+    with Image.open(OUT / f'{name}.ppm') as image:
+        image.save(OUT / f'{name}.png')
+        gray = image.convert('L')
+        heading = gray.crop((65, 180, 300, 222))
+        button = gray.crop((225, 316, 320, 342))
+        field = gray.crop((250, 267, 455, 290))
+        if (sum(heading.histogram()[:100]) < 1200 or sum(button.histogram()[:100]) < 80
+                or sum(field.histogram()[250:]) < 4000):
+            raise RuntimeError(f'Missing Qt widgets in {name}')
+        # Keep the pointer and blinking insertion caret outside the samples.
+        title = gray.crop((48, 75, 220, 95))
+        text = gray.crop((80, 266, 226, 291))
+        return title.tobytes(), heading.tobytes(), text.tobytes()
+
+
+def disk(tmp, qt=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
-                    '--compact-desktop', bundle(tmp, 'Wayland', 'demo'), bundle(tmp, 'Weston', 'weston-simple-shm'),
+                    # Both clients and the Qt runtime exceed the compact disk size.
+                    *([bundle(tmp, 'HelloQt', QT_CLIENT)] if qt else ['--compact-desktop']),
+                    bundle(tmp, 'Wayland', 'demo'), bundle(tmp, 'Weston', 'weston-simple-shm'),
                     '--bundle=build/app-bundles/Text.app',
                     f'wlkeys={BUILD / "wlkeys"}',
                     f'wlbridge={BUILD / "bridge"}', f'wlbad={BUILD / "invalid"}',
@@ -128,14 +156,17 @@ def disk(tmp):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
+    parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
     args = parser.parse_args()
+    if args.qt and not QT_CLIENT.is_file():
+        parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
         parser.error(f'{args.save_demo} already exists')
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp)
-        disk(tmp)
+        compile_guests(tmp, args.qt)
+        disk(tmp, args.qt)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy())
@@ -203,6 +234,9 @@ def main():
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
+                wait(b'wlcheck: output v1 and v4 SRV-1 1280x800 scale 1')
+                wait(b'wlcheck: owner-only runtime verified')
+                wait(b'wlcheck: left interrupted runtime for next bridge')
                 wait(b'wlcheck: rejected short stride')
                 wait(b'wayland: child reaped status=0')
                 wait(b'run: pid=')
@@ -308,6 +342,50 @@ def main():
                 wait(b'status=0 ')
                 exit_desktop()
                 check_retirements(output)
+
+                if args.qt:
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloQt.app\n')
+                    wait(b'deskd: opened pid=')
+                    wait(b'wayland: eight frames submitted')
+                    shot('qt-widgets')
+                    initial = check_qt_frame('qt-widgets')
+
+                    def greeting(name, expected, previous):
+                        # Check the actual xdg_toplevel title, then wait for
+                        # the desktop to present the matching frame.
+                        wait(b'wayland-test: title=[' + expected + b']', 8)
+                        deadline = time.monotonic() + 8
+                        while time.monotonic() < deadline:
+                            shot(name)
+                            current = check_qt_frame(name)
+                            # Require a repaint in the title, heading and line edit.
+                            if all(sum(a != b for a, b in zip(old, new)) >= 100
+                                   for old, new in zip(previous, current)):
+                                return current
+                        raise RuntimeError(f'Missing Qt greeting repaint in {name}')
+
+                    # Exercise the guest's Wayland keymap, not host text injection.
+                    for code in ('shift-q', 't', 'spc', 'caps_lock', 'w', 'caps_lock',
+                                 'i', 'd', 'g', 'e', 't', 'x', 'backspace', 's', 'shift-1', 'ret'):
+                        key(code)
+                    typed = greeting('qt-typed', b'Hello, Qt Widgets!', initial)
+                    key('ctrl-a')
+                    key('backspace')
+                    # Initial desktop pointer is at (24, 56).
+                    qmp.mouse(156, 274)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    greeting('qt-clicked', b'Hello, SrvrOS', typed)
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    wait(b'status=0 ')
+                    exit_desktop()
+                    check_retirements(output, expected=4)
+                    if any(warning in output for warning in (
+                            b'creating placeholder screen', b'QStandardPaths: wrong permissions',
+                            b'XDG_RUNTIME_DIR not set', b'QWaylandShmBuffer: failed')):
+                        raise RuntimeError('Invalid Qt output or runtime directory')
             except Exception:
                 if qmp and process.poll() is None:
                     shot('failure')
@@ -321,7 +399,7 @@ def main():
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
         if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):
-            raise RuntimeError('Leaked pool file')
+            raise RuntimeError('Leaked runtime directory or pool file')
         if args.save_demo:
             args.save_demo.mkdir()
             shutil.copyfile(tmp / 'pristine.exfat', args.save_demo / 'disk.exfat')

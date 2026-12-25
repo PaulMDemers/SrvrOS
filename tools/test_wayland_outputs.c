@@ -1,0 +1,111 @@
+/* In-process registry test. Drive both ends explicitly to race a late bind
+ * against removal and keep old resources alive beyond the grace period. */
+#include <assert.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <wayland-client.h>
+#include <srvros/gfx.h>
+#include <srvros/sys.h>
+#include "../userspace/wayland/outputs.h"
+
+static long clock_us;
+static int count;
+static uint32_t added, removed, additions, removals;
+
+long srv_monotonic_us(void) { return clock_us; }
+int gfx_info(struct gfx_info *info) {
+    *info = (struct gfx_info){.width = 2881, .height = 1801, .scale_num = 2, .scale_den = 1};
+    return 0;
+}
+
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale) {
+    assert(framebuffer_output(layout, scale) == 1);
+    assert(layout[0].width == 1441 && layout[0].height == 901);
+    layout[1] = layout[0]; /* count == 2 simulates a duplicate connector ID */
+    return count;
+}
+
+static void global(void *data, struct wl_registry *registry, uint32_t id,
+                   const char *name, uint32_t version) {
+    assert(!strcmp(name, "wl_output") && version == 4);
+    added = id;
+    additions++;
+}
+
+static void remove_global(void *data, struct wl_registry *registry, uint32_t id) {
+    removed = id;
+    removals++;
+}
+
+static void synced(void *data, struct wl_callback *callback, uint32_t serial) {
+    *(int *)data = 1;
+    wl_callback_destroy(callback);
+}
+
+static void requests(struct wl_display *server, struct wl_display *client) {
+    assert(wl_display_flush(client) >= 0);
+    assert(wl_event_loop_dispatch(wl_display_get_event_loop(server), 0) == 0);
+    wl_display_flush_clients(server);
+}
+
+int main(void) {
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    struct wl_display *server = wl_display_create();
+    assert(server && wl_client_create(server, pair[0]));
+    struct wl_display *client = wl_display_connect_to_fd(pair[1]);
+    assert(client);
+    struct outputs outputs = {0};
+    wl_list_init(&outputs.monitors);
+    count = -1;
+    assert(outputs_refresh(&outputs, server, 0, 1) == -1);
+    count = 1;
+    assert(!outputs_refresh(&outputs, server, 0, 1));
+    struct wl_registry *registry = wl_display_get_registry(client);
+    static const struct wl_registry_listener listener = {global, remove_global};
+    assert(!wl_registry_add_listener(registry, &listener, NULL));
+    requests(server, client);
+    assert(wl_display_dispatch(client) > 0 && additions == 1);
+    uint32_t original = added;
+    struct wl_output *early = wl_registry_bind(registry, original, &wl_output_interface, 4);
+    requests(server, client);
+
+    assert(wl_display_dispatch(client) >= 0);
+
+    /* Neither a transient failure nor an invalid snapshot means unplug. */
+    count = -1;
+    assert(!outputs_refresh(&outputs, server, 0, 1));
+    count = 2;
+    assert(!outputs_refresh(&outputs, server, 0, 1));
+    wl_display_flush_clients(server);
+    char byte;
+    assert(recv(pair[1], &byte, 1, MSG_PEEK | MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    count = 0;
+    clock_us += 200000;
+    assert(!outputs_refresh(&outputs, server, 0, 0));
+    struct wl_output *late = wl_registry_bind(registry, original, &wl_output_interface, 4);
+    requests(server, client);
+    assert(wl_display_dispatch(client) > 0 && removals == 1 && removed == original);
+    count = 1;
+    assert(!outputs_refresh(&outputs, server, 0, 1));
+    wl_display_flush_clients(server);
+    assert(wl_display_dispatch(client) > 0 && added != original && additions == 2);
+
+    clock_us += 6000000;
+    assert(!outputs_refresh(&outputs, server, 0, 0));
+    assert(wl_list_length(&outputs.monitors) == 1);
+    wl_output_release(early);
+    wl_output_release(late);
+    int complete = 0;
+    static const struct wl_callback_listener barrier = {.done = synced};
+    assert(!wl_callback_add_listener(wl_display_sync(client), &barrier, &complete));
+    requests(server, client);
+    assert(wl_display_dispatch(client) > 0 && complete && !wl_display_get_error(client));
+    wl_registry_destroy(registry);
+    wl_display_disconnect(client);
+    wl_display_destroy_clients(server);
+    outputs_finish(&outputs);
+    wl_display_destroy(server);
+    return 0;
+}

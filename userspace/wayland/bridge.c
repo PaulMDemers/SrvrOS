@@ -6,11 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_connection.h>
 #include <srvros/desk_log.h>
+#include "outputs.h"
+#include "runtime.h"
 #include <wayland-server.h>
 #include "xdg-server.h"
 #include "cursor-server.h"
@@ -22,6 +25,8 @@ static struct {
     struct desk_connection connection;
     struct desk_app app;
     struct wl_display *display;
+    struct outputs outputs;
+    struct runtime runtime;
     Resource *surface, *xdg, *top, *pointer, *attachment, *frame, *submitted;
     Resource *keyboard;
     struct keyboard_state keys;
@@ -84,6 +89,7 @@ static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
 
 static void destroy(Client *c, Resource *r) {
     if (r == host.surface || r == host.top) keyboard_focus(0);
+    if (r == host.surface) host.outputs.mapped = NULL;
     wl_resource_destroy(r);
 }
 
@@ -137,7 +143,10 @@ static void ack(Client *c, Resource *r, uint32_t serial) {
 }
 
 static void commit(Client *c, Resource *r) {
-    if (host.opened && !host.top && !host.xdg && !host.attachment && !host.frame) return;
+    if (host.opened && !host.top && !host.xdg && !host.attachment && !host.frame) {
+        outputs_map(&host.outputs, NULL);
+        return;
+    }
     if (!host.top || !host.xdg || (!host.configured && host.attachment)) {
         wl_client_post_implementation_error(c, "expected configured xdg_toplevel");
         return;
@@ -173,6 +182,7 @@ static void commit(Client *c, Resource *r) {
         for (uint32_t y = 0; y < h; y++)
             memcpy(pixels + y * w, data + y * stride, w * 4);
         wl_shm_buffer_end_access(b);
+        outputs_map(&host.outputs, host.surface);
         wl_buffer_send_release(host.attachment);
         detach(&host.destroyed, NULL);
         host.app.dirty = 1;
@@ -218,6 +228,9 @@ static void surface(Client *c, Resource *r, uint32_t id) {
 static void title(Client *c, Resource *r, const char *value) {
     snprintf(host.title, sizeof(host.title), "%s", value);
     if (host.app.server) desk_app_title(&host.app, host.title);
+#ifdef SRVROS_WAYLAND_TEST_TITLES
+    desk_log("wayland-test: title=[%s]\n", host.title);
+#endif
 }
 
 static void app_id(Client *c, Resource *r, const char *value) {
@@ -296,8 +309,7 @@ static void keyboard(Client *c, Resource *r, uint32_t id) {
     /* Each client gets a private, immediately unlinked file. libwayland
      * duplicates the descriptor while queuing the NUL-terminated map. */
     char name[256];
-    const char *tmp = getenv("TMPDIR");
-    int length = snprintf(name, sizeof(name), "%s/keymap-XXXXXX", tmp ? tmp : "/fat/tmp");
+    int length = snprintf(name, sizeof(name), "%s/keymap-XXXXXX", host.runtime.path);
     if (length < 0 || (size_t)length >= sizeof(name)) {
         wl_client_post_implementation_error(c, "keymap path too long");
         return;
@@ -427,6 +439,7 @@ static int desktop(void) {
         if (window != &host.app || p.type == DESK_WINDOW_FAILED ||
             (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) return -1;
         if (p.type == DESK_CONFIGURE) {
+            if (outputs_refresh(&host.outputs, host.display, host.app.scale, 1)) return -1;
             host.resize = 1;
             configure();
         } else if (p.type == DESK_POINTER) input(&p);
@@ -471,8 +484,11 @@ static int start_client(const char *path) {
     const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
     char bundle[sizeof(SRV_BUNDLE_ROOT_ENV) + SRV_BUNDLE_PATH];
     if (root) snprintf(bundle, sizeof(bundle), SRV_BUNDLE_ROOT_ENV "=%s", root);
-    char *env[] = {socket_env, "TMPDIR=/fat/tmp", "XDG_RUNTIME_DIR=/fat/tmp",
-                   root ? bundle : NULL, NULL};
+    char tmp[sizeof("TMPDIR=") + sizeof(host.runtime.path)];
+    char runtime[sizeof("XDG_RUNTIME_DIR=") + sizeof(host.runtime.path)];
+    snprintf(tmp, sizeof(tmp), "TMPDIR=%s", host.runtime.path);
+    snprintf(runtime, sizeof(runtime), "XDG_RUNTIME_DIR=%s", host.runtime.path);
+    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, NULL};
     char *argv[] = {(char *)path, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
@@ -487,6 +503,10 @@ static int start_client(const char *path) {
         errno = err;
         return -1;
     }
+    if (runtime_record(&host.runtime, host.child)) {
+        close(pair[0]);
+        return -1;
+    }
     host.private_fd = pair[0];
     Client *client = wl_client_create(host.display, pair[0]);
     if (!client) {
@@ -499,6 +519,8 @@ static int start_client(const char *path) {
 }
 
 static int run(const char *path) {
+    wl_list_init(&host.outputs.monitors);
+    if (outputs_refresh(&host.outputs, host.display, host.app.scale, 1)) return -1;
     const struct wl_interface *globals[] = {
         &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface, &wp_cursor_shape_manager_v1_interface
     };
@@ -514,6 +536,7 @@ static int run(const char *path) {
             return -1;
         }
         if (desktop() < 0) return -1;
+        if (outputs_refresh(&host.outputs, host.display, host.app.scale, 0)) return -1;
         wl_display_flush_clients(host.display);
         /* The native GUI wait set does not accept sockets. Bound input lag. */
         if (!host.done && wl_event_loop_dispatch(loop, 10) < 0 && errno != EINTR) return -1;
@@ -535,6 +558,24 @@ static int retire(void) {
     return desk_window_dispose(&host.app);
 }
 
+static int reap_child(void) {
+    if (host.child > 0) {
+        int status = 0;
+        for (int i = 0; i < 100; i++) {
+            pid_t pid = waitpid(host.child, &status, WNOHANG);
+            if (pid == host.child) {
+                desk_log("wayland: child reaped status=%d\n", status);
+                return status != 0;
+            }
+            if (pid < 0 && errno != EINTR) return 1;
+            srv_sleep_ticks(1);
+        }
+        kill(host.child, SIGKILL);
+        waitpid(host.child, NULL, 0);
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
     char path[SRV_BUNDLE_PATH];
     const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
@@ -548,12 +589,17 @@ int main(int argc, char **argv) {
     } else {
         return 1;
     }
+    if (runtime_create(&host.runtime)) {
+        desk_log("wayland: private runtime unavailable\n");
+        return 1;
+    }
     desk_connection_init(&host.connection);
     host.display = wl_display_create();
     int result = host.display ? run(client) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
     if (host.display) {
         wl_display_destroy_clients(host.display);
+        outputs_finish(&host.outputs);
         wl_display_destroy(host.display);
     }
     if (host.opened && retire()) {
@@ -561,19 +607,10 @@ int main(int argc, char **argv) {
         result = -1;
     }
     free(host.image);
-    if (host.child > 0) {
-        int status = 0;
-        for (int i = 0; i < 100; i++) {
-            pid_t pid = waitpid(host.child, &status, WNOHANG);
-            if (pid == host.child) {
-                desk_log("wayland: child reaped status=%d\n", status);
-                return result || status;
-            }
-            if (pid < 0 && errno != EINTR) return 1;
-            srv_sleep_ticks(1);
-        }
-        kill(host.child, SIGKILL);
-        waitpid(host.child, NULL, 0);
+    if (reap_child()) result = -1;
+    if (runtime_remove(&host.runtime)) {
+        desk_log("wayland: private runtime cleanup failed\n");
+        result = -1;
     }
-    return 1;
+    return result != 0;
 }
