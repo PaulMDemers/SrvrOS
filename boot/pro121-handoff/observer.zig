@@ -352,6 +352,7 @@ fn prepare(comptime Source: type, p: *Page, b: *Boot, release: u64, nonce: u64, 
     return .{ .page = p, .record = r, .boot = b };
 }
 fn stop() noreturn {
+    if (@hasDecl(@import("root"), "hold_failure")) @import("root").reportRefusal(error.CleanupFailed);
     while (true) asm volatile ("pause");
 }
 const progress = @import("provider_progress.zig");

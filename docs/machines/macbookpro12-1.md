@@ -6583,3 +6583,21 @@ On Ubuntu return run `python3 -IB collect.py`, `python3 -IB verify-return.py`
 and `python3 -IB compare-linux.py --after` in order. If collection fails,
 retain the failure and check recovery separately with
 `python3 -IB check-installed.py`.
+
+#### Numbered observer return and failure policy · 2026-12-24
+
+The intervening Home session `0006636d7c6be5bc-00` added two logs.
+After verifying them and refreshing the baseline, the operator launched
+`9d44197e1a560f37`. Ubuntu returned with no pending selection. The
+installed observer, Home, recovery and Ubuntu loaders verified. All
+562 workspace files remained unchanged. No new receipt, last step or
+provider attribution was recovered. Evidence remains in
+`hardware-macbookpro12-1/efi-steps-aa1c83dcd/return.json`.
+
+Operator requirement for photo diagnostics going forward: detected
+failures must stay stopped for a photograph. Only successful runs
+may return automatically. From `b7e46373f`, checked against main
+`6f738500b` and Pro11,2 `2ed55d9b3`, cover GRUB, EFI and the provider
+kernel return decision. Keep protected logging, device checks and
+recovery. Demonstrate a persistent failure screen, cleared selection
+and default boot after manual restart in the VM.

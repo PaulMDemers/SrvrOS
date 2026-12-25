@@ -112,4 +112,15 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
            TAIL_EMPTY(image,r->images) && TAIL_EMPTY(link,r->edges);
 #undef TAIL_EMPTY
 }
+
+/* Only the two-output photo trial requires complete attribution to
+ * authorize automatic return. A valid refusal is still useful evidence. */
+static inline bool providers_complete(const struct route_report *r,const struct agent_report *a) {
+    if(r->magic!=PRO121_PROVIDERS || r->stage || a->gops!=2 || !valid_routes(r,a))return false;
+    for(unsigned i=0;i<2;i++) {
+        const uint32_t *m=r->out[i].methods;
+        if(!m[0] || m[0]!=m[1] || m[0]!=m[2])return false;
+    }
+    return true;
+}
 #endif

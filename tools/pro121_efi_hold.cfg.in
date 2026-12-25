@@ -1,0 +1,37 @@
+# Only expose the diagnostic when GRUB selected its one-shot ID.
+if [ "$default" = "srvros-pro-@RELEASE@" ]; then
+    set timeout_style=menu
+    set timeout=8
+    menuentry 'SrvrOS GOP HOLD @SHORT@ - one boot only' --id srvros-pro-@RELEASE@ {
+        echo 'GOP HOLD 1/3 - selected @SHORT@. Leave AC and USB connected.'
+        echo 'On failure photograph the stopped screen, then restart manually.'
+        sleep 4
+        set next_entry=unverified
+        set failure='one-shot clearance failed'
+        if [ "$boot_once" = true ]; then
+            if load_env next_entry; then
+                if [ -z "$next_entry" ]; then
+                    echo 'GOP HOLD 2/3 - one-shot cleared. Locating the observer.'
+                    insmod part_gpt
+                    insmod fat
+                    insmod chain
+                    set failure='EFI volume unavailable'
+                    if search --no-floppy --fs-uuid --set=root @UUID@; then
+                        set failure='observer load failed'
+                        if chainloader /EFI/srvros/@RELEASE@/loader/PROBOOT.EFI; then
+                            echo 'GOP HOLD 3/3 - loaded. Starting the observer.'
+                            sleep 3
+                            set failure='observer returned early'
+                            boot
+                        fi
+                    fi
+                fi
+            fi
+        fi
+        echo "GRUB STOPPED - $failure"
+        echo 'Photograph this screen. Then power off and restart for Ubuntu.'
+        while [ "1" = "1" ]; do
+            sleep 30
+        done
+    }
+fi

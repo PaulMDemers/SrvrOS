@@ -45,4 +45,5 @@ static inline bool valid_agents(const struct agent_report *a,bool synthetic) {
     return seen<=a->checked && (synthetic || a->rows[0].present);
 }
 void pro121_print_agents(void);
+bool pro121_providers_complete(void);
 #endif

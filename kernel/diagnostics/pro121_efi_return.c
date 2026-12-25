@@ -92,6 +92,14 @@ bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
     bool saved=started && workspace_log_stop();
     bool clean=workspace_unmount();
     if (!verified || !saved || !clean || workspace_active() || !safe(true)) return false;
+#ifdef PRO121_PROVIDER_HOLD
+    /* Save even a negative observation when safe, but do not reset for it. */
+    if (r->result!=PRO121_EFI_CONSISTENT || !pro121_providers_complete()) {
+        console_write("PRO HALTED - incomplete provider survey, USB report saved\n");
+        console_sync();
+        return false;
+    }
+#endif
     console_write("pro121-efi-return: saved=1 unmounted=1 guards=1 resetting\n");
     console_sync();
     return true;

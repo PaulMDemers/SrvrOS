@@ -264,6 +264,8 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
             routes.pciOnly();
         } else {
             routes.trace(bs, devices, list, clients, get, compare) catch |err| {
+                // A photo trial must retain the original error and failing step.
+                if (@hasDecl(@import("root"), "hold_failure")) return err;
                 if (!routes.decline(err)) return err;
                 @import("provider_progress.zig").show("SKIP  Provider lookup declined - PCI only");
             };

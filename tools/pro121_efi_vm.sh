@@ -54,7 +54,10 @@ mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
 if [[ ${1:-} == --agents ]]; then
     native=native
     vector=vector
-    if [[ ${2:-} == providers ]]; then native=providers; vector=providers_vector; fi
+    # The foreign probe here must return to the VM launcher. Exercise the
+    # non-returning native EFI image independently under the GRUB monitor.
+    if [[ ${2:-} == providers || ${2:-} == hold ]]; then native=providers; vector=providers_vector; fi
+    if [[ ${2:-} == hold ]]; then payload=build/pro121-agents/hold-vm.elf; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
     mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi
@@ -222,8 +225,14 @@ STEPS
     # synthetic EFI producer. The normal loader must leave the record absent.
     mcopy -o -i "$disk" build/limine-binary/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
     mcopy -i "$disk" "$tmp/limine.conf" ::/EFI/BOOT/limine.conf
-    run_guest 0
-    printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nUSB receipt saved and unmounted\n' | cmp - "$tmp/result"
+    if [[ ${2:-} == hold ]]; then
+        # A missing handoff can be recorded, but must not trigger a reboot.
+        run_guest 33
+        printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nsave refused\n' | cmp - "$tmp/result"
+    else
+        run_guest 0
+        printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nUSB receipt saved and unmounted\n' | cmp - "$tmp/result"
+    fi
     python3 tools/pro121_efi_disk.py refusal "$tmp"
     # No verified USB, no automatic reset. The debug exit is VM-only.
     extra=(-device VGA -device qemu-xhci,id=xhci)

@@ -20,6 +20,9 @@ static volatile struct limine_executable_file_request file_request = {
 #include <srvros/console.h>
 static struct agent_report original;
 #include "pro121_efi_routes.inc"
+bool pro121_providers_complete(void) {
+    return providers_complete(&routes,&original);
+}
 void pro121_print_agents(void) {
     print_routes();
     console_printf("pro121-agents: version=1 checked=%u released=%u gops=%u grants=0\n",

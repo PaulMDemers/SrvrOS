@@ -6140,6 +6140,16 @@ $(P121_AG)/native.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snaps
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_AG)/vm.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_AG)/hold-return.o: kernel/diagnostics/pro121_efi_return.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_return.h kernel/diagnostics/pro121_efi_import.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -DPRO121_PROVIDER_HOLD -Wframe-larger-than=2048 -c $< -o $@
+$(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-hold
+vm-pro121-hold: $(P121_AG)/hold-vm.elf $(P121_AG)/hold.efi $(P121_AG)/providers.efi $(P121_AG)/providers_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents hold
 $(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff/*.zig) $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
