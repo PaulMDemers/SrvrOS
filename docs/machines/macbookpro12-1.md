@@ -6716,3 +6716,38 @@ From `300c873ba`, checked against main `0cbd6cded` and Pro11,2
 strict equality, fail closed on release failure, disclose no handles
 and perform no additional protocol or hardware probes. Keep the GRUB
 photo stop and protected kernel unchanged.
+
+#### GOP difference rehearsal · 2026-12-24
+
+Candidate `fdc32bb0ff031d2c` from `a195d89f1` uses the same GRUB
+relay and unchanged kernel and Limine. On ordered comparison failure
+it pairs identical records once each in RAM. Order alone still stops.
+The photo lists the change category, inspection result, total records
+and observer records before and after. Removed and added count unmatched
+tuples. A count change on one entry contributes one of each. The
+manager flag describes whether any unmatched tuple has a managing mode.
+The mode and opens fields show the first unmatched record on each side,
+with zero for an absent side. Multiple differences do not establish a
+unique correspondence. A close failure takes priority and retains the
+in-place EFI stop.
+
+Host tests covered duplicate multiplicity, order, membership, observer
+presence and changes to each field. The successful VM decoded identically
+to the prior provider test. Missing handoff and missing USB still blocked
+automatic return. The first injected trial stopped with a generic error
+because the synthetic wrapper dropped the reason. After correcting that
+VM-only wrapper the complete rehearsal displayed the injected increase
+from one to two opens at 03.1 and stopped for a photo. This is a fixture
+result only. The native binary was unchanged by the fixture correction.
+Foreign-device and missing-image stops, manual restart, direct kernel
+halt, two injected installation failures and the launch dry run passed.
+
+Local evidence and the uninstalled release are under
+`hardware-macbookpro12-1/efi-drift-300c873ba`. See `first-stage-vm.log`,
+`stage-vm.log` and `drift.png`. Run `sudo python3 -I launch.py --run`
+from this directory with USB and AC attached. Photograph the full stop,
+including the two lines after Drift, before restarting. On return use
+`python3 -IB collect.py` followed by `python3 -IB verify-return.py` and
+`python3 -IB compare-linux.py --after` for a consistent report. Preserve
+any failed collection and verify recovery using
+`python3 -IB check-installed.py`. An EFI refusal precedes USB capture.
