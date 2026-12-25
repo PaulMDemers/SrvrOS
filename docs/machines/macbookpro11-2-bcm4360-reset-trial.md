@@ -3087,6 +3087,48 @@ this profile. Older captures omit that field. A shared agent cannot
 establish who submitted a frame, who owns an outstanding buffer or
 whether work retired. Keep references open and the native hold in force.
 
+### Physical Simple Network reference result
+
+On 24 December 2026 the attended return of `4ca4267519748957`
+from `10766e6cd` matched the session photograph, 36 markers in both
+logs, four archived files and the verified exit snapshot. The helper
+closed its 25 PCI references. The full earlier EFI inventory agreed
+with the prior capture apart from the release and the new rows.
+Of eight Simple Network records, four were management records and
+one referenced the image on entry. All three remaining records used
+GET_PROTOCOL with controller 1, the WLAN child.
+
+| Agent in this boot | Opens | Handles managed by this agent | Protocol at the managed slot |
+| --- | ---: | --- | --- |
+| 5 | 4 | 4 | Managed Network |
+| 6 | 2 | 5, 6, 8, 9, 10, 11 | Unclassified on each handle |
+| 7 | 1 | 7 | Unclassified |
+
+All eight managed handles in the table lie in the 16-handle branch
+rooted at 4. Neither single-handle branch has a driver matching these
+references. None of the three agents matched a PCI manager or an
+agent on the root Device Path. The seven opens are reference counts.
+The capture contains no record of which agents transmitted packets.
+
+Reproduce the mapping with the verified archive and screen transcript.
+
+```sh
+python3 -B tools/pro112_efi_dependencies.py RUN --payloads ARCHIVE --screen TRANSCRIPT --reference-roles
+```
+
+The report follows the managed handles up to their branch roots. It
+keeps each handle's protocol slot separate and leaves unknown classes
+unlabelled. It refuses aggregate-only captures. Do not transfer agent
+numbers between boots or assume every handle in a branch shared a queue.
+
+The photograph showed xHCI halted, Command 2, six checks, 28 stable
+pages and all 128 pages pinned. CPU 0 reported 13 SMIs with zero
+observed delta. Ubuntu recovered with the original PCI state, clean
+exFAT, unchanged default and no pending boot selection. All 540 prior
+workspace files were preserved. These checks establish the diagnostic
+return only. The last submission and complete return history remain
+unknown. Do not close firmware references or take over the WLAN device.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Simple Network reference return · 24 December 2026
+
+The attended return of `4ca4267519748957` passed. The photograph,
+36 markers, four archived files and Ubuntu return matched. The
+[three Simple Network records](macbookpro11-2-bcm4360-reset-trial.md#physical-simple-network-reference-result)
+were GET_PROTOCOL opens by agents 5, 6 and 7 with counts 4, 2 and 1.
+All three also manage handles in the same 16-handle branch. No new
+agent appeared. The descendant protocol names remain unknown.
+
+Keep this diagnostic and recovery `b9104e58fb899f42`. No repeat run
+is needed for this classification. The next ownership question is how
+to establish the last submission and account for every returned buffer
+across shared clients. Keep that investigation offline. No physical
+poll, driver disconnect, reset, DMA grant or native Wi-Fi attachment.
+
 ### Passive Simple Network references · 24 December 2026
 
 The [reference inventory](macbookpro11-2-bcm4360-reset-trial.md#passive-simple-network-references)

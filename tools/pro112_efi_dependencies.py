@@ -133,14 +133,52 @@ def transmit(observation):
     return result
 
 
+def reference_roles(observation):
+    """Join each non-managing SNP record to driver slots in this capture only."""
+    report = transmit(observation)
+    require("network_references" in report, "capture has no individual SNP references")
+    # transmit() verified a single rooted, acyclic management tree. Follow
+    # the driver's handle, not the controller named by the SNP reference.
+    edges = observation["efi_clients"]["tree"]["edges"]
+    parents = {e["child"]: e["source"] for e in edges if e["child"]}
+    drivers = defaultdict(list)
+    for e in edges:
+        if e["child"]:
+            continue
+        node = e["source"]
+        while node != 1 and parents[node] != 1:
+            node = parents[node]
+        branch = node if str(node) in report["managed_network_branches"] else None
+        drivers[e["agent"]].append(dict(handle=e["source"], slot=e["protocol"],
+                                        protocol_class=e["protocol_class"], managed_network_branch=branch))
+
+    roles = []
+    for index, ref in enumerate(report["network_references"]["entries"], 1):
+        matches = drivers.get(ref["agent"], [])
+        require(bool(matches) == ref["management_agent"], "inconsistent SNP management agent")
+        roles.append(dict(index=index, agent=ref["agent"], mode=ref["mode"], opens=ref["opens"],
+                          controller=ref["controller"], driver_records=matches))
+    return dict(references=roles, reference_opens=sum(r["opens"] for r in roles),
+                managed_network_branches=report["managed_network_branches"],
+                transmitters_identified=False, prior_work_retired=False,
+                close_authorized=False, disconnect_authorized=False)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--payloads", type=Path, required=True)
     parser.add_argument("--screen", type=Path, required=True)
-    parser.add_argument("--transmit", action="store_true", help="compare root network records and PCI observations")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--transmit", action="store_true", help="compare root network records and PCI observations")
+    mode.add_argument("--reference-roles", action="store_true", help="match SNP agents to driver slots and branches")
     args = parser.parse_args()
     verified = review(args.folder, args.payloads, args.screen)
     observation = verified["observation"]
-    result = transmit(observation) if args.transmit else dependencies(observation["efi_clients"]["tree"])
+    if args.reference_roles:
+        result = reference_roles(observation)
+    elif args.transmit:
+        result = transmit(observation)
+    else:
+        result = dependencies(observation["efi_clients"]["tree"])
     print(json.dumps(result, indent=2))

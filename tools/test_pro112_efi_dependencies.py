@@ -1,7 +1,7 @@
 """A paired EFI graph is evidence of dependencies only."""
 import unittest
 
-from pro112_efi_dependencies import dependencies, network_clients, transmit
+from pro112_efi_dependencies import dependencies, network_clients, reference_roles, transmit
 from pro112_peer_routes import CARD
 
 
@@ -94,6 +94,31 @@ class NetworkClients(unittest.TestCase):
             self.clients["references"] = dict(refs, **change)
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "SNP classification"):
                 transmit(self.obs)
+
+    def test_join_by_agent_across_branches_and_unclassified_slots(self):
+        with self.assertRaisesRegex(ValueError, "no individual"):
+            reference_roles(self.obs)
+        tree = self.clients["tree"]
+        tree["nodes"] = 4
+        tree["edges"].extend([dict(tree["edges"][0], child=4), dict(tree["edges"][3], source=4)])
+        self.clients["child"]["management_entries"] += 1
+        self.clients["origin"]["network_entries"] += 1
+        rows = [dict(mode="get_protocol", opens=n, controller=1, agent=a, management_agent=a is not None)
+                for a, n in ((2, 4), (1, 2), (None, 1))]
+        self.clients["references"] = dict(entries=rows, close_authorized=False, disconnect_authorized=False)
+        result = reference_roles(self.obs)
+        self.assertEqual(result["reference_opens"], 7)
+        branch, root, anonymous = result["references"]
+        self.assertEqual([(d["handle"], d["managed_network_branch"], d["protocol_class"])
+                          for d in branch["driver_records"]], [(2, 2, "ManagedNetwork"), (3, 2, None),
+                                                               (4, 4, "ManagedNetwork")])
+        self.assertEqual([d["managed_network_branch"] for d in root["driver_records"]], [None, None])
+        self.assertEqual(anonymous["driver_records"], [])
+        self.assertFalse(result["transmitters_identified"] or result["prior_work_retired"] or
+                         result["close_authorized"] or result["disconnect_authorized"])
+        rows[0]["management_agent"] = False
+        with self.assertRaisesRegex(ValueError, "inconsistent SNP"):
+            reference_roles(self.obs)
 
     def test_conflicting_origin_or_protocol(self):
         for change in (dict(interfaces=2), dict(network_entries=2), dict(path_entries=1),
