@@ -6867,3 +6867,41 @@ unambiguous firmware file IDs. Preserve legacy receipt decoding and
 the boot-local provider graph. No raw paths, names, pointers or
 driver invocations. Keep recovery, USB timing, SSD, graphics, Wi-Fi,
 remapper and production behavior unchanged.
+
+The photo-stop relay from `808064baa` emits provider report version 2.
+Only loaded images referenced by graphics methods or recorded clients
+are inspected. Each gets a separate status for the relative file path and
+the [full path supplied at image load](https://uefi.org/specs/UEFI/2.10/09_Protocols_EFI_Loaded_Image.html).
+The full-path lookup distinguishes a missing protocol from an installed
+protocol with a null interface, compares its client list before and after
+a null-agent GET_PROTOCOL and checks presence again. Controller and GOP
+device path walks remain disabled, as indicated by `device_paths=0`.
+
+Each path is limited to 64 nodes and 1,024 bytes including its terminator.
+Only a single well-sized, nonzero firmware file ID with a complete path
+can supply an ID for that source. A disagreement stops the survey. A
+missing ID with a recorded reason is a useful observation and can be
+saved normally. Neither an ID nor an Air reference match grants access
+to the GPU or establishes a firmware version.
+
+Host tests passed, including both Air reference IDs. The kernel validator
+and host decoder agreed on all 648 status and ID combinations tested.
+Legacy native and VM reports replayed unchanged. Both OVMF path sources
+identified the same file on each of the three referenced VM images.
+The graph matched the previous VM run. The VM controls covered missing
+handoff and USB, a foreign device, a missing observer, injected client
+drift, manual restart and the direct kernel halt. Rehearsal on a copy of
+the prior diagnostic slot restored all three changed files after each
+injected write failure. The dry run projected 33.14 MiB free on the ESP.
+
+Release `dead1bef75231380` is staged locally and uninstalled in
+`hardware-macbookpro12-1/efi-path-9d14d177f`. The launcher replaces only
+the archived diagnostic slot `9a9ff8b93eca054d` and its one-shot menu.
+Leave AC and USB `8adf57e0` attached. Run `sudo python3 -I launch.py --run`
+there. Allow the automatic boot and return. If stopped, photograph the
+whole display before manually restarting. After return run
+`python3 -IB collect.py`, `python3 -IB verify-return.py` and
+`python3 -IB compare-linux.py --after` in order. Compare image roles
+across boots using the method and management relationships. Image
+indices are local to each boot. On early refusal preserve any failed
+collection and run `python3 -IB check-installed.py`.
