@@ -755,6 +755,10 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M45](node-port.md#project-references-workspaces-and-remote-sources-m45)
   extends this run with a guest npm workspace install, TypeScript reference
   builds, cross-package stepping and a remote-only JavaScript file.
+  [M46](node-port.md#incremental-builds-watch-debugging-and-remote-maps-m46)
+  checks incremental emit counts, watch restarts and remote TypeScript
+  breakpoints using a map served by the Linux test host. The automated
+  test intentionally saves two edits on the disposable workspace.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

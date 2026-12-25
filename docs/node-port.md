@@ -3593,8 +3593,7 @@ outputs into the session directory, and identifies the entry by its map.
 It stops on a compiler error or excluded entry. Without the field, Ctrl G
 uses the M43 standalone emit. This is a single project compilation.
 For project references, see [M45](#build-and-debug-an-npm-workspace).
-Runtime alias resolution, asset copying and
-external source maps for remote bundles remain outside this workflow.
+Runtime alias resolution and asset copying remain outside this workflow.
 
 ### Verification
 
@@ -3637,9 +3636,8 @@ Install workspace dependencies first. Configure each referenced package
 for composite emit, with package entry points resolving to its JavaScript
 output. See the [orders and pricing example](../tools/fixtures/node-workspace).
 Selecting Ctrl G on a TypeScript entry runs native `tsc --build` with
-inline source maps. TypeScript determines project order. Each launch
-forces a fresh emit to identify the entry and sibling scripts from the
-compiler's file list. **This mode writes to the configured build directories.**
+inline source maps. TypeScript determines project order.
+[M46](#run-or-watch-a-workspace) reuses existing build outputs. **This mode writes to the configured build directories.**
 JavaScript, declarations and build metadata remain there after debugging.
 The standalone and single-project modes still clean up temporary files.
 
@@ -3664,7 +3662,8 @@ text to disk or submit it to the language servers.
 The remote view displays the JavaScript running in Node. It skips
 `node_modules`, Node internals, non-file URLs and scripts outside
 `remoteRoot`. The limits are 2 MiB per script and 16 MiB of retained
-remote text per session. External source maps are not downloaded.
+remote text per session. See [M46](#debug-mapped-remote-sources) for
+original sources and external maps.
 
 ### Verification
 
@@ -3677,6 +3676,85 @@ outputs and compares the staged sources after unmount. The report script
 exists only on Linux. The test opens it in Silver, checks save protection,
 steps through the calculation and verifies that the process finishes after
 detach. Captures are under `build/node-linux/silver-captures`.
+
+## Incremental builds, watch debugging and remote maps (M46)
+
+### Run or watch a workspace
+
+Use [the solution configuration](#build-and-debug-an-npm-workspace)
+and open the entry file. Ctrl G starts one debug run. Ctrl K (Debug →
+Watch or Stop Node) keeps the entry selected for restarts even when the
+active tab changes. F6 selects the next tab and Shift F6 the previous
+one. Use Ctrl R to continue from the entry pause. Esc hides output while
+the program runs. Save a change in an imported package with Ctrl S.
+After a short debounce the [launcher](../userspace/code/node-session.mjs)
+replaces its child, reconnects the inspector, restores breakpoints and
+pauses at entry again. Ctrl K or Ctrl G stops the session.
+
+The editor uses native directory watches across the workspace. It
+skips symlink traversal, hidden folders, dependencies, conventional
+output directories (`dist`, `build`, `coverage`) and known compiler
+outputs. It watches JS, TS, JSX, TSX and JSON files. Edits arriving
+during compilation schedule another pass. A failed compile leaves the
+watcher active so a later save can recover. Short-lived programs may
+exit between edits. A running child is terminated on restart, so keep
+state outside the process if it must survive reloads. Watch mode owns
+local children only.
+
+TypeScript's solution builder uses its own build metadata to decide
+which references to rebuild. The first debug build creates a complete
+output index named `.srvr-code-<solution filename>.outputs` beside the
+solution. It contains local paths and should stay out of version control.
+Subsequent runs merge the compiler's changed output list with the index.
+An absent or invalid index, or missing indexed output, triggers a full
+build. Clean the configured output directories and index together when
+changing build layouts. Standalone and single-project TypeScript launches
+still use temporary directories.
+
+### Debug mapped remote sources
+
+The [inspector client](../userspace/code/debug.mjs) reads inline base64
+JSON maps and supports external version 3 maps with embedded
+`sourcesContent`. To use a separate map server, supply an explicit
+`--remote-map-base` alongside the [attachment options](#attach-to-a-running-node-process)
+or set `mapBase` in `/vol/code/attach.json`. For example, a script at
+`/srv/shop/dist/report.js` with a relative `report.js.map` and the
+following settings uses `https://maps.example.test/shop/dist/report.js.map`.
+
+```json
+{
+  "endpoint": "ws://10.0.2.2:9229/REPLACE-WITH-SESSION-ID",
+  "remoteRoot": "/srv/shop",
+  "mapBase": "https://maps.example.test/shop/"
+}
+```
+
+Use a trusted server that mirrors the remote package layout. The
+debugger accepts package-relative sidecars and file paths under the
+configured root. It does not follow redirects or use a map server
+chosen by the remote script. There is no external request without a
+configured base. Source paths must resolve inside the remote root.
+The client limits maps to 2 MiB and 64 sources. Missing or unsupported
+maps fall back to generated JavaScript. Ctrl O lists read-only remote
+sources. Set F9 breakpoints and inspect stack frames in original source
+coordinates. F12 detaches and closes the remote tabs.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+with Linux Node 24 and the M43 runtime. The optional M36 workspace seed
+also works. The [QEMU test](../tools/node_code_server.py) uses a disposable
+workspace. TypeScript emits two JS files initially, none on an unchanged
+run and only `price.js` after a rebate edit. The order total changes
+from 240 to 225. The running dispatch server restarts on port 3182 after
+a JavaScript shipping edit. HTTP requests return 200 with costs of 17
+before the edit and 23 afterwards. The harness checks both edits after
+unmount, validates the other source files and verifies build artifacts.
+The Linux report
+process runs transformed JavaScript. Silver retrieves its map from a
+dedicated loopback server and pauses at `remote.ts` lines 9 and 10
+with a count of 3 and total of 180. The process reports an average of
+60 after detach.
 
 ## Historical runtime notes
 

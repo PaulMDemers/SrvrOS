@@ -384,3 +384,61 @@ test('workspace startup registers sibling JS and emitted TS URLs before scripts 
   await debug.scripts.get(sibling).queue
   assert.deepEqual(calls.at(-1), ['Debugger.removeBreakpoint', { breakpointId: 'id-2' }])
 })
+
+test('solution index keeps unchanged outputs and invalidates incomplete builds', async t => {
+  const { solutionIndex } = await import('../userspace/code/node-session.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-incremental-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const solution = join(root, 'tsconfig.json')
+  const files = ['price.js', 'order.js', 'price.d.ts', 'order.tsbuildinfo'].map(name => join(root, name))
+  for (const file of files) writeFileSync(file, '')
+  const index = () => solutionIndex(root, solution)
+  assert.deepEqual(index().files, [])
+  index().save(files)
+  assert.deepEqual(index().files, files)
+  rmSync(files[0])
+  assert.deepEqual(index().files, [])
+})
+
+test('remote inline source maps identify bundled sources by full path and keep positions zero based', async () => {
+  const { remoteMappings, sidecarURL } = await import('../userspace/code/debug.mjs')
+  const payload = { version: 3, sourceRoot: '../src', sources: ['a/index.ts', 'b/index.ts', '../../other.ts'],
+    sourcesContent: ['one', 'two', 'three'], names: [], mappings: 'AACA;ACCA' }
+  const inline = 'data:application/json;base64,' + Buffer.from(JSON.stringify(payload)).toString('base64')
+  const sources = await remoteMappings({ remoteRoot: '/app' }, '/app/dist/main.js', inline)
+  assert.deepEqual(sources.map(s => s.path), ['/app/src/a/index.ts', '/app/src/b/index.ts'])
+  assert.deepEqual(sources[0].map({ lineNumber: 0, columnNumber: 0 }), { line: 1, character: 0 })
+  assert.equal(sources[0].map({ lineNumber: 1, columnNumber: 0 }), undefined)
+  assert.deepEqual(sources[1].map({ lineNumber: 1, columnNumber: 0 }), { line: 2, character: 0 })
+  assert.equal(sidecarURL('https://example.test/maps', 'a b/main.js.map').href,
+    'https://example.test/maps/a%20b/main.js.map')
+  assert.throws(() => sidecarURL('https://example.test/maps', '../file.map'))
+  assert.deepEqual(await remoteMappings({ remoteRoot: '/app' }, '/app/main.js', 'main.js.map'), [])
+})
+
+test('watch mode debounces edits, ignores dist, survives failed builds and stops while idle', { timeout: 8000 }, async t => {
+  const { NodeSession } = await import('../userspace/code/node-session.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-watch-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  mkdirSync(join(root, 'dist'))
+  const path = join(root, 'main.ts')
+  writeFileSync(path, 'original')
+  let attempts = 0
+  const session = new NodeSession({ width: 1200, height: 900 }, {}, { project: root, path, base: 'main.ts' },
+    (_, status) => {
+      if (!status?.startsWith('Watching')) return
+      if (attempts === 1) {
+        writeFileSync(path, 'edit')
+        writeFileSync(path, 'fixed')
+      } else {
+        writeFileSync(join(root, 'dist/main.js'), 'compiled')
+        setTimeout(() => session.stop(), 600)
+      }
+    }, false)
+  t.after(() => session.stop())
+  session.launch = async () => { session.result = ++attempts === 1 ? 'TypeScript exit 1' : 'exit 0' }
+  session.closed = session.run(true)
+  await session.closed
+  assert.equal(attempts, 2)
+  assert.equal(session.result, 'Stopped')
+})

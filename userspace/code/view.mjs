@@ -198,7 +198,7 @@ export function view (ui) {
     } else {
       label(270, top + 7, pane.project, dim)
       const state = pane.kind === 'sources' ? 'Enter   Open' : pane.items ? 'Enter   Run' : pane.scroll ? 'History  +' + pane.scroll : pane.result || 'Running'
-      label(w - 194, top + 7, state, pane.result && pane.result !== 'exit 0' ? red : teal)
+      label(w - 194, top + 7, state, pane.result && !['Watching', 'exit 0'].includes(pane.result) ? red : teal)
     }
     text(w - 34, top + 7, 'x', dim)
     if (pane.items) {
@@ -218,7 +218,7 @@ export function view (ui) {
       if (pane.running && pane.y < rows && pane.x < columns) rect(18 + pane.x * 10, top + 43 + pane.y * 22, 2, 19, teal)
     }
     rect(0, h - 34, w, 34, 0x184a50)
-    label(16, h - 28, pane.kind === 'node' ? 'Ctrl G   Stop or restart     Ctrl D   Toggle output     Esc   Hide     Page Up / Down   History' : pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
+    label(16, h - 28, pane.kind === 'node' ? 'Ctrl G   Run / stop     Ctrl K   Watch / stop     Ctrl D   Output     Esc   Hide     Page Up / Down   History' : pane.items ? 'Arrows   Select      Enter   Open or run      Esc   Back' :
       (pane.kind === 'shell' ? 'F4' : 'F7') + '   Hide      Ctrl C   Interrupt      Shift Page Up / Down   History', 0xd6fff7)
   }
   if (popup) {

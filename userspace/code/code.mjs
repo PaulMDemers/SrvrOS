@@ -485,13 +485,13 @@ function key (usage, code, modifiers) {
     const config = join(import.meta.dirname, 'attach.json')
     if (!existsSync(config)) return paint('Configure code/attach.json with endpoint and remoteRoot')
     if (docs.some(d => d.project === doc.project && d.dirty)) return paint('Save project edits before attaching')
-    const { endpoint, remoteRoot } = JSON.parse(readFileSync(config, 'utf8'))
+    const { endpoint, remoteRoot, mapBase } = JSON.parse(readFileSync(config, 'utf8'))
     const url = new URL(endpoint)
     if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password ||
         typeof remoteRoot !== 'string' || !remoteRoot.startsWith('/') || remoteRoot.includes('\0') || remoteRoot.endsWith('/')) return paint('Invalid Node inspector configuration')
-    return debug.connect(doc.project, { endpoint, target: { remoteRoot }, test: trace && existsSync(join(import.meta.dirname, 'node-test')) })
+    return debug.connect(doc.project, { endpoint, target: { remoteRoot, mapBase }, test: trace && existsSync(join(import.meta.dirname, 'node-test')) })
   }
-  if (ctrl && usage === 10) {
+  if (ctrl && (usage === 10 || usage === 14)) {
     if (nodeSession?.running) return nodeSession.stop()
     if (debug.ws || vite || changingServer) return paint('Stop Vite or detach the debugger first')
     if (!/\.[cm]?[jt]s$/.test(doc.path) || /\.d\.[cm]?ts$/.test(doc.path)) return paint('Open a Node JS or TS entry file')
@@ -499,7 +499,7 @@ function key (usage, code, modifiers) {
     if (docs.some(d => d.dirty && d.path.startsWith(workspace + '/'))) return paint('Save workspace edits before debugging')
     nodeSession = new NodeSession(ui, debug, doc, panelUpdate, trace && existsSync(join(import.meta.dirname, 'node-test')))
     showPanel(nodeSession, 'Launching Node')
-    nodeSession.closed = nodeSession.run()
+    nodeSession.closed = nodeSession.run(usage === 14)
     return
   }
   if (usage === 69) {
@@ -547,7 +547,7 @@ function key (usage, code, modifiers) {
   if (ui.panel) return panelKey(ui.panel, usage, code, modifiers, char)
   if (ctrl && usage === 26) return closeTab(doc)
   if ((ctrl && usage === 43) || usage === 63) {
-    return activate(docs[(docs.indexOf(doc) + 1) % docs.length])
+    return activate(docs[(docs.indexOf(doc) + (modifiers & 0x22 ? docs.length - 1 : 1)) % docs.length])
   }
   if (ctrl && usage === 5) {
     ui.search = ui.popup = null

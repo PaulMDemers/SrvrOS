@@ -1,6 +1,9 @@
 """Exercise local and remote Node debugging through Silver."""
 from contextlib import contextmanager
+import base64
 import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -38,11 +41,46 @@ def stage_server(tmp, commands):
     return ENTRIES + ['server/' + name for name in FILES]
 
 
+def report_server(tmp):
+    # Use the host Node TypeScript transform so generated lines differ from
+    # the original interface-bearing file. Serve just the one sidecar.
+    source = (SOURCE / 'remote.ts').read_text()
+    transform = """const { stripTypeScriptTypes } = require('node:module')
+const input = require('node:fs').readFileSync(0, 'utf8')
+process.stdout.write(stripTypeScriptTypes(input, {
+  mode: 'transform', sourceMap: true, sourceUrl: 'remote.ts'
+}))"""
+    generated = subprocess.check_output(['node', '--no-warnings', '-e', transform],
+                                        input=source, text=True)
+    code, marker, data = generated.rpartition('//# sourceMappingURL=data:application/json;base64,')
+    if not marker:
+        raise RuntimeError('missing Node TypeScript map')
+    payload = json.loads(base64.b64decode(data))
+    payload['sourcesContent'] = [source]
+    body = json.dumps(payload).encode()
+    (tmp / 'remote.js').write_text(code + '//# sourceMappingURL=remote.js.map\n')
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != '/maps/remote.js.map':
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    http = HTTPServer((LOCAL, 0), Handler)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    return http
+
+
 @contextmanager
 def attachment(args, tmp, volume):
     # Only the test owns a remote process. Interactive targets remain
     # under the user's control even if the VM exits unexpectedly.
-    child = None
+    child = maps = None
+    map_base = args.remote_map_base
     config = tmp / 'attach.json'
     staged = False
     try:
@@ -52,9 +90,11 @@ def attachment(args, tmp, volume):
                 return
             endpoint, root = args.node_inspector, args.remote_root
         else:
+            maps = report_server(tmp)
+            map_base = f'http://10.0.2.2:{maps.server_port}/maps/'
             rows = tmp / 'rows.json'
             rows.write_text(json.dumps([{'amount': x} for x in [30, 60, 90]]))
-            child = subprocess.Popen(['node', '--inspect=127.0.0.1:0', SOURCE / 'remote.js', rows],
+            child = subprocess.Popen(['node', '--inspect=127.0.0.1:0', tmp / 'remote.js', rows],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             banner = child.stderr.readline().strip()
             match = re.fullmatch(r'Debugger listening on ws://127\.0\.0\.1:(\d+/[a-f0-9-]+)', banner)
@@ -62,11 +102,11 @@ def attachment(args, tmp, volume):
                 raise RuntimeError('Linux Node inspector did not start')
             if child.stdout.readline().strip() != 'Report ready':
                 raise RuntimeError('Remote report failed to initialize')
-            endpoint, root = 'ws://10.0.2.2:' + match[1], str(SOURCE.resolve())
+            endpoint, root = 'ws://10.0.2.2:' + match[1], str(tmp.resolve())
         listing = subprocess.check_output(['debugfs', '-R', 'ls -p /code', volume])
         if b'/attach.json/' in listing:
             raise FileExistsError('Refusing to replace an existing code/attach.json')
-        config.write_text(json.dumps(dict(endpoint=endpoint, remoteRoot=root)))
+        config.write_text(json.dumps(dict(endpoint=endpoint, remoteRoot=root, mapBase=map_base)))
         subprocess.run(['debugfs', '-w', '-R', 'write attach.json /code/attach.json',
                         volume.resolve()], cwd=tmp, check=True)
         if read(volume, '/code/attach.json') != config.read_bytes():
@@ -78,6 +118,9 @@ def attachment(args, tmp, volume):
             if child.poll() is None:
                 child.kill()
             child.wait()
+        if maps:
+            maps.shutdown()
+            maps.server_close()
         if staged:
             subprocess.run(['debugfs', '-w', '-R', 'rm /code/attach.json', volume], check=True)
 
@@ -94,7 +137,7 @@ def exercise(app, qmp, captures, ports, remote):
     def pause(action, *expected):
         start = len(app.data)
         action()
-        deadline = time.monotonic() + 150
+        deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             app.data += read_for(app.serial, .4)
             if b'Node output ' in app.data[start:] and b' Stopped' in app.data[start:]:
@@ -105,6 +148,49 @@ def exercise(app, qmp, captures, ports, remote):
                     return
         shot('node-timeout')
         raise RuntimeError(f'expected pause {expected}: {app.data[-1200:]!r}')
+
+    def dispatch(cost):
+        app.wait(f'Node output Dispatch ready {cost}'.encode())
+        http = HTTPConnection(LOCAL, ports[2], timeout=30)
+        try:
+            http.request('GET', '/', headers={'Connection': 'close'})
+            response = http.getresponse()
+            if response.status != 200 or json.load(response) != {'cost': cost}:
+                raise RuntimeError('wrong live dispatch cost')
+            print('Dispatch HTTP 200', cost, flush=True)
+        finally:
+            http.close()
+
+    def watch_edit(entry, sibling, row, left, digit, line, value, output):
+        live = entry == 'dispatch.js'
+        if live:
+            dispatch(17)
+        else:
+            app.wait(f'Node output Watching {entry} after exit 0'.encode())
+        qmp.key('esc')
+        qmp.key('f6', True)
+        app.wait(f'Code {sibling} 1 Switched'.encode())
+        ctrl('home')
+        for _ in range(row - 1):
+            qmp.key('down')
+        qmp.key('end')
+        for _ in range(left):
+            qmp.key('left')
+        qmp.key('backspace')
+        qmp.key(digit)
+        pause(lambda: ctrl('s'), f'Paused {entry}:1 ')
+        app.wait(('Node output Changed packages/pricing/' + ('src/' if not live else '') + sibling).encode())
+        pause(lambda: ctrl('r'), f'Paused {sibling}:3 ')
+        shot('watch-' + sibling)
+        pause(lambda: ctrl('u'), f'Paused {entry}:{line} ', value)
+        ctrl('r')
+        app.wait(('Node output ' + output).encode())
+        if live:
+            dispatch(23)
+        ctrl('k')
+        app.wait(f'Node {entry} Stopped'.encode())
+        qmp.key('esc')
+        qmp.key('f6')
 
     app.wait(b'Code price.ts 1 Checked', 300)
     ctrl('home')
@@ -123,8 +209,14 @@ def exercise(app, qmp, captures, ports, remote):
     ctrl('r')
     app.wait(b'Node output Order total 240')
     app.wait(b'Node order.ts exit 0')
-    qmp.key('esc')
-    qmp.key('f6')
+    app.wait(b'Node output Build emitted 2 JS')
+    pause(lambda: ctrl('k'), 'Paused order.ts:1 ')
+    app.wait(b'Node output Build emitted 0 JS')
+    pause(lambda: ctrl('r'), 'Paused price.ts:3 ')
+    pause(lambda: ctrl('u'), 'Paused order.ts:5 ', 'total=240')
+    ctrl('r')
+    watch_edit('order.ts', 'price.ts', 4, 4, '4', 5, 'total=225', 'Order total 225')
+    app.wait(b'Node output Build emitted 1 JS price.js')
 
     app.wait(b'Code shipping.js 1 Checked')
     ctrl('home')
@@ -134,16 +226,14 @@ def exercise(app, qmp, captures, ports, remote):
     app.wait(b'Breakpoint shipping.js:3')
     qmp.key('f6')
     app.wait(b'Code dispatch.js 1 Checked')
-    pause(lambda: ctrl('g'), 'Paused dispatch.js:1 ')
+    pause(lambda: ctrl('k'), 'Paused dispatch.js:1 ')
     pause(lambda: ctrl('r'), 'Paused shipping.js:3 ', 'weight=6')
     pause(lambda: ctrl('j'), 'Paused shipping.js:4 ', 'postage=17')
     shot('workspace-shipping')
     pause(lambda: ctrl('u'), 'Paused dispatch.js:5 ', 'cost=17')
     ctrl('r')
     app.wait(b'Node output Dispatch cost 17')
-    app.wait(b'Node dispatch.js exit 0')
-    qmp.key('esc')
-    qmp.key('f6')
+    watch_edit('dispatch.js', 'shipping.js', 3, 0, '3', 5, 'cost=23', 'Dispatch cost 23')
 
     for name, port, line, ready, local, price, value, total in [
         ('service.js', ports[0], 5, 'Quotes', 'qty=6', 75, 'subtotal=450', 495),
@@ -200,26 +290,26 @@ def exercise(app, qmp, captures, ports, remote):
     # The report script exists only on the inspector host.
     ctrl('h')
     app.wait(b'Remote inspector connected')
-    app.wait(b'Remote source remote.js ')
+    app.wait(b'Remote source remote.ts ')
     ctrl('o')
     app.wait(b'Remote sources 1')
     qmp.key('ret')
-    app.wait(b'Loaded remote.js')
+    app.wait(b'Loaded remote.ts')
     ctrl('s')
     app.wait(b'Read-only remote source')
     ctrl('home')
-    for _ in range(4):
+    for _ in range(8):
         qmp.key('down')
     qmp.key('f9')
-    app.wait(b'Breakpoint remote.js:5')
-    app.wait(b'Inspector bound remote.js:5')
+    # The inspector acknowledgement can supersede the transient F9 status.
+    app.wait(b'Inspector bound remote.ts:9')
 
     def request_report():
         remote.stdin.write('report\n')
         remote.stdin.flush()
 
-    pause(request_report, 'Paused remote.js:5 ', 'count=3')
-    pause(lambda: ctrl('j'), 'Paused remote.js:6 ', 'total=180')
+    pause(request_report, 'Paused remote.ts:9 ', 'count=3')
+    pause(lambda: ctrl('j'), 'Paused remote.ts:10 ', 'total=180')
     shot('remote-step')
     qmp.key('f12')
     app.wait(b'Debugger disconnected')
@@ -254,10 +344,10 @@ def run(args, tmp, volume, image, captures, finish_editor):
             if not args.reopen:
                 App(serial, '-C /vol/shop install --offline --no-audit --no-fund --ignore-scripts',
                     program='npm').finish(0, timeout=300)
-            ports = [expose_port(qmp, p) for p in (3180, 3181)]
+            ports = [expose_port(qmp, p) for p in (3180, 3181, 3182)]
             app = App(serial, '--bundle /fat/apps/Code.app', program='deskd')
             if args.interactive:
-                for name, port in zip(FILES[:2], ports):
+                for name, port in zip((*FILES[:2], 'dispatch.js'), ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
             else:
                 exercise(app, qmp, captures, ports, remote)
@@ -266,6 +356,8 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if not args.interactive:
             disk('rm /code/node-test')
     if not args.interactive:
+        original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 4')
+        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 3')
         for name, data in original.items():
             if read(volume, '/' + name) != data:
                 raise RuntimeError('debugger modified ' + name)
@@ -276,7 +368,7 @@ def run(args, tmp, volume, image, captures, finish_editor):
                     raise RuntimeError('missing workspace output')
             read(volume, root + '/tsconfig.tsbuildinfo')
         listing = subprocess.check_output(['debugfs', '-R', 'ls /server', volume])
-        if b'remote.js' in listing:
+        if b'remote.js' in listing or b'remote.ts' in listing:
             raise RuntimeError('remote script written to guest disk')
         if b'.srvr-code-' in listing or b' dist ' in listing:
             raise RuntimeError('temporary compiler output was left behind')

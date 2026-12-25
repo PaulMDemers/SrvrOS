@@ -45,6 +45,73 @@ export function sourceMapper (url, file) {
   }
 }
 
+const sourceLimit = 2 * 1024 * 1024
+
+// Map locations are relative to the remote package. Only the operator's
+// explicit map server may supply external data, never a script-chosen host.
+export function sidecarURL (base, name) {
+  const url = new URL(base)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.search || url.hash || !name.endsWith('.map') ||
+      name.split('/').some(part => !part || part === '..' || part === '.')) throw new Error('Invalid map location')
+  url.pathname = url.pathname.replace(/\/?$/, '/') + name.split('/').map(encodeURIComponent).join('/')
+  return url
+}
+
+async function loadMap (url) {
+  const { get } = await import(url.protocol === 'https:' ? 'node:https' : 'node:http')
+  return new Promise((resolve, reject) => {
+    const request = get(url, { agent: false }, response => {
+      if (response.statusCode !== 200) return request.destroy(new Error('Map unavailable'))
+      const chunks = []
+      let size = 0
+      response.on('error', reject)
+      response.on('data', chunk => {
+        size += chunk.length
+        if (size > sourceLimit) request.destroy(new Error('Map too large'))
+        else chunks.push(chunk)
+      })
+      response.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString())) } catch (error) { reject(error) }
+      })
+    })
+    const timer = setTimeout(() => request.destroy(new Error('Map timeout')), 10000)
+    request.on('error', reject)
+    request.on('close', () => clearTimeout(timer))
+  })
+}
+
+export async function remoteMappings (target, file, url) {
+  if (!url || url.length > 3 * sourceLimit / 2) return []
+  const root = target.remoteRoot + sep
+  let base = dirname(file)
+  let payload = inlineMap(url)
+  if (!payload && target.mapBase) {
+    const sidecar = fileURLToPath(new URL(url, pathToFileURL(file)))
+    if (!sidecar.startsWith(root)) return []
+    base = dirname(sidecar)
+    payload = await loadMap(sidecarURL(target.mapBase, sidecar.slice(root.length)))
+  }
+  if (payload?.version !== 3 || !payload.sourcesContent || !payload.mappings ||
+      !Array.isArray(payload.sources) || payload.sources.length > 64) return []
+  const files = payload.sources.map(source => resolve(base, payload.sourceRoot || '', source))
+  // Canonical paths distinguish sources with identical basenames in bundles.
+  const map = new SourceMap({ ...payload, sourceRoot: '', sources: files })
+  const results = []
+  for (const [index, path] of files.entries()) {
+    const text = payload.sourcesContent[index]
+    if (!path.startsWith(root) || path.includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(path) ||
+        typeof text !== 'string' || !text || text.includes('\0') || Buffer.byteLength(text) > sourceLimit) continue
+    results.push({ path, text, map: ({ lineNumber, columnNumber }) => {
+      const e = map.findEntry(lineNumber, columnNumber)
+      if (e.generatedLine === lineNumber && e.originalSource === path) {
+        return { line: e.originalLine, character: e.originalColumn }
+      }
+    } })
+  }
+  return results
+}
+
 export function variables (descriptors) {
   return descriptors.filter(p => p.value && p.value.type !== 'function').map(({ name, value }) => ({
     name, value: String(value.unserializableValue ?? value.description ?? value.value ?? value.type).slice(0, 110),
@@ -290,40 +357,54 @@ export class Debugger {
     if (!file) return
     const target = this.target
     if (target?.remoteRoot) {
-      // Read only the explicit target's parsed scripts. Never fetch a URL
-      // supplied by a source map or materialize remote paths on disk.
-      const limit = 2 * 1024 * 1024
-      if (params.length > limit || target.sourceBytes >= 8 * limit) return
-      const { scriptSource } = await this.call('Debugger.getScriptSource', { scriptId: params.scriptId })
-      if (this.target !== target || !scriptSource || scriptSource.includes('\0')) return
-      const size = Buffer.byteLength(scriptSource)
-      if (size > limit || target.sourceBytes + size > 8 * limit) return
-      const name = file.slice(target.remoteRoot.length + 1)
-      const local = this.project + sep + name
-      let matches = false
-      try {
-        const info = statSync(local)
-        matches = info.isFile() && info.size === size && realpathSync(local) === local &&
-          readFileSync(local, 'utf8') === scriptSource
-      } catch { /* The guest need not have a checkout. */ }
-      if (matches) file = local
-      else {
-        file = 'remote:/' + name
-        target.sourceBytes += size
-        target.sources.set(file, { name, text: scriptSource, project: this.project })
-        if (this.test) console.error('Remote source', name, size)
+      if (params.length > sourceLimit || target.sourceBytes >= 8 * sourceLimit) return
+      let sources
+      try { sources = await remoteMappings(target, file, params.sourceMapURL) } catch { sources = [] }
+      if (this.target !== target) return
+      if (!sources.length) {
+        const { scriptSource } = await this.call('Debugger.getScriptSource', { scriptId: params.scriptId })
+        if (this.target !== target) return
+        sources = [{ path: file, text: scriptSource, map: sourceMapper(undefined, file) }]
       }
-    } else {
-      try { if (realpathSync(file) !== file) return } catch { return }
+      const ready = this.call('Debugger.getPossibleBreakpoints', {
+        start: { scriptId: params.scriptId, lineNumber: 0, columnNumber: 0 }
+      })
+      const locations = await ready
+      if (this.target !== target) return
+      for (const { path, text, map } of sources) {
+        if (!text || text.includes('\0')) continue
+        const size = Buffer.byteLength(text)
+        if (size > sourceLimit || target.sourceBytes + size > 8 * sourceLimit) continue
+        const name = path.slice(target.remoteRoot.length + 1)
+        const local = this.project + sep + name
+        let matches = false
+        try {
+          const info = statSync(local)
+          matches = info.isFile() && info.size === size && realpathSync(local) === local &&
+            readFileSync(local, 'utf8') === text
+        } catch { /* No matching checkout required. */ }
+        const key = matches ? local : 'remote:/' + name
+        if (!matches) {
+          target.sourceBytes += size
+          target.sources.set(key, { name, text, project: this.project })
+          if (this.test) console.error('Remote source', name, size)
+        }
+        await this.register(key, map, params.scriptId, locations)
+      }
+      return
     }
-    const map = sourceMapper(target?.remoteRoot ? undefined : params.sourceMapURL, file)
+    try { if (realpathSync(file) !== file) return } catch { return }
+    const map = sourceMapper(params.sourceMapURL, file)
     if (!map) return this.change('No source map for ' + basename(file))
-    const scriptId = params.scriptId
+    return this.register(file, map, params.scriptId)
+  }
+
+  async register (file, map, scriptId, known) {
     const prior = this.scripts.get(file)
     const script = prior?.lines ? prior : { bindings: new Map(), queue: Promise.resolve() }
     Object.assign(script, { scriptId, map, sites: [] })
     this.scripts.set(file, script)
-    script.ready = this.call('Debugger.getPossibleBreakpoints', { start: { scriptId, lineNumber: 0, columnNumber: 0 } })
+    script.ready = known ? Promise.resolve(known) : this.call('Debugger.getPossibleBreakpoints', { start: { scriptId, lineNumber: 0, columnNumber: 0 } })
     const { locations } = await script.ready
     if (this.scripts.get(file) !== script) return
     delete script.lines

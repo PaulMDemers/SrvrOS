@@ -382,6 +382,7 @@ if __name__ == '__main__':
     parser.add_argument('--compact', action='store_true', help='stage Silver without the separate Oxlint process')
     parser.add_argument('--web', action='store_true', help='include Vue and exercise web language support')
     parser.add_argument('--node-inspector', help='explicit WebSocket URL for interactive Ctrl H attach')
+    parser.add_argument('--remote-map-base', help='trusted HTTP(S) base mirroring sourcemaps under remote-root')
     parser.add_argument('--remote-root', help='absolute package directory on the remote Node host')
     parser.add_argument('--node-debug', action='store_true', help='debug Node services, workers and a remote report in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
@@ -399,7 +400,7 @@ if __name__ == '__main__':
         parser.error('--compact needs a new Silver --web or --interactive disk')
     if options.web and (not options.silver or (options.debug and not options.interactive)):
         parser.error('--web requires --silver and runs separately from the automated debugger test')
-    if (options.node_inspector or options.remote_root) and not (
+    if (options.node_inspector or options.remote_root or options.remote_map_base) and not (
             options.interactive and options.node_inspector and options.remote_root and options.silver):
         parser.error('use --node-inspector and --remote-root together with --interactive --silver')
     if options.node_inspector and options.debug:

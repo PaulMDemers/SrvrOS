@@ -2,7 +2,7 @@
 // by this child before any application code runs. Never forward its port.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, readdirSync, renameSync, statSync, watch, writeFileSync } from 'node:fs'
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
@@ -92,6 +92,79 @@ export function emittedEntry (project, path, output, emitted, compiled) {
   throw new Error('Entry not emitted by the selected tsconfig')
 }
 
+// TypeScript reports only changed outputs in build mode. Retain the full
+// set alongside the solution, including declarations and build info so a
+// deleted output invalidates the index before the next incremental build.
+export function solutionIndex (workspace, solution) {
+  const dir = dirname(solution)
+  const index = join(dir, '.srvr-code-' + basename(solution) + '.outputs')
+  let files = []
+  try {
+    if (realpathSync(index) === index) {
+      const saved = JSON.parse(readFileSync(index, 'utf8'))
+      if (saved.version === 1 && saved.files.length && saved.files.every(file =>
+        file.startsWith(workspace + sep) && realpathSync(file) === file && statSync(file).isFile())) {
+        files = saved.files
+      }
+    }
+  } catch { /* New checkout, incomplete or cleaned build. */ }
+  return {
+    files,
+    save (outputs) {
+      const temp = mkdtempSync(join(dir, '.srvr-code-index-'))
+      try {
+        const data = join(temp, 'outputs')
+        writeFileSync(data, JSON.stringify({ version: 1, files: outputs }))
+        renameSync(data, index)
+      } finally { rmSync(temp, { recursive: true, force: true }) }
+    }
+  }
+}
+
+// Watch directories so atomic save/rename does not retire a file watch.
+// Prune generated and dependency trees before allocating native watches.
+export function watchSources (root, changed, fail) {
+  const watchers = new Map()
+  const skip = name => name.startsWith('.') || ['node_modules', 'dist', 'build', 'coverage'].includes(name)
+  function add (dir) {
+    if (watchers.has(dir)) return
+    const listener = watch(dir, (event, name) => {
+      if (!name || skip(name)) return
+      const path = join(dir, name)
+      if (event === 'rename') {
+        if (watchers.has(path)) {
+          for (const [key, handle] of watchers) {
+            if (key === path || key.startsWith(path + sep)) {
+              handle.close()
+              watchers.delete(key)
+            }
+          }
+          changed(path)
+        }
+        try {
+          if (realpathSync(path) === path && statSync(path).isDirectory()) {
+            add(path)
+            return changed(path)
+          }
+        } catch (err) { if (err.code !== 'ENOENT') return fail(err) }
+      }
+      if (/\.(?:[cm]?[jt]sx?|json)$/.test(name)) changed(path)
+    })
+    watchers.set(dir, listener)
+    listener.on('error', fail)
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || skip(entry.name)) continue
+      add(join(dir, entry.name))
+    }
+  }
+  function close () {
+    for (const listener of watchers.values()) listener.close()
+    watchers.clear()
+  }
+  try { add(root) } catch (err) { close(); throw err }
+  return close
+}
+
 export class NodeSession {
   constructor (ui, debug, doc, update, test) {
     this.ui = ui
@@ -127,9 +200,16 @@ export class NodeSession {
 
   stop () {
     this.stopped = true
+    clearTimeout(this.debounce)
+    this.closeWatch?.()
+    this.wake?.()
+    this.interrupt()
+    return this.closed
+  }
+
+  interrupt () {
     if (this.debug.target === this) this.debug.disconnect()
     if (this.child && this.child.exitCode === null) this.child.kill('SIGKILL')
-    return this.closed
   }
 
   disconnected (message) {
@@ -160,7 +240,7 @@ export class NodeSession {
     createInterface({ input: child.stderr }).on('line', line => {
       const endpoint = inspect && !attached && inspectorEndpoint(line)
       if (!endpoint) return this.log(line)
-      if (this.stopped) return
+      if (this.stopped || this.restart) return
       attached = true
       clearTimeout(this.timer)
       try {
@@ -175,7 +255,57 @@ export class NodeSession {
     return signal || code
   }
 
-  async run () {
+  async run (watchMode = false) {
+    this.watching = watchMode
+    try {
+      if (watchMode) {
+        this.title = 'Watch  ' + this.doc.base
+        const pending = new Set()
+        this.closeWatch = watchSources(this.workspace, path => {
+          if (this.stopped || this.outputs?.has(path)) return
+          pending.add(path)
+          clearTimeout(this.debounce)
+          this.debounce = setTimeout(() => {
+            const change = [...pending].find(file => !this.outputs?.has(file))
+            pending.clear()
+            if (this.stopped || !change) return
+            this.log('Changed ' + relative(this.workspace, change))
+            this.restart = true
+            if (!this.building) this.interrupt()
+            this.wake?.()
+          }, 350)
+        }, err => {
+          this.log(err.message)
+          this.stop()
+        })
+      }
+      do {
+        this.restart = false
+        this.result = undefined
+        this.solution = this.output = this.compiled = undefined
+        await this.launch()
+        if (!watchMode || this.stopped) break
+        if (this.restart) continue
+        this.log('Watching ' + this.doc.base + ' after ' + this.result)
+        this.result = 'Watching'
+        this.update(this, 'Watching ' + this.doc.base)
+        if (this.stopped) break
+        await new Promise(resolve => { this.wake = resolve })
+        this.wake = undefined
+      } while (!this.stopped)
+    } catch (err) {
+      this.log(err.message)
+      this.result = err.message
+    } finally {
+      this.closeWatch?.()
+      clearTimeout(this.debounce)
+      this.running = false
+      if (this.stopped) this.result = 'Stopped'
+      this.update(this, 'Node ' + this.doc.base + ' ' + this.result)
+    }
+  }
+
+  async launch () {
     const { project, path, base } = this.doc
     let entry = path
     try {
@@ -189,10 +319,10 @@ export class NodeSession {
         else this.output = mkdtempSync(join(project, '.srvr-code-'))
         this.emitted = []
         this.log(solution ? 'Building references for ' + base : 'Compiling ' + base + (config ? ' with ' + basename(config) : ''))
-        // Preserve configured package entry points. Force emit so the
-        // compiler lists even an unchanged entry on repeated launches.
+        const index = solution && solutionIndex(this.workspace, solution)
+        this.building = true
         const code = await this.execute(tsc, solution ? [
-          '--build', solution, '--force', '--listEmittedFiles', '--sourceMap', 'false',
+          '--build', solution, ...(index.files.length ? [] : ['--force']), '--listEmittedFiles', '--sourceMap', 'false',
           '--inlineSourceMap', '--pretty', 'false'
         ] : config ? [
           '--project', config, '--outDir', this.output, '--noEmit', 'false',
@@ -203,12 +333,21 @@ export class NodeSession {
         ] : ['--ignoreConfig', '--noCheck', '--target', 'es2022',
           '--module', 'nodenext', '--rewriteRelativeImportExtensions', '--inlineSourceMap',
           '--inlineSources', '--rootDir', project, '--outDir', this.output, path])
+        this.building = false
         if (this.stopped) return
+        const fresh = this.emitted.map(file => resolve(project, file))
+        this.outputs = new Set([...(index?.files ?? []), ...fresh])
         if (code !== 0) throw new Error('TypeScript exit ' + code)
-        if (solution) this.compiled = new Map()
+        if (solution) {
+          this.compiled = new Map()
+          const js = fresh.filter(file => /\.[cm]?js$/.test(file))
+          this.log('Build emitted ' + js.length + ' JS' + js.map(file => ' ' + basename(file)).join(''))
+        }
         entry = solution || config
-          ? emittedEntry(this.workspace, path, this.output || this.workspace, this.emitted.map(file => resolve(project, file)), this.compiled)
+          ? emittedEntry(this.workspace, path, this.output || this.workspace, this.outputs, this.compiled)
           : join(this.output, relative(project, path).replace(/ts$/, 'js'))
+        if (solution && fresh.length) index.save([...this.outputs])
+        if (this.restart) return
         if (!existsSync(entry)) throw new Error('Missing TypeScript output for ' + base)
       }
       this.log('Starting ' + base)
@@ -223,9 +362,7 @@ export class NodeSession {
       if (this.output) {
         try { rmSync(this.output, { recursive: true, force: true }) } catch (err) { this.log(err.message) }
       }
-      this.running = false
-      this.result ??= 'Stopped'
-      this.update(this, 'Node ' + base + ' ' + this.result)
+      this.building = false
     }
   }
 }
