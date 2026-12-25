@@ -10,6 +10,29 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Direct workspace shutdown verified · 24 December 2026
+
+Release `196ebf210dabfff8` from `7e66dd689` matched one session, all
+31 markers, four logs and the photograph. The original verifier
+mistook a later status dump for another disk. Replay now requires
+the discovery and status records for the same port 5 device in both
+logs. One slot, three rings, 28 pages and 325 final completions matched.
+The controller halted. EINT, IP and IE were clear. Command changed from
+6 to 2. All 128 pages remained pinned. Ubuntu recovered the original
+PCI state, boot default and fallback with 512 prior files unchanged.
+No boot is pending. The 14 remaining bus masters, disabled translation
+at the samples and lack of fresh drains still preclude takeover.
+
+Next on main through #748, check the non-PCI child linked to the WLAN
+driver. Limit changes to the private pre-Limine observer, mirrored
+record, import checks and offline replay. Compare protocol identifiers
+and open records around closure of our PCI references. Look for
+management agents shared with each recovery path. Export counts and
+class masks only. Preserve the direct disk profile. Refuse ambiguous or
+changed records. No driver disconnect, new hardware writes, reset,
+wireless attachment or new authority. Require both VM cases before
+a supervised return to Ubuntu.
+
 ### Hub enumeration changed again · 24 December 2026
 
 Release `beb5e97a8e42ed1c` had a unique return. Both optional HID

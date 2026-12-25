@@ -19,12 +19,29 @@ READY = DISK + " port=5 slot=1 ready=1"
 DIRECT_STORAGE = STORAGE.replace("slot=2", "slot=1")
 
 
+# The device dump after the initial plan repeats the storage prefix. It
+# reports the disk and its endpoints, whereas discovery reports VID/PID.
+DISK_STATUS = re.compile(
+    r"xhci: storage slot=1 stage=storage-ready disk=usb0 out=4 in=3 packet=512/512 burst=0/0 "
+    r"commands=[1-9][0-9]{0,9} errors=0 offline=0 wait_calls=0 wait_us=0")
+DEVICE_STATUS = re.compile(
+    r"xhci: device slot=1 port=5 parent=0 hub_port=0 route=0x0000000000000000 slot_type=0 "
+    r"addressed=1 configured=1 class=0x[0-9a-f]{16}(/0x[0-9a-f]{16}){2} "
+    r"iface=0x[0-9a-f]{16}(/0x[0-9a-f]{16}){2} vendor=0x00000000000013fe product=0x0000000000006700 "
+    r"keyboard=0 mouse=0 absolute=0 dci=0 control=[1-9][0-9]{0,9} intr=0 reports=0 mouse_reports=0")
+
+
 def direct_workspace(boot, final):
     if DISK not in boot and DISK not in final:
         return False
+    previous = None
     for log in (boot, final):
-        require([s for s in log.splitlines() if DISK in s or "xhci: storage " in s] ==
-                [DIRECT_STORAGE, READY], "wrong workspace disk or changed discovery")
+        rows = [s for s in log.splitlines() if DISK in s or "xhci: storage " in s or "xhci: device " in s]
+        require(len(rows) == 4 and rows[:2] == [DIRECT_STORAGE, READY] and
+                DISK_STATUS.fullmatch(rows[2]) and DEVICE_STATUS.fullmatch(rows[3]),
+                "wrong workspace disk or unexpected device dump")
+        require(previous is None or previous == rows, "workspace disk dump changed")
+        previous = rows
         require(not any(s in log for s in ("xhci: hub ", "xhci: hid ", "xhci: slot=",
                                            "usb-hotplug:", "usb-hub:",
                                            "pro112-usbhid:")), "unexpected USB device activity")
@@ -44,7 +61,10 @@ def receipts(boot, final):
             "changed, refused or missing USB plan")
     for is_exit, log in enumerate((boot, final)):
         anchors = ["xhci: firmware handoff=OS-owned", "xhci: scratchpads allocated=16 array=",
-                   *discovery, USB_READY, first[0], BLOCKED, "workspace-log: snapshot=boot.log "]
+                   *discovery, USB_READY, first[0]]
+        if direct:
+            anchors += ["xhci: storage slot=1 stage=", "xhci: device slot=1 "]
+        anchors += [BLOCKED, "workspace-log: snapshot=boot.log "]
         if is_exit:
             anchors += ["workspace-log: durable snapshot=boot.log ", "hsw-sample-ref:", last,
                         "pro112-route: phase=3 ", "pro112-fence-end:"]
