@@ -100,25 +100,40 @@ disposing of the canvas.
 
 ## Display output
 
-Each connection exposes one virtual `wl_output`, named `SRV-1` at version 4.
-The bridge queries `gfx_info` at startup and again on native window
-configuration. It uses the desktop's startup scale hint until the first
-configuration supplies the actual session scale. The mode in the Wayland
-coordinate system is the framebuffer size divided by that scale, rounded up.
-The output has origin (0, 0), normal orientation and buffer scale 1.
-The native canvas already expands each logical pixel. Physical dimensions
-and refresh rate are unknown and reported as zero.
+The [output manager](../userspace/wayland/outputs.c) reads a complete
+[desktop snapshot](../userspace/wayland/outputs.h) on startup, on native
+window configuration and every 100 ms while the bridge runs. It tracks up
+to eight monitors by stable ID, with logical origin, size and a flag for
+whether this window intersects each monitor. An empty snapshot disconnects
+every output. A failed or malformed query after startup keeps the previous
+layout intact.
 
-A client receives geometry and the current preferred mode. Version 2 adds
-scale and a done event, version 3 supports release, and version 4 adds a
-stable name and description. A logical size change sends the new mode and
-a version-appropriate done event. Mapping a surface sends enter to its
-output bindings, including bindings added later. A committed unmap sends
-leave to remaining bindings. There is no monitor hotplug subscription.
+Each connected monitor gets its own version 4 `wl_output`. A client receives
+geometry and the current preferred mode. Version 2 adds scale and a done
+event, version 3 supports release, and version 4 adds a stable name such
+as `SRV-1` and a description. Changes send only the affected geometry or
+mode and a version-appropriate done event. A mapped surface enters each
+intersecting output, including late bindings, and leaves when it moves
+off, unmaps or the monitor disconnects. On unplug the bridge announces
+removal after leave. It accepts binds in flight for five seconds and keeps
+old resources inert until released. Reconnecting reuses the monitor name
+with a new registry ID.
 
-The guest checks version 1 and version 4 bindings together at 1280×800.
-The Linux Qt test simulates a mode change to 2880×1800 at 2× and checks
-for a 1440×900 logical mode, surface entry and output release.
+The native graphics API currently supplies one framebuffer at (0, 0).
+The bridge divides its dimensions by the desktop scale, rounding up.
+It uses the startup hint until the first configuration supplies the session
+scale. The native canvas expands logical pixels, so the Wayland buffer scale
+is 1. Physical measurements and refresh rate are unknown and reported as
+zero. Physical multi-monitor operation still needs connector discovery,
+per-display scanout and window placement information from the desktop.
+
+The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
+Qt fixture adds a second display, moves it to the left, reverses the
+snapshot order, unplugs and reconnects it, and changes the primary to
+2880×1800 at 2×. It checks registry events, membership and the resulting
+1440×900 mode. An [in-process test](../tools/test_wayland_outputs.c)
+uses a socket pair and a controlled clock to exercise stale bindings,
+invalid snapshots and removal of the last display.
 
 ## Private runtime directory
 
@@ -128,15 +143,26 @@ each launch. It verifies directory type, effective user ownership and mode
 point there. The bridge creates its keymap file there too. Directory
 creation or validation failure stops the launch.
 
-After reaping the child, the bridge checks the directory identity and
-removes the empty directory. A replaced directory or leftover file is
-preserved and reported as a cleanup failure. The Linux fixture checks
-those cases, launch failure and normal cleanup in a temporary parent.
-The guest checks permissions and looks for leftovers on the test disk.
+The [runtime helper](../userspace/wayland/runtime.c) holds a nonblocking
+write lock on a private `.srvros-wayland` lease for the launch. Once spawn
+succeeds it records the directory name and child PID. After reaping the
+child the bridge verifies file and directory identities, unlinks its own
+lease and removes the empty directory. A replacement directory or leftover
+client file is preserved and reported as a cleanup failure.
 
-This is an owner-only per-launch directory on a disposable volume. It does
-not isolate processes running as the same user. A bridge crash or power
-loss can leave a directory behind. There is no stale-directory collector.
+Before each launch the bridge looks for abandoned `wl-run-XXXXXX`
+directories in the same parent. It requires a private owner-matched
+directory, a single regular mode-0600 lease with the expected record, an
+available lock and confirmation that the client PID is absent. It skips
+symlinks, hard-linked leases, extra files, live or inaccessible processes,
+and incomplete or missing records. A crash before recording the PID can
+therefore leave a directory for manual inspection. Cleanup never recurses.
+Processes running as the same user share the same trust boundary.
+
+The Linux fixture checks failed launches, replacements, locks, live PIDs
+and malformed or nonempty directories. The guest leaves a lease behind
+on purpose, then checks the disposable disk for leftovers after subsequent
+launches.
 
 ## Keyboard contract
 

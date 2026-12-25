@@ -42,6 +42,9 @@ def compile_guests(tmp, qt=False):
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
+    for unit in ('outputs', 'runtime'):
+        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
+                        '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
     for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
                             ('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
@@ -51,6 +54,8 @@ def compile_guests(tmp, qt=False):
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *flags, '-c', ROOT / src, '-o', obj], check=True)
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
+        if name == 'invalid':
+            libs.append(tmp / 'runtime.o')
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
         if name == 'demo':
@@ -61,6 +66,7 @@ def compile_guests(tmp, qt=False):
             libs.extend(fonts / 'lib' / f'lib{dep}.a'
                         for dep in ('fontconfig', 'expat', 'freetype', 'harfbuzz'))
         if side == 'server':
+            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o'])
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
 
@@ -230,6 +236,7 @@ def main():
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
                 wait(b'wlcheck: output v1 and v4 SRV-1 1280x800 scale 1')
                 wait(b'wlcheck: owner-only runtime verified')
+                wait(b'wlcheck: left interrupted runtime for next bridge')
                 wait(b'wlcheck: rejected short stride')
                 wait(b'wayland: child reaped status=0')
                 wait(b'run: pid=')
