@@ -3,8 +3,9 @@
 This experimental bridge runs a single software-rendered xdg-shell window
 inside an ordinary SrvrOS application bundle. The normal desktop and ISO
 build have no new dependencies. The bridge is a development target for
-trusted clients. A Linux Qt Widgets client now exercises this bridge in a
-host test. The guest still uses the C demo and Weston.
+trusted clients. The C demo, Weston and a static Qt Widgets application
+run in QEMU. A Linux host test exercises the same Qt sample against a
+test desktop. A separate QtCore test runs without opening a window.
 
 ## Build and test
 
@@ -141,7 +142,7 @@ or choose fallback fonts for missing glyphs.
 ## Qt Widgets bring-up
 
 [Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
-push button. Two separate checks exercise it. Both need the rebuilt
+push button. The host test and compiler probe need the rebuilt
 Wayland port above. See the [Qt port notes](../ports/srvros/qtbase/PORT.md)
 for host packages, source versions and flags.
 
@@ -166,6 +167,49 @@ and a null attachment after destroying the xdg role. Native window sizing
 and the native arrow remain in control. The bridge accepts opaque-region
 hints and continues to copy full frames. It rejects window margins.
 
+### Native Qt event loop
+
+With the same SDK, Wayland port, host tools and ISO, run the following
+from the OS checkout.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build core
+tools/host-env.sh python3 tools/qt_core_smoke.py
+```
+
+The [QtCore test](../tools/test_qt_core.cpp) starts a worker thread from
+a timer. The worker writes UTF-8 text to a Unix socket. The main loop
+must receive both the socket notification and the queued thread completion
+signal before the deadline. The disposable QEMU guest must print the success
+marker and report status zero for the launched PID. The ISO stays unchanged.
+
+### Native Qt Widgets window
+
+To build both guest executables in one pass, use `--build widgets` instead
+of `--build core`. Start with the Wayland and font builds above. The
+target uses static Qt 6.10.2 with FreeType, HarfBuzz, the Wayland platform
+plugin and the xdg-shell plugin.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build widgets
+tools/host-env.sh python3 tools/qt_core_smoke.py
+tools/host-env.sh python3 tools/wayland_smoke.py --qt
+```
+
+The optional test places `srvros_hello.elf`, the bridge and the DejaVu
+fonts in `HelloQt.app` on a disposable disk. The bridge hands the client
+its Wayland socket. The test checks the rendered heading, line edit and
+button, clicks **Say hello** with an empty field, and checks for the new
+native title. It also requires clean client and bridge exits. The frames
+are saved under `build/review/wayland/qt-{widgets,clicked}.png`. The
+standard image does not contain Qt.
+
+To keep a preview, append `--save-demo build/wayland/qt-preview` to the
+last command using a new output directory. Use the graphical QEMU command
+above, changing both occurrences of `font-preview` to `qt-preview`.
+At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
+Click **Say hello** to change the title from Hello Qt to Hello, SrvrOS.
+
 ## Limits
 
 The tested profile uses a single seat, one surface, one outstanding frame
@@ -177,5 +221,8 @@ This proof does not qualify arbitrary clients, real hardware, sustained
 performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-The next milestone is linking the static Qt libraries and platform plugins
-into a guest application and running the interaction test inside QEMU.
+Keyboard mapping in the guest Qt client still needs XKB integration.
+The C demo already uses libxkbcommon. Qt uses a placeholder output because
+the bridge does not advertise a monitor. It warns about the permissions on
+the shared `/fat/tmp` runtime directory. Use only a disposable guest with
+trusted clients until the runtime directory is private.
