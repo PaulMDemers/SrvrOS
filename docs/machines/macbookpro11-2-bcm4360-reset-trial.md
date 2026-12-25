@@ -2621,6 +2621,65 @@ and write drain completion and recovery independent of a stalled
 module remain prerequisites for attachment. Do not disconnect the EFI
 driver, grant DMA, release pages or run the wireless module here.
 
+### Direct disk result and WLAN child inventory · 24 December 2026
+
+The return from `196ebf210dabfff8` matched one session, all 31 markers,
+all four snapshots and the seven-line photograph. The first offline
+check treated the storage status line as another discovery. Both
+lines refer to the same disk. Require the VID and PID at enumeration,
+then one matching storage and device dump between the first plan and
+graphics refusal. Reject a duplicate, a changed endpoint, a hub or a
+second device. The original collection error and evidence are preserved.
+
+One slot and three rings covered 28 issued pages. The driver counted
+125 events before logging, including six port events, four commands,
+five control transfers and 110 bulk completions. Logging added 7,675
+bulk completions and no other events. The final 325 doorbells matched
+325 additional completions, bringing the photographed totals to 8,000
+doorbells and 8,125 events. The counters start at different boundaries.
+
+Three terminal stores halted the controller and cleared EINT and IP.
+IE was clear. Six checks spanned 50,977 µs. The one PCI Command write
+changed 6 to 2. Six more checks spanned 56,544 µs with 28 stable pages,
+128 pinned and zero released. All six CPU 0 SMI readings were 13.
+Ubuntu recovered the original PCI state and boot default with all 512
+prior files intact. Fourteen other bus masters remained enabled after
+the USB fence. Translation was disabled at the samples. Neither drain
+bit was set. No fresh drain, independent stall recovery, exclusive
+firmware release or continuous DMA and interrupt isolation was observed.
+
+#### Identifying the non-PCI child
+
+The EFI helper again closed 25 PCI references. The WLAN driver and
+its only child entry had the same agent. The child was outside the
+PCI list. To check for indirect dependencies the next private image
+compares the child's protocol list and open records before and after
+closing our PCI references. It uses ProtocolsPerHandle and
+OpenProtocolInformation without opening child interfaces. Require
+one linked non-PCI child on the native route. Refuse duplicate
+identifiers, more than 64 protocols, more than 128 entries for one
+protocol or more than 256 entries overall. Compare each identifier,
+protocol boundary and open record, including handles and open counts.
+Never export firmware pointers.
+
+The version 5 mirrored record is 240 bytes. The `pro112-efichild:`
+row follows `pro112-efilinks:`. Bits 0 through 7 of `known` indicate
+Device Path, Simple Network, Managed Network, Managed Network Service
+Binding, Block I/O, Simple File System, Simple Text Input and Simple
+Text Output. Unclassified protocols still contribute to every check.
+`managing` counts driver, child and exclusive entries. `other` counts
+those using an agent different from the WLAN child link. The target
+mask identifies management agents also managing PCI I/O on WLAN,
+RP03, SMBus, xHCI, SATA and RP05 in bits 0 through 5. Incidental
+opens cannot establish those relationships.
+
+Require an empty child row in both VM cases and the same complete
+inventory in both native snapshots. Verify all 32 markers, the
+direct-disk photo and Ubuntu recovery. A missing or changed child
+invalidates the inventory. Even zero management entries cannot rule
+out private firmware activity or authorize a disconnect, remapper
+write, forced stall, memory reuse or attachment.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

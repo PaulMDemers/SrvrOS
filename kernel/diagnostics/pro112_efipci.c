@@ -53,14 +53,15 @@ struct record {
     uint32_t checked,released,iommu,watchdog;
     struct clients rows[6];
     uint32_t drivers,children,linked,pci_children,shared,targets;
+    uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
 #elif defined(SRVROS_PRO112_EFILOG)
     uint32_t selector[3], words[2][4], complete;
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000004ull
-_Static_assert(sizeof(struct record)==208 && offsetof(struct record,rows)==88 &&
-               offsetof(struct record,drivers)==184, "EFI PCI client ABI");
+#define PCI_MAGIC 0x112bc43600000005ull
+_Static_assert(sizeof(struct record)==240 && offsetof(struct record,rows)==88 &&
+               offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208, "EFI PCI client ABI");
 #elif defined(SRVROS_PRO112_EFILOG)
 #define PCI_MAGIC 0x112bc43600000002ull
 _Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
@@ -129,6 +130,24 @@ static unsigned inspect(struct record *out) {
         out->pci_children>out->children || (out->pci_children && out->checked<2) ||
         (out->targets&~eligible) || named>out->shared || out->shared>named+out->checked-present ||
         (out->shared && !(card->modes&56))) return 12;
+    /* Only the measured one-child topology permits a native child inventory.
+     * No matching PCI route in Q35 must produce an entirely empty row. */
+    if (out->valid && (out->children!=1 || out->linked!=1 || out->pci_children)) return 13;
+    if (card->modes&56) eligible|=1;
+    unsigned modes=out->child_modes;
+    unsigned min_managers=(unsigned)__builtin_popcount(modes&56u)-((modes&48)==48);
+    if (!!out->protocols!=!!out->valid || out->protocols>64 || (out->known&~255u) ||
+        (unsigned)__builtin_popcount(out->known)>out->protocols ||
+        out->child_entries>256 || out->child_entries>128*out->protocols ||
+        out->child_opens<out->child_entries || (!!out->child_entries!=!!out->child_opens) ||
+        (modes&~63u) || (!!out->child_entries!=!!modes) ||
+        (!!out->managing!=!!(modes&56)) || out->managing<min_managers ||
+        out->managing>out->child_entries || out->other>out->managing ||
+        (unsigned)__builtin_popcount(modes&7u)>out->child_entries-out->managing ||
+        (!!(modes&7u)!=(out->child_entries>out->managing)) ||
+        (out->child_targets&~eligible) || (out->child_targets && !out->managing) ||
+        (out->other<out->managing && !(out->child_targets&1)) ||
+        (!out->other && (out->child_targets&~(out->targets|1u)))) return 13;
 #elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
@@ -173,7 +192,7 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
@@ -183,6 +202,9 @@ void pro112_efipci_report(void) {
     console_printf("pro112-efilinks: drivers=%u children=%u linked=%u pci_children=%u shared=%u targets=%u\n",
         (uint64_t)r.drivers,(uint64_t)r.children,(uint64_t)r.linked,
         (uint64_t)r.pci_children,(uint64_t)r.shared,(uint64_t)r.targets);
+    console_printf("pro112-efichild: protocols=%u known=%u entries=%u opens=%u modes=%u managing=%u other=%u targets=%u\n",
+        (uint64_t)r.protocols,(uint64_t)r.known,(uint64_t)r.child_entries,(uint64_t)r.child_opens,
+        (uint64_t)r.child_modes,(uint64_t)r.managing,(uint64_t)r.other,(uint64_t)r.child_targets);
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,

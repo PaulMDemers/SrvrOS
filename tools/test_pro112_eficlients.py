@@ -34,7 +34,45 @@ def log(native=True, *, legacy=False):
     return "\n".join(lines)
 
 
+def child_log(native=True):
+    s = log(native).replace("links=1 authority", "links=1 child=1 authority")
+    if native:
+        s = s.replace("entries=0 opens=0 modes=0", "entries=4 opens=23 modes=27", 1).replace(
+            "drivers=0 children=0 linked=0", "drivers=1 children=1 linked=1")
+        row = "protocols=3 known=3 entries=3 opens=5 modes=18 managing=2 other=1 targets=9"
+    else:
+        row = "protocols=0 known=0 entries=0 opens=0 modes=0 managing=0 other=0 targets=0"
+    return s.replace("pro112-efipci:", clients.CHILD+" "+row+"\npro112-efipci:")
+
+
 class Clients(unittest.TestCase):
+    def test_child_and_recovery_agents(self):
+        s = child_log()
+        child = clients.receipts(s, s, OBS)["child"]
+        self.assertEqual(child["classes"], ["DevicePath", "SimpleNetwork"])
+        self.assertEqual(child["unclassified"], 1)
+        self.assertEqual(child["shared_targets"], [clients.CARD, clients.USB])
+        self.assertFalse(child["disconnect_authorized"])
+        empty = s.replace("entries=3 opens=5 modes=18 managing=2 other=1 targets=9",
+                          "entries=0 opens=0 modes=0 managing=0 other=0 targets=0")
+        self.assertEqual(clients.receipts(empty, empty, OBS)["child"]["entries"], 0)
+        for src, dst in [(" child=1", ""), ("protocols=3", "protocols=1"), ("protocols=3", "protocols=65"),
+                         ("known=3", "known=256"), ("entries=3", "entries=257"), ("opens=5", "opens=2"),
+                         ("modes=18", "modes=16"), ("managing=2", "managing=0"), ("other=1", "other=3"),
+                         ("targets=9", "targets=8"), ("targets=9", "targets=5"), ("other=1", "other=0"),
+                         ("linked=1", "linked=0"), ("pci_children=0", "pci_children=1"),
+                         (clients.CHILD, clients.CHILD+"\n"+clients.CHILD)]:
+            changed = s.replace(src, dst)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.receipts(changed, changed, OBS)
+        with self.assertRaises(ValueError):
+            clients.receipts(s, s.replace("known=3", "known=5"), OBS)
+        vm = child_log(False)
+        self.assertEqual(clients.vm(vm, RELEASE)["child"]["protocols"], 0)
+        with self.assertRaises(ValueError):
+            clients.vm(vm.replace("protocols=0", "protocols=1"), RELEASE)
+
+
     def test_firmware_boundaries(self):
         rec = clients.receipts(log(), log(), OBS)
         rows = rec["devices"]
@@ -130,6 +168,13 @@ class Clients(unittest.TestCase):
             record["observation"]["usb_plan"] = dict(direct_workspace=True)
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.DISK_MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.CHILD_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "child profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["child"] = {}
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.CHILD_MARKERS, clients.session)
+            del record["observation"]["efi_clients"]["child"]
             del record["observation"]["usb_plan"]
             run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.LEGACY_MARKERS)))
             with self.assertRaisesRegex(ValueError, "agent profile"):

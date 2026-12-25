@@ -51,7 +51,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
     for log in (boot, final):
         require(eficlients or "pro112-logdisk:" not in log, "unexpected direct workspace")
-        require((eficlients or "pro112-efilinks:" not in log) and ("pro112-eficlients:" in log) == eficlients and
+        require((eficlients or ("pro112-efilinks:" not in log and "pro112-efichild:" not in log)) and ("pro112-eficlients:" in log) == eficlients and
                 (not fwmap or ("pro112-efipci:" in log) == eficlients), "wrong EFI client profile")
     require(("pro112-fwmap:" in boot) == fwmap == ("pro112-fwmap:" in final),
             "wrong firmware inventory profile")
