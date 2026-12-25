@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### EFI child inventory refused · 24 December 2026
+
+Two sessions from `3f6d1e207e86abfc` at `16e395c6f` matched the same
+run. Both sets of four logs have valid exit snapshots and 29 of 32
+markers. Both show EFI import rejection 9. The photograph matches
+only the second session. Its 325 final USB completions, 28 stable
+pages, Command 2 and zero releases verified separately. Preserve both
+sessions as incomplete. The one-shot service verified the intervening
+Ubuntu boot. A further reboot preceded collection. The current Ubuntu
+PCI state matches the baseline. No unique return or child information
+can be inferred.
+
+Next on main through #750, preserve the first EFI observer error and
+the operation that failed. Scope is the private Pro11,2 helper, mirrored
+record, import and offline checks. Validate before exposing any counts.
+Never substitute a partial inventory for a successful one. Keep the
+direct USB diagnostic, known-good fallback and Ubuntu default. Require
+one supervised boot, both VM cases first and immediate collection on
+return. No new device writes, firmware disconnect or attachment.
+
 ### Direct workspace shutdown verified · 24 December 2026
 
 Release `196ebf210dabfff8` from `7e66dd689` matched one session, all
