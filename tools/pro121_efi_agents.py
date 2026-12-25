@@ -60,7 +60,7 @@ def decode(log, vm=False):
     if vm and (not rows[BDFS[0]]['interfaces']['gops'] or not rows[BDFS[0]]['pci']['drivers']):
         raise ValueError('VM did not exercise GOP driver path')
     result = dict(summary=summary, functions=rows, synthetic=vm, ownership_granted=False)
-    if any(line.startswith(('pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-link:', 'pro121-image:'))
+    if any(line.startswith(('pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-link:', 'pro121-image:'))
            for line in log.splitlines()):
         import pro121_efi_routes
         result['routes'] = pro121_efi_routes.decode(log, result, vm)

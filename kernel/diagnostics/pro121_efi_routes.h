@@ -9,6 +9,7 @@
 #define PRO121_PROVIDER_PATHS 0x32564f50u
 #define PRO121_MARKED_PATHS 0x33564f50u
 #define PRO121_PANEL 0x34564f50u
+#define PRO121_CONNECTOR 0x35564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -20,6 +21,10 @@ struct panel_report {
     uint32_t synthetic,gpu,core,output,entries,drivers,children,child,same_agent;
     uint32_t instances,instance,gpu_nodes,child_nodes,output_nodes,backlight,connector,passes;
 };
+struct connector_report {
+    uint32_t entries,drivers,children,output_child,output_same_agent;
+    uint32_t child_binding,child_image,driver_image,same_private,same_child;
+};
 struct route_report {
     uint32_t magic,images,edges,loaded;
     struct route_device dev[128];
@@ -29,8 +34,9 @@ struct route_report {
     uint32_t stage,item,reason;
     uint32_t id_errors[4];
     struct panel_report panel;
+    struct connector_report connector;
 };
-_Static_assert(sizeof(struct route_report)==3696,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3736,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -40,8 +46,11 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool panel_profile(uint32_t magic) {
+    return magic==PRO121_PANEL || magic==PRO121_CONNECTOR;
+}
 static inline bool provider_profile(uint32_t magic) {
-    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS || magic==PRO121_PANEL;
+    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS || panel_profile(magic);
 }
 /* POV2 preserves the v1 flag bits. Each loaded image must report both
  * bounded outcomes from file_paths.zig. Only a unique FV node yields an ID. */
@@ -95,6 +104,22 @@ static inline bool valid_panel(const struct route_report *r,const struct agent_r
     }
     return true;
 }
+static inline bool valid_connector(const struct route_report *r) {
+    const struct connector_report *c=&r->connector;
+    const struct panel_report *p=&r->panel;
+    if(p->connector!=1 || c->drivers!=1 || c->entries>128 || c->children>=c->entries ||
+       c->output_child>1 || c->output_child>c->children || c->output_same_agent>c->output_child ||
+       c->child_binding>1 || c->same_private>1 || c->same_child>1 ||
+       !c->driver_image || c->driver_image>r->images || !c->child_image || c->child_image>r->images ||
+       !(r->image[c->driver_image-1].flags&1) || !(r->image[c->child_image-1].flags&1))return false;
+    /* Three agent handles have zero, one or three equal pairs.
+     * Distinct bindings may still refer to the same loaded image. */
+    if(c->same_child+c->same_private+p->same_agent==2 ||
+       (c->same_private && c->driver_image!=p->core) ||
+       (c->same_child && (!c->child_binding || c->child_image!=c->driver_image)) ||
+       (p->same_agent && (!c->child_binding || c->child_image!=p->core)))return false;
+    return true;
+}
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     const bool providers=provider_profile(r->magic);
@@ -113,9 +138,12 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     }
     for(unsigned i=0;i<3;i++)
         if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present)return false;
-    if(r->magic==PRO121_PANEL) {
+    if(panel_profile(r->magic)) {
         if(!valid_panel(r,a))return false;
     } else if(!vacant(&r->panel,sizeof(r->panel)))return false;
+    if(r->magic==PRO121_CONNECTOR) {
+        if(!valid_connector(r))return false;
+    } else if(!vacant(&r->connector,sizeof(r->connector)))return false;
     if(r->magic==PRO121_PCI_ONLY) {
         return !r->images && !r->edges && !r->loaded &&
             vacant(r->out,sizeof(*r)-offsetof(struct route_report,out)) &&
@@ -135,7 +163,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(!r->loaded || r->reason || r->item)return false;
     for(unsigned i=0;i<r->images;i++) {
         const struct route_image *v=r->image+i;
-        if(r->magic==PRO121_PROVIDER_PATHS || r->magic==PRO121_MARKED_PATHS || r->magic==PRO121_PANEL) {
+        if(r->magic==PRO121_PROVIDER_PATHS || r->magic==PRO121_MARKED_PATHS || panel_profile(r->magic)) {
             if(!valid_image_paths(v,r->magic!=PRO121_PROVIDER_PATHS))return false;
         } else if(v->flags>7)return false;
         if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||

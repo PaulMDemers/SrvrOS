@@ -58,7 +58,7 @@ const Routes = extern struct {
     panel_report: panel.Report = .{},
 };
 comptime {
-    if (@sizeOf(Routes) != 3696) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3736) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
 pub var step: []const u8 = "PCI inventory";
@@ -101,7 +101,7 @@ pub fn reset() void {
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = if (path_report) 0x34564f50 else if (providers) 0x31564f50 else 0x32524750;
+    data.magic = if (path_report) 0x35564f50 else if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted
@@ -310,6 +310,11 @@ fn confirmOutput(bs: *Services, h: Handle, index: u32) !void {
     if (!std.meta.eql(observed[index - 1], sample)) return error.SurfaceChanged;
 }
 
+fn loadedIndex(h: Handle) !u32 {
+    for (ranges[0..data.loaded]) |r| if (r.h == h and r.base != 0 and r.size != 0) return identify(h);
+    return error.UnloadedAgent;
+}
+
 fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptime get: anytype, comptime compare: anytype) !void {
     step = "panel providers";
     if (outputs.len != 2) return error.OutputCount;
@@ -339,7 +344,14 @@ fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptim
         if (!std.mem.eql(u8, std.mem.asBytes(&data.image[r.core - 1].file), std.mem.asBytes(&core))) return error.WrongGopProvider;
         if (data.outputs[0].flags & 4 == 0 or data.outputs[1].flags & 4 == 0 or observed[0].size != observed[1].size) return error.WrongSurface;
     }
-    data.panel_report = try panel.capture(bs, gpu orelse return error.NoGpu, outputs[r.output - 1], refs[r.core - 1] orelse return error.NoImage, &eg2, DriverBinding, get, compare, &step, r, confirmOutput);
+    const previous = data.images;
+    data.panel_report = try panel.capture(bs, gpu orelse return error.NoGpu, outputs[r.output - 1], refs[r.core - 1] orelse return error.NoImage, &eg2, DriverBinding, get, compare, &step, r, confirmOutput, loadedIndex);
+    if (previous != data.images) {
+        const images = data.image;
+        for (data.image[0..previous]) |*image| image.flags &= 7;
+        try providerFiles(bs, get, compare);
+        for (images[0..previous], data.image[0..previous]) |a, b| if (!std.meta.eql(a, b)) return error.ProviderDrift;
+    }
 }
 
 fn inspectGop(bs: *Services, h: Handle, o: *Output, borrow: bool, index: usize) !void {

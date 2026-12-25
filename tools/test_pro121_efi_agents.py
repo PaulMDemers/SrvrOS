@@ -156,6 +156,20 @@ class Agents(unittest.TestCase):
         r = decode(text)['routes']
         self.assertEqual(r['eg2']['child'], 3)
         self.assertEqual(r['panel']['instance'], 1)
+        v5 = text.replace('version=4 device_paths', 'version=5 device_paths').replace('same_agent=1','same_agent=0')
+        with self.assertRaises(ValueError):
+            decode(v5)
+        v5 += ('\npro121-connector: entries=2 drivers=1 children=1 output_child=1 output_same_agent=1'
+               ' child_binding=1 child_image=2 driver_image=2 same_private=0 same_child=1 grants=0')
+        self.assertEqual(decode(v5)['routes']['connector']['driver_image'], 2)
+        separate = v5.replace('driver_image=2', 'driver_image=1').replace('same_child=1', 'same_child=0')
+        self.assertEqual(decode(separate)['routes']['connector']['driver_image'], 1)
+        for a, b in [('same_private=0','same_private=1'), ('same_child=1','same_child=2'),
+                     ('driver_image=2','driver_image=1'), ('child_image=2','child_image=0'),
+                     ('output_child=1','output_child=0'), ('child_binding=1','child_binding=0'),
+                     ('version=5 device_paths','version=4 device_paths'), ('connector=1','connector=0')]:
+            with self.subTest(field=a), self.assertRaises(ValueError):
+                decode(v5.replace(a,b))
         for a,b in [('synthetic=0','synthetic=1'), ('core=2','core=1'), ('gpu=1','gpu=2'),
                     ('child=3','child=7'), ('child_nodes=3','child_nodes=4'), ('passes=2','passes=1'),
                     ('instance=1','instance=0'), ('a=1306439588','a=1'), ('eg2=1','eg2=0')]:

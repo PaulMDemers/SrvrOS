@@ -65,6 +65,20 @@ int main(void) {
     PANEL_BAD(panel.passes,1); PANEL_BAD(panel.child_nodes,4); PANEL_BAD(panel.gpu_nodes,3);
     PANEL_BAD(image[0].file[3],0); PANEL_BAD(image[1].file[3],0);
     PANEL_BAD(magic,PRO121_MARKED_PATHS); PANEL_BAD(out[1].flags,32);
+    panel.magic=PRO121_CONNECTOR;
+    assert(!valid_routes(&panel,&two));
+    panel.panel.same_agent=0;
+    panel.connector=(struct connector_report){.entries=2,.drivers=1,.children=1,.output_child=1,
+        .output_same_agent=1,.child_binding=1,.child_image=2,.driver_image=2,.same_child=1};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(magic,PRO121_PANEL); PANEL_BAD(panel.connector,0); PANEL_BAD(connector.entries,1);
+    PANEL_BAD(connector.drivers,0); PANEL_BAD(connector.drivers,2); PANEL_BAD(connector.output_child,0);
+    PANEL_BAD(connector.child_binding,0); PANEL_BAD(connector.child_image,1); PANEL_BAD(connector.driver_image,3);
+    PANEL_BAD(connector.same_private,1); PANEL_BAD(panel.same_agent,1);
+    panel.connector.same_child=0;
+    panel.connector.driver_image=1;
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(connector.same_private,1);
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));

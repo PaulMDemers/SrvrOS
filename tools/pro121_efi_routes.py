@@ -48,7 +48,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -104,11 +104,11 @@ def decode(log, agents, vm):
             check(not failed or device['id'] == device['cr'] == 0xffffffff, 'contradictory PCI read status')
             device['id_read_failed'] = failed
         version = marker.pop('version')
-        panel_mode = int(version == 4)
-        check(version in (1, 2, 3, 4) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
+        panel_mode = int(version >= 4)
+        check(version in (1, 2, 3, 4, 5) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
-        if version == 4:
+        if version >= 4:
             check(s['loaded'] and s['outputs'] == 2, 'incomplete panel survey')
             profile['panel_survey'] = True
         if version >= 3:
@@ -214,6 +214,20 @@ def decode(log, agents, vm):
                   and images[eg2['gpu']]['air_reference'] == 'Broadwell EG2'
                   and images[eg2['core']]['air_reference'] == 'Core EG2', 'unexpected Pro display stack')
         profile.update(eg2=eg2, panel=panel)
+        if version == 5:
+            c = row('connector', 'entries drivers children output_child output_same_agent '
+                    'child_binding child_image driver_image same_private same_child grants')
+            check(panel['connector'] == 1 and c['drivers'] == 1 and c['children'] < c['entries'] <= 128
+                  and c['output_same_agent'] <= c['output_child'] <= min(1, c['children'])
+                  and max(c['same_private'], c['same_child'], c['child_binding']) <= 1
+                  and all(i in images and images[i]['loaded'] for i in (c['child_image'], c['driver_image']))
+                  and not c['grants'], 'invalid connector observation')
+            check(c['same_child'] + c['same_private'] + eg2['same_agent'] != 2
+                  and (not c['same_private'] or c['driver_image'] == eg2['core'])
+                  and (not c['same_child'] or c['child_binding'] and c['child_image'] == c['driver_image'])
+                  and (not eg2['same_agent'] or c['child_binding'] and c['child_image'] == eg2['core']),
+                  'inconsistent connector bindings')
+            profile['connector'] = c
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

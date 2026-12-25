@@ -7124,3 +7124,14 @@ Replay `python3 -IB compare-panel.py` against `panel-comparison.json`.
 Next resolve the selected child agent and the connector's BY_DRIVER
 client independently by binding and loaded image. Use existing open
 records only, keeping the panel and all drivers attached.
+
+#### 2026-12-25 · Active connector client scope
+
+From `3b74e8eb7` after checking main `df3c86d9c`, companion pins and
+open PRs, extend the Pro diagnostic only. Resolve the agent on the
+selected EG2 child and the driver using its connector protocol against
+the loaded images and the established CoreEG2 binding. Compare handles
+and image identities separately on two passes. Reject drift and ambiguous
+ownership, retain the photo stop, USB logs and Ubuntu recovery. No
+private interface calls, controller changes, device writes, scheduler
+changes or new hardware permissions.

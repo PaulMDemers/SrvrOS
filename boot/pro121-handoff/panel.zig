@@ -29,6 +29,22 @@ pub const Report = extern struct {
     backlight: u32 = 0,
     connector: u32 = 0,
     passes: u32 = 0,
+    link: Connector = .{},
+};
+
+// Image indices share the provider table. Equality flags compare actual
+// agent handles, not file IDs or positions in a protocol's open list.
+const Connector = extern struct {
+    entries: u32 = 0,
+    drivers: u32 = 0,
+    children: u32 = 0,
+    output_child: u32 = 0,
+    output_same_agent: u32 = 0,
+    child_binding: u32 = 0,
+    child_image: u32 = 0,
+    driver_image: u32 = 0,
+    same_private: u32 = 0,
+    same_child: u32 = 0,
 };
 
 const Path = struct {
@@ -105,6 +121,8 @@ const Sample = struct {
     report: Report = .{},
     opens: [128]Entry = undefined,
     owner: ?Handle = null,
+    selected_agent: ?Handle = null,
+    connector_opens: [128]Entry = undefined,
     child: [limit]?Handle = @splat(null),
     gpu: Path = .{},
     active: Path = .{},
@@ -156,8 +174,10 @@ const Sample = struct {
         }
         if (r.child == 0) return error.NoChildMatch;
         for (s.opens[0..r.entries]) |e| {
-            if (e.attributes == .by_child_controller and e.controller_handle == s.child[r.child - 1])
+            if (e.attributes == .by_child_controller and e.controller_handle == s.child[r.child - 1]) {
+                s.selected_agent = e.agent_handle;
                 r.same_agent = @intFromBool(e.agent_handle == s.owner);
+            }
         }
     }
 };
@@ -173,6 +193,7 @@ fn agree(a: *const Sample, b: *const Sample) !Report {
     if (!std.meta.eql(a.report, b.report) or a.owner != b.owner or a.len != b.len or
         !std.mem.eql(u8, a.console[0..a.len], b.console[0..b.len])) return error.PanelDrift;
     for (a.opens[0..a.report.entries], b.opens[0..b.report.entries]) |x, y| if (!std.meta.eql(x, y)) return error.ClientDrift;
+    for (a.connector_opens[0..a.report.link.entries], b.connector_opens[0..b.report.link.entries]) |x, y| if (!std.meta.eql(x, y)) return error.ConnectorDrift;
     if (!std.meta.eql(a.gpu, b.gpu) or !std.meta.eql(a.active, b.active)) return error.OutputDrift;
     for (0..a.report.children) |i| if (a.child[i] != b.child[i] or !std.meta.eql(a.paths[i], b.paths[i])) return error.ChildDrift;
     var r = a.report;
@@ -190,7 +211,10 @@ fn devicePath(bs: *Services, h: Handle, p: *Path, comptime get: anytype, comptim
     try result;
 }
 
-fn interfaces(bs: *Services, h: Handle, r: *Report) !void {
+pub const connector_id align(8) = efi.Guid{ .time_low = 0xcf611019, .time_mid = 0xa212, .time_high_and_version = 0x4075, .clock_seq_high_and_reserved = 0x83, .clock_seq_low = 0xa7, .node = .{ 0x39, 0xf7, 0x36, 0x4d, 0xea, 0x6b } };
+
+fn interfaces(bs: *Services, h: Handle, r: ?*Report, comptime Binding: type) !bool {
+    var binding = false;
     const enumerate: *const fn (Handle, *?[*]?*const efi.Guid, *usize) callconv(efi.cc) efi.Status = @ptrCast(bs._protocolsPerHandle);
     var ptr: ?[*]?*const efi.Guid = null;
     var n: usize = 0;
@@ -199,16 +223,94 @@ fn interfaces(bs: *Services, h: Handle, r: *Report) !void {
     defer bs.freePool(@ptrCast(list)) catch {};
     if (n == 0 or n > 64) return error.ProtocolLimit;
     const light = efi.Guid{ .time_low = 0xe49d0dc9, .time_mid = 0x9d03, .time_high_and_version = 0x4047, .clock_seq_high_and_reserved = 0x8c, .clock_seq_low = 0xdc, .node = .{ 0x81, 0x24, 0x58, 0xbe, 0xd4, 0x35 } };
-    const connector = efi.Guid{ .time_low = 0xcf611019, .time_mid = 0xa212, .time_high_and_version = 0x4075, .clock_seq_high_and_reserved = 0x83, .clock_seq_low = 0xa7, .node = .{ 0x39, 0xf7, 0x36, 0x4d, 0xea, 0x6b } };
+
     for (list[0..n], 0..) |item, i| {
         const id = item orelse return error.NoGuid;
         for (list[0..i]) |prev| if (prev.?.eql(id.*)) return error.DuplicateProtocol;
-        if (id.eql(light)) r.backlight = 1;
-        if (id.eql(connector)) r.connector = 1;
+        if (id.eql(Binding.guid)) binding = true;
+        if (r) |report| {
+            if (id.eql(light)) report.backlight = 1;
+            if (id.eql(connector_id)) report.connector = 1;
+        }
     }
+    return binding;
 }
 
-fn live(s: *Sample, bs: *Services, gpu: Handle, output: Handle, core: Handle, eg2: *const efi.Guid, comptime Binding: type, comptime get: anytype, comptime compare: anytype, step: *[]const u8) !void {
+// A child record may name an image directly. Only accept that form if
+// the firmware really published a loaded image on the exact handle.
+// The connector's BY_DRIVER must always supply a valid Driver Binding.
+fn resolve(bs: *Services, h: Handle, binding: bool, comptime Binding: type, comptime get: anytype, comptime compare: anytype, comptime imageIndex: anytype) !u32 {
+    if (!binding) return imageIndex(h);
+    const n = try get(bs, h, &Binding.guid, &before);
+    _ = try compare(before[0..n], before[0..n], efi.handle);
+    const b = (try bs.openProtocol(Binding, h, .{ .get_protocol = .{} })) orelse return error.MissingBinding;
+    const matches = b.binding == h;
+    const image = b.image;
+    const m = try get(bs, h, &Binding.guid, &after);
+    _ = try compare(before[0..n], after[0..m], efi.handle);
+    if (!matches) return error.WrongBinding;
+    return imageIndex(image);
+}
+
+fn connectorOwner(child: Handle, output: Handle, list: []const Entry, link: *Connector) !Handle {
+    var driver: ?Handle = null;
+    var output_agent: ?Handle = null;
+    link.entries = @intCast(list.len);
+    for (list, 0..) |e, i| {
+        if (e.open_count == 0) return error.EmptyOpen;
+        switch (e.attributes) {
+            .by_driver => {
+                if (driver != null) return error.CompetingDriver;
+                if (e.controller_handle != null and e.controller_handle != child) return error.WrongController;
+                driver = e.agent_handle orelse return error.NoAgent;
+                link.drivers += 1;
+            },
+            .by_child_controller => {
+                const sub = e.controller_handle orelse return error.NoChild;
+                if (sub == child or e.agent_handle == null) return error.BadChild;
+                for (list[0..i]) |prev| if (prev.attributes == .by_child_controller and prev.controller_handle == sub) return error.DuplicateChild;
+                link.children += 1;
+                if (sub == output) output_agent = e.agent_handle;
+            },
+            .by_handle_protocol, .get_protocol, .test_protocol => {},
+            else => return error.UnexpectedMode,
+        }
+    }
+    const owner = driver orelse return error.NoConnectorDriver;
+    link.output_child = @intFromBool(output_agent != null);
+    link.output_same_agent = @intFromBool(output_agent == owner);
+    return owner;
+}
+
+fn traceConnector(s: *Sample, bs: *Services, output: Handle, comptime Binding: type, comptime get: anytype, comptime compare: anytype, step: *[]const u8, comptime imageIndex: anytype) !void {
+    const r = &s.report;
+    const child = s.child[r.child - 1].?;
+    _ = try interfaces(bs, child, r, Binding);
+    if (r.connector != 1) return error.NoConnector;
+    step.* = "connector opens";
+    const n = try get(bs, child, &connector_id, &s.connector_opens);
+    const list = s.connector_opens[0..n];
+    _ = try compare(list, list, efi.handle);
+    const link = &r.link;
+    const owner = try connectorOwner(child, output, list, link);
+    const agent = s.selected_agent orelse return error.NoAgent;
+    link.same_child = @intFromBool(owner == agent);
+    link.same_private = @intFromBool(owner == s.owner);
+    step.* = "child agent";
+    const binding = try interfaces(bs, agent, null, Binding);
+    link.child_binding = @intFromBool(binding);
+    link.child_image = try resolve(bs, agent, binding, Binding, get, compare, imageIndex);
+    step.* = "connector driver";
+    link.driver_image = try resolve(bs, owner, true, Binding, get, compare, imageIndex);
+    if ((link.same_child == 1 and (!binding or link.child_image != link.driver_image)) or
+        (link.same_private == 1 and link.driver_image != r.core) or
+        (r.same_agent == 1 and (!binding or link.child_image != r.core))) return error.BindingDrift;
+    step.* = "connector recheck";
+    const m = try get(bs, child, &connector_id, &after);
+    _ = try compare(list, after[0..m], efi.handle);
+}
+
+fn live(s: *Sample, bs: *Services, gpu: Handle, output: Handle, core: Handle, eg2: *const efi.Guid, comptime Binding: type, comptime get: anytype, comptime compare: anytype, step: *[]const u8, comptime imageIndex: anytype) !void {
     step.* = "EG2 opens";
     const count = try get(bs, gpu, eg2, &s.opens);
     const list = s.opens[0..count];
@@ -235,7 +337,7 @@ fn live(s: *Sample, bs: *Services, gpu: Handle, output: Handle, core: Handle, eg
     step.* = "active branch";
     try s.select();
     step.* = "child interfaces";
-    try interfaces(bs, s.child[s.report.child - 1].?, &s.report);
+    try traceConnector(s, bs, output, Binding, get, compare, step, imageIndex);
     step.* = "EG2 recheck";
     const final = try get(bs, gpu, eg2, &after);
     _ = try compare(list, after[0..final], efi.handle);
@@ -259,7 +361,7 @@ fn fixture(s: *Sample) !void {
     const controller: Handle = @ptrFromInt(0x200);
     s.opens[0] = .{ .agent_handle = owner, .controller_handle = controller, .attributes = .by_driver, .open_count = 1 };
     s.opens[1] = .{ .agent_handle = owner, .controller_handle = @ptrFromInt(0x300), .attributes = .by_child_controller, .open_count = 1 };
-    s.opens[2] = .{ .agent_handle = owner, .controller_handle = @ptrFromInt(0x400), .attributes = .by_child_controller, .open_count = 1 };
+    s.opens[2] = .{ .agent_handle = @ptrFromInt(0x500), .controller_handle = @ptrFromInt(0x400), .attributes = .by_child_controller, .open_count = 1 };
     try s.clients(controller, s.opens[0..3]);
     try path(&s.gpu, &(pci ++ end));
     try path(&s.active, &(active ++ [_]u8{ 255, 255, 4, 0 }));
@@ -271,9 +373,20 @@ fn fixture(s: *Sample) !void {
     try s.select();
     s.report.backlight = 1;
     s.report.connector = 1;
+    const agent = s.selected_agent.?;
+    const output: Handle = @ptrFromInt(0x600);
+    s.connector_opens[0] = .{ .agent_handle = agent, .controller_handle = s.child[1], .attributes = .by_driver, .open_count = 1 };
+    s.connector_opens[1] = .{ .agent_handle = agent, .controller_handle = output, .attributes = .by_child_controller, .open_count = 1 };
+    const link = &s.report.link;
+    const driver = try connectorOwner(s.child[1].?, output, s.connector_opens[0..2], link);
+    link.same_child = @intFromBool(driver == agent);
+    link.same_private = @intFromBool(driver == owner);
+    link.child_binding = 1;
+    link.driver_image = s.report.core;
+    link.child_image = s.report.core;
 }
 
-pub fn capture(bs: *Services, gpu: Handle, output: Handle, core: Handle, eg2: *const efi.Guid, comptime Binding: type, comptime get: anytype, comptime compare: anytype, step: *[]const u8, base: Report, comptime confirm: anytype) !Report {
+pub fn capture(bs: *Services, gpu: Handle, output: Handle, core: Handle, eg2: *const efi.Guid, comptime Binding: type, comptime get: anytype, comptime compare: anytype, step: *[]const u8, base: Report, comptime confirm: anytype, comptime imageIndex: anytype) !Report {
     const progress = @import("provider_progress.zig");
     for ([_]*Sample{ &first, &last }, 0..) |s, i| {
         if (i == 0) progress.show("05a  Private graphics survey") else progress.show("05b  Recheck graphics branch");
@@ -285,7 +398,7 @@ pub fn capture(bs: *Services, gpu: Handle, output: Handle, core: Handle, eg2: *c
         } else {
             step.* = "active GOP";
             try confirm(bs, output, base.output);
-            try live(s, bs, gpu, output, core, eg2, Binding, get, compare, step);
+            try live(s, bs, gpu, output, core, eg2, Binding, get, compare, step, imageIndex);
         }
     }
     step.* = "branch comparison";
@@ -298,7 +411,7 @@ test "select an exact console instance and a unique child, reject changes even o
     try fixture(&first);
     last = first;
     const r = try agree(&first, &last);
-    try std.testing.expect(r.child == 2 and r.instance == 2 and r.passes == 2 and r.same_agent == 1);
+    try std.testing.expect(r.child == 2 and r.instance == 2 and r.passes == 2 and r.same_agent == 0 and r.link.same_child == 1);
     last.paths[0].raw[12] ^= 1;
     try reject(error.ChildDrift, agree(&first, &last));
     last = first;

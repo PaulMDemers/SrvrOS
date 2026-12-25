@@ -29,12 +29,33 @@ var binding = Binding{ .binding = owner, .image = core };
 var opens: usize = 0;
 var calls: usize = 0;
 var drift = false;
-var ids = [_]*const efi.Guid{&DP.guid};
+const secondary: Handle = @ptrFromInt(112);
+const other: Handle = @ptrFromInt(128);
+var secondary_binding = Binding{ .binding = secondary, .image = core };
+var ids align(8) = [_]*const efi.Guid{ &DP.guid, &panel.connector_id };
+var binding_ids align(8) = [_]*const efi.Guid{&Binding.guid};
+var mode: enum { normal, bare, missing, unbound, late, replaced, other_image, unloaded, duplicate, exclusive, wrong_controller, stale_binding } = .normal;
+var connector_calls: usize = 0;
+
+fn imageIndex(h: Handle) !u32 {
+    if (h == core) return 2;
+    if (h == other) return 3;
+    return error.UnloadedAgent;
+}
 fn open(h: Handle, id: *const efi.Guid, ptr: ?*?*anyopaque, agent: ?Handle, parent: ?Handle, attr: efi.tables.OpenProtocolAttributes) callconv(efi.cc) efi.Status {
     if (agent != null or parent != null or attr != .get_protocol) return .access_denied;
     opens += 1;
     if (id.eql(Binding.guid) and h == owner) {
         ptr.?.* = &binding;
+    } else if (id.eql(Binding.guid) and h == secondary) {
+        secondary_binding.image = switch (mode) {
+            .other_image => other,
+            .unloaded => controller,
+            .replaced => if (connector_calls > 2) other else core,
+            else => core,
+        };
+        secondary_binding.binding = if (mode == .stale_binding) owner else secondary;
+        ptr.?.* = &secondary_binding;
     } else if (id.eql(DP.guid)) {
         const bytes: []const u8 = if (h == child) &child_path else if (h == output) &panel_path else if (h == controller) &root_path else return .unsupported;
         ptr.?.* = @ptrCast(@constCast(bytes.ptr));
@@ -42,11 +63,20 @@ fn open(h: Handle, id: *const efi.Guid, ptr: ?*?*anyopaque, agent: ?Handle, pare
     return .success;
 }
 fn query(_: *Services, h: Handle, id: *const efi.Guid, dst: []Entry) !usize {
+    if (id.eql(panel.connector_id)) {
+        if (h != child) return error.BadController;
+        connector_calls += 1;
+        if (mode == .unbound) return 0;
+        dst[0] = .{ .agent_handle = secondary, .controller_handle = if (mode == .wrong_controller) controller else child, .attributes = if (mode == .exclusive) .by_driver_exclusive else .by_driver, .open_count = if (mode == .late and connector_calls > 2) 2 else 1 };
+        dst[1] = .{ .agent_handle = secondary, .controller_handle = output, .attributes = .by_child_controller, .open_count = 1 };
+        if (mode == .duplicate) dst[1] = dst[0];
+        return 2;
+    }
     if (!id.eql(private)) return 0;
     if (h != controller) return error.BadController;
     calls += 1;
     dst[0] = .{ .agent_handle = owner, .controller_handle = controller, .attributes = .by_driver, .open_count = if (drift and calls == 4) 2 else 1 };
-    dst[1] = .{ .agent_handle = owner, .controller_handle = child, .attributes = .by_child_controller, .open_count = 1 };
+    dst[1] = .{ .agent_handle = if (mode == .bare) core else secondary, .controller_handle = child, .attributes = .by_child_controller, .open_count = 1 };
     return 2;
 }
 fn compare(a: []const Entry, b: []const Entry, _: Handle) !void {
@@ -62,13 +92,17 @@ fn variable(name: [*:0]const u16, guid: *const efi.Guid, attrs: ?*RT.VariableAtt
     return .success;
 }
 fn protocols(h: Handle, list: *[*]*const efi.Guid, n: *usize) callconv(efi.cc) efi.Status {
-    if (h != child) return .invalid_parameter;
-    list.* = &ids;
-    n.* = ids.len;
+    if (h == child or h == core) {
+        list.* = &ids;
+        n.* = if (mode == .missing or h == core) 1 else ids.len;
+    } else if (h == secondary) {
+        list.* = &binding_ids;
+        n.* = binding_ids.len;
+    } else return .invalid_parameter;
     return .success;
 }
 fn free(ptr: [*]align(8) u8) callconv(efi.cc) efi.Status {
-    return if (@intFromPtr(ptr) == @intFromPtr(&ids)) .success else .invalid_parameter;
+    return if (@intFromPtr(ptr) == @intFromPtr(&ids) or @intFromPtr(ptr) == @intFromPtr(&binding_ids)) .success else .invalid_parameter;
 }
 fn confirm(_: *Services, h: Handle, i: u32) !void {
     if (h != output or i != 2) return error.WrongOutput;
@@ -76,8 +110,9 @@ fn confirm(_: *Services, h: Handle, i: u32) !void {
 fn inspect(bs: *Services) !panel.Report {
     opens = 0;
     calls = 0;
+    connector_calls = 0;
     var step: []const u8 = "";
-    return panel.capture(bs, controller, output, core, &private, Binding, query, compare, &step, .{ .output = 2, .gpu = 4, .core = 2 }, confirm);
+    return panel.capture(bs, controller, output, core, &private, Binding, query, compare, &step, .{ .output = 2, .gpu = 4, .core = 2 }, confirm, imageIndex);
 }
 test "read-only lookup binds the driver to its method image and detects a late client change" {
     var bs: Services = undefined;
@@ -91,7 +126,33 @@ test "read-only lookup binds the driver to its method image and detects a late c
     efi.system_table = &st;
     efi.handle = @ptrFromInt(96);
     const r = try inspect(&bs);
-    try std.testing.expect(r.passes == 2 and r.child == 1 and r.backlight == 0 and r.connector == 0 and calls == 4 and opens == 8);
+    try std.testing.expect(r.passes == 2 and r.child == 1 and r.backlight == 0 and r.connector == 1 and calls == 4 and connector_calls == 4 and opens == 12);
+    try std.testing.expect(r.same_agent == 0 and r.link.child_binding == 1 and r.link.same_child == 1 and r.link.same_private == 0 and r.link.driver_image == r.core and r.link.child_image == r.core and r.link.output_child == 1 and r.link.output_same_agent == 1);
+    mode = .bare;
+    const bare = try inspect(&bs);
+    try std.testing.expect(bare.link.child_binding == 0 and bare.link.same_child == 0 and bare.link.child_image == bare.core);
+    mode = .other_image;
+    const different = try inspect(&bs);
+    try std.testing.expect(different.link.driver_image == 3 and different.link.child_image == 3 and different.link.driver_image != different.core);
+    mode = .missing;
+    try std.testing.expectError(error.NoConnector, inspect(&bs));
+    mode = .unbound;
+    try std.testing.expectError(error.NoConnectorDriver, inspect(&bs));
+    mode = .late;
+    try std.testing.expectError(error.ConnectorDrift, inspect(&bs));
+    mode = .replaced;
+    try std.testing.expectError(error.PanelDrift, inspect(&bs));
+    mode = .duplicate;
+    try std.testing.expectError(error.CompetingDriver, inspect(&bs));
+    mode = .exclusive;
+    try std.testing.expectError(error.UnexpectedMode, inspect(&bs));
+    mode = .wrong_controller;
+    try std.testing.expectError(error.WrongController, inspect(&bs));
+    mode = .unloaded;
+    try std.testing.expectError(error.UnloadedAgent, inspect(&bs));
+    mode = .stale_binding;
+    try std.testing.expectError(error.WrongBinding, inspect(&bs));
+    mode = .normal;
     binding.image = child;
     try std.testing.expectError(error.WrongCoreImage, inspect(&bs));
     binding.image = core;
