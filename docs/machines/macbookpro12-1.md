@@ -7650,3 +7650,48 @@ python3 -IB compare-connector.py
 
 Preserve incomplete results. Use `python3 -IB check-installed.py` to
 verify the installed slot separately if no matching session appears.
+
+#### 2026-12-25 · Native platform driver matched across the wake trial
+
+Release `978769398aff11f4` at `6a48bc875` returned to Ubuntu.
+Session `0006637913927c58-00` supplied three consistent physical logs.
+The platform FV identity and loaded code matched the reviewed Pro
+image. Both pre-loader samples found the known GPU BAR cached and the
+shared event slot populated. The Apple marker, one-time guard and
+wake gate were all clear. The independent Broadwell profile remained
+`0x162b0002` with both gates set, its event slot populated and
+suppression clear. These values leave the conditional firmware paths
+possible. The event slot cannot identify either registration.
+
+| Readback | EFI before loader | Early kernel after fencing |
+| --- | --- | --- |
+| GPU PCI Command | `0x0007` | `0x0007` |
+| Raw forcewake request | `0x00010000` | `0x00010000` |
+| Acknowledgement | `0x00000000` | `0x00000000` |
+| Stable samples | 2 | 2 |
+
+The request's low 16 bits were clear in both samples at each endpoint.
+A request followed by release, or a repeated store of the same Command
+bits, can leave these values unchanged. No callback execution or
+continuous exclusion was established. The six boots now archived
+have matching display and GGTT fingerprints at the two endpoints in
+all 18 logs. Only this boot measured the paired wake fields.
+
+All 27 checked EFI handles were released. All 4,127 kernel windows
+closed without uncertainty. The provider survey otherwise matched
+`5c172fe84c007cd5`. All 26 kernel PCI identities matched Ubuntu and
+the prior EFI-only all-ones entry at 00:16.1 persisted. Both AHCI
+samples showed the inherited command and receive engines running.
+Translation stayed disabled in both samples and Wi-Fi stayed fenced.
+No ownership was granted. The USB guards and checkpoint passed, 579
+prior non-index files were preserved, the boot selection cleared and
+the installed trial, Ubuntu loaders, desktop and recovery verified.
+Evidence is in `efi-platform-live-e75e04850` under the local unit
+directory, including `return.json`, `connector-comparison.json` and
+`exit-history-return.json`.
+
+For the takeover model, treat the EFI interval as firmware-owned.
+Start with fresh kernel observations after successful EFI exit.
+Require separate evidence for runtime firmware and peer exclusion
+and GPU completion before any mapping or display change. Repeating the
+same endpoint comparison cannot establish those conditions.
