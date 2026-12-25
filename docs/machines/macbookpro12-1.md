@@ -6772,3 +6772,40 @@ tests. Check for the exact passive record before the survey touches PCI
 or enumerates loaded images. Preserve the full ordered list and refuse
 ambiguous clients. No new handoff privileges, kernel, device control,
 production desktop or boot default changes are in scope.
+
+The relay in `6b63e9eaa` compares each initial GOP list after PCI
+enumeration, immediately around interface inspection and again after
+provider file lookup. It also checks any matching PCI child GOP against
+the baseline. Only a sole GET_PROTOCOL record matching this image with
+one open and no controller qualifies for an exact-handle lookup with
+a null agent. No close is issued for that lookup. The record remains
+in the counts. A controller on this record yields PassiveController.
+Clients in the usual path still require explicit release of our own
+tracked lookup. The observer invokes no graphics methods. These are
+point-in-time observations and convey no ownership.
+See [UEFI protocol services](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-openprotocol).
+
+Host tests covered the single passive record, changed fields, additional
+clients, removal, ordering and non-GOP rejection. In OVMF the fixture
+acquired its own tracked GOP open, verified that the null-agent lookup
+returned the same interface with all clients intact, then released its
+own open and confirmed the original list. The resulting ordinary survey
+decoded identically to the previous two-provider VM run. The native
+single-record branch still needs physical verification. Missing handoff
+and missing USB prevented automatic return. The exact EFI stage refused
+foreign hardware and held until manual restart. Missing loader, injected
+open-count drift, direct kernel halt, installation rollback including
+two injected failures and the dry run passed.
+
+Release `9a9ff8b93eca054d` is staged locally under
+`hardware-macbookpro12-1/efi-borrow-12a1598f3` and remains uninstalled.
+Only the observer and release-specific Limine configuration differ from
+the prior trial. Home `67797f99737744c2` and recovery `f9cbab44a38847a8`
+remain installed. Leave AC and USB `8adf57e0` attached. Run
+`sudo python3 -I launch.py --run` from the trial directory. On a stop,
+photograph the entire display before manually restarting. Automatic
+return requires the complete successful path. After Ubuntu returns use
+`python3 -IB collect.py`, then `python3 -IB verify-return.py` and
+`python3 -IB compare-linux.py --after` for a matching session. Preserve
+any failed collection and check installation with
+`python3 -IB check-installed.py`.
