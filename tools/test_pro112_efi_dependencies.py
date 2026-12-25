@@ -71,6 +71,7 @@ class NetworkClients(unittest.TestCase):
 
     def test_records_not_open_counts(self):
         result = transmit(self.obs)
+        self.assertNotIn("network_references", result)
         self.assertEqual(result["protocols"]["SimpleNetwork"],
                          dict(entries=6, management=2, image_opens=3, other_entries=3))
         self.assertEqual(result["managed_network_branches"], {"2": dict(driver=2, handles_including_child=2)})
@@ -79,6 +80,20 @@ class NetworkClients(unittest.TestCase):
         for key in ("transmitters_identified", "prior_work_retired", "memory_reuse_authorized",
                     "disconnect_authorized", "submission_history_available", "buffer_returns_available"):
             self.assertIs(result[key], False)
+
+    def test_reference_report_requires_all_other_entries(self):
+        rows = [dict(mode=mode, opens=n) for mode, n in
+                (("by_handle_protocol", 1), ("get_protocol", 3), ("test_protocol", 1))]
+        refs = dict(entries=rows, close_authorized=False, disconnect_authorized=False)
+        self.clients["references"] = refs
+        result = transmit(self.obs)
+        self.assertEqual(result["network_references"], refs)
+        self.assertFalse(result["transmitters_identified"] or result["prior_work_retired"])
+        for change in (dict(entries=rows[:-1]), dict(entries=rows + rows[:1]),
+                       dict(close_authorized=True), dict(disconnect_authorized=True)):
+            self.clients["references"] = dict(refs, **change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "SNP classification"):
+                transmit(self.obs)
 
     def test_conflicting_origin_or_protocol(self):
         for change in (dict(interfaces=2), dict(network_entries=2), dict(path_entries=1),

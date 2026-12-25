@@ -3052,6 +3052,41 @@ history, returned buffers or fresh DMA drain are in the archive.
 Do not poll an inherited queue to discover its owner. A poll can take
 a return away from another caller. Keep the native hold in force.
 
+### Passive Simple Network references
+
+The previous child inventory recorded 193 opens across 56 entries on
+18 protocols. Each entry accounts for at least one open. The three
+remaining Simple Network entries could therefore account for as few
+as three or as many as 140 opens by these totals alone. The combined
+mode bits cover all 18 protocols. Neither the mode bits nor the three
+Managed Network branches identify the three entries.
+
+In the private client profile at `10766e6cd`, the helper uses the
+already compared WLAN snapshots. It skips management entries and the
+matched image entry. It adds no EFI calls and never polls the network
+interface. Two 1,688-byte records fit in the same ACPI NVS page. A
+seventeenth reference causes refusal before the helper publishes a
+successful result.
+
+The 36th marker `pro112-efirefs:` declares the record count and the
+number of additional agents. Each numbered `pro112-efiref:` carries
+the open count and mode (1 by handle, 2 get protocol, 4 test protocol).
+Agent numbers reuse the management tree's numbering before assigning
+new numbers in encounter order. Zero means no agent. A node number
+identifies an agent in the WLAN tree. The controller field independently
+records a node, zero for absent or 255 for outside the tree. The remaining
+fields identify matches to the parent PCI agent, PCI functions managed
+by this agent and a Device Path record on the WLAN child. All identities
+are local to this boot. No firmware pointers are logged.
+
+Require agreement between the two copies, the two logs and the declared
+profile. Management, image and other entries must sum to the Simple
+Network entry count. After the session photo and Ubuntu return match,
+the preceding `--transmit` command includes `network_references` for
+this profile. Older captures omit that field. A shared agent cannot
+establish who submitted a frame, who owns an outstanding buffer or
+whether work retired. Keep references open and the native hold in force.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

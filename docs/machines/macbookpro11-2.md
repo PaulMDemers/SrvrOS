@@ -12,12 +12,22 @@ Dated sections retain the bring-up history.
 
 ### Passive Simple Network references · 24 December 2026
 
-On `63c8f4ad4`, classify the three remaining entries by mode, open
-count and agent relationships from already matched snapshots. Extend
-only the private EFI client report, its kernel importer, qualification
-and replay. Refuse drift or incomplete records. Never poll SNP, change
-driver state or use the result as release authority. Rehearse on Q35
-before considering a separate attended run. Keep recovery unchanged.
+The [reference inventory](macbookpro11-2-bcm4360-reset-trial.md#passive-simple-network-references)
+at `10766e6cd` records access modes, open counts and agent relationships
+from the matched snapshots. Replaying the last physical capture gives
+the same report byte for byte. It cannot identify the three entries.
+
+Staged `4ca4267519748957` passed the Retina VMs with and without the
+workspace. Both closed all seven helper opens and reported zero WLAN
+references. Synthetic records exercised the positive case and refusals.
+Eleven Zig tests and 893 Python tests passed across the Pro11,2, trial
+and hardware boot suites.
+
+No install or reboot. Keep `76acc602bd055dfa` and recovery
+`b9104e58fb899f42`. The next evidence requires an attended direct USB
+run, both logs, the session and all seven screen lines through EFI
+on success, and the matching Ubuntu return. Preserve every line on
+refusal. No network polling, disconnect or attachment.
 
 ### Firmware transmit accounting · 24 December 2026
 
