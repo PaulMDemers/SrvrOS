@@ -206,6 +206,8 @@ struct pixel_cache {
 struct client {
     uint64_t pid,window,identity,generation,progress,present_input,parent_window;
     int managed,retiring,cooperative_close;
+    int report_view;
+    struct desk_output_view sent_view;
     int configure,awaiting,closing,close_requested,close_request_pending,preferences_dirty;
     struct desk_packet release,brightness_reply,audio_reply,display_reply;
     uint64_t wallpaper_reply_serial;
@@ -2414,7 +2416,8 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             session_child_reply(s,child)->window=p->window;session_child_reply(s,child)->value=DESK_OPEN_INVALID;
             (*session_child_reply_blocked(s,child))=0;
         }
-        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL)) || ((p->value&DESK_OPEN_MODAL) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
+        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) ||
+           ((p->value&(DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
            (!managed && p->window!=DESK_DEFAULT_WINDOW) || i<session_capacity(s))return;
         if(managed && p->window<=(*session_child_last_window(s,child)))return;
         (*session_child_last_window(s,child))=p->window;
@@ -2437,6 +2440,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         }
         struct desktop_window *w=desktop_window_at(&s->scene,i);
         session_client(s,i)->pid=pid;session_client(s,i)->window=p->window;session_client(s,i)->identity=++s->window_serial;session_client(s,i)->managed=managed;session_client(s,i)->clipboard.pid=pid;session_client(s,i)->clipboard.window=p->window;session_client(s,i)->preferences_dirty=s->scene.apps;
+        session_client(s,i)->report_view=(p->value&DESK_OPEN_OUTPUT_VIEW)!=0;
         session_client(s,i)->cooperative_close=cooperative_process(s,pid);
         w->visible=1;w->dialog=parent>=0;session_client(s,i)->parent_window=parent<0?0:p->generation;
         for(int n=0;n<children_capacity(s);n++) if((*session_children(s,n))==pid) w->application=(*session_child_apps(s,n));
@@ -2756,6 +2760,17 @@ static void service(struct session *s) {
         if(c->notice_ack_pending && !c->closing) {
             struct desk_packet p=desk_packet_new(DESK_NOTIFY_ACK);p.serial=c->notice_ack_serial;p.value=c->notice_ack_result;
             if(!client_send(c,&p)) c->notice_ack_pending=0;
+        }
+        /* A drag can change output membership without a configure. Retry only
+         * the latest bounds on backpressure, independently of surface credits. */
+        if(c->report_view && !c->closing && !c->configure) {
+            struct desk_rect r=desktop_window_at(&s->scene,i)->frame;
+            struct desk_output_view view={r.x+1,r.y+44,r.w-2,r.h-45,s->damage.width,s->damage.height};
+            if(memcmp(&view,&c->sent_view,sizeof(view))) {
+                struct desk_packet p=desk_packet_new(DESK_OUTPUT_VIEW);
+                memcpy(p.text,&view,sizeof(view));
+                if(!client_send(c,&p))c->sent_view=view;
+            }
         }
         if(c->display_reply.type && !c->closing && control_send(s,i,&c->display_reply))c->display_reply=(struct desk_packet){0};
         if(c->audio_reply.type && !c->configure && !c->closing &&

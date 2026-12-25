@@ -157,6 +157,7 @@ static void commit(Client *c, Resource *r) {
             wl_client_post_implementation_error(c, "cannot open native window");
             return;
         }
+        host.app.open_request.value |= DESK_OPEN_OUTPUT_VIEW;
         host.opened = 1;
     }
     if (host.attachment) {
@@ -438,7 +439,10 @@ static int desktop(void) {
         if (event != 1) continue;
         if (window != &host.app || p.type == DESK_WINDOW_FAILED ||
             (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) return -1;
-        if (p.type == DESK_CONFIGURE) {
+        if (p.type == DESK_OUTPUT_VIEW) {
+            memcpy(&host.outputs.view, p.text, sizeof(host.outputs.view));
+            if (outputs_refresh(&host.outputs, host.display, host.app.scale, 1)) return -1;
+        } else if (p.type == DESK_CONFIGURE) {
             if (outputs_refresh(&host.outputs, host.display, host.app.scale, 1)) return -1;
             host.resize = 1;
             configure();

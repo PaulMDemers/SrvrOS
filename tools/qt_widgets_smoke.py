@@ -28,6 +28,7 @@ def build(work, prefix):
                     ROOT / 'userspace/qt/hello.cpp', f'-L{lib}', f'-Wl,-rpath-link,{lib}',
                     '-lQt6Widgets', '-lQt6Gui', '-lQt6Core', '-o', work / 'hello'], check=True)
     server = ['gcc', '-D_GNU_SOURCE', '-Wall', '-Werror', f'-I{WAYLAND}/include',
+              '-idirafter', ROOT / 'shared/include', '-idirafter', ROOT / 'userspace/lib/include',
               '-idirafter', ROOT / 'build/sysroot/srvros/include', ROOT / 'userspace/wayland/outputs.c']
     subprocess.run([*server, ROOT / 'tools/test_wayland_outputs.c', '-l:libwayland-server.so.0',
                     '-l:libwayland-client.so.0', '-o', work / 'outputs'], check=True)

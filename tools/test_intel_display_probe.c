@@ -284,6 +284,8 @@ static bool intel_display_test_completion_context(unsigned reg,uint32_t *out) {
 static bool fw_mode,fw_bad_signature,fw_changed,fw_cache_fail,fw_map_fail,fw_retire_fail;
 static unsigned fw_reads;
 static bool air71_fixture;
+static const char *hpd_case;
+static unsigned hpd_reads;
 #if defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
 static bool air71_batch_drift;
 #endif
@@ -614,7 +616,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #ifdef SRVROS_INTEL_GPU_HOLD
     if(d==&devices[0] && off==4)return 0x00100000|intel_display_test_gpu_hold_command();
 #endif
-    config_reads++;assert(config_reads<(wake_mode?10000000:gt_mode?20000:window_mode?5000:1000));
+    config_reads++;assert(config_reads<(hpd_case?5000:wake_mode?10000000:gt_mode?20000:window_mode?5000:1000));
 #ifdef SRVROS_INTEL_SHUTDOWN_TRIAL
     if(d==&devices[3] && (!strcmp(engine_mode,"blit-link-change") || !strcmp(engine_mode,"blit-ltr-change"))) {
      if(off==0x40)return 0x00035001;
@@ -899,7 +901,11 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
 #if defined(SRVROS_INTEL_HDA_OBSERVER) || defined(SRVROS_INTEL_HDA_OWNER) || (defined(SRVROS_INTEL_JOINT) || defined(SRVROS_INTEL_HDA_SHUTDOWN) || defined(SRVROS_INTEL_RING_TRANSITION))
  || (p==INTEL_HDA_BASE && v==HDA_VA)
 #endif
- || p==0xfed90000 || p==0xfed91000 || (fw_mode && p==fixture_fw_page()));else assert(p==0xc0000000ull+intel_capture_pages[n]);pa[n]=p;map_calls++;
+ || p==0xfed90000 || p==0xfed91000 || (fw_mode && p==fixture_fw_page()));else if(hpd_case && !n && p==0xc00c4000) {
+     assert(map_calls==9 && unmap_calls==9);
+     if(!strcmp(hpd_case,"map"))return false;
+ } else assert(p==0xc0000000ull+intel_capture_pages[n]);
+ pa[n]=p;map_calls++;
 #ifdef SRVROS_INTEL_READER_TRIAL
  if(v==READER_VA && !intel_display_test_pinned_map())return false;
 #endif
@@ -933,6 +939,7 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t v,uint64_t *p){
  if(v==HDA_VA && !intel_display_test_hda_retire())return false;
 #endif
 assert(space==0x1000);unsigned n=index_of(v);assert(pa[n]);
+ if(hpd_case && pa[n]==0xc00c4000 && !strcmp(hpd_case,"retain"))return false;
 #ifdef SRVROS_INTEL_ENGINE_TRIAL
  if(!strcmp(engine_mode,"retire-last") && v==BACKING_VA+0x17000)return false;
 #ifdef SRVROS_INTEL_COMPLETION_TRIAL
@@ -949,6 +956,7 @@ assert(space==0x1000);unsigned n=index_of(v);assert(pa[n]);
  *p=pa[n];pa[n]=0;unmap_calls++;return true;}
 bool timer_reference_ready(void){return clock_ok;}
 uint64_t timer_monotonic_us(void){
+ if(hpd_case && hpd_reads && !strcmp(hpd_case,"clock"))return 1;
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
  uint64_t ring_at;if(intel_display_test_ring_clock(&ring_at))return ring_at;
 #endif
@@ -988,6 +996,17 @@ void console_printf(const char *format,...) {
     translated[n]=0;va_list ap;va_start(ap,format);vprintf(translated,ap);va_end(ap);
 }
 static bool intel_display_test_read(uint32_t off,uint32_t *value) {
+    if(off==INTEL_HPD_SDEISR) {
+        assert(hpd_case && pa[0]==0xc00c4000 && !intel_capture_offset_allowed(off));
+        unsigned n=hpd_reads++;
+        /* D starts high. B bounces, settles high then drops. C chatters
+         * independently through B's rising edge. Ignore unrelated bits. */
+        unsigned mask=4 | (n==4 || (n>=7 && n<18)) | ((n>=7 && n<16 && n%2)?2:0);
+        *value=(mask<<21) | 0x100011;
+        if(!strcmp(hpd_case,"float"))*value=UINT32_MAX;
+        if(!strcmp(hpd_case,"drift"))firmware_ok=false;
+        return strcmp(hpd_case,"read")!=0;
+    }
 #ifdef SRVROS_INTEL_ENGINE_PREPARE
     if(backing_batch_test_fault && off>=0x800000 && off<0x803000) {
         ++backing_batch_test_reads;
@@ -1172,6 +1191,21 @@ int main(int argc,char **argv) {
         pro121_display_observe(&frame,pro121_check,NULL,false,false);
         assert(!attempted && !intel_display_probe_report());
         assert(mmio_reads==116 && map_calls==9 && unmap_calls==9);
+        return 0;
+    }
+    if(argc==4 && !strcmp(argv[1],"--air71-hpd")) {
+        reset();air71_fixture=reporting=true;hpd_case=argv[2];
+        frame.width=1366;frame.height=768;frame.pitch=5632;
+        intel_display_probe_cmdline(&frame,argv[3]);
+        bool ok=intel_display_probe_report();
+        if(!strcmp(hpd_case,"refuse")) {
+            assert(!hpd_reads && !hpd.count && !map_calls && !ok);
+        } else {
+            assert(result.status==INTEL_CAPTURE_OBSERVED && result.air71_recipe==AIR71_HPD);
+            assert(ok==(!strcmp(hpd_case,"observe")));
+            assert(map_calls==unmap_calls+hpd.retained && !!pa[0]==!!hpd.retained);
+            if(ok)assert(hpd_reads==INTEL_HPD_SAMPLES);
+        }
         return 0;
     }
     bool air71_dma=argc==4 && !strcmp(argv[1],"--air71-dma");

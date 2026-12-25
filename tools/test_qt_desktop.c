@@ -22,8 +22,9 @@ int gfx_info(struct gfx_info *info) {
     return 0;
 }
 
-int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale) {
-    if (framebuffer_output(layout, scale) < 0) return -1;
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                    const struct desk_output_view *view) {
+    if (framebuffer_outputs(layout, scale, view) < 0) return -1;
     if (stage < 2 || (stage >= 6 && stage < 9)) return 1;
     layout[1] = (struct monitor){.id = 2, .x = stage < 4 ? 1280 : -1024,
                                  .width = 1024, .height = 768, .intersects = stage >= 4};

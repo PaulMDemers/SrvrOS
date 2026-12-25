@@ -218,8 +218,9 @@ describes the original two equal columns. The desktop projects rectangles
 to logical coordinates for opening dialogs, snapping, centering and
 maximizing. The pointer stays visible while crossing gaps. Windows follow
 their slot on rearrangement and move to a remaining display on unplug.
-Client minimum sizes still apply on small displays. The menu, dock and
-Wayland output still use one canvas.
+Client minimum sizes still apply on small displays. The menu and dock
+still span the canvas. [Wayland](wayland.md#display-output) advertises
+the individual extended displays.
 
 All outputs share a single desktop lease, queue and device reset. The driver
 checks the total page-rounded budget before allocating backing memory
@@ -260,8 +261,35 @@ in the two existing samples to associate a DDI port, link type, pipe and
 source dimensions. The report requires a successful capture, complete
 mapping cleanup and an active primary plane. It performs no additional
 register accesses. A reported route describes the programmed configuration.
-Cable presence, EDID, hotplug interrupts and external link training remain
-unverified. No new hardware profiles or scanout permissions are enabled.
+### External hotplug signal diagnostic
+
+The Air7,1 has a separate, boot-only diagnostic for the external Broadwell
+hotplug signals. It requires the exact RAM capture recipe below, with eight
+lowercase hexadecimal digits for the volume and sixteen for the release.
+
+```text
+srvros.storage=ram srvros.workspace-volume=<volume> srvros.desktop-release=<release> srvros.capture=intel-display srvros.intel-hpd=read-only srvros.capture-failure=reboot
+```
+
+After a successful inherited display capture with only plane A active and
+all mappings retired, the observer checks the PCI identity and maps one
+read-only page. It samples the [PCH live status register](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2779-L2788)
+at offset [0xc4000](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2830).
+The [Broadwell external port path](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4659-L4663)
+uses this [live level](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4133-L4139)
+for ports B through D. The diagnostic reads no interrupt identity register,
+acknowledges no interrupts and leaves hotplug enables unchanged.
+
+The watch takes 101 samples about 100 ms apart. It stops on timing,
+identity, ownership or mapping failures. Only a successful watch and
+verified cleanup publish level rows. Bits 0, 1 and 2 represent B, C and D.
+Three equal samples establish each baseline or transition independently.
+The [capture parser](../tools/intel_display_capture.py) checks the compressed
+trace and returns the known and high masks and timestamped changes.
+A high signal alone cannot identify the attached monitor. Native signal
+behavior, connector wiring, EDID, interrupt delivery and external link
+training remain unverified. This diagnostic never turns a signal into a
+desktop output.
 
 ### Verified checkpoint
 

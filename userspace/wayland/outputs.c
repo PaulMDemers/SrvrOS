@@ -5,23 +5,46 @@
 #include <srvros/sys.h>
 #include "outputs.h"
 
-/* The current native graphics ABI exposes a single scanout. Its alternate
- * modes are sizes for that scanout, not additional connectors. */
-int framebuffer_output(struct monitor *primary, uint32_t scale) {
+/* Project the same half-open edges as deskd, including fractional desktop
+ * scales. Keep connector identities stable when intermediate slots disappear. */
+int framebuffer_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                        const struct desk_output_view *view) {
     struct gfx_info info = {0};
     if (gfx_info(&info) || !info.width || !info.height ||
         info.width > INT32_MAX || info.height > INT32_MAX) return -1;
     if (!scale)
         scale = info.scale_num == 2 && info.scale_den == 1 &&
                 info.width >= 1280 && info.height >= 960 ? 2 : 1;
-    *primary = (struct monitor){.id = 1, .intersects = 1,
-        .width = 1 + (info.width - 1) / scale, .height = 1 + (info.height - 1) / scale};
-    return 1;
+    int known = view->canvas_width > 0 && view->canvas_height > 0;
+    int width = known ? view->canvas_width : 1 + (info.width - 1) / scale;
+    int height = known ? view->canvas_height : 1 + (info.height - 1) / scale;
+    if (!(info.flags & GFX_FLAG_LIVE_OUTPUTS) || !info.layout.outputs[0].width) {
+        layout[0] = (struct monitor){.id=1, .intersects=1, .width=width, .height=height};
+        return 1;
+    }
+    int count = 0;
+    for (unsigned slot = 0; slot < MAX_OUTPUTS; slot++) {
+        const struct srv_display_rect *r = &info.layout.outputs[slot];
+        if (!r->width && !r->height) continue;
+        if (!r->width || !r->height || r->x >= info.width || r->y >= info.height ||
+            r->width > info.width - r->x || r->height > info.height - r->y) return -1;
+        int x = (uint64_t)r->x * width / info.width;
+        int y = (uint64_t)r->y * height / info.height;
+        int right = (uint64_t)(r->x + r->width) * width / info.width;
+        int bottom = (uint64_t)(r->y + r->height) * height / info.height;
+        if (right <= x || bottom <= y) return -1;
+        int intersects = known && view->width > 0 && view->height > 0 &&
+            view->x < right && view->y < bottom &&
+            (int64_t)view->x + view->width > x && (int64_t)view->y + view->height > y;
+        layout[count++] = (struct monitor){slot + 1, x, y, right - x, bottom - y, intersects};
+    }
+    return count;
 }
 
 #ifdef __SRVROS__
-int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale) {
-    return framebuffer_output(layout, scale);
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                    const struct desk_output_view *view) {
+    return framebuffer_outputs(layout, scale, view);
 }
 #endif
 
@@ -117,7 +140,7 @@ void outputs_finish(struct outputs *outputs) {
 }
 
 static int valid(const struct monitor *layout, int count) {
-    if (count < 0 || count > MAX_OUTPUTS) return 0;
+    if (count < 0 || count > (int)MAX_OUTPUTS) return 0;
     for (int i = 0; i < count; i++) {
         const struct monitor *m = &layout[i];
         if (!m->id || (m->intersects != 0 && m->intersects != 1) ||
@@ -137,7 +160,7 @@ int outputs_refresh(struct outputs *outputs, struct wl_display *display, uint32_
         if (output->removed_until && now >= output->removed_until) dispose(output);
 
     struct monitor layout[MAX_OUTPUTS] = {0};
-    int count = desktop_outputs(layout, scale);
+    int count = desktop_outputs(layout, scale, &outputs->view);
     /* Keep the last complete snapshot on transient failures. */
     int initial = !outputs->next_poll;
     outputs->next_poll = now + 100000;
