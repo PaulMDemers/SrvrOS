@@ -7346,3 +7346,54 @@ byte must agree. An opaque event value stays local and is never
 dereferenced. Only its presence is logged. The observation precedes
 child loader entry. Later suppression changes, callback delivery and
 actual AUX writes remain unobserved. No part of this grants ownership.
+
+#### 2026-12-25 · Graphics exit profile rehearsal
+
+Release `5c172fe84c007cd5` from `ef4b535b0` is the read-only Pro exit
+profile trial. The local reader test used the extracted code as data
+and supplied synthetic map, binding and global values. It checked all
+five reviewed platform choices with the event slot empty or populated
+and the suppression byte clear or set. Replacing the event value
+between passes and altering either code image were rejected. The
+kernel and decoder tests passed. A replay of the prior native logs
+with simulated exit fields accepted 60 consistent combinations and
+rejected 180 contradictory ones.
+
+The synthetic VM selected `0x162b0002` and reported both profile gates
+set, a populated event slot and no suppression. All three USB records
+agreed and matched the previous VM survey after dropping the new
+profile. The fixture does not establish the native platform ID.
+Missing handoff and USB controls refused completion. Decoder replay
+preserved earlier captures and rejected 72 mutations.
+
+The staged GRUB and EFI path held on a foreign machine, missing
+observer and injected open count drift. Each case cleared the one-shot
+selection. Manual restart took the default route after EFI rejection.
+The direct kernel failure test halted with interrupts disabled. A
+local copy of the trial slot recovered from three injected write
+failures and refused an unexpected file. The Ubuntu dry run verified
+the current inventory, desktop, recovery and USB baseline. Minimum
+projected EFI space was 32.94 MiB with the 32 MiB reserve enforced.
+The physical trial has yet to run.
+
+From the workspace, use the built-in panel with lid open, AC and USB
+attached. The installer replaces the previous diagnostic slot and
+requests one boot. Leave GOP TRACE to run. Photograph a stopped
+screen before restarting manually. Only a successful survey, verified
+log save, unmount and hardware checks should trigger automatic return.
+
+```bash
+cd hardware-macbookpro12-1/efi-exit-9105d8936
+sudo python3 -I launch.py --run
+```
+
+After Ubuntu returns, run these checks in the trial directory in order.
+If collection fails, preserve the evidence and inspect the installed
+slot with `python3 -IB check-installed.py` before another attempt.
+
+```bash
+python3 -IB collect.py &&
+python3 -IB verify-return.py &&
+python3 -IB compare-linux.py --after &&
+python3 -IB compare-connector.py
+```
