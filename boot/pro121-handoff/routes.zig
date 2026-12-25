@@ -99,7 +99,7 @@ pub fn reset() void {
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = if (path_report) 0x32564f50 else if (providers) 0x31564f50 else 0x32524750;
+    data.magic = if (path_report) 0x33564f50 else if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted

@@ -26,7 +26,7 @@ static void print_routes(void) {
     }
     if(provider_profile(routes.magic))
         console_printf("pro121-providers: version=%u device_paths=0 eg2=0 grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
-            (uint64_t)(routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+            (uint64_t)(routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
             (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
             (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
     if(routes.stage) {

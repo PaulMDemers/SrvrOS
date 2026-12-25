@@ -1,5 +1,5 @@
 // Only scalar outcomes and a single unambiguous FV file ID may leave EFI.
-// The two status bytes occupy bits 8..23 of a POV2 image's flags.
+// POV3 uses the upper three bits in each status byte to record marked nodes.
 const std = @import("std");
 const efi = std.os.uefi;
 const Handle = efi.Handle;
@@ -25,12 +25,38 @@ const Status = enum(u32) {
     unpacked = 16,
 };
 const Id = [4]u32;
-const Observation = struct { status: Status, file: Id = @splat(0) };
+const marked_file = 0x20;
+const marked_end = 0x40;
+const marked_other = 0x80;
+const Observation = struct {
+    status: Status,
+    file: Id = @splat(0),
+    marks: u32 = 0,
+
+    fn code(self: Observation) u32 {
+        return @intFromEnum(self.status) | self.marks;
+    }
+};
+
+// GNU-EFI UnpackDevicePath sets bit 7 and can round the declared size
+// up to an alignment boundary. Never round a cursor or trim payload.
+// Accept only exact sizes or the marked, zero-padded 8-byte form.
+fn fixed(node: [*]const u8, n: usize, size: usize) bool {
+    if (n == size) return true;
+    return node[0] & 0x80 != 0 and n == std.mem.alignForward(usize, size, 8) and std.mem.allEqual(u8, node[size..n], 0);
+}
 const max_bytes = 1024;
 
 // Keep the same node/byte limits as the controller path parser. Only read
 // headers and exact-size FV file IDs. Never follow or copy file names.
 fn inspect(raw: ?[*]const u8, capacity: usize) Observation {
+    var marks: u32 = 0;
+    var result = walk(raw, capacity, &marks);
+    result.marks = marks;
+    return result;
+}
+
+fn walk(raw: ?[*]const u8, capacity: usize, marks: *u32) Observation {
     const p = raw orelse return .{ .status = .null_path };
     const bound: usize = @min(capacity, max_bytes);
     if (@intFromPtr(p) > std.math.maxInt(usize) - bound) return .{ .status = .limit };
@@ -40,34 +66,41 @@ fn inspect(raw: ?[*]const u8, capacity: usize) Observation {
     for (0..64) |_| {
         if (bound - pos < 4) return .{ .status = .limit };
         const node = p + pos;
+        const t = node[0] & 0x7f;
+        const sub = node[1];
+        const marked = node[0] & 0x80 != 0;
+        if (marked) {
+            if (t == 0x7f) marks.* |= marked_end else if (t == 4 and sub == 6) marks.* |= marked_file else marks.* |= marked_other;
+        }
         const n = std.mem.readInt(u16, node[2..4], .little);
         if (n < 4) return .{ .status = .malformed };
         if (n > bound - pos) return .{ .status = .limit };
-        const t = node[0];
-        const sub = node[1];
-        if (t & 0x80 != 0) return .{ .status = .unpacked };
         if (t == 0x7f) {
-            if (n != 4) return .{ .status = .bad_end };
+            if (!fixed(node, n, 4)) return .{ .status = .bad_end };
             if (sub == 1) return .{ .status = .multi_instance };
             if (sub != 255) return .{ .status = .bad_end };
             if (file) |id| return .{ .status = .fv_file, .file = id };
             return .{ .status = if (pos == 0) .empty else kind };
         }
         if (t == 4 and sub == 6) {
-            if (n != 20) return .{ .status = .bad_file_size };
+            if (!fixed(node, n, 20)) return .{ .status = .bad_file_size };
             if (file != null) return .{ .status = .duplicate };
             if (std.mem.allEqual(u8, node[4..20], 0)) return .{ .status = .zero_id };
             file = std.mem.bytesToValue(Id, node[4..20]);
+        } else if (t == 4 and sub == 7) {
+            if (!fixed(node, n, 20)) return .{ .status = .malformed };
         } else if (t == 4 and sub == 4) {
             kind = .media_path;
         } else if ((t == 1 and sub == 4) or (t == 3 and sub == 10) or (t == 4 and sub == 3)) {
             kind = .vendor;
         } else if (t == 1 and sub == 3) {
             kind = .memory_map;
-        } else if ((t == 1 and sub == 1 and (n != 6 or node[4] > 7 or node[5] > 31)) or
+        } else if ((t == 1 and sub == 1 and (!fixed(node, n, 6) or node[4] > 7 or node[5] > 31)) or
             (t == 2 and sub == 3 and (n < 8 or n % 4 != 0)))
         {
             return .{ .status = .malformed };
+        } else if (marked and !(t == 1 and sub == 1) and !(t == 2 and sub == 3)) {
+            return .{ .status = .unpacked };
         }
         pos += n;
     }
@@ -127,7 +160,7 @@ pub fn full(bs: *Services, h: Handle, comptime get: anytype, comptime compare: a
 pub fn merge(image: anytype, a: Observation, b: Observation) !void {
     if (a.status == .fv_file and b.status == .fv_file and !std.meta.eql(a.file, b.file))
         return error.FileIdConflict;
-    image.flags |= (@intFromEnum(a.status) << 8) | (@intFromEnum(b.status) << 16);
+    image.flags |= (a.code() << 8) | (b.code() << 16);
     image.file = if (a.status == .fv_file) a.file else b.file;
 }
 
@@ -149,7 +182,7 @@ test "bounded file paths classify null, empty, unsupported and invalid sources" 
     try expect(read(&.{ 4, 6, 20, 0 }).status == .limit);
     try expect(read(&.{ 127, 1, 4, 0 }).status == .multi_instance);
     try expect(read(&.{ 127, 0, 4, 0 }).status == .bad_end);
-    try expect(read(&.{ 0x84, 6, 4, 0 }).status == .unpacked);
+    try expect(read(&.{ 0x84, 6, 4, 0 }).status == .bad_file_size);
     try expect(read(&([_]u8{ 4, 4, 4, 0 } ** 64 ++ end)).status == .limit);
     try expect(read(&([_]u8{ 4, 4, 0, 4 } ++ ([_]u8{0} ** 1020) ++ end)).status == .limit);
 }
@@ -172,4 +205,42 @@ test "Air file ID, full-path fallback, ambiguity, truncation and disagreement" {
     var different = b;
     different.file[1] ^= 1;
     try std.testing.expectError(error.FileIdConflict, merge(&img, a, different));
+}
+
+test "marked FV file and end nodes including mixed and 8-byte aligned layouts" {
+    const expect = std.testing.expect;
+    const fv = [_]u8{ 4, 6, 20, 0, 0xa4, 0xaf, 0xde, 0x4d, 0x80, 0xf4, 0x9d, 0x4b, 0x88, 0x9b, 0x1e, 0x3a, 0xe6, 0x60, 0x5b, 0xd6 };
+    const end = [_]u8{ 127, 255, 4, 0 };
+    const legacy = [_]u8{ 255, 255, 4, 0 };
+    const aligned_end = [_]u8{ 255, 255, 8, 0, 0, 0, 0, 0 };
+    const flagged = [_]u8{ 0x84, 6, 20, 0 } ++ fv[4..].*;
+    const padded = [_]u8{ 0x84, 6, 24, 0 } ++ fv[4..].* ++ [_]u8{0} ** 4;
+    const pci = [_]u8{ 0x81, 1, 8, 0, 0, 2, 0, 0 };
+    const id = read(&(fv ++ end)).file;
+    try expect(id[0] == 0x4ddeafa4);
+    try expect(read(&legacy).code() == marked_end + 2);
+    try expect(read(&(fv ++ legacy)).code() == marked_end + 4);
+    try expect(read(&(flagged ++ end)).code() == marked_file + 4);
+    const valid = pci ++ padded ++ aligned_end;
+    const obs = read(&valid);
+    try expect(obs.code() == marked_other + marked_file + marked_end + 4 and std.meta.eql(obs.file, id));
+    for (0..valid.len) |len| {
+        const v = read(valid[0..len]);
+        try expect(v.status != .fv_file and std.meta.eql(v.file, @as(Id, @splat(0))));
+    }
+    var dirty = valid;
+    dirty[pci.len + 20] = 1;
+    try expect(read(&dirty).status == .bad_file_size);
+    dirty = valid;
+    dirty[valid.len - 1] = 1;
+    try expect(read(&dirty).status == .bad_end);
+    dirty = valid;
+    dirty[pci.len] = 4;
+    try expect(read(&dirty).status == .bad_file_size);
+    try expect(read(&(fv ++ padded ++ legacy)).status == .duplicate);
+    try expect(read(&(flagged ++ [_]u8{ 255, 1, 4, 0 })).status == .multi_instance);
+    try expect(read(&([_]u8{ 0x86, 1, 4, 0 } ++ fv ++ end)).status == .unpacked);
+    var img = struct { flags: u32 = 1, file: Id = @splat(0) }{};
+    try merge(&img, obs, read(&(fv ++ legacy)));
+    try expect(img.flags == 0x44e401 and std.meta.eql(img.file, id));
 }

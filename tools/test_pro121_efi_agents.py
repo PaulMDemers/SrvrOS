@@ -123,6 +123,19 @@ class Agents(unittest.TestCase):
             a, b = result['images'].values()
             self.assertEqual((a['relative_path'], a['full_path']), ('null', 'protocol-absent'))
             self.assertEqual((b['relative_path'], b['full_path'], b['air_reference']), ('empty', 'fv-file', name))
+            annotated = text.replace(marker, marker.replace('version=2', 'version=3'))
+            annotated = annotated.replace(str(0x040201), str(0x44e401))
+            result = decode(annotated)['routes']
+            self.assertTrue(result['node_markers'])
+            image = result['images']['2']
+            self.assertEqual(image['relative_markers'], ['file', 'end', 'other'])
+            self.assertEqual(image['full_markers'], ['end'])
+            self.assertEqual(image['air_reference'], name)
+            for flags in (0x2c0103, 0x0c2203, 0x0c2303, 0x0c1003):
+                with self.assertRaises(ValueError):
+                    decode(annotated.replace(str(0x0c0103), str(flags)))
+            with self.assertRaises(ValueError):
+                decode(text.replace(str(0x040201), str(0x44e401)))
             for flags in (1, 0x0c0101, 0x040c01, 0x110401, 0x040181, 0x01040401):
                 with self.assertRaises(ValueError):
                     decode(text.replace(str(0x040201), str(flags)))

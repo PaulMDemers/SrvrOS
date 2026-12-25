@@ -7,6 +7,7 @@
 #include <stddef.h>
 #define PRO121_PROVIDERS 0x31564f50u
 #define PRO121_PROVIDER_PATHS 0x32564f50u
+#define PRO121_MARKED_PATHS 0x33564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -34,14 +35,28 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     return false;
 }
 static inline bool provider_profile(uint32_t magic) {
-    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS;
+    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS;
 }
 /* POV2 preserves the v1 flag bits. Each loaded image must report both
  * bounded outcomes from file_paths.zig. Only a unique FV node yields an ID. */
-static inline bool valid_image_paths(const struct route_image *v) {
-    const unsigned relative=(v->flags>>8)&255, full=(v->flags>>16)&255;
+/* POV3 has separate file, end and other markers in each status byte. */
+static inline bool valid_path_code(unsigned code) {
+    const unsigned status=code&31, marks=code&224;
+    if(status==1 || status==12)return marks==0;
+    if(status==2)return !(marks & ~64u);
+    if(status==16)return !!(marks&128);
+    if(status==3 || (status>=13 && status<=15))return !(marks&32);
+    return status>0 && status<16;
+}
+static inline bool valid_image_paths(const struct route_image *v, bool marked) {
+    unsigned relative=(v->flags>>8)&255, full=(v->flags>>16)&255;
     if(v->flags & ~0x00ffff07u)return false;
     if(!(v->flags&1))return !relative && !full && vacant(v->file,sizeof(v->file));
+    if(marked) {
+        if(!valid_path_code(relative) || !valid_path_code(full))return false;
+        relative&=31;
+        full&=31;
+    }
     if(!relative || relative>16 || relative==12 || !full || full>16)return false;
     return (relative==4 || full==4)==!vacant(v->file,sizeof(v->file));
 }
@@ -82,8 +97,8 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(!r->loaded || r->reason || r->item)return false;
     for(unsigned i=0;i<r->images;i++) {
         const struct route_image *v=r->image+i;
-        if(r->magic==PRO121_PROVIDER_PATHS) {
-            if(!valid_image_paths(v))return false;
+        if(r->magic==PRO121_PROVIDER_PATHS || r->magic==PRO121_MARKED_PATHS) {
+            if(!valid_image_paths(v,r->magic==PRO121_MARKED_PATHS))return false;
         } else if(v->flags>7)return false;
         if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
            (!(v->flags&2) && (v->version || (v->flags&4))))return false;

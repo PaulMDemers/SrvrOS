@@ -20,6 +20,20 @@ def check(ok, reason):
         raise ValueError(reason)
 
 
+def marked_path(code):
+    status, marks = code & 31, code & 224
+    check(0 < status < len(PATH_STATUS), 'invalid path code')
+    if status in (1, 12):
+        check(not marks, 'marker on missing path')
+    elif status == 2:
+        check(marks in (0, 64), 'unexpected node in empty path')
+    elif status == 16:
+        check(marks & 128, 'missing unsupported node marker')
+    elif status in (3, 13, 14, 15):
+        check(not marks & 32, 'file marker without a file node')
+    return status, [name for bit, name in ((32, 'file'), (64, 'end'), (128, 'other')) if marks & bit]
+
+
 def bdf(n):
     check(0 <= n <= 0xffff, 'bad PCI address')
     return f'{n >> 8:02x}:{(n >> 3) & 31:02x}.{n & 7}'
@@ -90,9 +104,11 @@ def decode(log, agents, vm):
             check(not failed or device['id'] == device['cr'] == 0xffffffff, 'contradictory PCI read status')
             device['id_read_failed'] = failed
         version = marker.pop('version')
-        check(version in (1, 2) and marker == dict(device_paths=0, eg2=0, grants=0), 'invalid provider profile')
-        if version == 2:
+        check(version in (1, 2, 3) and marker == dict(device_paths=0, eg2=0, grants=0), 'invalid provider profile')
+        if version >= 2:
             profile['image_paths'] = True
+        if version == 3:
+            profile['node_markers'] = True
         profile['providers_only'] = True
 
     if not s['loaded']:
@@ -142,9 +158,12 @@ def decode(log, agents, vm):
         paths = {}
         if profile.get('image_paths') and flags & 1:
             relative, full = (flags >> 8) & 255, (flags >> 16) & 255
+            if profile.get('node_markers'):
+                relative, paths['relative_markers'] = marked_path(relative)
+                full, paths['full_markers'] = marked_path(full)
             check(0 < relative < len(PATH_STATUS) and relative != 12 and 0 < full < len(PATH_STATUS)
                   and bool(guid.int) == (4 in (relative, full)), 'inconsistent image path evidence')
-            paths = dict(relative_path=PATH_STATUS[relative], full_path=PATH_STATUS[full])
+            paths.update(relative_path=PATH_STATUS[relative], full_path=PATH_STATUS[full])
             flags &= ~0xffff00
         check(r['index'] == i and flags < 8 and (flags & 1 or not guid.int)
               and (flags & 2 or not (r['version'] or flags & 4)), 'invalid image')

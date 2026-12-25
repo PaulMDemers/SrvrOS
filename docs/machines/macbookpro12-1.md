@@ -6905,3 +6905,33 @@ whole display before manually restarting. After return run
 across boots using the method and management relationships. Image
 indices are local to each boot. On early refusal preserve any failed
 collection and run `python3 -IB check-installed.py`.
+
+#### 2026-12-25 · Native path results and marked node inspection
+
+Release `dead1bef75231380` saved matching boot, session and exit
+snapshots in `session-0006636ef5361b3c-00`. The decoded report matched
+the preceding provider run after removing just the new path fields.
+Every referenced image had a relative path with a high type bit and
+no separately installed loaded-image path protocol. The v2 parser
+returned `unpacked` at the first such bit. It cannot say whether that
+bit belongs to the FV file node, a preceding node or the terminator.
+It supplied no IDs to compare with the Air.
+
+Display and GGTT fingerprints matched within and across these boots.
+All 4,123 windows closed and no grants were issued. SSD engines stayed
+running across both samples, translation was off and Wi-Fi was fenced.
+All 27 PCI opens were released. The EFI-only address and the Ubuntu
+and SrvrOS inventories were unchanged. Return guards passed. The
+one-shot cleared and Ubuntu, Home, recovery, the installed trial,
+564 prior non-index files and updated USB metadata verified. See
+`hardware-macbookpro12-1/efi-path-9d14d177f/return.json`.
+
+On `bd893e2ae` with main `d9b8b9907`, Pro11,2 `2ed55d9b3` and no
+overlapping open PR, limit follow-up to path decoding in the Pro relay,
+its diagnostic importer and host tests. Compare the
+[GNU-EFI type mask](https://github.com/ncroxon/gnu-efi/blob/master/inc/efidevp.h)
+and [aligned node layout](https://github.com/ncroxon/gnu-efi/blob/master/lib/dpath.c)
+against bounded fixtures. Preserve the previous collector's limits
+and separate the locations of high bits. Do not infer a particular
+firmware implementation from the presence of a high bit. No changes
+to controller path lookup, hardware access or normal desktop behavior.
