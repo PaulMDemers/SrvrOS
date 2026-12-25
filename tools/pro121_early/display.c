@@ -37,6 +37,17 @@ static void give_back(void *address) {
     free(address);
 }
 
+static bool translation_verified(unsigned stage) {
+    const struct model_sync *r=&transactions[stage];
+    if(desk.invalidations!=stage+1 || !r->verified || r->restoring!=(stage==1) ||
+       !r->sa.complete || r->sa_reads!=2 || r->sa_writes!=1 || r->run!=MODEL_RUNS)return false;
+    for(unsigned i=0;i<MODEL_RUNS;i++) {
+        const struct intel_bdw_tlb *t=&r->tlb[i];
+        if(!t->complete || t->completed_mask!=31 || t->requested_mask!=31)return false;
+    }
+    return true;
+}
+
 bool run_desktop(const struct early_pair *p,enum scenario trial) {
     if(loan || !early_held(p))return false;
     loan=p;
@@ -45,7 +56,12 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
     desk.root=root;
     interrupts=false;
     const unsigned modes[]={MODEL_DRAG,MODEL_PAIR_BIND,MODEL_PAIR_COPY,
-                            MODEL_PAIR_RESTORE,MODEL_PAIR_RELEASE};
+                            MODEL_PAIR_SA,MODEL_PAIR_ENGINE,MODEL_PAIR_RESTORE,MODEL_PAIR_RELEASE,
+                            DEV_LATE_DATA,DEV_ENGINE_BUSY,DEV_ENGINE_DIRTY,DEV_WRONG_SEQUENCE,
+                            DEV_EXIT_STALL};
+    if((unsigned)trial>=sizeof modes/sizeof *modes)return false;
+    fault_slot=(trial==DIRTY_READER || trial==EXIT_READER);
+    fault_engine=4;
     mode=modes[trial];
     model_init();
     struct limine_framebuffer fb={.address=recovery,.width=DESK_WIDTH,.height=DESK_HEIGHT,
@@ -55,11 +71,11 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
        !display_present_prepare_owned(&fb,&desk_backend,&desk.token))return false;
     interrupts=true;
     root=0x2000;
-    if(trial!=MOVE) {
+    if(trial>=BIND_LOSS && trial<=RELEASE_LOSS) {
         model_pair_failure();
         return false;
     }
-    if(!display_present_begin(7))return false;
+    if(!display_present_begin(7) || !translation_verified(0))return false;
     uint32_t *pixels=display_present_owned_staging(7)->address;
     memset(pixels,0,4000*4096);
     /* Reuse each front across both physical band boundaries and reverse. */
@@ -75,19 +91,29 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
             for(unsigned j=0;j<1124;j++)line[x+j]=0x80000000u|(y<<12)|j;
         }
         display_present_damage(x,289,1124,890);
-        if(!display_present_frame(7))return false;
+        if(!early_publish(p,i))return false;
+        if(!display_present_frame(7)) {
+            assert(trial>=PIXEL_LOSS && trial<EXIT_READER && device.injected);
+            return false;
+        }
+        if(device.pending || device.accepted!=desk.retired || !early_retired(p,i,desk.retired))return false;
         assert(desk.front==i%2 && arms==i+1);
         model_check_frame(pixels);
         prev=x;
     }
-    if(!early_checkpoint(p,RESTORE,0) || !display_present_end(7))return false;
+    if(!early_checkpoint(p,RESTORE,0))return false;
+    if(!display_present_end(7)) {
+        assert(trial==EXIT_READER && device.injected);
+        return false;
+    }
+    if(!translation_verified(1))return false;
     interrupts=false;
     vmm_switch_address_space(desk.root);
     model_preserved(true);
     assert(!live && !programmed && !published && visible && seen_flushes==flushes);
     assert(!reader_pins && !device.pending && device.accepted==desk.retired && desk.retired==7);
     assert(desk.invalidations==2 && transactions[0].verified && transactions[1].verified);
-    return early_checkpoint(p,RESTORE,1);
+    return early_retired(p,6,desk.retired) && early_checkpoint(p,RESTORE,1);
 }
 
 bool close_desktop(const struct early_pair *p) {

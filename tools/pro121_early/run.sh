@@ -3,7 +3,7 @@
 set -euo pipefail
 ulimit -c 0
 echo "5521ef5c489d93c52158dd02bdfa466de769dc265173859b282ece4752933bc3  tools/fixtures/bcm43602-pro121-pci.tsv" | sha256sum -c -
-broker=bca7ce4c2a3a48ed3721f4eba93e970953826163
+broker=3acbd2133cc6bc5371a99a0adcc339c4141f23ef
 desktop=38aeff887f480e76757f465a9f322dea9545fb2a
 for rev in "$broker" "$desktop"; do
     if ! git cat-file -e "$rev^{commit}" 2>/dev/null; then

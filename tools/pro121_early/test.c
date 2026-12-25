@@ -54,6 +54,7 @@ static unsigned omit;
 static struct simulation sim;
 static enum fault pipeline_fault;
 static unsigned engine;
+#include "post_fixture.h"
 
 
 /* PCI claims would suppress an attempted late Wi-Fi fence. The active
@@ -77,6 +78,7 @@ static void sample(struct source *src,const struct display_access_token *token,c
     src->traffic=(struct p121_model_io){&sim,clock_us,continuous,read_word,select_bank,
         block,peer,snapshot,progress,issue,release,pause_step};
     struct evidence *s=&src->current;
+    provide_post(&src->post,token->epoch,groups);
     *s=(struct evidence){.epoch=token->epoch,
         .grants={HANDOFF_ALL,HANDOFF_ALL},.sole_cpu=true,.audio_idle=true,.irqs_owned=true,
         .unchanged_remappers=true,.wifi_fenced=true,.ssd_reserved=true,.ahci_running=true,
@@ -120,7 +122,8 @@ static void sample(struct source *src,const struct display_access_token *token,c
     }
 }
 
-enum change { NONE, TRANSIENT, CHANGE_QUEUE, CLAIM_LOSS, INVENTORY, LATE_AUDIO, SSD_CHANGED, REPLACE_HOLD };
+enum change { NONE, TRANSIENT, CHANGE_QUEUE, CLAIM_LOSS, INVENTORY, LATE_AUDIO, SSD_CHANGED, REPLACE_HOLD,
+              WAKE_PULSE, ROUTE_LOSS, DUPLICATE_TICKET, EARLY_REUSE, MISSING_RETIRE };
 struct injection { enum boundary point; unsigned index; enum change fault; };
 static struct injection cut;
 static unsigned fired;
@@ -149,7 +152,7 @@ static void rivals(void) {
 static void event(enum boundary point,unsigned index) {
     uint64_t epoch=boot.pair.token.epoch;
     assert(!notify_loss(epoch-1) && !display_access_enter());
-    assert(acquire(boot.source,MOVE)==DECLINED && boot.state==ACQUIRING);
+    assert(acquire(entry,boot.source,MOVE)==DECLINED && boot.state==ACQUIRING);
     assert(!intel_bdw_bcs_port_claim(&cut));
     if(point==CLAIM && index==3)rivals();
     if(point==START && index==1) {
@@ -161,6 +164,37 @@ static void event(enum boundary point,unsigned index) {
     assert(++fired==1);
     struct p121_snapshot *q=&boot.source->current.snapshot;
     switch(cut.fault) {
+    case WAKE_PULSE: {
+        /* Firmware asserted and released forcewake between reads. */
+        struct post_provider *src=&boot.source->post;
+        assert(boot.post.first.request==0x10000);
+        ++src->lease.generation[PLATFORM_WAKE];
+        assert(!post_live(&boot.post,src));
+        --src->lease.generation[PLATFORM_WAKE];
+        assert(!post_live(&boot.post,src));
+        break;
+    }
+    case ROUTE_LOSS:
+        boot.source->post.lease.denied[OWNER_MEMORY]^=1u<<OTHER_PATHS;
+        break;
+    case DUPLICATE_TICKET: {
+        assert(index==1 && pending(3));
+        uint64_t stale=boot.flights[0];
+        assert(dma_complete(&boot.domain,stale) && !dma_complete(&boot.domain,stale));
+        break;
+    }
+    case EARLY_REUSE: {
+        unsigned i=0;
+        assert(index==1 && pending(3));
+        assert(!dma_submit(&boot.domain,&boot.pools[i].backing,0,boot.pair.bytes[i],
+                           DMA_TO_DEVICE,publish_run,&i) && pending(3));
+        assert(notify_loss(epoch));
+        break;
+    }
+    case MISSING_RETIRE:
+        assert(index==2 && pending(3) && !early_retired(&boot.pair,2,2));
+        boot.flights[3]=0;
+        break;
     case TRANSIENT:
         assert(notify_loss(epoch)); /* All sampled bits remain unchanged. */
         break;
@@ -186,34 +220,76 @@ static void refusals(void) {
                        current.ahci+6,&current.gsts,current.buses+10};
     for(unsigned i=0;i<sizeof drift/sizeof *drift;i++) {
         *drift[i]^=i==0?4:1;
-        assert(acquire(&provider,MOVE)==DECLINED && !pci_claims && display_access_allowed());
+        assert(acquire(entry,&provider,MOVE)==DECLINED && !pci_claims && display_access_allowed());
         current=initial;
     }
     assert(display_access_enter());
-    assert(acquire(&provider,MOVE)==DECLINED);
+    assert(acquire(entry,&provider,MOVE)==DECLINED);
     display_access_leave();
     clean();
     for(unsigned i=0;i<26;i++) {
         struct pci_claim other={0};
         const struct pci_device *d=devices+i;
         assert(pci_claim_open(&other,&d,1));
-        assert(acquire(&provider,MOVE)==DECLINED && pci_claim_state(&other)==PCI_CLAIMED);
+        assert(acquire(entry,&provider,MOVE)==DECLINED && pci_claim_state(&other)==PCI_CLAIMED);
         assert(pci_claim_release(&other));
         clean();
     }
     for(unsigned i=0;i<4;i++) {
         cut=(struct injection){CLAIM,i,TRANSIENT};
         fired=0;
-        assert(acquire(&provider,MOVE)==DECLINED && fired==1);
+        assert(acquire(entry,&provider,MOVE)==DECLINED && fired==1);
         clean();
     }
     cut=(struct injection){0};
     for(omit=1;omit<=38;omit++) {
-        assert(acquire(&provider,MOVE)==DECLINED);
+        assert(acquire(entry,&provider,MOVE)==DECLINED);
         assert(!sim.blocks && !sim.writes);
         clean();
     }
     omit=0;
+}
+static void post_case(void) {
+    entry.exited=problem!=NOT_EXITED;
+    if(problem<NO_DRAIN) {
+        assert(acquire(entry,&provider,MOVE)==DECLINED);
+        assert(!sim.blocks && !sim.writes && !sim.release);
+        clean();
+        return;
+    }
+    pid_t child=fork();
+    assert(child>=0);
+    if(!child) {
+        assert(acquire(entry,&provider,MOVE)==QUARANTINE);
+        assert(sim.blocks==1 && !boot.maps && !boot.domain.generation && pmm_free_frames()==8320);
+        assert(display_access_pinned(&boot.pair.token) && !legacy_stores);
+        for(unsigned i=0;i<4;i++)assert(pci_claim_state(boot.claims+i)==PCI_QUARANTINED);
+        if(problem<=SHORT_DRAIN || problem==LOST_DURING_DRAIN)
+            assert(!sim.writes && !sim.samples && !sim.release);
+        else if(problem>=NO_SECOND && problem<=CHANGED_RING)
+            assert(sim.writes==6 && sim.release==1 && observations==2);
+        else assert(sim.writes==6 && !sim.release);
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
+}
+static void post_matrix(void) {
+    unsigned declined=0,quarantined=0;
+    for(problem=OBSERVATION;problem<POST_END;problem++) {
+        unsigned n=problem==OLD_GROUP?4:problem==NO_WRITER?WRITERS:
+                   problem==SHORT_ARENA?2:problem==NO_BANK?8:problem==NO_ENGINE?5:1;
+        bool matrix=problem==NO_ROUTE || problem==SHORT_DRAIN;
+        for(missing=0;missing<(matrix?DESTINATIONS:n);missing++)
+            for(route=0;route<(matrix?28u:1u);route++) {
+                post_case();
+                if(problem<NO_DRAIN)++declined;else ++quarantined;
+            }
+    }
+    problem=POST_OK;
+    printf("PASS post-exit %u refusals, %u quarantines, 28 routes x 7 destinations each side of block\n",
+           declined,quarantined);
+    fflush(stdout);
 }
 static void retirement_failure(enum fault cause,unsigned index) {
     pid_t child=fork();
@@ -221,7 +297,7 @@ static void retirement_failure(enum fault cause,unsigned index) {
     if(!child) {
         pipeline_fault=cause;
         engine=index;
-        assert(acquire(&provider,MOVE)==QUARANTINE);
+        assert(acquire(entry,&provider,MOVE)==QUARANTINE);
         assert(sim.blocks==1 && boot.retirement.state==P121_RETAINED);
         assert(!boot.maps && !boot.domain.generation && pmm_free_frames()==8320);
         assert(display_access_pinned(&boot.pair.token) && !legacy_stores);
@@ -238,7 +314,7 @@ static void trial(enum scenario scenario,struct injection fault) {
     if(!child) {
         cut=fault;
         fired=0;
-        enum result result=acquire(&provider,scenario);
+        enum result result=acquire(entry,&provider,scenario);
         assert(fired==(fault.fault!=NONE));
         assert(!legacy_stores && pci_claims==4 && intel_bdw_bcs_port_sealed());
         unsigned retained=0;
@@ -251,6 +327,7 @@ static void trial(enum scenario scenario,struct injection fault) {
         if(scenario==MOVE && fault.fault==NONE) {
             assert(result==RESTORED && boot.maps==6 && retained==8320 && groups_held(true));
             assert(dma_domain_state(&boot.domain)==DMA_DRAINED && display_access_allowed());
+            assert(boot.presented==7 && pending(0) && observations==2);
             assert(boot.queue.queue==(enabled?QUEUE_FIRMWARE:QUEUE_DISABLED));
         } else {
             assert(result==QUARANTINE && !display_access_allowed() &&
@@ -259,9 +336,15 @@ static void trial(enum scenario scenario,struct injection fault) {
             for(unsigned i=0;i<4;i++)
                 assert(pci_claim_state(boot.claims+i)==PCI_QUARANTINED &&
                        !pci_claim_release(boot.claims+i));
+            if(scenario>=PIXEL_LOSS) {
+                unsigned active=0;
+                for(unsigned i=0;i<6;i++)active+=!!boot.flights[i];
+                assert(active==(scenario==EXIT_READER?3:6));
+                assert(boot.presented==(scenario==EXIT_READER?6:scenario==DIRTY_READER?2:1));
+            }
             assert(boot.maps==(fault.point==ATTACH?0:fault.point==MAP?fault.index+1:6));
         }
-        assert(!early_held(&boot.pair) && acquire(&provider,MOVE)==DECLINED && boot.state==result);
+        assert(!early_held(&boot.pair) && acquire(entry,&provider,MOVE)==DECLINED && boot.state==result);
         _exit(0);
     }
     int status;
@@ -274,9 +357,11 @@ static void trial(enum scenario scenario,struct injection fault) {
 }
 int main(void) {
     setup();
+    entry=(struct kernel_start){.boot_id=8,.kernel_entry=90,.exited=true};
     for(unsigned q=0;q<2;q++) {
         enabled=q;
         refusals();
+        post_matrix();
         for(unsigned e=0;e<5;e++) {
             retirement_failure(MISSING_PIPE,e);
             retirement_failure(MISSING_MEMORY,e);
@@ -285,17 +370,19 @@ int main(void) {
         retirement_failure(UNCERTAIN,4);
         retirement_failure(NO_REOPEN,0);
         trial(MOVE,(struct injection){0});
-        for(unsigned n=BIND_LOSS;n<=RELEASE_LOSS;n++)trial(n,(struct injection){0});
+        for(unsigned n=BIND_LOSS;n<=EXIT_READER;n++)trial(n,(struct injection){0});
         for(unsigned i=0;i<6;i++)trial(MOVE,(struct injection){MAP,i,TRANSIENT});
         for(unsigned i=0;i<4;i++)trial(MOVE,(struct injection){MAP,i,CLAIM_LOSS});
         const struct injection more[]={
             {ATTACH,0,TRANSIENT},{START,0,TRANSIENT},{START,1,INVENTORY},
             {PRESENT,1,CHANGE_QUEUE},{PRESENT,2,REPLACE_HOLD},{PRESENT,3,TRANSIENT},
             {RESTORE,0,TRANSIENT},{RESTORE,1,TRANSIENT},{DRAIN,0,TRANSIENT},
-            {RELEASE,0,TRANSIENT},{MAP,5,LATE_AUDIO},{PRESENT,4,SSD_CHANGED}
+            {RELEASE,0,TRANSIENT},{MAP,5,LATE_AUDIO},{PRESENT,4,SSD_CHANGED},
+            {PRESENT,2,WAKE_PULSE},{RESTORE,1,ROUTE_LOSS},{RELEASE,0,WAKE_PULSE},
+            {PRESENT,1,DUPLICATE_TICKET},{PRESENT,1,EARLY_REUSE},{PRESENT,2,MISSING_RETIRE}
         };
         for(unsigned i=0;i<sizeof more/sizeof *more;i++)trial(MOVE,more[i]);
-        printf("PASS BCS %s, pre-attach refusals, six flips and return, 8320 pins, 13 pipeline and 26 DMA/display quarantines\n",
+        printf("PASS BCS %s, pre-attach refusals, six flips and return, 8320 pins, 13 pipeline and 39 DMA/display quarantines\n",
                enabled?"enabled-empty":"disabled");
         fflush(stdout);
     }

@@ -7695,3 +7695,38 @@ Start with fresh kernel observations after successful EFI exit.
 Require separate evidence for runtime firmware and peer exclusion
 and GPU completion before any mapping or display change. Repeating the
 same endpoint comparison cannot establish those conditions.
+
+### 2026-12-25 · Post-EFI takeover model
+
+Scope on `a2d1d0218` is confined to the host-only early ownership
+fixture, its archived inputs and the unit record. Check fresh kernel
+admission, runtime firmware and DMA exclusions, completion order and
+display retirement against Pro11,2 #681 at `3acbd2133` and the Pro
+scanout model #672 at `38aeff887`. Preserve all native gates. No
+shared kernel changes, physical writes, boot selection or new trial.
+
+The [post-EFI model](macbookpro12-1-early-ownership.md#post-efi-admission-on-december-25)
+requires fresh protected samples after successful exit, independent
+firmware and submission holds, destination coverage and ordered peer
+and GPU completion. The updated DMA broker accounts for each incoming
+front and keeps the old one outstanding until verified reader retirement.
+The original framebuffer and the 64 KiB ring remain protected.
+
+Replaying the three native v8 snapshots with
+`python3 -IB tools/pro121_early/inspect_return.py RUN_DIRECTORY`
+confirmed zero grants. Nine altered archive copies were rejected,
+including a changed Wi-Fi fence with recomputed file hashes. The
+earlier HDA change and both queue states remain separate test inputs.
+Local host evidence is under `post-exit-a2d1d0218`. No VM or hardware
+action was required. Keep native takeover blocked until a continuous
+provider can protect the destinations while preserving SSD operation
+and supply independent GPU completion. Repeating the wake observation
+alone cannot do that.
+
+Both `make test-pro121-early-owner` and its `SANITIZE=1` variant passed
+with disabled and enabled-empty blitters. Per state, the new matrix
+checked 223 pre-block refusals and 222 post-block quarantines. The
+combined path also checked 13 pipeline and 39 DMA/display failures,
+six successful flips, original display return and retention of all
+8,320 pages. The separate single-spare post-exit model still reported
+zero native grants.

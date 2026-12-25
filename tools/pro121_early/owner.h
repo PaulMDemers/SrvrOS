@@ -8,6 +8,7 @@
 #include <srvros/scanout_handoff.h>
 #include "../../kernel/diagnostics/pro121_pipeline.h"
 #include "bridge.h"
+#include "post_exit.h"
 
 enum result { IDLE, ACQUIRING, DECLINED, QUARANTINE, RESTORED };
 struct evidence {
@@ -19,6 +20,7 @@ struct evidence {
 };
 struct source {
     struct evidence current;
+    struct post_provider post;
     struct p121_model_io traffic;
     bool (*prerequisites)(void);
     void (*sample)(struct source *,const struct display_access_token *,const uint64_t *);
@@ -34,6 +36,9 @@ static struct {
     struct dma_domain domain;
     struct dma_pool pools[6];
     struct p121_model queue, retirement;
+    struct post_state post;
+    uint64_t flights[6];
+    unsigned presented;
     bool lost, drained;
 } boot;
 static const unsigned pages[]={1400,1400,1360,1400,1400,1360};
@@ -66,7 +71,7 @@ static bool reserved(bool attached) {
     const struct evidence *s=&boot.source->current;
     return boot.state==ACQUIRING && !boot.lost && boot.count==4 &&
         display_access_pinned(&boot.pair.token) && s->epoch==boot.pair.token.epoch &&
-        groups_held(attached) && inventory_matches() &&
+        post_live(&boot.post,&boot.source->post) && groups_held(attached) && inventory_matches() &&
         !memcmp(boot.groups,s->groups,sizeof boot.groups) &&
         s->sole_cpu && s->audio_idle && s->irqs_owned && s->unchanged_remappers &&
         s->wifi_fenced && s->ssd_reserved && s->ahci_running && s->usb_unchanged &&
@@ -80,7 +85,7 @@ static bool reserved(bool attached) {
 static bool trusted(bool attached) {
     const struct p121_model *r=&boot.retirement;
     const struct p121_exclusion *a=&boot.queue.exclusion,*b=&r->exclusion;
-    return reserved(attached) && r->state==P121_RETURNED && r->epoch==boot.queue.epoch &&
+    return reserved(attached) && boot.post.completion && r->state==P121_RETURNED && r->epoch==boot.queue.epoch &&
         r->queue==boot.queue.queue && r->serial==boot.queue.serial &&
         a->root==b->root && a->firmware==b->firmware && a->proxy==b->proxy &&
         a->peer==b->peer && a->submission==b->submission &&
@@ -104,6 +109,8 @@ static bool record_map(void *ctx,const struct dma_mapping *m) {
     if(!guard(ctx,16) || i>=6 || m->iova!=bus_address(i) || m->direction!=DMA_TO_DEVICE ||
        m->bytes!=pages[i]*4096ull || m->physical<1ull<<32 || m->physical%4096 ||
        m->physical>(1ull<<39)-m->bytes)return false;
+    if(m->physical<boot.post.held.start[i/3] ||
+       m->physical+m->bytes>boot.post.held.end[i/3])return false;
     for(unsigned j=0;j<i;j++) {
         uint64_t first=boot.pair.physical[j/3][j%3];
         if(m->physical<first+boot.pair.bytes[j] && first<m->physical+m->bytes)return false;
@@ -151,6 +158,40 @@ bool early_checkpoint(const struct early_pair *p,enum boundary point,unsigned in
             return false;
     return true;
 }
+/* Reserve the next front before publication. Keep the current front in
+ * flight until its successor has demonstrably retired the old reader. */
+static bool publish_run(void *ctx,const struct dma_request *request) {
+    unsigned i=*(unsigned *)ctx;
+    if(!request->ticket || boot.flights[i] || request->iova!=bus_address(i) ||
+       request->bytes!=boot.pair.bytes[i] || request->direction!=DMA_TO_DEVICE)return false;
+    boot.flights[i]=request->ticket;
+    return true;
+}
+static bool pending(unsigned expected_count) {
+    unsigned n;
+    return dma_domain_pending(&boot.domain,&n) && n==expected_count;
+}
+bool early_publish(const struct early_pair *p,unsigned frame) {
+    if(!early_held(p) || frame!=boot.presented || frame>=6 || !pending(frame?3:0))return false;
+    unsigned base=3*(frame%2);
+    for(unsigned i=base;i<base+3;i++)
+        if(!dma_submit(&boot.domain,&boot.pools[i].backing,0,p->bytes[i],
+                       DMA_TO_DEVICE,publish_run,&i))return false;
+    return pending(frame?6:3) && early_held(p);
+}
+bool early_retired(const struct early_pair *p,unsigned frame,unsigned retired) {
+    if(!early_held(p) || frame!=boot.presented || frame>6 || retired!=frame+1 ||
+       !pending(!frame || frame==6?3:6))return false;
+    if(frame) {
+        unsigned base=3*((frame-1)%2);
+        for(unsigned i=base;i<base+3;i++) {
+            if(!boot.flights[i] || !dma_complete(&boot.domain,boot.flights[i]))return false;
+            boot.flights[i]=0;
+        }
+    }
+    ++boot.presented;
+    return pending(frame==6?0:3) && early_held(p);
+}
 static bool prepare_pair(void) {
     const struct dma_provider ops={&boot,guard,attach,record_map,deny_sync,begin_dma,
                                    stop_dma,deny_map,deny_detach,coherent};
@@ -184,7 +225,17 @@ static enum result decline(void) {
     if(!release_display())return retain();
     return boot.state=DECLINED;
 }
-static enum result acquire(struct source *source,enum scenario trial) {
+static bool drain_routes(void *ctx,uint64_t ticket) {
+    return reserved(false) && boot.source->traffic.peer_complete(ctx,ticket) &&
+        post_completion(&boot.post,&boot.source->post,&boot.retirement,ticket,false) &&
+        reserved(false);
+}
+static bool reopen(void *ctx,uint64_t ticket) {
+    return reserved(false) &&
+        post_completion(&boot.post,&boot.source->post,&boot.retirement,ticket,true) &&
+        reserved(false) && boot.source->traffic.release(ctx,ticket);
+}
+static enum result acquire(struct kernel_start entry,struct source *source,enum scenario trial) {
     if((boot.state!=IDLE && boot.state!=DECLINED) || !source || !source->sample ||
        !source->event || !source->prerequisites || !source->prerequisites() ||
        !inventory_matches())return DECLINED;
@@ -209,14 +260,24 @@ static enum result acquire(struct source *source,enum scenario trial) {
     boot.queue.io.ctx=source;
     boot.queue.io.snapshot=snapshot_read;
     source->sample(source,&boot.pair.token,boot.groups);
-    if(!reserved(false))return decline();
-    if(!p121_model_run(&boot.retirement,source->traffic,boot.queue.epoch))
+    struct p121_model_io traffic=source->traffic;
+    if(!traffic.peer_complete || !traffic.release ||
+       !post_begin(&boot.post,&source->post,&entry,boot.queue.epoch,boot.groups) ||
+       !reserved(false))return decline();
+    traffic.peer_complete=drain_routes;
+    traffic.release=reopen;
+    if(!p121_model_run(&boot.retirement,traffic,boot.queue.epoch))
         return boot.retirement.state==P121_REFUSED?decline():retain();
-    if(!trusted(false))return retain();
+    /* Re-read the traffic provider's ring under the original lease, even
+     * after reopen. Continue checking the independent reservation too. */
+    if(!model_queue(&boot.retirement) || !trusted(false) ||
+       !post_recheck(&boot.post,&source->post) || !trusted(false))return retain();
     /* From the first possible traffic block onward, never unwind individual runs.
      * Even a clean display return leaves the synthetic domain drained. */
     if(!prepare_pair() || !run_desktop(&boot.pair,trial) ||
-       !early_checkpoint(&boot.pair,DRAIN,1) || !dma_domain_drain(&boot.domain))return retain();
+       !early_checkpoint(&boot.pair,DRAIN,1) || boot.presented!=7 ||
+       !dma_domain_seal(&boot.domain) || dma_domain_state(&boot.domain)!=DMA_SEALED ||
+       !pending(0) || !trusted(true) || !dma_domain_drain(&boot.domain))return retain();
     boot.drained=true;
     source->event(RELEASE,0);
     if(!trusted(true) || dma_domain_state(&boot.domain)!=DMA_DRAINED ||

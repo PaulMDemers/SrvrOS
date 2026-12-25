@@ -113,9 +113,10 @@ change was made in the repository or on the other Pro branch.
 
 ## Integrated host simulation on December 24
 
-Run `make test-pro121-early-owner` in the Pro12,1 checkout. The
+Run `make test-pro121-early-owner` in the Pro12,1 checkout. See the
+[December 25 update](#post-efi-admission-on-december-25) for the current broker pin. The
 [runner](../../tools/pro121_early/run.sh) extracts two immutable Git trees
-into temporary space. It uses the PCI registry, PMM and DMA implementation
+into temporary space. The December 24 version used the PCI registry, PMM and DMA implementation
 from #681 at `bca7ce4c2` and the private Broadwell desktop from #672 at
 `38aeff887`. Both commit objects must be present. The target is optional
 while those dependencies are outside main. Rebuild with
@@ -167,9 +168,111 @@ DMA or display failures after the first possible mutation. Each retains
 all acquired groups and every allocated page. The model never frees the
 first part of a pair on the strength of an individual buffer teardown.
 
-**Native decision** remains closed at step 3. PCI reservations cannot
+**December 24 decision** closed admission at step 3. PCI reservations cannot
 produce the assumed firmware, proxy, submission, peer and cache guarantees.
-The next hardware question is whether any pre-loader EFI agent still
+The next hardware question was whether any pre-loader EFI agent still
 owns graphics or display audio. A read-only agent census could disprove
 a clean handoff. Even a clean census would still require a continuous
 provider before a first native bind. No reboot is needed to run these tests.
+
+## Post-EFI admission on December 25
+
+**Decline before blocking GPU traffic.** The last native return
+`978769398aff11f4` had matching graphics and wake endpoints. Every
+sample is compatible with a quiet interval, a repeated write of the PCI
+Command bits, a wake pulse, or a repeated write and two pulses. The
+[offline check](../../tools/pro121_early/inspect_return.py) constructs
+these four example histories. It cannot determine which occurred. The
+observer's exit timestamp records a notification, which can precede the
+return of ExitBootServices. No EFI snapshot or event slot is a lease.
+
+The [host contract](../../tools/pro121_early/post_exit.h) separates the
+independent kernel entry record after successful exit from the synthetic
+provider. Both must identify the same boot and entry. Bind every result
+to the display epoch and all four PCI claim generations. First exclude
+foreign writers, then take a fresh two-pass kernel baseline of Command,
+wake, original display, table and ring. The model represents the latter
+three by synthetic identities. The pinned desktop fixture separately
+checks concrete contents. Sample again after traffic reopens, before
+attaching private memory. A sample from outside that interval cannot
+substitute. Sequence numbers order provider operations within one test.
+They are unrelated to the EFI TSC readings.
+
+| Required evidence | What remains open on this Mac |
+| --- | --- |
+| Runtime firmware and SMM | The kernel can avoid calling runtime services and dispatching AML during an early trial. It cannot establish a continuous SMM exclusion from the count of SMIs. |
+| Platform wake, panel and audio paths | Treat the known exit callbacks as potential writers through successful exit. Resolve any residual work and exclude subsequent equivalent writes through GPU controls, AUX, SMBus and display audio. The model does not assume those callbacks remain registered after exit. |
+| Sideband, CPU aliases, submissions and route configuration | Exclude indirect access, foreign mappings, changes to forwarding and new work, including the enabled-empty 64 KiB blitter. Pin its backing in either state. |
+| Foreign DMA | Protect the actual destinations while the SSD keeps running. A software claim prevents cooperating writers. The shared unit still has translation disabled. Routing the GPU independently cannot establish this protection for all incoming paths. |
+| GPU completion | Require evidence of old readers, cache writeback and translation completion distinct from idle queues, self-clearing requests and posting reads. No native provider has supplied it. |
+
+### What the positive simulation assumes
+
+Each writer has a continuous generation that must change on **every**
+lapse. A detected loss stays latched even if the provider restores the
+old fields. Without a reliable exclusion mechanism or loss notification,
+a transient change remains undetectable. Only the host fixture supplies
+these generations.
+
+The DMA coverage matrix uses the 26 functions in pinned enumeration
+order, an unresolved EFI-only 00:16.1 and a catch-all for paths outside
+enumeration. These are 28 coverage obligations, not 28 detected devices.
+Include disabled requesters that could be enabled later. Require coverage
+for controls, translations, original scanout, blitter ring, each private
+arena and memory holding owner state. Only authorized accesses by the
+owner are permitted. The two synthetic 24 MiB physical ranges cover the
+allocator holes as well as the six actual runs. No part of this model
+blocks the SSD's access to its own command or receive buffers.
+
+1. Under continuous protection, block simulated traffic once. Require
+   a fresh, ticket-specific drain across the same matrix before crediting
+   any GPU progress. Reject missing routes independently on each side
+   of the block.
+2. Require the ordered L3 response, fresh pipeline and memory progress
+   on all five engines, eight bank checks and selector restoration.
+   Require all five invalidations and a separate completion receipt after
+   the global posting read, before reopening. Keep outer protection held.
+3. Verify bind and restoration separately, including the system agent
+   transaction and every run's five-engine translation mask. For each
+   presentation reserve the three incoming spans using the
+   [updated #681 broker](https://github.com/PaulMDemers/SrvrOS/blob/3acbd2133cc6bc5371a99a0adcc339c4141f23ef/kernel/include/srvros/dma.h).
+   Keep the previous three spans outstanding until the independent display
+   model accepts the matching slot, sequence, pixel visibility, flush and
+   reader retirement. These tickets conservatively cover the entire
+   frame operation. They only account for work admitted by this fixture.
+4. Complete the last three tickets after verified return to the inherited
+   surface. Seal admission, require zero pending requests and independently
+   drain the domain. Retain all 8,320 pages and all four claims. Any
+   uncertainty from the first possible block quarantines the owner.
+   This path has no native recovery, handoff to ordinary drivers or page
+   reuse after shutdown.
+
+The physical replay and the simulation have separate inputs. Run
+`python3 -IB tools/pro121_early/inspect_return.py RUN_DIRECTORY` with
+the archived v8 directory to check its launch, checkpoint, file hashes,
+three cumulative snapshots, PCI identity and safety observations.
+That boot did not measure blitter state. The host tests use the earlier
+engine inventory and both synthetic queue variants. The later HDA
+configuration change in that inventory is a fault input only.
+
+### Next decision
+
+The [earlier protected-range analysis](macbookpro12-1-vtd.md#destination-protection-and-cooperative-exit)
+covers the inherited spare. Its stolen-memory rounding calculations
+do not apply to the two new high arenas. The selectivity problem still
+applies. A common deny range covering an arena would need proof that
+the display can still fetch the authorized image and tail. Even that
+would leave the other destinations in the matrix to protect. A
+graphics-only remapper would leave the separate shared path open.
+The updated DMA broker can seal its software queue and account for
+requests. Its emergency hardware cutoff requires an independently owned
+remapper or configuration authority. Neither is part of this test.
+
+Before another boot, identify a specific mechanism that can exclude
+external writes to one of these destinations while leaving AHCI running.
+For any candidate record the initiators, address aliases, lock lifetime,
+pending-write completion and path for reporting loss. Test those limits
+against the matrix. A missing path is decisive even if all other routes
+are covered. A useful read-only boot would check the actual configuration
+of that mechanism against a prediction. Another pair of identical EFI
+and kernel wake readings would leave every missing guarantee open.
