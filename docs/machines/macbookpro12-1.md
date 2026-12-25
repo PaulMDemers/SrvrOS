@@ -7190,3 +7190,48 @@ From the same directory after return, run `python3 -IB collect.py`,
 and `python3 -IB compare-connector.py` in sequence. Preserve incomplete
 collections and run `python3 -IB check-installed.py` for recovery checks.
 No observation here authorizes driver detachment or graphics writes.
+
+#### 2026-12-25 · Active panel connector resolved on the Pro
+
+Native release `31e3c0c28f2d1ae3` from `19e04d1b8` completed session
+`000663709a51cfb0-00`. Both EFI passes agreed. Boot, session and exit
+decoded identically. Excluding the connector record, the entire survey
+matched the previous Pro release `f2dc3892a15e3f4d`.
+
+| Observed role | Loaded image in this boot | Evidence |
+| --- | --- | --- |
+| GPU PCI driver at 00:02.0 | 4 · Broadwell EG2 | PCI I/O BY_DRIVER |
+| Agent for the selected EG2 child | 4 · Broadwell EG2 | Child record resolved through Driver Binding |
+| Private EG2 driver on the GPU | 2 · CoreEG2 | Same loaded image as the three methods of GOP 2 |
+| Driver on the selected child's connector | 2 · CoreEG2 | Distinct binding from the private EG2 driver |
+| Agent for the active GOP under the connector | 2 · CoreEG2 | Same handle as the connector driver |
+| Driver client of GOP 2 | 3 · GopConsole | GOP BY_DRIVER |
+
+The connector had three open records, one driver and one child. That
+child was the active non-console GOP. The private driver, selected EG2
+child agent and connector driver used three distinct handles. The two
+CoreEG2 bindings resolved to the same loaded instance. The selected
+child agent and the GPU PCI manager shared a loaded image. This report
+does not compare the latter two binding handles directly.
+
+All 4,123 inspection mappings closed, all 27 PCI opens were released
+and grants stayed at zero. Display and GGTT fingerprints matched across
+the handoff and the previous trial. Both SSD samples retained running
+command and receive engines, VT-d translation stayed off and Wi-Fi
+remained fenced. Ubuntu and the kernel agreed on 26 PCI devices.
+The only EFI-only address was again 00:16.1 with an all-ones ID.
+The USB return guards passed, all 573 prior non-index files matched,
+the one-shot cleared and Ubuntu, Home and recovery verified.
+
+The evidence directory is
+`hardware-macbookpro12-1/efi-connector-3b74e8eb7`. Replay with
+`python3 -IB compare-connector.py`. See `connector-comparison.json`,
+`return.json` and `comparison.json`.
+
+The result establishes the pre-exit driver relationships only. The
+[Air7,2 firmware review](macbookair7-2-current.md) describes multiple
+CoreEG2 bindings and a conditional Broadwell panel callback at EFI exit.
+Check the Pro's own firmware evidence for exit callbacks and teardown
+scope before considering a takeover. A separate binding alone cannot
+prove independent shutdown, continuous exclusion or GPU completion.
+Keep the inherited display attached and native mapping writes blocked.
