@@ -13,6 +13,7 @@
 #include <srvros/desk_log.h>
 #include <wayland-server.h>
 #include "xdg-server.h"
+#include "cursor-server.h"
 #include "keyboard.h"
 
 typedef struct wl_resource Resource;
@@ -60,13 +61,13 @@ static void clear_resource(Resource *r) {
     if (ref) *ref = NULL;
 }
 
-static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
-                        const void *impl, Resource **ref) {
+static Resource *create_version(Client *c, uint32_t id, int version, const struct wl_interface *type,
+                                const void *impl, Resource **ref) {
     if (ref && *ref) {
         wl_client_post_implementation_error(c, "only one %s supported", type->name);
         return NULL;
     }
-    Resource *r = wl_resource_create(c, type, 1, id);
+    Resource *r = wl_resource_create(c, type, version, id);
     if (!r) {
         wl_client_post_no_memory(c);
         return NULL;
@@ -74,6 +75,11 @@ static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
     if (ref) *ref = r;
     wl_resource_set_implementation(r, impl, ref, clear_resource);
     return r;
+}
+
+static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
+                        const void *impl, Resource **ref) {
+    return create_version(c, id, 1, type, impl, ref);
 }
 
 static void destroy(Client *c, Resource *r) {
@@ -87,6 +93,12 @@ static void detach(struct wl_listener *listener, void *data) {
 }
 
 static void attach(Client *c, Resource *r, Resource *buffer, int32_t x, int32_t y) {
+    /* Qt drops the xdg role, unmaps with a null attachment, then destroys
+     * the wl_surface. Only accept that sequence for the retiring window. */
+    if (!buffer && !x && !y && host.opened && !host.top && !host.xdg) {
+        if (host.attachment) detach(&host.destroyed, NULL);
+        return;
+    }
     if (!buffer || x || y || !wl_shm_buffer_get(buffer)) {
         wl_client_post_implementation_error(c, "expected an unshifted shm buffer");
         return;
@@ -125,6 +137,7 @@ static void ack(Client *c, Resource *r, uint32_t serial) {
 }
 
 static void commit(Client *c, Resource *r) {
+    if (host.opened && !host.top && !host.xdg && !host.attachment && !host.frame) return;
     if (!host.top || !host.xdg || (!host.configured && host.attachment)) {
         wl_client_post_implementation_error(c, "expected configured xdg_toplevel");
         return;
@@ -177,7 +190,20 @@ static void commit(Client *c, Resource *r) {
     }
 }
 
+/* Opaque regions are an optimization. We always copy the whole surface.
+ * Do not accept input regions, which would change hit testing. */
+static void region_rect(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
+static void opaque(Client *c, Resource *r, Resource *region) {}
+
+static void region(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_region_interface impl = {
+        .destroy = destroy, .add = region_rect, .subtract = region_rect
+    };
+    create(c, id, &wl_region_interface, &impl, NULL);
+}
+
 static const struct wl_surface_interface surface_impl = {
+    .set_opaque_region = opaque,
     .destroy = destroy, .attach = attach, .commit = commit, .damage = damage, .frame = frame
 };
 
@@ -198,7 +224,15 @@ static void app_id(Client *c, Resource *r, const char *value) {
     /* Desktop identity comes from the native bundle. */
 }
 
+/* The native window manager owns sizing. Qt sends advisory bounds even
+ * for a resizable window with no maximum. */
+static void size_hint(Client *c, Resource *r, int32_t width, int32_t height) {
+    if (width < 0 || height < 0)
+        wl_resource_post_error(r, XDG_TOPLEVEL_ERROR_INVALID_SIZE, "negative size hint");
+}
+
 static const struct xdg_toplevel_interface top_impl = {
+    .set_min_size = size_hint, .set_max_size = size_hint,
     .destroy = destroy, .set_title = title, .set_app_id = app_id
 };
 
@@ -206,7 +240,15 @@ static void toplevel(Client *c, Resource *r, uint32_t id) {
     create(c, id, &xdg_toplevel_interface, &top_impl, &host.top);
 }
 
+static void geometry(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0)
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "invalid window geometry");
+    else if (x || y)
+        wl_client_post_implementation_error(c, "window margins unsupported");
+}
+
 static const struct xdg_surface_interface xdg_impl = {
+    .set_window_geometry = geometry,
     .destroy = destroy, .get_toplevel = toplevel, .ack_configure = ack
 };
 
@@ -224,7 +266,7 @@ static void cursor(Client *c, Resource *r, uint32_t serial, Resource *s, int32_t
 
 static void pointer(Client *c, Resource *r, uint32_t id) {
     static const struct wl_pointer_interface impl = {.set_cursor = cursor};
-    create(c, id, &wl_pointer_interface, &impl, &host.pointer);
+    create_version(c, id, wl_resource_get_version(r), &wl_pointer_interface, &impl, &host.pointer);
 }
 
 static void modifiers(void) {
@@ -249,11 +291,17 @@ static void keyboard_focus(int focus) {
 
 static void keyboard(Client *c, Resource *r, uint32_t id) {
     static const struct wl_keyboard_interface impl = {.release = destroy};
-    Resource *device = create(c, id, &wl_keyboard_interface, &impl, &host.keyboard);
+    Resource *device = create_version(c, id, wl_resource_get_version(r), &wl_keyboard_interface, &impl, &host.keyboard);
     if (!device) return;
     /* Each client gets a private, immediately unlinked file. libwayland
      * duplicates the descriptor while queuing the NUL-terminated map. */
-    char name[] = "/fat/tmp/keymap-XXXXXX";
+    char name[256];
+    const char *tmp = getenv("TMPDIR");
+    int length = snprintf(name, sizeof(name), "%s/keymap-XXXXXX", tmp ? tmp : "/fat/tmp");
+    if (length < 0 || (size_t)length >= sizeof(name)) {
+        wl_client_post_implementation_error(c, "keymap path too long");
+        return;
+    }
     int fd = mkostemp(name, O_CLOEXEC);
     if (fd < 0 || unlink(name)) goto failed;
     for (size_t offset = 0; offset < sizeof(us_keymap); ) {
@@ -303,17 +351,43 @@ static void keyboard_input(const struct desk_packet *packet) {
     if (changed && modifier) modifiers();
 }
 
+/* Keep the desktop pointer. A shape request needs no cursor buffer or
+ * additional surface. All valid v1 shapes resolve to the native arrow. */
+static void set_shape(Client *c, Resource *r, uint32_t serial, uint32_t shape) {
+    if (shape < WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT ||
+        shape > WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ZOOM_OUT)
+        wl_resource_post_error(r, WP_CURSOR_SHAPE_DEVICE_V1_ERROR_INVALID_SHAPE, "invalid cursor shape");
+}
+
+static void shape_pointer(Client *c, Resource *r, uint32_t id, Resource *device) {
+    static const struct wp_cursor_shape_device_v1_interface impl = {
+        .destroy = destroy, .set_shape = set_shape
+    };
+    if (!device || device != host.pointer) {
+        wl_client_post_implementation_error(c, "unknown pointer");
+        return;
+    }
+    create(c, id, &wp_cursor_shape_device_v1_interface, &impl, NULL);
+}
+
 static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
-    static const struct wl_compositor_interface compositor = {.create_surface = surface};
+    static const struct wl_compositor_interface compositor = {.create_surface = surface, .create_region = region};
     static const struct xdg_wm_base_interface wm = {.destroy = destroy, .get_xdg_surface = role};
     static const struct wl_seat_interface seat = {.get_pointer = pointer, .get_keyboard = keyboard};
-    if (data == &wl_compositor_interface)
+    static const struct wp_cursor_shape_manager_v1_interface shapes = {
+        .destroy = destroy, .get_pointer = shape_pointer
+    };
+    if (data == &wp_cursor_shape_manager_v1_interface)
+        create(c, id, data, &shapes, NULL);
+    else if (data == &wl_compositor_interface)
         create(c, id, data, &compositor, NULL);
     else if (data == &xdg_wm_base_interface)
         create(c, id, data, &wm, NULL);
     else {
-        Resource *r = create(c, id, data, &seat, NULL);
-        if (r) wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+        Resource *r = create_version(c, id, version, data, &seat, NULL);
+        if (!r) return;
+        if (version >= WL_SEAT_NAME_SINCE_VERSION) wl_seat_send_name(r, "seat0");
+        wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
     }
 }
 
@@ -426,10 +500,12 @@ static int start_client(const char *path) {
 
 static int run(const char *path) {
     const struct wl_interface *globals[] = {
-        &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface
+        &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface, &wp_cursor_shape_manager_v1_interface
     };
-    for (unsigned i = 0; i < sizeof(globals)/sizeof(*globals); i++)
-        if (!wl_global_create(host.display, globals[i], 1, (void *)globals[i], bind_global)) return -1;
+    for (unsigned i = 0; i < sizeof(globals)/sizeof(*globals); i++) {
+        int version = globals[i] == &wl_seat_interface ? 2 : 1;
+        if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
+    }
     if (wl_display_init_shm(host.display) || start_client(path)) return -1;
     struct wl_event_loop *loop = wl_display_get_event_loop(host.display);
     while (!host.done) {

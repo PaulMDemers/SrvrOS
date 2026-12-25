@@ -24,6 +24,18 @@ OUT = ROOT / 'build/review/wayland'
 BUILD = ROOT / 'build/wayland'
 
 
+def check_retirements(output):
+    # Serial writes are preemptible. Only splice out complete, recognized
+    # client messages interrupting a retirement line. Keep the required
+    # deskd text, exact PID and ordering checks even for split records.
+    message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
+    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
+    exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
+    if len(exits) != 3 or len(set(exits)) != 3 or retired != exits:
+        raise RuntimeError('Missing compositor retirement or clean process exit')
+
+
 def compile_guests(tmp):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
@@ -267,9 +279,15 @@ def main():
                 wait(b'wayland: child reaped status=0')
                 wait(b'deskd: child-exit')
                 exit_desktop()
-                opened = re.findall(rb'deskd: opened pid=(\d+)', output)
+                # Text starts writing timing records while deskd is still
+                # logging its open. Check both launches and each window's
+                # admission independently of an interleaved second open line.
+                launched = re.findall(rb'desktop-launch: app=\d+ pid=(\d+) ', output)
+                opened = re.findall(rb'deskd: opened pid=(\d+) window=0 ', output)
+                adopted = re.findall(rb'app-timing: pid=(\d+) role=2 window=1 stage=canvas-adopt edge=end', output)
                 exited = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
-                if len(set(opened)) != 2 or exited != opened[::-1]:
+                if (len(launched) != 2 or len(set(launched)) != 2 or opened != launched[:1]
+                        or launched[1] not in adopted or exited != launched[::-1]):
                     raise RuntimeError('Missing independent native window lifetimes')
 
                 serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Weston.app\n')
@@ -289,10 +307,7 @@ def main():
                 wait(b'deskd: child-exit')
                 wait(b'status=0 ')
                 exit_desktop()
-                retired = re.findall(rb'deskd: retired pid=(\d+)', output)
-                exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
-                if len(exits) != 3 or retired != exits:
-                    raise RuntimeError('Missing compositor retirement or clean process exit')
+                check_retirements(output)
             except Exception:
                 if qmp and process.poll() is None:
                     shot('failure')

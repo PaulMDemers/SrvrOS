@@ -9,6 +9,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg-client.h"
+#include "cursor-client.h"
 #include "text.h"
 
 static struct wl_compositor *compositor;
@@ -17,6 +18,8 @@ static struct xdg_wm_base *wm;
 static struct wl_surface *surface;
 static struct xdg_toplevel *top;
 static struct wl_pointer *pointer;
+static struct wp_cursor_shape_manager_v1 *cursor_manager;
+static struct wp_cursor_shape_device_v1 *cursor_device;
 static int width, height, night, dirty, configured, done, busy, waiting;
 static uint8_t *mapping;
 static size_t length;
@@ -106,13 +109,22 @@ static void size(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct w
 
 static void configure(void *d, struct xdg_surface *s, uint32_t serial) {
     xdg_surface_ack_configure(s, serial);
+    xdg_surface_set_window_geometry(s, 0, 0, width, height);
+    struct wl_region *region = wl_compositor_create_region(compositor);
+    wl_region_add(region, 0, 0, width, height);
+    wl_surface_set_opaque_region(surface, region);
+    wl_region_destroy(region);
     configured = dirty = 1;
 }
 
 static void close_window(void *d, struct xdg_toplevel *t) { done = 1; }
 static void ping(void *d, struct xdg_wm_base *w, uint32_t serial) { xdg_wm_base_pong(w, serial); }
 static void enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w,
-                  wl_fixed_t x, wl_fixed_t y) {}
+                  wl_fixed_t x, wl_fixed_t y) {
+    if (!cursor_device)
+        cursor_device = wp_cursor_shape_manager_v1_get_pointer(cursor_manager, p);
+    wp_cursor_shape_device_v1_set_shape(cursor_device, s, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+}
 static void leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w) {}
 static void motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {}
 static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t delta) {}
@@ -125,9 +137,10 @@ static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32
 
 static struct wl_keyboard *keyboard;
 static struct xkb_state *keys;
-static int focused;
+static int focused, named_seat;
 
 static void keymap(void *data, struct wl_keyboard *device, uint32_t format, int fd, uint32_t size) {
+    if (!named_seat) fail("missing seat name");
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || !size || size > 1024 * 1024) fail("keymap format");
     char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
@@ -252,8 +265,13 @@ static void capabilities(void *d, struct wl_seat *seat, uint32_t caps) {
     }
 }
 
+static void seat_name(void *d, struct wl_seat *seat, const char *name) {
+    if (strcmp(name, "seat0")) fail("seat name");
+    named_seat = 1;
+}
+
 static void global(void *d, struct wl_registry *r, uint32_t id, const char *name, uint32_t version) {
-    static const struct wl_seat_listener seats = {.capabilities = capabilities};
+    static const struct wl_seat_listener seats = {.capabilities = capabilities, .name = seat_name};
     static const struct xdg_wm_base_listener shell = {.ping = ping};
     if (!strcmp(name, "wl_compositor"))
         compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
@@ -262,8 +280,11 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *name
     else if (!strcmp(name, "xdg_wm_base")) {
         wm = wl_registry_bind(r, id, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(wm, &shell, NULL);
+    } else if (!strcmp(name, "wp_cursor_shape_manager_v1")) {
+        cursor_manager = wl_registry_bind(r, id, &wp_cursor_shape_manager_v1_interface, 1);
     } else if (!strcmp(name, "wl_seat")) {
-        struct wl_seat *seat = wl_registry_bind(r, id, &wl_seat_interface, 1);
+        if (version < 2) fail("seat version");
+        struct wl_seat *seat = wl_registry_bind(r, id, &wl_seat_interface, 2);
         wl_seat_add_listener(seat, &seats, NULL);
     }
 }
@@ -279,12 +300,14 @@ int main(void) {
     if (!display) fail("connect");
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &globals, NULL);
-    if (wl_display_roundtrip(display) < 0 || !wm || !compositor || !shm) fail("registry");
+    if (wl_display_roundtrip(display) < 0 || !wm || !compositor || !shm || !cursor_manager) fail("registry");
     surface = wl_compositor_create_surface(compositor);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm, surface);
     xdg_surface_add_listener(xdg, &surface_events, NULL);
     top = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(top, &top_events, NULL);
+    xdg_toplevel_set_min_size(top, 0, 0);
+    xdg_toplevel_set_max_size(top, 0, 0);
     xdg_toplevel_set_title(top, title);
     wl_surface_commit(surface);
     while (!done) {
@@ -293,10 +316,14 @@ int main(void) {
     }
     xkb_state_unref(keys);
     if (keyboard) wl_keyboard_destroy(keyboard);
+    if (cursor_device) wp_cursor_shape_device_v1_destroy(cursor_device);
+    wp_cursor_shape_manager_v1_destroy(cursor_manager);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(xdg);
+    wl_surface_attach(surface, NULL, 0, 0);
+    wl_surface_commit(surface);
     wl_surface_destroy(surface);
-    wl_display_flush(display);
+    if (wl_display_roundtrip(display) < 0) fail("surface teardown");
     wl_display_disconnect(display);
     text_finish();
     fprintf(stderr, "wldemo: closed\n");
