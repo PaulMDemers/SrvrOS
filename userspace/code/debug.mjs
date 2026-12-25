@@ -2,8 +2,8 @@
 // until displaying them. Only evaluate expressions on explicit user requests.
 import { createRequire, SourceMap } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { basename, dirname, resolve, sep } from 'node:path'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, relative, resolve, sep } from 'node:path'
+import { readFileSync, realpathSync, statSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 
 export function projectFile (project, origin, url) {
   if (!url.startsWith(origin + '/')) return
@@ -119,14 +119,63 @@ export function variables (descriptors) {
   }))
 }
 
+const exceptionModes = ['none', 'uncaught', 'all']
+const validExpression = text => typeof text === 'string' && text.trim() && text.length <= 512 && !/[\x00-\x1f]/.test(text)
+
+// The editor owns this file on the workspace disk. Never import executable
+// conditions from project directories or persist inspector-only source URLs.
+export function debugSettings (path, root, roots) {
+  const state = { points: new Map(), watches: [], exceptions: 'none' }
+  const local = file => roots.some(dir => file.startsWith(dir + sep)) && file.startsWith(root + sep)
+  try {
+    if (realpathSync(path) !== path || statSync(path).size > 1024 * 1024) throw new Error('Invalid debugger settings')
+    const data = JSON.parse(readFileSync(path, 'utf8'))
+    if (data.version !== 1 || !Array.isArray(data.points) || !Array.isArray(data.watches) ||
+        !exceptionModes.includes(data.exceptions)) throw new Error('Unknown debugger settings')
+    state.exceptions = data.exceptions
+    state.watches = [...new Set(data.watches.filter(validExpression))].slice(0, 16)
+    for (const item of data.points) {
+      if (typeof item?.file !== 'string') continue
+      const { kind, line, expression } = item
+      const file = resolve(root, item.file)
+      if (!local(file) || relative(root, file) !== item.file || !Number.isSafeInteger(line) || line < 0) continue
+      if (kind !== 'Breakpoint' && (!['Condition', 'Logpoint'].includes(kind) || !validExpression(expression))) continue
+      try { if (realpathSync(file) !== file || !statSync(file).isFile()) continue } catch { continue }
+      if (!state.points.has(file)) state.points.set(file, new Map())
+      state.points.get(file).set(line, kind === 'Breakpoint' ? { kind } : { kind, expression })
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      state.error = 'Cannot load debugger settings: ' + error.message
+      return state
+    }
+  }
+  state.save = () => {
+    const points = []
+    for (const [file, lines] of state.points) {
+      if (!local(file)) continue
+      for (const [line, point] of lines) points.push({ file: relative(root, file), line, ...point })
+    }
+    const data = JSON.stringify({ version: 1, points, watches: state.watches, exceptions: state.exceptions })
+    if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Debugger settings too large')
+    const temp = mkdtempSync(path + '-')
+    try {
+      writeFileSync(temp + '/settings', data, { mode: 0o600 })
+      renameSync(temp + '/settings', path)
+    } finally { rmSync(temp, { recursive: true, force: true }) }
+  }
+  return state
+}
+
 export class Debugger {
-  constructor (change, locate) {
+  constructor (change, locate, settings = { points: new Map(), watches: [], exceptions: 'none' }) {
     this.change = change
     this.locate = locate
     this.loading = new Set()
     this.workers = new Map()
     this.current = this
-    this.points = new Map()
+    this.settings = settings
+    this.points = settings.points
     this.scripts = new Map()
     this.pending = new Map()
     this.next = 0
@@ -153,25 +202,59 @@ export class Debugger {
     this.change((point?.kind || 'Removed') + ' ' + basename(file) + ':' + (line + 1))
     this.sync(file)
     for (const worker of this.workers.values()) worker.sync(file)
+    if (!file.startsWith('remote:/')) this.persist()
+  }
+
+  persist () {
+    if (this.settings.error) return this.change(this.settings.error)
+    try { this.settings.save?.() } catch (error) { this.change('Debugger settings unsaved: ' + error.message) }
+  }
+
+  async cycleExceptions () {
+    const state = exceptionModes[(exceptionModes.indexOf(this.settings.exceptions) + 1) % exceptionModes.length]
+    this.settings.exceptions = state
+    await Promise.all([this, ...this.workers.values()].filter(thread => thread.ws?.readyState === 1)
+      .map(thread => thread.call('Debugger.setPauseOnExceptions', { state })))
+    this.change('Exceptions ' + state)
+    this.persist()
+  }
+
+  async setWatch (index, text) {
+    const watches = this.settings.watches
+    if (text && (!validExpression(text) || watches.some((item, i) => item === text && i !== index))) {
+      return this.change('Invalid or duplicate watch')
+    }
+    if (text && index >= 16) return this.change('Maximum 16 watches')
+    watches.splice(index, 1, ...(text ? [text] : []))
+    this.change('Watches ' + watches.length)
+    this.persist()
+    await Promise.all([this, ...this.workers.values()].filter(thread => thread.pause?.frame)
+      .map(thread => thread.frame(thread.pause.index, false)))
+  }
+
+  async inspect (callFrameId, expression) {
+    const { result, exceptionDetails } = await this.call('Debugger.evaluateOnCallFrame', {
+      callFrameId, expression: '(' + expression + '\n)', silent: true,
+      throwOnSideEffect: true, timeout: 1000
+    })
+    if (exceptionDetails) {
+      const reason = exceptionDetails.exception?.description || exceptionDetails.text
+      return { error: reason.split('\n')[0].slice(0, 140) }
+    }
+    const value = result.subtype === 'null' ? 'null' : result.type === 'string'
+      ? JSON.stringify(result.value) : String(result.unserializableValue ?? result.description ?? result.value ?? result.type)
+    return { value: value.slice(0, 200), id: result.objectId }
   }
 
   async evaluate (expression) {
     const { pause, epoch } = this
     const callFrameId = pause?.frame?.callFrameId
     if (!callFrameId) throw new Error('Select a paused project frame')
-    const { result, exceptionDetails } = await this.call('Debugger.evaluateOnCallFrame', {
-      callFrameId, expression: '(' + expression + '\n)', silent: true,
-      throwOnSideEffect: true, timeout: 1000
-    })
+    const { value, id, error } = await this.inspect(callFrameId, expression)
     if (epoch !== this.epoch || pause !== this.pause) return
-    if (exceptionDetails) {
-      const reason = exceptionDetails.exception?.description || exceptionDetails.text
-      return this.change('Evaluation failed ' + reason.split('\n')[0].slice(0, 140))
-    }
-    const value = result.subtype === 'null' ? 'null' : result.type === 'string'
-      ? JSON.stringify(result.value) : String(result.unserializableValue ?? result.description ?? result.value ?? result.type)
+    if (error) return this.change('Evaluation failed ' + error)
     if (pause.evaluated) pause.vars.splice(0, 1 + (pause.vars[0].children || 0))
-    pause.vars.unshift({ name: expression, value: value.slice(0, 200), id: result.objectId })
+    pause.vars.unshift({ name: expression, value, id })
     pause.evaluated = true
     pause.selected = 0
     this.change('Result ' + value.slice(0, 140))
@@ -269,6 +352,7 @@ export class Debugger {
     worker.parent = this
     worker.label = 'Worker ' + workerInfo.workerId
     worker.project = this.project
+    worker.settings = this.settings
     worker.points = this.points
     worker.target = this.target
     worker.test = this.test
@@ -286,6 +370,7 @@ export class Debugger {
     }
     try {
       await worker.call('Debugger.enable')
+      if (this.settings.exceptions !== 'none') await worker.call('Debugger.setPauseOnExceptions', { state: this.settings.exceptions })
       await worker.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
       await worker.prepareImports()
       if (waitingForDebugger) await worker.call('Runtime.runIfWaitingForDebugger')
@@ -328,6 +413,7 @@ export class Debugger {
     ws.onopen = async () => {
       try {
         await this.call('Debugger.enable')
+        if (this.settings.exceptions !== 'none') await this.call('Debugger.setPauseOnExceptions', { state: this.settings.exceptions })
         if (target) {
           await this.call('NodeRuntime.notifyWhenWaitingForDisconnect', { enabled: true })
           await this.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
@@ -504,7 +590,9 @@ export class Debugger {
       }
       // TypeScript may emit an unmapped CommonJS prologue before the
       // first import. Step through it, stopping at the first real mapping.
-      if (!frames.length && this.entrySteps && params.callFrames.length) {
+      const exception = ['exception', 'promiseRejection'].includes(params.reason)
+        ? String(params.data?.description ?? params.data?.value ?? params.reason).split('\n')[0].slice(0, 160) : undefined
+      if (!exception && !frames.length && this.entrySteps && params.callFrames.length) {
         const entry = this.scripts.get(this.target.doc.path)
         if (entry && entry.scriptId === params.callFrames[0].location.scriptId) {
           this.entrySteps--
@@ -515,10 +603,10 @@ export class Debugger {
       if (!frames.length) {
         const root = this.parent || this
         root.current = this
-        this.pause = { frames, vars: [], index: 0 }
+        this.pause = { frames, vars: [], index: 0, exception }
         return this.change('Paused outside project. Ctrl R to resume')
       }
-      this.pause = { frames, vars: [], index: 0 }
+      this.pause = { frames, vars: [], index: 0, exception }
       await this.frame(0)
     }
   }
@@ -528,23 +616,37 @@ export class Debugger {
     return variables(result)
   }
 
-  async frame (index) {
+  async frame (index, focus = true) {
     const epoch = ++this.epoch
     const pause = this.pause
     const frame = pause.frames[index]
     Object.assign(pause, { index, frame, vars: [], selected: 0, evaluated: false })
-    if (!this.parent) this.current = this
-    this.locate(frame)
+    if (focus) {
+      if (!this.parent) this.current = this
+      this.locate(frame)
+    }
     const scopes = frame.scopes.filter(s => ['local', 'block', 'catch', 'closure', 'module'].includes(s.type)).slice(0, 5)
-    const lists = await Promise.all(scopes.map(s => this.properties(s.object.objectId)))
+    const [lists, watches] = await Promise.all([
+      Promise.all(scopes.map(s => this.properties(s.object.objectId))),
+      Promise.all(this.settings.watches.map(async name => {
+        try {
+          const item = await this.inspect(frame.callFrameId, name)
+          return { name, watch: true, value: item.error ?? item.value, id: item.id }
+        } catch (error) { return { name, watch: true, value: error.message } }
+      }))
+    ])
     if (epoch !== this.epoch) return
+    pause.vars.push(...watches)
     const seen = new Set()
     for (const list of lists) for (const item of list) {
       if (seen.has(item.name)) continue
       seen.add(item.name)
       pause.vars.push(item)
     }
-    this.change('Paused ' + basename(frame.file) + ':' + (frame.pos.line + 1))
+    if (pause.vars.length > watches.length) pause.selected = watches.length
+    if (!focus && (this.parent || this).current !== this) return
+    this.change('Paused ' + basename(frame.file) + ':' + (frame.pos.line + 1) +
+      (pause.exception ? ' Exception ' + pause.exception : ''))
   }
 
   async expand () {

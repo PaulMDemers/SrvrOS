@@ -20,7 +20,7 @@ function layout ({ width, height, docs, active, project }) {
   const start = Math.max(0, docs.indexOf(active) - count + 1)
   const tabs = docs.slice(start, start + count)
   const tabWidth = Math.min(204, Math.floor((width - side) / tabs.length))
-  return { side, tabs, tabWidth, visible: Math.floor((height - 186) / 26) }
+  return { side, tabs, tabWidth, visible: Math.floor((height - 216) / 26) }
 }
 
 export function view (ui) {
@@ -85,7 +85,8 @@ export function view (ui) {
       label(indent + 17, y, entry.name.slice(0, Math.floor((side - indent - 20) / 10)),
         active ? teal : entry.directory ? blue : ink)
     })
-    rect(12, h - 95, side - 24, 1, line)
+    rect(12, h - 123, side - 24, 1, line)
+    if (debug?.settings) label(15, h - 111, 'Ctrl X   Exceptions ' + debug.settings.exceptions, debug.settings.exceptions === 'none' ? dim : gold)
     label(15, h - 86, dev || 'F5   Start Vite', dev ? teal : dim)
     label(15, h - 61, 'F6   Next tab', dim)
   }
@@ -164,8 +165,8 @@ export function view (ui) {
     rect(0, top, w, 36, 0x233149)
     rect(split, top, 1, h - top, line)
     label(18, top + 7, 'CALL STACK   ' + paused.frames.length + (debug.target ? '    ' + (debug.label || 'Main') + '   Ctrl L' : ''), gold)
-    label(split + 16, top + 7, 'VARIABLES   ' + paused.vars.length, teal)
-    label(w - 207, top + 7, 'Enter   Inspect object', dim)
+    label(split + 16, top + 7, 'VARIABLES   ' + paused.vars.length + '     WATCH   ' + (debug.settings?.watches.length ?? 0), teal)
+    if (w > 900 && debug.settings) label(w - 240, top + 7, 'Ctrl X   Exceptions ' + debug.settings.exceptions, debug.settings.exceptions === 'none' ? dim : gold)
     if (!paused.frames.length) label(18, top + 45, 'Outside project code', dim)
     const start = Math.max(0, paused.index - rows + 1)
     paused.frames.slice(start, start + rows).forEach((frame, i) => {
@@ -180,12 +181,13 @@ export function view (ui) {
     paused.vars.slice(first, first + rows).forEach((item, i) => {
       const y = top + 42 + 22 * i
       if (paused.selected === first + i) rect(split + 1, y, w - split - 1, 22, 0x223652)
-      text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), blue)
+      text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), item.watch ? gold : blue)
       text(split + 230, y, item.value, item.id ? dim : teal)
     })
     rect(0, h - 34, w, 34, 0x654e24)
     label(16, h - 28, /^(Evaluation failed|Result |Debugger\.)/.test(status) ? status :
-      'Ctrl E   Evaluate     Ctrl R   Continue     Ctrl J   Step over     F11   Step into     Ctrl U   Step out     F12   Detach')
+      paused.exception ? 'Exception   ' + paused.exception :
+      'Ctrl E   Evaluate    Ctrl Shift E   Watch    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
   } else {
     const pane = ui.panel
     const { columns, rows, top } = geometry(w, h)
@@ -239,11 +241,13 @@ export function view (ui) {
   if (ui.expression) {
     const { kind, doc, line, text: input } = ui.expression
     const color = kind === 'Condition' ? gold : teal
-    const hint = kind === 'Evaluate' ? 'Selected frame' : 'Tab   Condition / Logpoint'
+    const hint = kind === 'Evaluate' ? 'Tab   Watch' : kind === 'Watch' ? 'Up / Down   Browse     Del   Remove' : 'Tab   Condition / Logpoint'
+    const title = kind === 'Watch' ? 'Watch   ' + (ui.expression.index === debug.settings.watches.length ? 'New' : ui.expression.index + 1)
+      : kind + '   ' + doc.base.slice(-22) + ':' + (line + 1)
     rect(0, h - 82, w, 82, 0x18273e)
     rect(0, h - 82, w, 2, color)
-    label(16, h - 72, kind + '   ' + doc.base.slice(-22) + ':' + (line + 1), color)
-    label(w - 365, h - 72, hint + '     Enter   Apply     Esc   Cancel', dim)
+    label(16, h - 72, title, color)
+    label(Math.max(185, w - 555), h - 72, hint + '     Enter   Apply     Esc   Cancel', dim)
     rect(12, h - 41, w - 24, 32, panel)
     text(20, h - 37, '> ' + input.slice(-Math.floor((w - 80) / 10)) + '|')
   }

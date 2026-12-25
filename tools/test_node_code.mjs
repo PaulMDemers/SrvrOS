@@ -497,3 +497,84 @@ test('evaluate targets the selected caller and drops replies after resume', asyn
   await pending
   assert.equal(updates.at(-1), 'Debug running')
 })
+
+test('debug settings restore local points, watches and exception mode across launches', async t => {
+  const { Debugger, debugSettings } = await import('../userspace/code/debug.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-state-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const project = join(root, 'shop')
+  mkdirSync(project)
+  const file = join(project, 'order.ts')
+  const path = join(root, 'debug-state.json')
+  writeFileSync(file, 'price()')
+  const open = () => new Debugger(() => {}, () => {}, debugSettings(path, root, [project]))
+  const first = open()
+  first.toggle(file, 0)
+  first.setPoint(file, 1, { kind: 'Condition', expression: 'units > 3' })
+  first.setPoint(file, 2, { kind: 'Logpoint', expression: 'units * rate' })
+  first.toggle('remote:/report.ts', 1)
+  first.toggle(join(root, 'other.ts'), 2)
+  await first.setWatch(0, 'total')
+  await first.cycleExceptions()
+  const second = open()
+  assert.deepEqual([...second.points.keys()], [file])
+  assert.deepEqual(second.points.get(file), first.points.get(file))
+  assert.deepEqual(second.settings.watches, ['total'])
+  assert.equal(second.settings.exceptions, 'uncaught')
+  second.toggle(file, 0)
+  await second.setWatch(0, 'units')
+  assert.deepEqual(open().settings.watches, ['units'])
+  await second.setWatch(0, '')
+  assert.deepEqual(open().settings.watches, [])
+  assert.equal(open().has(file, 0), false)
+  rmSync(file)
+  symlinkSync(path, file)
+  assert.equal(open().points.size, 0)
+  writeFileSync(path, '{bad')
+  const invalid = open()
+  invalid.toggle(file, 1)
+  assert.match(invalid.settings.error, /Cannot load/)
+  assert.equal(readFileSync(path, 'utf8'), '{bad')
+})
+
+test('watches follow the frame and isolate unavailable bindings without hiding locals', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  await debug.setWatch(0, 'units')
+  await debug.setWatch(1, 'missing')
+  debug.call = async (method, params) => {
+    if (method === 'Runtime.getProperties') return { result: [{ name: 'local', value: { type: 'number', value: 12 } }] }
+    assert.equal(method, 'Debugger.evaluateOnCallFrame')
+    assert(params.throwOnSideEffect)
+    if (params.expression.includes('missing')) return { exceptionDetails: { text: 'ReferenceError' } }
+    return { result: { type: 'number', value: params.callFrameId === 'a' ? 1 : 2 } }
+  }
+  const frame = callFrameId => ({ callFrameId, file: 'a.js', pos: { line: 1 },
+    scopes: [{ type: 'local', object: { objectId: 'local' } }] })
+  debug.pause = { frames: [frame('a'), frame('b')] }
+  await debug.frame(0)
+  assert.deepEqual(debug.pause.vars.map(item => item.value), ['1', 'ReferenceError', '12'])
+  await debug.frame(1)
+  assert.equal(debug.pause.vars[0].value, '2')
+  await debug.setWatch(1, '')
+  assert.deepEqual(debug.pause.vars.map(item => item.value), ['2', '12'])
+})
+
+test('exception filters reach active workers and unmapped promise rejections stay paused', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const states = []
+  debug.ws = { readyState: 1 }
+  debug.call = async (method, { state }) => {
+    assert.equal(method, 'Debugger.setPauseOnExceptions')
+    states.push(state)
+  }
+  debug.workers.set('1', { ws: debug.ws, call: debug.call })
+  for (let i = 0; i < 3; i++) await debug.cycleExceptions()
+  assert.deepEqual(states, ['uncaught', 'uncaught', 'all', 'all', 'none', 'none'])
+  debug.entrySteps = 4
+  await debug.message({ method: 'Debugger.paused', params: {
+    reason: 'promiseRejection', data: { description: 'Error: rejected\n stack' }, callFrames: [{ location: {} }]
+  } })
+  assert.equal(debug.pause.exception, 'Error: rejected')
+})

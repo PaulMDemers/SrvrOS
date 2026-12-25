@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
 import { NodeSession, workspaceRoot } from './node-session.mjs'
-import { Debugger } from './debug.mjs'
+import { Debugger, debugSettings } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
 
@@ -134,6 +134,9 @@ let timer
 let generation = 0
 
 let nodeSession
+const settings = debugSettings(join(import.meta.dirname, 'debug-state.json'), process.cwd(), roots)
+if (settings.error) console.error(settings.error)
+if (trace) console.error('Debug settings', settings.points.size, settings.watches.length, settings.exceptions)
 const debug = ui.debug = new Debugger(status => {
   ui.debug = debug.current
   if (ui.expression && (ui.expression.doc !== ui.active ||
@@ -150,7 +153,7 @@ const debug = ui.debug = new Debugger(status => {
   const doc = openFile(frame.file)
   doc.cursor = doc.offset(frame.pos)
   activate(doc, 'Reading variables...')
-})
+}, settings)
 
 function paint (status) {
   if (status !== undefined) ui.status = status
@@ -462,13 +465,26 @@ function expressionKey (input, usage, char, ctrl) {
     const expression = input.text.trim()
     if (!expression) return
     ui.expression = null
+    if (input.kind === 'Watch') return debug.setWatch(input.index, expression).catch(report)
     if (input.kind === 'Evaluate') {
       if (input.frame !== debug.current.pause?.frame) return paint('Frame changed')
       return debug.current.evaluate(expression).catch(report)
     }
     return debug.setPoint(input.doc.path, input.line, { kind: input.kind, expression })
   }
-  if (usage === 43 && input.kind !== 'Evaluate') input.kind = input.kind === 'Condition' ? 'Logpoint' : 'Condition'
+  if (input.kind === 'Watch' && (usage === 81 || usage === 82)) {
+    const size = settings.watches.length + 1
+    input.index = (input.index + (usage === 81 ? 1 : -1) + size) % size
+    input.text = settings.watches[input.index] || ''
+  } else if (input.kind === 'Watch' && usage === 76 && input.index < settings.watches.length) {
+    ui.expression = null
+    return debug.setWatch(input.index, '').catch(report)
+  } else if (usage === 43) {
+    if (input.kind === 'Evaluate') input.kind = 'Watch'
+    else if (input.kind === 'Watch') {
+      if (input.frame) input.kind = 'Evaluate'
+    } else input.kind = input.kind === 'Condition' ? 'Logpoint' : 'Condition'
+  }
   else if (ctrl && usage === 24) input.text = ''
   else if (usage === 42) input.text = input.text.slice(0, -1)
   else if (!ctrl && char && input.text.length < 512) input.text += char
@@ -494,15 +510,17 @@ function key (usage, code, modifiers) {
   }
   confirmExit = false
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
-  if (ctrl && (usage === 23 || usage === 8)) {
+  const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
+  if (ctrl && !terminalInput && usage === 27) return debug.cycleExceptions().catch(report)
+  if (ctrl && !terminalInput && (usage === 23 || usage === 8)) {
     const frame = debug.current.pause?.frame
-    const evaluate = usage === 8
-    if (evaluate && !frame) return paint('Select a paused project frame')
+    const inspect = usage === 8
     const line = doc.position().line
     const point = debug.point(doc.path, line)
     ui.popup = ui.search = null
-    ui.expression = { doc, line, frame, kind: evaluate ? 'Evaluate' : point?.expression ? point.kind : 'Condition',
-      text: evaluate ? '' : point?.expression || '' }
+    const kind = inspect ? (frame && !(modifiers & 0x22) ? 'Evaluate' : 'Watch') : point?.expression ? point.kind : 'Condition'
+    ui.expression = { doc, line, frame, kind, index: settings.watches.length,
+      text: inspect ? '' : point?.expression || '' }
     return paint('Enter expression')
   }
   if (ctrl && usage === 18 && debug.target?.sources && !debug.current.pause) {

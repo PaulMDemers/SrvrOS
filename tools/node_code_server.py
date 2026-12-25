@@ -20,7 +20,8 @@ SOURCE = Path('tools/fixtures/node-debug')
 FILES = ('service.js', 'checkout.ts', 'worker.js')
 SHOP = Path('tools/fixtures/node-workspace')
 ENTRIES = ['shop/packages/pricing/src/price.ts', 'shop/packages/orders/src/order.ts',
-           'shop/packages/pricing/shipping.js', 'shop/packages/orders/dispatch.js']
+           'shop/packages/pricing/shipping.js', 'shop/packages/orders/dispatch.js',
+           'shop/packages/orders/reject.js']
 
 
 def stage_server(tmp, commands):
@@ -125,7 +126,7 @@ def attachment(args, tmp, volume):
             subprocess.run(['debugfs', '-w', '-R', 'rm /code/attach.json', volume], check=True)
 
 
-def exercise(app, qmp, captures, ports, remote):
+def exercise(app, qmp, captures, ports, remote, finish_editor):
     def ctrl(key):
         qmp.call('human-monitor-command', {'command-line': 'sendkey ctrl-' + key})
         time.sleep(.3)
@@ -149,8 +150,8 @@ def exercise(app, qmp, captures, ports, remote):
         shot('node-timeout')
         raise RuntimeError(f'expected pause {expected}: {app.data[-1200:]!r}')
 
-    def expression(text, result=None, log=False):
-        ctrl('e' if result else 't')
+    def expression(text, result=None, log=False, watch=False):
+        ctrl('e' if result or watch else 't')
         if log:
             qmp.key('tab')
         for c in text:
@@ -218,17 +219,42 @@ def exercise(app, qmp, captures, ports, remote):
 
     app.wait(b'Code price.ts 1 Checked', 300)
     points('price.ts', 'units*rate', 'units-2')
+    expression('units*rate', watch=True)
+    app.wait(b'Watches 1')
+    ctrl('x')
+    app.wait(b'Exceptions uncaught')
+    qmp.key('f6')
+    app.wait(b'Code order.ts 1 Checked')
+    ctrl('home')
+    for _ in range(4):
+        qmp.key('down')
+    qmp.key('f9')
+    app.wait(b'Breakpoint order.ts:5')
+    ctrl('q')
+    finish_editor(app, qmp, True, 180)
+    app = App(app.serial, '--bundle /fat/apps/Code.app', program='deskd')
+    app.wait(b'Debug settings 2 1 uncaught')
+    app.wait(b'Code price.ts 1 Checked', 300)
     qmp.key('f6')
     app.wait(b'Code order.ts 1 Checked')
     pause(lambda: ctrl('g'), 'Paused order.ts:1 ')
-    pause(lambda: ctrl('r'), 'Paused price.ts:3 ', 'quantity=12', 'rate=25')
+    pause(lambda: ctrl('r'), 'Paused price.ts:3 ', 'quantity=12', 'rate=25', 'units*rate=300')
+    shot('restored-watches')
     app.wait(b'Node output [Logpoint price.ts:2] 50')
     app.wait(b'Node output [Logpoint price.ts:2] 300')
     expression('quantity*rate', '300')
     shot('workspace-price')
     pause(lambda: ctrl('j'), 'Paused price.ts:4 ', 'gross=300')
-    pause(lambda: ctrl('u'), 'Paused order.ts:5 ', 'total=240')
+    pause(lambda: ctrl('r'), 'Paused order.ts:5 ', 'total=240')
     shot('workspace-order')
+    qmp.key('f9')
+    app.wait(b'Removed order.ts:5')
+    ctrl('x')
+    app.wait(b'Exceptions all')
+    pause(lambda: ctrl('r'), 'Paused order.ts:8 ', 'Exception RangeError: Order exceeds credit limit', 'total=240')
+    shot('caught-order')
+    ctrl('x')
+    app.wait(b'Exceptions none')
     ctrl('r')
     app.wait(b'Node output Order total 240')
     app.wait(b'Node order.ts exit 0')
@@ -242,11 +268,17 @@ def exercise(app, qmp, captures, ports, remote):
     app.wait(b'Node output Build emitted 1 JS price.js')
 
     app.wait(b'Code shipping.js 1 Checked')
+    ctrl('e')
+    qmp.key('up')
+    qmp.key('delete')
+    app.wait(b'Watches 0')
+    expression('weight*2', watch=True)
+    app.wait(b'Code shipping.js 1 Watches 1')
     points('shipping.js', 'items.length', 'weight-1')
     qmp.key('f6')
     app.wait(b'Code dispatch.js 1 Checked')
     pause(lambda: ctrl('k'), 'Paused dispatch.js:1 ')
-    pause(lambda: ctrl('r'), 'Paused shipping.js:3 ', 'weight=6')
+    pause(lambda: ctrl('r'), 'Paused shipping.js:3 ', 'weight=6', 'weight*2=12')
     app.wait(b'Node output [Logpoint shipping.js:2] 1')
     app.wait(b'Node output [Logpoint shipping.js:2] 2')
     expression('weight*2', '12')
@@ -257,6 +289,25 @@ def exercise(app, qmp, captures, ports, remote):
     ctrl('r')
     app.wait(b'Node output Dispatch cost 17')
     watch_edit('dispatch.js', 'shipping.js', 3, 0, '3', 5, 'cost=23', 'Dispatch cost 23')
+
+    app.wait(b'Code reject.js 1 Checked')
+    ctrl('e')
+    qmp.key('up')
+    qmp.key('delete')
+    app.wait(b'Code reject.js 1 Watches 0')
+    ctrl('x')
+    app.wait(b'Code reject.js 1 Exceptions uncaught')
+    pause(lambda: ctrl('g'), 'Paused reject.js:1 ')
+    pause(lambda: ctrl('r'), 'Paused reject.js:4 ', 'Exception RangeError: Shipping exceeds budget', 'cost=8', 'budget=3')
+    shot('uncaught-shipping')
+    ctrl('r')
+    app.wait(b'Node reject.js exit 1')
+    qmp.key('esc')
+    ctrl('x')
+    app.wait(b'Code reject.js 1 Exceptions all')
+    ctrl('x')
+    app.wait(b'Code reject.js 1 Exceptions none')
+    qmp.key('f6')
 
     for name, port, line, ready, local, price, value, total in [
         ('service.js', ports[0], 5, 'Quotes', 'qty=6', 75, 'subtotal=450', 495),
@@ -348,6 +399,7 @@ def exercise(app, qmp, captures, ports, remote):
         if f'Code {base} 1 Checked' not in lines:
             raise RuntimeError('workspace diagnostics for ' + base)
     ctrl('q')
+    return app
 
 
 def run(args, tmp, volume, image, captures, finish_editor):
@@ -375,7 +427,7 @@ def run(args, tmp, volume, image, captures, finish_editor):
                 for name, port in zip((*FILES[:2], 'dispatch.js'), ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
             else:
-                exercise(app, qmp, captures, ports, remote)
+                app = exercise(app, qmp, captures, ports, remote, finish_editor)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)
     finally:
         if not args.interactive:
@@ -392,6 +444,10 @@ def run(args, tmp, volume, image, captures, finish_editor):
                 if not read(volume, root + '/dist/' + entry + suffix):
                     raise RuntimeError('missing workspace output')
             read(volume, root + '/tsconfig.tsbuildinfo')
+        settings = json.loads(read(volume, '/code/debug-state.json'))
+        if settings['watches'] or settings['exceptions'] != 'none' or any(
+                p['file'].startswith('remote:') or p['file'].endswith('/order.ts') for p in settings['points']):
+            raise RuntimeError('unexpected persisted debug settings')
         listing = subprocess.check_output(['debugfs', '-R', 'ls /server', volume])
         if b'remote.js' in listing or b'remote.ts' in listing:
             raise RuntimeError('remote script written to guest disk')

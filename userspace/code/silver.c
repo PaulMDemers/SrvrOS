@@ -28,7 +28,7 @@ static const struct desk_menu_item menu[] = {
     {11, 0, "Attach Node", "Ctrl H"}, {15, 0, "Next Thread", "Ctrl L"},
     {18, 0, "Remote Sources", "Ctrl O"},
     {69, 0, "Browser or Detach", "F12"}, {66, 0, "Toggle Breakpoint", "F9"},
-    {23, 0, "Condition or Logpoint", "Ctrl T"}, {8, 0, "Evaluate Expression", "Ctrl E"},
+    {23, 0, "Condition or Logpoint", "Ctrl T"}, {8, 0, "Evaluate or Watch", "Ctrl E"},
     {21, 0, "Pause or Continue", "Ctrl R"}, {13, 0, "Step Over", "Ctrl J"},
     {68, 0, "Step Into", "F11"}, {24, 0, "Step Out", "Ctrl U"}
 };

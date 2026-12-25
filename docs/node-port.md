@@ -3763,7 +3763,7 @@ Use **Debug → Condition or Logpoint** (Ctrl T). Tab switches between
 the two modes. Enter applies the expression, Backspace deletes the last
 character, Ctrl U clears the input and Esc cancels. Ctrl T reopens the
 existing expression. F9 removes any point on the line or adds a regular
-breakpoint. Points last for the editor session, including watch restarts.
+breakpoint. Local points survive watch restarts and editor relaunches (M48).
 Remote-only points disappear on detach.
 
 | Gutter | Action at the line | Example in the pricing package |
@@ -3798,6 +3798,46 @@ receives a sample and a real order. Both calls log values and only the
 second stops. The test evaluates the gross price and shipping weight,
 edits both packages under watch, and checks the restarted applications.
 It also evaluates a worker's nested order data and a mapped remote report.
+
+## Persistent breakpoints, watches and exception stops (M48)
+
+The Silver editor keeps debugger preferences on the workspace disk in
+`/vol/code/debug-state.json`. Use the same disk with `--workspace` and
+`--reopen --interactive` to keep them between QEMU sessions. A newly
+staged disk starts with no points or watches and exception stops off.
+The file contains expressions in plain text. Keep the disk trusted
+because conditions and logpoints run in the target when hit.
+
+- **F9** and **Ctrl T** save local breakpoints, conditions and logpoints
+  as workspace-relative files and line numbers. They are restored before
+  launching Node, including for referenced TypeScript packages. Recheck
+  line numbers after moving code. Missing files, symbolic links, paths
+  outside the open roots and remote-only sources are skipped.
+- **Ctrl Shift E** opens the watch prompt. **Ctrl E** also opens it when
+  running. When paused, Ctrl E starts a one-time evaluation and Tab
+  switches to Watch. Enter saves, Up and Down browse saved expressions,
+  Delete removes the selected watch and Esc cancels. The list holds up
+  to 16 expressions. Gold rows in Variables show watches for the current
+  frame. A watch outside its scope shows an error alongside the other
+  results. Changing frames, stepping or stopping again refreshes them
+  using the same V8 side-effect checks as Ctrl E.
+- **Ctrl X** cycles exception stops through `none`, `uncaught` and `all`.
+  The sidebar shows the mode. The inspector applies the filter to the
+  main thread and workers. The pause footer shows the exception or
+  promise rejection. Ctrl R continues execution, including normal catch
+  handling or process termination for an unhandled error.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`
+and `node --test tools/test_node_code*.mjs`. The
+[Silver test](../tools/node_code_server.py) closes the editor and starts
+a second process on the same disk. It checks a restored logpoint,
+conditional stop, regular breakpoint, watch and exception setting.
+The TypeScript order crosses a credit limit and catches the error.
+The JavaScript shipping check exceeds its budget, pauses on the
+uncaught error and exits with status 1 after continuing. The harness
+also checks the saved settings after unmount.
 
 ## Historical runtime notes
 
