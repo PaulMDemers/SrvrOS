@@ -6356,3 +6356,42 @@ Watch for a stop message and preserve it if visible. After Ubuntu returns,
 run `python3 -IB collect.py` and `python3 -IB verify-return.py`. Check for
 a refusal before interpreting any route. No physical provider attribution,
 extra PCI identity or authorization for graphics writes has been established.
+
+#### EFI route selection and manual Home return · 2026-12-24
+
+Trial `7446912d410589f9` is incomplete. The operator reported an
+automatic return to Ubuntu followed by a manual selection of current.
+The only new session, `0006636c60f0c703-00`, matched the exact Home
+command line for `67797f99737744c2`. Help ran for 15 seconds and clean
+exit and the normal power cleanup were recorded. All three snapshots
+agreed, 553 older non-index files retained their hashes and the installed
+trial, Ubuntu, current and recovery files verified. The one-shot cleared.
+The two Home samples showed both SSD engines running, shared translation
+off and Wi-Fi fenced. No EFI routing receipt exists for the first boot.
+Clearing the selection alone cannot distinguish a skipped entry from
+an early observer return. Keep the mismatch in the prior run directory
+`efi-refusal-1ecd4dae4` with its separate `review-home.py` replay.
+
+From `b8aeff4f9` after checking main `a3f66ef40`, reuse the exact installed
+observer and kernel. Limit the retry to the unit's local one-shot menu,
+launcher and evidence directory. Test explicit GRUB selection and early
+return, keep the default Ubuntu entry, preserve current and previous,
+and require a fresh preflight before every launch. No change to firmware,
+the diagnostic payload or any device driver.
+
+The retry lives in `hardware-macbookpro12-1/efi-menu-7446912d410589f9`.
+The dry run checked all 557 USB hashes and the original installed image.
+The launcher only replaces the diagnostic custom menu and requests a
+single boot. Current and previous stay on their existing releases. The
+revised one-shot menu uses the target ID for visibility and checks
+`boot_once` and the cleared selection before starting the observer.
+The Q35 GRUB rehearsal included separate current and previous entries.
+It selected the diagnostic once, showed the selected, cleared and loaded
+steps in order, displayed the expected foreign-device refusal, then
+reached the Ubuntu stand-in with no pending selection. No physical
+selection has been requested at this checkpoint.
+
+From the retry directory run `sudo python3 -I launch.py --run`. Leave GRUB
+alone. Watch for “EFI CHECK” and capture any “Pro EFI stopped” message.
+On return run `python3 -IB collect.py` then `python3 -IB verify-return.py`
+there. A manual boot of current starts Home and cannot supply this receipt.
