@@ -35,6 +35,7 @@ pub const Report = extern struct {
     rows: [selected.len]Counts = @splat(.{}),
     links: Links = .{},
     child: Child = .{},
+    origin: Origin = .{},
 };
 
 // The failure record is separate from the report. Stable wire values only,
@@ -54,6 +55,8 @@ const Stage = enum(u32) {
     list_after = 11,
     clients_after = 12,
     compare = 13,
+    early = 14,
+    origin = 15,
 };
 // Refusal evidence only. Bit 0 selects zero opens, bit 1 our own agent.
 // These groups cannot populate the accepted client or ownership report.
@@ -117,6 +120,9 @@ pub const Trace = extern struct {
             error.Identity => 21,
             error.Overflow => 22,
             error.ChildClients => 23,
+            error.MissingNetwork => 24,
+            error.EarlyDrift => 25,
+            error.ImageReference => 26,
             else => 255,
         };
         return .{};
@@ -309,6 +315,93 @@ fn classMask(id: efi.Guid) u32 {
     return 0;
 }
 
+// Capture only open information, before even asking for Loaded Image.
+// A matching agent value says nothing about who created the reference.
+const Origin = extern struct {
+    interfaces: u32 = 0,
+    matched: u32 = 0,
+    path_entries: u32 = 0,
+    network_entries: u32 = 0,
+    path_opens: u32 = 0,
+    network_opens: u32 = 0,
+};
+
+const Early = struct {
+    const Network = struct { handle: Handle, first: usize, split: usize, end: usize };
+    networks: [16]Network = undefined,
+    records: [512]Entry = undefined,
+    count: usize = 0,
+
+    fn read(self: *Early, bs: *Services, trace: *Trace) !void {
+        self.count = 0;
+        trace.enter(.early);
+        const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &efi.protocol.SimpleNetwork.guid })) orelse return;
+        defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+        if (handles.len == 0 or handles.len > self.networks.len) return error.Limit;
+        var used: usize = 0;
+        for (handles, 0..) |h, i| {
+            trace.index = @intCast(2 * i + 1);
+            for (handles[0..i]) |old| if (old == h) return error.Duplicate;
+            const first = used;
+            used += try get(bs, h, &efi.protocol.DevicePath.guid, self.records[used..], trace);
+            const split = used;
+            trace.index += 1;
+            used += try get(bs, h, &efi.protocol.SimpleNetwork.guid, self.records[used..], trace);
+            self.networks[i] = .{ .handle = h, .first = first, .split = split, .end = used };
+        }
+        self.count = handles.len;
+    }
+
+    fn origin(self: *const Early, child: Handle, image: Handle, a: *const ChildSnapshot, b: *const ChildSnapshot, trace: *Trace) !Origin {
+        trace.enter(.origin);
+        const net = for (self.networks[0..self.count]) |n| {
+            if (n.handle == child) break n;
+        } else return error.MissingNetwork;
+        trace.index = 1;
+        const path = try matchEarly(self.records[net.first..net.split], efi.protocol.DevicePath.guid, image, a, b);
+        trace.index = 2;
+        const network = try matchEarly(self.records[net.split..net.end], efi.protocol.SimpleNetwork.guid, image, a, b);
+        if ((path == 0) != (network == 0)) return error.ImageReference;
+        return .{
+            .interfaces = @intCast(self.count),
+            .matched = 1,
+            .path_entries = @intCast(net.split - net.first),
+            .network_entries = @intCast(net.end - net.split),
+            .path_opens = path,
+            .network_opens = network,
+        };
+    }
+};
+
+fn forProtocol(snapshot: *const ChildSnapshot, id: efi.Guid) ![]const Entry {
+    var start: usize = 0;
+    for (snapshot.ids[0..snapshot.count], 0..) |candidate, i| {
+        if (id.eql(candidate)) return snapshot.entries[start..snapshot.ends[i]];
+        start = snapshot.ends[i];
+    }
+    return error.MissingNetwork;
+}
+
+fn matchEarly(original: []const Entry, id: efi.Guid, image: Handle, a: *const ChildSnapshot, b: *const ChildSnapshot) !u32 {
+    const before = try forProtocol(a, id);
+    const after = try forProtocol(b, id);
+    if (original.len != before.len or original.len != after.len) return error.EarlyDrift;
+    var opens: u32 = 0;
+    for (original, before, after) |e, first, last| {
+        if (!std.meta.eql(e, first) or !std.meta.eql(e, last)) return error.EarlyDrift;
+        if (e.agent_handle != image) continue;
+        if (e.attributes != .get_protocol or e.open_count == 0 or opens != 0) return error.ImageReference;
+        opens = e.open_count;
+    }
+    return opens;
+}
+
+var early_networks: Early = .{};
+
+pub fn captureEntry(bs: *Services, trace: *Trace) !void {
+    try early_networks.read(bs, trace);
+}
+
 fn managementTargets(e: Entry, devices: []const Snapshot, entries: []const Entry) u32 {
     var targets: u32 = 0;
     for (devices) |s| {
@@ -322,7 +415,7 @@ fn managementTargets(e: Entry, devices: []const Snapshot, entries: []const Entry
     return targets;
 }
 
-fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace) !Child {
+fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace, origin: Origin) !Child {
     // A suspect entry must never hide drift in a later protocol. Compare
     // all boundaries and records before deriving any diagnostic groups.
     if (a.count == 0 or a.count != b.count) return error.Drift;
@@ -355,13 +448,29 @@ fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, p
         }
         start = a.ends[i];
     }
+    // Account for the exact two non-managing references seen on entry.
+    // They remain outstanding and included in the totals. Never close them.
     const ordinary = groups[0];
-    if (ordinary.entries != a.used()) {
+    const image = groups[2];
+    const pair = origin.matched == 1 and origin.path_opens != 0 and origin.network_opens != 0;
+    if (groups[1].entries != 0 or groups[3].entries != 0 or
+        (if (pair) image.entries != 2 or image.classes != 3 or image.modes != 2 else image.entries != 0))
+    {
         trace.groups = groups;
         return error.ChildClients;
     }
-    const row = try summarize(a.entries[0..a.used()], self);
-    return .{ .protocols = @intCast(a.count), .known = known, .entries = row.entries, .opens = row.opens, .modes = row.modes, .managing = ordinary.managing, .other = ordinary.managing - ordinary.parent, .targets = ordinary.targets };
+    var opens: u32 = 0;
+    for (a.entries[0..a.used()]) |e| opens = try std.math.add(u32, opens, e.open_count);
+    return .{
+        .protocols = @intCast(a.count),
+        .known = known,
+        .entries = @intCast(a.used()),
+        .opens = opens,
+        .modes = ordinary.modes | image.modes,
+        .managing = ordinary.managing,
+        .other = ordinary.managing - ordinary.parent,
+        .targets = ordinary.targets,
+    };
 }
 
 fn closeAll(bs: *Services, comptime Pci: type, trace: *Trace) void {
@@ -376,7 +485,7 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     if (handles.len == 0 or handles.len > snapshots.len) return error.Limit;
-    var report: Report = .{ .iommu_count = try providers(bs, &iommu), .watchdog_count = try providers(bs, &watchdog) };
+    var report: Report = .{ .origin = .{ .interfaces = @intCast(early_networks.count) }, .iommu_count = try providers(bs, &iommu), .watchdog_count = try providers(bs, &watchdog) };
     trace.enter(.pci_before);
     var used: usize = 0;
     for (handles, 0..) |h, i| {
@@ -449,8 +558,9 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
     }
     if (child) |link| {
         try child_after.read(bs, link.controller_handle.?, Pci.guid, trace, true);
+        report.origin = try early_networks.origin(link.controller_handle.?, efi.handle, &child_before, &child_after, trace);
         trace.enter(.compare);
-        report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries, trace);
+        report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries, trace, report.origin);
     }
     report.checked = @intCast(handles.len);
     report.released = trace.closed;
@@ -481,7 +591,8 @@ test "driver ownership cannot be inferred from totals or a matching mode" {
     b[0] = e;
     b[0].open_count = 0xffffffff;
     try std.testing.expectError(error.Overflow, summarize(&.{ b[0], e }, me));
-    try std.testing.expectEqual(168, @sizeOf(Report));
+    try std.testing.expectEqual(192, @sizeOf(Report));
+    try std.testing.expectEqual(168, @offsetOf(Report, "origin"));
 }
 
 test "child agent and peer management use handle identity, excluding incidental opens" {
@@ -538,16 +649,16 @@ test "child inventory preserves protocol boundaries and matches management agent
     try std.testing.expectError(error.Limit, a.add(iommu, 260));
     var b = a;
     var trace: Trace = .{};
-    const result = try childReport(&a, &b, me, parent, &devs, &peers, &trace);
+    const result = try childReport(&a, &b, me, parent, &devs, &peers, &trace, .{});
     try std.testing.expectEqual(Child{ .protocols = 3, .known = 3, .entries = 3, .opens = 6, .modes = 18, .managing = 2, .other = 1, .targets = 9 }, result);
     b.entries[0].agent_handle = other;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace, .{}));
     b = a;
     b.ends[0] = 1;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace, .{}));
     b = a;
     b.ids[2] = iommu;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace, .{}));
 }
 
 test "child protocol query frees firmware lists and accepts an unopened interface" {
@@ -654,14 +765,66 @@ test "complete child comparison separates zero counts, own agent and overlap wit
     var b = a;
     var trace: Trace = .{ .stage = .compare };
     b.entries[3].controller_handle = parent;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devices, &pci, &trace));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devices, &pci, &trace, .{}));
     try std.testing.expectEqual(Trace{ .stage = .compare }, trace);
     b = a;
-    try std.testing.expectError(error.ChildClients, childReport(&a, &b, me, parent, &devices, &pci, &trace));
+    try std.testing.expectError(error.ChildClients, childReport(&a, &b, me, parent, &devices, &pci, &trace, .{}));
     try std.testing.expectEqual(Report{}, trace.failed(error.ChildClients));
     try std.testing.expectEqual(@as(u32, 23), trace.reason);
     try std.testing.expectEqual(Group{ .entries = 1, .first = 1, .classes = 2, .modes = 16, .managing = 1, .targets = 8 }, trace.groups[0]);
     try std.testing.expectEqual(Group{ .entries = 1, .first = 1, .classes = 2, .modes = 16, .managing = 1, .parent = 1, .targets = 1 }, trace.groups[1]);
     try std.testing.expectEqual(Group{ .entries = 1, .first = 2, .unclassified = 1, .modes = 2 }, trace.groups[2]);
     try std.testing.expectEqual(trace.groups[2], trace.groups[3]);
+}
+
+test "pre-open network and path references stay counted only after three matching snapshots" {
+    const me: Handle = @ptrFromInt(0x1000);
+    const net: Handle = @ptrFromInt(0x2000);
+    const driver_agent: Handle = @ptrFromInt(0x3000);
+    var baseline: Early = .{};
+    baseline.networks[0] = .{ .handle = net, .first = 0, .split = 1, .end = 3 };
+    baseline.count = 1;
+    baseline.records[0] = .{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 2 };
+    baseline.records[1] = .{ .agent_handle = driver_agent, .controller_handle = net, .attributes = .by_driver, .open_count = 1 };
+    baseline.records[2] = .{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    var a: ChildSnapshot = .{};
+    a.entries[0..2].* = baseline.records[1..3].*;
+    a.entries[2] = baseline.records[0];
+    try a.add(efi.protocol.SimpleNetwork.guid, 2);
+    try a.add(efi.protocol.DevicePath.guid, 3);
+    var b = a;
+    var trace: Trace = .{};
+    const origin = try baseline.origin(net, me, &a, &b, &trace);
+    try std.testing.expectEqual(Origin{ .interfaces = 1, .matched = 1, .path_entries = 1, .network_entries = 2, .path_opens = 2, .network_opens = 1 }, origin);
+    const row = try childReport(&a, &b, me, driver_agent, &.{}, &.{}, &trace, origin);
+    try std.testing.expectEqual(Child{ .entries = 3, .protocols = 2, .known = 3, .opens = 4, .modes = 18, .managing = 1 }, row);
+    try std.testing.expectError(error.MissingNetwork, baseline.origin(driver_agent, me, &a, &b, &trace));
+    a.entries[2].open_count = 3;
+    b = a;
+    try std.testing.expectError(error.EarlyDrift, baseline.origin(net, me, &a, &b, &trace));
+    a.entries[2] = baseline.records[0];
+    b = a;
+    b.entries[0].controller_handle = null;
+    try std.testing.expectError(error.EarlyDrift, baseline.origin(net, me, &a, &b, &trace));
+    b = a;
+    try a.add(watchdog, 4);
+    a.entries[3] = a.entries[2];
+    b = a;
+    try std.testing.expectError(error.ChildClients, childReport(&a, &b, me, driver_agent, &.{}, &.{}, &trace, origin));
+}
+
+test "entry matches reject duplicate, zero or managing image entries" {
+    const me: Handle = @ptrFromInt(0x1000);
+    const id = efi.protocol.SimpleNetwork.guid;
+    var a: ChildSnapshot = .{};
+    a.entries[0] = .{ .agent_handle = me, .controller_handle = null, .attributes = .by_driver, .open_count = 1 };
+    try a.add(id, 1);
+    try std.testing.expectError(error.ImageReference, matchEarly(a.entries[0..1], id, me, &a, &a));
+    a.entries[0].attributes = .get_protocol;
+    a.entries[0].open_count = 0;
+    try std.testing.expectError(error.ImageReference, matchEarly(a.entries[0..1], id, me, &a, &a));
+    a.entries[0].open_count = 1;
+    a.entries[1] = a.entries[0];
+    a.ends[0] = 2;
+    try std.testing.expectError(error.ImageReference, matchEarly(a.entries[0..2], id, me, &a, &a));
 }

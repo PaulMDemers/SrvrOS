@@ -2763,6 +2763,55 @@ release or accept the groups in place of the 33 success markers.
 Exclusive ownership, continuous isolation, outstanding DMA retirement
 and a recovery path independent of the wireless device remain required.
 
+### Entry-time WLAN clients · 24 December 2026
+
+The physical run of `20827880330f31e7` reached stage 13, reason 23
+in both logs. All 25 PCI references closed. The complete comparison
+matched 18 protocols and 56 open records. Group 2 had two positive
+GET_PROTOCOL entries with the observer image handle. Its class mask
+3 and two entries place one on Device Path and one on Simple Network.
+There were no zero counts. Group 0 contained 54 entries, including six
+management entries. None of the six had the WLAN parent driver agent
+or an agent managing one of the six selected PCI functions. The
+original acquisition time and creator of the two references are unknown.
+
+The one matched session passed 29 of 33 markers. Four archived files
+and the exit snapshot verified. The photograph matched 8,318 events
+and 8,193 doorbells. All 325 final requests completed. Six shutdown
+samples over 50,974 µs showed a halt with EINT, IP and IE clear. Six
+PCI checks over 56,460 µs confirmed Command 2, 28 stable pages, all
+128 pinned and zero released. CPU 0 SMI count 13 was unchanged at
+3,626,993 µs. The same Ubuntu boot verified the PCI baseline, peer
+paths and boot default. All 528 prior workspace files were unchanged.
+
+Version 8 takes an earlier sample, before opening Loaded Image or
+PCI I/O. The observer locates at most 16 Simple Network handles and
+queries Device Path and Simple Network open records without opening
+either protocol. Bound the initial capture to 128 entries per protocol
+and 512 overall. Retain only local handles. Match the actual WLAN
+child by handle and compare both lists in order at all three points.
+The two later snapshots still cover every child protocol.
+
+An image-handle pair must consist of exactly one positive GET_PROTOCOL
+entry per named protocol present from the first sample, or both must
+be absent. Preserve all entries and open counts in the child totals.
+Reject any new, changed, duplicate, zero, managing or additional
+image-handle entry. The observer only closes PCI references it took.
+It cannot infer the original creator or release inherited references.
+Stage 14 identifies initial lookup failures with odd indices for
+Device Path and even indices for Simple Network. Stage 15 checks the
+WLAN child and its two lists. Reasons 24–26 distinguish a missing
+handle or protocol, changed entries and invalid image references.
+
+The mirrored record is 440 bytes. Require all 34 markers including
+`pro112-efiorigin:` after the completion row in both logs. The
+new row reports the number of network handles, the child match,
+entry counts for both protocols and the two image-agent open counts.
+Q35 must report no matched child. A successful inventory grants no
+ownership, disconnect, remapper change, DMA, memory reuse or attachment.
+Neither sampled quiet nor Ubuntu return proves independent recovery
+from a stalled radio.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

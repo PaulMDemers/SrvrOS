@@ -52,7 +52,51 @@ def trace_log(native=True):
         "pro112-efipci:", row+"\npro112-efipci:")
 
 
+def origin_log(native=True):
+    text = trace_log(native).replace("trace=1 authority", "trace=1 origin=1 authority")
+    if native:
+        text = text.replace("entries=3 opens=5 modes=18", "entries=4 opens=6 modes=18")
+        counts = "interfaces=2 matched=1 path_entries=1 network_entries=2 path_opens=2 network_opens=1"
+    else:
+        counts = "interfaces=1 matched=0 path_entries=0 network_entries=0 path_opens=0 network_opens=0"
+    return text.replace("pro112-efipci:", f"{clients.ORIGIN} {counts}\npro112-efipci:")
+
+
 class Clients(unittest.TestCase):
+    def test_preexisting_references_are_counted_and_remain_outstanding(self):
+        s = origin_log()
+        report = clients.receipts(s, s, OBS)
+        self.assertEqual(report["child"]["opens"], 6)
+        self.assertEqual(report["origin"]["path_image_opens"], 2)
+        self.assertEqual(report["origin"]["network_image_opens"], 1)
+        for key in ("creator_proven", "close_authorized", "disconnect_authorized"):
+            self.assertFalse(report["origin"][key])
+        self.assertFalse(clients.vm(origin_log(False), RELEASE)["origin"]["matched"])
+        for src, dst in [(" origin=1", ""), ("interfaces=2", "interfaces=17"),
+                         ("matched=1", "matched=0"), ("path_entries=1", "path_entries=0"),
+                         ("path_entries=1", "path_entries=3"), ("path_opens=2", "path_opens=0"),
+                         ("network_opens=1", "network_opens=5"), ("interfaces=2", "interfaces=0"),
+                         ("modes=18 managing", "modes=17 managing"), ("entries=4 opens=6", "entries=3 opens=6")]:
+            altered = s.replace(src, dst)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.receipts(altered, altered, OBS)
+        with self.assertRaises(ValueError):
+            clients.receipts(s, s.replace("interfaces=2", "interfaces=1"), OBS)
+
+    def test_preopen_failures_do_not_supply_client_reports(self):
+        log = ("pro112-efipci: rejected=9\n"
+               "pro112-efifault: stage=15 reason=25 status=0 index=2 listed=18 classes=11 opened=25 closed=25\n"
+               "pro112-fwmap: phase=0 cpu=0 smi=13 us=50703\npro112-logdisk: port=5 slot=1 ready=1")
+        self.assertEqual(clients.refusal(log, log)["reason"], "pre-open client drift")
+        early = log.replace("15 reason=25 status=0 index=2 listed=18 classes=11 opened=25 closed=25",
+                            "14 reason=4 status=14 index=1 listed=0 classes=0 opened=0 closed=0")
+        self.assertEqual(clients.refusal(early, early)["stage"], "pre-open networks")
+        for bad in (early.replace("index=1", "index=0"), early.replace("index=1", "index=33"),
+                    log.replace("index=2", "index=0"), log.replace("reason=25", "reason=6"),
+                    log.replace("stage=15", "stage=13")):
+            with self.assertRaises(ValueError):
+                clients.refusal(bad, bad)
+
     def test_completion_trace(self):
         s = trace_log()
         self.assertTrue(clients.receipts(s, s, OBS)["trace_complete"])
@@ -250,6 +294,13 @@ class Clients(unittest.TestCase):
             record["observation"]["efi_clients"]["trace_complete"] = True
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.TRACE_MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.ORIGIN_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "origin profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["origin"] = {}
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.ORIGIN_MARKERS, clients.session)
+            del record["observation"]["efi_clients"]["origin"]
             del record["observation"]["efi_clients"]["trace_complete"]
             del record["observation"]["efi_clients"]["child"]
             del record["observation"]["usb_plan"]

@@ -57,6 +57,7 @@ struct record {
     struct clients rows[6];
     uint32_t drivers,children,linked,pci_children,shared,targets;
     uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
+    uint32_t interfaces,matched,path_entries,network_entries,path_opens,network_opens;
     uint32_t stage,reason,status,index,listed,classes,opened,closed;
     struct client_group groups[4];
 #elif defined(SRVROS_PRO112_EFILOG)
@@ -64,10 +65,10 @@ struct record {
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000007ull
-_Static_assert(sizeof(struct record)==416 && offsetof(struct record,groups)==272 && offsetof(struct record,rows)==88 &&
+#define PCI_MAGIC 0x112bc43600000008ull
+_Static_assert(sizeof(struct record)==440 && offsetof(struct record,groups)==296 && offsetof(struct record,rows)==88 &&
                offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208 &&
-               offsetof(struct record,stage)==240, "EFI PCI client ABI");
+               offsetof(struct record,interfaces)==240 && offsetof(struct record,stage)==264, "EFI PCI client ABI");
 
 /* Groups exist only for a complete comparison that refused child clients.
  * They carry no pointers and cannot be used as a successful report. */
@@ -145,12 +146,12 @@ static unsigned inspect(struct record *out) {
 #ifdef SRVROS_PRO112_EFICLIENTS
     /* Expose failure metadata only after verifying both copies, the ABI,
      * release and bounds. Partial reports can never enter the client path. */
-    if (out->stage>13 || out->status>65535 || out->index>128 || out->listed>64 ||
+    if (out->stage>15 || out->status>65535 || out->index>128 || out->listed>64 ||
         (out->classes&~255u) || (unsigned)__builtin_popcount(out->classes)>out->listed ||
         out->opened>128 || out->closed>out->opened || !valid_groups(out)) return 14;
     if (out->stage) {
         const struct record zero={0};
-        if (!out->reason || (out->reason>23 && out->reason!=255) ||
+        if (!out->reason || (out->reason>26 && out->reason!=255) ||
             !same(&zero.checked,&out->checked,offsetof(struct record,stage)-offsetof(struct record,checked)))
             return 14;
         return 9;
@@ -201,6 +202,20 @@ static unsigned inspect(struct record *out) {
         (out->child_targets&~eligible) || (out->child_targets && !out->managing) ||
         (out->other<out->managing && !(out->child_targets&1)) ||
         (!out->other && (out->child_targets&~(out->targets|1u)))) return 13;
+    /* Never infer the origin of a reference from agent identity alone.
+     * Only a complete, unchanged pair may contribute to the child totals. */
+    if (out->interfaces>16 || out->matched!=out->valid ||
+        out->path_entries>128 || out->network_entries>128 ||
+        out->path_entries+out->network_entries>out->child_entries ||
+        (out->matched && (!out->interfaces || (out->known&3)!=3)) ||
+        (!!out->path_opens!=!!out->network_opens)) return 15;
+    if (out->path_opens) {
+        uint64_t inherited=(uint64_t)out->path_opens+out->network_opens;
+        if (!out->path_entries || !out->network_entries || !(modes&2) ||
+            out->child_entries-out->managing<2+(unsigned)__builtin_popcount(modes&5u) ||
+            inherited+out->child_entries-2>out->child_opens ||
+            (out->child_entries==2 && inherited!=out->child_opens)) return 15;
+    }
 #elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
@@ -260,7 +275,7 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 origin=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
@@ -275,6 +290,9 @@ void pro112_efipci_report(void) {
         (uint64_t)r.child_modes,(uint64_t)r.managing,(uint64_t)r.other,(uint64_t)r.child_targets);
     console_printf("pro112-efistage: complete=1 listed=%u classes=%u opened=%u closed=%u\n",
         (uint64_t)r.listed,(uint64_t)r.classes,(uint64_t)r.opened,(uint64_t)r.closed);
+    console_printf("pro112-efiorigin: interfaces=%u matched=%u path_entries=%u network_entries=%u path_opens=%u network_opens=%u\n",
+        (uint64_t)r.interfaces,(uint64_t)r.matched,(uint64_t)r.path_entries,
+        (uint64_t)r.network_entries,(uint64_t)r.path_opens,(uint64_t)r.network_opens);
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,

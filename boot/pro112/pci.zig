@@ -207,6 +207,8 @@ fn publish(comptime mode: enum { pci, log, clients }) !void {
     if (st.number_of_table_entries > 1024) return error.TooMany;
     for (st.configuration_table[0..st.number_of_table_entries]) |item|
         if (std.meta.eql(item.vendor_guid, tag)) return error.Duplicate;
+    var trace: Clients.Trace = .{};
+    const baseline = if (mode == .clients) Clients.captureEntry(bs, &trace) else {};
     const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
     const path = try sibling(image.file_path);
     var release: u64 = 0;
@@ -220,12 +222,14 @@ fn publish(comptime mode: enum { pci, log, clients }) !void {
     var result: Pair = .{};
     if (mode == .clients) {
         comptime {
-            std.debug.assert(@sizeOf(ClientRecord) == 416);
+            std.debug.assert(@sizeOf(ClientRecord) == 440);
         }
-        rec.magic = 0x112bc43600000007;
+        rec.magic = 0x112bc43600000008;
         const extended: [*]ClientRecord = @ptrCast(pages.ptr);
-        var trace: Clients.Trace = .{};
-        extended[0].report = Clients.collect(bs, Pci, observe, rec, &trace) catch |err| trace.failed(err);
+        extended[0].report = if (baseline)
+            Clients.collect(bs, Pci, observe, rec, &trace) catch |err| trace.failed(err)
+        else |err|
+            trace.failed(err);
         extended[0].trace = trace;
         extended[1] = extended[0];
     } else if (sample(bs, mode == .log, &result)) |s| {
