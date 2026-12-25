@@ -24,12 +24,21 @@ USB shutdown verified 325 final completions, Command 2, 28 stable
 pages and no releases. Ubuntu PCI state, peers and boot default
 recovered. All 528 prior files remained intact.
 
-Next through #752, capture protocol information before the helper
-opens Loaded Image or PCI I/O. Match the exact child handle and both
-client lists across the two later snapshots. Preserve any existing
-references separately in the private helper, kernel import and replay.
-Never release an inherited reference, infer its creator or grant
-ownership. Keep USB, isolation and recovery gates unchanged.
+The [pre-open comparison](macbookpro11-2-bcm4360-reset-trial.md#entry-time-wlan-clients--24-december-2026)
+in `4d2e42e78` through #753 samples Device Path and Simple Network clients
+before the first protocol open. It requires the same handle and exact
+client records at all three checkpoints. Existing image references
+remain outstanding and counted. The helper cannot infer their creator.
+Both Retina VM cases for `ed856f90d3a6c690` saw one network interface,
+no matched Mac child and seven PCI opens and closes. Installed and
+fallback images verified against their archives.
+
+Next, run this unarmed diagnostic once under supervision with the same
+direct USB connection. Photograph the full terminal result and collect
+on the first Ubuntu return. Require 34 markers including the origin row,
+a unique session and matched recovery. Keep firmware disconnect, DMA,
+memory reuse and attachment blocked. Exclusive ownership, continuous
+isolation, drain completion and independent stall recovery remain open.
 
 ### Unexpected WLAN child client · 24 December 2026
 
