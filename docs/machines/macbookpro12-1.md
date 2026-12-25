@@ -6202,3 +6202,20 @@ binding first and validate the extension only for an accepted handoff.
 The corrected OVMF rehearsal checked and released nine PCI handles,
 identified one graphics driver and child and found no managing PCI I/O
 opens on either emulated audio function. These are guest results only.
+
+Native candidate `d7d0ca6e6237dc09` from `1b7fa8850` is staged locally
+in `hardware-macbookpro12-1/efi-agents-c153f35cb`. All four loadable
+segments and the entry point match the unstripped ELF. The host suite
+passed 47 import and 17 reader cases, return, client and decoder tests.
+The synthetic guest saved and unmounted its USB report, consumed the
+one-shot and reached the default. Missing-record and missing-USB controls
+refused. The exact native EFI rejected Q35 and GRUB returned to default.
+The separately loaded native kernel stopped at the expected foreign
+hardware guard. Neither refusal constitutes a physical result.
+
+Dry run verified the workspace, current `67797f99737744c2`, recovery
+`f9cbab44a38847a8` and the separate trial capacity with the 32 MiB
+margin intact. No existing EFI release needs removal. No installation
+or next boot has been requested at this checkpoint. Use the staged
+`sudo python3 -I launch.py --run` once, then `python3 -I collect.py` on
+return. Preserve any early return without a receipt as incomplete.
