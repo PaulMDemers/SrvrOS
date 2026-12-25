@@ -6219,3 +6219,41 @@ margin intact. No existing EFI release needs removal. No installation
 or next boot has been requested at this checkpoint. Use the staged
 `sudo python3 -I launch.py --run` once, then `python3 -I collect.py` on
 return. Preserve any early return without a receipt as incomplete.
+
+#### Native EFI client return · 2026-12-24
+
+Release `d7d0ca6e6237dc09` from `1b7fa8850`, session
+`0006636bd3e2fd01-00`, returned to Ubuntu with the one-shot cleared.
+The installed images matched the stage. The three snapshots agreed,
+including the EFI and kernel fingerprints for the display registers and
+GGTT. All 4,123 read windows closed. USB checkpoint and guards passed,
+550 prior files outside the metadata index retained their hashes, and
+the Ubuntu loaders and both standard SrvrOS releases matched their
+backups. The local return record and archived snapshots are in
+`hardware-macbookpro12-1/efi-agents-c153f35cb`. Replay with
+`python3 -IB verify-return.py` there before changing the installed menu.
+
+| PCI function | Command | PCI I/O entries | BY_DRIVER entries | Other protocol managing entries |
+| --- | ---: | ---: | ---: | ---: |
+| Graphics 00:02.0 | 7 | 4 | 1 | 7 |
+| Display audio 00:03.0 | 6 | 2 | 0 | 0 |
+| PCH audio 00:1b.0 | 6 | 4 | 1 | 0 |
+
+The observer closed its own queries on all 27 PCI I/O handles. No
+selected PCI I/O entry was exclusive or a child-controller open, and
+no managing agent was shared between the three PCI functions. These are
+pre-Limine relationships. The survey cannot tell whether either driver
+continued to act after EFI exit or who made the PCH command change on
+the earlier boot. Both inherited PCH samples had no running audio
+streams. Both SSD engines stayed running in the samples, the buffer
+reservation was installed, shared translation stayed off and Wi-Fi
+remained fenced. Hardware grants remain zero.
+
+Two Graphics Output Protocol handles existed globally. Neither appeared
+on the selected devices or their observed PCI I/O children. The kernel
+counted 26 PCI devices and Ubuntu matched all 26 addresses and IDs across
+the reboot. The EFI summary omits the full address list, so the count
+difference cannot identify a device or establish an extra DMA requester.
+Next compare normalized EFI and kernel PCI addresses and trace both
+graphics outputs by device path and agent relationships in one read-only
+pass. Keep native ownership, reset, retirement and page flips blocked.
