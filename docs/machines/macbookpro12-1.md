@@ -7135,3 +7135,58 @@ and image identities separately on two passes. Reject drift and ambiguous
 ownership, retain the photo stop, USB logs and Ubuntu recovery. No
 private interface calls, controller changes, device writes, scheduler
 changes or new hardware permissions.
+
+#### 2026-12-25 · Active connector observation rehearsal
+
+Diagnostic commit `19e04d1b8` builds release `31e3c0c28f2d1ae3`.
+The v5 report repeats the v4 selection in this boot, then reads the
+open records of connector protocol `cf611019-a212-4075-83a7-39f7364dea6b`
+on the matched EG2 child. It requires a sole non-exclusive BY_DRIVER
+open and checks that the binding handle refers back to the agent. For
+the EG2 child record it accepts either a verified binding or an agent
+that directly names a loaded image when no binding is present. Both
+image handles must occur in the loaded-image census. A new referenced
+image triggers another file ID survey with prior identities checked.
+No connector interface is opened. No driver methods are invoked.
+
+Use the connector report with the EG2 record from the same boot.
+
+| Evidence | Interpretation |
+| --- | --- |
+| `driver_image` and `child_image` | Compare each to `eg2.core` and `eg2.gpu` to distinguish the loaded instances. File IDs alone cannot do this. |
+| `same_private` and `same_child` | Compare the connector driver handle with the private driver handle and the selected child agent respectively. |
+| `eg2.same_agent` | Compares the private driver and the selected child agent. |
+| `child_binding` | The child agent resolved via Driver Binding when set, or directly via the image census when clear. |
+| `output_child` and `output_same_agent` | A connector child record names the active GOP handle, and that record names the connector driver as its agent, respectively. |
+
+The EFI service doubles covered distinct bindings for one image, an
+alternate loaded image and a direct image agent. Invalid bindings,
+unloaded images, competing or exclusive opens and second-pass changes
+were rejected. The synthetic OVMF case used two bindings in one image,
+with the child agent also managing the connector. Both passes and all
+three USB reports agreed. Missing handoff and missing USB controls
+refused completion. The VM has no Apple firmware. The Pro's actual
+connector driver and its relationship to CoreEG2 remain unverified.
+
+The kernel validator and decoder agreed with an independent model
+on 1,600 combinations of handles, images and output relationships.
+Earlier reports replayed unchanged and all 51 mutated log cases failed
+validation. The exact staged VM stopped on foreign hardware and reached
+the default loader after a manual restart. Missing EFI and injected GOP
+drift also held for a photo. Each cleared the one-shot. Direct kernel
+entry halted. A local installation copy passed rollback with three
+injected write failures and refused an unexpected file. The dry run
+projected 33.07 MiB free on the EFI partition.
+
+The uninstalled trial and checkpoint are in
+`hardware-macbookpro12-1/efi-connector-3b74e8eb7`. With AC and USB
+connected, lid open and only the internal panel attached, run
+`sudo python3 -I launch.py --run` there. Allow GOP TRACE to proceed.
+Photograph any stopped screen before a manual restart. Success should
+return to Ubuntu automatically. Home and recovery stay in their slots.
+
+From the same directory after return, run `python3 -IB collect.py`,
+`python3 -IB verify-return.py`, `python3 -IB compare-linux.py --after`
+and `python3 -IB compare-connector.py` in sequence. Preserve incomplete
+collections and run `python3 -IB check-installed.py` for recovery checks.
+No observation here authorizes driver detachment or graphics writes.
