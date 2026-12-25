@@ -199,16 +199,20 @@ tools/host-env.sh python3 tools/wayland_smoke.py --qt
 The optional test places `srvros_hello.elf`, the bridge and the DejaVu
 fonts in `HelloQt.app` on a disposable disk. The bridge hands the client
 its Wayland socket. The test checks the rendered heading, line edit and
-button, clicks **Say hello** with an empty field, and checks for the new
-native title. It also requires clean client and bridge exits. The frames
-are saved under `build/review/wayland/qt-{widgets,clicked}.png`. The
-standard image does not contain Qt.
+button. It types `Qt Widgets!` using Shift, Caps Lock and Backspace, then
+presses Return. Ctrl+A and Backspace clear the field before a click on
+**Say hello**. The Qt test build of the bridge logs the requested titles
+on the guest serial console. The test checks both greetings, clean exits
+and repaints in the title, heading and field. The frames are saved under
+`build/review/wayland/qt-{widgets,typed,clicked}.png`. The standard
+image does not contain Qt.
 
-To keep a preview, append `--save-demo build/wayland/qt-preview` to the
+To keep a preview, append `--save-demo build/wayland/qt-xkb-preview` to the
 last command using a new output directory. Use the graphical QEMU command
-above, changing both occurrences of `font-preview` to `qt-preview`.
+above, changing both occurrences of `font-preview` to `qt-xkb-preview`.
 At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
-Click **Say hello** to change the title from Hello Qt to Hello, SrvrOS.
+Type a name and press Return or click **Say hello**. An empty field
+uses SrvrOS as the name.
 
 ## Limits
 
@@ -221,8 +225,9 @@ This proof does not qualify arbitrary clients, real hardware, sustained
 performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-Keyboard mapping in the guest Qt client still needs XKB integration.
-The C demo already uses libxkbcommon. Qt uses a placeholder output because
+The C demo and native Qt client use libxkbcommon with the seat's US
+keymap. Other layouts, Compose and input method editors are outside the
+tested subset. Qt uses a placeholder output because
 the bridge does not advertise a monitor. It warns about the permissions on
 the shared `/fat/tmp` runtime directory. Use only a disposable guest with
 trusted clients until the runtime directory is private.

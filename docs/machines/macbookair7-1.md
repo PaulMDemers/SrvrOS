@@ -5,6 +5,14 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Qt XKB integration from OS `60f256b42` and ports `28482b66`,
+with the tested ports tree merged in `d2be59c1` (SrvrPorts #42).
+Qt consumed the Wayland seat's US map through static libxkbcommon in a
+disposable Q35 guest. Shift, Caps Lock, Backspace, punctuation and Return
+produced `Hello, Qt Widgets!`. Ctrl+A, Backspace and a button click restored
+`Hello, SrvrOS`. The window retired and both client and bridge exited
+cleanly. No physical trials or changes to the default image.
+
 2026-12-24. Native Qt build from OS `a3f66ef40`, rebased on
 `505f425fc` with merged ports `28482b66` (SrvrPorts #41).
 The static QtCore executable passed the [event loop test](../wayland.md#native-qt-event-loop)
