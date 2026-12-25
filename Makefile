@@ -10217,9 +10217,11 @@ test-intel-bdw-edp: build/tests/intel-bdw-edp$(HOST_EXE)
 	@for mode in $(BDW_EDP_TAKEOVER_CASES); do $< "$$mode" || exit; done
 test-core: test-intel-bdw-edp
 
-# The external SST model has no native register provider or boot entry.
-BDW_DP_SOURCES := tools/test_intel_bdw_dp.c kernel/diagnostics/intel_bdw_dp.c
-BDW_DP_HEADER := kernel/diagnostics/intel_bdw_dp.h
+# Exercise the external AUX provider with a register fixture only.
+BDW_DP_SOURCES := tools/test_intel_bdw_dp.c tools/test_intel_bdw_dp_provider.c \
+    kernel/diagnostics/intel_bdw_dp.c kernel/diagnostics/intel_bdw_dp_provider.c \
+    kernel/src/display_access.c kernel/src/drivers/intel_display_capture.c
+BDW_DP_HEADER := kernel/diagnostics/intel_bdw_dp.h kernel/diagnostics/intel_bdw_dp_provider.h
 BDW_DP_GUEST_OBJECTS := $(addprefix $(SCANOUT_GUEST_DIR)/,$(BDW_DP_SOURCES:.c=.o))
 $(BDW_DP_GUEST_OBJECTS): $(BDW_DP_HEADER)
 build/tests/intel-bdw-dp$(HOST_EXE): $(BDW_DP_SOURCES) $(BDW_DP_HEADER) $(KERNEL_HEADERS)

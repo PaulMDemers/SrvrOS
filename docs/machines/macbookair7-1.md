@@ -5,6 +5,18 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-25. OS baseline `dfe22e520`, ports `d2be59c1`. The
+[external AUX provider](../display-presentation.md#broadwell-external-aux-provider)
+completed simulated B/C discovery on the host and in Q35. Both ordered
+register callbacks and aligned test pages returned the two-block EDID.
+Host ASan, UBSan and a freestanding compile passed. Read faults and
+uncertain writes were injected at every step of the successful transfer.
+Lost ownership, unplug and clock stalls after launch kept exclusion pinned.
+Ubuntu still reported both DP and HDMI pairs disconnected. Next correlate
+one cable cycle with a specific HPD pin, then qualify the native grant,
+raw clock, UC mappings and recovery. No live AUX, panel or source writes,
+physical trial or boot media changes.
+
 2026-12-25. OS baseline `6c34c8236`, ports `d2be59c1`. Ubuntu reported
 DP-1 on AUX B and DP-2 on AUX C. Both external DP and both HDMI connectors
 were disconnected. The [external DisplayPort model](../display-presentation.md#external-displayport-diagnostic-model)

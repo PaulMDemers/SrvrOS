@@ -328,19 +328,56 @@ tools/host-env.sh make test-intel-bdw-dp
 tools/host-env.sh make smoke-intel-bdw-dp
 ```
 
-The next hardware steps are to correlate the HPD pin, connector and AUX
-channel on a cable cycle, then qualify the external AUX engine and source
-provider on that unit. The provider must preserve the panel and establish
-clock, PHY, pipe, scanout backing, watermark and restoration ownership.
-HDMI, MST, Thunderbolt routing, audio and publishing physical scanout to
-the desktop are outside this diagnostic.
-
 Implementation references include the Linux v6.12
 [EDID timing decoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_edid.c#L3336-L3354),
 [AUX messages and receiver registers](https://github.com/torvalds/linux/blob/v6.12/include/drm/display/drm_dp.h),
 [I²C-over-AUX transfers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/display/drm_dp_helper.c#L1758-L1826),
 [training stages](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_link_training.c#L798-L1068)
 and [stream ratios](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display.c#L2388-L2412).
+
+### Broadwell external AUX provider
+
+The [Air7,1 register provider](../kernel/diagnostics/intel_bdw_dp_provider.c)
+can run discovery against preverified uncached MMIO pages or an ordered
+register interface. It returns receiver capabilities, EDID and a proposed
+link plan. There is no native caller yet. The
+[grant](../kernel/diagnostics/intel_bdw_dp_provider.h) must come from an
+independent owner. The read-only hotplug observation remains read-only.
+
+On this split-PCH profile, the external AUX control registers are at BAR0
+offsets `0xe4110` and `0xe4210`. Both share a page. The provider restricts
+stores to the selected control register and the first two data words.
+The longest request is five bytes. It accepts only a receiver capability
+read, an EDID offset of 0 or 128, a 16-byte EDID read or an address-only
+STOP. The sink offset and AUX engine do change during discovery. No
+training, panel, PHY, pipe or clock programming is permitted.
+See Linux v6.12 [channel selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L566-L599)
+and [AUX register fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux_regs.h#L28-L81).
+
+Before use, the owner must establish exclusive firmware and device access,
+protect the panel, qualify the port wiring and maintain a cable generation
+across every unplug. The provider pins CPU exclusion, revalidates the
+retired Air7,1 capture and checks HPD, power, an idle DDI buffer, disabled
+transport and the expected PCH raw clock. The PCH-LP clock divider uses
+the observed MHz rounded to the nearest multiple of 2 MHz, rounding ties
+up. See [clock selection and request setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L85-L187)
+and [buffer and transport flags](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3572-L3626).
+
+The owner must supply bounded callbacks and keep mappings pinned. Every
+direct access resolves the expected physical page under the current address
+space. Busy or pending foreign events refuse the initial transfer. Each
+request has a 10 ms budget and at most 1,000 busy polls. The provider checks
+completion and the acknowledgement before exposing a reply. If
+`retained` is set, keep power, mappings, exclusion and the grant until reset.
+A failed probe returns no EDID or plan.
+
+Both tests above run the [register fixture](../tools/test_intel_bdw_dp_provider.c)
+with synthetic pages and injected I/O faults. The next physical step is an
+attended HPD cable cycle to correlate the connector and AUX channel. The
+native grant, mapping verification and recovery procedure still need
+qualification before an AUX trial. Source activation separately needs clock,
+PHY, pipe, scanout backing, watermark and restoration ownership. HDMI, MST,
+Thunderbolt routing, audio and desktop publication remain outside this test.
 
 ### Verified checkpoint
 

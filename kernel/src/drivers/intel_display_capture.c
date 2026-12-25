@@ -351,6 +351,18 @@ static bool same(const struct intel_capture_identity *a,const struct intel_captu
     for(unsigned i=0;i<4;i++) if(a->bar[i]!=b->bar[i]) return false;
     return true;
 }
+static bool hpd_baseline(const struct intel_capture_result *r) {
+    return r && r->status==INTEL_CAPTURE_OBSERVED && r->air71_recipe==AIR71_HPD &&
+        r->mapped==INTEL_CAPTURE_PAGES && !r->retained && r->active_planes==1 &&
+        r->after.subsystem==0x011a106b && same(&r->before,&r->after);
+}
+
+bool intel_hpd_capture_matches(const struct intel_capture_result *r,
+                               const struct intel_capture_identity *id) {
+    uint64_t base=0;
+    return hpd_baseline(r) && id && same(&r->after,id) &&
+        admit(id,&base,&r->fb,AIR71_HPD,false)==INTEL_CAPTURE_OBSERVED && base==r->mmio_base;
+}
 /* Read the PCH live level only. No pending interrupt, enable, AUX or
  * hotplug control registers are accessed. Keep raw history for debounce
  * and evidence review after the temporary mapping has retired. */
@@ -358,17 +370,12 @@ void intel_hpd_observe(struct intel_hpd_watch *w,const struct intel_capture_resu
                        const struct intel_capture_io *io) {
     if(!w)return;
     *w=(struct intel_hpd_watch){.status=INTEL_CAPTURE_INVALID};
-    if(!r || !io || !io->identity || !io->map || !io->read || !io->unmap || !io->now ||
-       r->status!=INTEL_CAPTURE_OBSERVED || r->air71_recipe!=AIR71_HPD ||
-       r->mapped!=INTEL_CAPTURE_PAGES || r->retained || r->active_planes!=1 ||
-       r->after.subsystem!=0x011a106b || !same(&r->before,&r->after))return;
+    if(!hpd_baseline(r) || !io || !io->identity || !io->map || !io->read || !io->unmap || !io->now)return;
     struct intel_capture_identity id;
-    uint64_t base=0;
     w->status=INTEL_CAPTURE_IDENTITY;
-    if(!io->identity(io->ctx,&id) || !same(&r->after,&id) ||
-       admit(&id,&base,&r->fb,AIR71_HPD,false)!=INTEL_CAPTURE_OBSERVED || base!=r->mmio_base)return;
+    if(!io->identity(io->ctx,&id) || !intel_hpd_capture_matches(r,&id))return;
     w->status=INTEL_CAPTURE_MAP;
-    if(!io->map(io->ctx,0,base+INTEL_HPD_SDEISR))return;
+    if(!io->map(io->ctx,0,r->mmio_base+INTEL_HPD_SDEISR))return;
     uint64_t start=io->now(io->ctx),last=start;
     w->status=INTEL_CAPTURE_CLOCK;
     if(!start || start<r->sample[1].end_us)goto done;
