@@ -14,6 +14,7 @@ import tempfile
 import time
 
 import pro112_efi_active as active
+import pro112_efi_snp as snp
 from test_intel_peer_dma_q35 import Qtest, connect, wait_for
 
 
@@ -29,10 +30,15 @@ CASES = {
     "half_drain": (0xa9, active.QUEUED + "refused incomplete drain\n"),
     "gap_halt": (0xaa, active.RETIRED + RELEASE),
     "contained": (0xa7, active.RETIRED + RELEASE + "blocked read=1 writeback=0 intx=clear\n" + FENCE),
+    "snp_unknown": (0xab, snp.message("snp_unknown")),
+    "snp_missing": (0xac, snp.message("snp_missing")),
+    "snp_split": (0xae, snp.message("snp_split")),
+    "snp_matched": (0xad, snp.message("snp_matched")),
     "recovery": (0xa5, "fixture driver=1 peer=3 disk=ok writes=0\nPASS\n"),
 }
 STALLS = {"released": 7, "fenced": 0x403, "silent": 0x403,
-          "write_blocked": 7, "half_drain": 7, "gap_halt": 7, "contained": 0x403}
+          "write_blocked": 7, "half_drain": 7, "gap_halt": 7, "contained": 0x403,
+          **dict.fromkeys(snp.CASES, 7)}
 OVMF = Path("/usr/share/OVMF")
 
 
@@ -100,11 +106,17 @@ def supervise(proc, directory, name):
         def info(device):
             return qmp(monitor, "human-monitor-command", **{"command-line": f"info {device}"})
 
+        previous = None
         for delay in (0.1, 0.8):
             time.sleep(max(0, start + delay - time.monotonic()))
             observe(monitor, pci, command)
             if name in active.CASES:
                 active.observe(name, pci, info)
+            if name in snp.CASES:
+                current = snp.observe(name, pci)
+                if previous is not None and previous != current:
+                    raise RuntimeError("firmware queue changed after halt")
+                previous = current
         time.sleep(max(0, start + 1.5 - time.monotonic()))
         if proc.poll() is not None:
             raise RuntimeError("unexpected guest exit")
@@ -176,7 +188,7 @@ def verify_trace(name, lines):
         raise RuntimeError(f"{name} unexpected handoff event {i}, {actual[i:i+2]} expected {expected[i:i+2]}")
 
 
-def boot(directory, disk, name, tcg, *, recover_iommu=False):
+def boot(directory, disk, name, tcg, *, recovered_from=None):
     mode, body = CASES[name]
     expected = f"scenario {name}\n{body}".encode()
     trace = directory / "result"
@@ -186,7 +198,9 @@ def boot(directory, disk, name, tcg, *, recover_iommu=False):
     extra = active.EVENTS if name in active.CASES else ()
     events.write_text("\n".join(("pci_cfg_read", "pci_cfg_write", *extra)) + "\n")
     # Preserve the machine configuration across each stop and fresh boot.
-    iommu = name in active.CASES or recover_iommu
+    profile = recovered_from if name == "recovery" else name
+    iommu = profile in active.CASES
+    isolated = profile in snp.CASES
     machine = "q35,kernel-irqchip=split" if iommu and not tcg else "q35"
     args = [
         "qemu-system-x86_64", "-nodefaults", "-display", "none", "-no-reboot",
@@ -196,7 +210,7 @@ def boot(directory, disk, name, tcg, *, recover_iommu=False):
         "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE_4M.fd",
         "-drive", f"if=pflash,format=raw,file={nvram}",
         "-drive", f"if=none,format=raw,file={disk},id=esp", "-device", "ide-hd,drive=esp,bus=ide.0,bootindex=1",
-        "-device", "e1000,addr=05.0,mac=52:54:00:01:02:03",
+        "-device", "e1000,addr=05.0,mac=52:54:00:01:02:03" + (",netdev=sealed" if isolated else ""),
         "-device", "e1000,addr=06.0,mac=52:54:00:01:02:04",
         "-device", "isa-debug-exit,iobase=0xf4,iosize=4", "-chardev", f"file,id=debug,path={trace}",
         "-device", f"isa-debugcon,chardev=debug,readback={mode:#x}",
@@ -205,6 +219,9 @@ def boot(directory, disk, name, tcg, *, recover_iommu=False):
     ]
     if iommu:
         args += ["-device", "intel-iommu,aw-bits=48,intremap=off"]
+    if isolated:
+        args += ["-netdev", "hubport,id=sealed,hubid=0", "-object",
+                 f"filter-dump,id=witness,netdev=sealed,file={directory / 'frames'}"]
     halted = name in STALLS
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as proc:
         try:
@@ -227,6 +244,8 @@ def boot(directory, disk, name, tcg, *, recover_iommu=False):
                 proc.kill()
                 proc.wait(timeout=3)
     verify_trace(name, (directory / "trace").read_text().splitlines())
+    if name in snp.CASES:
+        snp.capture((directory / "frames").read_bytes())
     print(expected.decode().strip(), flush=True)
 
 
@@ -246,7 +265,7 @@ def main():
         for index, name in enumerate(sequence):
             stage = root / str(index)
             stage.mkdir()
-            boot(stage, disk, name, tcg, recover_iommu=name == "recovery" and sequence[index-1] in active.CASES)
+            boot(stage, disk, name, tcg, recovered_from=sequence[index-1] if name == "recovery" else None)
             if hashlib.sha256(disk.read_bytes()).digest() != digest:
                 raise RuntimeError(f"{name} changed the SATA image")
     print(f"PASS Q35 EFI release ({'TCG' if tcg else 'KVM'}), {len(sequence)} boots, "

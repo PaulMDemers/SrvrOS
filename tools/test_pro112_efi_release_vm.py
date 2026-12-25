@@ -1,7 +1,9 @@
 """Reject handoff traces that look good only at the final sample."""
+import struct
 import unittest
 
 import pro112_efi_active as active
+import pro112_efi_snp as snp
 from pro112_efi_release_vm import CASES, expected_accesses, verify_trace
 
 
@@ -102,3 +104,65 @@ class ActiveSampleTest(unittest.TestCase):
             with self.subTest(change=new), self.assertRaises(RuntimeError):
                 self.sample()
             self.info[key] = original
+
+
+class SnpTest(unittest.TestCase):
+    def test_frame_evidence(self):
+        header = struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65536, 1)
+        first, last = [struct.pack("<4I", 1, 1, 64, 64) + frame for frame in snp.FRAMES]
+        snp.capture(header + first + last)
+        for body in (b"", first, last + first, first + first, first + last[:-1],
+                     first + last + b"x", last + first + last,
+                     first + last[:12] + bytes(4) + last[16:]):
+            with self.assertRaises(RuntimeError):
+                snp.capture(header + body)
+
+    def setUp(self):
+        self.ring = 0x1e000000
+        # Wrap through index zero. The two caller pages must be distinct
+        # from each other and from both firmware-owned packet copies.
+        self.descriptors = bytearray(256)
+        self.copies = {}
+        for i, frame in enumerate(snp.FRAMES):
+            address = self.ring + 4096*(i+1)
+            self.copies[address] = frame
+            struct.pack_into("<QQ", self.descriptors, (15 if not i else 0)*16, address, 0x10b000040)
+        self.registers = {0x3800: self.ring, 0x3810: 1, 0x3818: 1, 0x3808: 256, 0x400: 0x400fa}
+        self.data = snp.arena("snp_split")
+
+    def command(self, op, address, size=None):
+        if op == "read":
+            if snp.ROOT <= address < snp.ROOT + 3*snp.PAGE:
+                offset = address - snp.ROOT
+                data = self.data[offset:offset+size]
+            else:
+                data = self.descriptors if address == self.ring else self.copies[address]
+            return int.from_bytes(data, "big")
+        self.assertIn(op, ("readl", "readq"))
+        return self.registers[address - snp.BARS[0]]
+
+    def test_split_caller_requires_independent_record(self):
+        snp.observe("snp_split", self)
+        for other in ("snp_matched", "snp_missing", "snp_unknown"):
+            with self.assertRaises(RuntimeError):
+                snp.observe(other, self)
+        for offset in (0, 4096, 8192, 8192 + 8*7, 12287):
+            self.data[offset] ^= 1
+            with self.assertRaises(RuntimeError):
+                snp.observe("snp_split", self)
+            self.data[offset] ^= 1
+
+    def test_hardware_disagreement(self):
+        for offset in (0x3810, 0x3818, 0x3800, 0x3808, 0x400):
+            self.registers[offset] ^= 1
+            with self.assertRaises(RuntimeError):
+                snp.observe("snp_split", self)
+            self.registers[offset] ^= 1
+        self.descriptors[12] = 0
+        with self.assertRaises(RuntimeError):
+            snp.observe("snp_split", self)
+        self.descriptors[12] = 1
+        for address in (snp.ROOT, self.ring, self.ring+4096, 0x20000000):
+            struct.pack_into("<Q", self.descriptors, 0, address)
+            with self.assertRaises(RuntimeError):
+                snp.observe("snp_split", self)

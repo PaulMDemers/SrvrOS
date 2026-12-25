@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Firmware transmit accounting · 24 December 2026
+
+On `44c9f7982`, test whether a quiet e1000 transmit ring in OVMF
+establishes that the firmware caller recovered its last buffer. Limit
+changes to the Q35 release fixture, supervisor, tests and offline
+review of the saved WLAN handoff. Require independent transmit
+evidence and a fresh VM after refusal. Stop before disconnect if
+buffer ownership is uncertain. No physical changes or new boot.
+
 ### Active EFI handoff verified in Q35 · 24 December 2026
 
 At `7399c72e9` on the #754 base, the [active EFI rehearsal](macbookpro11-2-bcm4360-reset-trial.md#active-efi-handoff-in-q35)

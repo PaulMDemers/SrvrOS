@@ -57,6 +57,10 @@ pub const Scenario = enum(u8) {
     write_blocked = 0xa8,
     half_drain = 0xa9,
     gap_halt = 0xaa,
+    snp_unknown = 0xab,
+    snp_missing = 0xac,
+    snp_matched = 0xad,
+    snp_split = 0xae,
 };
 
 pub fn main() efi.Status {
@@ -263,6 +267,14 @@ fn run(bs: *Services, scenario: Scenario) !void {
     try sentinel(bs);
     const target = rig.target;
     const attached = scenario != .unbound;
+    // Exclude normal firmware callbacks from the moment the target is
+    // connected. Otherwise a firmware timer can transmit before our first
+    // GetStatus. Never consume an unexpected prior return and proceed.
+    const snp = switch (scenario) {
+        .snp_unknown, .snp_missing, .snp_split, .snp_matched => true,
+        else => false,
+    };
+    if (snp) _ = bs.raiseTpl(.callback);
     if (attached) try bs.connectController(target.handle, null, null, true);
     try bs.connectController(rig.peer.handle, null, null, true);
     const guard: Guard = .{ .networks = try Networks.read(bs, attached), .peer = try Clients.read(bs, rig.peer), .disk = try Clients.read(bs, rig.disk) };
@@ -281,6 +293,7 @@ fn run(bs: *Services, scenario: Scenario) !void {
     const driver = agent orelse return error.NoDriver;
     if (driver == disk_driver) return error.SharedBootDriver;
     try before.compare(&try Clients.read(bs, target), null, false);
+    if (snp) return @import("snp_vm.zig").run(bs, guard.networks.target, scenario);
     const Window = @import("active_vm.zig").Window;
     var window: ?Window = switch (scenario) {
         .contained, .write_blocked, .half_drain, .gap_halt => try Window.start(bs, target.handle, rig.peer.handle, scenario),
