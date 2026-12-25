@@ -1292,6 +1292,36 @@ static void deferred_ui_diagnostics(void) {
     life_log_work(&w);ui_logger=NULL;slow_console_probe=0;now=1;
     puts("desktop-ui-log: PASS controlled600ms backend, window-open returns without console delay, FIFO ownership, wrap, full refusal, drain and recovery");
 }
+static void live_layout_tests(void) {
+    struct session s={0};
+    struct gfx_info info={.width=1600,.height=1200,.flags=GFX_FLAG_LIVE_OUTPUTS};
+    struct desk_canvas canvas={.width=1600,.height=1200};
+    s.display.canvas=&canvas;s.display.info=&info;s.scale=1;
+    s.scene.apps=1;s.preferences.initialized=1;s.preferences.value=desk_preferences_default();
+    desktop_notice_view_init(&s.scene.notifications);desk_damage_init(&s.damage,1600,1200);
+    fake_display_info=info;
+    struct srv_display_rect *r=fake_display_info.layout.outputs;
+    r[0]=(struct srv_display_rect){0,0,1600,600};
+    r[4]=(struct srv_display_rect){200,600,1400,600};
+    assert(display_refresh(&s) && s.display.changed);
+    s.display.changed=0;
+    assert(display_refresh(&s) && !s.display.changed);
+    struct client *c=&s.clients[0];struct desktop_window *w=&s.scene.windows[0];
+    c->pid=42;c->window=1;c->identity=99;
+    w->frame=(struct desk_rect){300,700,500,345};
+    r[0].y=600;r[4].y=0;
+    assert(display_refresh(&s) && w->frame.x==300 && w->frame.y==100);
+    w->restore=w->frame;w->maximized=1;
+    assert(desktop_place_in(s.layout.views[4],w->restore,DESKTOP_TILE_RIGHT,&w->frame));
+    r[4]=(struct srv_display_rect){0};r[0].y=0;r[0].height=1200;
+    assert(display_refresh(&s) && c->configure && c->awaiting);
+    struct desk_rect target;
+    assert(desktop_place_in(s.layout.views[0],w->restore,DESKTOP_TILE_RIGHT,&target));
+    assert(!memcmp(&target,&w->frame,sizeof(target)) && w->restore.x==100);
+    fake_display_info.width=800;
+    assert(!display_refresh(&s) && info.width==1600);
+    puts("desktop-layout: PASS idle snapshot, connector reorder, unplug, tile and restore");
+}
 /* Exercise display transactions without changing a host display. */
 static void display_transaction_tests(void) {
     struct session s={0};struct gfx_info info={.width=1600,.height=1200,.pitch=6400,.flags=GFX_FLAG_MODE_SET};
@@ -1519,6 +1549,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--control-late"))return control_proof_fixture(2);
     if(argc==2 && !strcmp(argv[1],"--control-wide"))return control_proof_fixture(1);
     if(argc==2 && !strcmp(argv[1],"--render-proof"))return render_proof_fixture();
+    live_layout_tests();
     display_transaction_tests();
     deferred_ui_diagnostics();
     seeded_cache_system_after_smaller_windows();

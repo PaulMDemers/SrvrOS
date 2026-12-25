@@ -126,7 +126,7 @@ scale. The native canvas expands logical pixels, so the Wayland buffer scale
 is 1. Physical measurements and refresh rate are unknown and reported as
 zero. [VirtIO mirror and extended modes](display-presentation.md#multiple-virtio-outputs)
 use one staging image. The bridge currently reports the whole canvas.
-Advertising both halves of an extended desktop to Wayland still needs
+Advertising individual monitors to Wayland still needs
 window positions from the compositor for surface membership.
 
 The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux

@@ -309,6 +309,18 @@ int main(void) {
         assert(desktop_window_placement(width,height,original,DESKTOP_CENTER,&center));
         assert(center.x>=8 && center.y>=52 && center.x+center.w<=width-8 && center.y+center.h<=height-80);
     }
+    struct srv_display_layout physical={.outputs={
+        [0]={0,0,1600,400}, [7]={200,600,1400,600}, [9]={1599,0,2,1}}};
+    struct desktop_layout layout;
+    desktop_project(&layout,&physical,1600,1200,800,600);
+    assert(layout.views[0].h==200 && layout.views[7].x==100 && layout.views[7].y==300);
+    assert(layout.views[7].w==700 && !layout.views[9].w);
+    assert(desktop_nearest(&layout,120,249)==0 && desktop_nearest(&layout,120,250)==7);
+    int gap_x=30,gap_y=290;
+    desktop_project_point(&layout,&gap_x,&gap_y);
+    assert(gap_x==100 && gap_y==300);
+    assert(desktop_nearest(&layout,INT32_MIN,INT32_MIN)==0);
+    assert(desktop_nearest(&layout,INT32_MAX,INT32_MAX)==7);
     struct desk_rect left_view=desktop_viewport(1280,800,1,639),right_view=desktop_viewport(1280,800,1,640);
     assert(left_view.x==0 && left_view.w==640 && right_view.x==640 && right_view.w==640);
     assert(desktop_place_in(right_view,original,DESKTOP_MAXIMIZE_PLACEMENT,&center));

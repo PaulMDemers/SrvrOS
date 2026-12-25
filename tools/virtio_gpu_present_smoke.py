@@ -18,13 +18,13 @@ from displayd_resolution_smoke import build_iso, has_fatal_exception
 from virtio_gpu_probe_smoke import provenance
 
 
-def ppm(path, min_colors=16):
+def ppm(path, min_colors=16, min_height=480):
     data = path.read_bytes()
     header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
     if not header:
         raise AssertionError(f"invalid framebuffer screenshot: {path}")
     width, height = map(int, header.groups()); pixels = data[header.end():]
-    if width < 640 or height < 480 or len(pixels) != width*height*3:
+    if width < 640 or height < min_height or len(pixels) != width*height*3:
         raise AssertionError(f"invalid framebuffer dimensions: {path}")
     if len({pixels[i:i+3] for i in range(0, len(pixels), 3)}) < min_colors:
         raise AssertionError(f"blank framebuffer screenshot: {path}")
@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--kernel", type=Path, help="stage this kernel in the disposable test ISO")
     parser.add_argument("--disk", type=Path, help="copy this exFAT image into the test guest")
     layouts = parser.add_mutually_exclusive_group()
-    layouts.add_argument("--extend", action="store_true", help="test two adjacent 640x800 displays")
+    layouts.add_argument("--extend", action="store_true", help="test idle hotplug and a three-display layout")
     layouts.add_argument("--mirror", action="store_true", help="exercise two outputs on a private QEMU D-Bus display")
     args = parser.parse_args()
     mode = "extend" if args.extend else "mirror" if args.mirror else "present"
@@ -65,8 +65,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="srvros-virtio-present-") as directory:
         tmp = Path(directory); disk = tmp / "disk.exfat"
         shutil.copyfile(args.disk or root / "build/srvros.exfat", disk)
+        options = f"srvros.virtio-gpu={mode}"
+        if args.extend:
+            options += " srvros.virtio-layout=0,0,640,800:640,0,640,800:0,800,640,480"
         iso = build_iso(str(root), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
-                        cmdline=f"srvros.virtio-gpu={mode}")
+                        cmdline=options)
         port = choose_port(30001, 38000)
         command = ["qemu-system-x86_64", "-M", "q35", "-m", "512M", "-cdrom", iso, "-boot", "d",
                    "-vga", "none", "-device", "virtio-vga", "-drive", f"if=none,id=disk,file={disk},format=raw",
@@ -75,7 +78,7 @@ def main():
                    "-serial", f"tcp:127.0.0.1:{port},server=on,wait=off",
                    "-qmp", f"unix:{tmp / 'qmp'},server=on,wait=off", "-display", "none", "-monitor", "none", "-no-reboot"]
         if multi:
-            command[command.index("virtio-vga")] = "virtio-vga,id=vgpu,max_outputs=2"
+            command[command.index("virtio-vga")] = f"virtio-vga,id=vgpu,max_outputs={3 if args.extend else 2}"
             command[command.index("-display") + 1] = "dbus"
         if (args.kernel or multi) and os.access("/dev/kvm", os.W_OK):
             command.extend(["-enable-kvm", "-cpu", "host"])
@@ -134,13 +137,16 @@ def main():
 
                 wait(b"virtio-gpu-present: ready", args.boot_wait, boot=True)
                 wait(b"srv> ", args.boot_wait, boot=True)
-                def set_secondary(connected):
-                    width = "640" if args.extend else "1280"
-                    geometry = ["310", "190", width, "0", width, "800"] if connected else ["0"] * 6
+                def set_geometry(slot, x, y, width, height):
+                    geometry = ["310", "190", str(x), str(y), str(width), str(height)] if width else ["0"] * 6
                     subprocess.run(["gdbus", "call", "--session", "--dest", "org.qemu",
-                                    "--object-path", "/org/qemu/Display1/Console_1",
+                                    "--object-path", f"/org/qemu/Display1/Console_{slot}",
                                     "--method", "org.qemu.Display1.Console.SetUIInfo",
                                     *geometry], check=True, timeout=5, stdout=subprocess.DEVNULL)
+
+                def set_secondary(connected):
+                    width = 640 if args.extend else 1280
+                    set_geometry(1, width, 0, width if connected else 0, 800)
                     time.sleep(1)
 
                 if args.extend:
@@ -150,10 +156,8 @@ def main():
                 wait(b"deskd: ready;");wait(b"deskd: commit")
                 wait_since(b"deskd: gfx-present begin", first_start)
                 if args.mirror:
-                    # Enable only after the presenter owns the primary. Pointer
-                    # motion supplies frame boundaries even on an idle desktop.
+                    # No synthetic input to induce a refresh.
                     set_secondary(True)
-                    qmp.mouse(1, 0); qmp.mouse(-1, 0)
                 w, h, before = shot("desktop-before-drag")
                 if args.mirror:
                     set_secondary(False)
@@ -165,10 +169,30 @@ def main():
                 wait(b"deskd: moved identity=")
                 if args.mirror:
                     set_secondary(True)
-                    qmp.mouse(1, 0); qmp.mouse(-1, 0)
                 w2, h2, after = shot("desktop-after-drag")
                 if (w,h)!=(w2,h2) or sum(a!=b for a,b in zip(before,after))<3000:
                     raise AssertionError("drag did not visibly update the presented framebuffer")
+                if args.extend:
+                    # Leave the pointer and keyboard untouched across both events.
+                    set_secondary(False)
+                    wait(b"deskd: display outputs=1", timeout=8)
+                    if shot("unplugged")[:2] != (1280, 800):
+                        raise AssertionError("unplug did not restore full primary")
+                    set_secondary(True)
+                    wait(b"deskd: display outputs=2", timeout=8)
+                    shot("desktop-reconnected")
+                    set_geometry(2, 0, 800, 640, 480)
+                    wait(b"deskd: display outputs=3", timeout=8)
+                    time.sleep(.5)
+                    for slot, expected in enumerate([(640, 500), (640, 500), (640, 300)]):
+                        path = out / f"layout-{slot}.ppm"
+                        qmp.call("screendump", {"filename": str(path), "device": "vgpu", "head": slot})
+                        size = ppm(path, min_height=300)[:2]
+                        if size != expected:
+                            raise AssertionError(f"head {slot}: got {size}, expected {expected}")
+                    set_geometry(2, 0, 0, 0, 0)
+                    wait(b"deskd: display outputs=2", timeout=8)
+                    shot("desktop-restored")
                 shortcut("f10");shortcut("end");shortcut("ret")
                 wait(b"deskd: gfx-present end");wait(b"deskd: exited");wait(b"srv> ")
                 serial.sendall(b"run /fat/bin/guifail --console-muted\n")
@@ -179,11 +203,11 @@ def main():
                         raise AssertionError("missing verified GPU reset")
                     if has_fatal_exception(decoded) or re.search(r"\b(?:FAIL|PANIC)\b", decoded) or "gfx-present frame failed" in decoded:
                         raise AssertionError("guest failure; see serial.log")
-                    (out / "result.json").write_text(json.dumps({"status":"PASS", "heads":2,
-                        "checks":["extended desktop and right-hand snap" if args.extend else "live mirror reconnect",
+                    (out / "result.json").write_text(json.dumps({"status":"PASS", "heads":3 if args.extend else 2,
+                        "checks":["extended snap, idle reconnect and L-shaped layout" if args.extend else "live mirror reconnect",
                                   "drag updates on both displays", "console restore"],
                         "provenance":metadata}, indent=2)+"\n")
-                    print(f"virtio-gpu-{mode}: PASS both scanouts and recovery; evidence: {out}")
+                    print(f"virtio-gpu-{mode}: PASS live outputs and recovery; evidence: {out}")
                     return
                 # The existing study supplies deterministic scrolling and exits itself.
                 scroll_start=len(output)

@@ -259,6 +259,8 @@ enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYL
 #include "wifi_reconnect.h"
 struct session {
     int side_by_side;
+    struct desktop_layout layout;
+    int gap_x,gap_y;
     struct wifi_reconnect reconnect;
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
@@ -895,9 +897,13 @@ static void minimize(struct session *s,int i) {
     focus(s,-1);focus_best(s);
     if(s->trace)desk_log("deskd: minimized identity=%llu next=%llu\n",(unsigned long long)session_client(s,i)->identity,(unsigned long long)(s->scene.focus>=0?session_client(s,s->scene.focus)->identity:0));
 }
+static struct desk_rect viewport_at(struct session *s,int x,int y) {
+    struct desk_rect view=s->layout.views[desktop_nearest(&s->layout,x,y)];
+    return view.w?view:desktop_viewport(s->damage.width,s->damage.height,s->side_by_side,x);
+}
+
 static struct desk_rect window_viewport(struct session *s,struct desk_rect frame) {
-    return desktop_viewport(s->damage.width,s->damage.height,s->side_by_side,
-                            (int64_t)frame.x+frame.w/2);
+    return viewport_at(s,frame.x+frame.w/2,frame.y+frame.h/2);
 }
 
 static void maximize(struct session *s,int i) {
@@ -909,10 +915,10 @@ static void maximize(struct session *s,int i) {
     } else {
         struct desk_rect original=w->frame;
         struct desk_rect view=window_viewport(s,original);
-        int width=clamp(view.w-18,280,DESK_MAX_WIDTH);
-        int height=clamp(s->damage.height-177,240,DESK_MAX_HEIGHT);
-        if(!configure(s,i,width,height))return;
-        w->restore=original;w->frame.x=view.x+(view.w-width-2)/2;w->frame.y=52;w->maximized=1;
+        struct desk_rect target;
+        if(!desktop_place_in(view,original,DESKTOP_MAXIMIZE_PLACEMENT,&target) ||
+           !configure(s,i,target.w-2,target.h-45))return;
+        w->restore=original;w->frame.x=target.x;w->frame.y=target.y;w->maximized=1;
     }
     global_menu_rebuild(s);
     if(s->trace) desk_log("deskd: zoom pid=%llu maximized=%d frame=%d,%d,%d,%d\n",(unsigned long long)session_client(s,i)->pid,w->maximized,w->frame.x,w->frame.y,w->frame.w,w->frame.h);
@@ -2435,22 +2441,26 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         w->visible=1;w->dialog=parent>=0;session_client(s,i)->parent_window=parent<0?0:p->generation;
         for(int n=0;n<children_capacity(s);n++) if((*session_children(s,n))==pid) w->application=(*session_child_apps(s,n));
         struct desk_rect view=parent>=0?window_viewport(s,desktop_window_at(&s->scene,parent)->frame):
-            desktop_viewport(s->damage.width,s->damage.height,s->side_by_side,s->scene.cursor_x);
-        w->frame.x=view.x+32+24*(i%4); w->frame.y=64+24*(i%4);
-        if(!s->scene.apps) { w->frame.x=view.x+32+40*i;w->frame.y=64+36*i; }
+            viewport_at(s,s->scene.cursor_x,s->scene.cursor_y);
+        w->frame.x=view.x+32+24*(i%4); w->frame.y=view.y+64+24*(i%4);
+        if(!s->scene.apps) { w->frame.x=view.x+32+40*i;w->frame.y=view.y+64+36*i; }
         memcpy(w->title,p->text,sizeof(p->text)); w->title[sizeof(p->text)]=0;
-        if(!configure(s,i,clamp(p->width,280,view.x+view.w-w->frame.x-8<DESK_MAX_WIDTH?
-            view.x+view.w-w->frame.x-8:DESK_MAX_WIDTH),
-            clamp(p->height,240,s->damage.height-w->frame.y-(s->scene.apps?125:85)<DESK_MAX_HEIGHT?
-            s->damage.height-w->frame.y-(s->scene.apps?125:85):DESK_MAX_HEIGHT))) {
+        int max_width=clamp(view.x+view.w-w->frame.x-8,280,DESK_MAX_WIDTH);
+        int max_height=clamp(view.y+view.h-w->frame.y-(s->scene.apps?125:85),240,DESK_MAX_HEIGHT);
+        if(!configure(s,i,clamp(p->width,280,max_width),clamp(p->height,240,max_height))) {
             if(managed) { session_child_reply(s,child)->value=DESK_OPEN_MEMORY;forget(s,i); }
             else close_client(s,i);
             return;
         }
         if(parent>=0) {
             struct desk_rect origin=desktop_window_at(&s->scene,parent)->frame;
-            w->frame.x=clamp(origin.x+(origin.w-w->frame.w)/2,view.x,view.x+view.w-w->frame.w);
-            w->frame.y=clamp(origin.y+44,44,s->damage.height-100-w->frame.h);
+            w->frame.x=origin.x+(origin.w-w->frame.w)/2;
+            w->frame.y=origin.y+44;
+        }
+        if(parent>=0 || s->layout.views[0].w) {
+            int right=view.x+view.w-w->frame.w,bottom=view.y+view.h-100-w->frame.h;
+            w->frame.x=right<view.x?view.x:clamp(w->frame.x,view.x,right);
+            w->frame.y=bottom<view.y+44?view.y+44:clamp(w->frame.y,view.y+44,bottom);
         }
         if(managed)session_child_reply(s,child)->value=DESK_OPEN_OK;
         focus(s,i);
@@ -3883,6 +3893,7 @@ int main(int argc,char **argv) {
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
     struct desk_dim_timer dim_timer={0};
     struct desk_panel_trial panel_trial={0};
+    uint64_t next_display_poll=0;
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -3947,6 +3958,14 @@ int main(int argc,char **argv) {
             }
         }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
+        if(fenced_present && (info.flags&GFX_FLAG_LIVE_OUTPUTS) && !s.parked && !s.exiting &&
+           loop_now>=next_display_poll) {
+            /* No forced damage. An unchanged scanout skips copy and transfer. */
+            if((next_display_poll && !s.damage.count && gfx_present()) || !display_refresh(&s)) {
+                ui_puts("deskd: connector refresh failed\n");failed=1;break;
+            }
+            next_display_poll=loop_now+250000;
+        }
         /* An idle desktop still needs a real, checked presentation. */
         if(air62_present && !s.exiting && loop_now-air62_last_frame>=5000000)
             desk_damage_add(&s.damage,(struct desk_rect){0,0,1,1});
@@ -4719,8 +4738,15 @@ int main(int argc,char **argv) {
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
             int previous_x=s.scene.cursor_x, previous_y=s.scene.cursor_y;
-            int x=(int)mouse_position_axis(previous_x,e.dx,e.flags,canvas.width);
-            int y=(int)mouse_position_axis(previous_y,e.dy,e.flags,canvas.height);
+            int x=(int)mouse_position_axis(previous_x+s.gap_x,e.dx,e.flags,canvas.width);
+            int y=(int)mouse_position_axis(previous_y+s.gap_y,e.dy,e.flags,canvas.height);
+            /* Keep relative travel across a gap while drawing the pointer on
+             * the nearest screen. Absolute reports replace the virtual point. */
+            if(s.layout.views[0].w) {
+                int raw_x=x,raw_y=y;
+                desktop_project_point(&s.layout,&x,&y);
+                s.gap_x=raw_x-x;s.gap_y=raw_y-y;
+            }
             /* ABS carries a position, including zero. A stationary absolute
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
@@ -4887,8 +4913,8 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
-                    struct desk_rect view=desktop_viewport(canvas.width,canvas.height,s.side_by_side,x);
-                    unsigned mode=desktop_snap_trigger(view.w,view.h,x-view.x,y);struct desk_rect target={0};
+                    struct desk_rect view=viewport_at(&s,x,y);
+                    unsigned mode=desktop_snap_trigger(view.w,view.h,x-view.x,y-view.y);struct desk_rect target={0};
                     if(mode && !desktop_place_in(view,drag_restore,mode,&target))mode=0;
                     snap_preview(&s,mode,target);
                 }

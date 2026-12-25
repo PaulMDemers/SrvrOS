@@ -30,7 +30,7 @@ static unsigned backing_allocated, backing_freed, fail_backing;
 static unsigned commands, command_types[128], fail_command;
 static bool created[RESOURCES];
 static uint8_t *attached[RESOURCES];
-static struct display_mode secondary;
+static struct display_mode primary_mode, secondary, third;
 static unsigned second_slot;
 static unsigned scanouts[VGPU_SCANOUTS];
 #define host_scanout scanouts[0]
@@ -39,7 +39,7 @@ static uint32_t *host_pixels[RESOURCES], *host_front_snapshot;
 static const uint32_t *oracle_staging;
 static uint64_t oracle_pitch;
 static unsigned oracle_frames, transfers;
-static struct gpu_rect last_transfer;
+static struct gpu_rect last_transfer, views[VGPU_SCANOUTS];
 
 static void host_images_reset(void) {
     for (unsigned i = 0; i < RESOURCES; ++i) { free(host_pixels[i]); host_pixels[i] = NULL; }
@@ -196,9 +196,9 @@ static void resource_command(struct gpu_header *request) {
     if (request->type == 0x103) {
         struct scanout_command *off = (void *)request;
         if (!off->resource) {
-            assert(off->scanout == second_slot && scanouts[second_slot]);
+            assert(off->scanout && off->scanout < VGPU_SCANOUTS);
             assert(!off->rect.width && !off->rect.height);
-            scanouts[second_slot] = 0;
+            scanouts[off->scanout] = 0;
             return;
         }
     }
@@ -242,7 +242,8 @@ static void resource_command(struct gpu_header *request) {
     case 0x105: {
         struct transfer_command *r = (void *)request;
         assert(r->resource >= 1 && r->resource <= RESOURCES && attached[r->resource - 1]);
-        assert(r->resource != scanouts[slot] && r->rect.width && r->rect.height);
+        assert(r->rect.width && r->rect.height);
+        for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) assert(r->resource != scanouts[i]);
         assert(r->rect.x < output->width && r->rect.width <= output->width - r->rect.x);
         assert(r->rect.y < output->height && r->rect.height <= output->height - r->rect.y);
         assert(r->offset == ((uint64_t)r->rect.y * output->width + r->rect.x) * 4);
@@ -260,6 +261,14 @@ static void resource_command(struct gpu_header *request) {
     case 0x103: {
         struct scanout_command *r = (void *)request;
         assert(r->resource >= 1 && r->resource <= RESOURCES && attached[r->resource - 1]);
+        if (presentation.layout == VGPU_EXTENDED) {
+            assert(!slot && r->scanout < VGPU_SCANOUTS && scanouts[r->scanout] != r->resource);
+            assert(r->rect.width && r->rect.x + r->rect.width <= output->width);
+            assert(r->rect.height && r->rect.y + r->rect.height <= output->height);
+            views[r->scanout] = r->rect;
+            scanouts[r->scanout] = r->resource;
+            break;
+        }
         assert(r->resource != scanouts[slot] && r->scanout == slot);
         assert(!r->rect.x && !r->rect.y && r->rect.width == output->width && r->rect.height == output->height);
         scanouts[slot] = r->resource;
@@ -310,7 +319,8 @@ static void complete(void) {
     r->header.type = request->type == 0x100 ? 0x1101 : 0x1100;
     r->header.flags = 1; r->header.fence = request->fence;
     if (presenting) resource_command(request);
-    r->modes[0] = (struct display_mode){0, 0, 1280, 800, 1, 0};
+    r->modes[0] = primary_mode;
+    r->modes[5] = third;
     r->modes[second_slot] = secondary;
     unsigned slot = q->used_index % VGPU_QUEUE_SIZE;
     q->used_ring[slot].id = 0;
@@ -379,7 +389,8 @@ static void setup(void) {
     for (unsigned i = 0; i < RESOURCES; ++i) {
         free(backing_memory[i]); backing_memory[i] = NULL;
     }
-    secondary = (struct display_mode){0};
+    primary_mode = (struct display_mode){0, 0, 1280, 800, 1, 0};
+    third = secondary = (struct display_mode){0};
     second_slot = 3;
     memset(scanouts, 0, sizeof(scanouts));
     memset(&presentation, 0, sizeof(presentation));
@@ -854,25 +865,66 @@ static void output_tests(void) {
     retired_cleanly();
 
     prepare_small();
-    second_slot = 1;
-    assert(!virtio_gpu_present_begin_layout(VGPU_SIDE_BY_SIDE));
-    retired_cleanly();
-    secondary = (struct display_mode){2, 0, 2, 3, 1, 0};
-    assert(virtio_gpu_present_begin_layout(VGPU_SIDE_BY_SIDE));
+    assert(virtio_gpu_present_begin_layout(VGPU_EXTENDED));
     uint32_t wide[15] = {1,2,3,4,99,5,6,7,8,99,9,10,11,12,99};
     assert(virtio_gpu_present_frame(wide, 20));
-    assert(host_scanout == 1 && scanouts[1] == 3);
-    assert(!memcmp(host_pixels[0], (uint32_t[]){1,2,5,6,9,10}, 24));
-    assert(!memcmp(host_pixels[2], (uint32_t[]){3,4,7,8,11,12}, 24));
-    wide[2] = 17;
-    virtio_gpu_present_damage(2, 0, 1, 1);
-    assert(virtio_gpu_present_frame(wide, 20) && host_scanout == 1 && scanouts[1] == 4);
+    assert(host_scanout == 1 && views[0].width == 4 && !scanouts[3]);
+    primary_mode = (struct display_mode){100, 20, 200, 300, 1, 0};
+    secondary = (struct display_mode){300, 20, 200, 300, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20));
+    assert(host_scanout == 2 && scanouts[3] == 2);
+    assert(views[0].width == 2 && views[3].x == 2 && views[3].width == 2);
     wide[1] = 23; wide[2] = 42;
     virtio_gpu_present_damage(1, 0, 2, 1);
-    assert(virtio_gpu_present_frame(wide, 20) && host_scanout == 2 && scanouts[1] == 3);
-    assert(host_pixels[1][1] == 23 && host_pixels[2][0] == 42);
+    assert(virtio_gpu_present_frame(wide, 20) && host_scanout == 1 && scanouts[3] == 1);
+    assert(host_pixels[0][1] == 23 && host_pixels[0][views[3].x] == 42);
+    secondary.height = 100;
+    third = (struct display_mode){400, 120, 100, 200, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20));
+    struct srv_display_layout layout = {0};
+    virtio_gpu_present_viewports(&layout);
+    assert(views[3].height == 1 && views[5].x == 3 && views[5].y == 1);
+    assert(layout.outputs[5].height == 2 && layout.outputs[5].width == 1);
+    assert(scanouts[5] == host_scanout && host_pixels[host_scanout - 1][4 * views[5].y + views[5].x] == 8);
+    secondary.enabled = third.enabled = 0;
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && !scanouts[3] && !scanouts[5]);
+    assert(views[0].width == 4 && views[0].height == 3);
+    secondary = (struct display_mode){100, 320, 200, 150, 1, 0};
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && views[0].height == 2 && views[3].y == 2);
+    secondary = primary_mode; /* Host with no distinct positions. */
+    put(mmio, 0x2000, 4, 1);
+    assert(virtio_gpu_present_frame(wide, 20) && views[0].width == 2 && views[3].x == 2);
+    assert(backing_allocated == 2);
+    before = commands;
+    assert(virtio_gpu_present_frame(wide, 20) && commands == before);
     assert(virtio_gpu_present_end()); retired_cleanly();
     setup();
-    puts("virtio-gpu live: add, unplug, reconnect, malformed query and split staging passed");
+    setup_primary();
+    const char *invalid[] = {"", "1", "0,0,0,1", "0,0,1,1:", "0,-1,1,1", "0,0,1,1x",
+                             "99999999999999,0,1,1", "0,0,1,1:0,0,2,16385"};
+    for (unsigned i = 0; i < sizeof(invalid)/sizeof(*invalid); ++i) {
+        assert(!virtio_gpu_set_geometry(invalid[i], invalid[i] + strlen(invalid[i])));
+        assert(!presentation.geometry[0].width);
+    }
+    const char plan[] = "0,100,300,200:0,0,300,100";
+    assert(virtio_gpu_set_geometry(plan, plan + strlen(plan)));
+    assert(virtio_gpu_present_prepare(FB, 4, 3));
+    assert(!virtio_gpu_set_geometry(plan, plan + strlen(plan)));
+    second_slot = 1;
+    secondary = primary_mode;
+    assert(virtio_gpu_present_begin_layout(VGPU_EXTENDED));
+    assert(virtio_gpu_present_frame(wide, 20));
+    assert(views[0].y == 1 && views[0].height == 2 && views[1].height == 1);
+    assert(virtio_gpu_present_connector(1, &c) && c.width == 1280 && c.height == 800);
+    virtio_gpu_present_damage(1, 0, 1, 1);
+    fail_command = commands + 3; /* Failure after the first head has flipped. */
+    assert(!virtio_gpu_present_frame(wide, 20));
+    retired_cleanly();
+    setup();
+    puts("virtio-gpu live: idle, unplug, reconnect, malformed query and sparse 2D layout passed");
     puts("virtio-gpu outputs: sparse discovery, isolated damage, mirror, budgets, reset and quarantine passed");
 }
