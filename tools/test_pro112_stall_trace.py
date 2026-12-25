@@ -118,3 +118,57 @@ class StallTrace(unittest.TestCase):
                         dict(limits_uv=[3, 3, 0])):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 trace(samples(), **options)
+
+
+class SmcStallTrace(unittest.TestCase):
+    def setUp(self):
+        self.rows = [[10*i, 0, 0, 0, 100, 100, 100] for i in range(-6, 0)] + samples()
+        for row in self.rows:
+            row.extend(int(row[0] >= t) for t in (-50, -30, -10))
+
+    def read(self, rows, window=None):
+        stream = io.StringIO(",".join(HEADER+["staged", "selected", "decrement"])+"\n"+
+                             "\n".join(",".join(map(str, row)) for row in rows))
+        return analyze(stream, limits_uv=[5, 6, 7], error_uv=1, time_error_ns=2,
+                       max_gap_ns=14, smc_window_ns=window)
+
+    def test_both_origins_and_uncertainty(self):
+        report = self.read(self.rows, [76, 104])
+        timer = report["smc"]
+        self.assertEqual(timer["origins"]["staged"], dict(action_delay_ns=[76, 104], relation="inside"))
+        self.assertEqual(timer["origins"]["selected"], dict(action_delay_ns=[56, 84], relation="overlap"))
+        self.assertEqual(timer["last_progress_to_action_ns"], [6, 34])
+        self.assertEqual(timer["edges_ns"]["decrement"], [-22, -8])
+        self.assertFalse(timer["timer_causation_proven"])
+        self.assertEqual(self.read(self.rows, [85, 104])["smc"]["origins"]["selected"]["relation"], "outside")
+        self.assertIsNone(self.read(self.rows)["smc"]["origins"]["staged"]["relation"])
+        self.assertFalse(report["independent_stall_exit_proven"])
+
+    def test_reset_line_can_fall_with_both_supplies_retained(self):
+        for row in self.rows:
+            row[4:6] = [100, 100]
+        report = self.read(self.rows)
+        self.assertEqual(report["smc"]["final_low_sample_spans_min_ns"],
+                         dict(wlan=None, bt=None, reset=46))
+        self.assertIsNone(report["final_joint_samples"])
+        self.assertFalse(report["full_reset_proven"])
+        self.rows[15][6] = 7  # A rebound or an uncertain voltage breaks the run.
+        self.assertEqual(self.read(self.rows)["smc"]["final_low_sample_spans_min_ns"]["reset"], 0)
+
+    def test_ambiguous_or_incomplete(self):
+        for col, edge in ((7, -60), (7, -30), (8, -40), (8, -50), (9, 20), (9, 40), (9, 300)):
+            rows = [r.copy() for r in self.rows]
+            for row in rows:
+                row[col] = int(row[0] >= edge)
+            with self.subTest(col=col, edge=edge), self.assertRaises(ValueError):
+                self.read(rows)
+        for i, col, value in ((2, 7, 0), (4, 8, 2), (10, 9, 0), (20, 7, 0)):
+            rows = [r.copy() for r in self.rows]
+            rows[i][col] = value
+            with self.assertRaises(ValueError):
+                self.read(rows)
+        for window in ((0, 1), (10, 9), (1,), (True, 2)):
+            with self.assertRaises(ValueError):
+                self.read(self.rows, window)
+        with self.assertRaises(ValueError):
+            trace(samples(), smc_window_ns=(1, 2))

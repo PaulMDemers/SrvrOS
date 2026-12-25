@@ -12,10 +12,33 @@ import re
 from pro112_binding import require
 
 HEADER = "time_ns progress trigger restart wlan_uv bt_uv reset_uv".split()
+SMC_EDGES = ["staged", "selected", "decrement"]
+
+
+def smc_bounds(edges, progress, action, window):
+    """Enclose both candidate origins without inferring expiry from a host clock."""
+    require(len(edges) == 3 and edges[-1][1] < progress[0],
+            "need countdown observation strictly before last CPU progress")
+    intervals = {}
+    for name, (early, late) in zip(SMC_EDGES[:2], edges[:2]):
+        lower, upper = action[0]-late, action[1]-early
+        relation = None
+        if window is not None:
+            if upper < window[0] or lower > window[1]:
+                relation = "outside"
+            elif window[0] <= lower and upper <= window[1]:
+                relation = "inside"
+            else:
+                relation = "overlap"
+        intervals[name] = dict(action_delay_ns=[lower, upper], relation=relation)
+    return dict(edges_ns=dict(zip(SMC_EDGES, edges)), origins=intervals, window_ns=window,
+                last_progress_to_action_ns=[action[0]-progress[1], action[1]-progress[0]],
+                timer_causation_proven=False)
 
 
 def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
-            max_slew_uv_per_us=None, required_dwell_ns=None, recovery_limits_ns=None):
+            max_slew_uv_per_us=None, required_dwell_ns=None, recovery_limits_ns=None,
+            smc_window_ns=None):
     require(len(limits_uv) == 3 and all(type(v) is int and v > 0 for v in limits_uv),
             "three positive comparison limits required")
     require(all(type(v) is int and v >= 0 for v in (error_uv, time_error_ns, max_gap_ns))
@@ -33,19 +56,28 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
         max_trigger, min_pulse, max_low, max_resume = recovery_limits_ns
     bounded_start = prior_volts = None
     rows = csv.reader(stream, strict=True)
-    require(next(rows, None) == HEADER, "unexpected stall trace header")
+    header = next(rows, None)
+    require(header in (HEADER, HEADER+SMC_EDGES), "unexpected stall trace header")
+    smc = header != HEADER
+    if smc_window_ns is not None:
+        require(smc and isinstance(smc_window_ns, (tuple, list)) and len(smc_window_ns) == 2 and
+                all(type(n) is int for n in smc_window_ns) and 0 < smc_window_ns[0] <= smc_window_ns[1],
+                "SMC comparison requires recorder markers and a positive ordered window")
+    edges = []
+    channel_starts = [None]*3
     previous = last_progress = trigger = release = restart = resumed = None
     first_low = last_low = None
     before = after = runs = gap = 0
     for row in rows:
-        require(len(row) == len(HEADER) and all(re.fullmatch(r"-?[0-9]+", v) for v in row),
+        require(len(row) == len(header) and all(re.fullmatch(r"-?[0-9]+", v) for v in row),
                 f"integer samples required at line {rows.line_num}")
-        t, progress, active, starting, *volts = map(int, row)
+        t, progress, active, starting, *volts = map(int, row[:len(HEADER)])
+        markers = list(map(int, row[len(HEADER):]))
         require(all(v in (0, 1) for v in (progress, active, starting)), "digital level")
         high = all(v-error_uv > limit for v, limit in zip(volts, limits_uv))
         low = all(abs(v)+error_uv <= limit for v, limit in zip(volts, limits_uv))
         if previous is None:
-            require(not active and not starting and high, "missing high baseline")
+            require(not any(markers) and not active and not starting and high, "missing high baseline")
             previous = t, progress
             prior_volts = volts
             continue
@@ -61,6 +93,16 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
         # An edge could occur anywhere between two observations. Expand
         # both ends by the timestamp error before testing event order.
         edge = [prior-time_error_ns, t+time_error_ns]
+        if smc:
+            # Latches come from the external decoder. They stay set through
+            # shutdown and restart. Reject merged, missing and reversed edges.
+            count = sum(markers)
+            require(0 <= count <= 3 and markers == [1]*count + [0]*(3-count)
+                    and count in (len(edges), len(edges)+1), "invalid SMC edge order")
+            if count > len(edges):
+                require(not active and not trigger and (not edges or edges[-1][1] < edge[0]),
+                        "late or ambiguous SMC edge")
+                edges.append(edge)
         if active and trigger is None:
             require(before >= 2 and last_progress[1] < edge[0], "missing or ambiguous last progress")
             trigger = edge
@@ -79,6 +121,13 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                 before += 1
         elif not restart:
             require(progress == level, "progress during shutdown")
+            if smc:
+                for j, (value, limit) in enumerate(zip(volts, limits_uv)):
+                    if abs(value)+error_uv > limit:
+                        channel_starts[j] = None
+                    elif channel_starts[j] is None:
+                        channel_starts[j] = t
+                last_sample = t
             if low:
                 if first_low is None:
                     first_low = t
@@ -130,7 +179,7 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
         deadlines = dict(limits_ns=recovery_limits_ns, pulse_min_ns=pulse,
                          progress_to_bounded_low_max_ns=bounded_start+time_error_ns-last_progress[0],
                          conditional_only=True)
-    return dict(last_progress_ns=last_progress, trigger_ns=trigger, release_ns=release,
+    result = dict(last_progress_ns=last_progress, trigger_ns=trigger, release_ns=release,
                 restart_ns=restart, resumed_ns=resumed, max_gap_upper_ns=gap,
                 progress_to_trigger_max_ns=trigger[1]-last_progress[0],
                 progress_to_resume_max_ns=resumed[1]-last_progress[0],
@@ -139,6 +188,13 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                 recovery_timing=deadlines,
                 continuous_off_proven=False,
                 independent_stall_exit_proven=False, full_reset_proven=False)
+    if smc:
+        timing = smc_bounds(edges, last_progress, trigger, smc_window_ns)
+        timing["final_low_sample_spans_min_ns"] = {
+            name: None if start is None else max(0, last_sample-start-2*time_error_ns)
+            for name, start in zip(("wlan", "bt", "reset"), channel_starts)}
+        result["smc"] = timing
+    return result
 
 
 if __name__ == "__main__":
@@ -153,6 +209,8 @@ if __name__ == "__main__":
     parser.add_argument("--recovery-limits-ns", type=int, nargs=4,
                         metavar=("MAX_TRIGGER", "MIN_PULSE", "MAX_LOW", "MAX_RESUME"),
                         help="require bounded external actuation and restart from last progress")
+    parser.add_argument("--smc-window-ns", type=int, nargs=2, metavar=("EARLIEST", "LATEST"),
+                        help="compare both timer origins to an independently specified action window")
     options = vars(parser.parse_args())
     with options.pop("trace").open(newline="") as stream:
         try:

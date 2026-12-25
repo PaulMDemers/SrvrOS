@@ -18,8 +18,21 @@ private variant of the EFI client diagnostic, the existing SMC transport
 and a separate return profile. Require successful VT-d inventory and
 live route checks. Stop on any change or failed transaction. Preserve
 the original EFI diagnostic, recovery image and ordinary SMC service.
-No key writes, deliberate stall or native Wi-Fi DMA. The next checkpoint
-is a matched pair of boot and exit observations with raw access flags.
+No key writes, deliberate stall or native Wi-Fi DMA. The [inventory](macbookpro11-2-bcm4360-reset-trial.md#native-timer-inventory-before-usb)
+at `039b3cac2` produced candidate `c2fdde8e60cacf71`. Its exact KVM
+boots passed with the workspace present and absent. Each closed seven
+EFI opens. The native probe stayed dormant in both. The service tests
+covered all 87 guard losses. The boot and exit parser accepted a
+synthetic pair on a copy of the prior session and rejected a missing
+counterpart. The original and recovery archives matched the installed
+images. No installation, boot selection or physical timer action here.
+
+**Next checkpoint.** Collect the paired native observation and SMI
+difference, then verify the terminal USB screen and Ubuntu return.
+A nonzero job, duration or unexpected flags need review. The owner
+confirmed there is no external recorder or capture. The
+[independent timing checks](macbookpro11-2-bcm4360-rails.md#timing-an-smc-action)
+have synthetic coverage only. Arming, expiry and card reset remain open.
 
 ### SMC timer investigation · 25 December 2026
 

@@ -174,3 +174,43 @@ A recording can miss events between samples. Separately establish the
 recorder's independence, signal meanings, actual stall mode, sustaining
 feeds and restart sequence. No output grants permission to reset,
 reuse memory or attach the card.
+
+## Timing an SMC action
+
+The optional extended [stall trace](../../tools/pro112_stall_trace.py)
+uses three extra digital channels on the same recorder clock. Use
+this format only for a decoded record with one duration, one job and
+an observed decrement. This format describes evidence for review.
+It provides no command sequence for the Mac.
+
+```text
+time_ns,progress,trigger,restart,wlan_uv,bt_uv,reset_uv,staged,selected,decrement
+```
+
+Use persistent recorder latches for completion of the duration
+transaction, acceptance of the job and first verified decrement with
+that job still selected. Preserve the underlying bus decode and raw
+bytes to check those meanings and exclude retries, other writers and
+refreshes. A host message alone cannot supply these edges. Keep the
+latches set across restart. The trigger is an independently identified
+controller action pulse. Do not derive it from a candidate countdown,
+the card voltages, the last progress indication or a manual intervention.
+Preserve an incomplete capture when the pulse is absent.
+
+The reader requires distinct edge brackets and a final progress change
+strictly after the decrement and before the action. For each candidate
+origin it subtracts the latest origin time from the earliest action time
+and the earliest origin from the latest action. With the optional
+`--smc-window-ns EARLIEST LATEST`, compare each entire delay interval to
+an independently specified window including clock tolerance and action
+latency. Partial overlap is ambiguous. The six seconds used by Q35
+supply no acceptance threshold here.
+
+Separate final sample spans for WLAN, Bluetooth and reset show which
+channels rebounded or stayed above their comparison limits. A null
+span means no qualifying final sample. A single sample gives zero.
+The original joint dwell check still applies to a power-loss claim.
+Low reset voltage while the supplies remain above their limits cannot
+establish valid supply voltage, a functioning reset driver or full-chip
+reset. The [tests](../../tools/test_pro112_stall_trace.py) use synthetic
+signals only.

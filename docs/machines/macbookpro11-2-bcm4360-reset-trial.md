@@ -2345,6 +2345,51 @@ sample. They cannot distinguish byte order at zero, exclude changes
 between reads, or establish power state across an SMC or LPC stall.
 No timer value, job or reboot policy was changed on the Mac.
 
+### Native timer inventory before USB
+
+25 December 2026. The Ubuntu interface [caches flags and exports the type and length](https://github.com/torvalds/linux/blob/v7.0/drivers/hwmon/applesmc.c)
+without the sixth descriptor byte. The archived DSDT and nine SSDTs
+passed length and checksum checks. None contained literal NATJ, NATi
+or OSWD names in forward or reverse byte order. APP0001 at
+`\_SB_.PCI0.LPCB.SMC_` declares 0x300–0x31f, a 64 KiB memory range
+at 0xfef00000 and IRQ 6. Ubuntu exposed 601 keys and no registered
+watchdog in sysfs during this check. Constructed names, SMM and other
+firmware owners remain possible.
+
+The private [inventory](../../kernel/diagnostics/pro112_smc_inventory.inc)
+runs once on the boot CPU after successful VT-d inventory, page release
+and the WLAN Command change. The existing SMC driver reserves its
+transport through reset. Before USB startup, with interrupts disabled,
+each reader guard checks the PCI claims, interrupt holds and WLAN
+Command via `pro112_drain_hold`. Two descriptor requests and three
+value requests are the only SMC operations. The probe cannot program
+or cancel a timer. It uses neither IRQ 6 nor the SMC memory range.
+A failed observation cannot be retried by the SMC service in this boot.
+
+```sh
+make pro112-timer test-pro112-smc-timer
+SRVROS_PRO112_TIMER=1 tools/trial qualify retina --uuid "$workspace_uuid"
+```
+
+The [return verifier](../../tools/pro112_smc_timer.py) requires matching
+records in both logs, bracketed by the completed drain inventory and
+firmware phase 2. Check the CPU0 SMI difference over phases 1–2.
+A change leaves the interval ambiguous. Zero still cannot prove
+exclusion. Keep both flags and the two timer bytes in transfer order.
+Preserve any nonzero job or duration as evidence of possible existing
+use. Never select, clear or refresh a job from this observation.
+Readable metadata alone supplies no write authorization.
+
+The proposed [legacy Linux driver](https://www.mail-archive.com/linux-integrity%40vger.kernel.org/msg06270.html)
+and [QEMU model](https://www.mail-archive.com/qemu-devel%40nongnu.org/msg1217520.html)
+cannot establish the clock origin, zero handling or terminal action on
+this SMC. A future isolated test needs independent observation of the
+accepted operations, decrement and action. Include a responsive control
+and preserve the original timing record, even if action never occurs.
+Compare [both possible clock origins](macbookpro11-2-bcm4360-rails.md#timing-an-smc-action)
+against the same recorded action. No external recorder or captures were
+available. The boot log stops before any hypothetical stalled interval.
+
 ### SMC timer model in Q35
 
 The [diagnostic reader](../../kernel/diagnostics/pro112_smc_timer.h)
