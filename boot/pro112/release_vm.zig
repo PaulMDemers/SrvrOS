@@ -28,7 +28,7 @@ fn fixture() bool {
     return true;
 }
 
-fn log(comptime fmt: []const u8, args: anytype) void {
+pub fn log(comptime fmt: []const u8, args: anytype) void {
     var buf: [256]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt ++ "\n", args) catch unreachable;
     for (msg) |b| asm volatile ("outb %[b], %[port]"
@@ -46,13 +46,17 @@ fn finish(status: u32) noreturn {
     while (true) asm volatile ("hlt");
 }
 
-const Scenario = enum(u8) {
+pub const Scenario = enum(u8) {
     unbound = 0xa1,
     wrong_driver = 0xa2,
     released = 0xa3,
     fenced = 0xa4,
     recovery = 0xa5,
     silent = 0xa6,
+    contained = 0xa7,
+    write_blocked = 0xa8,
+    half_drain = 0xa9,
+    gap_halt = 0xaa,
 };
 
 pub fn main() efi.Status {
@@ -249,7 +253,7 @@ const Guard = struct {
     }
 };
 
-fn halt() noreturn {
+pub fn halt() noreturn {
     asm volatile ("cli");
     while (true) asm volatile ("hlt");
 }
@@ -277,6 +281,11 @@ fn run(bs: *Services, scenario: Scenario) !void {
     const driver = agent orelse return error.NoDriver;
     if (driver == disk_driver) return error.SharedBootDriver;
     try before.compare(&try Clients.read(bs, target), null, false);
+    const Window = @import("active_vm.zig").Window;
+    var window: ?Window = switch (scenario) {
+        .contained, .write_blocked, .half_drain, .gap_halt => try Window.start(bs, target.handle, rig.peer.handle, scenario),
+        else => null,
+    };
     const wrong = scenario == .wrong_driver;
     const status = bs._disconnectController(target.handle, if (wrong) disk_driver else driver, null);
     if (status != .success and !(wrong and status == .not_found)) {
@@ -296,6 +305,7 @@ fn run(bs: *Services, scenario: Scenario) !void {
     try guard.check(bs, rig, false);
     log("released target=0 peer=3 disk=ok command=7", .{});
     if (scenario == .released) halt();
+    if (window) |*w| try w.check();
     // The fixture never asks EXCLUSIVE to displace a managing driver.
     try after.compare(&try Clients.read(bs, target), null, false);
     const pci = try bs.openProtocol(Pci, target.handle, .{ .exclusive = .{ .agent = efi.handle } }) orelse return error.NoExclusive;
@@ -303,12 +313,14 @@ fn run(bs: *Services, scenario: Scenario) !void {
     if (try pci.cfg(0) != target.id or (try pci.cfg(4)) & 65535 != target.command) return error.TargetDrift;
     const write: *const fn (*Pci, u32, u32, usize, *const u16) callconv(efi.cc) efi.Status = @ptrFromInt(pci.cfg_write);
     const command: u16 = (target.command & ~@as(u16, 4)) | 0x400;
+    if (window) |*w| try w.challenge(scenario == .gap_halt);
     const result = write(pci, 1, 4, 1, &command);
     // No result check, configuration readback or new progress record on this path.
     if (scenario == .silent) halt();
     if (result != .success or (try pci.cfg(4)) & 65535 != command) return error.Fence;
     try guard.check(bs, rig, false);
     try after.compare(&try Clients.read(bs, target), null, true);
+    if (window) |*w| try w.check();
     log("fenced exclusive=1 target=0 peer=3 disk=ok command=1027 writes=1", .{});
     halt();
 }

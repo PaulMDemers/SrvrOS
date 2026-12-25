@@ -13,19 +13,26 @@ import subprocess
 import tempfile
 import time
 
+import pro112_efi_active as active
 from test_intel_peer_dma_q35 import Qtest, connect, wait_for
 
 
 RELEASE = "released target=0 peer=3 disk=ok command=7\n"
+FENCE = "fenced exclusive=1 target=0 peer=3 disk=ok command=1027 writes=1\n"
 CASES = {
     "unbound": (0xa1, "fixture driver=0 peer=3 disk=ok writes=0\nPASS\n"),
     "wrong_driver": (0xa2, "refused driver=1 target=3 peer=3 disk=ok writes=0\nPASS\n"),
     "released": (0xa3, RELEASE),
-    "fenced": (0xa4, RELEASE + "fenced exclusive=1 target=0 peer=3 disk=ok command=1027 writes=1\n"),
+    "fenced": (0xa4, RELEASE + FENCE),
     "silent": (0xa6, RELEASE),
+    "write_blocked": (0xa8, active.ARENA + "refused head=1 writeback=0 fault=0\n"),
+    "half_drain": (0xa9, active.QUEUED + "refused incomplete drain\n"),
+    "gap_halt": (0xaa, active.RETIRED + RELEASE),
+    "contained": (0xa7, active.RETIRED + RELEASE + "blocked read=1 writeback=0 intx=clear\n" + FENCE),
     "recovery": (0xa5, "fixture driver=1 peer=3 disk=ok writes=0\nPASS\n"),
 }
-STALLS = {"released": 7, "fenced": 0x403, "silent": 0x403}
+STALLS = {"released": 7, "fenced": 0x403, "silent": 0x403,
+          "write_blocked": 7, "half_drain": 7, "gap_halt": 7, "contained": 0x403}
 OVMF = Path("/usr/share/OVMF")
 
 
@@ -80,7 +87,8 @@ def observe(monitor, pci, command):
             raise RuntimeError(f"PCI {rid:#x} command {actual:#x}, expected {expected:#x}")
 
 
-def supervise(proc, directory, command):
+def supervise(proc, directory, name):
+    command = STALLS[name]
     # The guest cannot report its own halt or initiate the recovery.
     start = time.monotonic()
     with channel(directory / "qmp") as monitor, channel(directory / "pci") as stream:
@@ -88,9 +96,15 @@ def supervise(proc, directory, command):
             raise RuntimeError("missing QMP greeting")
         qmp(monitor, "qmp_capabilities")
         pci = Qtest(stream)
+
+        def info(device):
+            return qmp(monitor, "human-monitor-command", **{"command-line": f"info {device}"})
+
         for delay in (0.1, 0.8):
             time.sleep(max(0, start + delay - time.monotonic()))
             observe(monitor, pci, command)
+            if name in active.CASES:
+                active.observe(name, pci, info)
         time.sleep(max(0, start + 1.5 - time.monotonic()))
         if proc.poll() is not None:
             raise RuntimeError("unexpected guest exit")
@@ -103,7 +117,7 @@ def supervise(proc, directory, command):
 
 
 def expected_accesses(name):
-    """Exact config trace beginning with the last pre-decision peer, disk and target reads."""
+    """Ordered PCI, DMA and interrupt trace beginning with the last pre-decision peer, disk and target reads."""
     target = "e1000 00:05.0"
     peer = "e1000 00:06.0"
     sata = "ich9-ahci 00:1f.2"
@@ -117,12 +131,28 @@ def expected_accesses(name):
     peers = [read(peer, 4, 7), identity(peer), read(sata, 4, 0x100007), identity(sata)]
     card = [read(target, 4, 7), identity(target)]
     expected = peers + card
-    if name == "wrong_driver" or name in STALLS:
+    if name in active.CASES:
+        for device, bar, irq in zip((target, peer), active.BARS, (0x10a, 0x10b)):
+            expected += [read(device, 0x10, bar), read(device, 0x34, 0), read(device, 0x3c, irq)]
+        expected += active.before_release(name)
+    challenge = name in ("gap_halt", "contained")
+    fence = STALLS.get(name) == 0x403
+    if name in ("wrong_driver", "released") or challenge or fence:
         expected += card + peers
-    if name in ("fenced", "silent"):
-        expected += [identity(target), read(target, 4, 7), f"pci_cfg_write {target} @0x4 <- 0x403"]
-        if name == "fenced":
+    if challenge:
+        expected += active.transfer(1)
+    if challenge or fence:
+        expected += [identity(target), read(target, 4, 7)]
+    if challenge:
+        expected += active.challenge(name)
+    if fence:
+        expected.append(f"pci_cfg_write {target} @0x4 <- 0x403")
+        if challenge:
+            expected += active.reroute()
+        if name != "silent":
             expected += [read(target, 4, 0x403)] + peers
+        if challenge:
+            expected += active.transfer(1)
     if name in STALLS:
         # Two external qtest samples. The supervisor reads the low word at offset 4.
         command = STALLS[name]
@@ -133,24 +163,35 @@ def expected_accesses(name):
 
 def verify_trace(name, lines):
     expected = expected_accesses(name)
+    if name in active.CASES:
+        lines = list(active.relevant(lines))
     start = expected[:6]
     matches = [i for i, line in enumerate(lines) if line == start[0] and lines[i:i+6] == start]
-    if len(matches) != 1 or lines[matches[0]:] != expected:
-        raise RuntimeError(f"{name} lost or unexpected PCI config access during handoff")
+    if len(matches) != 1:
+        raise RuntimeError(f"{name} missing or duplicated handoff start")
+    actual = lines[matches[0]:]
+    if actual != expected:
+        i = next((i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]),
+                 min(len(actual), len(expected)))
+        raise RuntimeError(f"{name} unexpected handoff event {i}, {actual[i:i+2]} expected {expected[i:i+2]}")
 
 
-def boot(directory, disk, name, tcg):
+def boot(directory, disk, name, tcg, *, recover_iommu=False):
     mode, body = CASES[name]
     expected = f"scenario {name}\n{body}".encode()
     trace = directory / "result"
     nvram = directory / "vars"
     shutil.copyfile(OVMF / "OVMF_VARS_4M.fd", nvram)
     events = directory / "events"
-    events.write_text("pci_cfg_read\npci_cfg_write\n")
+    extra = active.EVENTS if name in active.CASES else ()
+    events.write_text("\n".join(("pci_cfg_read", "pci_cfg_write", *extra)) + "\n")
+    # Preserve the machine configuration across each stop and fresh boot.
+    iommu = name in active.CASES or recover_iommu
+    machine = "q35,kernel-irqchip=split" if iommu and not tcg else "q35"
     args = [
         "qemu-system-x86_64", "-nodefaults", "-display", "none", "-no-reboot",
         "-trace", f"events={events},file={directory / 'trace'}",
-        "-machine", "q35", "-m", "512M", "-nic", "none", "-accel", "tcg" if tcg else "kvm",
+        "-machine", machine, "-m", "512M", "-nic", "none", "-accel", "tcg" if tcg else "kvm",
         "-cpu", "max" if tcg else "host",
         "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}/OVMF_CODE_4M.fd",
         "-drive", f"if=pflash,format=raw,file={nvram}",
@@ -162,6 +203,8 @@ def boot(directory, disk, name, tcg):
         "-qtest", f"unix:{directory}/pci,server=on,wait=off", "-qtest-log", "/dev/null",
         "-qmp", f"unix:{directory}/qmp,server=on,wait=off",
     ]
+    if iommu:
+        args += ["-device", "intel-iommu,aw-bits=48,intremap=off"]
     halted = name in STALLS
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as proc:
         try:
@@ -171,7 +214,7 @@ def boot(directory, disk, name, tcg):
                 if not expected.startswith(data) or time.monotonic() > deadline:
                     raise RuntimeError(f"{name} unexpected or timed out {data!r}")
                 if halted and data == expected:
-                    supervise(proc, directory, STALLS[name])
+                    supervise(proc, directory, name)
                     break
                 time.sleep(0.02)
             else:
@@ -203,10 +246,11 @@ def main():
         for index, name in enumerate(sequence):
             stage = root / str(index)
             stage.mkdir()
-            boot(stage, disk, name, tcg)
+            boot(stage, disk, name, tcg, recover_iommu=name == "recovery" and sequence[index-1] in active.CASES)
             if hashlib.sha256(disk.read_bytes()).digest() != digest:
                 raise RuntimeError(f"{name} changed the SATA image")
-    print("PASS Q35 EFI release, three external stops and fresh boots, unchanged SATA image")
+    print(f"PASS Q35 EFI release ({'TCG' if tcg else 'KVM'}), {len(sequence)} boots, "
+          f"{len(STALLS)} external stops and fresh boots, unchanged SATA image")
 
 
 if __name__ == "__main__":

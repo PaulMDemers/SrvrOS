@@ -1,6 +1,7 @@
 """Reject handoff traces that look good only at the final sample."""
 import unittest
 
+import pro112_efi_active as active
 from pro112_efi_release_vm import CASES, expected_accesses, verify_trace
 
 
@@ -31,3 +32,73 @@ class TraceTest(unittest.TestCase):
                 rows.insert(at, "pci_cfg_write e1000 00:05.0 @0x4 <- 0x403")
                 with self.subTest(name=name, at=at), self.assertRaises(RuntimeError):
                     verify_trace(name, rows)
+
+    def test_active_order_and_transient_changes(self):
+        rows = expected_accesses("contained")
+        drain = rows.index("vtd_reg_write addr 0xfc size 0x4 value 0x90030000")
+        denied = rows.index("vtd_dmar_fault sid 0x28 fault 2 addr 0x8000001020 write 0")
+        fence = rows.index("pci_cfg_write e1000 00:05.0 @0x4 <- 0x403")
+        self.assertLess(drain, denied)
+        self.assertLess(denied, fence)
+        self.assertIn("ioapic_set_irq vector: 21 level: 0", rows[denied:fence])
+        verify_trace("contained", rows[:denied] + ["ioapic_set_irq vector: 0 level: 1"] + rows[denied:])
+        for event in ("vtd_reg_write addr 0x18 size 0x4 value 0x0",
+                      "ioapic_mem_write ioapic mem write addr 0x10 regsel: 0x24 size 0x4 val 0x0",
+                      "pic_ioport_write master 0 addr 0x1 val 0xfb",
+                      "ioapic_set_irq vector: 11 level: 1", *active.transfer(0)):
+            with self.subTest(event=event), self.assertRaises(RuntimeError):
+                verify_trace("contained", rows[:denied] + [event] + rows[denied:])
+        for i, j in ((drain, denied), (denied, fence)):
+            changed = rows.copy()
+            changed[i], changed[j] = changed[j], changed[i]
+            with self.assertRaises(RuntimeError):
+                verify_trace("contained", changed)
+
+
+class ActiveSampleTest(unittest.TestCase):
+    def setUp(self):
+        self.memory = active.image("write_blocked")
+        self.registers = {active.VTD + 0x1c: 0xc0000000, active.VTD + 0x20: active.ROOT}
+        for bar in active.BARS:
+            self.registers.update({bar + 0xd0: 3, bar + 0x3800: 0x1000, bar + 0x3804: 0x80, bar + 0x3808: 128})
+        self.registers.update({0x800a0400: 10, 0x800a3810: 1, 0x800a3818: 1})
+        self.info = {
+            "pic": "pic0: irr=03 imr=ff isr=00\npic1: irr=04 imr=ff isr=00 rr_sel=0 elcr=0c\n" +
+                   "".join(f"pin {pin} 0x0000000000010000 edge masked\n" for pin in (10, 11, 21, 22)),
+            "lapic": "ISR (none)\nIRR 32\n",
+        }
+
+    def command(self, opcode, address, size=None):
+        if opcode == "read":
+            start = address - active.ROOT
+            return int.from_bytes(self.memory[start:start+size], "big")
+        self.assertIn(opcode, ("readl", "readq"))
+        return self.registers.get(address, 0)
+
+    def sample(self):
+        active.observe("write_blocked", self, self.info.__getitem__)
+
+    def test_head_advanced_without_writeback(self):
+        self.assertEqual(self.memory[0xa00c], 0)
+        self.sample()
+        for offset in (0, 0x1280, 0xa00c, 0xb00c, 0xc000, 0xdfff):
+            self.memory[offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(RuntimeError, "changed table"):
+                self.sample()
+            self.memory[offset] ^= 1
+        for address in (active.VTD + 0xf8, active.VTD + 0x34, 0x800a3810, 0x80083818):
+            original = self.registers.get(address, 0)
+            self.registers[address] = original ^ 1
+            with self.subTest(address=address), self.assertRaises(RuntimeError):
+                self.sample()
+            self.registers[address] = original
+
+    def test_masked_pending_interrupt_is_required_on_refusal(self):
+        for key, old, new in (("pic", "irr=04", "irr=00"), ("pic", "imr=ff", "imr=fb"),
+                              ("pic", "edge masked", "edge"), ("lapic", "IRR 32", "IRR 42"),
+                              ("lapic", "ISR (none)", "ISR 42")):
+            original = self.info[key]
+            self.info[key] = original.replace(old, new)
+            with self.subTest(change=new), self.assertRaises(RuntimeError):
+                self.sample()
+            self.info[key] = original

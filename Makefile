@@ -8216,6 +8216,7 @@ test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
 # Disposable OVMF only. Never stage this program on a native boot volume.
 .PHONY: vm-pro112-efi-release
 vm-pro112-efi-release: $(ZIG)
+	$(ZIG) test boot/pro112/active_vm.zig
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_efi_release_vm.py
 	@mkdir -p build/pro112-efi-release
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall boot/pro112/release_vm.zig -femit-bin=build/pro112-efi-release/fixture.efi
