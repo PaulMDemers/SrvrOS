@@ -7514,3 +7514,23 @@ then run `preflight.py` and `trace.py`. Trace each call site before
 classifying a publisher, consumer or separate exit writer. A GUID match
 by itself cannot establish any of those roles. Indirect references or
 code outside the scanned sections may escape this search.
+
+#### 2026-12-25 · Wake comparison staged locally
+
+Release `68d7737766c88522` at `016a46ee1` passed the relay VM,
+including the simulated wake transition, driver and handle checks,
+USB verification and default return. The exact staged GRUB trial held
+on foreign hardware, a missing observer and an injected open count
+change. The one-shot cleared and manual restart selected the default.
+Direct kernel rejection halted with interrupts disabled. Local slot
+tests restored the prior release after three injected write failures
+and refused an unexpected file. The installer dry run verified the
+desktop, recovery, USB and PCI inventory. Projected minimum EFI space
+was 32.94 MiB. No physical trial was installed or armed.
+
+The separate platform driver's identity and behavior are still open.
+Finish the local firmware capture and review before the next reboot.
+The run directory contains `checkpoint.json` and the unarmed launcher.
+On a later physical return, run `collect.py`, `verify-return.py`,
+`compare-linux.py --after` and `compare-connector.py` with
+`python3 -IB` in that order. Preserve any stopped screen for a photo.
