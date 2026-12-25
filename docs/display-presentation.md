@@ -291,6 +291,57 @@ behavior, connector wiring, EDID, interrupt delivery and external link
 training remain unverified. This diagnostic never turns a signal into a
 desktop output.
 
+### External DisplayPort diagnostic model
+
+The [external SST diagnostic](../kernel/diagnostics/intel_bdw_dp.c) has a
+[provider interface](../kernel/diagnostics/intel_bdw_dp.h) and a
+[simulated monitor and source](../tools/test_intel_bdw_dp.c). It runs on
+the host or as a test process in SrvrOS. Ordinary boot, the read-only
+signal watch and the internal panel driver have no path to this model.
+The guest test uses simulated registers and a simulated cable.
+
+1. **Discover.** Pin one unused external route on B or C and identify the
+   connection by an epoch that changes on every cable cycle. Read the
+   receiver capabilities and EDID over AUX. The model handles a 128-byte
+   base block and at most one extension. Each block must pass its checksum.
+   A preferred digital EDID 1.3 or 1.4 progressive detailed timing with
+   separate sync supplies the clock and edges. The extension contributes
+   no additional mode candidates. Activation repeats discovery and rejects
+   any changed bytes.
+2. **Plan and train.** Try direct single-stream RGB888 over one, two or four
+   lanes at 1.62 or 2.7 Gbit/s per lane. Reserve 3% of the encoded payload.
+   Bound clock recovery and equalization, respond to per-lane adjustment
+   requests and verify every lane, alignment and the negotiated configuration.
+3. **Activate and retire.** Require an idle route, a healthy panel, matching
+   live timing and advancing frames. Recheck link status after enabling.
+   Restore the source on a definite failure or shutdown. Unplug permits
+   source retirement while the owner remains valid. Never send cleanup to
+   a replacement sink. Uncertain completion, lost ownership after programming
+   or unverified restoration keeps the resources pinned. Successful source
+   retirement does not prove restoration of sink power or configuration.
+
+Run the two tests sequentially. The host executable can also decode a
+captured binary EDID passed as its only argument.
+
+```sh
+tools/host-env.sh make test-intel-bdw-dp
+tools/host-env.sh make smoke-intel-bdw-dp
+```
+
+The next hardware steps are to correlate the HPD pin, connector and AUX
+channel on a cable cycle, then qualify the external AUX engine and source
+provider on that unit. The provider must preserve the panel and establish
+clock, PHY, pipe, scanout backing, watermark and restoration ownership.
+HDMI, MST, Thunderbolt routing, audio and publishing physical scanout to
+the desktop are outside this diagnostic.
+
+Implementation references include the Linux v6.12
+[EDID timing decoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_edid.c#L3336-L3354),
+[AUX messages and receiver registers](https://github.com/torvalds/linux/blob/v6.12/include/drm/display/drm_dp.h),
+[I²C-over-AUX transfers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/display/drm_dp_helper.c#L1758-L1826),
+[training stages](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_link_training.c#L798-L1068)
+and [stream ratios](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display.c#L2388-L2412).
+
 ### Verified checkpoint
 
 Runtime `a8c21344367883edd07f5ee051caa9edc6cd8308` passes the matched build and

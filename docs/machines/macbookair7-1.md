@@ -5,6 +5,16 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-25. OS baseline `6c34c8236`, ports `d2be59c1`. Ubuntu reported
+DP-1 on AUX B and DP-2 on AUX C. Both external DP and both HDMI connectors
+were disconnected. The [external DisplayPort model](../display-presentation.md#external-displayport-diagnostic-model)
+decoded the internal panel's 128-byte EDID as 1366×768, 72 MHz with totals
+1500×800. Host and Q35 fixtures passed simulated one-, two- and four-lane
+training, scanout checks, unplug and rollback. Host ASan and UBSan passed.
+Next correlate a physical cable cycle with the HPD signal and AUX channel
+before qualifying an external hardware provider. No native display writes,
+physical trial or boot media changes.
+
 2026-12-25. OS baseline `556ac562c`, ports `d2be59c1`. Q35 ran the
 Wayland demo across two virtual displays. It entered both during a drag,
 left the first, then left the second before registry removal. The second
