@@ -394,7 +394,11 @@ static int start_client(const char *path) {
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
     char socket_env[40];
     snprintf(socket_env, sizeof(socket_env), "WAYLAND_SOCKET=%d", pair[1]);
-    char *env[] = {socket_env, "TMPDIR=/fat/tmp", "XDG_RUNTIME_DIR=/fat/tmp", NULL};
+    const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
+    char bundle[sizeof(SRV_BUNDLE_ROOT_ENV) + SRV_BUNDLE_PATH];
+    if (root) snprintf(bundle, sizeof(bundle), SRV_BUNDLE_ROOT_ENV "=%s", root);
+    char *env[] = {socket_env, "TMPDIR=/fat/tmp", "XDG_RUNTIME_DIR=/fat/tmp",
+                   root ? bundle : NULL, NULL};
     char *argv[] = {(char *)path, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
