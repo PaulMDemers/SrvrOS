@@ -6148,7 +6148,7 @@ $(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/sn
 $(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 .PHONY: vm-pro121-hold vm-pro121-relay
-vm-pro121-relay: $(P121_AG)/hold-vm.elf $(P121_AG)/relay.efi $(P121_AG)/relay_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
+vm-pro121-relay: $(P121_AG)/drift_vector.efi $(P121_AG)/hold-vm.elf $(P121_AG)/relay.efi $(P121_AG)/relay_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
 vm-pro121-hold: $(P121_AG)/hold-vm.elf $(P121_AG)/hold.efi $(P121_AG)/providers.efi $(P121_AG)/providers_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents hold

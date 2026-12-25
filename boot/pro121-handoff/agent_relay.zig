@@ -49,8 +49,11 @@ pub fn reportRefusal(err: anyerror) noreturn {
     // Never unload with potentially live callbacks or unreleased opens.
     if (err == error.CleanupFailed or err == error.ReleaseFailed) hold.reportRefusal(err);
     const bs = efi.system_table.boot_services orelse hold.reportRefusal(err);
-    var buf: [160]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, "PRO STOP {s} / {s} / {s}", .{ progress.last, agents.routes.step, @errorName(err) }) catch hold.reportRefusal(err);
+    var buf: [240]u8 = undefined;
+    const text = if (err == error.Drift and agents.routes.difference.len != 0)
+        std.fmt.bufPrint(&buf, "PRO STOP {s} / Drift\r\n{s}", .{ progress.last, agents.routes.difference }) catch hold.reportRefusal(err)
+    else
+        std.fmt.bufPrint(&buf, "PRO STOP {s} / {s} / {s}", .{ progress.last, agents.routes.step, @errorName(err) }) catch hold.reportRefusal(err);
     // ExitData is a null-terminated UTF-16 string measured in bytes.
     const bytes = bs.allocatePool(.loader_data, 2 * (text.len + 1)) catch hold.reportRefusal(err);
     for (text, 0..) |b, i| {
@@ -72,4 +75,8 @@ test "entry and survey require distinct complete UTF-16 arguments" {
     try std.testing.expectError(error.BadInvocation, parse(""));
     try std.testing.expectError(error.BadInvocation, parse(survey[0 .. survey.len - 2]));
     try std.testing.expectError(error.BadInvocation, parse(entry ++ survey));
+}
+
+test {
+    _ = @import("gop_difference.zig");
 }

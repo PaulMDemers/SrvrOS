@@ -6696,3 +6696,23 @@ On return use `python3 -IB collect.py` followed by
 `python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`
 for a consistent result. Preserve missing-session evidence and check
 recovery independently with `python3 -IB check-installed.py`.
+
+#### First graphics output mismatch · 2026-12-24
+
+The photo for release `5d751bdd893a1506` shows GOP TRACE A through D,
+then PRO STOP 03.1, Graphics output 1, graphics output, Drift. GRUB held
+the error for a photograph. The entry probe and survey both ran. At
+this step only the ordered comparison of GOP open records can report
+Drift. The comparison precedes the check of the inspection result, so
+the photograph alone cannot prove the open and close succeeded. This
+observation establishes neither a change of GPU state nor a new owner.
+The survey stopped before the kernel. The Ubuntu return verified the
+installed diagnostic, Ubuntu, Home, recovery, cleared selection, 26
+stable Linux PCI identities and all 562 unchanged USB files. See
+`hardware-macbookpro12-1/efi-relay-e19500bb1/return.json`.
+
+From `300c873ba`, checked against main `0cbd6cded` and Pro11,2
+`2ed55d9b3`, classify the existing two snapshots on refusal. Keep
+strict equality, fail closed on release failure, disclose no handles
+and perform no additional protocol or hardware probes. Keep the GRUB
+photo stop and protected kernel unchanged.

@@ -94,6 +94,7 @@ pub fn decline(err: anyerror) bool {
     return true;
 }
 pub fn reset() void {
+    difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
     data.magic = if (providers) 0x31564f50 else 0x32524750;
@@ -277,6 +278,8 @@ fn matchPath(o: *Output, child: *const Path, devices: anytype) void {
 }
 var entries: [128]Entry = undefined;
 var post: [128]Entry = undefined;
+var difference_buffer: [160]u8 = undefined;
+pub var difference: []const u8 = "";
 fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
     const g = (try bs.openProtocol(Gop, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Gop;
     const ptrs = [_]usize{ @intFromPtr(g._query_mode), @intFromPtr(g._set_mode), @intFromPtr(g._blt) };
@@ -316,8 +319,20 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
         };
         const n = try get(bs, h, &Gop.guid, &entries);
         const inspection = inspectGop(bs, h, o);
+        // Uncertain release must never be hidden by a second failure.
+        if (inspection) |_| {} else |err| if (err == error.ReleaseFailed) return err;
         const m = get(bs, h, &Gop.guid, &post) catch return error.Recheck;
-        const stats = try compare(entries[0..n], post[0..m], efi.handle);
+        if (@hasDecl(@import("root"), "simulate_gop_drift") and i == 0 and m != 0) {
+            // Disposable VM only. Change a private copy, never firmware.
+            post[0].open_count += 1;
+        }
+        const stats = compare(entries[0..n], post[0..m], efi.handle) catch |err| {
+            if (@hasDecl(@import("root"), "grub_report") and err == error.Drift) {
+                const status = if (inspection) |_| "ok" else |failure| @errorName(failure);
+                difference = @import("gop_difference.zig").describe(&difference_buffer, entries[0..n], post[0..m], efi.handle, status);
+            }
+            return err;
+        };
         try inspection;
         o.entries = stats.entries;
         o.modes = stats.modes;
