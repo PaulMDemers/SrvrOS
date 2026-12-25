@@ -4,6 +4,9 @@
 /* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
 #include "pro121_efi_snapshot.h"
 #include "pro121_efi_return.h"
+#ifdef PRO121_WAKE_SURVEY
+#include "pro121_efi_wake.h"
+#endif
 #include "../src/drivers/pro121_dma_audit.h"
 #include <srvros/bootlog.h>
 #include "../src/drivers/bcm43602_probe.h"
@@ -85,6 +88,9 @@ static bool allowed(unsigned offset,unsigned count) {
     if (offset==0x100000) return count==64;
     if (count!=1) return false;
     switch (offset) {
+#ifdef PRO121_WAKE_SURVEY
+    case PRO121_WAKE_REQ:case PRO121_WAKE_ACK:return true;
+#endif
     case 0x6001c:case 0x70180:case 0x70188:case 0x7019c:
     case 0x701a4:case 0x701ac:case 0x71180:case 0x72180:return true;
     default:return false;
@@ -221,7 +227,12 @@ _Noreturn void pro121_efi_native_start(void) {
     bool platform=prepare_platform();
     if (result==PRO121_EFI_READY) {
         result=PRO121_EFI_LIVE;
-        if (platform && pro121_collect(&hardware,&x) && opened==4123 &&
+        unsigned windows=4123;
+#ifdef PRO121_WAKE_SURVEY
+        platform=platform && admitted() && bcm43602_engine_fenced() && pro121_kernel_wake(&hardware);
+        windows+=4;
+#endif
+        if (platform && pro121_collect(&hardware,&x) && opened==windows &&
             opened==closed && admitted() && bcm43602_engine_fenced()) {
             surveyed=true;
             result=pro121_efi_import(&x,pro121_ticks());

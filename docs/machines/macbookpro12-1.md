@@ -7433,3 +7433,84 @@ notification and whether a separate platform callback can change GPU
 controls at exit, as seen in the [Air7,2 review](macbookair7-2-current.md).
 Keep the display attached. Do not signal the notification, disconnect
 a driver or infer permission for native GPU writes from these samples.
+
+#### 2026-12-25 · Platform notification review scope
+
+At `eeee34c81` with main `df3c86d9c`, checked the active Air and
+Pro11,2 work and open PRs. Scope is the Pro12,1 diagnostic only.
+Trace the Apple notification through local firmware images and compare
+the platform driver's candidate PCI access with this machine's MCFG.
+The existing observer and kernel both require Command 7, but the
+display hashes omit render forcewake request and acknowledgement.
+Qualify a read-only comparison in the GRUB relay and its matching
+diagnostic kernel. Keep the ordinary loader, desktop, USB, SSD and
+Wi-Fi policy unchanged. Never publish the notification or access
+driver storage in the exit callback.
+
+#### 2026-12-25 · Separating the Apple notification from GPU wake activity
+
+The Pro's checksummed MCFG from `captures/20261214-195441/acpi`
+describes segment zero, buses 0 through 155, ECAM base `0xe0000000`.
+This places the PCI Command field for `00:02.0` at `0xe0010004`.
+Session `000663712fa129ea-00` observed Command 7. Setting bits 1 and 2
+again would be invisible to a before and after comparison.
+
+The [Air7,2 record](macbookair7-2-current.md) identifies a conditional
+install and immediate uninstall of the Apple protocol. A
+[protocol notification](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html)
+can be triggered at installation. Looking for a surviving handle at
+the next snapshot cannot rule this out. The Air also has a separate
+platform consumer. That discovery alone cannot identify one on the Pro.
+
+Rechecking the Pro Broadwell image with Capstone and objdump confirmed
+the byte store and return at `0x8ead` and `0x8eb4`. The notification
+handler itself does not program PCI Command or forcewake. Elsewhere
+the driver's helper at `0x3b5a` forms a masked wake request and writes
+BAR 0 offset `0xa188`. It samples `0x130044`. These offsets match the
+[i915 register definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/gt/intel_gt_regs.h).
+Its register reader at `0x3c99` brackets reads at offsets up to
+`0x3ffff` with that helper. The panel AUX base `0x64010` exceeds this
+threshold. The reader's existence does not prove a wake on the panel
+path. The SrvrOS observer uses the EFI PCI I/O protocol directly.
+
+The v7 relay samples PCI Command around a pair of request and
+acknowledgement reads twice after the final graphics surveys. It
+publishes saved scalars only. The matching kernel repeats the samples
+after device identification and DMA fencing, before the kernel mapping
+survey. The four extra read-only, uncached windows bring the native
+total to 4,127. Check each endpoint for stability independently. Retain
+the entire request DWORD because the upper mask is distinct from the
+low requester bits. A change across the loader is a valid observation.
+Equality cannot exclude a temporary write, identify a callback or grant
+ownership. Neither endpoint requests a wake or accesses an event object.
+
+In the extracted Broadwell image, the two registrations use different
+storage. The call at `0x90be` supplies the exit event slot at `0xd980`.
+The following call at `0x90d7` passes the Apple GUID and handler to
+`0x4dd`. That helper creates a separate notify event and passes it to
+RegisterProtocolNotify at `0x513`. It uses stack slots for the event and
+registration key and returns zero without checking either service
+status. The only two direct RIP-relative references to `0xd979` found
+in this image were the handler's store and the exit routine's comparison.
+An occupied exit slot and clear suppression flag cannot prove successful
+notification registration or absence of a prior protocol installation.
+
+The paired VM test deliberately changed the raw request from `0x10000`
+to `0x10001` and ACK from zero to one. Command stayed at 7. The three
+USB records agreed, the default boot returned and missing record and
+workspace controls refused completion. These are simulated values.
+The native reader ran against RAM with 17 cases in each build, 4,123
+windows for the original and 4,127 for the wake diagnostic. The
+ordinary reader refused both offsets. Host replay of the v6 Pro log
+layout with synthetic wake fields accepted 36 combinations and rejected
+396 invalid reads or mapping counts. No physical v7 result yet.
+
+Local working directory is `hardware-macbookpro12-1/efi-platform-eeee34c81`.
+The earlier extraction retained only CoreEG2 and Broadwell EG2.
+`capture.py` reads the same BIOS through the read-only MTD node, scans
+unpacked PE and TE sections for the exact Apple notification GUID and
+retains only matching images locally. Verify the Broadwell control,
+then run `preflight.py` and `trace.py`. Trace each call site before
+classifying a publisher, consumer or separate exit writer. A GUID match
+by itself cannot establish any of those roles. Indirect references or
+code outside the scanned sections may escape this search.

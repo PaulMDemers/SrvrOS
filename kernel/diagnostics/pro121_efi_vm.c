@@ -14,6 +14,9 @@
 #include <srvros/arch.h>
 #include <srvros/pmm.h>
 #include "pro121_efi_fixture.h"
+#ifdef PRO121_WAKE_SURVEY
+#include "pro121_efi_wake.h"
+#endif
 #include <srvros/vmm.h>
 
 extern volatile struct limine_rsdp_request rsdp_request;
@@ -67,6 +70,9 @@ _Noreturn void pro121_efi_vm_start(void) {
     model.cpu(&expected.cpu,&expected.smi);
     enum pro121_efi_result result=pro121_efi_begin(&expected,pro121_ticks());
     if (result==PRO121_EFI_READY) {
+#ifdef PRO121_WAKE_SURVEY
+        if (!pro121_kernel_wake(&model)) finish("wake sample refused\n");
+#endif
         if (!pro121_collect(&model,&expected)) finish("survey refused\n");
         result=pro121_efi_import(&expected,pro121_ticks());
     }

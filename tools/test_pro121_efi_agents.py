@@ -169,6 +169,18 @@ class Agents(unittest.TestCase):
         v6 += (f'\npro121-exit-profile: platform={0x162b0002} panel_gate=1 aux_gate=1 event_set=1'
                ' suppressed=0 stops=3 passes=2 grants=0')
         self.assertEqual(decode(v6)['routes']['exit_profile']['platform'], 0x162b0002)
+        v7 = v6.replace('version=6 device_paths', 'version=7 device_paths')
+        with self.assertRaises(ValueError):
+            decode(v7)
+        v7 += ('\npro121-wake-pair: efi_command=7 efi_request=65536 efi_ack=0 efi_passes=2'
+               ' kernel_command=7 kernel_request=65537 kernel_ack=1 kernel_passes=2 grants=0')
+        self.assertEqual(decode(v7)['routes']['wake_pair']['kernel_request'], 65537)
+        for a,b in [('kernel_request=65537','kernel_request=4294967295'), ('efi_command=7','efi_command=3'),
+                    ('efi_passes=2','efi_passes=0'), ('kernel_passes=2','kernel_passes=1'),
+                    ('version=7 device_paths','version=6 device_paths'), ('kernel_ack=1','kernel_ack=4294967295'),
+                    ('kernel_passes=2 grants=0','kernel_passes=2 grants=1')]:
+            with self.subTest(field=a), self.assertRaises(ValueError):
+                decode(v7.replace(a,b))
         for a,b in [('stops=3','stops=0'),('aux_gate=1','aux_gate=0'),('event_set=1','event_set=2'),
                     ('child_image=1','child_image=2'),('suppressed=0','suppressed=10'),
                     ('version=6 device_paths','version=5 device_paths')]:

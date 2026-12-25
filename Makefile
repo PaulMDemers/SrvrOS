@@ -6133,7 +6133,7 @@ P121_EFI := build/pro121-efi
 # Separate observation-only image. The regular handoff still rejects all
 # nonzero padding and does not call the client survey.
 P121_AG := build/pro121-agents
-$(P121_AG)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_routes.h kernel/diagnostics/pro121_efi_routes.inc kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_return.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+$(P121_AG)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_wake.h kernel/diagnostics/pro121_efi_snapshot.h kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_routes.h kernel/diagnostics/pro121_efi_routes.inc kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_return.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -Wframe-larger-than=2048 -c $< -o $@
 $(P121_AG)/native.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
@@ -6143,12 +6143,19 @@ $(P121_AG)/vm.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.
 $(P121_AG)/hold-return.o: kernel/diagnostics/pro121_efi_return.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_return.h kernel/diagnostics/pro121_efi_import.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -DPRO121_PROVIDER_HOLD -Wframe-larger-than=2048 -c $< -o $@
+$(P121_AG)/wake-%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -DPRO121_PROVIDER_HOLD -DPRO121_WAKE_SURVEY -Wframe-larger-than=2048 -c $< -o $@
+$(P121_AG)/wake.elf: $(P121_AG)/import.o $(P121_AG)/wake-return.o $(P121_EFI)/snapshot.o $(P121_AG)/wake-native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_AG)/wake-vm.elf: $(P121_AG)/import.o $(P121_AG)/wake-return.o $(P121_EFI)/snapshot.o $(P121_AG)/wake-vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 $(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 .PHONY: vm-pro121-hold vm-pro121-relay
-vm-pro121-relay: $(P121_AG)/drift_vector.efi $(P121_AG)/hold-vm.elf $(P121_AG)/relay.efi $(P121_AG)/relay_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
+vm-pro121-relay: $(P121_AG)/drift_vector.efi $(P121_AG)/wake-vm.elf $(P121_AG)/relay.efi $(P121_AG)/relay_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
 vm-pro121-hold: $(P121_AG)/hold-vm.elf $(P121_AG)/hold.efi $(P121_AG)/providers.efi $(P121_AG)/providers_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents hold
@@ -6156,7 +6163,8 @@ $(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
 .PHONY: test-pro121-agents vm-pro121-agents vm-pro121-agents-partial vm-pro121-pci vm-pro121-providers
-test-pro121-agents: $(ZIG)
+test-pro121-agents: $(ZIG) $(P121_EFI)/snapshot-wake-test$(HOST_EXE)
+	$(P121_EFI)/snapshot-wake-test$(HOST_EXE)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/panel_services_test.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agent_relay.zig
@@ -6181,9 +6189,10 @@ test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-
 $(P121_EFI)/return-test$(HOST_EXE): tools/test_pro121_efi_return.c kernel/diagnostics/pro121_efi_return.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
-$(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+$(P121_EFI)/snapshot-wake-test$(HOST_EXE): private WAKE_FLAGS=-DPRO121_WAKE_SURVEY
+$(P121_EFI)/snapshot-wake-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+	$(HOST_CC) $(WAKE_FLAGS) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
 $(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_import.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@

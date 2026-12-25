@@ -58,7 +58,8 @@ if [[ ${1:-} == --agents ]]; then
     # non-returning native EFI image independently under the GRUB monitor.
     if [[ ${2:-} == providers || ${2:-} == hold ]]; then native=providers; vector=providers_vector; fi
     if [[ ${2:-} == relay ]]; then native=relay; vector=relay_vector; fi
-    if [[ ${2:-} == hold || ${2:-} == relay ]]; then payload=build/pro121-agents/hold-vm.elf; fi
+    if [[ ${2:-} == hold ]]; then payload=build/pro121-agents/hold-vm.elf; fi
+    if [[ ${2:-} == relay ]]; then payload=build/pro121-agents/wake-vm.elf; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
     mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi

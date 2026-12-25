@@ -9,6 +9,7 @@ pub const agents = @import("agents.zig");
 pub const provider_survey = true;
 pub const hold_failure = true;
 pub const grub_report = true;
+pub const wake_survey = true;
 
 const Mode = enum { entry, survey };
 fn parse(raw: []const u8) !Mode {

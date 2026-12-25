@@ -53,9 +53,14 @@ static void report(const struct pro121_receipt *r) {
 }
 
 bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
+#ifdef PRO121_WAKE_SURVEY
+    const unsigned windows=4127;
+#else
+    const unsigned windows=4123;
+#endif
     if (!r || !r->expected || !r->release || !safe || r->uncertain ||
         r->opened!=r->closed || (unsigned)r->result>=PRO121_EFI_READY ||
-        (r->surveyed && r->opened!=(r->expected->synthetic ? 0u : 4123u)) ||
+        (r->surveyed && r->opened!=(r->expected->synthetic ? 0u : windows)) ||
         (r->result==PRO121_EFI_CONSISTENT && (!r->surveyed || r->expected->release!=r->release)) || !safe(false)) return false;
     report(r);
 #ifdef PRO121_EFI_AGENTS

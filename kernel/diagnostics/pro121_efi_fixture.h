@@ -29,6 +29,11 @@ static bool model_words(unsigned off,unsigned n,uint32_t *out) {
         }
     } else if (n==1) {
         switch (off) {
+#ifdef PRO121_WAKE_SURVEY
+        /* Deliberate endpoint difference tests the relay comparison. */
+        case 0xa188:*out=0x10001;break;
+        case 0x130044:*out=1;break;
+#endif
         case 0x6001c:*out=0x09ff063f;break;
         case 0x70180:*out=0x98000400;break;
         case 0x70188:*out=10240;break;

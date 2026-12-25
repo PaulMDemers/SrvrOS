@@ -1,7 +1,35 @@
 #include <assert.h>
 #include "../kernel/diagnostics/pro121_efi_agents.h"
 #include "../kernel/diagnostics/pro121_efi_routes.h"
+#include "../kernel/diagnostics/pro121_efi_wake.h"
+
+static unsigned reads,fail,drift,commands,bad_command;
+static uint32_t command(unsigned off) {
+    assert(off==4);
+    return ++commands==bad_command ? 3 : 7;
+}
+static bool read_word(unsigned off,unsigned n,uint32_t *out) {
+    assert(n==1 && off==(reads%2 ? PRO121_WAKE_ACK : PRO121_WAKE_REQ));
+    reads++;
+    *out=reads==drift ? 1 : off==PRO121_WAKE_REQ ? 0x10000 : 0;
+    if(reads+4==fail)*out=UINT32_MAX;
+    return reads!=fail;
+}
+static void wake_cases(void) {
+    const struct pro121_reader r={.config=command,.words=read_word};
+    for(unsigned i=0;i<=16;i++) {
+        fail=i<=8 ? i : 0;
+        drift=i>8 && i<=12 ? i-8 : 0;
+        bad_command=i>12 ? i-12 : 0;
+        reads=commands=0;
+        struct pro121_wake w={7,1,1,2};
+        assert(pro121_read_wake(&r,&w)==(i==0));
+        if(i)assert(vacant(&w,sizeof(w)));
+        else assert(reads==4 && commands==4 && valid_wake(&w) && w.request==65536 && !w.ack);
+    }
+}
 int main(void) {
+    wake_cases();
     struct agent_report a={.magic=0x31414750,.checked=26,.released=26,.gops=1};
     assert(!valid_agents(&a,false));
     a.rows[0]=(struct agent_row){.id=0x162b8086,.command=7,.present=1,
@@ -88,6 +116,13 @@ int main(void) {
     PANEL_BAD(magic,PRO121_CONNECTOR); PANEL_BAD(profile.aux_gate,0); PANEL_BAD(profile.platform,0x162b0001);
     PANEL_BAD(profile.event_set,2); PANEL_BAD(profile.suppressed,10); PANEL_BAD(profile.stops,2);
     PANEL_BAD(profile.passes,1); PANEL_BAD(connector.child_image,2);
+    panel.magic=PRO121_WAKE_PROFILE;
+    assert(!valid_routes(&panel,&two));
+    panel.wake=(struct pro121_wake){7,0x10000,0,2};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(magic,PRO121_EXIT_PROFILE); PANEL_BAD(wake.command,3);
+    PANEL_BAD(wake.request,UINT32_MAX); PANEL_BAD(wake.ack,UINT32_MAX);
+    PANEL_BAD(wake.passes,1); PANEL_BAD(profile.passes,0);
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));

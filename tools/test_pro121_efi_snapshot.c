@@ -57,8 +57,12 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
         if (off==0xfff000 && fault==LAST) simulated[1022]=0;
         if (off==0xfff000 && fault==DRIFT && pass==2) simulated[1022]^=2;
     } else {
-        const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180};
-        for (unsigned i=0;i<8;i++) if ((regs[i]&~4095u)==off)
+        const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180,
+#ifdef PRO121_WAKE_SURVEY
+            PRO121_WAKE_REQ,PRO121_WAKE_ACK,
+#endif
+        };
+        for (unsigned i=0;i<sizeof(regs)/sizeof(regs[0]);i++) if ((regs[i]&~4095u)==off)
             assert(model.words(regs[i],1,&simulated[(regs[i]&4095)/4]));
     }
     return true;
@@ -93,6 +97,14 @@ int main(void) {
     root=4096;
     gpu=&fake;
     assert(!allowed(0x22030,1) && !allowed(0x1000000,1) && !allowed(0x800000,1025));
+    unsigned windows=4123;
+#ifdef PRO121_WAKE_SURVEY
+    assert(allowed(PRO121_WAKE_REQ,1) && allowed(PRO121_WAKE_ACK,1));
+    assert(!allowed(PRO121_WAKE_REQ,2) && !allowed(PRO121_WAKE_ACK+4,1));
+    windows+=4;
+#else
+    assert(!allowed(0xa188,1) && !allowed(0x130044,1));
+#endif
     for (fault=CLEAN;fault<=CPU;fault++) {
         physical=fault==BUSY ? 4096 : 0;
         retained=false;
@@ -101,13 +113,20 @@ int main(void) {
         reader.cpu=sample_cpu;
         struct pro121_efi_expected x={.nonce=1,.exited=2,.page=0x200000,.smi=5};
         struct pro121_efi_snapshot empty={0};
-        bool valid=pro121_collect(&reader,&x);
+        bool valid=true;
+#ifdef PRO121_WAKE_SURVEY
+        struct pro121_wake w;
+        valid=pro121_read_wake(&reader,&w);
+        if(valid)assert(opened==4 && closed==4 && w.request==0x10001 && w.ack==1 && valid_wake(&w));
+        else assert(vacant(&w,sizeof(w)));
+#endif
+        valid=valid && pro121_collect(&reader,&x);
         assert(valid==(fault==CLEAN));
-        if (valid) assert(opened==4123 && pass==2 && x.live.aliases==1032194);
+        if (valid) assert(opened==windows && pass==2 && x.live.aliases==1032194);
         else assert(!memcmp(&x.live,&empty,sizeof(empty)));
         assert(retained==(fault==UNMAP || fault==WRONG || fault==LEAK));
         if (retained) assert(opened==1 && !closed && !admitted());
         else assert(opened==closed && (fault==BUSY || !physical));
     }
-    printf("Pro native reader PASS cases=%u windows=4123 hardware=0\n",CPU+1);
+    printf("Pro native reader PASS cases=%u windows=%u hardware=0\n",CPU+1,windows);
 }

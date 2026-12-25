@@ -29,6 +29,8 @@ pub const Model = struct {
     pub fn word(self: *Model, off: u64) !u32 {
         if (off >= 0x100008 and off < 0x100100) return 0;
         return switch (off) {
+            0xa188 => 0x10000,
+            0x130044 => 0,
             0x6001c => 0x09ff063f,
             0x70180 => 0x98000400,
             0x70188 => 10240,

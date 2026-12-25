@@ -43,6 +43,7 @@ const Output = extern struct {
 };
 const Image = extern struct { flags: u32 = 0, version: u32 = 0, file: [4]u32 = @splat(0) };
 const Edge = extern struct { out: u32, kind: u32, rid: u32, image: u32, mode: u32 };
+const Wake = extern struct { command: u32, request: u32, ack: u32, passes: u32 };
 const Routes = extern struct {
     magic: u32,
     images: u32,
@@ -58,11 +59,70 @@ const Routes = extern struct {
     id_errors: [4]u32 = @splat(0),
     panel_report: panel.Report = .{},
     exit_profile: firmware.Report = .{},
+    wake: Wake = std.mem.zeroes(Wake),
 };
 comptime {
-    if (@sizeOf(Routes) != 3764) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3780) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
+
+// Called only by the relay after both full surveys and before the
+// bootloader starts. The exit notification only copies the saved words.
+fn wakeSample(device: anytype) !Wake {
+    const command = (try device.cfg(4)) & 0xffff;
+    if (command != 7) return error.Decode;
+    const request = try device.word(0xa188);
+    const ack = try device.word(0x130044);
+    if (request == 0xffffffff or ack == 0xffffffff or (try device.cfg(4)) & 0xffff != command)
+        return error.WakeRead;
+    return .{ .command = command, .request = request, .ack = ack, .passes = 1 };
+}
+
+fn stableWake(device: anytype) !Wake {
+    var a = try wakeSample(device);
+    if (!std.meta.eql(a, try wakeSample(device))) return error.WakeDrift;
+    a.passes = 2;
+    return a;
+}
+
+pub fn captureWake(device: anytype) !void {
+    step = "GPU wake readback";
+    if (data.magic != 0x36564f50 or data.stage != 0 or data.exit_profile.passes != 2) return error.MissingProfile;
+    data.wake = try stableWake(device);
+    data.magic = 0x37564f50;
+}
+
+test "passive wake samples reject failed, unstable and disabled reads" {
+    const Fake = struct {
+        reads: usize = 0,
+        fail: usize = 0,
+        change: usize = 0,
+        cmd: u32 = 7,
+        pub fn cfg(self: *@This(), off: u32) !u32 {
+            if (off != 4) return error.Foreign;
+            return self.cmd;
+        }
+        pub fn word(self: *@This(), off: u64) !u32 {
+            self.reads += 1;
+            if (off != (if (self.reads % 2 == 1) @as(u64, 0xa188) else 0x130044)) return error.Foreign;
+            if (self.reads == self.fail) return 0xffffffff;
+            if (self.reads == self.change) return 1;
+            return if (off == 0xa188) 0x10000 else 0;
+        }
+    };
+    var good = Fake{};
+    const a = try stableWake(&good);
+    try std.testing.expect(a.request == 65536 and a.ack == 0 and a.passes == 2);
+    for (1..5) |i| {
+        var failed = Fake{ .fail = i };
+        try std.testing.expectError(error.WakeRead, stableWake(&failed));
+        var changed = Fake{ .change = i };
+        try std.testing.expectError(error.WakeDrift, stableWake(&changed));
+    }
+    var disabled = Fake{ .cmd = 5 };
+    try std.testing.expectError(error.Decode, stableWake(&disabled));
+    try std.testing.expectEqual(0, disabled.reads);
+}
 pub var step: []const u8 = "PCI inventory";
 var phase: u32 = 0;
 var index_in_phase: u32 = 0;

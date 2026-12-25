@@ -37,7 +37,7 @@ pub const Pci = extern struct {
     fn ggttChunk(p: *Pci, offset: u64, chunk: *[1024]u32) !void {
         if (p.mem_read(p, 2, 0, offset, chunk.len, &chunk[0]) != .success) return error.MmioRead;
     }
-    fn word(p: *Pci, offset: u64) !u32 {
+    pub fn word(p: *Pci, offset: u64) !u32 {
         var value: u32 = undefined;
         if (p.mem_read(p, 2, 0, offset, 1, &value) != .success or value == 0xffffffff) return error.MmioRead;
         return value;
@@ -378,6 +378,7 @@ pub fn launch(comptime Source: type) !Status {
     // Last console operation before sampling the CPU, SMI count and display.
     progress.show("09  Final surveys and loader handoff");
     var owner = try prepare(Source, p, b, release, Native.nonce(), device);
+    if (@hasDecl(@import("root"), "wake_survey")) try @import("root").agents.routes.captureWake(device);
     @memset(std.mem.asBytes(b), 0);
     try bs.installConfigurationTable(&boot_tag, b);
     defer bs.uninstallConfigurationTable(&boot_tag) catch stop();
