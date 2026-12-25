@@ -28,9 +28,22 @@ int main(void) {
     REFUSE(out[0].methods[2],2); REFUSE(out[0].managers,0); REFUSE(image[0].flags,2);
     REFUSE(dev[2].id,123); REFUSE(link[2].output,0); REFUSE(link[2].mode,2);
     REFUSE(reason,1); REFUSE(item,1); REFUSE(stage,1);
+    REFUSE(magic,PRO121_PROVIDERS);
+    routes.magic=PRO121_PROVIDERS;
+    routes.out[0].nodes=routes.out[0].path=routes.out[0].flags=0;
+    assert(valid_routes(&routes,&a));
+    REFUSE(link[2].kind,4); REFUSE(link[2].kind,3); REFUSE(out[0].methods[0],2);
+    REFUSE(id_errors[0],1); REFUSE(id_errors[3],1);
+    a.checked=a.released=3;
+    routes.dev[2]=(struct route_device){177,UINT32_MAX,UINT32_MAX,0};
+    routes.id_errors[0]=4;
+    assert(valid_routes(&routes,&a));
+    REFUSE(dev[2].id,1); REFUSE(dev[2].cr,1);
+    a.checked=a.released=2;
     routes=(struct route_report){.magic=0x32524750,.stage=4,.item=1,.reason=3,
         .dev={{16,0x162b8086,0,1},{24,0x160c8086,0,1}}};
     assert(valid_routes(&routes,&a));
+    REFUSE(magic,PRO121_PROVIDERS);
     REFUSE(stage,0); REFUSE(stage,7); REFUSE(item,0); REFUSE(item,2); REFUSE(reason,9);
     REFUSE(out[0].methods[0],1); REFUSE(image[0].flags,1); REFUSE(link[0].mode,8);
     REFUSE(dev[1].rid,25); REFUSE(dev[2].rid,50); REFUSE(loaded,1);

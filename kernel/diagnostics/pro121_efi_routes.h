@@ -5,6 +5,7 @@
 #define PRO121_EFI_ROUTES_H
 #include "pro121_efi_agents.h"
 #include <stddef.h>
+#define PRO121_PROVIDERS 0x31564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -19,8 +20,9 @@ struct route_report {
     struct route_image image[16];
     struct route_link link[48];
     uint32_t stage,item,reason;
+    uint32_t id_errors[4];
 };
-_Static_assert(sizeof(struct route_report)==3612,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3628,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -32,8 +34,14 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
 }
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
+    const bool providers=r->magic==PRO121_PROVIDERS;
     if(!a->checked || a->checked>128 || !a->gops || a->gops>4 ||
-       (r->magic!=0x32524750 && r->magic!=PRO121_PCI_ONLY) || r->loaded>512 || r->images>16 || r->edges>48)return false;
+       (r->magic!=0x32524750 && r->magic!=PRO121_PCI_ONLY && !providers) || r->loaded>512 || r->images>16 || r->edges>48)return false;
+    for(unsigned i=0;i<128;i++) {
+        if((r->id_errors[i/32] & (1u<<(i%32))) &&
+           (!providers || i>=a->checked || r->dev[i].id!=UINT32_MAX ||
+            r->dev[i].cr!=UINT32_MAX))return false;
+    }
     for(unsigned i=0;i<a->checked;i++) {
         const struct route_device *d=r->dev+i;
         if(d->rid>65535 || d->drivers>128 || route_present(r,i,d->rid+1))return false;
@@ -48,6 +56,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
             vacant(r->dev+a->checked,sizeof(r->dev)-a->checked*sizeof(r->dev[0]));
     }
     if(r->stage) {
+        if(providers && (r->stage==2 || r->stage==4 || r->stage==6))return false;
         /* A failed metadata lookup has no publishable graphics records. */
         const uint32_t limit[]={0,512,a->checked,a->gops,a->gops,a->checked,16};
         return r->stage<=6 && r->item<=limit[r->stage] &&
@@ -69,6 +78,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
         if(l->output>a->gops || !l->kind || l->kind>4 || !l->image || l->image>r->images ||
            (l->mode!=8 && l->mode!=16 && l->mode!=32 && l->mode!=48) ||
            (l->rid && !route_present(r,a->checked,l->rid)))return false;
+        if(providers && l->kind>2)return false;
         if(l->kind==1) {
             if(!l->rid || !!l->output!=(l->mode==8))return false;
             for(unsigned j=0;j<3;j++)if(l->rid==target[j]+1 && (l->mode&16))drivers[j]++;
@@ -82,6 +92,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     for(unsigned i=0;i<3;i++)if(drivers[i]!=a->rows[i].drivers)return false;
     for(unsigned i=0;i<a->gops;i++) {
         const struct route_output *o=r->out+i;
+        if(providers && o->nodes)return false;
         if(o->flags>63 || o->nodes>63 || o->pci>256 || !!(o->flags&2)!=!!o->nodes ||
            (!o->nodes && (o->pci || o->path || (o->flags&24))) ||
            (!(o->flags&8) && o->adr) || ((o->flags&16) && !o->path) ||

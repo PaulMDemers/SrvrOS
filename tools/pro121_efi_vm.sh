@@ -54,6 +54,7 @@ mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
 if [[ ${1:-} == --agents ]]; then
     native=native
     vector=vector
+    if [[ ${2:-} == providers ]]; then native=providers; vector=providers_vector; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
     mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi
@@ -175,7 +176,10 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --agents ]]; then
         dest=build/pro121-agents
         requirement=--require-routes
-        if [[ $vector == pci_vector ]]; then
+        if [[ $vector == providers_vector ]]; then
+            dest=$dest/providers
+            requirement=--require-providers
+        elif [[ $vector == pci_vector ]]; then
             dest=$dest/pci
             requirement=--require-pci-only
         elif [[ $vector == partial ]]; then

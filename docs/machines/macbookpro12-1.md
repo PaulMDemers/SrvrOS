@@ -6448,3 +6448,36 @@ and let PCI CHECK run automatically. On return run `python3 -IB collect.py`,
 `python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`.
 Only a matched receipt can identify the address difference. Both graphics
 providers and post-exit ownership remain unverified.
+
+#### Native PCI inventory return · 2026-12-24
+
+The operator saw PCI CHECK 3/3. Release `e8a438e8a7b1d305` from
+`663c06f27` saved a consistent receipt in session
+`0006636cb0b815bd-00`. All three snapshots agreed. EFI checked and
+released 27 PCI I/O handles. The 26 SrvrOS devices matched the addresses,
+IDs and class/revision values from Ubuntu before and after the trial.
+
+**00:16.1** was the only EFI-only handle. No BY_DRIVER open was observed.
+The ID field was 0xffffffff, which also represents a read error in this
+collector. The class read was skipped. The address corresponds to MEI 2
+in the [Intel 9 Series PCH datasheet, section 23.2.1.18](https://www.intel.com.tw/content/dam/www/public/us/en/documents/datasheets/9-series-chipset-pch-datasheet.pdf#page=775).
+The adjacent 00:16.0 was 8086:9cba. The evidence identifies a firmware
+handle at that address. It does not establish a responding second MEI
+controller or another active DMA requester.
+
+Both graphics outputs were counted. This profile intentionally omitted
+provider lookup. The read-only display and GGTT fingerprints matched.
+All 4,123 windows closed with zero grants. Both sampled SSD engines
+remained running, the buffer reservation was installed, translation
+remained off and Wi-Fi was fenced. Ubuntu returned with no pending
+selection. Loaders, desktop, recovery, and all 556 prior non-index USB
+files verified. See `return.json` and `comparison.json` under
+`hardware-macbookpro12-1/efi-pci-79fbfa5f0`.
+
+From `9c7f92d24` after checking main `505f425fc` and Pro11,2 bringup
+`2ed55d9b3`, isolate GOP provider lookup in a separate observation
+profile. Compare published entry points with loaded image ranges. Inspect
+file IDs only for relevant images. Omit controller and output device path
+walks and the Apple EG2 query. Retain all PCI checks, release checks,
+guarded reporting and automatic return. No graphics method invocation,
+driver disconnects, GPU writes, remapper activation or device timing changes.

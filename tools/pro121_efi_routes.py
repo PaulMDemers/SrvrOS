@@ -27,7 +27,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -73,6 +73,18 @@ def decode(log, agents, vm):
         return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
                     outputs=[], images={}, links=[], loaded_count=0, pci_only=True)
 
+    profile = {}
+    if lines and lines[0].startswith('pro121-providers:'):
+        marker = row('providers', 'version device_paths eg2 grants errors0 errors1 errors2 errors3')
+        errors = sum(marker.pop(f'errors{i}') << (32*i) for i in range(4))
+        check(not (errors >> len(efi)), 'out of range PCI read error')
+        for i, device in enumerate(efi.values()):
+            failed = bool(errors & (1 << i))
+            check(not failed or device['id'] == device['cr'] == 0xffffffff, 'contradictory PCI read status')
+            device['id_read_failed'] = failed
+        check(marker == dict(version=1, device_paths=0, eg2=0, grants=0), 'invalid provider profile')
+        profile['providers_only'] = True
+
     if not s['loaded']:
         failure = row('route-refused', 'stage item reason grants')
         stage, item, reason, grants = failure.values()
@@ -80,12 +92,13 @@ def decode(log, agents, vm):
         reasons = (None, 'missing image', 'invalid range', 'unsupported path', 'binding mismatch',
                    'link or image capacity', 'access denied', 'client lookup', 'missing GOP')
         limits = (0, 512, s['efi'], s['outputs'], s['outputs'], s['efi'], 16)
+        check(not profile or stage in (1, 3, 5), 'unexpected provider stage')
         check(0 < stage < len(phases) and item <= limits[stage] and (item or stage in (1, 6))
               and 0 < reason < len(reasons) and not (lines or grants or s['images'] or s['links']),
               'invalid PCI-only observation')
         return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
                     outputs=[], images={}, links=[], loaded_count=0,
-                    refusal=dict(code=[stage, item, reason], stage=phases[stage], item=item, reason=reasons[reason]))
+                    refusal=dict(code=[stage, item, reason], stage=phases[stage], item=item, reason=reasons[reason]), **profile)
 
     def ref(n):
         if not n:
@@ -98,6 +111,7 @@ def decode(log, agents, vm):
     for index in range(1, s['outputs']+1):
         r = row('gop', 'index flags nodes pci adr path handle entries modes managers query set blt')
         flags = r['flags']
+        check(not profile or not r['nodes'], 'unexpected provider path')
         check(r['index'] == index and flags < 64 and r['nodes'] <= 63 and r['pci'] <= 256
               and bool(flags & 2) == bool(r['nodes']) and (r['nodes'] or
               not (flags & 24 or r['path'] or r['pci'])) and (not r['adr'] or flags & 8)
@@ -128,6 +142,7 @@ def decode(log, agents, vm):
     for _ in range(s['links']):
         r = row('link', 'output kind rid image mode')
         kind, out, mode = r['kind'], r['output'], r['mode']
+        check(not profile or kind in (1, 2), 'unexpected provider protocol')
         check(1 <= kind <= 4 and out <= len(outputs) and r['image'] in images
               and mode in (8, 16, 32, 48), 'bad link')
         r['parent'] = ref(r['rid'])
@@ -154,8 +169,14 @@ def decode(log, agents, vm):
                                           and l['parent'] in parents and l['mode'] & 16})
         o['gop_clients'] = sorted({l['image'] for l in links
                                    if l['kind'] == 2 and l['output'] == o['index']})
-    if vm:
+    if vm and profile:
+        check(len(outputs) == 2 and all(o['method_image'] and images[o['method_image']]['file'] for o in outputs)
+              and len({o['method_image'] for o in outputs}) == 2 and sum(o['console'] for o in outputs) == 1
+              and any('00:02.0' in o['controller_candidates'] and o['method_image'] in o['controller_drivers']
+                      and o['gop_clients'] and o['method_image'] not in o['gop_clients'] for o in outputs),
+              'VM did not separate method providers, the PCI driver and GOP clients')
+    elif vm:
         check(any(o['parent'] == '00:02.0' and o['method_image'] for o in outputs),
               'VM did not exercise graphics path and image resolution')
     return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
-                outputs=outputs, images={str(k): v for k, v in images.items()}, links=links, loaded_count=s['loaded'])
+                outputs=outputs, images={str(k): v for k, v in images.items()}, links=links, loaded_count=s['loaded'], **profile)

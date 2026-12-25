@@ -85,6 +85,24 @@ class Agents(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(bad)
 
+    def test_provider_profile(self):
+        marker = 'pro121-providers: version=1 device_paths=0 eg2=0 grants=0 errors0=0 errors1=0 errors2=0 errors3=0'
+        tagged = routes().replace('pro121-gop: index=1', marker + '\npro121-gop: index=1')
+        log = tagged.replace('flags=42 nodes=3 pci=17 adr=1 path=17', 'flags=32 nodes=0 pci=0 adr=0 path=0')
+        r = decode(log)['routes']
+        self.assertTrue(r['providers_only'])
+        self.assertFalse(r['inventory']['efi']['00:00.0']['id_read_failed'])
+        failed = decode(log.replace('errors0=0', 'errors0=8'))['routes']
+        self.assertTrue(failed['inventory']['efi']['00:00.0']['id_read_failed'])
+        self.assertEqual([o['method_image'] for o in r['outputs']], [1, 2])
+        self.assertEqual(r['outputs'][0]['gop_clients'], [2])
+        self.assertIsNone(decode(log.replace('blt=2', 'blt=0'))['routes']['outputs'][1]['method_image'])
+        for bad in [tagged, log.replace('errors0=0', 'errors0=1'), log.replace('errors3=0', 'errors3=1'),
+                    log.replace('eg2=0', 'eg2=1'), log.replace('kind=2', 'kind=4'),
+                    log.replace('image=2 mode=16', 'image=3 mode=16'), log + '\n' + marker]:
+            with self.assertRaises(ValueError):
+                decode(bad)
+
     def test_route_rejection(self):
         for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
                          ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),

@@ -8,6 +8,7 @@ const Entry = efi.tables.ProtocolInformationEntry;
 const DP = efi.protocol.DevicePath;
 const Gop = efi.protocol.GraphicsOutput;
 const Loaded = efi.protocol.LoadedImage;
+const providers = @hasDecl(@import("root"), "provider_survey");
 fn guid(a: u32, b: u16, c: u16, d: [8]u8) efi.Guid {
     return .{ .time_low = a, .time_mid = b, .time_high_and_version = c, .clock_seq_high_and_reserved = d[0], .clock_seq_low = d[1], .node = d[2..8].* };
 }
@@ -50,9 +51,10 @@ const Routes = extern struct {
     stage: u32 = 0,
     item: u32 = 0,
     reason: u32 = 0,
+    id_errors: [4]u32 = @splat(0),
 };
 comptime {
-    if (@sizeOf(Routes) != 3612) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3628) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
 pub var step: []const u8 = "PCI inventory";
@@ -94,13 +96,18 @@ pub fn decline(err: anyerror) bool {
 pub fn reset() void {
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = 0x32524750;
+    data.magic = if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted
 // attribution as a successful lookup or as an attempted lookup failure.
 pub fn pciOnly() void {
     data.magic = 0x31494350; // PCI1
+}
+// Preserve the outcome of the existing read. An all-ones value on
+// success and an EFI read failure are different negative observations.
+pub fn idReadFailed(index: usize) void {
+    if (providers) data.id_errors[index / 32] |= @as(u32, 1) << @intCast(index % 32);
 }
 pub fn inventory(i: usize, rid: u16, id: u32, cr: u32) void {
     data.devices[i] = .{ .rid = rid, .id = id, .class_rev = cr };
@@ -160,6 +167,36 @@ const Range = struct { h: Handle, base: usize, size: u64, file: [4]u32 };
 var ranges: [512]Range = undefined;
 var refs: [16]?Handle = @splat(null);
 
+fn fileId(p: *Loaded) [4]u32 {
+    // Memory-loaded images may have no file path. Never export its bytes.
+    const path: *const ?*DP = @ptrCast(&p.file_path);
+    const node = path.* orelse return @splat(0);
+    file_path.parse(@ptrCast(node)) catch return @splat(0);
+    return file_path.file;
+}
+
+// The provider-only profile examines file paths only for referenced images.
+// Ranges and the loaded handle list must still match the original census.
+fn providerFiles(bs: *Services) !void {
+    mark(1, 0, "provider list");
+    const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Loaded.guid })) orelse return error.Recheck;
+    defer bs.freePool(@ptrCast(list.ptr)) catch {};
+    if (list.len != data.loaded) return error.Drift;
+    for (list, 0..) |h, i| {
+        const r = ranges[i];
+        if (h != r.h) return error.Drift;
+        for (refs[0..data.images], 0..) |ref, j| {
+            if (ref != h) continue;
+            mark(1, i + 1, "provider file");
+            const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Recheck;
+            const same = r.base == @intFromPtr(p.image_base) and r.size == p.image_size;
+            if (same) data.image[j].file = fileId(p);
+            bs.closeProtocol(h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
+            if (!same) return error.Drift;
+        }
+    }
+}
+
 fn loadImages(bs: *Services) !void {
     const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Loaded.guid })) orelse return error.NoImages;
     defer bs.freePool(@ptrCast(list.ptr)) catch {};
@@ -170,14 +207,7 @@ fn loadImages(bs: *Services) !void {
         const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Image;
         const base = @intFromPtr(p.image_base);
         const size = p.image_size;
-        // LoadedImage.FilePath may be null for memory-loaded images.
-        const path: *const ?*DP = @ptrCast(&p.file_path);
-        var file: [4]u32 = @splat(0);
-        if (path.*) |node| {
-            if (file_path.parse(@ptrCast(node))) |_| {
-                file = file_path.file;
-            } else |_| {}
-        }
+        const file = if (providers) @as([4]u32, @splat(0)) else fileId(p);
         bs.closeProtocol(h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
         if (size > std.math.maxInt(usize) - base) return error.ImageOverflow;
         ranges[i] = .{ .h = h, .base = base, .size = size, .file = file };
@@ -266,9 +296,11 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
     if (outputs.len == 0 or outputs.len > data.outputs.len) return error.OutputLimit;
     mark(1, 0, "image list");
     try loadImages(bs);
-    for (devices, 0..) |s, i| {
-        mark(2, i + 1, "PCI device path");
-        _ = try paths[i].read(bs, s.handle);
+    if (!providers) {
+        for (devices, 0..) |s, i| {
+            mark(2, i + 1, "PCI device path");
+            _ = try paths[i].read(bs, s.handle);
+        }
     }
     for (outputs, 0..) |h, i| {
         for (outputs[0..i]) |other| if (h == other) return error.Duplicate;
@@ -291,6 +323,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             o.managers += 1;
             try edge(bs, e, index, 2, 0);
         }
+        if (providers) continue;
         mark(4, i + 1, "output path");
         if (@hasDecl(@import("root"), "simulate_path_failure") and i == 0) return error.End;
         if (try output_path.read(bs, h)) {
@@ -321,6 +354,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             if (child != 0 or (relevant and e.attributes != .by_child_controller)) try edge(bs, e, child, 1, rid);
         }
     }
+    if (providers) return providerFiles(bs);
     mark(6, 0, "EG2");
     if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
         defer bs.freePool(@ptrCast(handles.ptr)) catch {};

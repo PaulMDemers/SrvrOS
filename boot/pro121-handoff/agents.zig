@@ -210,7 +210,10 @@ fn location(bs: *Services, h: Handle, synthetic: bool, index: usize) !u16 {
     var fun: usize = 0;
     if (p.location(p, &seg, &bus, &dev, &fun) != .success or seg != 0 or bus > 255 or dev > 31 or fun > 7) return error.Route;
     const rid: u16 = @intCast(bus << 8 | dev << 3 | fun);
-    const id = p.cfg(0) catch 0xffffffff;
+    const id = p.cfg(0) catch blk: {
+        routes.idReadFailed(index);
+        break :blk 0xffffffff;
+    };
     const cr = if (id & 0xffff == 0xffff) 0xffffffff else p.cfg(8) catch 0xffffffff;
     routes.inventory(index, rid, id, cr);
     for (selected, 0..) |target, i| {

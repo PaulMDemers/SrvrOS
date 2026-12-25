@@ -24,6 +24,10 @@ static void print_routes(void) {
         console_write("pro121-pci-only: version=1 attribution=0 grants=0\n");
         return;
     }
+    if(routes.magic==PRO121_PROVIDERS)
+        console_printf("pro121-providers: version=1 device_paths=0 eg2=0 grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
+            (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
+            (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
     if(routes.stage) {
         console_printf("pro121-route-refused: stage=%u item=%u reason=%u grants=0\n",
             (uint64_t)routes.stage,(uint64_t)routes.item,(uint64_t)routes.reason);
