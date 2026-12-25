@@ -23,15 +23,23 @@ PCI state, boot default and fallback with 512 prior files unchanged.
 No boot is pending. The 14 remaining bus masters, disabled translation
 at the samples and lack of fresh drains still preclude takeover.
 
-Next on main through #748, check the non-PCI child linked to the WLAN
-driver. Limit changes to the private pre-Limine observer, mirrored
-record, import checks and offline replay. Compare protocol identifiers
-and open records around closure of our PCI references. Look for
-management agents shared with each recovery path. Export counts and
-class masks only. Preserve the direct disk profile. Refuse ambiguous or
-changed records. No driver disconnect, new hardware writes, reset,
-wireless attachment or new authority. Require both VM cases before
-a supervised return to Ubuntu.
+### EFI child inventory ready · 24 December 2026
+
+The [next observer](macbookpro11-2-bcm4360-reset-trial.md#identifying-the-non-pci-child)
+from `16e395c6f` produced `3f6d1e207e86abfc` through main #748.
+Both staged Retina VM cases closed seven PCI references and emitted
+an empty child inventory. Host tests covered changed agents, protocol
+boundaries, malformed lists and an interface with no opens. Replay
+preserved the earlier full, refused and ambiguous returns. Q35 lacks
+the Mac route and cannot verify the physical child.
+
+Next, run this diagnostic once on AC with the same direct workspace.
+Collect the complete photograph and both logs with matching child
+counts, including any management agents shared with USB or SATA.
+Require one session, 32 markers, four files and Ubuntu recovery.
+No new physical run is armed. The known-good fallback is unchanged.
+Keep firmware disconnect, remapper programming, WLAN attachment,
+forced stalls and page reuse blocked.
 
 ### Hub enumeration changed again · 24 December 2026
 
