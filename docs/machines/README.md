@@ -12,7 +12,7 @@ short and put new trial details in the matching record.
 | Model | Record | Where to start |
 | --- | --- | --- |
 | MacBookPro8,1 | [Unit](macbookpro8-1.md) | Staged EHCI input, Sandy Bridge page flips and two lid cycles on the unified RAM desktop |
-| MacBookAir7,2 | [Current](macbookair7-2-current.md) · [Journal](macbookair7-2.md) | Integrated Home, device retirement and recovery |
+| MacBookAir7,2 | [Current](macbookair7-2-current.md) · [Journal](macbookair7-2.md) | Integrated Home, read-only internal SSD, device retirement and recovery |
 | MacBookAir6,1 | [Unit](macbookair6-1.md) | Persistent Home, connected workload and evidence across boots |
 | MacBookPro11,2 | [Unit](macbookpro11-2.md) | Retina 2× Home, pointer timing and sustained input |
 | MacBookAir6,2 | [Unit](macbookair6-2.md) | Tear-free USB Home with continuous input, power monitoring, lighting and audio. Private BCM4360 passed DHCP and ping. Saved startup was simulated. SSD is opt-in and read-only. |

@@ -1352,6 +1352,68 @@ EC ownership. All VM storage is disposable. The staged GRUB/EFI desktop check
 should follow the build before installing a hardware candidate.
 
 
+## Air7,2 read-only SSD in QEMU
+
+Run `make test-storage` and `make smoke-air72-ssd` on Linux with
+`mke2fs`, QEMU and a temporary filesystem supporting sparse files,
+`SEEK_DATA` and `SEEK_HOLE`. The harness creates a disposable raw
+image with the reference SSD's sector count and GPT boundaries. It
+uses a synthetic ext4 UUID and synthetic documents. It accepts no
+host device path. Only the alternate AHCI object in
+`build/air72-ssd-vm/` admits the Q35 controller. The
+ordinary kernel must ignore the surrogate.
+
+The test checks console reads, write refusal, SMART, the desktop command,
+Files paging and a linked document in Text. It exercises explicit close
+and reboot. Refusal cases cover the model, backup GPT, UUID, superblock
+checksum and a checksummed filesystem requiring journal recovery.
+The image is writable to QEMU so unexpected writes can be detected.
+Compare QMP counters from the first console prompt and hash sparse
+extents before and after each boot. Serial logs are under
+`build/review/air72-ssd-*.log`. The [physical Air7,2 run](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+separately verified the Samsung controller, file reads and shutdown.
+
+### Air7,2 Home browsing
+
+Run `make smoke-air72-ssd-home` with `OVMF_CODE`, exFAT utilities and
+the Ubuntu reference licenses available. The offline Air Home kernel
+uses the Q35 test AHCI object. A disposable USB workspace must retain the
+session log. Files opens Internal SSD, advances to the second page of
+`/ssd/usr/share/doc`, goes back and opens the LGPL link in Text. Check
+that the two clients exit cleanly, the port stops and the SSD image
+and write counters stay unchanged. A second boot with the wrong SSD
+model must still run Home and exit normally.
+
+For the physical test on the matched Air7,2, build `make air72-home-wifi`
+with the local Broadcom package. Stage with
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-bcm4360-desktop-ssd-check`.
+Only the trial RAM archive contains `Home-ssd-check`. The normal Wi-Fi
+Home kernel and desktop options are unchanged. Rehearse that release
+with `python3 tools/test_intel_gt_early_q35.py --release RELEASE` before
+the one-shot boot. This checks foreign hardware refusal and USB logging.
+On the Air, leave the workspace attached while Text displays the linked
+file for 60 seconds. Verify the new session's `exit.log` for Files paging,
+7,652 bytes in Text, `desktop-ssd: result=PASS`, zero SSD read errors,
+port shutdown and a clean Home return.
+
+### Unattended Air7,2 SSD check
+
+On Ubuntu with exfatprogs and the reference GPL-3 and LGPL-3 files
+under `/usr/share/common-licenses`, run `make smoke-air72-ssd-auto`.
+This tests both file hashes, including a symbolic link, the read-only
+mount, AHCI stop, a USB report and automatic reboot. Separate boots
+with the report already present and with no USB must skip SSD access.
+
+For the reference Air, stage the standalone image with
+`python3 tools/hardware_boot.py stage --air72-ssd-probe-volume "$SRVROS_USB_UUID"`.
+Use `tools/hardware_boot_smoke.py` with that release for the production
+kernel's Q35 refusal. The native profile uses an empty boot archive,
+requires the matching Air board and checks the prepared USB workspace
+before probing SATA. It writes only the report
+`srvros-work/air72-ssd-RELEASE.log` on that USB. A safe failure also
+returns to Ubuntu. A missing report is inconclusive. An unsafe stop
+requires a photograph and manual power-off. Keep the USB attached.
+
 ## Ordinary Home desktop lifetime (disposable VM)
 
 Build both battery kernels and userspace before running these sequentially:

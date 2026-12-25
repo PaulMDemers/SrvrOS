@@ -4116,6 +4116,23 @@ build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) b
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
+# Only this alternate AHCI object accepts the Q35 surrogate and test UUID.
+.PHONY: smoke-air72-ssd smoke-air72-ssd-auto smoke-air72-ssd-home
+smoke-air72-ssd-home: $(IMAGE) build/air72-ssd-vm/home.elf
+	$(PYTHON) tools/air72_ssd_home_smoke.py
+smoke-air72-ssd-auto: $(IMAGE) build/air72-ssd-vm/srvros.elf
+	$(PYTHON) tools/air72_ssd_auto_smoke.py
+smoke-air72-ssd: $(IMAGE) build/air72-ssd-vm/srvros.elf
+	$(PYTHON) tools/air72_ssd_smoke.py
+build/air72-ssd-vm/srvros.elf: $(filter-out build/kernel/src/drivers/ahci.c.o,$(KERNEL_OBJ)) \
+	build/air72-ssd-vm/ahci.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/air72-ssd-vm/ahci.c.o: kernel/src/drivers/ahci.c kernel/src/drivers/air72_ssd.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_SSD_QEMU -c $< -o $@
+-include build/air72-ssd-vm/ahci.c.d
+build/tests/ahci-host$(HOST_EXE) build/tests/ahci-verify-host$(HOST_EXE): kernel/src/drivers/air72_ssd.inc
+
 # The verified-write fixture never replaces the normal AHCI object or ELF.
 .PHONY: ahci-verify-vm-kernel
 ahci-verify-vm-kernel: build/ahci-verify-vm/srvros.elf
@@ -10780,6 +10797,8 @@ endif
 air71-desktop: build/air71-desktop/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 AIR72_DESKTOP_OBJECTS := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+build/air72-ssd-vm/home.elf: $(filter-out build/kernel/src/drivers/ahci.c.o,$(AIR72_DESKTOP_OBJECTS)) build/air72-ssd-vm/ahci.c.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/air72-desktop/srvros.elf: $(AIR72_DESKTOP_OBJECTS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 # The private image is local to this Air. Keep the generic desktop link

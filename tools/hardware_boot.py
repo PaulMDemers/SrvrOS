@@ -631,6 +631,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
     r"ram-usb-(?:v(?:[1-9]|1[0-9]|2[0-9])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
+AIR72_SSD_RE = re.compile(r"ram-usb-v1-air72-ssd-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -823,12 +824,12 @@ def add_air72_home_guide(path):
     add_home_guide(path, AIR72_HOME_GUIDE)
 
 
-def add_home_guide(path, content):
+def add_home_guide(path, content, name="Home-check.txt"):
     """Place the attended instructions only in this release's RAM image."""
     with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
-        if any(Path(item.name) == Path("Home-check.txt") for item in image):
+        if any(Path(item.name) == Path(name) for item in image):
             raise ValueError("Home checklist already present")
-        guide = tarfile.TarInfo("Home-check.txt")
+        guide = tarfile.TarInfo(name)
         guide.mode = 0o444
         guide.size = len(content)
         image.addfile(guide, io.BytesIO(content))
@@ -1506,6 +1507,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if air61_work:
         cmdline = (f"srvros.storage=ram srvros.capture=air61-ssd-work "
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
+    elif air72_ssd := AIR72_SSD_RE.fullmatch(version):
+        cmdline = (f"srvros.storage=ram srvros.capture=air72-ssd-read-only "
+                   f"srvros.workspace-volume={air72_ssd[1]} srvros.ssd-release={release}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
         mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
@@ -2320,14 +2324,14 @@ def verify(directory, expected_release=None):
     display_desktop = bool(display and display[2] == "-desktop")
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
     if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
-            (AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
+            (AIR72_SSD_RE.fullmatch(version) or AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
              AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME_PREFIXES) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")
     source = None
-    if version.startswith((*EDP_CONFIGS, "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
+    if version.startswith((*EDP_CONFIGS, "ram-usb-v1-air72-ssd-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
         raise ValueError("Missing boot payload source binding")
     if "source_bound" in manifest:
-        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, *AIR_HOME_PREFIXES, AIR_OBSERVER, AIR_RING_CHECK, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_PROGRESS, AIR_PRESENT, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
+        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, "ram-usb-v1-air72-ssd-", *AIR_HOME_PREFIXES, AIR_OBSERVER, AIR_RING_CHECK, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_PROGRESS, AIR_PRESENT, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
             raise ValueError("Unexpected boot payload source binding")
         source = manifest.get("git_head")
         if source is None:
@@ -2432,10 +2436,10 @@ def verify(directory, expected_release=None):
                 raise ValueError("Missing EHCI desktop checklist")
     if AIR62_SSD_RE.fullmatch(version) and int(version.split("-")[2][1:]) >= 8:
         verify_air62_browse_archive(directory / "initramfs.tar", home=int(version.split("-")[2][1:]) >= 19)
-    elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
+    elif AIR72_SSD_RE.fullmatch(version) or AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
-            raise ValueError("Air6 SSD probe requires an empty boot archive")
+            raise ValueError("Air SSD probe requires an empty boot archive")
 
     if version.startswith(("ram-usb-wifi-fw-v1-","ram-usb-wifi-fw-v2-","ram-usb-wifi-fw-v3-","ram-usb-wifi-fw-v4-","ram-usb-wifi-fw-v5-","ram-usb-wifi-fw-v6-","ram-usb-wifi-fw-v7-","ram-usb-wifi-fw-v8-","ram-usb-wifi-fw-v9-","ram-usb-wifi-fw-v10-","ram-usb-wifi-fw-v11-","ram-usb-wifi-fw-v12-","ram-usb-wifi-fw-v13-","ram-usb-wifi-fw-v14-","ram-usb-wifi-fw-v15-","ram-usb-wifi-fw-v16-","ram-usb-wifi-fw-v17-","ram-usb-wifi-fw-v18-","ram-usb-wifi-fw-v19-","ram-usb-wifi-fw-v20-","ram-usb-wifi-fw-v21-","ram-usb-wifi-fw-v22-","ram-usb-wifi-fw-v23-","ram-usb-wifi-fw-v24-","ram-usb-wifi-fw-v25-","ram-usb-wifi-fw-v26-","ram-usb-wifi-fw-v27-","ram-usb-wifi-fw-v28-","ram-usb-wifi-fw-v29-","ram-usb-wifi-fw-v30-","ram-usb-wifi-fw-v31-","ram-usb-wifi-fw-v32-","ram-usb-wifi-fw-v33-","ram-usb-wifi-fw-v34-","ram-usb-wifi-fw-v35-","ram-usb-wifi-fw-v36-","ram-usb-wifi-fw-v37-","ram-usb-wifi-fw-v38-","ram-usb-wifi-fw-v39-","ram-usb-wifi-fw-v40-","ram-usb-wifi-fw-v41-","ram-usb-wifi-fw-v42-","ram-usb-wifi-fw-v43-","ram-usb-wifi-fw-v44-","ram-usb-wifi-fw-v45-","ram-usb-wifi-fw-v46-","ram-usb-wifi-fw-v47-","ram-usb-wifi-fw-v48-","ram-usb-wifi-fw-v49-","ram-usb-wifi-fw-v50-","ram-usb-wifi-fw-v51-","ram-usb-wifi-fw-v52-","ram-usb-wifi-fw-v53-","ram-usb-wifi-fw-v54-","ram-usb-wifi-fw-v55-","ram-usb-wifi-fw-v56-","ram-usb-wifi-fw-v57-","ram-usb-wifi-fw-v58-","ram-usb-wifi-fw-v59-","ram-usb-wifi-fw-v60-","ram-usb-wifi-fw-v61-","ram-usb-wifi-fw-v62-","ram-usb-wifi-fw-v63-","ram-usb-wifi-fw-v64-","ram-usb-wifi-fw-v65-","ram-usb-wifi-fw-v66-","ram-usb-wifi-fw-v67-","ram-usb-wifi-fw-v68-","ram-usb-wifi-fw-v69-","ram-usb-wifi-fw-v70-","ram-usb-wifi-fw-v71-","ram-usb-wifi-fw-v72-","ram-usb-wifi-fw-v73-","ram-usb-wifi-fw-v74-","ram-usb-wifi-fw-v75-","ram-usb-wifi-fw-v76-","ram-usb-wifi-fw-v77-","ram-usb-wifi-fw-v78-","ram-usb-wifi-fw-v79-","ram-usb-wifi-fw-v80-","ram-usb-wifi-fw-v81-","ram-usb-wifi-fw-v82-","ram-usb-wifi-fw-v83-","ram-usb-wifi-fw-v84-","ram-usb-wifi-fw-v85-","ram-usb-wifi-fw-v86-","ram-usb-wifi-fw-v87-","ram-usb-wifi-fw-v88-","ram-usb-wifi-fw-v89-","ram-usb-wifi-fw-v90-","ram-usb-wifi-fw-v91-","ram-usb-wifi-fw-v92-","ram-usb-wifi-fw-v93-","ram-usb-wifi-fw-v94-","ram-usb-wifi-fw-v95-","ram-usb-wifi-fw-v96-","ram-usb-wifi-fw-v97-","ram-usb-wifi-fw-v98-","ram-usb-wifi-fw-v99-","ram-usb-wifi-fw-v100-","ram-usb-wifi-fw-v101-","ram-usb-wifi-fw-v102-")) or version.startswith(("ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-")):
         from wifi_firmware_package import verify_initramfs
@@ -2505,7 +2509,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
           air71_keylight=False, air71_keylight_range=False, air71_cpu_wake=False,
           air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
-          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False, pro121_home=False):
+          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False, pro121_home=False,
+          air72_ssd_probe_volume=None):
     if sum((air62_scanout, air62_backing, air62_ggtt, air62_map, air62_flip, air62_motion, air62_present, air62_wifi, air62_saved)) > 1:
         raise ValueError("Choose one Air6,2 display observation")
     if (air62_scanout or air62_backing or air62_ggtt or air62_map or air62_flip or air62_motion or air62_present or air62_wifi or air62_saved) and (air62_desktop_volume is None or air62_ssd_first or air62_home_trial):
@@ -2545,7 +2550,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3480,6 +3485,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-air61-work-{air61_ssd_probe_volume}-{air61_work_proof}"
         if not (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version)):
             raise ValueError("Invalid Air6,1 SSD evidence volume")
+    if air72_ssd_probe_volume is not None:
+        if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
+            raise ValueError("Choose the standalone Air7,2 SSD check")
+        version = f"ram-usb-v1-air72-ssd-{air72_ssd_probe_volume}"
+        if not AIR72_SSD_RE.fullmatch(version):
+            raise ValueError("Invalid Air7,2 evidence volume")
     if pro81_wifi_desktop:
         if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
             raise ValueError("Choose the standalone MacBook Wi-Fi desktop profile")
@@ -3607,6 +3618,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
+    if air_bcm4360 == "desktop-ssd-check" and home != AIR_HOME:
+        raise ValueError("The read-only SSD trial requires MacBookAir7,2 Home")
     if air_bcm4360=="desktop-usb-writes" and home!=AIR_HOME:
         raise ValueError("The USB write trial requires MacBookAir7,2 Home")
     air61_guide = air_bcm4360 == "desktop-profiles-guide"
@@ -3678,7 +3691,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide", "desktop-usb-writes") else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-usb-writes") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             if air_bcm4360=="desktop-usb-writes":
@@ -3757,12 +3770,14 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                         add_bcm4331_assets(image, ehci_bcm4331_profile, True, ehci_bcm4331_station_key)
                 if ehci_desktop_wifi or ehci_lid_wifi:
                     (target / name).chmod(0o600)
-            elif name == "initramfs.tar" and not air62_ssd_browse and (air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
+            elif name == "initramfs.tar" and not air62_ssd_browse and (air72_ssd_probe_volume is not None or air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 == "desktop-guide":
                     add_air72_home_guide(target / name)
+                elif air_bcm4360 == "desktop-ssd-check":
+                    add_home_guide(target / name, b"Files\n", "Home-ssd-check")
                 elif air_bcm4360 == "desktop-usb-guide":
                     add_home_guide(target / name, AIR72_USB_GUIDE)
                 elif air_bcm4360=="desktop-usb-writes":
@@ -3776,7 +3791,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control:
             (target / "initramfs.tar").chmod(0o600)
             add_bcm43602(target / "initramfs.tar")
-        if home or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
+        if home or air72_ssd_probe_volume or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
             # Keep the unstripped build locally. Strip only the EFI copy
             # before hashing it, retaining symbols for exact-stage VM checks.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
@@ -3811,7 +3826,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             add_startup_journal(Path(startup_journal), target / "initramfs.tar")
         hashes = {name: digest(target / name) for name in sources}
         git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        bind_source = bool(home) or intel_engine_prepare or intel_stolen_capture in ("scanout-range","private-range","firmware-import","submission-guard") or intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff or intel_gt_range or intel_gt_primary or intel_gt_aux or intel_gt_flush
+        bind_source = bool(home or air72_ssd_probe_volume) or intel_engine_prepare or intel_stolen_capture in ("scanout-range","private-range","firmware-import","submission-guard") or intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff or intel_gt_range or intel_gt_primary or intel_gt_aux or intel_gt_flush
         release = release_id(hashes, version, source=git_head if bind_source else None)
         (target / "limine.conf").write_text(limine_config(release, version))
         # GRUB splits the EFI file path into directory and filename nodes.
@@ -4118,6 +4133,8 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
         print("Wired headphone and Sound menu trial: Help checklist, USB log save and automatic Ubuntu return on exit.")
     elif DESKTOP_RE.fullmatch(manifest.get("config_version", "")):
         print("Native desktop trial: on-screen checklist, prepared USB workspace, no timed exit or automatic reboot.")
+    elif AIR72_SSD_RE.fullmatch(manifest.get("config_version", "")):
+        print("Air7,2 read-only SSD test. Keep the USB workspace connected for the report and automatic return.")
     elif WORKSPACE_RE.fullmatch(manifest.get("config_version", "")):
         print("Workspace profile: prepared UUID-selected USB volume mounted at /work; boot filesystem stays in RAM.")
     else:
@@ -4184,6 +4201,8 @@ def main():
                         help="discover both Air6,2 GPT views and sample the EFI partition")
     parser.add_argument("--air62-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone Air6,2 read-only SSD trial, USB receipt volume")
+    parser.add_argument("--air72-ssd-probe-volume", type=compact_volume_uuid,
+                        help="automatic Air7,2 read-only Ubuntu SSD check with USB receipt")
     parser.add_argument("--air61-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone read-only Air6,1 SSD probe; UUID names the USB receipt workspace")
     parser.add_argument("--air61-ssd-port-state", action="store_true",
@@ -4364,6 +4383,9 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-check"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-check",
+                           help="Run the automatic Files and Text read-only SSD check in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-usb-writes"), dest="air_bcm4360",
                            action="store_const", const="desktop-usb-writes",
                            help="Run the explicit three-volume write trial using the local targets.bin")
@@ -4819,6 +4841,14 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
+    if args.air72_ssd_probe_volume is not None:
+        if args != parser.parse_args(["stage", "--air72-ssd-probe-volume", args.air72_ssd_probe_volume]):
+            parser.error("Air7,2 read-only SSD check requires a standalone stage")
+        try:
+            stage(air72_ssd_probe_volume=args.air72_ssd_probe_volume)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
     if args.air62_home_volume is not None or args.air62_home_trial:
         if not args.air62_home_volume or args != parser.parse_args(
                 ["stage", "--air62-home-volume", args.air62_home_volume] +

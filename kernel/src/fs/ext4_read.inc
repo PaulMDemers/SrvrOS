@@ -133,7 +133,10 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
        le32(s+36)!=bpg || ipg<11 || ipg%8 || ipg>8*unit || isize<128 || isize>unit ||
        unit%isize || ipg*isize%unit) return FS_NO_MATCH;
     unsigned groups=1+(blocks-first-1)/bpg;
-    if(groups>GROUP_LIMIT || groups*ipg!=le32(s) || le32(s+224)!=((compat&4)?8u:0u) ||
+    /* The Air7,2 root has 1,862 groups. Only the read-only lazy projection
+     * can use this larger budget (up to 16 MiB of allocation bitmaps). */
+    unsigned limit=v && v->selected && !writable && unit==4096 ? 2048u : GROUP_LIMIT;
+    if(groups>limit || groups*ipg!=le32(s) || le32(s+224)!=((compat&4)?8u:0u) ||
        le32(s+228) || ((compat&4096) && (le32(s+640)<11 || le32(s+640)>le32(s))))
         return FS_NO_MATCH;
     for(unsigned k=208;k<224;k++) if(s[k]) return FS_NO_MATCH;

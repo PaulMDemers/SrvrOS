@@ -64,6 +64,39 @@ used a separately prepared external USB disk with USB writes enabled and
 AHCI disabled. It verified persistence across two boots. The commands
 above create image files only. Internal SSD installation remains untested.
 
+## MacBookAir7,2 read-only Ubuntu volume
+
+The [reference Air7,2](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+passed both a standalone read-only check of its Samsung SM0256G and an
+automated Files and Text browsing test in Home on physical hardware.
+
+On this Air, ordinary RAM Home with internal Wi-Fi or offline Ethernet
+checks the SSD before starting desktop clients. Open **Files → Internal SSD**
+to browse the read-only Ubuntu volume. Home and its logs stay on USB.
+A clean refusal leaves the sidebar entry hidden. Closing Files keeps the
+SSD available until Home exits. Exiting Home unmounts the volume and stops
+the controller. The SSD is available for one session per boot.
+
+The separate RAM console accepts exactly `srvros.storage=ram` or
+`srvros.log=debug srvros.storage=ram` and leaves AHCI idle until requested.
+Installed systems keep their own storage policy.
+
+| Console command | Effect |
+| --- | --- |
+| `ssd mount` | Check the controller, identify the disk, verify both GPT copies and mount the matched clean ext4 partition at `/ssd`. |
+| `ssd health` | Show the mount-time SMART snapshot and current read counters. |
+| `ls /ssd` | List supported public entries on the mounted volume. |
+| `desktop ssd` | Mount if needed and open the desktop with the SSD in Files. Exit to return to the console. |
+| `ssd close` | Unmount and stop the port. Another session requires a new RAM boot. |
+
+The driver exposes only the Linux partition. It has no write or flush
+callback and cannot replay a journal. A change of disk, partition layout or
+filesystem identity can prevent access. The Files view excludes private
+entries, unsupported inode types and files over 512 MiB. It resolves
+supported links inside the volume. Reboot and poweroff also close the SSD.
+If a file is busy, close its application and retry. Uncertain DMA ownership
+blocks the power transition. Record any such message for investigation.
+
 ## MacBookAir6,2 read-only desktop
 
 The [regular Air6,2 desktop](machines/macbookair6-2.md#regular-desktop-2026-12-22)
