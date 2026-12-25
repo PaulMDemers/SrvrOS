@@ -6656,3 +6656,43 @@ report a successful entry round trip and display cleanly unwound
 EFI refusals. Retain the indefinite photo stop, protected kernel,
 unchanged USB timing, SSD continuity, Wi-Fi fence, and existing GPU
 and remapper restrictions. No diagnostic disk writes from EFI.
+
+#### GOP TRACE rehearsal · 2026-12-24
+
+Candidate `5d751bdd893a1506` from `0b156567e` is staged in
+`hardware-macbookpro12-1/efi-relay-e19500bb1`. One cleared GRUB
+selection loads the same tested image twice. The first call
+checks the entry argument and returns without surveying devices.
+The second performs the protected survey. The observer skips EFI
+console progress and its delays. After a clean unwind, it returns
+a bounded error string through EFI ExitData to the
+[GRUB chainloader](https://github.com/rhboot/grub2/blob/master/grub-core/loader/efi/chainloader.c#L60-L96).
+GRUB stays on the error for a photo. Uncertain release or cleanup
+retains the original in-place EFI halt. A hard hang, unavailable
+console or post-exit halt may leave only a GRUB marker.
+
+| Screen | Last confirmed event |
+| --- | --- |
+| A | One-shot entry selected |
+| B | Entry probe loaded |
+| C | EFI application started and returned success |
+| D | Survey image loaded, about to start |
+| PRO STOP | Observer returned the displayed operation and error |
+
+Host tests and `make vm-pro121-relay` passed. The simulated provider
+run confirmed entry, two survey passes, three consistent checkpoints
+and default boot. Missing handoff and USB controls blocked automatic
+return. The exact native image in OVMF displayed the expected foreign
+PCI refusal through GRUB, stayed stopped and reached default after
+manual restart. The missing-image control stayed stopped too. See
+`efi.png` and `grub.png`. Direct kernel entry halted. The native
+kernel and Limine match the previous release. Two injected slot write
+failures restored the archived observer. The launch dry run verified
+Home, recovery, USB and 33.16 MiB projected EFI free.
+
+Not yet installed. Run `sudo python3 -I launch.py --run` in the
+candidate directory. Photograph a stopped screen before restarting.
+On return use `python3 -IB collect.py` followed by
+`python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`
+for a consistent result. Preserve missing-session evidence and check
+recovery independently with `python3 -IB check-installed.py`.
