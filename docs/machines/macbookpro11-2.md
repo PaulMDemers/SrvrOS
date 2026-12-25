@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Unexpected WLAN child client · 24 December 2026
+
+One session from `d86541e5c3d2dc9b` at `e262c9798` matched the photo,
+all four snapshots and the first Ubuntu return. Both logs show EFI
+stage 13, reason 6 and status 0. All 25 PCI references closed. The
+18 protocols include Device Path, Simple Network and Managed Network
+Service Binding. Only 29 of 33 markers passed. The comparison found
+an entry with a zero open count or the observer's own agent handle.
+The record cannot distinguish them or establish complete equality.
+
+All 325 final USB requests completed. Command 2, 28 stable pages, 128
+pinned, zero released and no sampled SMI change verified. Ubuntu
+restored the PCI baseline and boot default. All 524 prior files survived.
+
+Next on main through #751, compare every child entry before classifying
+zero counts and observer references, including overlap and management
+agents shared with recovery devices. Limit changes to the private Pro11,2
+observer, kernel import and offline checks. Preserve the refusal and
+withhold authority. Require both VM cases before a supervised boot.
+Keep Ubuntu and the known-good fallback. No new device writes.
+
 ### EFI child inventory refused · 24 December 2026
 
 Two sessions from `3f6d1e207e86abfc` at `16e395c6f` matched the same
