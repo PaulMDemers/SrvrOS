@@ -6119,3 +6119,27 @@ also kept the passive obligation mask at 255 after a successful
 reset. The next decision is whether an alternate early owner can
 prove submission and peer exclusion without the prohibited operations.
 No driver edits, VM trial, boot staging or native changes.
+
+### 2026-12-24 · Early ownership without a shared remapper switch
+
+Review `7859fbb0a` against main `cc7b0298d` and Pro11,2 PR #681
+at `bca7ce4c2`. Compare the Haswell display path separately from
+the new PCI, DMA and firmware work. Test what the shared interfaces
+can prove against the archived Pro12,1 DMAR and requester inventory.
+Stop at missing hardware authority. No PCI, storage, remapper,
+GPU or firmware changes and no native boot.
+
+The [combined investigation](macbookpro12-1-early-ownership.md) found
+that the new PCI and DMA cores can reserve the software writers and
+represent six high memory runs in host simulation. The inventory-only
+parser experiment preserved the x2APIC opt-out flag and matched all
+26 routes on the archived DMAR. The active API remained strict.
+Neither inherited queue can proceed on these software claims alone.
+The existing Haswell display path keeps RAM pinned until reset and
+does not establish a Broadwell transfer. Keep the SSD undisturbed,
+Wi-Fi fenced and all native gates closed.
+
+The local `early-review-7859fbb0a` reproduction bundle retains the
+fixture sources, setup script, controller tests and results. Both
+queue refusals, six guard losses and six partial unmap cases were
+reproduced. No Q35 or physical boot was performed for this review.
