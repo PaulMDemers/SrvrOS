@@ -322,10 +322,11 @@ def verify_signatures(data, signatures, keys, directory, manifest, archive):
     owner = None
     for key in keys:
         with open(key, "rb") as pin:
-            raw = pin.read(srvpkg_policy.LIMIT + 1)
-        if raw.startswith(srvpkg_policy.PREFIX):
+            raw = pin.read(srvpkg_policy.FEED_LIMIT + 1)
+        if raw.startswith((srvpkg_policy.PREFIX, srvpkg_policy.FEED)):
             require(len(keys) == 1, "a publisher policy must be the sole pin")
-            policy = srvpkg_policy.Policy(raw, manifest["scope"])
+            policy = (srvpkg_policy.Feed(raw, manifest["scope"]).fresh().policy if raw.startswith(srvpkg_policy.FEED)
+                      else srvpkg_policy.Policy(raw, manifest["scope"]))
             der = ED25519_SPKI_PREFIX + policy.select(manifest, archive)
             owner = hashlib.sha256(ED25519_SPKI_PREFIX + bytes.fromhex(policy.owner)).hexdigest()
             trusted[hashlib.sha256(der).hexdigest()] = der

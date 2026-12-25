@@ -1864,7 +1864,7 @@ $(SRVPKG_TLS_GUEST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk $(ZIG) $(USER_
 		CC="$(CC)" AR="$(AR)" CFLAGS="$(USER_CFLAGS) -Os -Wno-error" sdk="$(ZIG) $(USER_SYSROOT_HEADERS)"
 
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+SRVPKG_CORE := userspace/srvpkg/publisher_feed.c userspace/srvpkg/repo_ca.c userspace/srvpkg/repo_cache.c userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
 	userspace/srvpkg/main.c userspace/srvpkg/live.c userspace/srvpkg/live_repo.c userspace/srvpkg/installed.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
@@ -1948,9 +1948,13 @@ system-package-image: build/srvros-addons.exfat
 build/srvros-addons.exfat: FORCE_SYSTEM_PACKAGES build/tools/srvapp-host$(HOST_EXE) tools/srvpkg_system.py tools/srvpkg.py tools/srvpkg_policy.py
 build/srvros-addons.exfat: DEV_ARGS += --system-store="$(SYSTEM_PACKAGE_STORE)" $(foreach key,$(SYSTEM_PACKAGE_KEYS),--system-key="$(key)")
 
-build/srvros-addons.exfat $(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE) initramfs/etc/ssl $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
+.PHONY: install-image
+install-image: build/srvros.ext4 $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
+
+build/srvros.ext4: tools/mk_ext4_image.py tools/generated_exfat.py
+build/srvros.ext4 build/srvros-addons.exfat $(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(USER_CA_REFRESH) $(USER_SYSTEM_UPDATE) initramfs/etc/ssl $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
 	mkdir -p $(dir $@)
-	$(PYTHON) tools/mk_exfat_image.py $@ $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) ca-refresh=$(USER_CA_REFRESH) system-update=$(USER_SYSTEM_UPDATE) $(if $(filter 1,$(CA_REFRESH_ENABLED)),--schedule-ca) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
+	$(PYTHON) tools/mk_$(if $(filter build/srvros.ext4,$@),ext4,exfat)_image.py $@ $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) ca-refresh=$(USER_CA_REFRESH) system-update=$(USER_SYSTEM_UPDATE) $(if $(filter 1,$(CA_REFRESH_ENABLED)),--schedule-ca) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
 # The pointer study uses the compositor and one client, without app bundles.
 build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
@@ -2377,7 +2381,7 @@ debug: $(IMAGE)
 
 .PHONY: clean
 clean:
-	rm -rf build/kernel build/userspace build/iso_root $(INITRAMFS_ROOT) $(IMAGE) $(USB_IMAGE) $(INITRAMFS) $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
+	rm -rf build/kernel build/userspace build/iso_root $(INITRAMFS_ROOT) $(IMAGE) $(USB_IMAGE) $(INITRAMFS) build/srvros.ext4 $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
 
 .PHONY: distclean
 distclean:
@@ -2691,10 +2695,13 @@ interrupt-smoke: $(IMAGE) $(EXFAT_IMAGE) test-core
 usb-hotplug-smoke: all
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree monitor
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree fat16-ext
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree partitions
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --tree writes
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
 	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop-fs partitions
 
 .PHONY: test-usb-storage usb-storage-smoke
 test-usb-storage: build/tests/usb-storage-host$(HOST_EXE)
@@ -3035,6 +3042,9 @@ $(USER_DESKD): $(ZIG) $(USER_CRT0_OBJ) $(DESKD_OBJ) $(DESK_WIDGETS_A) $(CJSON_OB
 $(USER_DESKCLIENT): $(ZIG) $(USER_CRT0_OBJ) $(DESKCLIENT_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(DESKCLIENT_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
 -include $(DESKD_OBJ:.o=.d) $(DESKCLIENT_OBJ:.o=.d)
+
+build/tests/desktop-scene-host$(HOST_EXE) build/tests/desktop-overdraw-host$(HOST_EXE) \
+build/tests/desktop-session-host$(HOST_EXE): shared/include/srvros/display_layout.h
 
 test-desktop: build/tests/desktop-scene-host$(HOST_EXE) build/tests/desktop-overdraw-host$(HOST_EXE)
 build/tests/desktop-overdraw-host$(HOST_EXE): tools/test_desktop_overdraw.c shared/include/srvros/desktop_protocol.h userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/scene.h userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c userspace/widgets/render/desk_font_2x.inc
@@ -4105,6 +4115,23 @@ build/tests/smc-desktop-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO11
 build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+
+# Only this alternate AHCI object accepts the Q35 surrogate and test UUID.
+.PHONY: smoke-air72-ssd smoke-air72-ssd-auto smoke-air72-ssd-home
+smoke-air72-ssd-home: $(IMAGE) build/air72-ssd-vm/home.elf
+	$(PYTHON) tools/air72_ssd_home_smoke.py
+smoke-air72-ssd-auto: $(IMAGE) build/air72-ssd-vm/srvros.elf
+	$(PYTHON) tools/air72_ssd_auto_smoke.py
+smoke-air72-ssd: $(IMAGE) build/air72-ssd-vm/srvros.elf
+	$(PYTHON) tools/air72_ssd_smoke.py
+build/air72-ssd-vm/srvros.elf: $(filter-out build/kernel/src/drivers/ahci.c.o,$(KERNEL_OBJ)) \
+	build/air72-ssd-vm/ahci.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/air72-ssd-vm/ahci.c.o: kernel/src/drivers/ahci.c kernel/src/drivers/air72_ssd.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_SSD_QEMU -c $< -o $@
+-include build/air72-ssd-vm/ahci.c.d
+build/tests/ahci-host$(HOST_EXE) build/tests/ahci-verify-host$(HOST_EXE): kernel/src/drivers/air72_ssd.inc
 
 # The verified-write fixture never replaces the normal AHCI object or ELF.
 .PHONY: ahci-verify-vm-kernel
@@ -6071,7 +6098,7 @@ build/tests/desktop-presentation-host$(HOST_EXE): tools/test_desktop_presentatio
 test-core: test-virtio-gpu-probe
 test-virtio-gpu-probe: build/tests/virtio-gpu-probe-host$(HOST_EXE)
 	$<
-build/tests/virtio-gpu-probe-host$(HOST_EXE): tools/test_virtio_gpu_probe.c kernel/src/drivers/virtio_gpu_probe.c kernel/include/srvros/timer.h kernel/include/srvros/virtio_gpu_probe.h kernel/include/srvros/pci.h kernel/include/srvros/vmm.h kernel/include/srvros/pmm.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/virtio-gpu-probe-host$(HOST_EXE): tools/test_virtio_gpu_probe.c shared/include/srvros/display_layout.h kernel/src/drivers/virtio_gpu_probe.c kernel/include/srvros/timer.h kernel/include/srvros/virtio_gpu_probe.h kernel/include/srvros/pci.h kernel/include/srvros/vmm.h kernel/include/srvros/pmm.h $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 
@@ -6261,6 +6288,7 @@ build/tests/shell-quoting-host$(HOST_EXE): tools/test_shell_quoting.c userspace/
 # Third-party source preparation and target compilation belong to SrvrPorts.
 include tools/dl/build.mk
 include ports/srvros/node/build.mk
+include userspace/code/build.mk
 include ports/srvros/awk/build.mk
 include ports/srvros/sqlite/build.mk
 include ports/srvros/jq/build.mk
@@ -10189,6 +10217,25 @@ test-intel-bdw-edp: build/tests/intel-bdw-edp$(HOST_EXE)
 	@for mode in $(BDW_EDP_TAKEOVER_CASES); do $< "$$mode" || exit; done
 test-core: test-intel-bdw-edp
 
+# Exercise the external AUX provider with a register fixture only.
+BDW_DP_SOURCES := tools/test_intel_bdw_dp.c tools/test_intel_bdw_dp_provider.c \
+    kernel/diagnostics/intel_bdw_dp.c kernel/diagnostics/intel_bdw_dp_provider.c \
+    kernel/src/display_access.c kernel/src/drivers/intel_display_capture.c
+BDW_DP_HEADER := kernel/diagnostics/intel_bdw_dp.h kernel/diagnostics/intel_bdw_dp_provider.h
+BDW_DP_GUEST_OBJECTS := $(addprefix $(SCANOUT_GUEST_DIR)/,$(BDW_DP_SOURCES:.c=.o))
+$(BDW_DP_GUEST_OBJECTS): $(BDW_DP_HEADER)
+build/tests/intel-bdw-dp$(HOST_EXE): $(BDW_DP_SOURCES) $(BDW_DP_HEADER) $(KERNEL_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(BDW_DP_SOURCES) -o $@
+$(SCANOUT_GUEST_DIR)/bdwdp: $(BDW_DP_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(BDW_DP_GUEST_OBJECTS) $(USER_LIB_A) -o $@
+.PHONY: test-intel-bdw-dp smoke-intel-bdw-dp
+test-intel-bdw-dp: build/tests/intel-bdw-dp$(HOST_EXE)
+	$<
+test-core: test-intel-bdw-dp
+smoke-intel-bdw-dp: $(SCANOUT_GUEST_DIR)/bdwdp $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
+	$(PYTHON) tools/scanout_owned_page_smoke.py --qemu $(QEMU) --external-dp
+
 $(SCANOUT_GUEST_DIR)/edptakeover: $(BDW_EDP_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(BDW_EDP_GUEST_OBJECTS) $(USER_LIB_A) -o $@
 .PHONY: smoke-intel-bdw-display-takeover
@@ -10769,6 +10816,8 @@ endif
 air71-desktop: build/air71-desktop/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 AIR72_DESKTOP_OBJECTS := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+build/air72-ssd-vm/home.elf: $(filter-out build/kernel/src/drivers/ahci.c.o,$(AIR72_DESKTOP_OBJECTS)) build/air72-ssd-vm/ahci.c.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/air72-desktop/srvros.elf: $(AIR72_DESKTOP_OBJECTS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 # The private image is local to this Air. Keep the generic desktop link

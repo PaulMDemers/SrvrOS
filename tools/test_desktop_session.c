@@ -321,10 +321,16 @@ void desk_pixels_free(uint32_t *p,uint32_t w,uint32_t h) {
 struct desk_packet desk_packet_new(uint32_t type) {
     return (struct desk_packet){.window=DESK_DEFAULT_WINDOW,.type=type,.version=DESK_PROTOCOL_VERSION,.size=sizeof(struct desk_packet)};
 }
+static unsigned view_count;
+static struct desk_output_view delivered_view;
 int desk_send(uint64_t target,const struct desk_packet *p) {
     assert(target==42);
     if (queue_full || !send_allow) return -1;
     if(send_allow>0) send_allow--;
+    if(p->type==DESK_OUTPUT_VIEW) {
+        memcpy(&delivered_view,p->text,sizeof(delivered_view));
+        view_count++;
+    }
     assert(sends<128);sent_windows[sends]=p->window;sent_serials[sends]=p->serial;sent_values[sends]=p->value;sent[sends++]=p->type; return 0;
 }
 int gui_surface_copy(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint32_t *p,uint64_t stride) {
@@ -733,6 +739,22 @@ static void clipboard_client_retirement(void) {
     assert(s.clients[0].clipboard.reading && !s.clients[0].clipboard.offset);
     forget(&s,0);assert(!s.clients[0].clipboard.reading && !s.clients[0].clipboard.pid);
     queue_full=0;sends=0;memset(&clipboard,0,sizeof(clipboard));
+}
+static void output_view_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_OUTPUT_VIEW;q.width=400;q.height=280;
+    incoming(&s,42,&q);service(&s);
+    assert(view_count==1 && delivered_view.x==33 && delivered_view.y==108);
+    assert(delivered_view.width==400 && delivered_view.height==280 && delivered_view.canvas_width==1280);
+    service(&s);assert(view_count==1);
+    queue_full=1;s.scene.windows[0].frame.x=350;service(&s);
+    assert(view_count==1);
+    queue_full=0;s.scene.windows[0].frame.x=700;service(&s);
+    assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
+    forget(&s,0);
 }
 static void connection_lifetime(void) {
     struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
@@ -1292,6 +1314,36 @@ static void deferred_ui_diagnostics(void) {
     life_log_work(&w);ui_logger=NULL;slow_console_probe=0;now=1;
     puts("desktop-ui-log: PASS controlled600ms backend, window-open returns without console delay, FIFO ownership, wrap, full refusal, drain and recovery");
 }
+static void live_layout_tests(void) {
+    struct session s={0};
+    struct gfx_info info={.width=1600,.height=1200,.flags=GFX_FLAG_LIVE_OUTPUTS};
+    struct desk_canvas canvas={.width=1600,.height=1200};
+    s.display.canvas=&canvas;s.display.info=&info;s.scale=1;
+    s.scene.apps=1;s.preferences.initialized=1;s.preferences.value=desk_preferences_default();
+    desktop_notice_view_init(&s.scene.notifications);desk_damage_init(&s.damage,1600,1200);
+    fake_display_info=info;
+    struct srv_display_rect *r=fake_display_info.layout.outputs;
+    r[0]=(struct srv_display_rect){0,0,1600,600};
+    r[4]=(struct srv_display_rect){200,600,1400,600};
+    assert(display_refresh(&s) && s.display.changed);
+    s.display.changed=0;
+    assert(display_refresh(&s) && !s.display.changed);
+    struct client *c=&s.clients[0];struct desktop_window *w=&s.scene.windows[0];
+    c->pid=42;c->window=1;c->identity=99;
+    w->frame=(struct desk_rect){300,700,500,345};
+    r[0].y=600;r[4].y=0;
+    assert(display_refresh(&s) && w->frame.x==300 && w->frame.y==100);
+    w->restore=w->frame;w->maximized=1;
+    assert(desktop_place_in(s.layout.views[4],w->restore,DESKTOP_TILE_RIGHT,&w->frame));
+    r[4]=(struct srv_display_rect){0};r[0].y=0;r[0].height=1200;
+    assert(display_refresh(&s) && c->configure && c->awaiting);
+    struct desk_rect target;
+    assert(desktop_place_in(s.layout.views[0],w->restore,DESKTOP_TILE_RIGHT,&target));
+    assert(!memcmp(&target,&w->frame,sizeof(target)) && w->restore.x==100);
+    fake_display_info.width=800;
+    assert(!display_refresh(&s) && info.width==1600);
+    puts("desktop-layout: PASS idle snapshot, connector reorder, unplug, tile and restore");
+}
 /* Exercise display transactions without changing a host display. */
 static void display_transaction_tests(void) {
     struct session s={0};struct gfx_info info={.width=1600,.height=1200,.pitch=6400,.flags=GFX_FLAG_MODE_SET};
@@ -1519,6 +1571,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--control-late"))return control_proof_fixture(2);
     if(argc==2 && !strcmp(argv[1],"--control-wide"))return control_proof_fixture(1);
     if(argc==2 && !strcmp(argv[1],"--render-proof"))return render_proof_fixture();
+    live_layout_tests();
     display_transaction_tests();
     deferred_ui_diagnostics();
     seeded_cache_system_after_smaller_windows();
@@ -1688,6 +1741,17 @@ int main(int argc,char **argv) {
     assert(s.scene.windows[0].frame.x==8 && s.scene.windows[0].frame.y==52 && s.scene.windows[0].frame.w==1424 && s.scene.windows[0].frame.h==768);
     maximize(&s,0);assert(!memcmp(&original,&s.scene.windows[0].frame,sizeof(original)));
     desk_damage_init(&s.damage,1280,800);
+    s.scene.windows[0].frame=original;
+    /* A spanning window follows its center, then keeps its restore frame. */
+    s.side_by_side=1;
+    s.scene.windows[0].frame.x=350;
+    maximize(&s,0);
+    assert(s.scene.windows[0].frame.x==648 && s.scene.windows[0].frame.w==624);
+    arrange_window(&s,0,DESKTOP_TILE_RIGHT);
+    assert(s.scene.windows[0].frame.x==964 && s.scene.windows[0].frame.w==308);
+    maximize(&s,0);
+    assert(s.scene.windows[0].frame.x==350 && s.scene.windows[0].frame.w==original.w);
+    s.side_by_side=0;
     s.scene.windows[0].frame=original;
     struct srv_key_event placement_key={.usage=SRV_KEY_LEFT,.modifiers=SRV_KEY_META|SRV_KEY_ALT,.flags=SRV_KEY_DOWN_EVENT};
     assert(arrange_shortcut(&placement_key)==GLOBAL_TILE_LEFT);placement_key.flags|=SRV_KEY_REPEAT;assert(!arrange_shortcut(&placement_key));placement_key.flags=0;assert(!arrange_shortcut(&placement_key));
@@ -1899,6 +1963,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
+    output_view_tests();
     connection_lifetime();
     shutdown_dialog_lifetime();
     supervised_shutdown_policy();

@@ -77,6 +77,22 @@ static bool identity(void *opaque,struct intel_capture_identity *id) {
     return true;
 }
 #include "intel_capture_pages.inc"
+static struct intel_hpd_watch hpd;
+static bool hpd_read(void *opaque,uint32_t off,uint32_t *value) {
+    struct adapter *a=opaque;
+    uint64_t physical;
+    if(off!=INTEL_HPD_SDEISR || !value || !a->owned[0] ||
+       !intel_boot_check(INTEL_BOOT_OBSERVER,a->gpu) || vmm_current_address_space()!=a->cr3 ||
+       !vmm_virt_to_phys_in_space(a->cr3,capture_page_va(a,0),&physical) ||
+       physical!=result.mmio_base+INTEL_HPD_SDEISR || physical!=a->physical[0])return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return intel_display_test_read(off,value);
+#else
+    *value=*(volatile const uint32_t *)capture_page_va(a,0);
+    return true;
+#endif
+}
+
 static bool read_word(void *opaque,uint32_t off,uint32_t *value) {
     struct adapter *a=opaque;
     if(!intel_boot_check(INTEL_BOOT_OBSERVER,a->gpu) || !value || !intel_capture_offset_allowed(off) || vmm_current_address_space()!=a->cr3) return false;
@@ -182,6 +198,12 @@ void intel_display_probe_cmdline(struct limine_framebuffer *fb,const char *cmdli
 #else
         (void)intel_display_capture_boot(&result,&f,&io,cmdline);
 #endif
+        if(result.air71_recipe==AIR71_HPD && result.status==INTEL_CAPTURE_OBSERVED) {
+            struct intel_capture_io watch=io;
+            watch.read=hpd_read;
+            console_write("intel-hpd: sampling external ports for 10 seconds\n");
+            intel_hpd_observe(&hpd,&result,&watch);
+        }
     }
     console_printf("intel-display-observe: boot result=%s; display ownership unchanged\n",intel_capture_status_name(result.status));
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -227,12 +249,39 @@ static bool report_inherited(const struct intel_capture_result *r) {
                 (uint64_t)n,(uint64_t)i,(uint64_t)p[0],(uint64_t)p[1],(uint64_t)p[2],(uint64_t)p[3],(uint64_t)p[4]);
         }
     }
+    for(unsigned i=0;i<INTEL_CAPTURE_TRANS;i++) {
+        struct intel_display_route route;
+        if(intel_display_route(r,i,&route))
+            console_printf("intel-connector: v=1 transcoder=%u port=%s pipe=%u link=%s source=%ux%u\n",
+                (uint64_t)i,((const char *[]){"A","B","C","D","E"})[route.port],
+                (uint64_t)route.pipe,route.link,(uint64_t)route.source_width,(uint64_t)route.source_height);
+    }
     console_printf("intel-display-relation: v=1 active_planes=%u linear_relation=%u ggtt_backing=unproven\n",(uint64_t)r->active_planes,(uint64_t)r->linear_relation);
     return r->status==INTEL_CAPTURE_OBSERVED;
 }
 
 bool intel_display_probe_report(void) {
-    return attempted && report_inherited(&result);
+    if(!attempted || !report_inherited(&result))return false;
+    if(result.air71_recipe!=AIR71_HPD)return true;
+    console_printf("intel-hpd: v=1 status=%s samples=%u retained=%u\n",
+        intel_capture_status_name(hpd.status),(uint64_t)hpd.count,(uint64_t)hpd.retained);
+    if(hpd.status!=INTEL_CAPTURE_OBSERVED)return false;
+    /* Debounce independently. Three consecutive equal levels establish
+     * each initial baseline or a change, even if another port chatters. */
+    unsigned known=0,levels=0;
+    for(unsigned i=0;i<hpd.count;i++) {
+        unsigned level=hpd.levels[i];
+        unsigned stable=i<2 ? 0 : 7u & ~(level^hpd.levels[i-1]) & ~(level^hpd.levels[i-2]);
+        unsigned added=stable & ~known;
+        unsigned changed=stable & known & (levels^level);
+        known|=stable;
+        levels=(levels&~stable)|(level&stable);
+        if(i==0 || level!=hpd.levels[i-1] || added || changed || i+1==hpd.count)
+            console_printf("intel-hpd-level: sample=%u us=%u raw=%u known=%u high=%u changed=%u\n",
+                (uint64_t)i,(uint64_t)hpd.elapsed_us[i],(uint64_t)level,(uint64_t)known,
+                (uint64_t)levels,(uint64_t)changed);
+    }
+    return true;
 }
 
 static void pro121_inspect(struct limine_framebuffer *,const struct intel_capture_result *,

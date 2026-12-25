@@ -1,6 +1,6 @@
 # Filesystem layout and root contract
 
-Updated November 30, 2026. Global activation follows the explicit namespace proof
+Updated December 24, 2026. Global activation follows the explicit namespace proof
 in [PR308](https://github.com/PaulMDemers/SrvrOS/pull/308).
 
 ## Current support and evidence
@@ -9,7 +9,10 @@ Main includes canonical path activation with `/fat` and `/work` compatibility.
 The generated system volume puts command-line tools and ports under `/fat/bin`,
 visible as `/bin` and `/usr/bin` through the system namespace. Rebuilt images
 omit the historical root-level `bin-*` copies. App bundles live under `/usr/apps`.
-The installed-root proof covers a disposable EFI/GPT boot. The offline workspace
+[Fresh installations](disk-installation.md#fresh-ext4-installation) use
+journaled ext4. The same paths work on legacy exFAT systems. Both formats
+have disposable EFI/GPT boot coverage. The [Air7,2 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+also verified persistence on an external ext4 system. The offline workspace
 inspector supports explicit partition-GUID selection on a validated GPT and
 refuses ambiguous automatic selection.
 [Canonical paths (PR313)](https://github.com/PaulMDemers/SrvrOS/pull/313) ·

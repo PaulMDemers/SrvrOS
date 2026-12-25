@@ -996,12 +996,17 @@ static void report_virtio_present_end(bool restored) {
         stats.transferred_bytes, restored ? "ok" : "failed");
 }
 
-static const struct display_present_backend virtio_present_backend = {
+static enum virtio_gpu_layout virtio_layout;
+static bool begin_virtio_present(void) {
+    return virtio_gpu_present_begin_layout(virtio_layout);
+}
+
+static struct display_present_backend virtio_present_backend = {
     .use_inherited_staging = true,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
     .active = virtio_gpu_present_active,
-    .begin = virtio_gpu_present_begin,
+    .begin = begin_virtio_present,
     .frame = virtio_gpu_present_frame,
     .end = virtio_gpu_present_end,
     .configure = virtio_gpu_present_configure,
@@ -1050,8 +1055,25 @@ extern void intel_air_desktop_report(void);
 #ifdef SRVROS_AIR_DESKTOP
 static bool home_attached;
 static const char *home_options;
+/* Only the two ordinary Air7,2 RAM Home recipes. The controller still
+ * validates the board, disk, GPT and filesystem before publishing /ssd. */
+static bool home_ssd_requested(const char *options) {
+    return cmdline_has_token(options,"srvros.storage=ram") &&
+        cmdline_has_token(options,"srvros.desktop=session") &&
+        cmdline_has_token(options,"srvros.smc=read-only") &&
+        !cmdline_has_token(options,"srvros.aml=probe") &&
+        (cmdline_has_token(options,"srvros.bcm4360=desktop") ||
+         cmdline_has_token(options,"srvros.usb-network=ecm")) &&
+        ahci_air72_platform();
+}
+
 static bool home_open(void) {
     if (home_attached) return false;
+    if (home_ssd_requested(home_options) && !initramfs_find("/cfg/usb-write-trial.bin") &&
+        !monitor_air72_home_open()) {
+        console_sync();
+        halt_forever();
+    }
     home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
 #ifdef SRVROS_AIR71_HOME
@@ -1069,11 +1091,12 @@ static bool home_open(void) {
 #endif
     console_printf("desktop-home: display=%s early=%s\n",
         home_attached?backend:clean?"framebuffer":"blocked",early_stop);
+    if (!clean && !monitor_air72_home_close()) halt_forever();
     return clean;
 }
 
 static bool home_close(void) {
-    bool finished=true;
+    bool finished=monitor_air72_home_close();
 #ifdef SRVROS_AIR71_SERVICES
     struct gui_light_stats keys=gui_light_stop();
     if(cmdline_has_token(home_options,"srvros.smc=air71-keys") ||
@@ -1193,6 +1216,53 @@ static bool scratch_take(const char **cursor, const char *literal) {
     while (*literal) if (*next++ != *literal++) return false;
     *cursor = next;
     return true;
+}
+
+static void air72_ssd_trial(const char *p) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    char volume[9]={0}, release[17]={0};
+    char receipt[]="/work/srvros-work/air72-ssd-0000000000000000.log";
+    char *digits=receipt+sizeof(receipt)-sizeof("0000000000000000.log");
+    if (!ahci_air72_platform() || !scratch_take(&p,
+        "srvros.storage=ram srvros.capture=air72-ssd-read-only srvros.workspace-volume=")) goto refuse;
+    for (unsigned i=0;i<8;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        volume[i]=*p++;
+    }
+    if (!scratch_take(&p," srvros.ssd-release=")) goto refuse;
+    for (unsigned i=0;i<16;i++) {
+        if (scratch_hex(*p)>=16) goto refuse;
+        digits[i]=release[i]=*p++;
+    }
+    if (*p) goto refuse;
+    console_write("Air7,2 automatic read-only SSD test. Keep the USB connected.\n");
+    xhci_init();
+    arch_enable_interrupts();
+    if (!workspace_mount(volume) || vfs_lookup(receipt)) {
+        if (workspace_active() && !workspace_unmount()) goto unsafe;
+        console_write("air72-check: USB unavailable or receipt already exists. SSD untouched.\n");
+    } else {
+        console_printf("air72-check: release=%s workspace=%s\n",release,volume);
+        console_write("Checking Ubuntu files and SSD shutdown.\n");
+        bool passed=false;
+        if (!monitor_air72_check(&passed)) goto unsafe;
+        console_printf("air72-check: release=%s result=%s\n",release,passed ? "PASS" : "FAIL");
+        bool saved=bootlog_persist(receipt);
+        if (!workspace_unmount() || !saved) goto unsafe;
+        console_write("air72-check: report saved, USB unmounted\n");
+    }
+    console_write("Returning to Ubuntu.\n");
+    console_sync();
+    arch_reboot_unattended();
+refuse:
+    console_write("air72-check: REFUSED platform or invalid profile\n");
+    console_sync();
+    halt_forever();
+unsafe:
+    console_write("air72-check: HALTED. Stop or report unverified. Photograph this screen and power off.\n");
+    console_sync();
+    halt_forever();
 }
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
@@ -3771,6 +3841,10 @@ void kmain(void) {
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
+    if (cmdline_has_token(cmdline,"srvros.capture=air72-ssd-read-only")) {
+        air72_ssd_trial(cmdline);
+        halt_forever();
+    }
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);
@@ -3878,7 +3952,25 @@ void kmain(void) {
             virtio_rng_stop();
         }
     }
-    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
+    if (cmdline_has_token(cmdline, "srvros.virtio-gpu=extend")) {
+        virtio_layout = VGPU_EXTENDED;
+        static const char key[] = "srvros.virtio-layout=";
+        for (const char *p = cmdline; *p;) {
+            while (*p && char_is_separator(*p)) ++p;
+            const char *start = p;
+            while (!char_is_separator(*p)) ++p;
+            size_t i = 0;
+            while (i < sizeof(key) - 1 && start + i < p && start[i] == key[i]) ++i;
+            if (i != sizeof(key) - 1) continue;
+            if (!virtio_gpu_set_geometry(start + i, p))
+                console_write("virtio-gpu: invalid layout, using device suggestions\n");
+            break;
+        }
+    } else if (cmdline_has_token(cmdline, "srvros.virtio-gpu=mirror")) {
+        virtio_layout = VGPU_MIRROR;
+    }
+    if (virtio_layout != VGPU_PRIMARY) virtio_present_backend.viewports = virtio_gpu_present_viewports;
+    if (virtio_layout != VGPU_PRIMARY || cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
         bool ready = r && r->framebuffer_count && r->framebuffers &&
             display_present_prepare(r->framebuffers[0], &virtio_present_backend);
@@ -4006,7 +4098,11 @@ void kmain(void) {
     if (trial_flash) {
         console_write("storage: EHCI system disk trial; AHCI disabled\n");
     } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
-        console_write(ssd_browse ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
+        bool deferred=ssd_browse || monitor_air72_console(cmdline);
+#ifdef SRVROS_AIR_DESKTOP
+        deferred=deferred || home_ssd_requested(cmdline);
+#endif
+        console_write(deferred ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
         if(virtio_baseline) {
@@ -4034,17 +4130,17 @@ void kmain(void) {
             halt_forever();
         }
     }
+    const char *installed_driver = NULL;
     enum installed_root_result installed = installed_root_select(cmdline,
-        &installed_volume, &installed_reason);
+        &installed_volume, &installed_driver, &installed_reason);
     if(trial_flash && (installed!=INSTALLED_ROOT_SELECTED || block_parent(installed_volume)!=trial_disk ||
         !usb_storage_enable_volume_writes(installed_volume))) {
         installed=INSTALLED_ROOT_INVALID;
         installed_reason="trial-flash-selection";
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
-        bool mounted = authenticated_boot
-            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
-            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
+        bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
+            authenticated_boot ? FS_AUTHENTICATED : FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
@@ -4052,8 +4148,8 @@ void kmain(void) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
-            console_printf("installed-root: selected device=%s format=exfat-v1 role=system\n",
-                installed_volume->name);
+            console_printf("installed-root: selected device=%s format=%s-v1 role=system\n",
+                installed_volume->name, installed_driver);
         }
     }
     if (installed == INSTALLED_ROOT_INVALID) {

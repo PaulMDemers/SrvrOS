@@ -101,6 +101,34 @@ static void air71(const char *recipe) {
                     r.sample[0].reads==58 && r.sample[1].reads==58);
     }
 }
+static void route_tests(struct intel_capture_result r) {
+    struct intel_display_route route;
+    assert(!intel_display_route(&r,3,&route));
+    for(unsigned n=0;n<2;n++) {
+        r.sample[n].trans[3][3]=0x82010006;
+        r.sample[n].trans[3][4]=0xc0000000;
+        r.sample[n].trans[1][3]=0xa2000006;
+        r.sample[n].trans[1][4]=0xc0000000;
+        r.sample[n].source[1]=(1919u<<16)|1079;
+    }
+    assert(intel_display_route(&r,3,&route) && !route.port && !route.pipe &&
+           !strcmp(route.link,"edp") && route.source_width==1440 && route.source_height==900);
+    assert(!intel_display_route(&r,1,&route));
+    r.active_planes|=2;
+    assert(intel_display_route(&r,1,&route) && route.port==2 && route.pipe==1 &&
+           !strcmp(route.link,"dp-sst") && route.source_width==1920 && route.source_height==1080);
+    r.sample[0].trans[1][3]=0x90000000;
+    assert(!intel_display_route(&r,1,&route));
+    r.sample[1].trans[1][3]=0x90000000;
+    assert(intel_display_route(&r,1,&route) && !strcmp(route.link,"hdmi"));
+    r.sample[0].trans[1][3]=r.sample[1].trans[1][3]=0x94000000;
+    assert(!intel_display_route(&r,1,&route));
+    r.status=INTEL_CAPTURE_UNSTABLE;
+    assert(!intel_display_route(&r,3,&route));
+    r.status=INTEL_CAPTURE_OBSERVED;r.retained=1;
+    assert(!intel_display_route(&r,3,&route));
+}
+
 int main(int argc,char **argv) {
     if(argc==3 && !strcmp(argv[1],"air71-scanout")) {
         struct fake model=fresh();
@@ -159,6 +187,7 @@ int main(int argc,char **argv) {
     f=fresh();
     assert(run(&f,&fb,&r));assert(r.status==INTEL_CAPTURE_OBSERVED && f.maps==9 && f.unmaps==9);
     assert(r.sample[0].reads==58 && r.sample[1].reads==58 && r.active_planes==1 && r.linear_relation==1);
+    route_tests(r);
     assert(r.sample[1].begin_us-r.sample[0].end_us>=20000 && !r.retained);
     assert(!intel_capture_offset_allowed(0x70184) && !intel_capture_offset_allowed(0x70024));
     assert(!intel_capture_offset_allowed(0xa188) && !intel_capture_offset_allowed(0x800000));

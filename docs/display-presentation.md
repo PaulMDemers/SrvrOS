@@ -135,9 +135,9 @@ a staging image. Once every dirty region has been composed and uploaded, the
 desktop submits one frame. The driver copies into the inactive resource's backing,
 fences its transfer, selects that completed resource for scanout and fences its
 flush. It alternates two resources, never updating the current scanout resource.
-There are no per-frame allocations or mapping-registry entries. This first path
-copies the complete frame, so it favors a clear ownership contract over partial
-transfer optimization.
+Each resource accumulates its own damage until the next transfer. The first
+transfer to each resource covers the full frame. There are no per-frame
+allocations or mapping-registry entries.
 
 Copy/zero work checkpoints at most every 64 KiB; command waits periodically
 checkpoint with finite clock/count limits. The existing scheduler I/O gate keeps
@@ -162,6 +162,222 @@ VirtIO command ordering, not host compositor vblank or physical tear-free output
 At this checkpoint, the supported mode was the inherited 32-bit BGRX resolution;
 live resizing, native acceleration and adaptive refresh were outside its scope.
 
+
+### Multiple VirtIO outputs
+
+On each presentation acquisition, the [driver](../kernel/src/drivers/virtio_gpu_probe.c)
+reads the enabled scanouts from the fenced display-info response. The
+[kernel interface](../kernel/include/srvros/virtio_gpu_probe.h) retains all
+16 slot positions, including gaps. A connector reports the device's suggested
+origin and size. The configured primary mode can differ from that suggestion.
+Slot 0 must stay enabled. Mirror and extended sessions clear the VirtIO
+display event bit before a fenced query at a frame boundary. A change during
+the query stays pending. While idle, `deskd` checks about every 250 ms
+during an active lease. With no event or damage, this reads the event bit
+and skips copying, transferring and flipping the frame. Other modes still
+refresh on acquisition.
+
+- `srvros.virtio-gpu=present` continues to drive only slot 0.
+- `srvros.virtio-gpu=mirror` submits the same desktop at the primary
+  resolution to each admitted slot. Unplug disables the secondary scanout
+  and retains its buffers until reset. Reconnect repaints both buffers as
+  they rotate. A newly discovered slot that would exceed the aggregate
+  budget remains visible in inventory without receiving frames.
+- `srvros.virtio-gpu=extend` projects the bounding box of the connected
+  monitors onto the fixed staging image. Each axis scales independently.
+  Each head selects a rectangle from the same completed buffer. Shared
+  edges round to the same pixel. Unplug disables that head and reprojects
+  the remaining screens. A single connected monitor fills the canvas.
+  Reconnect uses the existing buffer pair.
+- Kernel callers using `VGPU_INDEPENDENT` supply a separate BGRX image and
+  damage for each output. Secondary images use the advertised dimensions.
+  The host driver tests exercise this interface. The desktop still uses
+  a single staging image.
+
+By default the extended desktop uses the device's suggested rectangles.
+If a host omits positions, specify a layout at boot. For example, to put
+two displays across the top and a third below the first, use
+
+```text
+srvros.virtio-gpu=extend srvros.virtio-layout=0,0,640,800:640,0,640,800:0,800,640,480
+```
+
+List up to 16 `x,y,width,height` tuples in slot order, starting at slot 0.
+Values are integers from 0 through 16384. Sizes must be positive. Omitted
+trailing slots use device suggestions. Invalid syntax discards the override.
+Only enabled slots contribute to the bounds. Overlaps or unusably small
+projections fall back to equal columns. On a 1280×800 desktop this example
+gives two 640×800 views while only slots 0 and 1 are connected. Plugging
+in slot 2 gives two 640×500 views above a 640×300 view and a gap.
+
+The size-negotiated [layout](../shared/include/srvros/display_layout.h)
+at the end of `gfx_info` reports physical canvas rectangles by slot when
+extended presentation is active. `GFX_FLAG_LIVE_OUTPUTS` enables polling.
+Mirror mode has no separate desktop rectangles. `GFX_FLAG_SIDE_BY_SIDE`
+describes the original two equal columns. The desktop projects rectangles
+to logical coordinates for opening dialogs, snapping, centering and
+maximizing. The pointer stays visible while crossing gaps. Windows follow
+their slot on rearrangement and move to a remaining display on unplug.
+Client minimum sizes still apply on small displays. The menu and dock
+still span the canvas. [Wayland](wayland.md#display-output) advertises
+the individual extended displays.
+
+All outputs share a single desktop lease, queue and device reset. The driver
+checks the total page-rounded budget before allocating backing memory
+(32 MiB per buffer set, 64 MiB total). A failed command retires the whole
+set. If reset fails, the driver quarantines the allocations. Frame and byte
+counters aggregate work across scanouts.
+
+Run these checks sequentially with a matched kernel and desktop. The
+multi-display tests require Linux, QEMU with the D-Bus display backend,
+`dbus-run-session` and `gdbus`. For an incremental build, `--kernel` and
+`--disk` select the kernel and exFAT image for the disposable guest.
+
+```sh
+tools/host-env.sh make -j3 all
+tools/host-env.sh make test-virtio-gpu-probe test-display-present test-intel-display-capture
+tools/host-env.sh python3 tools/test_virtio_gpu_present_smoke.py
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --mirror
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --extend
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py
+```
+
+The mirror test adds a display after the first frame, disconnects it during
+a window move and reconnects it in the same session. It compares captures
+on both outputs. The extended test moves a window across the seam and
+checks the exact right-hand tile and distinct display images. It removes
+and reconnects the second display while idle, then adds and removes the
+third display and checks all three screenshot dimensions. Both check
+reset and console recovery. Evidence is in `build/review/virtio-gpu-mirror/`
+and `build/review/virtio-gpu-extend/`. The primary test covers scrolling,
+process death and reacquisition.
+
+### Broadwell connector observations
+
+The existing [read-only observer](../kernel/src/drivers/intel_display_probe.c)
+reports `intel-connector` rows for active, stable digital routes. It uses
+the [Broadwell transcoder fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3509-L3541)
+in the two existing samples to associate a DDI port, link type, pipe and
+source dimensions. The report requires a successful capture, complete
+mapping cleanup and an active primary plane. It performs no additional
+register accesses. A reported route describes the programmed configuration.
+### External hotplug signal diagnostic
+
+The Air7,1 has a separate, boot-only diagnostic for the external Broadwell
+hotplug signals. It requires the exact RAM capture recipe below, with eight
+lowercase hexadecimal digits for the volume and sixteen for the release.
+
+```text
+srvros.storage=ram srvros.workspace-volume=<volume> srvros.desktop-release=<release> srvros.capture=intel-display srvros.intel-hpd=read-only srvros.capture-failure=reboot
+```
+
+After a successful inherited display capture with only plane A active and
+all mappings retired, the observer checks the PCI identity and maps one
+read-only page. It samples the [PCH live status register](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2779-L2788)
+at offset [0xc4000](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2830).
+The [Broadwell external port path](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4659-L4663)
+uses this [live level](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4133-L4139)
+for ports B through D. The diagnostic reads no interrupt identity register,
+acknowledges no interrupts and leaves hotplug enables unchanged.
+
+The watch takes 101 samples about 100 ms apart. It stops on timing,
+identity, ownership or mapping failures. Only a successful watch and
+verified cleanup publish level rows. Bits 0, 1 and 2 represent B, C and D.
+Three equal samples establish each baseline or transition independently.
+The [capture parser](../tools/intel_display_capture.py) checks the compressed
+trace and returns the known and high masks and timestamped changes.
+A high signal alone cannot identify the attached monitor. Native signal
+behavior, connector wiring, EDID, interrupt delivery and external link
+training remain unverified. This diagnostic never turns a signal into a
+desktop output.
+
+### External DisplayPort diagnostic model
+
+The [external SST diagnostic](../kernel/diagnostics/intel_bdw_dp.c) has a
+[provider interface](../kernel/diagnostics/intel_bdw_dp.h) and a
+[simulated monitor and source](../tools/test_intel_bdw_dp.c). It runs on
+the host or as a test process in SrvrOS. Ordinary boot, the read-only
+signal watch and the internal panel driver have no path to this model.
+The guest test uses simulated registers and a simulated cable.
+
+1. **Discover.** Pin one unused external route on B or C and identify the
+   connection by an epoch that changes on every cable cycle. Read the
+   receiver capabilities and EDID over AUX. The model handles a 128-byte
+   base block and at most one extension. Each block must pass its checksum.
+   A preferred digital EDID 1.3 or 1.4 progressive detailed timing with
+   separate sync supplies the clock and edges. The extension contributes
+   no additional mode candidates. Activation repeats discovery and rejects
+   any changed bytes.
+2. **Plan and train.** Try direct single-stream RGB888 over one, two or four
+   lanes at 1.62 or 2.7 Gbit/s per lane. Reserve 3% of the encoded payload.
+   Bound clock recovery and equalization, respond to per-lane adjustment
+   requests and verify every lane, alignment and the negotiated configuration.
+3. **Activate and retire.** Require an idle route, a healthy panel, matching
+   live timing and advancing frames. Recheck link status after enabling.
+   Restore the source on a definite failure or shutdown. Unplug permits
+   source retirement while the owner remains valid. Never send cleanup to
+   a replacement sink. Uncertain completion, lost ownership after programming
+   or unverified restoration keeps the resources pinned. Successful source
+   retirement does not prove restoration of sink power or configuration.
+
+Run the two tests sequentially. The host executable can also decode a
+captured binary EDID passed as its only argument.
+
+```sh
+tools/host-env.sh make test-intel-bdw-dp
+tools/host-env.sh make smoke-intel-bdw-dp
+```
+
+Implementation references include the Linux v6.12
+[EDID timing decoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_edid.c#L3336-L3354),
+[AUX messages and receiver registers](https://github.com/torvalds/linux/blob/v6.12/include/drm/display/drm_dp.h),
+[I²C-over-AUX transfers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/display/drm_dp_helper.c#L1758-L1826),
+[training stages](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_link_training.c#L798-L1068)
+and [stream ratios](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display.c#L2388-L2412).
+
+### Broadwell external AUX provider
+
+The [Air7,1 register provider](../kernel/diagnostics/intel_bdw_dp_provider.c)
+can run discovery against preverified uncached MMIO pages or an ordered
+register interface. It returns receiver capabilities, EDID and a proposed
+link plan. There is no native caller yet. The
+[grant](../kernel/diagnostics/intel_bdw_dp_provider.h) must come from an
+independent owner. The read-only hotplug observation remains read-only.
+
+On this split-PCH profile, the external AUX control registers are at BAR0
+offsets `0xe4110` and `0xe4210`. Both share a page. The provider restricts
+stores to the selected control register and the first two data words.
+The longest request is five bytes. It accepts only a receiver capability
+read, an EDID offset of 0 or 128, a 16-byte EDID read or an address-only
+STOP. The sink offset and AUX engine do change during discovery. No
+training, panel, PHY, pipe or clock programming is permitted.
+See Linux v6.12 [channel selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L566-L599)
+and [AUX register fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux_regs.h#L28-L81).
+
+Before use, the owner must establish exclusive firmware and device access,
+protect the panel, qualify the port wiring and maintain a cable generation
+across every unplug. The provider pins CPU exclusion, revalidates the
+retired Air7,1 capture and checks HPD, power, an idle DDI buffer, disabled
+transport and the expected PCH raw clock. The PCH-LP clock divider uses
+the observed MHz rounded to the nearest multiple of 2 MHz, rounding ties
+up. See [clock selection and request setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L85-L187)
+and [buffer and transport flags](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3572-L3626).
+
+The owner must supply bounded callbacks and keep mappings pinned. Every
+direct access resolves the expected physical page under the current address
+space. Busy or pending foreign events refuse the initial transfer. Each
+request has a 10 ms budget and at most 1,000 busy polls. The provider checks
+completion and the acknowledgement before exposing a reply. If
+`retained` is set, keep power, mappings, exclusion and the grant until reset.
+A failed probe returns no EDID or plan.
+
+Both tests above run the [register fixture](../tools/test_intel_bdw_dp_provider.c)
+with synthetic pages and injected I/O faults. The next physical step is an
+attended HPD cable cycle to correlate the connector and AUX channel. The
+native grant, mapping verification and recovery procedure still need
+qualification before an AUX trial. Source activation separately needs clock,
+PHY, pipe, scanout backing, watermark and restoration ownership. HDMI, MST,
+Thunderbolt routing, audio and desktop publication remain outside this test.
 
 ### Verified checkpoint
 

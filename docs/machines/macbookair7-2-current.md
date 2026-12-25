@@ -1,7 +1,344 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-25 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 25 read-only SSD integration
+
+Commit `2ae5dbe8a` included main `471eb6ec4`, Ports `d2be59c13`,
+Apps `4ffe2abfd` and UI `7ddcbd3e6`. All 13 Air SSD QEMU cases passed,
+including Files navigation, safe refusal and controller shutdown.
+Both AHCI persistence modes, three legacy exFAT cases and the single,
+mirrored and extended display tests passed. The first ext4 run detected
+an older desktop binary in the install image. After `make install-image`
+and binary verification, all nine ext4 cases passed.
+
+Commit `430382552` integrated main `556ac562c` with the same companion
+revisions. Targeted host checks passed for storage, Files, display
+presentation, VirtIO GPU, desktop scenes, sessions and overdraw.
+The physical retest was deferred. The December 24 results below apply
+to the named releases. Home still exposes the internal SSD read-only.
+
+## December 24 read-only internal SSD
+
+Branch `device/macbookair7-2/ssd-readonly` uses base `505f425fc`,
+Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+[RAM console commands](../disk-installation.md#macbookair72-read-only-ubuntu-volume)
+provide opt-in read-only browsing.
+
+**Physical Home browsing passed** on the reference 2017 Air with
+release `367438c28a18baab` built from this base plus local changes.
+The automated BCM4360 Home session mounted the Ubuntu partition at
+`/ssd` read-only. Files selected **Internal SSD**, showed 256 entries
+on each of the first two pages of `/ssd/usr/share/doc`, went back and
+opened `common-licenses/LGPL`. Text read 7,652 bytes. Both clients
+exited cleanly.
+
+SMART reported OK. The controller recorded 1,296 reads totaling
+5,308,416 bytes with zero errors and a maximum latency of 10,239 µs.
+Home unmounted the SSD and stopped AHCI before saving the exit log.
+The EFI trace matched the armed release and nonce. Ubuntu returned with
+a new boot ID, no pending one-shot and verified fallback `ae7b5048c0683033`.
+The three archived logs matched the sole new USB session byte for byte.
+The two xHCI descriptor failures on slots 3 and 4 recurred. Both storage
+devices were discovered. This run exercised automated navigation and
+reads only. Write counters and full image comparisons were checked in QEMU.
+
+**Normal use.** Ordinary BCM4360
+and offline RAM Home check the matched Samsung volume before launching
+desktop clients. Files shows **Internal SSD** for a successful read-only
+mount. USB remains the Home workspace. An ordinary refusal allows Home
+to run without the SSD. Closing Home retires the port after clients
+exit. The driver allows one SSD session per boot.
+
+The [Home rehearsal](../testing.md#air72-home-browsing) passed on Q35.
+Files navigated from the sidebar, paged through 300 entries, returned to
+the parent and opened the LGPL link. Text read 7,652 bytes. Both clients
+exited, AHCI stopped with zero read errors and the USB exit log survived.
+A wrong-model disk stayed detached while Home ran and shut down. Both
+disposable SSD images retained their hashes with zero writes, flushes
+or discards. Evidence lives in `evidence/ssd-air72/20261224/home` in
+the parent workspace.
+
+**Physical read-only check passed** on the reference 2017 Air with
+release `e9b5a2818644e12e` built from this base plus local changes.
+SrvrOS verified the Samsung identity and both GPT copies, mounted the
+Ubuntu partition at `/ssd` read-only and confirmed that its block view
+had no write or flush callback. Both SHA-256 digests matched Ubuntu
+before and after the trial. The regular GPL-3 file supplied 35,149 bytes
+and the LGPL symbolic link resolved to 7,652 bytes.
+
+SMART returned OK with 12 attributes. The live read counters recorded
+1,044 reads, 4,276,224 bytes, zero errors and a maximum of 1,107 µs.
+The filesystem unmounted and the AHCI port stopped before the USB report
+was saved. The new Ubuntu boot ID, consumed one-shot, verified fallback
+`ae7b5048c0683033` and matching USB and archived reports confirm the return.
+Two xHCI descriptor requests failed on slots 3 and 4 during enumeration.
+Both USB storage devices were discovered and the report was readable.
+
+That standalone trial used an empty RAM archive. It never opened Files,
+attempted an SSD write or measured full-disk hashes on hardware.
+
+* Ubuntu identified board `Mac-937CB26E2E02BB01` and Samsung AHCI
+  `144d:a801` revision 01 at `04:00.0`, with the matching subsystem
+  and an 8 KiB BAR5 at `c1300000`. Linux's cached ATA IDENTIFY words
+  confirm APPLE SSD SM0256G, LBA48, 490,234,752 logical sectors,
+  512-byte logical and 4 KiB physical sectors, and enabled SMART.
+* GPT has an EFI partition starting at LBA 2,048 and the Ubuntu ext4
+  partition at LBA 2,203,648 for 488,028,160 sectors. The driver checks
+  the mirrored GPT, volume fingerprint and clean filesystem. The native
+  mount verified 61,003,520 ext4 blocks of 4 KiB each.
+* The implementation shares Air6,2 controller setup, SMART sampling,
+  bounded reads and Files browsing. The Samsung path uses its own ATA
+  command filter and skips Marvell-specific shutdown recovery. Ordinary
+  discovery cannot register this controller for writes on the matched board.
+  The lazy read-only ext4 view allows up to 2,048 groups for 4 KiB blocks.
+  The disposable image uses 1,862. Writable mount limits are unchanged.
+
+[QEMU regression](../testing.md#air72-read-only-ssd-in-qemu) passed
+all eight cases. The Q35 fixture mounted at `/ssd`, reported SMART,
+opened Files from `desktop ssd`, paged through a 300-entry directory
+and opened a linked document in Text. A write failed. Explicit close
+and reboot stopped the controller. The wrong model, changed UUID,
+damaged backup GPT, bad superblock checksum and recovery-required
+volume all stayed unmounted. The production kernel ignored the surrogate.
+All eight sparse images retained their hashes with zero guest writes,
+flushes and discards during the console sessions.
+
+Both QEMU AHCI persistence modes, nine installed ext4 cases and three
+legacy exFAT cases passed. Host coverage included storage leases, AHCI,
+Air6,1 discovery, Air6,2 EFI and ext4, ext2 through ext4, links and VFS.
+Updated the stale authenticated mount expectation for journaled ext4 and
+checked that read-only devices still refuse installed-system mounts.
+The compact Air6,2 desktop image exceeded its capacity, so the SSD
+regression uses the ordinary RAM image. A Limine countdown stalled in
+one preliminary boot. The full rerun used immediate boot. Repeated the
+verified-write run after a source change invalidated its first receipt.
+
+Evidence in the parent workspace at `evidence/ssd-air72/20261224`
+includes `images.sha256`, `host-final.log`, `ssd-repeat.log`, the
+`ssd-repeat/` serial logs and QEMU receipts. The `native/` directory holds
+the staged manifest, source patch, handoff, `receipt.log` and `return.json`.
+
+The [automatic rehearsal](../testing.md#unattended-air72-ssd-check)
+verified 35,149 bytes from GPL-3 and 7,652 bytes via the LGPL link,
+stopped AHCI, saved the USB report and reset. Existing-report and
+missing-USB runs skipped AHCI. All three preserved the disposable SSD
+and passed the offline exFAT check. The exact production stage booted
+under Ubuntu shim and GRUB in Q35 and refused the foreign board before
+storage access.
+
+## December 24 installer integration through #752
+
+Merged main `a3f66ef40` into the ext4 installer branch as `8d1128c11`
+with Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Only
+documentation was edited during verification. The kernel, initramfs,
+ext4 and exFAT image hashes matched the earlier #748 regression.
+
+All nine ext4 and three legacy exFAT cases passed in QEMU TCG.
+The documented image build, preparation, publication and inspection
+commands passed, as did recovery configuration for both formats.
+The 26 focused installer tests, normal and sanitized root selection,
+exFAT admission and VFS time checks passed. See
+`evidence/ext4-install/final-20261224` in the parent workspace.
+Physical results below apply to `de3e680d2`. No new reboot is armed.
+
+## December 24 installed ext4 system on external USB
+
+The 29.3 GiB ProductCode drive passed two physical EFI boots on
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. The operator confirmed
+PASS 1, reboot, then PASS 2. The first boot wrote and synced
+`/home/air-proof`. The second read it and synced `/home/air-return`.
+The saved native log showed six GPT partitions, writable USB storage,
+AHCI disabled and `usb0p2` selected as the `ext4-v1` system.
+
+Ubuntu verified both files, the three trial scripts, both GPT copies,
+the EFI partition and all 12 prior files on the four data volumes.
+Offline filesystem checks passed. Ubuntu remained the default with no
+one-shot pending. Both recovery copies verified. This covers external
+installed-system persistence. Internal installation remains untested.
+See `evidence/ext4-install/usb29-20261224/return.md` in the parent workspace.
+
+## December 24 physical USB regression on the merged installer branch
+
+MacBookAir7,2 booted Home release `6318c2ca75e53dba` built from
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. Session
+`0006636a572e5cd9-00` recorded six writable mounts on three drives.
+The four partitions of one drive mounted together at `/usb2` through
+`/usb5`. FAT16, ext2, ext3 and ext4 each passed write, flush, remount
+and readback of `SR7FA123.TXT`. All six paths closed cleanly.
+
+Ubuntu verified the four hashes against QEMU, both older sets of files,
+the FAT12 and exFAT markers and the workspace check. The EFI trace,
+all six archived hashes, Ubuntu default and both recovery copies passed
+verification. No one-shot remained. See
+`evidence/usb-hotplug/ext4-merged-20261224/return.md` in the parent workspace.
+
+This run used the RAM system. The separate physical installed-system
+trial on a 480 MiB UDisk stopped with `recovery reason=missing` before
+init. Ubuntu saw the expected system GUID. Both GPT copies matched and
+offline e2fsck passed. Neither proof file nor the guest boot log existed.
+Ubuntu had mounted the ext4 partition before collection. The photo and
+disk copy are under `evidence/ext4-install/native-20261224` in the parent workspace.
+
+The earlier hardware log also showed `udisk barrier=unavailable`.
+The checked FAT12 exception does not provide ext4 write durability.
+This independently rules out this stick for the writable system trial.
+The missing-device cause remains open. The 29.3 GiB retry above used
+the same kernel and passed two QEMU boots before the physical trial.
+
+## December 24 ext4 installer after merging main through #748
+
+**Host and QEMU only.** Tested `9b2d3daf097517a39e42f28203e7e044b12ed538`
+on `device/macbookair7-2/ext4-install-default` with main `cc7b0298d`,
+Ports `c17707b05`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Both branches
+aligned application read-only data to a page boundary. The merge kept
+main's linker script comment.
+
+All nine ext4 and three legacy exFAT installer cases passed in QEMU TCG.
+Both formats saved and reopened a document across reversed disk order.
+The first legacy run timed out after interleaved serial output split the
+Settings geometry line. The test used the previous file picker position.
+An unchanged rerun passed on a fresh image. The harness can still miss
+that click.
+
+All 14 volume cases, desktop apps, widgets, 26 focused installer tests,
+normal and sanitized root selection, exFAT admission, VFS time, process
+loading and services, futex contracts, 16 package tests, six system pin
+tests and documentation checks passed. The full profile export suite was
+outside this run. See `evidence/ext4-install/merged-748-20261224` in the
+parent workspace for both legacy attempts, disk receipts and test logs.
+
+## December 24 default installed system
+
+**Host and QEMU only.** Tested `b4eb49fa6e595dc29fe35d691dbf1e96667a4baa`
+on `device/macbookair7-2/ext4-install-default` from `daa8ce5c3` with Ports
+`6dceca0e9`, Apps `6815962d0` and UI `290014624`. The new installer defaults
+to a clean journaled ext4 system partition. Existing exFAT installations
+remain bootable. Offline profile provisioning and export still use exFAT.
+
+Both formats passed desktop save, reboot and reopen with reversed disk
+order in QEMU TCG. The exFAT workspace stayed writable as the ext4 system
+grew. All five ext4 refusal cases preserved both disk hashes. Enrollment,
+sign-in and a second login preserved a private user file with mode 0600.
+All three offline ext4 checks passed. A KVM run stalled in firmware on
+the wrong-ID fixture. TCG passed the entire sequence. No hardware trial.
+
+All 14 volume cases, 26 focused installer and build-record tests, normal
+and sanitized root selection, VFS time and exFAT admission checks passed.
+The larger host suite was interrupted during profile export. See
+`evidence/ext4-install/20261224` in the parent workspace for `tcg.log`,
+`final-legacy.log`, `volumes.log`, `targeted.log` and the matching receipts.
+
+## December 24 simultaneous removable partitions
+
+**Host and QEMU only.** Commit `505deaa49` on
+`device/macbookair7-2/usb-partitions` used base `7c6200c96`, Ports
+`6dceca0e9`, Apps `6815962d0` and UI `290014624`. Seven partitions
+mounted together on two disposable USB drives. Six accepted writes,
+journal-free ext4 stayed read-only and discovery skipped an unformatted
+GPT partition. The workspace and both untouched regions kept their contents.
+Eject from one partition closed its siblings and left the other drive usable.
+
+All nine hotplug scenarios passed. Files opened all four MBR volumes with
+**Next** and created a folder on the fourth. It survived eject and replug.
+The four-partition diagnostic verified separate paths, flushes and remounts.
+A mismatched final ID prevented all writes. Both three-drive diagnostics,
+the syscall ABI checks, host USB retirement, claims, streams, Files and
+xHCI lifecycle tests passed. See `evidence/usb-hotplug/multi-20261224`
+in the parent workspace. The earlier physical test below rotated one mount.
+
+## December 24 physical USB regression after integration
+
+Release `46036055a8525b25` from `c2a077f08` passed on the MacBookAir7,2
+in session `000663687edf7bc1-00` with the integration pins below.
+SrvrOS wrote `SR798C37.TXT` to each existing FAT16, ext2, ext3 and
+ext4 partition on one spare. Every flush, unmount, cache drop, remount
+and readback passed. All three drives ejected cleanly.
+
+Ubuntu verified both sets of proof files, the four filesystems, the
+FAT12 and exFAT controls, workspace, EFI trace and saved snapshots.
+The default remained Ubuntu with no one-shot pending. This trial used
+the automated write diagnostic with all hubs attached throughout.
+See `evidence/usb-hotplug/four-merged-20261224` in the parent workspace.
+
+## December 24 USB branch integration
+
+Merge `83c530391` brought `main` at `f2174866f` into
+`device/macbookair7-2/usb-fat16-ext` with Ports `6dceca0e9`,
+Apps `6815962d0` and UI `290014624`. The kernel sources match
+the physical run below. This build was tested on the host and in QEMU only.
+
+* Host filesystem, USB storage, xHCI lifecycle, Files, workspace,
+  package, system pin and boot-tool checks passed. FAT and ext recovery
+  tests passed 13,404 interruption and replay cases.
+* All 21 QEMU USB runs passed. These included the seven cases in
+  `make usb-hotplug-smoke`, Files edits on all four formats, checked
+  FAT12 writes and removal, both write trials and their refusal cases.
+  The exFAT drive reappeared after a 45-second insertion delay behind
+  nested hubs, retained its first file and accepted a second write.
+* The first run used a restrictive umask that made the Air6,2 ext4
+  fixture's public directory private. The full build and host checks
+  passed with the workspace's usual `0002` umask.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-merge-20261224` in the parent workspace.
+
+## December 24 physical FAT16 and ext readback
+
+**All four formats passed on the MacBookAir7,2.** Release
+`4627a0348de5fc02` from `91460f172` ran session
+`000663679b2ed3c2-00` using the pins below. The opt-in diagnostic
+tested one 29.3 GiB spare with four 32 MiB primary partitions. It
+rotated the same `/usb2` mount through each partition using the normal
+removable admission checks. Each write was flushed, unmounted and
+read back after dropping the block cache and remounting.
+
+| Partition | File | Bytes | Ubuntu check after reboot |
+| --- | --- | ---: | --- |
+| FAT16 | `SRA1A681.TXT` | 42 | Clean, contents matched |
+| ext2 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext3 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+| ext4 | `SRA1A681.TXT` | 41 | Clean, contents matched |
+
+All three removable drives ejected safely at shutdown. Ubuntu verified
+the saved snapshots, EFI trace, installed release, recovery image and
+default boot selection. No one-shot remains pending. The FAT12 and
+exFAT control drives retained their marker hashes and empty folders.
+Their offline checks and the workspace check passed.
+
+The stick retains the trial layout. The original 129 MiB prefix backup
+matched its recorded hash. See `evidence/usb-hotplug/four-native-20261224`
+in the parent workspace. Ordinary Files still exposes the first mountable
+partition on each drive. Separate-drive hotplug and Files edits for these
+four formats have QEMU coverage. This physical run tested clean writes
+and remounts on a single device.
+
+## December 24 removable FAT16 and ext writes
+
+**QEMU and host evidence only.** Branch `device/macbookair7-2/usb-fat16-ext`
+from `9fc3ef082` passed the four-format QEMU test at `c215e28b0` with
+Ports `51ae0ce1b`, Apps `6815962d0` and UI `290014624`. No physical
+drive was formatted or written and no new boot payload was installed.
+
+* `tools/usb_hotplug_smoke.py --tree fat16-ext` tested writable automatic
+  mounts of FAT16 and ext4 partitions alongside whole-disk ext2 and ext3.
+  The guest wrote, renamed, ejected, reconnected, read back and wrote again.
+  Independent filesystem checks and content comparisons passed. The exFAT
+  workspace and a journal-free ext4 control disk retained their hashes.
+  The control mounted read-only and rejected a write.
+* `--desktop-fs` passed separately for all four formats. Files created
+  a folder, ejected, reopened and handled removal. Host tools confirmed
+  the new directory and checked each filesystem.
+* `make usb-hotplug-smoke` passed all seven QEMU cases, including the
+  original FAT12, FAT32 and exFAT drives, hub replacement, keyboard and
+  pointer input, surprise removal and Files. The kernel and initramfs
+  hashes matched after the run.
+* The host FAT and ext write, recovery and orphan tests passed. Pending
+  journal cases verified that USB discovery leaves repair to explicit recovery.
+
+Local logs and image checksums are in
+`evidence/usb-hotplug/fat16-ext-20261224` in the parent workspace. See the physical readback results above.
 
 ## December 24 merged Home return and delayed hub insertion
 

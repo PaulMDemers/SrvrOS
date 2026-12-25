@@ -44,6 +44,11 @@ static bool vmm_protect_page_in_space(uint64_t space,uint64_t page,uint64_t flag
     if(protect_fails) return false;
     mapped=(flags&VMM_PAGE_USER)!=0;return true;
 }
+static struct process_mapping *mapping_at(struct process *p,uint64_t i) {
+    assert(i<2);
+    return &p->mappings[i];
+}
+static void executable_release(uint64_t page,uint64_t physical) { (void)page;(void)physical;assert(0); }
 static void pmm_free_frame(uint64_t physical) { assert(masked && physical==123); }
 #include "futex-under-test.h"
 

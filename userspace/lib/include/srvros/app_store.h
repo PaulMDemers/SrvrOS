@@ -37,6 +37,9 @@ enum srv_package_store_result {
     SRV_PACKAGE_NO_ROLLBACK,
 };
 #define SRV_PUBLISHER_LIMIT 65536
+#define SRV_FEED_LIMIT (SRV_PUBLISHER_LIMIT + 640)
+#define SRV_FEED_PREFIX "srvpkg-feed-v1 "
+const char *srv_package_policy_body(const char *text);
 struct srv_publisher_selection {
     char owner[65], key[65];
     int revoked;
@@ -123,6 +126,7 @@ enum srv_package_store_result srv_package_clean(const char *home, srv_package_ge
     struct srv_package_cleanup *out);
 int srv_package_repository_directory(const char *home, int create);
 int srv_package_key_directory(const char *home, int create);
+int srv_package_feed_required(int keys, const char *owner);
 const char *srv_package_store_error(enum srv_package_store_result result);
 
 /* Hold across resolution and execution of a managed profile bundle. */

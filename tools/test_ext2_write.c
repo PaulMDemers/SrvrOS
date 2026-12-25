@@ -179,7 +179,8 @@ int main(int argc,char **argv) {
     const char *mode=argv[2],*op=argv[4];
     char indexed[300];
     snprintf(indexed,sizeof indexed,"/vol/index/split-%0240u",1u);
-    bool ro=!strcmp(mode,"read");
+    bool pending_usb=!strcmp(mode,"pending-usb");
+    bool ro=pending_usb || !strcmp(mode,"read");
     bool hard=!strcmp(op,"large-hard");
     const char *target=hard?"/vol/Hello":"/vol/large";
     unsigned length=argc==7?strtoul(argv[6],NULL,10):0;
@@ -210,6 +211,7 @@ int main(int argc,char **argv) {
     uint64_t base=live_bytes;
     if(!strcmp(mode,"orphan-ro")) {
         assert(!fs_mount_block(driver,"/vol",&d,FS_NORMAL) && !writes && !flushes && live_bytes==base);
+        assert(!fs_mount_block(driver,"/vol",&d,FS_REMOVABLE) && !writes && !flushes && live_bytes==base);
         close(fd);return 0;
     }
     d.flush=NULL;
@@ -223,7 +225,7 @@ int main(int argc,char **argv) {
     if(!strcmp(mode,"cut")) crash_at=at;
     if(!strcmp(mode,"flush-cut")) crash_flush_at=at;
     if(!strcmp(mode,"tear")) tear_at=at;
-    bool ok=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
+    bool ok=fs_mount_block(driver,"/vol",&d,pending_usb?FS_REMOVABLE:ro?FS_NORMAL:FS_REQUIRE_WRITE);
     if(ro && !ok) {
         uint8_t incompat;
         /* The Python harness checks the ext4 flag and the separate

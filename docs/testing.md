@@ -73,7 +73,19 @@ after the single-volume run to exercise source verification, native compilation,
 installation and an offline reboot on a private copy. `--fetch` includes
 the seven external releases and enables networking during the first boot.
 
-See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
+See [filesystem drivers](filesystem-drivers.md) for data-volume tests.
+For the installed system, run the following checks from the repository root.
+
+```sh
+python3 tools/test_installed_root.py
+python3 tools/test_installed_root.py --sanitize
+PYTHONPATH=tools python3 -m unittest test_installation_image test_installed_disk_smoke
+```
+
+Then run the [disposable QEMU installer tests](disk-installation.md#fresh-ext4-installation)
+sequentially. The default ext4 run checks publication, two desktop boots
+with reversed disk order, five refusal cases and console enrollment and
+sign-in. The legacy run checks publication and both desktop boots on exFAT.
 
 For ARM64 macOS image builds and interactive QEMU, use the
 [macOS guide](macos-development.md). The full suite below is not qualified on
@@ -296,6 +308,8 @@ Build with `tools/host-env.sh make -j2 all` before running VM scripts.
 
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
+| [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
+| [Qt Widgets on the Linux host](wayland.md#qt-widgets-bring-up) with Qt 6 and the Wayland port | `tools/host-env.sh python3 tools/qt_widgets_smoke.py` | `qt-widgets` |
 | Arrangement and input/save across resizes | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1440x900` | `desktop-arrange-1440x900` |
 | Text bottom-edge growth, click, type and save | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1920x1080 --resize-stress` | `desktop-arrange-1920x1080-resize` |
 | Minimum supported display | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --small` | `desktop-arrange-small` |
@@ -476,6 +490,9 @@ make -j2 test-node-vite     # native esbuild, npm run dev, build and preview
 make -j2 test-node-react    # native Rollup, TypeScript and React with Vite
 make -j2 test-node-frontend-registry # public npm install with the pinned workspace lock
 make -j2 test-node-fresh    # npm resolution from template ranges and native npm aliases
+make -j1 test-node-silver # Integrated PTY, search, npm scripts and Vite editing
+make -j1 test-node-code # GUI editing, LSP, live Vite updates and production builds
+make -j1 test-node-editor # Type acquisition, TS plugins and Oxlint LSP
 make -j1 test-node-incremental # TypeScript watch, stdio LSP, type-aware Oxlint and Vite edits
 make -j1 test-node-typescript # TypeScript 7, Oxlint and create-vite 9.4.2
 make -j2 test-node-rolldown # Vite 8, Rolldown, Lightning CSS, React and TypeScript
@@ -722,6 +739,42 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   `make -j2 test-node-dynamic NODE_APP_FLAGS=--kvm` includes those
   checks, loads two native addons in Node and verifies persisted invoices
   over two boots and with Linux SQLite. Both tests run offline.
+- `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs [Srvr Code in Silver](node-port.md#silver-desktop-and-project-tabs-m38).
+  It exercises the [M39 tools](node-port.md#integrated-terminal-npm-and-workspace-search-m39),
+  opens a third document from search and the tree, switches tabs with
+  unsaved edits, runs both builds and React lint from the npm picker,
+  and checks the production previews after reboot.
+  New editor disks need Linux Node and npm for the locked web service bundle.
+  Add `--web` to `NODE_APP_FLAGS` for the
+  [M41 web workspace](node-port.md#web-language-support-in-srvr-code-m41).
+  This checks HTML, CSS, JSON and Vue diagnostics, undo and hover, HTML
+  completion and three Vite servers. Include `--chromium` for Vue hot
+  updates and the React and TypeScript browser checks. Add `--compact`
+  on a new disk for the 1,152 MiB run without Oxlint.
+  Run `python3 tools/node_code_web.py` followed by
+  `node --test tools/test_node_code_web.mjs` to test the bundle on Linux.
+  For [M42 executable sharing](node-port.md#sharing-executable-pages-in-srvros-m42),
+  use `--web --shared-exec --chromium /path/to/chrome` in `NODE_APP_FLAGS`
+  to test the full editor in 1,152 MiB. Run `make test-process-loader`
+  for page ownership and rollback. With the Node images built, run
+  `python3 tools/node_exec_memory.py --kvm --kernel-iso build/node-linux/virtio.iso`
+  for a two-process physical memory and reclamation check.
+  Add `--debug` to `NODE_APP_FLAGS` to run the separate
+  [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
+  It checks source breakpoints, stepping, variable values and resumed
+  browser updates in the two Vite projects.
+  `node --test tools/test_node_code.mjs` checks tree navigation, search,
+  tab and result hit testing, script discovery, PTY frames and debugging on Linux.
+- `make -j1 test-node-code NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+  runs the [M37 graphical editor](node-port.md#graphical-code-editor-m37).
+  QEMU drives the native GUI, checks TypeScript completion and an Oxlint
+  fix, saves two source files and tests Vite. Use `--interactive` with
+  a new `--workspace` path for a GTK session instead of scripted input.
+- `make -j1 test-node-editor NODE_APP_FLAGS=--kvm` runs the
+  [M36 editor suite](node-port.md#editor-extensions-m36). It requires
+  public npm access and exercises both TypeScript plugin protocols,
+  automatic type acquisition and Oxlint quick fixes over stdio.
 - `make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
   runs the [M35 suite](node-port.md#incremental-development-m35). It
   checks compiler watch and project references, stdio language service
@@ -1298,6 +1351,68 @@ AML and SBS host tests do not establish live
 EC ownership. All VM storage is disposable. The staged GRUB/EFI desktop check
 should follow the build before installing a hardware candidate.
 
+
+## Air7,2 read-only SSD in QEMU
+
+Run `make test-storage` and `make smoke-air72-ssd` on Linux with
+`mke2fs`, QEMU and a temporary filesystem supporting sparse files,
+`SEEK_DATA` and `SEEK_HOLE`. The harness creates a disposable raw
+image with the reference SSD's sector count and GPT boundaries. It
+uses a synthetic ext4 UUID and synthetic documents. It accepts no
+host device path. Only the alternate AHCI object in
+`build/air72-ssd-vm/` admits the Q35 controller. The
+ordinary kernel must ignore the surrogate.
+
+The test checks console reads, write refusal, SMART, the desktop command,
+Files paging and a linked document in Text. It exercises explicit close
+and reboot. Refusal cases cover the model, backup GPT, UUID, superblock
+checksum and a checksummed filesystem requiring journal recovery.
+The image is writable to QEMU so unexpected writes can be detected.
+Compare QMP counters from the first console prompt and hash sparse
+extents before and after each boot. Serial logs are under
+`build/review/air72-ssd-*.log`. The [physical Air7,2 run](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+separately verified the Samsung controller, file reads and shutdown.
+
+### Air7,2 Home browsing
+
+Run `make smoke-air72-ssd-home` with `OVMF_CODE`, exFAT utilities and
+the Ubuntu reference licenses available. The offline Air Home kernel
+uses the Q35 test AHCI object. A disposable USB workspace must retain the
+session log. Files opens Internal SSD, advances to the second page of
+`/ssd/usr/share/doc`, goes back and opens the LGPL link in Text. Check
+that the two clients exit cleanly, the port stops and the SSD image
+and write counters stay unchanged. A second boot with the wrong SSD
+model must still run Home and exit normally.
+
+For the physical test on the matched Air7,2, build `make air72-home-wifi`
+with the local Broadcom package. Stage with
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-bcm4360-desktop-ssd-check`.
+Only the trial RAM archive contains `Home-ssd-check`. The normal Wi-Fi
+Home kernel and desktop options are unchanged. Rehearse that release
+with `python3 tools/test_intel_gt_early_q35.py --release RELEASE` before
+the one-shot boot. This checks foreign hardware refusal and USB logging.
+On the Air, leave the workspace attached while Text displays the linked
+file for 60 seconds. Verify the new session's `exit.log` for Files paging,
+7,652 bytes in Text, `desktop-ssd: result=PASS`, zero SSD read errors,
+port shutdown and a clean Home return.
+
+### Unattended Air7,2 SSD check
+
+On Ubuntu with exfatprogs and the reference GPL-3 and LGPL-3 files
+under `/usr/share/common-licenses`, run `make smoke-air72-ssd-auto`.
+This tests both file hashes, including a symbolic link, the read-only
+mount, AHCI stop, a USB report and automatic reboot. Separate boots
+with the report already present and with no USB must skip SSD access.
+
+For the reference Air, stage the standalone image with
+`python3 tools/hardware_boot.py stage --air72-ssd-probe-volume "$SRVROS_USB_UUID"`.
+Use `tools/hardware_boot_smoke.py` with that release for the production
+kernel's Q35 refusal. The native profile uses an empty boot archive,
+requires the matching Air board and checks the prepared USB workspace
+before probing SATA. It writes only the report
+`srvros-work/air72-ssd-RELEASE.log` on that USB. A safe failure also
+returns to Ubuntu. A missing report is inconclusive. An unsafe stop
+requires a photograph and manual power-off. Keep the USB attached.
 
 ## Ordinary Home desktop lifetime (disposable VM)
 
@@ -3942,7 +4057,7 @@ The Air6,1 fixture checks separate routes for two identical SuperSpeed
 disks on the same hub. Run `python3 tools/test_selfhost_pair_grub.py`
 for Ubuntu launcher tests without attaching drives or modifying GRUB.
 
-Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools and mtools installed.
+Run `make usb-hotplug-smoke` with QEMU, exfatprogs, dosfstools, mtools and e2fsprogs installed.
 The harness creates its own disks in a temporary directory. It never opens
 a host block device. Run the following variants individually after `make all`.
 
@@ -3978,6 +4093,25 @@ a host block device. Run the following variants individually after `make all`.
   without selecting a workspace. It checks that the monitor can still
   start with only the system mounted before `usbmedia` requests all four volumes,
   then ejects them and checks the image hashes.
+* `python3 tools/usb_hotplug_smoke.py --tree partitions` uses four writable
+  MBR volumes on one drive and a GPT with FAT32, an unsupported partition,
+  journal-free ext4 and exFAT on another. Check seven concurrent mounts,
+  snapshot compatibility, per-volume writes, drive-wide eject, stale paths,
+  reconnect and surprise removal. The host checks each proof and compares
+  the workspace and the skipped and read-only regions with their originals.
+* `python3 tools/usb_hotplug_smoke.py --desktop-fs partitions` opens the
+  four MBR partitions with **Next** in Files, creates a folder on the last,
+  ejects all four, reconnects the drive and checks the folder offline.
+* `python3 tools/usb_hotplug_smoke.py --tree fat16-ext` boots with a workspace
+  and four removable disks. FAT16 and ext4 use MBR partitions, ext2 and ext3
+  use whole disks. The guest checks automatic writable mounts, creates and
+  replaces files, renames them, ejects, reconnects, reads back and writes
+  again. A journal-free ext4 disk must mount read-only and reject a write.
+  The host checks that this disk and the workspace are unchanged and uses
+  fsck.fat, mtools, e2fsck and debugfs to verify the four writable disks.
+* `python3 tools/usb_hotplug_smoke.py --desktop-fs ext4` exercises New folder
+  and Eject in Files, reopens the disk after insertion and checks the
+  directory offline. Repeat with `fat16`, `ext2` and `ext3`.
 * `python3 tools/usb_hotplug_smoke.py --tree writes` creates and replaces a
   file on each spare. It safely ejects and reconnects each device, reads
   the contents under new mount numbers and creates a second file. It
@@ -4257,7 +4391,26 @@ FAT12 disk and two partitions starting at sector 2048, all with 512-byte
 sectors. Stage the desktop volume with `--air-bcm4360-desktop-usb-writes`.
 Verify the staged request and both exact-stage VM paths before installing.
 
-Booting the trial with the matching media creates one file per drive.
+An alternative request tests four primary partitions on one disposable
+disk. Run `python3 tools/usb_hotplug_smoke.py --tree trial-four` and
+`--tree trial-four-mismatch` after building the write trial. The second
+case changes the final UUID and requires an unchanged disk. The helper
+`usb_four_trial.prepare` builds a regular file in an empty directory and
+returns a 72-byte request. It uses a 1 MiB MBR area followed by four
+32 MiB volumes in FAT16, ext2, ext3 and ext4 order. Keep the prepared
+image, request and verified backup local. Writing the image replaces
+the partition table and existing filesystem data. Use only a verified,
+unmounted spare with 512-byte sectors, separate from the workspace.
+
+Stage the request in the same targets file. The trial uses the four
+ordinary mounts of the same disk. It checks every ID, geometry, writable
+mount, filename and flush before creating files. Each write is flushed
+and verified after unmount, cache invalidation and remount while the
+other three volumes remain mounted. Check for four distinct paths,
+four individual receipts and `usb-write: verified all four partitions`.
+Independently check each volume and proof file after return.
+
+The three-drive trial creates one file per matching drive.
 The worker checks all three matches, filename availability and supported
 flushes before writing. It stops on failure. Earlier writes may remain.
 

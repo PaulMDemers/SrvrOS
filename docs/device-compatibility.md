@@ -60,10 +60,11 @@ measurements do not count as a lid suspend and wake cycle.
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Internal SSD file access | Probe | Read-only | — | — | — | — | — |
+| External ext4 system boot | — | — | — | Limited | — | — | — |
+| Internal SSD file access | Probe | Read-only | — | Read-only | — | — | — |
 | SDXC in Files | — | — | — | — | Read-only | — | — |
 
-The native desktop runs from RAM with a separate USB workspace. Keep the host OS
+The usual Home desktop runs from RAM with a separate USB workspace. Keep the host OS
 and recovery image available. No reviewed unit has an accepted native path for
 general internal-disk writes, Bluetooth, microphone recording, camera capture
 or HDMI audio playback. An enumerated device, Linux driver or VM test alone
@@ -95,6 +96,15 @@ does not qualify a physical device.
 
 ### MacBookAir7,2
 
+- [Read-only internal SSD access](disk-installation.md#macbookair72-read-only-ubuntu-volume)
+  passed on the Samsung SM0256G. The [unattended hardware check](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
+  verified two files, SMART and port shutdown. A second physical test
+  verified automatic mounting in Home, directory paging in Files and
+  opening a linked document in Text. [QEMU](testing.md#air72-home-browsing)
+  also verified Home startup with a mismatched drive.
+- The [December 24 external ext4 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+  verified two EFI boots and console file persistence on one 29.3 GiB USB drive
+  with AHCI disabled. A 480 MiB stick stopped in recovery before init.
 - [Unified Home](machines/macbookair7-2-current.md#unified-home-on-air72) is the reference for saved BCM4360 Wi-Fi, panel and keyboard lighting, speaker controls, battery and sensors together. Connected Home requires the private package. An offline build is available.
 - [Direct Edimax USB Wi-Fi](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home), [removable media](machines/macbookair7-2-current.md#usb-hot-plug-and-removable-media), headphones and [USB Ethernet](machines/macbookair7-2.md) have separate evidence. The matched Ethernet adapter uses CDC ECM.
 

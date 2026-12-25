@@ -3,6 +3,138 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native display outputs
+
+2026-12-25. OS baseline `dfe22e520`, ports `d2be59c1`. The
+[external AUX provider](../display-presentation.md#broadwell-external-aux-provider)
+completed simulated B/C discovery on the host and in Q35. Both ordered
+register callbacks and aligned test pages returned the two-block EDID.
+Host ASan, UBSan and a freestanding compile passed. Read faults and
+uncertain writes were injected at every step of the successful transfer.
+Lost ownership, unplug and clock stalls after launch kept exclusion pinned.
+Ubuntu still reported both DP and HDMI pairs disconnected. Next correlate
+one cable cycle with a specific HPD pin, then qualify the native grant,
+raw clock, UC mappings and recovery. No live AUX, panel or source writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `6c34c8236`, ports `d2be59c1`. Ubuntu reported
+DP-1 on AUX B and DP-2 on AUX C. Both external DP and both HDMI connectors
+were disconnected. The [external DisplayPort model](../display-presentation.md#external-displayport-diagnostic-model)
+decoded the internal panel's 128-byte EDID as 1366×768, 72 MHz with totals
+1500×800. Host and Q35 fixtures passed simulated one-, two- and four-lane
+training, scanout checks, unplug and rollback. Host ASan and UBSan passed.
+Next correlate a physical cable cycle with the HPD signal and AUX channel
+before qualifying an external hardware provider. No native display writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `556ac562c`, ports `d2be59c1`. Q35 ran the
+Wayland demo across two virtual displays. It entered both during a drag,
+left the first, then left the second before registry removal. The second
+display returned as `SRV-2`. Native Qt Widgets input and close passed.
+The [read-only hotplug diagnostic](../display-presentation.md#external-hotplug-signal-diagnostic)
+is host tested only. Simulated B transitions survived noise on C, and
+failed reads and uncertain cleanup emitted no levels. Next verify port
+wiring and a cable cycle in an attended observation with recovery
+confirmed. No physical trial, hardware writes or boot media changes.
+
+2026-12-25. OS baseline `471eb6ec4`, ports `d2be59c1`. A disposable Q35
+guest with the [extended layout](../display-presentation.md#multiple-virtio-outputs)
+went from two displays to one, two, three and back to two without further
+input. The third display produced an L-shaped layout with two 640×500 views
+and one 640×300 view. The snapped client resized at every transition.
+Idle mirror reconnect, single-display recovery and GPU reset passed.
+The explicit boot layout supplies geometry when host positions overlap.
+No physical trial or boot media changes. Physical Intel hotplug and
+Wayland per-monitor membership remain open.
+
+2026-12-24. OS `0cbd6cded`, ports `d2be59c1`. A disposable Q35 guest
+added and reconnected a second mirror while the desktop was running.
+The extended test snapped a window across two 640×800 outputs to
+(964, 52) at 308×668. Primary-only recovery passed after teaching the
+test to recognize the shell stop message interrupted by teardown logs.
+Host fixtures checked read-only Broadwell routes, including eDP, DP and
+HDMI. No physical connector test or boot media changes. See the
+[display contract](../display-presentation.md#multiple-virtio-outputs).
+Further work includes arbitrary layouts, idle hotplug and Intel cable
+detection.
+
+2026-12-24. OS `89ae74d46`, ports `d2be59c1`. The host VirtIO model
+verified independent images and damage in slots 0 and 3, resource budgets,
+reset and quarantine. The sanitizer run and display lease tests passed.
+Q35 with two 1280×800 VirtIO outputs mirrored the desktop before and after
+a window move and restored the console. The primary-only guest also passed
+scrolling, compositor and supervisor termination and reacquisition with
+the same kernel. See [multiple outputs](../display-presentation.md#multiple-virtio-outputs).
+No physical trial or boot media changes. Next steps include live connector
+refresh and extended desktop placement.
+
+## Wayland desktop experiment
+
+2026-12-24. Wayland output lifecycle and stale runtime cleanup from OS
+`129adf847` with ports `d2be59c1`. Linux Qt checked a simulated second
+display, repositioning, unplug, reconnect and surface membership. A paired
+client and server checked a bind racing with unplug and a late release.
+The disposable Q35 guest exercised one framebuffer, keyboard, C demo,
+Weston, Qt and collection of a deliberately abandoned runtime. The disk
+check found no leftovers. Hardware connector discovery and physical
+hotplug remain untested. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Wayland output and runtime directories from OS `6f738500b`
+and ports `d2be59c1`. The disposable Q35 guest checked output versions
+1 and 4 at 1280×800, owner-only runtime permissions, keyboard input
+and clean client shutdown. The Linux Qt fixture observed a second mode
+at 1440×900 logical pixels and checked failed launches and safe cleanup.
+No physical display or storage testing. See the [bridge contract](../wayland.md#display-output).
+
+2026-12-24. Qt XKB integration from OS `60f256b42` and ports `28482b66`,
+with the tested ports tree merged in `d2be59c1` (SrvrPorts #42).
+Qt consumed the Wayland seat's US map through static libxkbcommon in a
+disposable Q35 guest. Shift, Caps Lock, Backspace, punctuation and Return
+produced `Hello, Qt Widgets!`. Ctrl+A, Backspace and a button click restored
+`Hello, SrvrOS`. The window retired and both client and bridge exited
+cleanly. No physical trials or changes to the default image.
+
+2026-12-24. Native Qt build from OS `a3f66ef40`, rebased on
+`505f425fc` with merged ports `28482b66` (SrvrPorts #41).
+The static QtCore executable passed the [event loop test](../wayland.md#native-qt-event-loop)
+in a disposable Q35 guest with KVM. It received the worker's queued signal
+and UTF-8 socket data, then exited with status 0. The host Qt Widgets
+interaction test passed again. The [Widgets client](../wayland.md#native-qt-widgets-window)
+linked with the static Wayland platform and xdg-shell plugins. QEMU
+rendered the greeting, text field and button. Clicking changed the
+native title. The client and bridge exited cleanly. The combined
+C demo, Weston and Qt smoke passed. Qt keyboard mapping remains open.
+No changes to the default ISO or physical hardware.
+
+2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
+Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux
+Qt 6.10.2 client passed typing, clicking, resize and shutdown through the
+bridge with a test desktop. The QEMU Wayland regression passed with the
+C client and Weston. Early runs hit interleaved serial records. The
+[Qt check](../wayland.md#qt-widgets-bring-up) compiles the sample and
+QCoreApplication for SrvrOS. Linking and running guest Qt remain open.
+No physical or default image changes.
+
+2026-12-24. Local font experiment on OS `e26d9f797` and ports `5ac836255`
+with widgets `7ddcbd3e6` and apps `4ffe2abfd`. The desktop host suite and
+[Wayland guest](../wayland.md) passed. QEMU/KVM exercised Fontconfig
+family selection, HarfBuzz ligatures and Arabic shaping, FreeType grayscale
+rendering, editing and resize. An earlier run split a retirement message
+across serial writers. The rerun captured all three retirements and clean
+exits. No physical or system-wide font changes.
+
+2026-12-24. Keyboard follow-up from OS `15cf1a7d0` and ports `7ce034550`.
+The host and disposable guest checked the 85-key US map. QEMU/KVM passed
+modifier combinations, title editing, native focus changes and Escape in
+Weston simple-shm. The desktop ABI and standard image are unchanged.
+
+2026-12-24. The opt-in [Wayland bridge](../wayland.md) passed the desktop
+host suite and disposable QEMU/KVM test with the upstream simple-shm
+client and native Text. Local work is based on OS `cc7b0298d`, ports
+`c17707b05`, apps `4ffe2abfd` and widgets `7ddcbd3e6`. The port
+adaptation and OS consumer were tested together. No physical staging
+or shared scanout changes.
+
 ## Saved Home trackpad timing
 
 Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169

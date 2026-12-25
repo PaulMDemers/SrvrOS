@@ -1,0 +1,312 @@
+# Running Wayland clients on the native desktop
+
+This experimental bridge runs a single software-rendered xdg-shell window
+inside an ordinary SrvrOS application bundle. The normal desktop and ISO
+build have no new dependencies. The bridge is a development target for
+trusted clients. The C demo, Weston and a static Qt Widgets application
+run in QEMU. A Linux host test exercises the same Qt sample against a
+test desktop. A separate QtCore test runs without opening a window.
+
+## Build and test
+
+Use the matched OS and SrvrPorts branches. Start with the [Ubuntu host
+setup](development.md) and the [port prerequisites](../ports/srvros/wayland/PORT.md).
+Add a host `wayland-scanner` from `libwayland-bin`, GNU Bison, gperf, curl, patch and Pillow.
+
+```sh
+tools/host-env.sh make -j4 all srvros-sysroot
+tools/host-env.sh python3 ports/srvros/wayland/build.py --fetch
+tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --save-demo build/wayland/font-preview
+```
+
+With a locally unpacked scanner, add
+`--scanner build/wayland/host/usr/bin/wayland-scanner` to the second
+command. The third accepts `--gperf PATH` for a local gperf.
+Omit `--fetch` after the checked archives are cached. The last
+command builds the applications and runs a disposable 1280×800 QEMU
+guest. Omit `--save-demo` for repeat tests. The option requires a new
+directory and saves the tested ISO and a pristine copy of the guest disk.
+
+The test exercises the following cases.
+
+* The guest compiles the embedded keymap with libxkbcommon. It checks 85
+  key mappings, modifier masks, shifted letters and punctuation, release
+  handling, repeat suppression and focus reset.
+* A separate negative client receives the Wayland invalid-stride error for
+  a 64-pixel XRGB row with only 64 bytes.
+* The client matches two bundled families and checks the ffi ligature in
+  “office” and right-to-left lam-alef shaping in “سلام”. The host checks
+  antialiased text inside the day, night, edited and resized frames. It
+  compares the title pixels before and after editing, excluding the native
+  window decorations.
+* Alpine Lake uses a 64-byte offset and 16 bytes of padding per row.
+  It overwrites the released mapping. The test checks actual framebuffer
+  colors, clicks to change the scene, opens native Text alongside it,
+  closes Text and resizes the Wayland window from 480×320 to 1262×623.
+  It exercises all four Shift and Caps Lock combinations, edits the title
+  with Ctrl+U, Backspace and shifted punctuation, then checks shortcuts
+  after focus returns from Text. See `keyboard.png` for the edited title.
+* Weston's upstream `simple-shm` client receives frame callbacks and redraws
+  continuously. The test compares two screen captures inside the window
+  and sends Escape to the upstream keyboard handler.
+* Both sessions must retire their native windows, reap their children
+  and leave no pool names behind. Logs and PNGs are under
+  `build/review/wayland/`. Run `tools/host-env.sh make -j4 test-desktop`
+  separately for the native desktop host suite.
+
+## Try the saved guest
+
+From the SrvrOS root, start a graphical QEMU with a temporary disk overlay.
+
+```sh
+tools/host-env.sh qemu-system-x86_64 -M q35 -m 512M -boot d \
+  -cdrom build/wayland/font-preview/srvros.iso \
+  -drive if=none,id=disk,file=build/wayland/font-preview/disk.exfat,format=raw,snapshot=on \
+  -device ich9-ahci,id=ahci -device ide-hd,drive=disk,bus=ahci.0 \
+  -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+  -serial stdio -monitor none -no-reboot
+```
+
+At the serial `srv>` prompt run `run /fat/bin/deskd --bundle /fat/apps/Wayland.app`.
+Click inside the lake or press Space to switch scenes. D selects day and N
+selects night. Press Enter to edit the window title, type US ASCII and press
+Enter to repaint the scene with the new title. Backspace deletes a character, Ctrl+U clears the draft and
+Escape cancels editing. Outside the editor, Escape closes the application.
+Use the native window controls to resize. Press Ctrl+Alt+Esc to end the
+desktop session. At the next prompt run
+`run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
+
+## Integration contract
+
+The bundle entry is `Contents/bin/bridge`. Its sibling `Contents/bin/client`
+is a statically linked SrvrOS Wayland executable. Only the native bridge
+owns a [desktop connection](desktop-connections.md). It launches the child
+with one inherited Unix stream endpoint in `WAYLAND_SOCKET`. The other
+endpoint is registered once with libwayland-server. Bundled clients also
+receive `SRVROS_BUNDLE_ROOT` to locate their resources. No desktop admission
+rules change. There is no system listener or general peer authentication.
+
+[bridge.c](../userspace/wayland/bridge.c) translates a single xdg_toplevel,
+configure acknowledgements, title, pointer motion and primary button,
+keyboard focus and input, frame callbacks and close requests. It uses a 10 ms event loop timeout since
+the native combined GUI wait set cannot watch sockets. The bridge copies
+committed XRGB8888 or premultiplied ARGB8888 rows from a read-only pool
+before returning the buffer to the client. Alpha is flattened against black.
+The last snapshot is clipped or padded during resize. A frame callback
+indicates native submission. It provides no scanout timestamp. On shutdown
+the bridge drains native releases and the close acknowledgement before
+disposing of the canvas.
+
+## Display output
+
+The [output manager](../userspace/wayland/outputs.c) reads a complete
+[desktop snapshot](../userspace/wayland/outputs.h) on startup, on native
+window configuration, on content movement and every 100 ms while the bridge
+runs. It tracks up to 16 monitors by stable ID, with logical origin, size and a flag for
+whether this window intersects each monitor. An empty snapshot disconnects
+every output. A failed or malformed query after startup keeps the previous
+layout intact.
+
+Each connected monitor gets its own version 4 `wl_output`. A client receives
+geometry and the current preferred mode. Version 2 adds scale and a done
+event, version 3 supports release, and version 4 adds a stable name such
+as `SRV-1` and a description. Changes send only the affected geometry or
+mode and a version-appropriate done event. A mapped surface enters each
+intersecting output, including late bindings, and leaves when it moves
+off, unmaps or the monitor disconnects. On unplug the bridge announces
+removal after leave. It accepts binds in flight for five seconds and keeps
+old resources inert until released. Reconnecting reuses the monitor name
+with a new registry ID.
+
+In [extended mode](display-presentation.md#multiple-virtio-outputs) the
+bridge projects each connected slot from `gfx_info` into logical desktop
+coordinates. Slot 0 is `SRV-1`, slot 15 is `SRV-16`. Gaps in the slot list
+do not renumber displays. The initial scale comes from the framebuffer
+hint. The compositor then supplies the actual logical canvas and window
+bounds through [desktop view events](desktop-connections.md#admission-and-identity).
+Membership uses the content area, excluding decorations. An edge touching
+a screen without overlapping it does not count. The buffer scale remains
+1 because the desktop expands logical pixels. Physical measurements and
+refresh rate are unknown and reported as zero. Mirrored and single-output
+sessions advertise one logical screen.
+
+To check guest hotplug with the matched kernel, use the existing Wayland
+build and a QEMU installation with the D-Bus backend, `dbus-run-session`
+and `gdbus`. Run
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --extend --kernel build/kernel/srvros.elf
+```
+
+The guest adds a second output, moves the demo across the seam without
+resizing it, then removes and reconnects the output. The client logs
+geometry, surface membership and registry removal to the serial log.
+
+The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
+Qt fixture adds a second display, moves it to the left, reverses the
+snapshot order, unplugs and reconnects it, and changes the primary to
+2880×1800 at 2×. It checks registry events, membership and the resulting
+1440×900 mode. An [in-process test](../tools/test_wayland_outputs.c)
+uses a socket pair and a controlled clock to exercise stale bindings,
+invalid snapshots and removal of the last display.
+
+## Private runtime directory
+
+The bridge creates a fresh `/fat/tmp/wl-run-XXXXXX` with `mkdtemp` for
+each launch. It verifies directory type, effective user ownership and mode
+`0700` before starting the child. Both `XDG_RUNTIME_DIR` and `TMPDIR`
+point there. The bridge creates its keymap file there too. Directory
+creation or validation failure stops the launch.
+
+The [runtime helper](../userspace/wayland/runtime.c) holds a nonblocking
+write lock on a private `.srvros-wayland` lease for the launch. Once spawn
+succeeds it records the directory name and child PID. After reaping the
+child the bridge verifies file and directory identities, unlinks its own
+lease and removes the empty directory. A replacement directory or leftover
+client file is preserved and reported as a cleanup failure.
+
+Before each launch the bridge looks for abandoned `wl-run-XXXXXX`
+directories in the same parent. It requires a private owner-matched
+directory, a single regular mode-0600 lease with the expected record, an
+available lock and confirmation that the client PID is absent. It skips
+symlinks, hard-linked leases, extra files, live or inaccessible processes,
+and incomplete or missing records. A crash before recording the PID can
+therefore leave a directory for manual inspection. Cleanup never recurses.
+Processes running as the same user share the same trust boundary.
+
+The Linux fixture checks failed launches, replacements, locks, live PIDs
+and malformed or nonempty directories. The guest leaves a lease behind
+on purpose, then checks the disposable disk for leftovers after subsequent
+launches.
+
+## Keyboard contract
+
+The bridge advertises a version 2 seat with the name `seat0`. A client
+that binds version 1 receives no name event. The
+[US key table](../userspace/wayland/us-keys.inc) supplies both the HID to
+evdev translation and the complete XKB text keymap. Each binding gets a
+fresh unlinked file containing the NUL-terminated map. The demo reads it
+through a private mapping, compiles it without X11 data directories and
+adds eight to the wire key number for XKB lookups.
+
+The [Wayland keyboard protocol](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_keyboard)
+defines focus and event ordering. The bridge sends the modifier mask
+after enter and after modifier transitions. Left and right modifiers have
+distinct keycodes and share the Shift, Control, Mod1 or Mod4 mask.
+Caps Lock uses the locked mask. Focus loss clears held keys and depressed
+modifiers. A native cancellation forces leave and re-entry. Changes made
+outside the window are reconciled from the next native key snapshot
+before interpreting a regular key.
+
+The bridge ignores unknown usages and duplicate presses. Seat v1 and v2
+clients own repetition. The demo implements single presses only. The current
+layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
+Enter. Full keypad support, other layouts, Compose, input methods and
+keymap switching remain open.
+
+## Client-side text
+
+[Alpine Lake](../userspace/wayland/text.c) registers DejaVu Sans and
+DejaVu Sans Mono with a private Fontconfig configuration. It matches each
+family and shares the selected file mapping and face index between HarfBuzz
+and FreeType. The demo shapes each UTF-8 line as a separate horizontal
+run, measures advances to fit long titles, and blends grayscale glyph
+coverage into the padded XRGB buffer. Day and night have different Arabic
+greetings. The editor still accepts US ASCII only.
+
+This software is based in part on the work of the FreeType Team. The
+demo bundle carries the library and font licenses in `Contents/resources`.
+The experiment uses trusted bundle assets only. It does not install
+system fonts or caches, implement mixed-direction paragraph layout,
+or choose fallback fonts for missing glyphs.
+
+## Qt Widgets bring-up
+
+[Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
+push button. The host test and compiler probe need the rebuilt
+Wayland port above. See the [Qt port notes](../ports/srvros/qtbase/PORT.md)
+for host packages, source versions and flags.
+
+```sh
+tools/host-env.sh python3 tools/qt_widgets_smoke.py
+tools/host-env.sh make -j2 srvros-cxx-sdk
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --fetch
+```
+
+The first command builds the bridge on x86-64 Ubuntu and runs the host's
+Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_qt_desktop.c)
+supplies keyboard, pointer, resize and close events. The test types `qt`,
+clicks **Say hello**, checks the changed title and heading pixels, and
+captures the 640×400 repaint. See `build/review/qt-widgets/` for the three
+frames and wire log. This test uses Linux Qt, libwayland and fonts.
+
+The last command generates target headers and compiles the same client
+with the SrvrOS SDK. It stops before linking. The QEMU test exercises
+requests observed from Qt through Alpine Lake, including the named seat,
+opaque regions, size hints, origin-aligned window geometry, cursor shape
+and a null attachment after destroying the xdg role. Native window sizing
+and the native arrow remain in control. The bridge accepts opaque-region
+hints and continues to copy full frames. It rejects window margins.
+
+### Native Qt event loop
+
+With the same SDK, Wayland port, host tools and ISO, run the following
+from the OS checkout.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build core
+tools/host-env.sh python3 tools/qt_core_smoke.py
+```
+
+The [QtCore test](../tools/test_qt_core.cpp) starts a worker thread from
+a timer. The worker writes UTF-8 text to a Unix socket. The main loop
+must receive both the socket notification and the queued thread completion
+signal before the deadline. The disposable QEMU guest must print the success
+marker and report status zero for the launched PID. The ISO stays unchanged.
+
+### Native Qt Widgets window
+
+To build both guest executables in one pass, use `--build widgets` instead
+of `--build core`. Start with the Wayland and font builds above. The
+target uses static Qt 6.10.2 with FreeType, HarfBuzz, the Wayland platform
+plugin and the xdg-shell plugin.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build widgets
+tools/host-env.sh python3 tools/qt_core_smoke.py
+tools/host-env.sh python3 tools/wayland_smoke.py --qt
+```
+
+The optional test places `srvros_hello.elf`, the bridge and the DejaVu
+fonts in `HelloQt.app` on a disposable disk. The bridge hands the client
+its Wayland socket. The test checks the rendered heading, line edit and
+button. It types `Qt Widgets!` using Shift, Caps Lock and Backspace, then
+presses Return. Ctrl+A and Backspace clear the field before a click on
+**Say hello**. The Qt test build of the bridge logs the requested titles
+on the guest serial console. The test checks both greetings, clean exits
+and repaints in the title, heading and field. The frames are saved under
+`build/review/wayland/qt-{widgets,typed,clicked}.png`. The standard
+image does not contain Qt.
+
+To keep a preview, append `--save-demo build/wayland/output-preview` to the
+last command using a new output directory. Use the graphical QEMU command
+above, changing both occurrences of `font-preview` to `output-preview`.
+At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
+Type a name and press Return or click **Say hello**. An empty field
+uses SrvrOS as the name.
+
+## Limits
+
+The tested profile uses a single seat, one surface, one outstanding frame
+callback and one outstanding configure. Only the subset of requests used by
+these clients is supported. Missing request handlers return protocol errors.
+Pools use immediately unlinked temporary files on the disposable exFAT
+volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
+This proof does not qualify arbitrary clients, real hardware, sustained
+performance, multiple top-level windows, popups, clipboard
+or accelerated rendering.
+
+The C demo and native Qt client use libxkbcommon with the seat's US
+keymap. Other layouts, Compose and input method editors are outside the
+tested subset. Continue to use trusted clients in a disposable guest.

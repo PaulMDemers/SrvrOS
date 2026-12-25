@@ -206,6 +206,8 @@ struct pixel_cache {
 struct client {
     uint64_t pid,window,identity,generation,progress,present_input,parent_window;
     int managed,retiring,cooperative_close;
+    int report_view;
+    struct desk_output_view sent_view;
     int configure,awaiting,closing,close_requested,close_request_pending,preferences_dirty;
     struct desk_packet release,brightness_reply,audio_reply,display_reply;
     uint64_t wallpaper_reply_serial;
@@ -258,6 +260,9 @@ struct wallpaper_target { unsigned image;struct desk_daylight_mix daylight; };
 enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYLIGHT_GRADIENT_FALLBACK };
 #include "wifi_reconnect.h"
 struct session {
+    int side_by_side;
+    struct desktop_layout layout;
+    int gap_x,gap_y;
     struct wifi_reconnect reconnect;
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
@@ -894,6 +899,15 @@ static void minimize(struct session *s,int i) {
     focus(s,-1);focus_best(s);
     if(s->trace)desk_log("deskd: minimized identity=%llu next=%llu\n",(unsigned long long)session_client(s,i)->identity,(unsigned long long)(s->scene.focus>=0?session_client(s,s->scene.focus)->identity:0));
 }
+static struct desk_rect viewport_at(struct session *s,int x,int y) {
+    struct desk_rect view=s->layout.views[desktop_nearest(&s->layout,x,y)];
+    return view.w?view:desktop_viewport(s->damage.width,s->damage.height,s->side_by_side,x);
+}
+
+static struct desk_rect window_viewport(struct session *s,struct desk_rect frame) {
+    return viewport_at(s,frame.x+frame.w/2,frame.y+frame.h/2);
+}
+
 static void maximize(struct session *s,int i) {
     struct desktop_window *w=desktop_window_at(&s->scene,i);damage_window(s,i);
     if(w->maximized) {
@@ -902,10 +916,11 @@ static void maximize(struct session *s,int i) {
         w->frame.x=restore.x;w->frame.y=restore.y;w->maximized=0;
     } else {
         struct desk_rect original=w->frame;
-        int width=clamp(s->damage.width-18,280,DESK_MAX_WIDTH);
-        int height=clamp(s->damage.height-177,240,DESK_MAX_HEIGHT);
-        if(!configure(s,i,width,height))return;
-        w->restore=original;w->frame.x=(s->damage.width-width-2)/2;w->frame.y=52;w->maximized=1;
+        struct desk_rect view=window_viewport(s,original);
+        struct desk_rect target;
+        if(!desktop_place_in(view,original,DESKTOP_MAXIMIZE_PLACEMENT,&target) ||
+           !configure(s,i,target.w-2,target.h-45))return;
+        w->restore=original;w->frame.x=target.x;w->frame.y=target.y;w->maximized=1;
     }
     global_menu_rebuild(s);
     if(s->trace) desk_log("deskd: zoom pid=%llu maximized=%d frame=%d,%d,%d,%d\n",(unsigned long long)session_client(s,i)->pid,w->maximized,w->frame.x,w->frame.y,w->frame.w,w->frame.h);
@@ -913,7 +928,7 @@ static void maximize(struct session *s,int i) {
 static void arrange_window(struct session *s,int i,unsigned placement) {
     struct desktop_window *w=desktop_window_at(&s->scene,i);struct desk_rect target;
     struct desk_rect original=w->maximized?w->restore:w->frame;
-    if(!desktop_window_placement(s->damage.width,s->damage.height,original,placement,&target)) return;
+    if(!desktop_place_in(window_viewport(s,w->frame),original,placement,&target)) return;
     if(pointer_owned(s,i)) pointer_cancel(s);
     damage_window(s,i);
     struct desk_rect restore=w->maximized?w->restore:w->frame;
@@ -1598,7 +1613,7 @@ static void global_menu_rebuild(struct session *s) {
     }
     unsigned disabled=s->scene.focus<0?DESK_MENU_DISABLED:0;
     struct desk_rect unused,original={0};if(s->scene.focus>=0) original=desktop_window_at(&s->scene,s->scene.focus)->frame;
-    unsigned tile_disabled=disabled|(!desktop_window_placement(s->damage.width,s->damage.height,original,DESKTOP_TILE_LEFT,&unused)?DESK_MENU_DISABLED:0);
+    unsigned tile_disabled=disabled|(!desktop_place_in(window_viewport(s,original),original,DESKTOP_TILE_LEFT,&unused)?DESK_MENU_DISABLED:0);
     items[count++]=(struct desk_menu_item){0,DESK_MENU_HEADING,"Arrange",""};
     items[count++]=(struct desk_menu_item){GLOBAL_TILE_LEFT,tile_disabled,"Tile left","Cmd-Alt-Left"};
     items[count++]=(struct desk_menu_item){GLOBAL_TILE_RIGHT,tile_disabled,"Tile right","Cmd-Alt-Right"};
@@ -2401,7 +2416,8 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             session_child_reply(s,child)->window=p->window;session_child_reply(s,child)->value=DESK_OPEN_INVALID;
             (*session_child_reply_blocked(s,child))=0;
         }
-        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL)) || ((p->value&DESK_OPEN_MODAL) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
+        if((p->value&~(DESK_OPEN_CONNECTION|DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) ||
+           ((p->value&(DESK_OPEN_MODAL|DESK_OPEN_OUTPUT_VIEW)) && !managed) || (*session_child_mode(s,child))!=(unsigned)(managed?2:1) ||
            (!managed && p->window!=DESK_DEFAULT_WINDOW) || i<session_capacity(s))return;
         if(managed && p->window<=(*session_child_last_window(s,child)))return;
         (*session_child_last_window(s,child))=p->window;
@@ -2424,24 +2440,31 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         }
         struct desktop_window *w=desktop_window_at(&s->scene,i);
         session_client(s,i)->pid=pid;session_client(s,i)->window=p->window;session_client(s,i)->identity=++s->window_serial;session_client(s,i)->managed=managed;session_client(s,i)->clipboard.pid=pid;session_client(s,i)->clipboard.window=p->window;session_client(s,i)->preferences_dirty=s->scene.apps;
+        session_client(s,i)->report_view=(p->value&DESK_OPEN_OUTPUT_VIEW)!=0;
         session_client(s,i)->cooperative_close=cooperative_process(s,pid);
         w->visible=1;w->dialog=parent>=0;session_client(s,i)->parent_window=parent<0?0:p->generation;
         for(int n=0;n<children_capacity(s);n++) if((*session_children(s,n))==pid) w->application=(*session_child_apps(s,n));
-        w->frame.x=32+24*(i%4); w->frame.y=64+24*(i%4);
-        if(!s->scene.apps) { w->frame.x=32+40*i;w->frame.y=64+36*i; }
+        struct desk_rect view=parent>=0?window_viewport(s,desktop_window_at(&s->scene,parent)->frame):
+            viewport_at(s,s->scene.cursor_x,s->scene.cursor_y);
+        w->frame.x=view.x+32+24*(i%4); w->frame.y=view.y+64+24*(i%4);
+        if(!s->scene.apps) { w->frame.x=view.x+32+40*i;w->frame.y=view.y+64+36*i; }
         memcpy(w->title,p->text,sizeof(p->text)); w->title[sizeof(p->text)]=0;
-        if(!configure(s,i,clamp(p->width,280,s->damage.width-w->frame.x-8<DESK_MAX_WIDTH?
-            s->damage.width-w->frame.x-8:DESK_MAX_WIDTH),
-            clamp(p->height,240,s->damage.height-w->frame.y-(s->scene.apps?125:85)<DESK_MAX_HEIGHT?
-            s->damage.height-w->frame.y-(s->scene.apps?125:85):DESK_MAX_HEIGHT))) {
+        int max_width=clamp(view.x+view.w-w->frame.x-8,280,DESK_MAX_WIDTH);
+        int max_height=clamp(view.y+view.h-w->frame.y-(s->scene.apps?125:85),240,DESK_MAX_HEIGHT);
+        if(!configure(s,i,clamp(p->width,280,max_width),clamp(p->height,240,max_height))) {
             if(managed) { session_child_reply(s,child)->value=DESK_OPEN_MEMORY;forget(s,i); }
             else close_client(s,i);
             return;
         }
         if(parent>=0) {
             struct desk_rect origin=desktop_window_at(&s->scene,parent)->frame;
-            w->frame.x=clamp(origin.x+(origin.w-w->frame.w)/2,0,s->damage.width-w->frame.w);
-            w->frame.y=clamp(origin.y+44,44,s->damage.height-100-w->frame.h);
+            w->frame.x=origin.x+(origin.w-w->frame.w)/2;
+            w->frame.y=origin.y+44;
+        }
+        if(parent>=0 || s->layout.views[0].w) {
+            int right=view.x+view.w-w->frame.w,bottom=view.y+view.h-100-w->frame.h;
+            w->frame.x=right<view.x?view.x:clamp(w->frame.x,view.x,right);
+            w->frame.y=bottom<view.y+44?view.y+44:clamp(w->frame.y,view.y+44,bottom);
         }
         if(managed)session_child_reply(s,child)->value=DESK_OPEN_OK;
         focus(s,i);
@@ -2737,6 +2760,17 @@ static void service(struct session *s) {
         if(c->notice_ack_pending && !c->closing) {
             struct desk_packet p=desk_packet_new(DESK_NOTIFY_ACK);p.serial=c->notice_ack_serial;p.value=c->notice_ack_result;
             if(!client_send(c,&p)) c->notice_ack_pending=0;
+        }
+        /* A drag can change output membership without a configure. Retry only
+         * the latest bounds on backpressure, independently of surface credits. */
+        if(c->report_view && !c->closing && !c->configure) {
+            struct desk_rect r=desktop_window_at(&s->scene,i)->frame;
+            struct desk_output_view view={r.x+1,r.y+44,r.w-2,r.h-45,s->damage.width,s->damage.height};
+            if(memcmp(&view,&c->sent_view,sizeof(view))) {
+                struct desk_packet p=desk_packet_new(DESK_OUTPUT_VIEW);
+                memcpy(p.text,&view,sizeof(view));
+                if(!client_send(c,&p))c->sent_view=view;
+            }
         }
         if(c->display_reply.type && !c->closing && control_send(s,i,&c->display_reply))c->display_reply=(struct desk_packet){0};
         if(c->audio_reply.type && !c->configure && !c->closing &&
@@ -3494,9 +3528,17 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
+    /* Only the staged Home rehearsal has this RAM archive entry. Keep
+     * Home preferences, workspace and the normal Wi-Fi readiness signal. */
+    if (ordinary_home && !strcmp(argv[1],"--home-apps") &&
+        (argc==2 || (argc==3 && !strcmp(argv[2],"--wifi-ready"))) &&
+        !access("/Home-ssd-check",R_OK)) ssd_places=ssd_files=1;
     struct ssd_trial ssd={.files=ssd_files,.places=ssd_places,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
     int ssd_auto=ssd.files || ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
-    int apps=ssd_auto || retina_broker || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
+    /* An explicit startup bundle uses the same validation, launch owner and
+     * window admission as an application selected from the desktop. */
+    const char *startup_bundle=argc==3 && !strcmp(argv[1],"--bundle") && argv[2][0]=='/' ? argv[2] : NULL;
+    int apps=startup_bundle || ssd_auto || retina_broker || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
@@ -3523,7 +3565,8 @@ int main(int argc,char **argv) {
     int stress_volume=audio_io?stress_volume_request():0;
     if(stress_volume<0){ui_puts("audio-io: result=FAIL reason=volume-override\n");return 1;}
     if (gfx_console_mute(1)!=0) return 1;
-    struct session s={.reconnect.saved_only=saved_check,.reconnect.phase=(saved_check || connected_trial)?REJOIN_SECOND:reconnect?REJOIN_FIRST:REJOIN_OFF,.usb_home=usb_home,.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
+    struct session s={.side_by_side=!!(info.flags&GFX_FLAG_SIDE_BY_SIDE),
+        .reconnect.saved_only=saved_check,.reconnect.phase=(saved_check || connected_trial)?REJOIN_SECOND:reconnect?REJOIN_FIRST:REJOIN_OFF,.usb_home=usb_home,.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
         .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
     if(account_home) {
         s.home=account_home;s.account_session=1;
@@ -3710,6 +3753,7 @@ int main(int argc,char **argv) {
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
+    else if(startup_bundle) spawn_app_request(&s,0,"",startup_bundle);
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(air71_keys && !daily_home && !s.scene.notice[0])
@@ -3869,6 +3913,7 @@ int main(int argc,char **argv) {
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
     struct desk_dim_timer dim_timer={0};
     struct desk_panel_trial panel_trial={0};
+    uint64_t next_display_poll=0;
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -3933,6 +3978,14 @@ int main(int argc,char **argv) {
             }
         }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
+        if(fenced_present && (info.flags&GFX_FLAG_LIVE_OUTPUTS) && !s.parked && !s.exiting &&
+           loop_now>=next_display_poll) {
+            /* No forced damage. An unchanged scanout skips copy and transfer. */
+            if((next_display_poll && !s.damage.count && gfx_present()) || !display_refresh(&s)) {
+                ui_puts("deskd: connector refresh failed\n");failed=1;break;
+            }
+            next_display_poll=loop_now+250000;
+        }
         /* An idle desktop still needs a real, checked presentation. */
         if(air62_present && !s.exiting && loop_now-air62_last_frame>=5000000)
             desk_damage_add(&s.damage,(struct desk_rect){0,0,1,1});
@@ -4705,8 +4758,15 @@ int main(int argc,char **argv) {
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
             int previous_x=s.scene.cursor_x, previous_y=s.scene.cursor_y;
-            int x=(int)mouse_position_axis(previous_x,e.dx,e.flags,canvas.width);
-            int y=(int)mouse_position_axis(previous_y,e.dy,e.flags,canvas.height);
+            int x=(int)mouse_position_axis(previous_x+s.gap_x,e.dx,e.flags,canvas.width);
+            int y=(int)mouse_position_axis(previous_y+s.gap_y,e.dy,e.flags,canvas.height);
+            /* Keep relative travel across a gap while drawing the pointer on
+             * the nearest screen. Absolute reports replace the virtual point. */
+            if(s.layout.views[0].w) {
+                int raw_x=x,raw_y=y;
+                desktop_project_point(&s.layout,&x,&y);
+                s.gap_x=raw_x-x;s.gap_y=raw_y-y;
+            }
             /* ABS carries a position, including zero. A stationary absolute
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
@@ -4873,8 +4933,9 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
-                    unsigned mode=desktop_snap_trigger(canvas.width,canvas.height,x,y);struct desk_rect target={0};
-                    if(mode && !desktop_window_placement(canvas.width,canvas.height,drag_restore,mode,&target))mode=0;
+                    struct desk_rect view=viewport_at(&s,x,y);
+                    unsigned mode=desktop_snap_trigger(view.w,view.h,x-view.x,y-view.y);struct desk_rect target={0};
+                    if(mode && !desktop_place_in(view,drag_restore,mode,&target))mode=0;
                     snap_preview(&s,mode,target);
                 }
             }

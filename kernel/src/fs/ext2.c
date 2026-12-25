@@ -56,7 +56,7 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned inspect_mode;
-    bool selected,browsing,desktop;
+    bool selected,browsing,desktop,credential_mount;
     uint64_t selected_bytes;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
@@ -830,32 +830,38 @@ uint64_t ext4_selected_bytes(const char *path) {
     return 0;
 }
 
-static bool selected_access(const char *path) {
-    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++)
-        if(mounts[i].selected && mounts[i].ready && !mounts[i].failed &&
-           !mounts[i].writable && under(path,mounts[i].path)) return true;
+/* Only a clean installed system may supply native credentials. Preserve
+ * the existing access to explicitly selected read-only SSD entries. */
+static bool ext4_local_access(const char *path) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(v->ready && !v->failed && under(path,v->path))
+            return (v->selected && !v->writable) || (v->credential_mount && can_write(v));
+    }
     return false;
 }
 
-static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
+static bool mount_attempt(const char *path,struct block_device *d,enum fs_admission policy,
+                          unsigned kind,bool try_writes) {
     bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
-    if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
-        return false;
-    struct fs_scope scope;
-    if(!fs_scope_enter(&scope)) return false;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(v->device) continue;
         v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
-        v->writable=policy==FS_REQUIRE_WRITE;
+        bool installed=policy==FS_CLEAN || policy==FS_AUTHENTICATED;
+        v->credential_mount=installed && same(path,"/fat");
+        v->writable=installed || policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf;
-        if(ok && ext4) {
-            ok=ext4_geometry(d,v)==FS_MATCH && (!v->has_journal || open_jbd(v,buf));
-        }
-        else if(ok) ok=geometry(d,v,buf,ext3)==FS_MATCH && (!ext3 || open_jbd(v,buf));
+        if(ok) ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,ext3))==FS_MATCH;
+        /* No automatic replay or orphan cleanup at boot or discovery.
+         * Only removable discovery may retry with read-only admission. */
+        if(ok && (installed || policy==FS_REMOVABLE) && v->writable &&
+           (v->pending || v->recover || v->orphan_head || v->orphan_present)) ok=false;
+        if(ok && (ext3 || (ext4 && v->has_journal))) ok=open_jbd(v,buf);
+        if(ok && installed && (v->pending || v->fc_active)) ok=false;
         if(ok && v->recover) {
             free_groups(v);v->mapped=0;v->pending=true;
             ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
@@ -879,6 +885,20 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
         if(!ok) discard(v);
         break;
     }
+    return ok;
+}
+
+static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
+    bool installed=kind==SRV_MOUNT_EXT4 && (policy==FS_CLEAN || policy==FS_AUTHENTICATED);
+    if((!installed && policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) ||
+       length(path)>=sizeof mounts[0].path)
+        return false;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    bool automatic=policy==FS_REMOVABLE && d->write;
+    bool ok=mount_attempt(path,d,policy,kind,automatic);
+    if(!ok && automatic && block_device_online(d))
+        ok=mount_attempt(path,d,policy,kind,false);
     fs_scope_leave(&scope);
     return ok;
 }
@@ -942,22 +962,22 @@ static bool stat_classic(const char *path,struct fs_info *info) {
     return false;
 }
 const struct fs_driver ext2_driver={
-    .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
+    .name="ext2",.removable_writes=true,.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
     .volume=describe_ext2,.probe=probe,.mount=mount_ext2,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
     .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
 const struct fs_driver ext3_driver={
-    .name="ext3",.filesystem=SRV_MOUNT_EXT3,.slots=SRV_MOUNT_VOLUME_MAX,
+    .name="ext3",.removable_writes=true,.filesystem=SRV_MOUNT_EXT3,.slots=SRV_MOUNT_VOLUME_MAX,
     .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
     .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
 const struct fs_driver ext4_driver={
-    .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
-    .local_access=selected_access,
+    .name="ext4",.removable_writes=true,.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
+    .local_access=ext4_local_access,
     .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
     .write=write_ext2,.mkdir=mkdir_ext2,.hardlink=hardlink_ext,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true

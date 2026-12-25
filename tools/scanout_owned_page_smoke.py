@@ -48,6 +48,7 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument('--blitter', action='store_true', help='Run the Broadwell command driver fixture')
+    fixture.add_argument('--external-dp', action='store_true', help='Run the external DisplayPort model')
     fixture.add_argument('--takeover', nargs='+', metavar='CASE', help='Run the Broadwell display takeover fixture')
     fixture.add_argument('--presentation', action='store_true', help='Run the pinned CPU staging fixtures')
     args = parser.parse_args()
@@ -82,6 +83,9 @@ def main():
         cases = [(mode, f'PASS {mode}') for mode in args.takeover]
     log_name = {'blitter': 'blitter-serial.log', 'edptakeover': 'takeover-serial.log'}.get(program, 'serial.log')
     commands = [(program, mode, expected) for mode, expected in cases]
+    if args.external_dp:
+        commands = [('bdwdp', '', 'PASS Broadwell external DisplayPort model')]
+        log_name = 'external-dp-serial.log'
     if args.presentation:
         commands = [
             ('presentstage', '', 'display-present: PASS VirtIO lease, private fixed-mode staging, pinned owner, recovery and quarantine'),

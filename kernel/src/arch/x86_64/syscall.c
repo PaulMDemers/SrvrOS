@@ -41,6 +41,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_present.h>
+#include <srvros/display_layout.h>
 #include <srvros/display_access.h>
 #include <srvros/display_profile.h>
 #include <srvros/gui.h>
@@ -137,6 +138,7 @@ struct syscall_gfx_info {
     uint64_t scale_den;
     uint64_t accel_backend;
     uint64_t reserved;
+    struct srv_display_layout layout;
 };
 
 struct syscall_mouse_event {
@@ -1942,16 +1944,19 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
 }
 
 static int64_t syscall_mount_snapshot(struct srv_mount_snapshot *out, uint64_t size) {
-    /* Old callers supply the original nine-entry prefix. Never copy a
-     * truncated list or report a count larger than the caller's array. */
-    bool legacy = size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V1_MAX]);
-    if (!legacy && size != sizeof(*out)) return SRV_ERR_INVAL;
+    /* Older callers supply a shorter array with the same entry layout. */
+    unsigned version=SRV_MOUNT_SNAPSHOT_VERSION, capacity=SRV_MOUNT_SNAPSHOT_MAX;
+    if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V1_MAX])) {
+        version=1; capacity=SRV_MOUNT_SNAPSHOT_V1_MAX;
+    } else if (size == offsetof(struct srv_mount_snapshot, entries[SRV_MOUNT_SNAPSHOT_V2_MAX])) {
+        version=2; capacity=SRV_MOUNT_SNAPSHOT_V2_MAX;
+    } else if (size != sizeof(*out)) return SRV_ERR_INVAL;
     if (!user_buffer_ok(out, size, true)) return SRV_ERR_FAULT;
-    struct srv_mount_snapshot snapshot = {.version = legacy ? 1u : SRV_MOUNT_SNAPSHOT_VERSION};
+    struct srv_mount_snapshot snapshot = {.version = version};
     struct process_credentials credentials = process_get_credentials(process_current());
     int64_t result = fs_mount_snapshot(&snapshot, credentials.uid, credentials.gid);
     if (result < 0) return result;
-    if (legacy && snapshot.count > SRV_MOUNT_SNAPSHOT_V1_MAX) return SRV_ERR_OVERFLOW;
+    if (snapshot.count > capacity) return SRV_ERR_OVERFLOW;
     uint64_t irq = irq_save();
     bool copied = user_buffer_ok(out, size, true) && copy_to_user(out, &snapshot, size);
     irq_restore(irq);
@@ -2895,6 +2900,14 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0) |
         (display_present_pro112_desktop() ? 0x80ull : 0);
+    if (display_present_viewports(&copy.layout)) {
+        copy.flags |= 0x400ull;
+        /* Preserve the old two-equal-halves hint only for that geometry. */
+        const struct srv_display_rect *r = copy.layout.outputs;
+        if (r[0].width && !r[0].x && !r[0].y && r[1].x == r[0].width && !r[1].y &&
+            r[0].width == r[1].width && 2ull * r[0].width == copy.width &&
+            r[0].height == copy.height && r[1].height == copy.height) copy.flags |= 0x200ull;
+    }
 #ifdef SRVROS_PRO121_HOME_SCAN
     if(pro121_home_hints() && !(copy.flags&0xf0ull))copy.flags|=0x100ull;
 #endif

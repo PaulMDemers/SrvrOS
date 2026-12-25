@@ -113,7 +113,7 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
     serial, console = socket.socketpair()
     with serial, console:
         cmd = [args.qemu, "-M", "q35", "-m", memory, "-cdrom", args.iso,
-               "-boot", "d", "-display", "none", "-monitor", "none", "-no-reboot",
+               "-boot", "d", "-display", getattr(args, "display", "none"), "-monitor", "none", "-no-reboot",
                "-chardev", f"socket,id=console,fd={console.fileno()}",
                "-serial", "chardev:console",
                "-qmp", f"unix:{monitor},server=on,wait=off",
@@ -233,11 +233,11 @@ def forward_port(app, qmp, marker, *, expected_port=None):
     return expose_port(qmp, int(match[1]))
 
 
-def expose_port(qmp, guest_port):
-    # Forward only after Node reports that the guest listener is ready.
-    with socket.socket() as reserve:
-        reserve.bind((LOCAL, 0))
-        port = reserve.getsockname()[1]
+def expose_port(qmp, guest_port, port=None):
+    if port is None:
+        with socket.socket() as reserve:
+            reserve.bind((LOCAL, 0))
+            port = reserve.getsockname()[1]
     forward = f"hostfwd_add lan tcp:{LOCAL}:{port}-10.0.2.15:{guest_port}"
     error = qmp.call("human-monitor-command", {"command-line": forward})
     if error:

@@ -32,7 +32,7 @@ struct intel_capture_sample {
     uint32_t reads;
 };
 enum intel_air71_recipe {
-    AIR71_NONE, AIR71_DISPLAY, AIR71_BACKING, AIR71_SHADOW, AIR71_DMA, AIR71_WINDOW, AIR71_HANDOFF, AIR71_GT_PREFLIGHT, AIR71_FIRMWARE, AIR71_WAKE, AIR71_ENGINES, AIR71_BLITTER, AIR71_HDA, AIR71_HDA_OWNER, AIR71_HDA_LEASE, AIR71_READERS, AIR71_COMPLETION, AIR71_RESET_READY, AIR71_SHUTDOWN, AIR71_BCS_RESET, AIR71_TAKEOVER, AIR71_PREPARE, AIR71_REQUESTER, AIR71_HELD, AIR71_RING_ENTRY, AIR71_HELD_RESET, AIR71_INTERVAL, AIR71_REHOLD, AIR71_JOINT, AIR71_GPU_HOLD, AIR71_EFI, AIR71_EFI_WAKE, AIR71_EFI_RING, AIR71_EFI_SCANOUT
+    AIR71_NONE, AIR71_DISPLAY, AIR71_BACKING, AIR71_SHADOW, AIR71_DMA, AIR71_WINDOW, AIR71_HANDOFF, AIR71_GT_PREFLIGHT, AIR71_FIRMWARE, AIR71_WAKE, AIR71_ENGINES, AIR71_BLITTER, AIR71_HDA, AIR71_HDA_OWNER, AIR71_HDA_LEASE, AIR71_READERS, AIR71_COMPLETION, AIR71_RESET_READY, AIR71_SHUTDOWN, AIR71_BCS_RESET, AIR71_TAKEOVER, AIR71_PREPARE, AIR71_REQUESTER, AIR71_HELD, AIR71_RING_ENTRY, AIR71_HELD_RESET, AIR71_INTERVAL, AIR71_REHOLD, AIR71_JOINT, AIR71_GPU_HOLD, AIR71_EFI, AIR71_EFI_WAKE, AIR71_EFI_RING, AIR71_EFI_SCANOUT, AIR71_HPD
 };
 struct intel_capture_result {
     enum intel_capture_status status;
@@ -43,6 +43,13 @@ struct intel_capture_result {
     uint32_t active_planes, linear_relation, mapped, retained;
     enum intel_air71_recipe air71_recipe;
 };
+/* A firmware-programmed Broadwell route, not a cable-presence signal. */
+struct intel_display_route {
+    unsigned port, pipe, source_width, source_height;
+    const char *link;
+};
+bool intel_display_route(const struct intel_capture_result *, unsigned transcoder,
+                         struct intel_display_route *);
 struct intel_capture_io {
     void *ctx;
     bool (*identity)(void *, struct intel_capture_identity *);
@@ -55,6 +62,22 @@ extern const uint32_t intel_capture_pages[INTEL_CAPTURE_PAGES];
 extern const uint32_t intel_capture_pipe_offsets[INTEL_CAPTURE_PIPE_WORDS];
 extern const uint32_t intel_capture_trans_offsets[INTEL_CAPTURE_TRANS_WORDS];
 bool intel_capture_offset_allowed(uint32_t offset);
+/* Isolated Lynx/Wildcat Point south-display live status observation.
+ * Slot zero is reused only after the ordinary capture mappings retire. */
+#define INTEL_HPD_SDEISR 0xc4000u
+#define INTEL_HPD_SAMPLES 101u
+struct intel_hpd_watch {
+    enum intel_capture_status status;
+    uint32_t count, retained;
+    uint8_t levels[INTEL_HPD_SAMPLES]; /* B, C, D in bits 0, 1, 2 */
+    uint32_t elapsed_us[INTEL_HPD_SAMPLES];
+};
+/* Revalidate a retired Air7,1 observation. This supplies no ownership. */
+bool intel_hpd_capture_matches(const struct intel_capture_result *,
+                               const struct intel_capture_identity *);
+void intel_hpd_observe(struct intel_hpd_watch *, const struct intel_capture_result *,
+                       const struct intel_capture_io *);
+
 bool intel_display_capture(struct intel_capture_result *, const struct intel_capture_fb *,
                            const struct intel_capture_io *);
 /* Only the exact read-only v1 profiles may observe Air7,1. */

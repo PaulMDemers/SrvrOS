@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Run the private Wayland bridge in a disposable native desktop guest."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from PIL import Image
+from desktop_foundation_smoke import QMP
+from displayd_frame_smoke import choose_port, connect_serial, stop_process
+from displayd_resolution_smoke import build_iso
+from exfat_test_image import ExfatFixture
+from pack_runtime_elf import runtime_elf
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / 'build/review/wayland'
+BUILD = ROOT / 'build/wayland'
+QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
+
+
+def check_retirements(output, expected=3):
+    # Serial writes are preemptible. Only splice out complete, recognized
+    # client messages interrupting a retirement line. Keep the required
+    # deskd text, exact PID and ordering checks even for split records.
+    message = rb'(?:wayland: child reaped status=0|(?:app-timing|app-phase-sched|text-runtime): [^\r\n]{1,512})\r?\n'
+    records = re.sub(rb'(deskd: retir[^\r\n]{0,24}?)(?:' + message + rb'){1,8}', rb'\1', output)
+    retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
+    exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
+    if len(exits) != expected or len(set(exits)) != expected or retired != exits:
+        raise RuntimeError('Missing compositor retirement or clean process exit')
+
+
+def compile_guests(tmp, qt=False):
+    cc = ROOT / 'ports/srvros/webkit/cc'
+    lib = BUILD / 'lib'
+    native = ROOT / 'build/userspace'
+    fonts = ROOT / 'build/fonts'
+    for unit in ('outputs', 'runtime'):
+        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
+                        '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
+    for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
+                            ('demo', 'userspace/wayland/demo.c', 'client'),
+                            ('wlkeys', 'tools/test_wayland_keyboard.c', None),
+                            ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
+        obj = tmp / f'{name}.o'
+        flags = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt and name == 'bridge' else []
+        subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
+                        *flags, '-c', ROOT / src, '-o', obj], check=True)
+        libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
+        if name == 'invalid':
+            libs.append(tmp / 'runtime.o')
+        if name in ('demo', 'wlkeys'):
+            libs.append(lib / 'libxkbcommon.a')
+        if name == 'demo':
+            text = tmp / 'text.o'
+            subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{fonts / "include"}',
+                            '-c', ROOT / 'userspace/wayland/text.c', '-o', text], check=True)
+            libs.append(text)
+            libs.extend(fonts / 'lib' / f'lib{dep}.a'
+                        for dep in ('fontconfig', 'expat', 'freetype', 'harfbuzz'))
+        if side == 'server':
+            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o'])
+            libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
+        subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
+
+
+def check_image(name, sky, lake, scale=1):
+    with Image.open(OUT / f'{name}.ppm') as image:
+        image.save(OUT / f'{name}.png')
+        colors = {rgb: n for n, rgb in image.getcolors(1280 * 800)}
+        if colors.get(sky, 0) < 65000 * scale or colors.get(lake, 0) < 26000 * scale:
+            raise RuntimeError(f'Unexpected {name} framebuffer')
+
+
+def check_text(name):
+    # Interior of the sky in the two fixed QEMU window layouts. Exclude the
+    # native title bar, mountains and moon. Stars alone use only two colors.
+    enlarged = name == 'resized'
+    left, top, scale = (9, 96, 1.94) if enlarged else (33, 108, 1)
+    with Image.open(OUT / f'{name}.ppm') as image:
+        def region(x, y, w, h):
+            return image.crop((left + int(x * scale), top + int(y * scale),
+                               left + int((x + w) * scale), top + int((y + h) * scale)))
+
+        label = region(16, 13, 154, 22)
+        title = region(16, 37, 245, 38)
+        greeting = region(16, 75, 110, 24)
+        ink = (18, 32, 61) if name == 'day' else (231, 255, 255)
+        for part, crop, minimum in [('label', label, 0), ('title', title, 500), ('Arabic', greeting, 40)]:
+            colors = {rgb: n for n, rgb in crop.getcolors(crop.width * crop.height)}
+            if len(colors) < 60 or colors.get(ink, 0) < minimum * scale * scale:
+                raise RuntimeError(f'Missing antialiased {part} in {name}')
+        return title.tobytes()
+
+
+def bundle(tmp, name, program):
+    app = tmp / f'{name}.app'
+    binary = app / 'Contents/bin/bridge'
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
+    binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
+    if program in ('demo', QT_CLIENT):
+        resources = app / 'Contents/resources'
+        resources.mkdir()
+        for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
+            shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
+        (resources / 'NOTICE.txt').write_text(
+            'This software is based in part on the work of the FreeType Team.\n')
+        for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
+            shutil.copyfile(license_file, resources / license_file.name)
+    (app / 'Contents/manifest.json').write_text(json.dumps({
+        'format': 1, 'id': f'srvros.{name.lower()}', 'name': name, 'version': '1.0.0',
+        'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
+    }))
+    return f'--bundle={app}'
+
+
+def check_qt_frame(name):
+    # The guest opens a 480x320 surface at (33, 108). Check ink in the
+    # heading and button, and the white background of the empty line edit.
+    with Image.open(OUT / f'{name}.ppm') as image:
+        image.save(OUT / f'{name}.png')
+        gray = image.convert('L')
+        heading = gray.crop((65, 180, 300, 222))
+        button = gray.crop((225, 316, 320, 342))
+        field = gray.crop((250, 267, 455, 290))
+        if (sum(heading.histogram()[:100]) < 1200 or sum(button.histogram()[:100]) < 80
+                or sum(field.histogram()[250:]) < 4000):
+            raise RuntimeError(f'Missing Qt widgets in {name}')
+        # Keep the pointer and blinking insertion caret outside the samples.
+        title = gray.crop((48, 75, 220, 95))
+        text = gray.crop((80, 266, 226, 291))
+        return title.tobytes(), heading.tobytes(), text.tobytes()
+
+
+def disk(tmp, qt=False):
+    programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
+    subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
+                    # Both clients and the Qt runtime exceed the compact disk size.
+                    *([bundle(tmp, 'HelloQt', QT_CLIENT)] if qt else ['--compact-desktop']),
+                    bundle(tmp, 'Wayland', 'demo'), bundle(tmp, 'Weston', 'weston-simple-shm'),
+                    '--bundle=build/app-bundles/Text.app',
+                    f'wlkeys={BUILD / "wlkeys"}',
+                    f'wlbridge={BUILD / "bridge"}', f'wlbad={BUILD / "invalid"}',
+                    *(f'{p}=build/userspace/{p}.elf' for p in programs)],
+                   cwd=ROOT, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
+    parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
+    parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
+    parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
+    args = parser.parse_args()
+    if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
+        os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
+                                       sys.executable, *sys.argv])
+    if args.qt and not QT_CLIENT.is_file():
+        parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
+    if args.save_demo and args.save_demo.exists():
+        parser.error(f'{args.save_demo} already exists')
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
+        tmp = Path(work)
+        compile_guests(tmp, args.qt)
+        disk(tmp, args.qt)
+        if args.save_demo:
+            shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
+        iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
+                        cmdline='srvros.virtio-gpu=extend' if args.extend else None)
+        port = choose_port(30001, 38000)
+        cmd = ['qemu-system-x86_64', '-M', 'q35', '-m', '512M', '-cdrom', str(iso), '-boot', 'd',
+               '-drive', f'if=none,id=disk,file={tmp/"disk.exfat"},format=raw',
+               '-device', 'ich9-ahci,id=ahci', '-device', 'ide-hd,drive=disk,bus=ahci.0',
+               '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+               '-serial', f'tcp:127.0.0.1:{port},server=on,wait=off',
+               '-qmp', f'unix:{tmp/"qmp"},server=on,wait=off', '-display', 'none',
+               '-monitor', 'none', '-no-reboot']
+        if args.extend:
+            cmd[cmd.index('-display') + 1] = 'dbus'
+            cmd.extend(['-vga', 'none', '-device', 'virtio-vga,id=vgpu,max_outputs=2'])
+        if os.access('/dev/kvm', os.W_OK):
+            cmd.extend(['-accel', 'kvm', '-cpu', 'host'])
+        with (OUT / 'qemu.log').open('wb') as errors:
+            process = subprocess.Popen(cmd, stdout=errors, stderr=errors)
+            qmp = serial = None
+            try:
+                serial = connect_serial(port, 20)
+                serial.settimeout(.2)
+                qmp = QMP(tmp / 'qmp')
+                output = b''
+                consumed = 0
+
+                def wait(marker, timeout=25):
+                    nonlocal output, consumed
+                    start = time.monotonic()
+                    while marker not in output[consumed:]:
+                        elapsed = time.monotonic() - start
+                        if not consumed:
+                            qmp.boot_if_menu_stalled(output, elapsed)
+                        if elapsed > timeout or process.poll() is not None:
+                            raise RuntimeError(f'Missing {marker!r}')
+                        try:
+                            chunk = serial.recv(16384)
+                        except socket.timeout:
+                            continue
+                        if not chunk:
+                            raise RuntimeError('Serial disconnected')
+                        output += chunk
+                        (OUT / 'serial.log').write_bytes(output)
+                        failures = (b'FAIL', b'exception:', b'bridge failed', b'launch-failed',
+                                    b'retirement failed', b'reason=surface-copy', b'kernel panic')
+                        if any(s in output.rsplit(b'\n', 1)[0] for s in failures):
+                            raise RuntimeError('Guest failure')
+                    consumed = output.index(marker, consumed) + len(marker)
+
+                def shot(name):
+                    time.sleep(.35)
+                    qmp.call('screendump', {'filename': str(OUT / f'{name}.ppm')})
+
+                def exit_desktop():
+                    key('ctrl-alt-esc')
+                    wait(b'deskd: exited')
+                    wait(b'run: pid=')
+                    wait(b'exited status=0')
+                    wait(b'srv> ')
+
+                def key(keys):
+                    qmp.call('human-monitor-command', {'command-line': f'sendkey {keys}'})
+                    time.sleep(.3)
+
+                wait(b'srv> ', 100)
+                serial.sendall(b'run /fat/bin/wlkeys\n')
+                wait(b'wlkeys: PASS 85 keys, modifiers and focus reset')
+                wait(b'exited status=0')
+                wait(b'srv> ')
+                serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
+                wait(b'wlcheck: output v1 and v4 SRV-1 1280x800 scale 1')
+                wait(b'wlcheck: owner-only runtime verified')
+                wait(b'wlcheck: left interrupted runtime for next bridge')
+                wait(b'wlcheck: rejected short stride')
+                wait(b'wayland: child reaped status=0')
+                wait(b'run: pid=')
+                wait(b'exited status=0')
+                wait(b'srv> ')
+                serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
+                wait(b'wldemo: fonts ready, ffi and RTL shaping passed')
+                wait(b'wldemo: XKB ready')
+                wait(b'wldemo: keyboard enter')
+                wait(b'wldemo: frame 480x320 night=0 released=1')
+                shot('day')
+                check_image('day', (245, 141, 101), (39, 135, 154))
+                check_text('day')
+                qmp.mouse(154, 145)
+                qmp.mouse(0, 0, 1)
+                qmp.mouse(0, 0, 0)
+                wait(b'night=1 released=1')
+                shot('night')
+                check_image('night', (18, 32, 61), (22, 66, 88))
+
+                original = check_text('night')
+
+                def shortcut(letter, shift, caps, night):
+                    key(('shift-' if shift else '') + letter)
+                    upper = shift ^ caps
+                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps}'.encode())
+                    wait(f'night={night} released=1'.encode())
+
+                shortcut('d', 1, 0, 0)
+                shortcut('n', 0, 0, 1)
+                key('caps_lock')
+                shortcut('d', 0, 1, 0)
+                shortcut('n', 1, 1, 1)
+                key('caps_lock')
+                # Exercise the client-side text field, Ctrl+U, Backspace and punctuation.
+                key('ret')
+                key('x')
+                key('ctrl-u')
+                for character in 'Moon Lake':
+                    qmp.key('spc' if character == ' ' else character.lower(), character.isupper())
+                key('x')
+                key('backspace')
+                key('shift-1')
+                key('ret')
+                wait(b'wldemo: title updated length=10')
+                wait(b'night=1 released=1')
+                shot('keyboard')
+                check_image('keyboard', (18, 32, 61), (22, 66, 88))
+                edited = check_text('keyboard')
+                if sum(a != b for a, b in zip(original, edited)) < 1500:
+                    raise RuntimeError('Edited title did not repaint inside the client')
+                # Launch native Text from the dock while the Wayland surface is mapped.
+                qmp.mouse(490 - 178, 750 - 201)
+                qmp.mouse(0, 0, 1)
+                qmp.mouse(0, 0, 0)
+                wait(b'desktools: starting role=text')
+                wait(b'text-runtime: admitted window=1')
+                key('meta_l-alt-right')
+                shot('together')
+                check_image('together', (18, 32, 61), (22, 66, 88))
+                key('ctrl-q')
+                wait(b'deskd: child-exit')
+                if b'wldemo: keyboard leave' not in output:
+                    raise RuntimeError('No keyboard focus loss when Text opened')
+                shortcut('d', 0, 0, 0)
+                shortcut('n', 0, 0, 1)
+                key('meta_l-alt-down')
+                wait(b'wldemo: frame 1262x623 night=1 released=1')
+                shot('resized')
+                check_image('resized', (18, 32, 61), (22, 66, 88), 4)
+                check_text('resized')
+                key('meta_l-w')
+                wait(b'wldemo: closed')
+                wait(b'wayland: child reaped status=0')
+                wait(b'deskd: child-exit')
+                exit_desktop()
+                # Text starts writing timing records while deskd is still
+                # logging its open. Check both launches and each window's
+                # admission independently of an interleaved second open line.
+                launched = re.findall(rb'desktop-launch: app=\d+ pid=(\d+) ', output)
+                opened = re.findall(rb'deskd: opened pid=(\d+) window=0 ', output)
+                adopted = re.findall(rb'app-timing: pid=(\d+) role=2 window=1 stage=canvas-adopt edge=end', output)
+                exited = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', output)
+                if (len(launched) != 2 or len(set(launched)) != 2 or opened != launched[:1]
+                        or launched[1] not in adopted or exited != launched[::-1]):
+                    raise RuntimeError('Missing independent native window lifetimes')
+
+                serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Weston.app\n')
+                wait(b'wayland: eight frames submitted')
+                shot('weston')
+                shot('weston-next')
+                with Image.open(OUT / 'weston.ppm') as first, Image.open(OUT / 'weston-next.ppm') as second:
+                    first.save(OUT / 'weston.png')
+                    # Compare the interior of the window, excluding title, cursor and clock.
+                    box = (65, 140, 475, 385)
+                    a, b = first.crop(box), second.crop(box)
+                    if sum(x != y for x, y in zip(a.tobytes(), b.tobytes())) < 50000:
+                        raise RuntimeError('Weston frames did not change')
+                key('esc')
+                wait(b'simple-shm exiting')
+                wait(b'wayland: child reaped status=0')
+                wait(b'deskd: child-exit')
+                wait(b'status=0 ')
+                exit_desktop()
+                check_retirements(output)
+
+                if args.qt:
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/HelloQt.app\n')
+                    wait(b'deskd: opened pid=')
+                    wait(b'wayland: eight frames submitted')
+                    shot('qt-widgets')
+                    initial = check_qt_frame('qt-widgets')
+
+                    def greeting(name, expected, previous):
+                        # Check the actual xdg_toplevel title, then wait for
+                        # the desktop to present the matching frame.
+                        wait(b'wayland-test: title=[' + expected + b']', 8)
+                        deadline = time.monotonic() + 8
+                        while time.monotonic() < deadline:
+                            shot(name)
+                            current = check_qt_frame(name)
+                            # Require a repaint in the title, heading and line edit.
+                            if all(sum(a != b for a, b in zip(old, new)) >= 100
+                                   for old, new in zip(previous, current)):
+                                return current
+                        raise RuntimeError(f'Missing Qt greeting repaint in {name}')
+
+                    # Exercise the guest's Wayland keymap, not host text injection.
+                    for code in ('shift-q', 't', 'spc', 'caps_lock', 'w', 'caps_lock',
+                                 'i', 'd', 'g', 'e', 't', 'x', 'backspace', 's', 'shift-1', 'ret'):
+                        key(code)
+                    typed = greeting('qt-typed', b'Hello, Qt Widgets!', initial)
+                    key('ctrl-a')
+                    key('backspace')
+                    # Initial desktop pointer is at (24, 56).
+                    qmp.mouse(156, 274)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    greeting('qt-clicked', b'Hello, SrvrOS', typed)
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    wait(b'status=0 ')
+                    exit_desktop()
+                    check_retirements(output, expected=4)
+                    if any(warning in output for warning in (
+                            b'creating placeholder screen', b'QStandardPaths: wrong permissions',
+                            b'XDG_RUNTIME_DIR not set', b'QWaylandShmBuffer: failed')):
+                        raise RuntimeError('Invalid Qt output or runtime directory')
+                if args.extend:
+                    def plug(on):
+                        geometry = ['310', '190', '640', '0', '640', '800'] if on else ['0'] * 6
+                        subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.qemu',
+                                        '--object-path', '/org/qemu/Display1/Console_1',
+                                        '--method', 'org.qemu.Display1.Console.SetUIInfo',
+                                        *geometry], check=True, timeout=5, stdout=subprocess.DEVNULL)
+
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
+                    wait(b'wldemo: output SRV-1 at 0,0 1280x800')
+                    wait(b'wldemo: entered SRV-1')
+                    plug(True)
+                    wait(b'wldemo: output SRV-2 at 640,0 640x800')
+                    # Keep the same surface size while crossing one edge at a time.
+                    qmp.mouse(156, 24)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(250, 0, 1)
+                    wait(b'wldemo: entered SRV-2')
+                    qmp.mouse(420, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wldemo: left SRV-1')
+                    plug(False)
+                    wait(b'wldemo: left SRV-2')
+                    wait(b'wldemo: removed SRV-2')
+                    plug(True)
+                    wait(b'wldemo: output SRV-2 at 640,0 640x800')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    check_retirements(output, expected=5 if args.qt else 4)
+            except Exception:
+                if qmp and process.poll() is None:
+                    shot('failure')
+                raise
+            finally:
+                if serial:
+                    serial.close()
+                if qmp:
+                    qmp.stream.close()
+                    qmp.sock.close()
+                stop_process(process)
+        volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
+        if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):
+            raise RuntimeError('Leaked runtime directory or pool file')
+        if args.save_demo:
+            args.save_demo.mkdir()
+            shutil.copyfile(tmp / 'pristine.exfat', args.save_demo / 'disk.exfat')
+            shutil.copyfile(iso, args.save_demo / 'srvros.iso')
+    print(f'Wayland desktop smoke passed. Evidence in {OUT}')
+
+
+if __name__ == '__main__':
+    main()
