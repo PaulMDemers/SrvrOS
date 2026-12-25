@@ -811,13 +811,15 @@ def main():
                     return
                 work = boot.AIR61_WORK_RE.fullmatch(manifest["config_version"])
                 air62 = boot.AIR62_SSD_RE.fullmatch(manifest["config_version"])
-                if air62 or work or boot.AIR61_SSD_RE.fullmatch(manifest["config_version"]):
-                    marker = ("air61-scratch: REFUSED platform or invalid profile" if work else
+                air72 = boot.AIR72_SSD_RE.fullmatch(manifest["config_version"])
+                if air72 or air62 or work or boot.AIR61_SSD_RE.fullmatch(manifest["config_version"]):
+                    marker = ("air72-check: REFUSED platform or invalid profile" if air72 else
+                              "air61-scratch: REFUSED platform or invalid profile" if work else
                               "air62-ssd: REFUSED platform or invalid profile; restart manually" if air62 else
                               "air61-ssd: REFUSED platform or invalid profile; restart manually")
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "SRVROS_GRUB_CHAINLOAD_TEST" in text and not has_fatal_exception(text)
-                    assert not any(s in text for s in ("ahci: abar=", "air62-ssd-sample:", "air62-ssd-controller:",
+                    assert not any(s in text for s in ("ahci: abar=", "air72-ssd:", "air72-check: release=", "air62-ssd-sample:", "air62-ssd-controller:",
                                                        "air62-ssd-mounted:", "air62-ssd-vfs:", "air62-ssd-mount:", "air62-ssd-file:", "air62-ssd-ext4:",
                                                        "air62-ssd-parent:", "air62-ssd-map:",
                                                        "air62-ssd-regular:", "air62-ssd-files:", "air62-ssd-file-io:",
@@ -829,7 +831,7 @@ def main():
                                   manifest_sha256=boot.digest(source/"manifest.json"),
                                   foreign_platform_refused=True, native_acceptance=False)
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
-                    print(f"Air6 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
+                    print(f"Air SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
                 apps_trial = "-pro112-apps-" in manifest["config_version"]
                 interactive = "-pro112-interactive-" in manifest["config_version"]

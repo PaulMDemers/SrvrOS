@@ -1385,6 +1385,66 @@ static void verified_write_contract(void) {
 }
 #endif
 
+static void air72_contract(void) {
+    struct pci_device p = {.class_code=1, .subclass=6, .prog_if=1, .bus=4,
+                           .revision=1, .vendor_id=0x144d, .device_id=0xa801};
+    assert(air72_controller(&p));
+    p.bus++;
+    assert(!air72_controller(&p));
+    p.bus--;
+    p.device_id++;
+    assert(!air72_controller(&p));
+    uint8_t id[512]={0};
+    make_air61_identify(id);
+    assert(!air72_identify(id));
+    const char name[]="APPLE SSD SM0256G";
+    for (unsigned i=0; i<sizeof(name)-1; i++) id[54+(i^1)]=name[i];
+    for (unsigned i=0; i<8; i++) id[200+i]=AIR72_SECTORS>>(8*i);
+    id[212]=3;
+    id[213]=0x60;
+    assert(air72_identify(id) && !air61_identify(id));
+    id[212]++;
+    assert(!air72_identify(id));
+    id[212]--;
+    id[200]++;
+    assert(!air72_identify(id));
+
+    struct ahci_disk d={.air72=AIR72_IDENTIFY, .air62_read_only=true, .probe_partition=true,
+                        .air62_view=AIR62_EXT4_LAZY, .window={AIR72_ROOT,AIR72_ROOT_SECTORS,8}};
+    assert(air72_allowed(&d,ATA_CMD_IDENTIFY,0,0,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,0,1,false));
+    d.air72=AIR72_GPT;
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,33,1,false));
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_SECTORS-33,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,34,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_SECTORS,1,false));
+    assert(!smart_allowed(&d,0,1,false));
+    d.health.pending=SMART_READ_DATA;
+    assert(!smart_allowed(&d,0,1,false));
+    d.air72=AIR72_SMART;
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,0,1,false));
+    assert(smart_allowed(&d,0,1,false) && !smart_allowed(&d,0,1,true));
+    d.air72=AIR72_ROOT_READ;
+    assert(!smart_allowed(&d,0,1,false));
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,false));
+    uint64_t end=AIR72_ROOT+AIR72_ROOT_SECTORS;
+    assert(air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end-8,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,end-1,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT-8,8,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,1,false));
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,true));
+    for (d.air72=AIR72_IDENTIFY; d.air72<=AIR72_CLOSED; d.air72++) {
+        assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT,8,true));
+        assert(!air72_allowed(&d,ATA_CMD_WRITE_DMA_EXT,AIR72_ROOT,8,false));
+        assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+        assert(!air72_allowed(&d,ATA_CMD_FLUSH_CACHE,0,0,false));
+    }
+    d.air72=AIR72_CLOSED;
+    assert(!air72_allowed(&d,ATA_CMD_READ_DMA_EXT,AIR72_ROOT,8,false));
+    puts("air72-ssd: PASS Samsung ID, geometry, GPT and partition bounds, SMART, write and flush refusal");
+}
+
 int main(void) {
 #ifdef SRVROS_AHCI_QEMU_VERIFY
     verified_write_contract();
@@ -1395,6 +1455,7 @@ int main(void) {
     air61_partition_contract();
     air61_scratch_contract();
     air61_work_contract();
+    air72_contract();
     air62_raw_contract();
     air62_stop_contract();
     air62_shutdown_timing();

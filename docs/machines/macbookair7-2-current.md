@@ -3,6 +3,115 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 read-only internal SSD
+
+Branch `device/macbookair7-2/ssd-readonly` uses base `505f425fc`,
+Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+[RAM console commands](../disk-installation.md#macbookair72-read-only-ubuntu-volume)
+provide opt-in read-only browsing.
+
+**Physical Home browsing passed** on the reference 2017 Air with
+release `367438c28a18baab` built from this base plus local changes.
+The automated BCM4360 Home session mounted the Ubuntu partition at
+`/ssd` read-only. Files selected **Internal SSD**, showed 256 entries
+on each of the first two pages of `/ssd/usr/share/doc`, went back and
+opened `common-licenses/LGPL`. Text read 7,652 bytes. Both clients
+exited cleanly.
+
+SMART reported OK. The controller recorded 1,296 reads totaling
+5,308,416 bytes with zero errors and a maximum latency of 10,239 µs.
+Home unmounted the SSD and stopped AHCI before saving the exit log.
+The EFI trace matched the armed release and nonce. Ubuntu returned with
+a new boot ID, no pending one-shot and verified fallback `ae7b5048c0683033`.
+The three archived logs matched the sole new USB session byte for byte.
+The two xHCI descriptor failures on slots 3 and 4 recurred. Both storage
+devices were discovered. This run exercised automated navigation and
+reads only. Write counters and full image comparisons were checked in QEMU.
+
+**Normal use.** Ordinary BCM4360
+and offline RAM Home check the matched Samsung volume before launching
+desktop clients. Files shows **Internal SSD** for a successful read-only
+mount. USB remains the Home workspace. An ordinary refusal allows Home
+to run without the SSD. Closing Home retires the port after clients
+exit. The driver allows one SSD session per boot.
+
+The [Home rehearsal](../testing.md#air72-home-browsing) passed on Q35.
+Files navigated from the sidebar, paged through 300 entries, returned to
+the parent and opened the LGPL link. Text read 7,652 bytes. Both clients
+exited, AHCI stopped with zero read errors and the USB exit log survived.
+A wrong-model disk stayed detached while Home ran and shut down. Both
+disposable SSD images retained their hashes with zero writes, flushes
+or discards. Evidence lives in `evidence/ssd-air72/20261224/home` in
+the parent workspace.
+
+**Physical read-only check passed** on the reference 2017 Air with
+release `e9b5a2818644e12e` built from this base plus local changes.
+SrvrOS verified the Samsung identity and both GPT copies, mounted the
+Ubuntu partition at `/ssd` read-only and confirmed that its block view
+had no write or flush callback. Both SHA-256 digests matched Ubuntu
+before and after the trial. The regular GPL-3 file supplied 35,149 bytes
+and the LGPL symbolic link resolved to 7,652 bytes.
+
+SMART returned OK with 12 attributes. The live read counters recorded
+1,044 reads, 4,276,224 bytes, zero errors and a maximum of 1,107 µs.
+The filesystem unmounted and the AHCI port stopped before the USB report
+was saved. The new Ubuntu boot ID, consumed one-shot, verified fallback
+`ae7b5048c0683033` and matching USB and archived reports confirm the return.
+Two xHCI descriptor requests failed on slots 3 and 4 during enumeration.
+Both USB storage devices were discovered and the report was readable.
+
+That standalone trial used an empty RAM archive. It never opened Files,
+attempted an SSD write or measured full-disk hashes on hardware.
+
+* Ubuntu identified board `Mac-937CB26E2E02BB01` and Samsung AHCI
+  `144d:a801` revision 01 at `04:00.0`, with the matching subsystem
+  and an 8 KiB BAR5 at `c1300000`. Linux's cached ATA IDENTIFY words
+  confirm APPLE SSD SM0256G, LBA48, 490,234,752 logical sectors,
+  512-byte logical and 4 KiB physical sectors, and enabled SMART.
+* GPT has an EFI partition starting at LBA 2,048 and the Ubuntu ext4
+  partition at LBA 2,203,648 for 488,028,160 sectors. The driver checks
+  the mirrored GPT, volume fingerprint and clean filesystem. The native
+  mount verified 61,003,520 ext4 blocks of 4 KiB each.
+* The implementation shares Air6,2 controller setup, SMART sampling,
+  bounded reads and Files browsing. The Samsung path uses its own ATA
+  command filter and skips Marvell-specific shutdown recovery. Ordinary
+  discovery cannot register this controller for writes on the matched board.
+  The lazy read-only ext4 view allows up to 2,048 groups for 4 KiB blocks.
+  The disposable image uses 1,862. Writable mount limits are unchanged.
+
+[QEMU regression](../testing.md#air72-read-only-ssd-in-qemu) passed
+all eight cases. The Q35 fixture mounted at `/ssd`, reported SMART,
+opened Files from `desktop ssd`, paged through a 300-entry directory
+and opened a linked document in Text. A write failed. Explicit close
+and reboot stopped the controller. The wrong model, changed UUID,
+damaged backup GPT, bad superblock checksum and recovery-required
+volume all stayed unmounted. The production kernel ignored the surrogate.
+All eight sparse images retained their hashes with zero guest writes,
+flushes and discards during the console sessions.
+
+Both QEMU AHCI persistence modes, nine installed ext4 cases and three
+legacy exFAT cases passed. Host coverage included storage leases, AHCI,
+Air6,1 discovery, Air6,2 EFI and ext4, ext2 through ext4, links and VFS.
+Updated the stale authenticated mount expectation for journaled ext4 and
+checked that read-only devices still refuse installed-system mounts.
+The compact Air6,2 desktop image exceeded its capacity, so the SSD
+regression uses the ordinary RAM image. A Limine countdown stalled in
+one preliminary boot. The full rerun used immediate boot. Repeated the
+verified-write run after a source change invalidated its first receipt.
+
+Evidence in the parent workspace at `evidence/ssd-air72/20261224`
+includes `images.sha256`, `host-final.log`, `ssd-repeat.log`, the
+`ssd-repeat/` serial logs and QEMU receipts. The `native/` directory holds
+the staged manifest, source patch, handoff, `receipt.log` and `return.json`.
+
+The [automatic rehearsal](../testing.md#unattended-air72-ssd-check)
+verified 35,149 bytes from GPL-3 and 7,652 bytes via the LGPL link,
+stopped AHCI, saved the USB report and reset. Existing-report and
+missing-USB runs skipped AHCI. All three preserved the disposable SSD
+and passed the offline exFAT check. The exact production stage booted
+under Ubuntu shim and GRUB in Q35 and refused the foreign board before
+storage access.
+
 ## December 24 installer integration through #752
 
 Merged main `a3f66ef40` into the ext4 installer branch as `8d1128c11`

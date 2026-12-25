@@ -3494,6 +3494,11 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
+    /* Only the staged Home rehearsal has this RAM archive entry. Keep
+     * Home preferences, workspace and the normal Wi-Fi readiness signal. */
+    if (ordinary_home && !strcmp(argv[1],"--home-apps") &&
+        (argc==2 || (argc==3 && !strcmp(argv[2],"--wifi-ready"))) &&
+        !access("/Home-ssd-check",R_OK)) ssd_places=ssd_files=1;
     struct ssd_trial ssd={.files=ssd_files,.places=ssd_places,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
     int ssd_auto=ssd.files || ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
     /* An explicit startup bundle uses the same validation, launch owner and
