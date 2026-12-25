@@ -3,6 +3,28 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 ext4 installer after merging main through #748
+
+**Host and QEMU only.** Tested `9b2d3daf097517a39e42f28203e7e044b12ed538`
+on `device/macbookair7-2/ext4-install-default` with main `cc7b0298d`,
+Ports `c17707b05`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Both branches
+aligned application read-only data to a page boundary. The merge kept
+main's linker script comment.
+
+All nine ext4 and three legacy exFAT installer cases passed in QEMU TCG.
+Both formats saved and reopened a document across reversed disk order.
+The first legacy run timed out after interleaved serial output split the
+Settings geometry line. The test used the previous file picker position.
+An unchanged rerun passed on a fresh image. The harness can still miss
+that click.
+
+All 14 volume cases, desktop apps, widgets, 26 focused installer tests,
+normal and sanitized root selection, exFAT admission, VFS time, process
+loading and services, futex contracts, 16 package tests, six system pin
+tests and documentation checks passed. The full profile export suite was
+outside this run. See `evidence/ext4-install/merged-748-20261224` in the
+parent workspace for both legacy attempts, disk receipts and test logs.
+
 ## December 24 default installed system
 
 **Host and QEMU only.** Tested `b4eb49fa6e595dc29fe35d691dbf1e96667a4baa`
