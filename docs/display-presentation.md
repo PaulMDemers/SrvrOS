@@ -170,15 +170,30 @@ reads the enabled scanouts from the fenced display-info response. The
 [kernel interface](../kernel/include/srvros/virtio_gpu_probe.h) retains all
 16 slot positions, including gaps. A connector reports the device's suggested
 origin and size. The configured primary mode can differ from that suggestion.
-Changes are discovered when the desktop reacquires presentation.
+Slot 0 must stay enabled. Mirror sessions also consume the VirtIO display
+event bit at frame boundaries. The driver clears that bit before the fenced
+query so a change during the query remains pending. An idle desktop sees
+changes on its next submission. Other layouts refresh on reacquisition.
 
 - `srvros.virtio-gpu=present` continues to drive only slot 0.
 - `srvros.virtio-gpu=mirror` submits the same desktop at the primary
-  resolution to every enabled slot. Each has its own pair of resources.
+  resolution to each admitted slot. Unplug disables the secondary scanout
+  and retains its buffers until reset. Reconnect repaints both buffers as
+  they rotate. A newly discovered slot that would exceed the aggregate
+  budget remains visible in inventory without receiving frames.
+- `srvros.virtio-gpu=extend` requires slots 0 and 1 and an even staging
+  width. It splits the desktop horizontally. For example, a 1280×800
+  staging image gives two 640×800 displays. Each has independent damage
+  tracking, including updates that cross the seam. The desktop uses
+  `GFX_FLAG_SIDE_BY_SIDE` to open windows on the pointer's display, keep
+  dialogs with their parent, and center, tile or maximize within a display.
+  Dragging crosses the seam. Snap previews use the pointer's local edge.
+  The menu and dock span one canvas. Unplug and arbitrary monitor sizes
+  in this mode remain follow-up work.
 - Kernel callers using `VGPU_INDEPENDENT` supply a separate BGRX image and
   damage for each output. Secondary images use the advertised dimensions.
-  This interface is exercised by the host driver tests. Extended window
-  placement and a desktop API for separate images remain future work.
+  The host driver tests exercise this interface. The desktop still uses
+  a single staging image.
 
 All outputs share a single desktop lease, queue and device reset. The driver
 checks the total page-rounded budget before allocating backing memory
@@ -186,23 +201,39 @@ checks the total page-rounded budget before allocating backing memory
 set. If reset fails, the driver quarantines the allocations. Frame and byte
 counters aggregate work across scanouts.
 
-With the ordinary ISO staging tree and exFAT image already built, run these
-checks sequentially. The mirror test requires Linux, QEMU with the D-Bus
-display backend, `dbus-run-session` and `gdbus`.
+Run these checks sequentially with a matched kernel and desktop. The
+two-display tests require Linux, QEMU with the D-Bus display backend,
+`dbus-run-session` and `gdbus`. For an incremental build, `--kernel` and
+`--disk` select the kernel and exFAT image for the disposable guest.
 
 ```sh
-tools/host-env.sh make -j3 build/kernel/srvros.elf
-tools/host-env.sh make test-virtio-gpu-probe test-display-present
-tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --kernel build/kernel/srvros.elf --mirror
-tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --kernel build/kernel/srvros.elf
+tools/host-env.sh make -j3 all
+tools/host-env.sh make test-virtio-gpu-probe test-display-present test-intel-display-capture
+tools/host-env.sh python3 tools/test_virtio_gpu_present_smoke.py
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --mirror
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py --extend
+tools/host-env.sh python3 tools/virtio_gpu_present_smoke.py
 ```
 
-The mirror test enables the second QEMU display on a private bus before
-the desktop starts. It compares both screens before and after moving a
-window, then checks reset and console recovery. Captures and serial evidence
-are in `build/review/virtio-gpu-mirror/`. The separate primary test covers
-scrolling, process death and reacquisition. Physical Intel connector detection
-and live hotplug require additional driver work.
+The mirror test adds a display after the first frame, disconnects it during
+a window move and reconnects it in the same session. It compares captures
+on both outputs. The extended test moves a window across the seam and
+checks the exact right-hand tile and distinct display images. Both check
+reset and console recovery. Evidence is in `build/review/virtio-gpu-mirror/`
+and `build/review/virtio-gpu-extend/`. The primary test covers scrolling,
+process death and reacquisition.
+
+### Broadwell connector observations
+
+The existing [read-only observer](../kernel/src/drivers/intel_display_probe.c)
+reports `intel-connector` rows for active, stable digital routes. It uses
+the [Broadwell transcoder fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3509-L3541)
+in the two existing samples to associate a DDI port, link type, pipe and
+source dimensions. The report requires a successful capture, complete
+mapping cleanup and an active primary plane. It performs no additional
+register accesses. A reported route describes the programmed configuration.
+Cable presence, EDID, hotplug interrupts and external link training remain
+unverified. No new hardware profiles or scanout permissions are enabled.
 
 ### Verified checkpoint
 

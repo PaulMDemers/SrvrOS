@@ -522,6 +522,33 @@ done:
 #endif
     return r->status==INTEL_CAPTURE_OBSERVED;
 }
+/* Decode only the already-admitted pair of snapshots. Broadwell
+ * TRANS_DDI_FUNC_CTL fields follow Linux v6.12 i915_reg.h. Disabled
+ * transcoders and FDI do not establish a digital connector route. */
+bool intel_display_route(const struct intel_capture_result *r,unsigned trans,
+                         struct intel_display_route *out) {
+    if(!r || !out || trans>=INTEL_CAPTURE_TRANS || r->status!=INTEL_CAPTURE_OBSERVED ||
+       r->retained || (r->before.id!=0x16268086 && r->before.id!=0x162b8086))return false;
+    const uint32_t *t=r->sample[1].trans[trans];
+    uint32_t ddi=t[3];
+    if(!(ddi>>31) || (t[4]>>30)!=3 || t[4]==UINT32_MAX ||
+       ddi!=r->sample[0].trans[trans][3] || t[4]!=r->sample[0].trans[trans][4])return false;
+    unsigned port=(ddi>>28)&7,mode=(ddi>>24)&7,pipe=trans;
+    static const char *const links[]={"hdmi","dvi","dp-sst","dp-mst"};
+    if(mode>3 || port>4)return false;
+    if(trans==3) {
+        unsigned input=(ddi>>12)&7;
+        if(port || mode!=2 || (input && (input<4 || input>6)))return false;
+        pipe=input?input-4:0;
+    } else if(!port)return false;
+    uint32_t source=r->sample[1].source[pipe];
+    if(source!=r->sample[0].source[pipe] || source==UINT32_MAX ||
+       !(r->active_planes&(1u<<pipe)))return false;
+    *out=(struct intel_display_route){port,pipe,1+((source>>16)&0x1fff),
+                                     1+(source&0xfff),trans==3?"edp":links[mode]};
+    return true;
+}
+
 const char *intel_capture_status_name(enum intel_capture_status s) {
     static const char *names[]={"invalid","observed","identity-refused","access-refused",
         "framebuffer-refused","map-failed","well-off","register-invalid","unstable",

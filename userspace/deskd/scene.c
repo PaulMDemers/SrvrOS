@@ -68,6 +68,23 @@ int desktop_window_drag(int width,int height,struct desk_rect original,
     *result=original;return 1;
 }
 
+struct desk_rect desktop_viewport(int width,int height,int pair,int64_t anchor) {
+    if(width<1 || height<1 || width>16384 || height>16384)return (struct desk_rect){0};
+    if(!pair)return (struct desk_rect){0,0,width,height};
+    int seam=(width+1)/2;
+    return anchor<seam?(struct desk_rect){0,0,seam,height}:
+                       (struct desk_rect){seam,0,width-seam,height};
+}
+
+int desktop_place_in(struct desk_rect viewport,struct desk_rect original,
+    unsigned placement,struct desk_rect *result) {
+    if(viewport.x<0 || viewport.y<0 || viewport.x>16384 || viewport.y>16384 ||
+       viewport.w>16384-viewport.x || viewport.h>16384-viewport.y ||
+       !desktop_window_placement(viewport.w,viewport.h,original,placement,result))return 0;
+    result->x+=viewport.x;result->y+=viewport.y;
+    return 1;
+}
+
 int desktop_window_placement(int screen_width,int screen_height,struct desk_rect original,
     unsigned placement,struct desk_rect *result) {
     if(!result || screen_width<1 || screen_height<1 || screen_width>16384 || screen_height>16384 ||

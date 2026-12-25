@@ -31,28 +31,42 @@ def ppm(path, min_colors=16):
     return width, height, pixels
 
 
+def stop_receipt(output, supervisor):
+    # Independent serial writers can interrupt the shell mid-word. Remove
+    # only complete, successful teardown records from this stop interval.
+    messages = (rb"(?:bg: pid=" + re.escape(supervisor) + rb" exited status=\d+|"
+                rb"virtio-gpu-present: frames=\d+ skipped=\d+ copied_bytes=\d+ "
+                rb"transferred_bytes=\d+ reset=ok)\r?\n")
+    return b"kill: requested process stop" in re.sub(messages, b"", output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--boot-wait", type=int, default=100)
     parser.add_argument("--kernel", type=Path, help="stage this kernel in the disposable test ISO")
-    parser.add_argument("--mirror", action="store_true", help="exercise two outputs on a private QEMU D-Bus display")
+    parser.add_argument("--disk", type=Path, help="copy this exFAT image into the test guest")
+    layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--extend", action="store_true", help="test two adjacent 640x800 displays")
+    layouts.add_argument("--mirror", action="store_true", help="exercise two outputs on a private QEMU D-Bus display")
     args = parser.parse_args()
-    if args.mirror and not os.environ.get("SRVROS_MIRROR_SESSION"):
+    mode = "extend" if args.extend else "mirror" if args.mirror else "present"
+    multi = args.mirror or args.extend
+    if multi and not os.environ.get("SRVROS_MIRROR_SESSION"):
         os.execvp("dbus-run-session", ["dbus-run-session", "--", "env", "SRVROS_MIRROR_SESSION=1",
                                       sys.executable, *sys.argv])
     if not 10 <= args.boot_wait <= 180:
         parser.error("--boot-wait must be between 10 and 180")
     root = Path(__file__).resolve().parents[1]
-    out = root / "build/review" / ("virtio-gpu-mirror" if args.mirror else "virtio-gpu-present")
+    out = root / "build/review" / f"virtio-gpu-{mode}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "result.json").unlink(missing_ok=True)
-    metadata = provenance(root, args.kernel)
+    metadata = provenance(root, args.kernel, args.disk)
     output = bytearray(); consumed = 0
     with tempfile.TemporaryDirectory(prefix="srvros-virtio-present-") as directory:
         tmp = Path(directory); disk = tmp / "disk.exfat"
-        shutil.copyfile(root / "build/srvros.exfat", disk)
+        shutil.copyfile(args.disk or root / "build/srvros.exfat", disk)
         iso = build_iso(str(root), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
-                        cmdline="srvros.virtio-gpu=mirror" if args.mirror else "srvros.virtio-gpu=present")
+                        cmdline=f"srvros.virtio-gpu={mode}")
         port = choose_port(30001, 38000)
         command = ["qemu-system-x86_64", "-M", "q35", "-m", "512M", "-cdrom", iso, "-boot", "d",
                    "-vga", "none", "-device", "virtio-vga", "-drive", f"if=none,id=disk,file={disk},format=raw",
@@ -60,10 +74,10 @@ def main():
                    "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
                    "-serial", f"tcp:127.0.0.1:{port},server=on,wait=off",
                    "-qmp", f"unix:{tmp / 'qmp'},server=on,wait=off", "-display", "none", "-monitor", "none", "-no-reboot"]
-        if args.mirror:
+        if multi:
             command[command.index("virtio-vga")] = "virtio-vga,id=vgpu,max_outputs=2"
             command[command.index("-display") + 1] = "dbus"
-        if (args.kernel or args.mirror) and os.access("/dev/kvm", os.W_OK):
+        if (args.kernel or multi) and os.access("/dev/kvm", os.W_OK):
             command.extend(["-enable-kvm", "-cpu", "host"])
         (out / "command.json").write_text(json.dumps(command, indent=2)+"\n")
         serial = qmp = process = None
@@ -105,10 +119,14 @@ def main():
                     time.sleep(delay); path = out / f"{name}.ppm"
                     qmp.call("screendump", {"filename": str(path)})
                     image = ppm(path, min_colors)
-                    if args.mirror and name.startswith("desktop-"):
+                    if multi and name.startswith("desktop-"):
                         secondary = out / f"{name}-secondary.ppm"
                         qmp.call("screendump", {"filename": str(secondary), "device": "vgpu", "head": 1})
                         other = ppm(secondary, min_colors)
+                        if args.extend:
+                            if image[:2] != (640, 800) or other[:2] != (640, 800) or image[2] == other[2]:
+                                raise AssertionError(f"expected distinct adjacent displays at {name}")
+                            return image
                         # Consecutive captures can straddle a cursor blink.
                         if image[:2] != other[:2] or sum(a != b for a, b in zip(image[2], other[2])) > 3000:
                             raise AssertionError(f"second scanout differs at {name}")
@@ -116,20 +134,38 @@ def main():
 
                 wait(b"virtio-gpu-present: ready", args.boot_wait, boot=True)
                 wait(b"srv> ", args.boot_wait, boot=True)
-                if args.mirror:
+                def set_secondary(connected):
+                    width = "640" if args.extend else "1280"
+                    geometry = ["310", "190", width, "0", width, "800"] if connected else ["0"] * 6
                     subprocess.run(["gdbus", "call", "--session", "--dest", "org.qemu",
                                     "--object-path", "/org/qemu/Display1/Console_1",
                                     "--method", "org.qemu.Display1.Console.SetUIInfo",
-                                    "310", "190", "1280", "0", "1280", "800"], check=True, timeout=5)
+                                    *geometry], check=True, timeout=5, stdout=subprocess.DEVNULL)
                     time.sleep(1)
+
+                if args.extend:
+                    set_secondary(True)
                 first_start=len(output)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"deskd: ready;");wait(b"deskd: commit")
                 wait_since(b"deskd: gfx-present begin", first_start)
+                if args.mirror:
+                    # Enable only after the presenter owns the primary. Pointer
+                    # motion supplies frame boundaries even on an idle desktop.
+                    set_secondary(True)
+                    qmp.mouse(1, 0); qmp.mouse(-1, 0)
                 w, h, before = shot("desktop-before-drag")
+                if args.mirror:
+                    set_secondary(False)
                 # The first Text title bar begins at (32,64); drag it with capture.
-                qmp.mouse(180-24, 80-56);qmp.mouse(0,0,1);qmp.mouse(120,70,1);qmp.mouse(0,0,0)
+                qmp.mouse(180-24, 80-56);qmp.mouse(0,0,1);qmp.mouse(1099 if args.extend else 120,70,1);qmp.mouse(0,0,0)
+                if args.extend:
+                    wait(b"deskd: snapped identity=")
+                    wait(b"frame=964,52,308,668")
                 wait(b"deskd: moved identity=")
+                if args.mirror:
+                    set_secondary(True)
+                    qmp.mouse(1, 0); qmp.mouse(-1, 0)
                 w2, h2, after = shot("desktop-after-drag")
                 if (w,h)!=(w2,h2) or sum(a!=b for a,b in zip(before,after))<3000:
                     raise AssertionError("drag did not visibly update the presented framebuffer")
@@ -137,16 +173,17 @@ def main():
                 wait(b"deskd: gfx-present end");wait(b"deskd: exited");wait(b"srv> ")
                 serial.sendall(b"run /fat/bin/guifail --console-muted\n")
                 wait(b"guifail: console-muted=0");wait(b"srv> ");shot("console-after-exit", min_colors=2)
-                if args.mirror:
+                if multi:
                     decoded = bytes(output).decode(errors="replace")
                     if not re.search(r"virtio-gpu-present: frames=\d+ .* reset=ok", decoded):
                         raise AssertionError("missing verified GPU reset")
                     if has_fatal_exception(decoded) or re.search(r"\b(?:FAIL|PANIC)\b", decoded) or "gfx-present frame failed" in decoded:
                         raise AssertionError("guest failure; see serial.log")
                     (out / "result.json").write_text(json.dumps({"status":"PASS", "heads":2,
-                        "checks":["mirrored desktop", "drag updates on both displays", "console restore"],
+                        "checks":["extended desktop and right-hand snap" if args.extend else "live mirror reconnect",
+                                  "drag updates on both displays", "console restore"],
                         "provenance":metadata}, indent=2)+"\n")
-                    print(f"virtio-gpu-mirror: PASS both scanouts and recovery; evidence: {out}")
+                    print(f"virtio-gpu-{mode}: PASS both scanouts and recovery; evidence: {out}")
                     return
                 # The existing study supplies deterministic scrolling and exits itself.
                 scroll_start=len(output)
@@ -182,8 +219,9 @@ def main():
                         # its owner, so this also exercises the waiting path.
                         serial.sendall(b'run /fat/bin/sh -c "/fat/bin/guifail --console-unmuted-wait &"\n')
                         wait_since(b"guifail: console-recovery waiting",probe_start)
-                    serial.sendall(b"kill "+pid+b"\n");wait(b"kill: requested process stop")
-                    wait_since(b"bg: pid="+supervisor+b" exited status=", crash_start)
+                    stop_start=len(output)
+                    serial.sendall(b"kill "+pid+b"\n")
+                    wait_since(b"bg: pid="+supervisor+b" exited status=", stop_start)
                     # A dead supervisor revokes its tree asynchronously. Its
                     # reap receipt is not the compositor's retirement receipt.
                     # Query the real mute state without forcing restoration.
@@ -194,6 +232,8 @@ def main():
                     wait_since(b"guifail: console-recovery ticks=",probe_start)
                     serial.sendall(b"echo virtio-present-console-ok\n")
                     wait(b"\nvirtio-present-console-ok\r\n");wait(b"srv> ")
+                    if not stop_receipt(output[stop_start:consumed], supervisor):
+                        raise AssertionError("missing process stop confirmation")
                     recovery=re.search(rb"guifail: console-recovery ticks=(\d+) polls=(\d+)",bytes(output[probe_start:]))
                     if not recovery or int(recovery[1])>200 or not 1<=int(recovery[2])<=201:
                         raise AssertionError("missing bounded console recovery measurement")

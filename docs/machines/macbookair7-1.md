@@ -5,6 +5,17 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-24. OS `0cbd6cded`, ports `d2be59c1`. A disposable Q35 guest
+added and reconnected a second mirror while the desktop was running.
+The extended test snapped a window across two 640×800 outputs to
+(964, 52) at 308×668. Primary-only recovery passed after teaching the
+test to recognize the shell stop message interrupted by teardown logs.
+Host fixtures checked read-only Broadwell routes, including eDP, DP and
+HDMI. No physical connector test or boot media changes. See the
+[display contract](../display-presentation.md#multiple-virtio-outputs).
+Further work includes arbitrary layouts, idle hotplug and Intel cable
+detection.
+
 2026-12-24. OS `89ae74d46`, ports `d2be59c1`. The host VirtIO model
 verified independent images and damage in slots 0 and 3, resource budgets,
 reset and quarantine. The sanitizer run and display lease tests passed.

@@ -57,6 +57,10 @@ unsigned desktop_titlebar_hit(struct desk_rect frame,int standard,int x,int y);
 enum desktop_placement { DESKTOP_TILE_LEFT=1,DESKTOP_TILE_RIGHT,DESKTOP_CENTER,DESKTOP_MAXIMIZE_PLACEMENT };
 /* Pure geometry: keep decorated windows below the menu and above the dock,
  * honor client surface bounds, and leave output unchanged if there is no room. */
+/* Choose by pointer or window center in global logical coordinates. */
+struct desk_rect desktop_viewport(int width,int height,int pair,int64_t anchor);
+int desktop_place_in(struct desk_rect viewport,struct desk_rect original,
+    unsigned placement,struct desk_rect *result);
 int desktop_window_placement(int screen_width,int screen_height,struct desk_rect original,
     unsigned placement,struct desk_rect *result);
 void desktop_snap_damage(struct desk_damage *damage,struct desk_rect frame);

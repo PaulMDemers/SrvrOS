@@ -46,9 +46,11 @@ bool virtio_gpu_present_begin(void);
 /* A lease snapshots the device's enabled scanouts by their actual slot.
  * Primary keeps the configured desktop size. Independent secondary outputs
  * take their advertised size. Mirror uses the primary mode on all outputs
- * and fans out the existing frame/damage calls. All share one reset domain. */
+ * and fans out the existing frame/damage calls. Side by side splits the
+ * existing staging image equally across scanouts 0 and 1. Mirror consumes
+ * display-change events at frame boundaries. All share one reset domain. */
 #define VGPU_SCANOUTS 16u
-enum virtio_gpu_layout { VGPU_PRIMARY, VGPU_INDEPENDENT, VGPU_MIRROR };
+enum virtio_gpu_layout { VGPU_PRIMARY, VGPU_INDEPENDENT, VGPU_MIRROR, VGPU_SIDE_BY_SIDE };
 struct virtio_gpu_connector { uint32_t x, y, width, height; };
 bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout);
 bool virtio_gpu_present_connector(uint32_t slot, struct virtio_gpu_connector *out);
