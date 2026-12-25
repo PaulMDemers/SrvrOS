@@ -1,0 +1,7 @@
+{
+  "name": "orders",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": { "pricing": "1.0.0" },
+  "srvrCode": { "build": "../../tsconfig.json" }
+}

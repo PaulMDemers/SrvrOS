@@ -197,7 +197,7 @@ export function view (ui) {
       label(w - 280, top + 7, pane.info, dim)
     } else {
       label(270, top + 7, pane.project, dim)
-      const state = pane.items ? 'Enter   Run' : pane.scroll ? 'History  +' + pane.scroll : pane.result || 'Running'
+      const state = pane.kind === 'sources' ? 'Enter   Open' : pane.items ? 'Enter   Run' : pane.scroll ? 'History  +' + pane.scroll : pane.result || 'Running'
       label(w - 194, top + 7, state, pane.result && pane.result !== 'exit 0' ? red : teal)
     }
     text(w - 34, top + 7, 'x', dim)
@@ -208,7 +208,7 @@ export function view (ui) {
         const y = top + 42 + 22 * i
         const selected = first + i === pane.index
         const split = Math.min(45, Math.floor(columns * .48))
-        const name = pane.kind === 'scripts' ? item.name : item.name + ':' + item.line + ':' + item.column
+        const name = pane.kind === 'search' ? item.name + ':' + item.line + ':' + item.column : item.name
         if (selected) rect(0, y, w, 22, 0x254363)
         text(18, y, name.slice(-split), selected ? teal : blue)
         text(30 + split * 10, y, (item.snippet ?? item.command).slice(0, columns - split - 2), selected ? ink : dim)

@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
-import { NodeSession } from './node-session.mjs'
+import { NodeSession, workspaceRoot } from './node-session.mjs'
 import { Debugger } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
@@ -25,19 +25,28 @@ function projectRoot (file) {
 }
 
 class Document {
-  constructor (name) {
-    this.path = realpathSync(name)
-    this.project = projectRoot(this.path)
-    this.name = relative(process.cwd(), this.path)
-    this.base = basename(this.path)
-    this.folder = dirname(this.name)
-    this.uri = pathToFileURL(this.path).href
-    const info = statSync(this.path)
-    if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
-    this.web = /^(tsconfig|jsconfig)(\..*)?\.json$/.test(this.base) ? 'jsonc' : webModes[extname(this.path).toLowerCase()]
-    this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.cjs': 'javascript', '.mjs': 'javascript', '.cts': 'typescript', '.mts': 'typescript', '.jsx': 'javascriptreact' })[extname(this.path)]
-    this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
-    if (this.saved.includes('\0')) throw new Error('Binary file')
+  constructor (name, source) {
+    if (source) {
+      this.remote = true
+      this.path = name
+      this.project = source.project
+      this.name = 'Read only  /  ' + source.name
+      this.base = basename(name)
+      this.saved = source.text
+    } else {
+      this.path = realpathSync(name)
+      this.project = projectRoot(this.path)
+      this.name = relative(process.cwd(), this.path)
+      this.base = basename(this.path)
+      this.folder = dirname(this.name)
+      this.uri = pathToFileURL(this.path).href
+      const info = statSync(this.path)
+      if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Choose a text file up to 2 MiB')
+      this.web = /^(tsconfig|jsconfig)(\..*)?\.json$/.test(this.base) ? 'jsonc' : webModes[extname(this.path).toLowerCase()]
+      this.language = this.web ?? ({ '.ts': 'typescript', '.tsx': 'typescriptreact', '.js': 'javascript', '.cjs': 'javascript', '.mjs': 'javascript', '.cts': 'typescript', '.mts': 'typescript', '.jsx': 'javascriptreact' })[extname(this.path)]
+      this.saved = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.path))
+      if (this.saved.includes('\0')) throw new Error('Binary file')
+    }
     this.text = this.saved
     this.newline = this.text.includes('\r\n') ? '\r\n' : '\n'
     this.cursor = this.top = this.left = 0
@@ -81,6 +90,7 @@ class Document {
   }
 
   save () {
+    if (this.remote) throw new Error('Read-only remote source')
     if (readFileSync(this.path, 'utf8') !== this.saved) throw new Error('File changed on disk. Save cancelled.')
     const temp = this.path + '.srvr-' + process.pid
     const stat = statSync(this.path)
@@ -103,7 +113,10 @@ const [root, ...files] = silver ? [process.argv[3], ...workspace.files] : proces
 if (!root || !files.length) throw new Error('Usage: node code.mjs WORKSPACE FILE.ts [FILE.tsx ...]')
 process.chdir(root)
 const docs = files.map(name => new Document(name))
-const roots = [...new Set(docs.map(doc => doc.project))]
+const roots = [...new Set(docs.map(doc => {
+  const workspace = workspaceRoot(doc.project)
+  return workspace === process.cwd() ? doc.project : workspace
+}))]
 const project = new Project(roots)
 const folders = project.entries.map(({ path }) =>
   ({ name: basename(path), uri: pathToFileURL(path).href }))
@@ -123,6 +136,11 @@ let generation = 0
 let nodeSession
 const debug = ui.debug = new Debugger(status => {
   ui.debug = debug.current
+  if (!debug.ws) {
+    for (const doc of docs.filter(d => d.remote)) docs.splice(docs.indexOf(doc), 1)
+    if (ui.active.remote) ui.active = docs[0]
+    if (ui.panel?.kind === 'sources') ui.panel = null
+  }
   if (debug.current.pause) ui.panel = { kind: 'debug' }
   else if (ui.panel?.kind === 'debug') ui.panel = nodeSession?.running ? nodeSession : null
   paint(status)
@@ -264,7 +282,7 @@ function browse (usage) {
 function openFile (file) {
   let doc = docs.find(d => d.path === file)
   if (!doc) {
-    doc = new Document(file)
+    doc = new Document(file, debug.target?.sources?.get(file))
     if (doc.path !== file) throw new Error('Path changed. Refresh the folder.')
     if (ui.online) opened(doc)
     docs.push(doc)
@@ -274,7 +292,7 @@ function openFile (file) {
 
 function closeTab (doc) {
   if (doc.dirty) return paint('Save or undo changes before closing this tab')
-  if (docs.length === 1) return paint('Use Ctrl Q to close the last tab')
+  if (!doc.remote && docs.filter(d => !d.remote).length === 1) return paint('Use Ctrl Q to close the last tab')
   if (ui.online && doc.language && !doc.web) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
   const index = docs.indexOf(doc)
   docs.splice(index, 1)
@@ -282,6 +300,7 @@ function closeTab (doc) {
 }
 
 function edit (doc, start, end, text, direction) {
+  if (doc.remote) return paint('Read-only remote source')
   if (direction) {
     const change = doc[direction].pop()
     if (!change) return
@@ -394,6 +413,7 @@ function queryProjects (panel) {
 function selectItem (panel) {
   const item = panel.items[panel.index]
   if (!item) return
+  if (panel.kind === 'sources') return activate(openFile(item.file), 'Loaded ' + item.name)
   if (panel.kind === 'scripts') {
     if (task?.running) return showPanel(task, 'A script is running')
     task = terminal(ui, panel.cwd, item.name, panelUpdate)
@@ -452,6 +472,13 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (ctrl && usage === 18 && debug.target?.sources && !debug.current.pause) {
+    const items = [...debug.target.sources].map(([file, source]) => ({
+      file, name: source.name, command: 'Read only'
+    })).sort((a, b) => a.name.localeCompare(b.name))
+    if (!items.length) return paint('No additional remote sources')
+    return showPanel({ kind: 'sources', items, index: 0, title: 'REMOTE SOURCES', project: debug.target.remoteRoot }, 'Remote sources ' + items.length)
+  }
   if (ctrl && usage === 15 && debug.target) return debug.cycle()
   if (ctrl && usage === 11) {
     if (debug.ws || nodeSession?.running || vite || changingServer) return paint('Stop or detach the current session first')
@@ -468,7 +495,8 @@ function key (usage, code, modifiers) {
     if (nodeSession?.running) return nodeSession.stop()
     if (debug.ws || vite || changingServer) return paint('Stop Vite or detach the debugger first')
     if (!/\.[cm]?[jt]s$/.test(doc.path) || /\.d\.[cm]?ts$/.test(doc.path)) return paint('Open a Node JS or TS entry file')
-    if (docs.some(d => d.project === doc.project && d.dirty)) return paint('Save project edits before debugging')
+    const workspace = workspaceRoot(doc.project)
+    if (docs.some(d => d.dirty && d.path.startsWith(workspace + '/'))) return paint('Save workspace edits before debugging')
     nodeSession = new NodeSession(ui, debug, doc, panelUpdate, trace && existsSync(join(import.meta.dirname, 'node-test')))
     showPanel(nodeSession, 'Launching Node')
     nodeSession.closed = nodeSession.run()
@@ -560,6 +588,7 @@ function key (usage, code, modifiers) {
   if (ctrl) {
     if (usage === 12) return command(doc, 'hover').catch(report)
     if (usage === 22) {
+      if (doc.remote) return paint('Read-only remote source')
       if (!doc.dirty) return paint('Saved')
       doc.save()
       if (ui.online && doc.language && !doc.web) for (const s of servers) s.notify('didSave', { textDocument: doc.id })
@@ -572,6 +601,7 @@ function key (usage, code, modifiers) {
   } else if (usage === 58 || usage === 59) {
     return command(doc, usage === 58 ? 'hover' : 'fix').catch(report)
   } else if (usage === 62) {
+    if (debug.target?.remoteRoot) return paint('Detach Node with F12 first')
     if (nodeSession?.running) return paint('Stop Node with Ctrl G first')
     if (!changingServer) changingServer = toggle(doc).catch(report).finally(() => { changingServer = null })
     return

@@ -752,6 +752,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   The same run exercises [M44](node-port.md#worker-debugging-remote-attachment-and-typescript-projects-m44)
   with an inherited tsconfig, worker switching, a worker breakpoint and
   a separate Linux Node report process. It verifies the report after detach.
+  [M45](node-port.md#project-references-workspaces-and-remote-sources-m45)
+  extends this run with a guest npm workspace install, TypeScript reference
+  builds, cross-package stepping and a remote-only JavaScript file.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

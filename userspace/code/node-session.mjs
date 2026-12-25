@@ -3,14 +3,47 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { basename, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { nodeFile } from './debug.mjs'
+import { nodeFile, sourceMapper } from './debug.mjs'
 import { geometry } from './tools.mjs'
 
 export function inspectorEndpoint (line) {
   return /^Debugger listening on (ws:\/\/127\.0\.0\.1:\d+\/[a-f0-9-]+)$/.exec(line)?.[1]
+}
+
+// A sibling package belongs to the same debug session only if the
+// active package is a member of an enclosing npm workspace.
+export function workspaceRoot (project) {
+  for (let dir = dirname(project); dir !== dirname(dir); dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json')
+    if (!existsSync(manifest)) continue
+    const groups = JSON.parse(readFileSync(manifest, 'utf8')).workspaces
+    const patterns = Array.isArray(groups) ? groups : groups?.packages
+    const name = relative(dir, project)
+    let member = false
+    for (const pattern of patterns ?? []) {
+      if (matchesGlob(name, pattern.replace(/^!/, '').replace(/^\.\//, '').replace(/\/$/, ''))) {
+        member = !pattern.startsWith('!')
+      }
+    }
+    if (member) return dir
+  }
+  return project
+}
+
+export function solutionConfig (project, workspace) {
+  const manifest = join(project, 'package.json')
+  if (!existsSync(manifest)) return
+  const settings = JSON.parse(readFileSync(manifest, 'utf8')).srvrCode
+  if (settings?.build === undefined) return
+  if (settings.tsconfig) throw new Error('Choose either srvrCode.build or srvrCode.tsconfig')
+  const file = realpathSync(resolve(project, settings.build))
+  if (!file.startsWith(workspace + sep) || !file.endsWith('.json')) {
+    throw new Error('Choose a solution inside the workspace')
+  }
+  return file
 }
 
 // Only opt into project builds explicitly. Frontend tsconfigs frequently
@@ -27,13 +60,35 @@ export function debugConfig (project) {
   return file
 }
 
-export function emittedEntry (project, path, output, emitted) {
+export function emittedEntry (project, path, output, emitted, compiled) {
+  let entry
   for (const line of emitted) {
     const file = resolve(project, line)
     if (!file.startsWith(output + sep) || !/\.[cm]?js$/.test(file)) continue
-    const map = readFileSync(file, 'utf8').match(/\/\/# sourceMappingURL=(data:[^\s]+)\s*$/)?.[1]
-    if (nodeFile(project, pathToFileURL(file).href, map, output) === path) return file
+    if (realpathSync(file) !== file) continue
+    const text = readFileSync(file, 'utf8')
+    const map = text.match(/\/\/# sourceMappingURL=(data:[^\s]+)\s*$/)?.[1]
+    if (!map) continue
+    const url = pathToFileURL(file).href
+    const source = nodeFile(project, url, map, output)
+    if (!source) continue
+    if (source === path) entry = file
+    if (!compiled && entry) return entry
+    if (compiled) {
+      // Seed breakpoints before synchronous imports run, then use V8's
+      // actual executable positions once the script has loaded.
+      const locate = sourceMapper(map, source)
+      const lines = new Map()
+      text.split('\n').forEach((line, lineNumber) => {
+        const columnNumber = line.search(/\S/)
+        if (columnNumber < 0) return
+        const pos = locate({ lineNumber, columnNumber }) ?? locate({ lineNumber, columnNumber: line.length })
+        if (pos && !lines.has(pos.line)) lines.set(pos.line, { url, lineNumber, columnNumber })
+      })
+      compiled.set(source, lines)
+    }
   }
+  if (entry) return entry
   throw new Error('Entry not emitted by the selected tsconfig')
 }
 
@@ -42,6 +97,7 @@ export class NodeSession {
     this.ui = ui
     this.debug = debug
     this.doc = doc
+    this.workspace = workspaceRoot(doc.project)
     this.update = update
     this.test = test
     this.kind = 'node'
@@ -108,7 +164,7 @@ export class NodeSession {
       attached = true
       clearTimeout(this.timer)
       try {
-        this.debug.connect(cwd, { endpoint, target: this, test: this.test })
+        this.debug.connect(this.workspace, { endpoint, target: this, test: this.test })
       } catch (err) {
         this.log(err.message)
         this.stop()
@@ -125,13 +181,20 @@ export class NodeSession {
     try {
       if (/\.[cm]?ts$/.test(path)) {
         const tool = 'node_modules/.bin/tsc'
-        const tsc = [project, process.cwd()].map(dir => join(dir, tool)).find(existsSync)
+        const tsc = [project, this.workspace, process.cwd()].map(dir => join(dir, tool)).find(existsSync)
         if (!tsc) throw new Error('Install TypeScript in the project or workspace')
-        this.output = mkdtempSync(join(project, '.srvr-code-'))
+        const solution = solutionConfig(project, this.workspace)
         const config = debugConfig(project)
+        if (solution) this.solution = solution
+        else this.output = mkdtempSync(join(project, '.srvr-code-'))
         this.emitted = []
-        this.log('Compiling ' + base + (config ? ' with ' + basename(config) : ''))
-        const code = await this.execute(tsc, config ? [
+        this.log(solution ? 'Building references for ' + base : 'Compiling ' + base + (config ? ' with ' + basename(config) : ''))
+        // Preserve configured package entry points. Force emit so the
+        // compiler lists even an unchanged entry on repeated launches.
+        const code = await this.execute(tsc, solution ? [
+          '--build', solution, '--force', '--listEmittedFiles', '--sourceMap', 'false',
+          '--inlineSourceMap', '--pretty', 'false'
+        ] : config ? [
           '--project', config, '--outDir', this.output, '--noEmit', 'false',
           '--declaration', '--declarationDir', join(this.output, 'types'), '--emitDeclarationOnly', 'false',
           '--incremental', '--tsBuildInfoFile', join(this.output, 'build.tsbuildinfo'),
@@ -142,7 +205,10 @@ export class NodeSession {
           '--inlineSources', '--rootDir', project, '--outDir', this.output, path])
         if (this.stopped) return
         if (code !== 0) throw new Error('TypeScript exit ' + code)
-        entry = config ? emittedEntry(project, path, this.output, this.emitted) : join(this.output, relative(project, path).replace(/ts$/, 'js'))
+        if (solution) this.compiled = new Map()
+        entry = solution || config
+          ? emittedEntry(this.workspace, path, this.output || this.workspace, this.emitted.map(file => resolve(project, file)), this.compiled)
+          : join(this.output, relative(project, path).replace(/ts$/, 'js'))
         if (!existsSync(entry)) throw new Error('Missing TypeScript output for ' + base)
       }
       this.log('Starting ' + base)

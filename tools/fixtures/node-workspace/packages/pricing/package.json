@@ -1,0 +1,7 @@
+{
+  "name": "pricing",
+  "version": "1.0.0",
+  "type": "commonjs",
+  "main": "dist/price.js",
+  "types": "dist/price.d.ts"
+}

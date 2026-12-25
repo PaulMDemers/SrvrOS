@@ -3558,9 +3558,9 @@ The editor reads `/vol/code/attach.json` on each attach. Its `endpoint`
 is the explicit inspector WebSocket URL reachable from the guest.
 Set `remoteRoot` to the absolute POSIX path of the matching package on
 the remote host, without a trailing slash. The debugger maps file URLs
-under that directory to the active package, skips dependencies and
-requires real local files. The local files must match the running code.
-There is no source transfer or endpoint discovery. Use F12 to detach.
+under that directory to the active package and skips dependencies.
+[M45](#open-sources-from-a-remote-inspector) can also load missing or
+different scripts from the attached inspector. Use F12 to detach.
 The editor never owns or terminates an attached process.
 
 For interactive QEMU runs, supply `--node-inspector "$INSPECTOR_URL"`
@@ -3592,7 +3592,8 @@ emit, incremental metadata and inline maps with source content, redirects
 outputs into the session directory, and identifies the entry by its map.
 It stops on a compiler error or excluded entry. Without the field, Ctrl G
 uses the M43 standalone emit. This is a single project compilation.
-Runtime alias resolution, asset copying, project-reference builds and
+For project references, see [M45](#build-and-debug-an-npm-workspace).
+Runtime alias resolution, asset copying and
 external source maps for remote bundles remain outside this workflow.
 
 ### Verification
@@ -3608,6 +3609,74 @@ worker invoice shows a count of 7, rate of 12, credit of 4, gross of 84
 and result of 80. The remote report uses three records totaling 180.
 The attached Linux process finishes after detach and reports an average
 of 60. The test checks source preservation and temporary output cleanup.
+
+## Project references, workspaces and remote sources (M45)
+
+### Build and debug an npm workspace
+
+Open a member of a trusted npm workspace. The [launcher](../userspace/code/node-session.mjs)
+walks up from the active package and checks its relative path against
+the ancestor manifest's `workspaces` patterns. The nearest matching root
+defines the debugger's source scope. The entry package remains the
+working directory. Save edits across the workspace before Ctrl G.
+The compiler can be installed in the package, workspace or editor root.
+
+For a reference build, put a solution path in the entry package's
+`package.json`. This path is relative to that package and must resolve
+within the workspace. Use either `build` or the M44 `tsconfig` field.
+
+```json
+{
+  "srvrCode": {
+    "build": "../../tsconfig.json"
+  }
+}
+```
+
+Install workspace dependencies first. Configure each referenced package
+for composite emit, with package entry points resolving to its JavaScript
+output. See the [orders and pricing example](../tools/fixtures/node-workspace).
+Selecting Ctrl G on a TypeScript entry runs native `tsc --build` with
+inline source maps. TypeScript determines project order. Each launch
+forces a fresh emit to identify the entry and sibling scripts from the
+compiler's file list. **This mode writes to the configured build directories.**
+JavaScript, declarations and build metadata remain there after debugging.
+The standalone and single-project modes still clean up temporary files.
+
+Set F9 breakpoints in other packages before launch. Srvr Code registers
+script URLs with V8 before releasing the entry, including the generated
+locations of TypeScript breakpoints. This covers synchronous imports.
+Step over with Ctrl J, step out with Ctrl U and use Left or Right to
+move between stack frames. The editor opens the corresponding source tab.
+Plain JavaScript entries skip compilation and use normal Node resolution.
+
+### Open sources from a remote inspector
+
+Attach with Ctrl H as described in [M44](#attach-to-a-running-node-process).
+The editor requests JavaScript via `Debugger.getScriptSource` for scripts
+under the configured remote root. Identical local files use their existing
+tabs. Missing or different files open as read-only, in-memory documents
+when their frame is selected. While running, Ctrl O opens Remote Sources.
+Select a script with the arrows and press Enter, then F9 to set a breakpoint.
+F12 detaches and closes the remote tabs. The editor does not save remote
+text to disk or submit it to the language servers.
+
+The remote view displays the JavaScript running in Node. It skips
+`node_modules`, Node internals, non-file URLs and scripts outside
+`remoteRoot`. The limits are 2 MiB per script and 16 MiB of retained
+remote text per session. External source maps are not downloaded.
+
+### Verification
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+For an existing seed, add `--from-workspace build/node-linux/m36/suite.ext2`
+to the flags. The [QEMU driver](../tools/node_code_server.py) runs
+`npm install --offline` in the guest for the local workspace. It verifies
+cross-package breakpoints and stepping, checks the two sets of build
+outputs and compares the staged sources after unmount. The report script
+exists only on Linux. The test opens it in Silver, checks save protection,
+steps through the calculation and verifies that the process finishes after
+detach. Captures are under `build/node-linux/silver-captures`.
 
 ## Historical runtime notes
 

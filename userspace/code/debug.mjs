@@ -1,9 +1,9 @@
 // Keep locations from Chromium and the Node inspector zero-based
 // until displaying them. No expression evaluation or property getter calls.
 import { createRequire, SourceMap } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { basename, dirname, resolve, sep } from 'node:path'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 
 export function projectFile (project, origin, url) {
   if (!url.startsWith(origin + '/')) return
@@ -19,7 +19,7 @@ export function nodeFile (project, url, mapURL, output) {
   if (!url.startsWith('file:')) return
   let file = fileURLToPath(url)
   if (!file.startsWith(project + sep) || !/\.[cm]?js$/.test(file)) return
-  if (output && file.startsWith(output + sep)) {
+  if (output && file.startsWith(output + sep) && (mapURL || output !== project)) {
     const map = inlineMap(mapURL)
     if (map?.sources?.length !== 1) return
     file = resolve(dirname(file), map.sourceRoot || '', map.sources[0])
@@ -56,6 +56,7 @@ export class Debugger {
   constructor (change, locate) {
     this.change = change
     this.locate = locate
+    this.loading = new Set()
     this.workers = new Map()
     this.current = this
     this.points = new Map()
@@ -66,7 +67,10 @@ export class Debugger {
   }
 
   has (file, line) { return this.points.get(file)?.has(line) }
-  bound (file, line) { return this.scripts.get(file)?.bindings.has(line) }
+  bound (file, line) {
+    const script = this.scripts.get(file)
+    return !script?.lines && script?.bindings.has(line)
+  }
 
   toggle (file, line) {
     if (!this.points.has(file)) this.points.set(file, new Set())
@@ -79,7 +83,18 @@ export class Debugger {
   }
 
   sync (file) {
-    const script = this.scripts.get(file)
+    let script = this.scripts.get(file)
+    if (!script && this.localImports && file.startsWith(this.project + sep)) {
+      let lines = this.target.compiled?.get(file)
+      if (!lines && /\.[cm]?js$/.test(file)) {
+        const url = pathToFileURL(file).href
+        lines = { get: lineNumber => ({ url, lineNumber, columnNumber: 0 }) }
+      }
+      if (lines) {
+        script = { lines, bindings: new Map(), queue: Promise.resolve() }
+        this.scripts.set(file, script)
+      }
+    }
     if (!script) return
     script.queue = script.queue.then(async () => {
       if (this.scripts.get(file) !== script) return
@@ -90,14 +105,16 @@ export class Debugger {
       }
       for (const line of this.points.get(file) ?? []) {
         if (script.bindings.has(line)) continue
-        const location = script.sites.find(site => script.map(site)?.line === line)
+        const location = script.lines ? script.lines.get(line) : script.sites.find(site => script.map(site)?.line === line)
         const where = basename(file) + ':' + (line + 1)
         if (!location) { this.change('No executable code at ' + where); continue }
-        const { breakpointId } = await this.call('Debugger.setBreakpoint', { location })
+        const { breakpointId } = script.lines
+          ? await this.call('Debugger.setBreakpointByUrl', location)
+          : await this.call('Debugger.setBreakpoint', { location })
         if (this.scripts.get(file) !== script) return
         script.bindings.set(line, breakpointId)
         if (this.test) console.error('Inspector bound', where)
-        this.change('Bound ' + where)
+        this.change((script.lines ? 'Registered ' : 'Bound ') + where)
       }
     }).catch(error => { if (this.scripts.get(file) === script) this.change(error.message) })
   }
@@ -126,6 +143,16 @@ export class Debugger {
     this.select(threads[(threads.indexOf(this.current) + 1) % threads.length])
   }
 
+  async prepareImports () {
+    if (this.target.remoteRoot) return
+    this.localImports = true
+    for (const [file, points] of this.points) {
+      if (!points.size) continue
+      this.sync(file)
+      await this.scripts.get(file)?.queue
+    }
+  }
+
   async attachWorker ({ sessionId, workerInfo, waitingForDebugger }) {
     // Each isolate owns a separate script ID space, request queue and scopes.
     const worker = new Debugger(status => {
@@ -142,7 +169,7 @@ export class Debugger {
     worker.points = this.points
     worker.target = this.target
     worker.test = this.test
-    worker.entrySteps = this.target.output ? 4 : 0
+    worker.entrySteps = (this.target.output || this.target.solution) ? 4 : 0
     this.workers.set(sessionId, worker)
     worker.ws = {
       readyState: 1,
@@ -157,6 +184,7 @@ export class Debugger {
     try {
       await worker.call('Debugger.enable')
       await worker.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
+      await worker.prepareImports()
       if (waitingForDebugger) await worker.call('Runtime.runIfWaitingForDebugger')
       if (this.test) console.error('Attached', worker.label)
     } catch (error) {
@@ -181,7 +209,11 @@ export class Debugger {
     this.project = project
     this.origin = origin
     this.target = target
-    this.entrySteps = target?.output ? 4 : 0
+    if (target?.remoteRoot) {
+      target.sources = new Map()
+      target.sourceBytes = 0
+    }
+    this.entrySteps = (target?.output || target?.solution) ? 4 : 0
     // Load the optional client only when attaching. Older guest binaries
     // cannot use Undici's IP_TOS socket request.
     const WebSocket = createRequire(import.meta.url)('./ws/index.js')
@@ -196,6 +228,7 @@ export class Debugger {
         if (target) {
           await this.call('NodeRuntime.notifyWhenWaitingForDisconnect', { enabled: true })
           await this.call('Debugger.setBlackboxPatterns', { patterns: ['^node:', '/node_modules/'] })
+          await this.prepareImports()
           await this.call('NodeWorker.enable', { waitForDebuggerOnStart: true })
           this.change(target.remoteRoot ? 'Remote inspector connected' : 'Node inspector connected')
           await this.call('Runtime.runIfWaitingForDebugger')
@@ -224,6 +257,7 @@ export class Debugger {
     for (const worker of this.workers.values()) worker.clear(message)
     this.workers.clear()
     this.current = this
+    for (const file of target?.sources?.keys() ?? []) this.points.delete(file)
     this.clear(message)
     if (ws.readyState === 1) {
       if (target) ws.send(JSON.stringify({ id: ++this.next, method: 'NodeWorker.disable' }))
@@ -237,14 +271,69 @@ export class Debugger {
   clear (message) {
     this.ws = null
     this.target = undefined
+    this.localImports = false
     this.epoch++
     this.pause = null
     this.scripts.clear()
+    this.loading.clear()
     for (const { reject, timer } of this.pending.values()) {
       clearTimeout(timer)
       reject(new Error(message))
     }
     this.pending.clear()
+  }
+
+  async parseScript (params) {
+    let file = this.target
+      ? nodeFile(this.target.remoteRoot || this.project, params.url, params.sourceMapURL, this.target.solution ? this.project : this.target.output)
+      : projectFile(this.project, this.origin, params.url)
+    if (!file) return
+    const target = this.target
+    if (target?.remoteRoot) {
+      // Read only the explicit target's parsed scripts. Never fetch a URL
+      // supplied by a source map or materialize remote paths on disk.
+      const limit = 2 * 1024 * 1024
+      if (params.length > limit || target.sourceBytes >= 8 * limit) return
+      const { scriptSource } = await this.call('Debugger.getScriptSource', { scriptId: params.scriptId })
+      if (this.target !== target || !scriptSource || scriptSource.includes('\0')) return
+      const size = Buffer.byteLength(scriptSource)
+      if (size > limit || target.sourceBytes + size > 8 * limit) return
+      const name = file.slice(target.remoteRoot.length + 1)
+      const local = this.project + sep + name
+      let matches = false
+      try {
+        const info = statSync(local)
+        matches = info.isFile() && info.size === size && realpathSync(local) === local &&
+          readFileSync(local, 'utf8') === scriptSource
+      } catch { /* The guest need not have a checkout. */ }
+      if (matches) file = local
+      else {
+        file = 'remote:/' + name
+        target.sourceBytes += size
+        target.sources.set(file, { name, text: scriptSource, project: this.project })
+        if (this.test) console.error('Remote source', name, size)
+      }
+    } else {
+      try { if (realpathSync(file) !== file) return } catch { return }
+    }
+    const map = sourceMapper(target?.remoteRoot ? undefined : params.sourceMapURL, file)
+    if (!map) return this.change('No source map for ' + basename(file))
+    const scriptId = params.scriptId
+    const prior = this.scripts.get(file)
+    const script = prior?.lines ? prior : { bindings: new Map(), queue: Promise.resolve() }
+    Object.assign(script, { scriptId, map, sites: [] })
+    this.scripts.set(file, script)
+    script.ready = this.call('Debugger.getPossibleBreakpoints', { start: { scriptId, lineNumber: 0, columnNumber: 0 } })
+    const { locations } = await script.ready
+    if (this.scripts.get(file) !== script) return
+    delete script.lines
+    script.sites = locations.map(({ lineNumber, columnNumber }) => ({ scriptId, lineNumber, columnNumber }))
+    if (this.test) {
+      const lines = new Set(script.sites.map(site => map(site)?.line).filter(Number.isInteger))
+      console.error('Executable', basename(file), [...lines].map(line => line + 1).join(','))
+    }
+    this.change('Mapped ' + basename(file))
+    this.sync(file)
   }
 
   async message ({ id, result, error, method, params }) {
@@ -266,27 +355,9 @@ export class Debugger {
       return this.disconnect('Node finished')
     }
     if (method === 'Debugger.scriptParsed') {
-      let file = this.target
-        ? nodeFile(this.target.remoteRoot || this.project, params.url, params.sourceMapURL, this.target.output)
-        : projectFile(this.project, this.origin, params.url)
-      if (!file) return
-      if (this.target?.remoteRoot) file = this.project + file.slice(this.target.remoteRoot.length)
-      try { if (realpathSync(file) !== file) return } catch { return }
-      const map = sourceMapper(params.sourceMapURL, file)
-      if (!map) return this.change('No source map for ' + basename(file))
-      const scriptId = params.scriptId
-      const script = { scriptId, map, bindings: new Map(), queue: Promise.resolve(), sites: [] }
-      this.scripts.set(file, script)
-      script.ready = this.call('Debugger.getPossibleBreakpoints', { start: { scriptId, lineNumber: 0, columnNumber: 0 } })
-      const { locations } = await script.ready
-      if (this.scripts.get(file) !== script) return
-      script.sites = locations.map(({ lineNumber, columnNumber }) => ({ scriptId, lineNumber, columnNumber }))
-      if (this.test) {
-        const lines = new Set(script.sites.map(site => map(site)?.line).filter(Number.isInteger))
-        console.error('Executable', basename(file), [...lines].map(line => line + 1).join(','))
-      }
-      this.change('Mapped ' + basename(file))
-      this.sync(file)
+      const loading = this.parseScript(params)
+      this.loading.add(loading)
+      try { await loading } finally { this.loading.delete(loading) }
     }
     if (method === 'Debugger.resumed') {
       this.epoch++
@@ -298,6 +369,8 @@ export class Debugger {
       // Finish installing pre-launch points before enabling Continue.
       if (this.target) {
         const epoch = this.epoch
+        await Promise.allSettled(this.loading)
+        if (epoch !== this.epoch) return
         for (const script of this.scripts.values()) {
           await script.ready
           await script.queue
@@ -307,7 +380,7 @@ export class Debugger {
       const frames = []
       for (const frame of params.callFrames) {
         for (const [file, script] of this.scripts) {
-          if (frame.location.scriptId !== script.scriptId) continue
+          if (!script.map || frame.location.scriptId !== script.scriptId) continue
           const pos = script.map(frame.location)
           if (pos) frames.push({ file, pos, name: frame.functionName || '(anonymous)', scopes: frame.scopeChain })
         }

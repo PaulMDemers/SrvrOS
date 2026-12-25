@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "types": [],
+    "sourceMap": true
+  }
+}

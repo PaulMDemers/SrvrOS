@@ -14,7 +14,10 @@ from node_react import mounted
 from node_runtime_smoke import read_for
 
 SOURCE = Path('tools/fixtures/node-debug')
-FILES = ('service.js', 'checkout.ts', 'worker.js', 'remote.js')
+FILES = ('service.js', 'checkout.ts', 'worker.js')
+SHOP = Path('tools/fixtures/node-workspace')
+ENTRIES = ['shop/packages/pricing/src/price.ts', 'shop/packages/orders/src/order.ts',
+           'shop/packages/pricing/shipping.js', 'shop/packages/orders/dispatch.js']
 
 
 def stage_server(tmp, commands):
@@ -22,7 +25,17 @@ def stage_server(tmp, commands):
     for name in (*FILES, 'package.json', 'tsconfig.json', 'tsconfig.debug.json'):
         shutil.copyfile(SOURCE / name, tmp / name)
         commands.append(f'write {name} /server/{name}')
-    return ['server/' + name for name in FILES]
+    commands.append('mkdir /shop')
+    for path in sorted(SHOP.rglob('*')):
+        dest = 'shop/' + str(path.relative_to(SHOP))
+        if path.is_dir():
+            commands.append('mkdir /' + dest)
+            (tmp / dest).mkdir(parents=True, exist_ok=True)
+        else:
+            (tmp / dest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, tmp / dest)
+            commands.append(f'write {dest} /{dest}')
+    return ENTRIES + ['server/' + name for name in FILES]
 
 
 @contextmanager
@@ -93,6 +106,45 @@ def exercise(app, qmp, captures, ports, remote):
         shot('node-timeout')
         raise RuntimeError(f'expected pause {expected}: {app.data[-1200:]!r}')
 
+    app.wait(b'Code price.ts 1 Checked', 300)
+    ctrl('home')
+    qmp.key('down')
+    qmp.key('down')
+    qmp.key('f9')
+    app.wait(b'Breakpoint price.ts:3')
+    qmp.key('f6')
+    app.wait(b'Code order.ts 1 Checked')
+    pause(lambda: ctrl('g'), 'Paused order.ts:1 ')
+    pause(lambda: ctrl('r'), 'Paused price.ts:3 ', 'quantity=12', 'rate=25')
+    shot('workspace-price')
+    pause(lambda: ctrl('j'), 'Paused price.ts:4 ', 'gross=300')
+    pause(lambda: ctrl('u'), 'Paused order.ts:5 ', 'total=240')
+    shot('workspace-order')
+    ctrl('r')
+    app.wait(b'Node output Order total 240')
+    app.wait(b'Node order.ts exit 0')
+    qmp.key('esc')
+    qmp.key('f6')
+
+    app.wait(b'Code shipping.js 1 Checked')
+    ctrl('home')
+    qmp.key('down')
+    qmp.key('down')
+    qmp.key('f9')
+    app.wait(b'Breakpoint shipping.js:3')
+    qmp.key('f6')
+    app.wait(b'Code dispatch.js 1 Checked')
+    pause(lambda: ctrl('g'), 'Paused dispatch.js:1 ')
+    pause(lambda: ctrl('r'), 'Paused shipping.js:3 ', 'weight=6')
+    pause(lambda: ctrl('j'), 'Paused shipping.js:4 ', 'postage=17')
+    shot('workspace-shipping')
+    pause(lambda: ctrl('u'), 'Paused dispatch.js:5 ', 'cost=17')
+    ctrl('r')
+    app.wait(b'Node output Dispatch cost 17')
+    app.wait(b'Node dispatch.js exit 0')
+    qmp.key('esc')
+    qmp.key('f6')
+
     for name, port, line, ready, local, price, value, total in [
         ('service.js', ports[0], 5, 'Quotes', 'qty=6', 75, 'subtotal=450', 495),
         ('checkout.ts', ports[1], 10, 'Checkout', 'units=6', 80, 'amount=480', 360)
@@ -145,16 +197,22 @@ def exercise(app, qmp, captures, ports, remote):
     app.wait(b'Node output Invoice due 80')
     app.wait(b'Node worker.js exit 0')
     qmp.key('esc')
-    qmp.key('f6')
-    app.wait(b'Code remote.js 1 Checked')
+    # The report script exists only on the inspector host.
+    ctrl('h')
+    app.wait(b'Remote inspector connected')
+    app.wait(b'Remote source remote.js ')
+    ctrl('o')
+    app.wait(b'Remote sources 1')
+    qmp.key('ret')
+    app.wait(b'Loaded remote.js')
+    ctrl('s')
+    app.wait(b'Read-only remote source')
     ctrl('home')
     for _ in range(4):
         qmp.key('down')
     qmp.key('f9')
     app.wait(b'Breakpoint remote.js:5')
-    ctrl('h')
     app.wait(b'Inspector bound remote.js:5')
-    app.wait(b'Remote inspector connected')
 
     def request_report():
         remote.stdin.write('report\n')
@@ -169,6 +227,11 @@ def exercise(app, qmp, captures, ports, remote):
     if remote.returncode or json.loads(stdout) != {'count': 3, 'total': 180, 'average': 60}:
         raise RuntimeError('incorrect remote report after detach')
     print('Linux Node completed report after guest detach', flush=True)
+    lines = app.data.decode(errors='replace').splitlines()
+    for name in ENTRIES:
+        base = Path(name).name
+        if f'Code {base} 1 Checked' not in lines:
+            raise RuntimeError('workspace diagnostics for ' + base)
     ctrl('q')
 
 
@@ -177,6 +240,9 @@ def run(args, tmp, volume, image, captures, finish_editor):
         subprocess.run(['debugfs', '-w', '-R', command, volume.resolve()], cwd=tmp, check=True)
 
     if not args.interactive:
+        original = {str(path.relative_to(tmp)): path.read_bytes()
+                    for path in (tmp / 'shop').rglob('*') if path.is_file()}
+        original.update({'server/' + name: (tmp / name).read_bytes() for name in FILES})
         marker = tmp / 'node-test'
         marker.write_text('trace fixture variables')
         disk('write node-test /code/node-test')
@@ -185,6 +251,9 @@ def run(args, tmp, volume, image, captures, finish_editor):
     try:
         with attachment(args, tmp, volume) as remote, mounted(
                 args, tmp, image, volume, memory='1152M') as (serial, qmp):
+            if not args.reopen:
+                App(serial, '-C /vol/shop install --offline --no-audit --no-fund --ignore-scripts',
+                    program='npm').finish(0, timeout=300)
             ports = [expose_port(qmp, p) for p in (3180, 3181)]
             app = App(serial, '--bundle /fat/apps/Code.app', program='deskd')
             if args.interactive:
@@ -197,10 +266,18 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if not args.interactive:
             disk('rm /code/node-test')
     if not args.interactive:
-        for name in FILES:
-            if read(volume, '/server/' + name) != (SOURCE / name).read_bytes():
+        for name, data in original.items():
+            if read(volume, '/' + name) != data:
                 raise RuntimeError('debugger modified ' + name)
+        for package, entry in [('pricing', 'price'), ('orders', 'order')]:
+            root = '/shop/packages/' + package
+            for suffix in ['.js', '.d.ts']:
+                if not read(volume, root + '/dist/' + entry + suffix):
+                    raise RuntimeError('missing workspace output')
+            read(volume, root + '/tsconfig.tsbuildinfo')
         listing = subprocess.check_output(['debugfs', '-R', 'ls /server', volume])
+        if b'remote.js' in listing:
+            raise RuntimeError('remote script written to guest disk')
         if b'.srvr-code-' in listing or b' dist ' in listing:
             raise RuntimeError('temporary compiler output was left behind')
         print('Silver Node inspector JS and TS workflows passed')

@@ -1,6 +1,6 @@
 // Exercise the same tree and hit testing used by the guest with a small host fixture.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -296,4 +296,91 @@ test('tsconfig selection stays inside the package and emit lookup uses the actua
   writeFileSync(file, '//# sourceMappingURL=data:application/json;base64,' + map)
   assert.equal(emittedEntry(root, join(root, 'src/api.ts'), output, [file]), file)
   assert.throws(() => emittedEntry(root, join(root, 'api.ts'), output, [file]), /not emitted/)
+})
+
+test('npm workspace membership bounds solution selection and respects exclusions', async t => {
+  const { workspaceRoot, solutionConfig } = await import('../userspace/code/node-session.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-workspace-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const orders = join(root, 'packages/orders')
+  const other = join(root, 'packages/unrelated')
+  for (const dir of [orders, other]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    workspaces: { packages: ['./packages/*', '!packages/unrelated'] }
+  }))
+  const config = join(root, 'tsconfig.json')
+  writeFileSync(config, '{}')
+  for (const dir of [orders, other]) {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ srvrCode: { build: '../../tsconfig.json' } }))
+  }
+  assert.equal(workspaceRoot(orders), root)
+  assert.equal(workspaceRoot(other), other)
+  assert.equal(solutionConfig(orders, workspaceRoot(orders)), config)
+  assert.throws(() => solutionConfig(other, workspaceRoot(other)), /inside the workspace/)
+})
+
+test('remote loading keeps divergent scripts in memory, skips unrelated files and clears on detach', async t => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'code-source-'))
+  t.after(() => rmSync(root, { recursive: true }))
+  const debug = new Debugger(() => {}, () => {})
+  debug.project = root
+  const local = join(root, 'shared.js')
+  writeFileSync(local, 'const x = 1')
+  const target = debug.target = { remoteRoot: '/srv/shop', sources: new Map(), sourceBytes: 0 }
+  const requests = []
+  debug.call = async (method, { scriptId }) => {
+    if (method === 'Debugger.getScriptSource') {
+      requests.push(scriptId)
+      return { scriptSource: 'const x = ' + scriptId }
+    }
+    if (method === 'Debugger.getPossibleBreakpoints') return { locations: [] }
+    assert.fail(method)
+  }
+  const load = (name, id, length = 11) => debug.message({ method: 'Debugger.scriptParsed',
+    params: { url: 'file:///srv/shop/' + name, scriptId: id, length } })
+  await load('shared.js', '1')
+  assert(debug.scripts.has(local))
+  await load('shared.js', '2')
+  await load('missing.js', '3')
+  await load('../outside.js', '4')
+  await load('node_modules/lib.js', '5')
+  await load('large.js', '6', 3000000)
+  assert.deepEqual(requests, ['1', '2', '3'])
+  assert.equal(target.sources.get('remote:/shared.js').text, 'const x = 2')
+  assert.equal(target.sources.get('remote:/missing.js').text, 'const x = 3')
+  debug.points.set('remote:/shared.js', new Set([0]))
+  debug.ws = { readyState: 1, send () {}, close () {} }
+  debug.disconnect()
+  assert(!debug.points.has('remote:/shared.js'))
+  assert.equal(debug.scripts.size, 0)
+  assert.equal(readFileSync(local, 'utf8'), 'const x = 1')
+  assert(!existsSync(join(root, 'missing.js')))
+})
+
+test('workspace startup registers sibling JS and emitted TS URLs before scripts load', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const entry = '/shop/packages/orders/app.js'
+  const sibling = '/shop/packages/pricing/src/price.ts'
+  const site = { url: 'file:///shop/packages/pricing/dist/price.js', lineNumber: 8, columnNumber: 4 }
+  debug.project = '/shop'
+  debug.target = { compiled: new Map([[sibling, new Map([[3, site]])]]) }
+  const calls = []
+  debug.call = async (method, params) => {
+    calls.push([method, params])
+    return { breakpointId: 'id-' + calls.length }
+  }
+  debug.toggle(entry, 1)
+  debug.toggle(sibling, 3)
+  debug.toggle('/other/unknown.js', 0)
+  await debug.prepareImports()
+  assert.deepEqual(calls, [
+    ['Debugger.setBreakpointByUrl', { url: 'file:///shop/packages/orders/app.js', lineNumber: 1, columnNumber: 0 }],
+    ['Debugger.setBreakpointByUrl', site]
+  ])
+  assert.equal(debug.bound(sibling, 3), false)
+  debug.toggle(sibling, 3)
+  await debug.scripts.get(sibling).queue
+  assert.deepEqual(calls.at(-1), ['Debugger.removeBreakpoint', { breakpointId: 'id-2' }])
 })
