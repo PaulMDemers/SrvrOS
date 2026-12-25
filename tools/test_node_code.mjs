@@ -719,3 +719,63 @@ test('unchanged repeated blocks retain the selected occurrence across reopen', a
   assert.equal(relocate(points, saved, block + block), points)
   assert.equal(relocate(points, saved, block + block + '// footer'), points)
 })
+
+test('three-way merge keeps independent, adjacent and identical changes including line endings', async () => {
+  const { compare, mergedText } = await import('../userspace/code/merge.mjs')
+  const cases = [
+    ['a\nb\nc', 'A\nb\nc', 'a\nB\nc', 'A\nB\nc'],
+    ['a\nb\n', 'x\na\nb\n', 'a\nb\ny\n', 'x\na\nb\ny\n'],
+    ['a\nb\nc', 'a\nc', 'a\nb\nC', 'a\nC'],
+    ['a\rb\n', 'a\rb\n', '', ''],
+    ['a\r\nb\r\n', 'A\r\nb\r\n', 'a\r\nB\r\n', 'A\r\nB\r\n'],
+    ['a\nb', 'a\nx\nb', 'a\nx\nb', 'a\nx\nb'],
+    ['a\nb', 'a\nx\nb', 'a\nB', 'a\nx\nB']
+  ]
+  for (const [base, local, disk, expected] of cases) {
+    const review = compare(base, local, disk)
+    assert.equal(review.conflicts.length, 0)
+    assert.equal(mergedText(review), expected)
+  }
+})
+
+test('merge requires explicit choices per conflict and keeps both insertions in local-first order', async () => {
+  const { compare, mergedText } = await import('../userspace/code/merge.mjs')
+  const review = compare('first\nsecond\nthird', 'left\nsecond\nx\nthird', 'right\nsecond\ny\nthird')
+  assert.equal(review.conflicts.length, 2)
+  review.conflicts[0].choice = 'base'
+  assert.throws(() => mergedText(review), /Resolve/)
+  review.conflicts[1].choice = 'both'
+  assert.equal(mergedText(review), 'first\nsecond\nx\ny\nthird')
+  review.conflicts[0].choice = 'local'
+  review.conflicts[1].choice = 'disk'
+  assert.equal(mergedText(review), 'left\nsecond\ny\nthird')
+  const deletion = compare('a\nb\nc', 'a\nc', 'a\nB\nc')
+  assert.equal(deletion.conflicts.length, 1)
+  deletion.conflicts[0].choice = 'local'
+  assert.equal(mergedText(deletion), 'a\nc')
+})
+
+test('bounded line diff preserves distinct distant edits across a large common region', async () => {
+  const { compare, mergedText } = await import('../userspace/code/merge.mjs')
+  const lines = Array.from({ length: 5000 }, (_, i) => 'line ' + i)
+  const local = [...lines]
+  const disk = [...lines]
+  local[1] = 'first'
+  local[4999] = 'last'
+  disk[2000] = 'middle'
+  const review = compare(lines.join('\n'), local.join('\n'), disk.join('\n'))
+  local[2000] = 'middle'
+  assert.equal(mergedText(review), local.join('\n'))
+})
+
+test('relocation retains named declarations when both initializer and nearby lines change', async () => {
+  const { anchors, relocate } = await import('../userspace/code/external.mjs')
+  const source = 'start()\nconst cost = weight * 2\nend()'
+  const changed = 'setup()\n// updated\nconst cost = weight * 3\nfinish()'
+  const point = { kind: 'Condition', expression: 'weight', from: 2 }
+  const marks = new Map([[1, point]])
+  const hints = anchors(marks, source)
+  assert.equal(relocate(marks, hints, changed, source).get(2), point)
+  assert.equal(relocate(marks, hints, changed).get(2), point)
+  assert.equal(relocate(marks, hints, changed + '\nconst cost = 0').get(1).disabled, true)
+})

@@ -5,7 +5,8 @@ import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSy
 import { basename, dirname, extname, relative, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { sourceText, subscriptions } from './external.mjs'
+import { compare, mergedText } from './merge.mjs'
+import { anchors, relocate, sourceText, subscriptions } from './external.mjs'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
 import { NodeSession, workspaceRoot } from './node-session.mjs'
@@ -195,7 +196,7 @@ function refreshFile (file, discard = false) {
     return
   }
   if (doc?.dirty && !discard && text !== doc.text) {
-    doc.external = 'File changed on disk. Your edits are intact. Ctrl Shift R to reload from disk.'
+    doc.external = 'File changed on disk. Ctrl N to compare and merge. Ctrl Shift R to reload.'
     if (trace) console.error('External conflict', doc.base)
     paint('External conflict ' + doc.base)
     return
@@ -204,7 +205,7 @@ function refreshFile (file, discard = false) {
     if (doc?.dirty && text === doc.text) {
       settings.unsaved.delete(file)
       settings.capture(file, text)
-    } else settings.reload(file, text)
+    } else settings.reload(file, text, doc?.saved)
     debug.persist()
     if (trace) console.error('External points', basename(file), [...settings.points.get(file).keys()].map(n => n + 1).join(','))
   }
@@ -351,6 +352,7 @@ function opened (doc) {
 }
 
 function activate (doc, status = 'Switched') {
+  ui.review = null
   ui.panel = null
   ui.active = doc
   ui.search = ui.popup = null
@@ -628,6 +630,77 @@ function managePoints (usage, char, ctrl) {
   paint()
 }
 
+function startReview (doc) {
+  const disk = sourceText(doc.path)
+  const review = compare(doc.saved, doc.text, disk)
+  const first = review.conflicts[0] || review.chunks.find(chunk => chunk.kind !== 'same')
+  if (!first) return paint('No differences')
+  ui.popup = ui.search = null
+  ui.review = { ...review, doc, version: doc.version, top: Math.max(0, first.row - 6) }
+  paint('Compare ' + doc.base + ' conflicts ' + review.conflicts.length)
+}
+
+function reviewKey (usage) {
+  const review = ui.review
+  const { doc, conflicts, disk, index } = review
+  const item = conflicts[index]
+  const rows = Math.max(1, Math.floor((ui.height - 185) / 23))
+  if (usage === 41) { ui.review = null; return paint('Comparison closed') }
+  if (usage === 40) {
+    if (conflicts.some(chunk => !chunk.choice)) {
+      review.warning = 'Resolve every conflict before applying'
+      return paint(review.warning)
+    }
+    ui.review = null
+    if (doc.version !== review.version || sourceText(doc.path) !== disk) {
+      return paint('File changed during review. Ctrl N to compare again')
+    }
+    if (disk === doc.saved) return paint('Comparison closed')
+    const result = mergedText(review)
+    if (Buffer.byteLength(result) > 2 * 1024 * 1024) return paint('Merge exceeds the 2 MiB editor limit')
+    const before = settings.points.get(doc.path)
+    const after = before?.size ? relocate(before, anchors(before, doc.text), result, doc.text) : before
+    // The disk snapshot becomes the new save guard. Local edits and point
+    // coordinates remain undoable independently of this disk version.
+    if (before) {
+      settings.reload(doc.path, disk, doc.saved)
+      const onDisk = settings.points.get(doc.path)
+      settings.unsaved.set(doc.path, onDisk)
+      settings.points.set(doc.path, after)
+      debug.persist()
+    }
+    doc.undo.push({ start: 0, end: result.length, text: doc.text, cursor: doc.cursor, before, after })
+    if (doc.undo.length > 500) doc.undo.shift()
+    doc.redo = []
+    doc.saved = disk
+    doc.text = result
+    doc.external = null
+    doc.newline = result.includes('\r\n') ? '\r\n' : '\n'
+    doc.cursor = doc.boundary(Math.min(doc.cursor, result.length))
+    doc.version++
+    doc.checked = false
+    doc.issues = []
+    if (!doc.dirty) settings.unsaved.delete(doc.path)
+    changedDocument(doc)
+    return paint('Merged ' + doc.base + (doc.dirty ? '  Ctrl S to save' : '  Matches disk'))
+  }
+  review.warning = ''
+  if (usage === 43 && item) {
+    review.index = (index + 1) % conflicts.length
+    review.top = Math.max(0, conflicts[review.index].row - 4)
+  } else if (usage === 5) review.base = !review.base
+  else if (usage === 79 || usage === 80) review.offset = Math.max(0, review.offset + (usage === 79 ? 8 : -8))
+  else if (usage === 74) review.top = 0
+  else if (usage === 77) review.top = review.rows
+  else if ([81, 82, 75, 78].includes(usage)) review.top += (usage === 81 || usage === 78 ? 1 : -1) * (usage < 80 ? rows : 1)
+  else if (item && usage >= 30 && usage <= 33) {
+    item.choice = ['local', 'disk', 'both', 'base'][usage - 30]
+    return paint('Conflict ' + (index + 1) + ' chose ' + item.choice)
+  }
+  review.top = Math.max(0, Math.min(review.top, review.rows - rows))
+  paint()
+}
+
 // SrvrOS key events use USB HID usages, including on PS/2.
 function key (usage, code, modifiers) {
   const doc = ui.active
@@ -649,6 +722,8 @@ function key (usage, code, modifiers) {
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
   if (ui.breakpoints) return managePoints(usage, char, ctrl)
+  if (ui.review) return reviewKey(usage)
+  if (ctrl && usage === 17 && !terminalInput && !doc.remote) return startReview(doc)
   if (ctrl && !terminalInput && (modifiers & 0x22) && usage === 21 && !doc.remote) {
     if (doc.dirty && doc.confirmReload !== generation - 1) {
       doc.confirmReload = generation
@@ -836,14 +911,15 @@ for await (const line of events) {
     painting = false
     if (changed) { changed = false; paint() }
   }
-  if (type === 'W' && !stopping && !ui.expression && !ui.breakpoints) {
+  if (type === 'W' && ui.review) reviewKey(+a > 0 ? 81 : 82)
+  if (type === 'W' && !stopping && !ui.expression && !ui.breakpoints && !ui.review) {
     if (debug.current.pause) key(+a > 0 ? 81 : 82, 0, 0)
     else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints) {
+  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints && !ui.review) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++

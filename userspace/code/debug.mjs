@@ -160,11 +160,11 @@ export function debugSettings (path, root, roots) {
     if (points?.size) saved.set(file, anchors(points, text))
     else saved.delete(file)
   }
-  state.reload = (file, text) => {
+  state.reload = (file, text, original) => {
     const points = state.unsaved.get(file) ?? state.points.get(file)
     if (!points) return
     state.unsaved.delete(file)
-    state.points.set(file, relocate(points, saved.get(file), text))
+    state.points.set(file, relocate(points, saved.get(file), text, original))
     state.capture(file, text)
   }
   const local = file => roots.some(dir => file.startsWith(dir + sep)) && file.startsWith(root + sep)
@@ -187,7 +187,7 @@ export function debugSettings (path, root, roots) {
       if (item.disabled === true) point.disabled = true
       if (kind !== 'Logpoint' && Number.isSafeInteger(item.from) && item.from > 1) point.from = item.from
       state.points.get(file).set(line, point)
-      if (Array.isArray(item.anchor) && item.anchor.length === 3 &&
+      if (Array.isArray(item.anchor) && [3, 6].includes(item.anchor.length) &&
           item.anchor.every(value => typeof value === 'string' && /^(?:[a-f0-9]{24})?$/.test(value))) {
         if (!saved.has(file)) saved.set(file, new Map())
         saved.get(file).set(line, item.anchor)

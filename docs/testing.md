@@ -771,6 +771,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M50](node-port.md#external-edits-and-logpoint-counts-m50)
   runs a separate guest Node writer from the terminal to verify atomic
   replacement, in-place edits, relocated logpoints and dirty-tab conflicts.
+  [M51](node-port.md#side-by-side-comparison-and-three-way-merge-m51)
+  reviews independent and conflicting edits, undo and redo, restart
+  results and breakpoint positions after three-way merges.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

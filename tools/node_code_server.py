@@ -247,6 +247,55 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
             dispatch(29)
         else:
             app.wait(b'Node output Order total 150')
+        # The terminal and editor now diverge from the same saved version.
+        qmp.key('esc')
+        qmp.key('f6', True)
+        app.wait(f'Code {sibling} 7 Switched'.encode())
+        ctrl('home')
+        for _ in range(4 if live else 5):
+            qmp.key('down')
+        qmp.key('end')
+        if not live:
+            for _ in range(4):
+                qmp.key('left')
+        qmp.key('backspace')
+        qmp.key('5' if live else '3')
+        if live:
+            ctrl('home')
+            qmp.key('down')
+            qmp.key('ret')
+        external_edit('zones' if live else 'rates')
+        app.wait(f'External conflict {sibling}'.encode())
+        qmp.key('f4')
+        ctrl('n')
+        app.wait(f'Compare {sibling} conflicts {int(live)}'.encode())
+        shot('diff-' + sibling)
+        if live:
+            qmp.key('ret')
+            app.wait(b'Resolve every conflict before applying')
+            qmp.key('b')
+            shot('merge-base')
+            qmp.key('b')
+            qmp.key('2')
+            app.wait(b'Conflict 1 chose disk')
+            shot('merge-resolved')
+        qmp.key('ret')
+        app.wait(f'Merged {sibling}  Ctrl S to save'.encode())
+        ctrl('z')
+        ctrl('y')
+        pause(lambda: ctrl('s'), f'Paused {entry}:1 ')
+        log_line, stop_line = (6, 8) if live else (5, 6)
+        pause(lambda: ctrl('r'), f'Paused {sibling}:{stop_line} ', 'weight=6' if live else 'quantity=12')
+        app.wait(f'Log hit {sibling}:{log_line} 2'.encode())
+        if live:
+            app.wait(b'Hit shipping.js:8 2')
+        shot('merged-' + sibling)
+        pause(lambda: ctrl('u'), f'Paused {entry}:{line} ', 'cost=41' if live else 'total=202')
+        ctrl('r')
+        if live:
+            dispatch(41)
+        else:
+            app.wait(b'Node output Order total 202')
         ctrl('k')
         app.wait(f'Node {entry} Stopped'.encode())
         qmp.key('esc')
@@ -364,7 +413,7 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     ctrl('x')
     app.wait(b'Code reject.js 1 Exceptions uncaught')
     pause(lambda: ctrl('g'), 'Paused reject.js:1 ')
-    pause(lambda: ctrl('r'), 'Paused reject.js:4 ', 'Exception RangeError: Shipping exceeds budget', 'cost=9', 'budget=3')
+    pause(lambda: ctrl('r'), 'Paused reject.js:4 ', 'Exception RangeError: Shipping exceeds budget', 'cost=11', 'budget=3')
     shot('uncaught-shipping')
     ctrl('r')
     app.wait(b'Node reject.js exit 1')
@@ -513,10 +562,11 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if not args.interactive:
             disk('rm /code/node-test')
     if not args.interactive:
-        original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 2')
-        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 4')
+        original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 3').replace(b'quantity * rate', b'quantity * rate + 3')
+        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 6').replace(b'  const postage', b'  // zone six\n  const postage')
         for name in [ENTRIES[0], ENTRIES[2]]:
-            original[name] = original[name].replace(b'\n', b'\n  // external update\n\n', 1)
+            original[name] = original[name].replace(b'\n', b'\n  // external update\n\n  // revised schedule\n', 1)
+        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'\n', b'\n\n', 1)
         original[ENTRIES[4]] += b'// updated externally\n'
         for name, data in original.items():
             if read(volume, '/' + name) != data:
@@ -529,10 +579,10 @@ def run(args, tmp, volume, image, captures, finish_editor):
             read(volume, root + '/tsconfig.tsbuildinfo')
         settings = json.loads(read(volume, '/code/debug-state.json'))
         points = {(p['file'], p['line']): p for p in settings['points']}
-        for name in [ENTRIES[0], ENTRIES[2]]:
-            if points[name, 3]['kind'] != 'Logpoint' or points[name, 4]['kind'] != 'Condition':
+        for name, log, stop in [(ENTRIES[0], 4, 5), (ENTRIES[2], 5, 7)]:
+            if points[name, log]['kind'] != 'Logpoint' or points[name, stop]['kind'] != 'Condition':
                 raise RuntimeError('relocated points missing on disk')
-        if points[ENTRIES[2], 4].get('from') != 2:
+        if points[ENTRIES[2], 7].get('from') != 2:
             raise RuntimeError('missing hit threshold')
         if settings['watches'] or settings['exceptions'] != 'none' or any(
                 p['file'].startswith('remote:') or p['file'].endswith('/order.ts') for p in settings['points']):

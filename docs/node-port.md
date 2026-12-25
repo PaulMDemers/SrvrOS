@@ -3894,7 +3894,8 @@ notification from Ctrl S, leaves the document alone.
 
 An exclamation mark on a tab indicates a conflict or unavailable file.
 The editor keeps unsaved edits and refuses to overwrite a conflicting
-disk version. Copy any work you want to keep before choosing **Ctrl
+disk version. Use [Ctrl N to merge](#side-by-side-comparison-and-three-way-merge-m51)
+or copy any work you want to keep before choosing **Ctrl
 Shift R** twice to discard the buffer and reload. For a missing file,
 restore it on disk and retry with Ctrl Shift R. If a watch restart was
 skipped because the workspace had unsaved changes, resolve them and
@@ -3925,6 +3926,54 @@ atomically replaces TypeScript pricing code and rewrites JavaScript
 shipping code in place. The [Silver workflow](../tools/node_code_server.py)
 checks both logpoint counts, relocated stops, order totals, HTTP
 responses, a conflicting unsaved edit and the final disk contents.
+
+## Side-by-side comparison and three-way merge (M51)
+
+Press **Ctrl N** in a local tab to compare your editor buffer on the
+left with the current disk file on the right. An exclamation mark on a
+dirty tab means the file also changed outside the editor. Press **B** to
+swap the left pane between your edits and the last saved version, which
+is the common base. Line numbers belong to each pane. Arrows scroll
+both panes together. Page Up, Page Down, Home and End move vertically.
+
+The [merge engine](../userspace/code/merge.mjs) combines independent
+line edits and takes identical edits once. It highlights overlapping
+changes that need a decision. Use Tab to cycle through those conflicts.
+Choose an action for the selected block, then press Tab to review the
+next one. You can revise a decision before applying.
+
+| Key | Keep |
+| --- | --- |
+| 1 | Your local block |
+| 2 | The disk block |
+| 3 | Both blocks in local then disk order |
+| 4 | The original block from the saved base |
+
+**Esc** cancels review. **Enter** requires a decision on every conflict
+and checks that the disk snapshot is still current. It applies the result
+to the buffer as one undoable change. Review or edit it, then **Ctrl S**
+to save. An ordinary comparison with no incoming edits closes without
+changing the buffer. If the file changes again, reopen Ctrl N to review
+the new version. Ctrl Shift R still discards local edits after confirmation.
+
+Breakpoint relocation also uses the alignment between the old and new
+versions and fingerprints of nearby lines. A unique named declaration
+can retain a point when both its initializer and neighboring lines
+change. Old three-line anchors remain readable. Inspect ambiguous moves
+in Ctrl M. This is line-based comparison. It does not understand semantic
+conflicts or Git index stages. Large rewrites without common lines may
+appear as one block to bound memory use.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [Silver test](../tools/node_code_server.py) compares local edits
+with a guest terminal writer, combines independent TypeScript changes,
+checks that an unresolved JavaScript conflict blocks application, then
+selects the disk calculation while retaining another local change. It
+undoes and redoes the merge, saves, and checks the restarted applications,
+relocated breakpoints and logpoints, and the unmounted workspace contents.
 
 ## Historical runtime notes
 

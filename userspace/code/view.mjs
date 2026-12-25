@@ -47,6 +47,46 @@ export function view (ui) {
     label(14, 48, status)
     return commands.join('\n') + '\nP\n'
   }
+  if (ui.review) {
+    const { chunks, doc, conflicts, index, top, offset, warning, base } = ui.review
+    const split = Math.floor(w / 2)
+    const cols = Math.floor((split - 84) / 10)
+    const rows = Math.floor((h - 185) / 23)
+    const remaining = conflicts.filter(item => !item.choice).length
+    const current = conflicts[index]
+    rect(0, 0, w, h, 0x0e1625)
+    rect(0, 0, w, 48, 0x1c2940)
+    label(18, 13, 'COMPARE     /     ' + doc.base.slice(0, 30), ink)
+    label(w - 285, 13, current ? 'Conflict ' + (index + 1) + ' of ' + conflicts.length + '      ' + remaining + ' unresolved' : 'No overlapping edits', remaining ? gold : teal)
+    rect(0, 48, w, 39, panel)
+    label(18, 57, base ? 'BASE     Last saved' : 'LOCAL     Editor buffer', base ? violet : gold)
+    label(split + 18, 57, 'DISK     Current file', teal)
+    for (const chunk of chunks) {
+      if (chunk.row >= top + rows) break
+      if (chunk.row + chunk.height <= top) continue
+      const conflict = chunk.kind === 'conflict'
+      for (let i = Math.max(0, top - chunk.row); i < chunk.height && i + chunk.row < top + rows; i++) {
+        const y = 90 + (chunk.row + i - top) * 23
+        for (const side of [0, 1]) {
+          const x = side * split
+          const source = (side ? chunk.theirs : base ? chunk.prior : chunk.ours)[i]
+          const changed = conflict || chunk.kind === (side ? 'disk' : 'local') || chunk.kind === 'both'
+          if (changed) rect(x, y, split, 23, conflict && !chunk.choice ? 0x492937 : side ? 0x133c3b : 0x403625)
+          if (chunk === current) rect(x, y, 4, 23, chunk.choice ? teal : red)
+          if (source === undefined) continue
+          const number = side ? chunk.right + i : base ? chunk.start + i : chunk.left + i
+          text(x + 9, y, String(number).padStart(4), changed ? side ? teal : gold : dim)
+          text(x + 62, y, source.replace(/\t/g, '  ').slice(offset, offset + cols), ink)
+        }
+      }
+    }
+    rect(split - 1, 48, 2, h - 139, line)
+    rect(0, h - 91, w, 91, 0x1c2940)
+    label(18, h - 82, warning || (current ? 'Choice   ' + (current.choice || 'pending') + '      1   Local      2   Disk      3   Both      4   Base      Tab   Next conflict' : 'Independent edits combine automatically'), warning ? red : gold)
+    label(18, h - 54, 'B   ' + (base ? 'Show local' : 'Show base') + '       Arrows   Scroll       Enter   Apply to editor       Esc   Cancel', ink)
+    label(18, h - 26, 'Ctrl S saves after review. The disk stays unchanged until then.', dim)
+    return commands.join('\n') + '\nP\n'
+  }
   const lines = doc.text.split('\n')
   const { line: row, character: col } = doc.position()
   const top = doc.top = Math.max(0, Math.min(row, Math.max(doc.top, row - rows + 1)))
@@ -157,7 +197,7 @@ export function view (ui) {
     if (!doc.issues.length) label(side + 20, bottom + 44, !doc.language ? 'Plain text' : doc.checked ? 'No issues found' : 'Checking document...', dim)
     rect(0, h - 34, w, 34, 0x184a50)
     label(16, h - 28, w < 900 ? 'Ctrl S   Save      Ctrl B   Browse      Ctrl W   Close' :
-      'Ctrl S   Save      Ctrl P   Search      F4   Terminal      F7   npm scripts      Ctrl Space   Complete', 0xd6fff7)
+      'Ctrl S   Save     Ctrl N   Compare     Ctrl P   Search     F4   Terminal     F7   npm scripts     Ctrl Space   Complete', 0xd6fff7)
     text(w - 160, h - 28, 'Ln ' + (row + 1) + '  Col ' + (col + 1), 0xd6fff7)
   } else if (paused) {
     const { top, rows } = geometry(w, h)
