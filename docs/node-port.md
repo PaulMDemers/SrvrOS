@@ -3811,7 +3811,7 @@ because conditions and logpoints run in the target when hit.
 - **F9** and **Ctrl T** save local breakpoints, conditions and logpoints
   as workspace-relative files and line numbers. They are restored before
   launching Node, including for referenced TypeScript packages. Recheck
-  line numbers after moving code. Missing files, symbolic links, paths
+  line numbers after external edits. Missing files, symbolic links, paths
   outside the open roots and remote-only sources are skipped.
 - **Ctrl Shift E** opens the watch prompt. **Ctrl E** also opens it when
   running. When paused, Ctrl E starts a one-time evaluation and Tab
@@ -3838,6 +3838,50 @@ The TypeScript order crosses a credit limit and catches the error.
 The JavaScript shipping check exceeds its budget, pauses on the
 uncaught error and exits with status 1 after continuing. The harness
 also checks the saved settings after unmount.
+
+## Breakpoint management, hit counts and relocation (M49)
+
+Open **Debug → Manage Breakpoints** (Ctrl M) before launch, while
+running or at a pause. The list includes all open workspace roots
+and any remote-only points. It starts at the cursor's breakpoint
+when present. F9 still adds or removes a point in the editor.
+
+| Key in the manager | Action |
+| --- | --- |
+| Up / Down | Select a breakpoint, condition or logpoint |
+| Enter | Open its file and go to its line |
+| Space | Disable or re-enable the point |
+| Delete | Remove the point |
+| H, number, Enter | Start stopping on the specified matching hit |
+| R | Reset the selected hit count |
+| Esc or Ctrl M | Close the manager |
+
+For example, set a breakpoint on the shipping calculation, press Ctrl M
+and type H, 2, Enter. Continue past the sample shipment. The editor
+stops on the second qualifying shipment and every subsequent one.
+Set the threshold to 1 to stop on every match. The inspector checks
+the source condition first. Logpoints still print without pausing and
+have no stop counter. Counts combine main and worker hits in one debug
+run. A new launch, watch restart or point replacement starts a fresh
+count. Disabled state and thresholds survive relaunch. Counts do not.
+
+Srvr Code moves markers during editing, including undo and redo.
+Splitting a line before its first token moves the marker with the
+statement. Deleting a complete marked line removes its point. If
+two marked lines merge, the earlier point takes precedence. Saved
+coordinates change when you save the file. Restart the target to use
+the changed code, or use Ctrl K for automatic rebuild and restart.
+Recheck positions after edits made outside Srvr Code.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [Silver workflow](../tools/node_code_server.py) manages TypeScript
+points across a relaunch, stops on the second JavaScript shipment and
+inserts a blank line above both packages' computations. The test checks
+the new logpoint and pause locations in the restarted targets and the
+saved lines and threshold on the unmounted workspace disk.
 
 ## Historical runtime notes
 

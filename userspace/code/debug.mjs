@@ -122,10 +122,36 @@ export function variables (descriptors) {
 const exceptionModes = ['none', 'uncaught', 'all']
 const validExpression = text => typeof text === 'string' && text.trim() && text.length <= 512 && !/[\x00-\x1f]/.test(text)
 
+// Anchor at the first non-space character. Offsets are UTF-16, just like
+// Document.replace, so splitting indentation follows the statement.
+export function movePoints (points, text, start, end, insert) {
+  if (!points?.size) return points
+  const first = text.slice(0, start).split('\n').length - 1
+  const last = first + text.slice(start, end).split('\n').length - 1
+  const added = insert.split('\n').length - 1
+  if (last === first && !added) return points
+  const moved = new Map()
+  const lines = text.split('\n')
+  const column = start - text.lastIndexOf('\n', start - 1) - 1
+  for (const [line, point] of [...points].sort(([a], [b]) => a - b)) {
+    let next = line
+    if (line > last) next += added - (last - first)
+    else if (line >= first) {
+      const indent = Math.max(0, lines[line]?.search(/\S/) ?? 0)
+      if (line === first && column > indent) next = first
+      else if (line === last) next = first + added
+      else if (line - first < added) next = line
+      else continue // Entire marked line removed.
+    }
+    if (!moved.has(next)) moved.set(next, point)
+  }
+  return moved
+}
+
 // The editor owns this file on the workspace disk. Never import executable
 // conditions from project directories or persist inspector-only source URLs.
 export function debugSettings (path, root, roots) {
-  const state = { points: new Map(), watches: [], exceptions: 'none' }
+  const state = { points: new Map(), unsaved: new Map(), watches: [], exceptions: 'none' }
   const local = file => roots.some(dir => file.startsWith(dir + sep)) && file.startsWith(root + sep)
   try {
     if (realpathSync(path) !== path || statSync(path).size > 1024 * 1024) throw new Error('Invalid debugger settings')
@@ -142,7 +168,10 @@ export function debugSettings (path, root, roots) {
       if (kind !== 'Breakpoint' && (!['Condition', 'Logpoint'].includes(kind) || !validExpression(expression))) continue
       try { if (realpathSync(file) !== file || !statSync(file).isFile()) continue } catch { continue }
       if (!state.points.has(file)) state.points.set(file, new Map())
-      state.points.get(file).set(line, kind === 'Breakpoint' ? { kind } : { kind, expression })
+      const point = kind === 'Breakpoint' ? { kind } : { kind, expression }
+      if (item.disabled === true) point.disabled = true
+      if (kind !== 'Logpoint' && Number.isSafeInteger(item.from) && item.from > 1) point.from = item.from
+      state.points.get(file).set(line, point)
     }
   } catch (error) {
     if (error.code !== 'ENOENT') {
@@ -154,7 +183,7 @@ export function debugSettings (path, root, roots) {
     const points = []
     for (const [file, lines] of state.points) {
       if (!local(file)) continue
-      for (const [line, point] of lines) points.push({ file: relative(root, file), line, ...point })
+      for (const [line, point] of state.unsaved.get(file) ?? lines) points.push({ file: relative(root, file), line, ...point })
     }
     const data = JSON.stringify({ version: 1, points, watches: state.watches, exceptions: state.exceptions })
     if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Debugger settings too large')
@@ -174,6 +203,7 @@ export class Debugger {
     this.loading = new Set()
     this.workers = new Map()
     this.current = this
+    this.hits = new WeakMap()
     this.settings = settings
     this.points = settings.points
     this.scripts = new Map()
@@ -185,7 +215,7 @@ export class Debugger {
   has (file, line) { return this.points.get(file)?.has(line) }
   bound (file, line) {
     const script = this.scripts.get(file)
-    return !script?.lines && script?.bindings.has(line)
+    return !script?.lines && script?.bindings.get(line)?.point === this.point(file, line) && this.has(file, line)
   }
 
   point (file, line) { return this.points.get(file)?.get(line) }
@@ -195,14 +225,47 @@ export class Debugger {
   }
 
   setPoint (file, line, point) {
-    if (!this.points.has(file)) this.points.set(file, new Map())
-    const points = this.points.get(file)
+    const points = new Map(this.points.get(file))
+    this.points.set(file, points)
     if (point) points.set(line, point)
     else points.delete(line)
     this.change((point?.kind || 'Removed') + ' ' + basename(file) + ':' + (line + 1))
+    this.syncAll(file)
+    if (!file.startsWith('remote:/')) this.persist()
+  }
+
+  syncAll (file) {
     this.sync(file)
     for (const worker of this.workers.values()) worker.sync(file)
-    if (!file.startsWith('remote:/')) this.persist()
+  }
+
+  entries () {
+    const rows = []
+    for (const [file, points] of this.points) {
+      for (const [line, point] of points) rows.push({ file, line, point })
+    }
+    return rows.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+  }
+
+  count (point) { return (this.parent || this).hits.get(point) || 0 }
+
+  // A V8 hit is already filtered by the source condition. Only suppress a
+  // normal breakpoint stop when every reported ID is known and below limit.
+  skipHit (params) {
+    const root = this.parent || this
+    const ids = new Set(params.hitBreakpoints)
+    if (!ids.size) return false
+    let stop = false
+    for (const [file, script] of this.scripts) {
+      for (const [line, { breakpointId, point }] of script.bindings) {
+        if (!ids.delete(breakpointId)) continue
+        const hits = this.count(point) + 1
+        root.hits.set(point, hits)
+        if (this.test) console.error('Hit', basename(file) + ':' + (line + 1), hits)
+        if (hits >= (point.from || 1)) stop = true
+      }
+    }
+    return !ids.size && !stop && params.reason === 'other'
   }
 
   persist () {
@@ -282,7 +345,7 @@ export class Debugger {
         script.bindings.delete(line)
       }
       for (const [line, point] of this.points.get(file) ?? []) {
-        if (script.bindings.has(line)) continue
+        if (point.disabled || script.bindings.has(line)) continue
         const location = script.lines ? script.lines.get(line) : script.sites.find(site => script.map(site)?.line === line)
         const where = basename(file) + ':' + (line + 1)
         if (!location) { this.change('No executable code at ' + where); continue }
@@ -393,6 +456,7 @@ export class Debugger {
 
   connect (project, { endpoint, origin, test, target }) {
     if (this.ws) return this.disconnect()
+    this.hits = new WeakMap()
     this.test = test === true
     this.project = project
     this.origin = origin
@@ -580,6 +644,7 @@ export class Debugger {
         }
         if (epoch !== this.epoch) return
       }
+      if (this.skipHit(params)) return this.call('Debugger.resume')
       const frames = []
       for (const frame of params.callFrames) {
         for (const [file, script] of this.scripts) {

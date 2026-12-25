@@ -1,3 +1,4 @@
+import { relative } from 'node:path'
 import { geometry } from './tools.mjs'
 // SrvrUI mono atlas has a 10px advance. Offsets from both servers are UTF-16.
 const ink = 0xe2e9f3
@@ -111,8 +112,8 @@ export function view (ui) {
       text(side + 55, y, '>', gold)
     }
     if (debug?.has(doc.path, i)) {
-      const kind = debug.point(doc.path, i)?.kind
-      rect(side + 3, y + 6, 11, 11, kind === 'Logpoint' ? teal : kind === 'Condition' ? gold : red)
+      const { kind, disabled } = debug.point(doc.path, i)
+      rect(side + 3, y + 6, 11, 11, disabled ? dim : kind === 'Logpoint' ? teal : kind === 'Condition' ? gold : red)
       if (!debug.bound(doc.path, i)) rect(side + 5, y + 8, 7, 7, panel)
     }
     text(side + 12, y, String(i + 1).padStart(4), i === row ? teal : 0x7488a6)
@@ -237,6 +238,40 @@ export function view (ui) {
       if (popup.index === i) rect(px + 5, py + 7 + i * 25, width - 10, 25, 0x27506a)
       text(px + 12, py + 8 + i * 25, item.label.slice(0, Math.floor((width - 24) / 10)))
     })
+  }
+  if (ui.breakpoints) {
+    const { index, digits } = ui.breakpoints
+    const items = (debug.parent || debug).entries()
+    const rows = Math.min(Math.max(4, items.length), 12, Math.floor((h - 206) / 34))
+    const start = Math.max(0, index - rows + 1)
+    const px = 36
+    const py = 80
+    const width = w - 2 * px
+    const height = 116 + rows * 34
+    rect(px, py, width, height, 0x425b78)
+    rect(px + 1, py + 1, width - 2, height - 2, panel)
+    rect(px + 1, py + 1, width - 2, 44, 0x223652)
+    label(px + 18, py + 12, 'BREAKPOINTS     ' + items.length, teal)
+    label(px + width - 230, py + 12, 'Ctrl M    Close', dim)
+    if (!items.length) label(px + 20, py + 62, 'No breakpoints. Close this panel and press F9 on an executable line.', dim)
+    items.slice(start, start + rows).forEach(({ file, line, point }, i) => {
+      const y = py + 48 + 34 * i
+      const log = point.kind === 'Logpoint'
+      const color = point.disabled ? dim : log ? teal : point.kind === 'Condition' ? gold : red
+      const path = file.startsWith('remote:/') ? file : relative(process.cwd(), file)
+      if (i + start === index) rect(px + 2, y, width - 4, 33, 0x284665)
+      rect(px + 16, y + 11, 10, 10, color)
+      label(px + 36, y + 7, point.disabled ? 'Disabled' : point.kind, color)
+      const size = Math.floor((width - 355) / 10)
+      const location = (path + ':' + (line + 1)).slice(-size)
+      text(px + 144, y + 5, location, ink)
+      text(px + 164 + location.length * 10, y + 5, (point.expression || '').slice(0, Math.max(0, size - location.length - 2)), dim)
+      if (!log) label(px + width - 175, y + 7, 'Hits  ' + debug.count(point) + (point.from > 1 ? '    From  ' + point.from : ''), gold)
+    })
+    label(px + 18, py + height - 56, digits === undefined
+      ? 'Enter   Go to line      Space   Enable / disable      Del   Remove'
+      : 'Break from hit   ' + digits + '|     Enter   Apply     Esc   Cancel', teal)
+    label(px + 18, py + height - 31, 'H   Set first hit      R   Reset count      Up / Down   Select      Esc   Close', dim)
   }
   if (ui.expression) {
     const { kind, doc, line, text: input } = ui.expression

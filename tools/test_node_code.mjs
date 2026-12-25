@@ -578,3 +578,69 @@ test('exception filters reach active workers and unmapped promise rejections sta
   } })
   assert.equal(debug.pause.exception, 'Error: rejected')
 })
+
+test('breakpoint relocation follows statements across insertions, splits and removals', async () => {
+  const { movePoints } = await import('../userspace/code/debug.mjs')
+  const log = { kind: 'Logpoint', expression: 'units' }
+  const stop = { kind: 'Condition', expression: 'units', from: 3, disabled: true }
+  const points = new Map([[1, log], [2, stop]])
+  const source = 'start()\r\n  log()\r\n  stop()\r\n'
+  const at = source.indexOf('log')
+  assert.deepEqual([...movePoints(points, source, at, at, '\r\n\r\n')], [[3, log], [4, stop]])
+  assert.deepEqual([...movePoints(points, source, at + 5, at + 5, '\r\n')], [[1, log], [3, stop]])
+  assert.deepEqual([...movePoints(points, source, at - 2, source.indexOf('stop') - 2, '')], [[1, stop]])
+  assert.equal(movePoints(points, source, at, at + 3, 'trace'), points)
+  assert.equal(movePoints(points, source, 0, 0, '\n').get(3), stop)
+})
+
+test('hit threshold counts matching inspector stops and never swallows exceptions or unknown stops', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const point = { kind: 'Condition', expression: 'n', from: 2 }
+  const calls = []
+  debug.call = async method => calls.push(method)
+  debug.scripts.set('/shop/a.js', { bindings: new Map([[4, { point, breakpointId: 'id' }]]) })
+  const event = { method: 'Debugger.paused', params: { reason: 'other', hitBreakpoints: ['id'], callFrames: [] } }
+  await debug.message(event)
+  assert.deepEqual(calls, ['Debugger.resume'])
+  assert.equal(debug.count(point), 1)
+  await debug.message(event)
+  assert.ok(debug.pause)
+  assert.equal(debug.count(point), 2)
+  debug.hits.delete(point)
+  assert.equal(debug.skipHit({ ...event.params, reason: 'exception' }), false)
+  debug.hits.delete(point)
+  assert.equal(debug.skipHit({ ...event.params, hitBreakpoints: ['id', 'unknown'] }), false)
+  assert.equal(debug.skipHit({ reason: 'other', hitBreakpoints: [] }), false)
+})
+
+test('disabled points and thresholds survive relaunch, dirty coordinates and hit counts do not', async t => {
+  const { Debugger, debugSettings } = await import('../userspace/code/debug.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'code-points-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'state.json')
+  const file = join(dir, 'price.js')
+  writeFileSync(file, 'price()')
+  const open = () => new Debugger(() => {}, () => {}, debugSettings(path, dir, [dir]))
+  const debug = open()
+  const point = { kind: 'Breakpoint', disabled: true, from: 5 }
+  debug.setPoint(file, 0, point)
+  debug.hits.set(point, 3)
+  debug.settings.unsaved.set(file, debug.points.get(file))
+  debug.points.set(file, new Map([[1, point]]))
+  debug.persist()
+  const next = open()
+  assert.deepEqual(next.entries(), [{ file, line: 0, point }])
+  assert.equal(next.count(next.point(file, 0)), 0)
+  const calls = []
+  next.project = dir
+  next.target = {}
+  next.call = async method => { calls.push(method); return { breakpointId: 'saved' } }
+  await next.prepareImports()
+  assert.deepEqual(calls, [])
+  next.setPoint(file, 0, { ...point, disabled: false })
+  await next.scripts.get(file).queue
+  next.setPoint(file, 0, point)
+  await next.scripts.get(file).queue
+  assert.deepEqual(calls, ['Debugger.setBreakpointByUrl', 'Debugger.removeBreakpoint'])
+})

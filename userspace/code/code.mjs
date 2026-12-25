@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
 import { NodeSession, workspaceRoot } from './node-session.mjs'
-import { Debugger, debugSettings } from './debug.mjs'
+import { Debugger, debugSettings, movePoints } from './debug.mjs'
 import { Project, search } from './project.mjs'
 import { hit, view } from './view.mjs'
 
@@ -79,10 +79,20 @@ class Document {
     return this.boundary(start + Math.min(character, lines[line].length))
   }
 
-  replace (start, end, text, history = this.undo, cursor = start + text.length) {
-    history.push({ start, end: start + text.length, text: this.text.slice(start, end), cursor: this.cursor })
+  replace (start, end, text, history = this.undo, cursor = start + text.length, reverse) {
+    const before = debug.points.get(this.path)
+    const after = reverse && reverse.after === before ? reverse.before : movePoints(before, this.text, start, end, text)
+    if (before !== after) {
+      if (!settings.unsaved.has(this.path)) settings.unsaved.set(this.path, before || new Map())
+      debug.points.set(this.path, after || new Map())
+    }
+    history.push({ start, end: start + text.length, text: this.text.slice(start, end), cursor: this.cursor, before, after })
     if (history.length > 500) history.shift()
     this.text = this.text.slice(0, start) + text + this.text.slice(end)
+    if (!this.dirty && settings.unsaved.delete(this.path)) {
+      debug.syncAll(this.path)
+      debug.persist()
+    }
     this.cursor = cursor
     this.version++
     this.checked = false
@@ -103,6 +113,10 @@ class Document {
       throw error
     }
     this.saved = this.text
+    if (settings.unsaved.delete(this.path)) {
+      debug.persist()
+      if (trace) console.error('Relocated', this.base, [...debug.points.get(this.path).keys()].map(line => line + 1).join(','))
+    }
   }
 }
 
@@ -309,7 +323,7 @@ function edit (doc, start, end, text, direction) {
   if (direction) {
     const change = doc[direction].pop()
     if (!change) return
-    doc.replace(change.start, change.end, change.text, doc[direction === 'undo' ? 'redo' : 'undo'], change.cursor)
+    doc.replace(change.start, change.end, change.text, doc[direction === 'undo' ? 'redo' : 'undo'], change.cursor, change)
   } else {
     doc.redo.length = 0
     doc.replace(start, end, text)
@@ -470,7 +484,11 @@ function expressionKey (input, usage, char, ctrl) {
       if (input.frame !== debug.current.pause?.frame) return paint('Frame changed')
       return debug.current.evaluate(expression).catch(report)
     }
-    return debug.setPoint(input.doc.path, input.line, { kind: input.kind, expression })
+    const prior = debug.point(input.doc.path, input.line)
+    const point = { kind: input.kind, expression }
+    if (prior?.disabled) point.disabled = true
+    if (prior?.from && input.kind !== 'Logpoint') point.from = prior.from
+    return debug.setPoint(input.doc.path, input.line, point)
   }
   if (input.kind === 'Watch' && (usage === 81 || usage === 82)) {
     const size = settings.watches.length + 1
@@ -488,6 +506,50 @@ function expressionKey (input, usage, char, ctrl) {
   else if (ctrl && usage === 24) input.text = ''
   else if (usage === 42) input.text = input.text.slice(0, -1)
   else if (!ctrl && char && input.text.length < 512) input.text += char
+  paint()
+}
+
+function managePoints (usage, char, ctrl) {
+  const menu = ui.breakpoints
+  const items = debug.entries()
+  const item = items[menu.index]
+  if (usage === 41 || (ctrl && usage === 16)) {
+    ui.breakpoints = null
+    return paint('Ready')
+  }
+  if (!item) return
+  const { file, line, point } = item
+  if (menu.digits !== undefined) {
+    if (usage === 42) menu.digits = menu.digits.slice(0, -1)
+    else if (/^\d$/.test(char) && menu.digits.length < 8) menu.digits += char
+    else if (usage === 40) {
+      const from = Number(menu.digits) || 1
+      delete menu.digits
+      debug.setPoint(file, line, { ...point, from })
+      return paint('Break from hit ' + from)
+    }
+    return paint()
+  }
+  if (usage === 81 || usage === 82) menu.index = (menu.index + items.length + (usage === 81 ? 1 : -1)) % items.length
+  else if (usage === 40) {
+    const doc = openFile(file)
+    doc.cursor = doc.offset({ line, character: 0 })
+    ui.breakpoints = null
+    const status = 'Breakpoint ' + doc.base + ':' + (line + 1)
+    if (!debug.current.pause) return activate(doc, status)
+    ui.active = doc
+    return paint(status)
+  } else if (usage === 44) {
+    debug.setPoint(file, line, { ...point, disabled: !point.disabled })
+    return paint((point.disabled ? 'Enabled ' : 'Disabled ') + basename(file) + ':' + (line + 1))
+  } else if (usage === 76) {
+    menu.index = Math.max(0, Math.min(menu.index, items.length - 2))
+    return debug.setPoint(file, line, null)
+  } else if (usage === 11 && point.kind !== 'Logpoint') menu.digits = ''
+  else if (usage === 21 && point.kind !== 'Logpoint') {
+    debug.hits.delete(point)
+    return paint('Reset hits ' + basename(file) + ':' + (line + 1))
+  }
   paint()
 }
 
@@ -511,6 +573,14 @@ function key (usage, code, modifiers) {
   confirmExit = false
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
+  if (ui.breakpoints) return managePoints(usage, char, ctrl)
+  if (ctrl && !terminalInput && usage === 16) {
+    ui.popup = ui.search = null
+    const items = debug.entries()
+    const line = doc.position().line
+    ui.breakpoints = { index: Math.max(0, items.findIndex(row => row.file === doc.path && row.line === line)) }
+    return paint('Breakpoints ' + items.length)
+  }
   if (ctrl && !terminalInput && usage === 27) return debug.cycleExceptions().catch(report)
   if (ctrl && !terminalInput && (usage === 23 || usage === 8)) {
     const frame = debug.current.pause?.frame
@@ -683,14 +753,14 @@ for await (const line of events) {
     painting = false
     if (changed) { changed = false; paint() }
   }
-  if (type === 'W' && !stopping && !ui.expression) {
+  if (type === 'W' && !stopping && !ui.expression && !ui.breakpoints) {
     if (debug.current.pause) key(+a > 0 ? 81 : 82, 0, 0)
     else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !stopping && !ui.expression) {
+  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++

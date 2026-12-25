@@ -765,6 +765,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M48](node-port.md#persistent-breakpoints-watches-and-exception-stops-m48)
   relaunches Silver on the same disk and verifies saved points, live
   watches, a caught TypeScript exception and an uncaught JavaScript error.
+  [M49](node-port.md#breakpoint-management-hit-counts-and-relocation-m49)
+  checks the breakpoint manager, hit thresholds and relocation across
+  inserted lines in both packages during watch restarts.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed
