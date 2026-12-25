@@ -12,13 +12,25 @@ Dated sections retain the bring-up history.
 
 ### Cooperative firmware senders · 25 December 2026
 
-On `5862335a9`, test one admission check shared by the three OVMF
-network aliases. Stop new sends before collecting returns. Require
-independent observations of all frames as well as address accounting.
-Test a sender outside the gate and a second consumer. Refuse removal
-on either missing evidence or disagreement. Scope is the disposable
-Q35 release fixture, host checks and documentation. Preserve caller
-pages and verify fresh boots on the unchanged test disk. No Mac action.
+The [cooperative cutoff](macbookpro11-2-bcm4360-reset-trial.md#stopping-cooperative-transmitters-in-q35)
+at `03af79ea5` blocked all six late attempts across three OVMF handles.
+The clean case matched both returned addresses. Driver removal was
+refused for a missing return, an unknown address and a hidden sender
+whose return was collected elsewhere. The last case required the
+host's independent packet and ring observations.
+
+The first KVM suite timed out before any guest output in the earlier
+`released` control. The cause is unknown. With the identical image and
+deadline, KVM and TCG each passed 36 boots and 17 external stops with
+fresh boots and unchanged disks. Stop times were 1.503–1.532 seconds.
+
+This covers cooperating VM callers. The Pro's EFI clients already
+existed at observer entry. Three verified Mac captures show bus
+mastering permitted before and after boot services exit, then disabled
+at the SrvrOS fence. None establishes a count of pending transmissions.
+The next native question is whether device shutdown or reset can
+establish a safe starting state without earlier packet records. Keep
+the existing diagnostic and recovery. No physical action.
 
 ### Late firmware submission · 25 December 2026
 

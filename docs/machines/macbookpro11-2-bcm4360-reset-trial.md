@@ -3180,6 +3180,71 @@ for other consumers and retain each buffer until its own return. Even
 that would leave independent reset, DMA and interrupt checks. Do not
 poll, reset or disconnect the inherited Mac interface to fill this gap.
 
+### Stopping cooperative transmitters in Q35
+
+The [shared gate](../../boot/pro112/snp_gate.zig) at `03af79ea5`
+belongs only to the single-CPU OVMF fixture. Run
+`make vm-pro112-efi-release` and repeat with
+`python3 -B tools/pro112_efi_release_vm.py build/pro112-efi-release/fixture.efi --tcg`.
+The three handles share one Simple Network instance and one record of
+accepted addresses. All caller pages remain allocated through VM teardown.
+
+Reserve a distinct 64-byte range before each send. Sealing immediately
+rejects new sends. If a call is still in EFI, collection must wait for
+that call to publish its result. An uncertain result stops the attempt.
+Use one consumer at a time and match returned addresses in any order
+across handles. Require each address exactly once and a final empty
+result. This bounded test refuses an early empty result. It cannot tell
+whether another poll would have produced the missing address.
+
+After sealing, try a third valid frame on each handle before collection
+and again afterward. All six calls must fail at admission. At both
+checkpoints the guest waits while the [host](../../tools/pro112_efi_snp.py)
+checks the caller pages, exact frame capture, ring and private packet
+copies. The host can veto removal independently of the caller.
+
+| Case | Activity outside the gate | Caller result | Host observation | Removal |
+| --- | --- | --- | --- | --- |
+| `snp_guarded` | None | Both buffers returned and queue empty | Same two packets and unchanged ring | Yes |
+| `snp_stolen` | Another consumer collects A | Only B returned | Same two packets and unchanged ring | Refused |
+| `snp_outside` | Another sender submits B after sealing | Unknown B returned | Second packet and one new descriptor | Refused |
+| `snp_hidden` | Another sender submits B and another consumer collects B | A returned and queue empty | Second packet and one new descriptor | Refused |
+
+The clean case removes the target driver only after both checks pass.
+The host verifies the retained pages twice after removal. Each refusal
+halts before closing the three opens or removing the driver. The host
+checks the live ring twice in those cases. The experiment measures one
+interval with two known sends. It cannot block a client that never
+uses the gate or exclude work after the last checkpoint.
+
+#### What this changes for the Pro
+
+The [UEFI event contract](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
+leaves driver cleanup to the drivers at ExitBootServices. The
+[EDK II driver guide, §25.2.1](https://tianocore-docs.github.io/edk2-UefiDriverWritersGuide/draft/edk2-UefiDriverWritersGuide-draft.pdf#page=624)
+describes stopping DMA in a network driver's exit handler. That guidance
+does not tell us which handler ran on this Apple firmware. The per-buffer
+record here tests one cooperative design. UEFI does not supply the OS
+with this fixture's ledger.
+
+Three verified Pro returns (`ed856f90d3a6c690`, `76acc602bd055dfa`,
+`4ca4267519748957`) each showed eight Simple Network entries and a
+successful boot services exit. The EFI and early kernel WLAN Command
+samples both read `0x0006`. SrvrOS later read back `0x0402` after its
+own fence. Bus mastering was permitted at the early samples. That
+does not establish that any work was outstanding. No capture shows
+the firmware's last submission or completion state.
+
+The [Air driver](../../kernel/diagnostics/air_bcm4360.c) can attach on
+its supported profiles. The [Pro owner](../../kernel/diagnostics/pro112_owner.c)
+stops before the first hardware store. Its PCI, board and inherited error
+state differ. SrvrOS needs a Pro-specific handoff and protection for the
+other devices on the shared remapper. The platform question is which
+observable firmware shutdown or independently verified reset can retire
+prior work if its history is unavailable. Keep the hardware hold until
+containment and recovery are established. Replaying more empty polls
+cannot resolve those questions.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest
