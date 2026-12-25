@@ -3,6 +3,18 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native display outputs
+
+2026-12-24. OS `89ae74d46`, ports `d2be59c1`. The host VirtIO model
+verified independent images and damage in slots 0 and 3, resource budgets,
+reset and quarantine. The sanitizer run and display lease tests passed.
+Q35 with two 1280×800 VirtIO outputs mirrored the desktop before and after
+a window move and restored the console. The primary-only guest also passed
+scrolling, compositor and supervisor termination and reacquisition with
+the same kernel. See [multiple outputs](../display-presentation.md#multiple-virtio-outputs).
+No physical trial or boot media changes. Next steps include live connector
+refresh and extended desktop placement.
+
 ## Wayland desktop experiment
 
 2026-12-24. Wayland output lifecycle and stale runtime cleanup from OS

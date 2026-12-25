@@ -124,8 +124,10 @@ The bridge divides its dimensions by the desktop scale, rounding up.
 It uses the startup hint until the first configuration supplies the session
 scale. The native canvas expands logical pixels, so the Wayland buffer scale
 is 1. Physical measurements and refresh rate are unknown and reported as
-zero. Physical multi-monitor operation still needs connector discovery,
-per-display scanout and window placement information from the desktop.
+zero. [VirtIO mirror mode](display-presentation.md#multiple-virtio-outputs)
+presents that one logical desktop to multiple virtual displays. Exposing
+separate outputs to Wayland still needs a desktop layout and window
+placement API. Physical connectors also need device-specific drivers.
 
 The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
 Qt fixture adds a second display, moves it to the left, reverses the

@@ -41,7 +41,7 @@ def validate_probe(text, expected):
             "fence": fence, "reset": reset, "quarantined": quarantined}
 
 
-def provenance(root):
+def provenance(root, kernel=None):
     def digest(path):
         value = hashlib.sha256()
         with path.open("rb") as stream:
@@ -52,7 +52,7 @@ def provenance(root):
         return subprocess.check_output(args, cwd=root, text=True).strip()
     return {"source_commit": command("git", "rev-parse", "HEAD"),
             "source_dirty": bool(command("git", "status", "--porcelain")),
-            "kernel_sha256": digest(root / "build/iso_root/boot/srvros.elf"),
+            "kernel_sha256": digest(kernel or root / "build/iso_root/boot/srvros.elf"),
             "exfat_sha256": digest(root / "build/srvros.exfat"),
             "qemu_version": command("qemu-system-x86_64", "--version").splitlines()[0]}
 
