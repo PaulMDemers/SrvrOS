@@ -6965,3 +6965,55 @@ if stopped and restart manually. After return run `python3 -IB collect.py`,
 in order. Preserve any failed collection and check recovery with
 `python3 -IB check-installed.py`. Compare each output and managing
 driver by role against the preceding session.
+
+#### 2026-12-25 · Pro graphics provider IDs recovered
+
+Native release `d3e0b7da884dba32` from `aca2524ed` completed session
+`0006636f7d870774-00`. All five relative paths carried bit 7 **only on
+the end node**. Each had one valid firmware file node. No referenced
+image exposed the separate loaded-image device path protocol. The v2
+parser had discarded the file ID when it encountered the terminator.
+Boot, session and exit all yielded the same five IDs. After excluding
+path metadata the decoded survey matched `dead1bef75231380` exactly.
+
+| Observed role | Firmware file label | File ID |
+| --- | --- | --- |
+| Console GOP methods | ConSplitterDxe | `408edcec-cf6d-477c-a5a8-b4844e3de281` |
+| Non-console GOP methods | CoreEG2 | `4ddeafa4-f480-4b9d-889b-1e3ae6605bd6` |
+| BY_DRIVER client of the non-console GOP | GopConsole | `7ed59fc2-3395-5dd2-a31c-1ef2f098e166` |
+| PCI I/O driver at 00:02.0 | Broadwell EG2 | `0cb4e51b-a3ca-4afe-b5b6-cb387ed1aee3` |
+| PCI I/O driver at 00:1b.0 | AppleHDA | `201a92e1-2d0f-48e9-a3ab-93e1695a92f2` |
+
+The two EG2 IDs match the constants in the
+[Air handoff](../../boot/air-handoff/main.zig). Other labels come from
+[EDK II's console splitter](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Universal/Console/ConSplitterDxe/ConSplitterDxe.inf)
+and the [UEFITool GUID database](https://github.com/LongSoft/UEFITool/blob/984316690e029bcfbfbcd0daa50b85989f73e0e4/common/guids.csv).
+The role assignments come from the method ranges and client records
+in this boot. File IDs do not establish binary equivalence. Each GOP's
+three methods resolved to one image. Both GOPs exposed the same
+inherited framebuffer. The Pro recorded no BY_DRIVER client for
+display audio at 00:03.0.
+
+The private EG2 client relationship and active child selection remain
+unverified on this Pro. This profile omitted both checks. The
+[Air7,2 record](macbookair7-2-current.md) describes a direct CoreEG2
+driver open and a unique child path matching the active output. Next
+compare the private protocol's open records on the GPU with the CoreEG2
+method provider, then correlate the non-console output with ConOut and
+a unique EG2 child. Recheck the selection within one boot. Do not
+assume the Air's child count, ordering, path or GPU permissions.
+
+Display and GGTT fingerprints matched before and after the EFI handoff
+and across both trials. All 4,123 windows closed with zero grants.
+All 27 PCI opens were released. Ubuntu and SrvrOS agreed on 26 devices.
+The only additional EFI address was still 00:16.1 with a successful
+all-ones ID read. Both SSD samples retained running command and receive
+engines, translation stayed off and Wi-Fi remained fenced. The return
+guards passed, Ubuntu came back with no selection pending and Home,
+recovery, the Ubuntu loaders, the installed trial, the updated index and
+567 prior non-index USB files verified.
+
+The local evidence directory is
+`hardware-macbookpro12-1/efi-markers-bd893e2ae`. See `return.json`,
+`comparison.json` and `provider-roles.json`. Run
+`python3 -IB compare-providers.py` there to repeat the role comparison.
