@@ -27,6 +27,9 @@ flags=(-std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
 if [[ ${SANITIZE:-0} == 1 ]]; then
     flags+=(-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 fi
+"${HOST_CC:-cc}" "${flags[@]}" -DSRVROS_PRO121_DESKTOP_MODEL -Ikernel/include \
+    tools/pro121_early/test_exposure.c kernel/src/drivers/intel_ggtt_window.c -o "$tmp/exposure"
+"$tmp/exposure"
 compile() {
     local tree=$1 src=$2 flag=$3
     "${HOST_CC:-cc}" "${flags[@]}" "-D$flag" -I"$tree/tools" -I"$tree/kernel/include" \
@@ -35,10 +38,11 @@ compile() {
 for src in tools/pro121_early/test.c "$a/kernel/src/dma.c" "$a"/kernel/src/drivers/{intel_completion_audit,intel_gt_access}.c; do
     compile "$a" "$src" SRVROS_DMA_HOST_TEST
 done
-for src in tools/pro121_early/display.c "$b"/kernel/src/{display_access,scanout_space,x86_cache}.c \
+for src in tools/pro121_early/display.c kernel/src/drivers/intel_ggtt_window.c "$b"/kernel/src/{display_access,scanout_space,x86_cache}.c \
     "$b"/kernel/diagnostics/{intel_bdw_bcs_port,intel_bdw_primary_flip,intel_bdw_ggtt,intel_bdw_tlb,intel_ggtt_invalidate}.c; do
     compile "$b" "$src" SRVROS_PRO121_DESKTOP_MODEL
 done
 "${HOST_CC:-cc}" "${flags[@]}" "$tmp"/*.o -Wl,--gc-sections -o "$tmp/early"
+python3 -IB tools/pro121_early/test_protection.py
 python3 -IB tools/pro121_early/replay.py > "$tmp/input"
 "$tmp/early" < "$tmp/input"

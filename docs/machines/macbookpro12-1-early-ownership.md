@@ -276,3 +276,118 @@ against the matrix. A missing path is decisive even if all other routes
 are covered. A useful read-only boot would check the actual configuration
 of that mechanism against a prediction. Another pair of identical EFI
 and kernel wake readings would leave every missing guarantee open.
+
+## Destination filtering on December 25
+
+**No complete hardware filter was established under the unchanged-controller
+constraint.** The private slots can avoid one inbound path through the
+graphics aperture. Direct DMA to their physical pages is a separate
+path. The [comparison](../../tools/pro121_early/protection.py) replays
+two MacBookPro12,1 archives independently and evaluates hypothetical
+protected ranges in the host allocator. There are no hardware callbacks.
+
+### Which accesses remain possible
+
+| Candidate | What it can establish | Unresolved requirement |
+| --- | --- | --- |
+| Off-aperture GPU slots | Under fixed, legal BAR decoding and a known GGTT vector, a linear GMADR write cannot select either private image | Prevent other aliases, direct system RAM writes, later PTE changes and BAR reconfiguration |
+| RAM above 4 GiB | Excludes a source confined to direct 32-bit addressing with no aliases | The running AHCI controller advertises 64-bit addressing |
+| Graphics-only translation | Could constrain requests traversing the graphics unit | The other 25 enumerated functions route separately, including AHCI. No change to either unit was attempted |
+| DRAM protected range | A processor-only range below TSEG could protect suitable CPU data | Cannot cover the high pair, stolen originals or graphics controls |
+| Protected high memory region | An effective region could block direct DMA to the high pair with translation off | Both units require matching protection. No selective allowance for the display is established |
+| Software PCI claims, CPU mappings, PMM pins and broker tickets | Constrain cooperating software, CPU aliases and admitted work | Do not intercept independent device traffic, firmware stores or indirect GPU programming |
+
+[Intel volume 1, page 37](https://cdrdv2-public.intel.com/330834/5th-gen-core-family-datasheet-vol-1.pdf#page=37)
+separates the graphics and default DMA engines. The
+[recorded DMAR routes](#a-concrete-dmar-compatibility-issue) put
+04:00.0 on the default unit. In both `a5fd425aab55b9ec` and
+`978769398aff11f4` the two AHCI samples had running command and
+receive engines and no reported active commands. The shared unit's
+translation bit was clear. The
+[engine sampler](../../kernel/src/drivers/bcm43602_engines.inc) derives
+`wide=1` from CAP bit 31. [AHCI 1.3.1, page 23](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=23)
+defines that capability. The locations of the two pinned AHCI structures
+do not limit the addresses that the controller can represent. This
+observation is no indication that the SSD accessed graphics memory.
+
+### What placing the slots outside the aperture buys
+
+The pair trial recorded raw GMADR `0xb000000c` twice and four complete
+walks with zero hits on the private backing. Its RAM rehearsal used
+GPU pages [65536,69696) and [69760,73920) with a 64-page gap.
+The #672 desktop simulation instead uses [131072,135232) and
+[139264,143424). The first slot there begins at 512 MiB. Both layouts
+remain within the 4 GiB GGTT and clear of the last guard.
+
+[Intel volume 2, section 3.2.24](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=83)
+defines aperture sizing. Only legal 128 and 256 MiB sizes satisfy
+alignment at this base. An Ubuntu resource read independently reported
+a 256 MiB BAR. Neither archive supplied a same-boot MSAC reading.
+Reject illegal encodings. Require ongoing ownership of the decode
+and table before relying on this geometric bound. In particular
+[sections 2.9 and 2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=30)
+distinguish the aperture from GTTMMADR and the I/O index/data path.
+Do not extrapolate DMI behavior to a complete OPI exclusion.
+
+The [host check](../../tools/pro121_early/exposure.h) calls the shared
+aperture decoder and checks all 1,048,576 synthetic PTEs before binding,
+after binding and after return. In the bound state require one exact
+physical page per designated slot entry and no other entry pointing
+into the six runs. Include both 128-page fetch tails, both 32-page
+padding areas and the final GGTT guard. In the unbound states reject
+every reference to the runs. The strict flag-one encoding is specific
+to these host fixtures. No native PTE validation or authority is inferred.
+The [negative tests](../../tools/pro121_early/test_exposure.c) exercise
+every MSAC byte and inject an aperture alias for every page in both
+layouts. They also check band edges, mistaken high bits, the ring,
+the gap, the last aperture entry and the final guard.
+
+### Why the high region cannot qualify the pair
+
+[Intel volume 2, pages 24–25](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=25)
+allows protected regions independently of translation and requires
+matching regions enabled across the remapping units. The
+[graphics](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=167)
+and [default](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=199)
+PMEN descriptions specify blocking for covered DMA with translation off.
+A blocked request need not produce a remapping fault. Waiting for a
+fault is therefore unsuitable for proving a clean interval. Intel also
+recommends avoiding overlaps with firmware RMRRs. The other protection
+range immediately below TSEG does not reach these destinations.
+
+Assume optimistically that every direct external DMA path is filtered
+and the matching high region was already enabled. The 39-bit registers
+use bits 38 through 20, with an inclusive upper limit. In the synthetic
+pair, six runs at 8 MiB spacing start at 4 GiB. They use 32.5 MiB.
+Of the 1,176 distinct nonempty MiB-aligned intervals within the two
+24 MiB arenas, only the first 46, 47 or 48 MiB cover every run.
+The 46 MiB envelope includes 3,456 extra pages. Protecting the entire
+48 MiB reservation as required by the existing host contract includes
+3,968 extra pages. Those numbers apply only to this allocator model.
+Native physical band addresses were deliberately omitted from the
+cache log. Even packing the pair contiguously on a MiB boundary would
+take a 33 MiB region.
+
+If display fetches are subject to the same block, all three covering
+intervals deny required reads. If fetch treatment is unknown, no
+interval qualifies. An explicitly hypothetical display exemption
+passes the geometry test only. It does not supply continuous enforcement,
+other destination coverage, reader retirement or prior write completion.
+Neither physical session established PMEN state. No protection registers
+were changed or tested for writable bits.
+
+### Decision for the next boot
+
+An MSAC sample can narrow the aperture size but cannot close the direct
+DMA path. PMEN readback alone could only establish configuration. No
+available read-only outcome would supply the missing selective fetch
+contract. Keep the original display and scanline presentation. Before
+a native trial, require a documented inbound filter that preserves
+authorized display fetches and AHCI operation, plus a way to establish
+its lifetime and drain. The firmware, submission and GPU completion
+conditions above remain independent.
+
+Reproduce the host checks with `make test-pro121-early-owner` and the
+archive comparison with
+`python3 -IB tools/pro121_early/protection.py CACHE_DIRECTORY PLATFORM_DIRECTORY`.
+The archive arguments refer to the original pair and v8 trial directories.

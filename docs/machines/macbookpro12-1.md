@@ -7730,3 +7730,35 @@ combined path also checked 13 pipeline and 39 DMA/display failures,
 six successful flips, original display return and retention of all
 8,320 pages. The separate single-spare post-exit model still reported
 zero native grants.
+
+### 2026-12-25 · Destination protection without a shared switch
+
+At `66a90131a`, investigate intrinsic Broadwell address filtering,
+aliases and the high-memory pair against the host takeover contract.
+Use recorded Pro observations and the Intel specifications. Limit code
+to host tools and tests. Leave firmware, drivers, remappers, AHCI, USB
+and the Wi-Fi fence untouched. No physical experiment unless a specific
+read-only observation would distinguish viable protection mechanisms.
+
+The [destination comparison](macbookpro12-1-early-ownership.md#destination-filtering-on-december-25)
+replayed three snapshots each from the cache trial `a5fd425aab55b9ec`
+and platform trial `978769398aff11f4`. Both recorded a 64-bit-capable
+AHCI engine, running command and receive engines, Wi-Fi fenced and
+translation off on the shared unit. Neither established an active
+selective protection mechanism. The recorded DMA capability does
+not imply transfers to the private memory.
+
+The two off-aperture layouts passed the RAM checks. The host fixture
+now checks the full synthetic table before binding, after binding and
+after return. It rejected 16,640 injected aperture aliases. Of 1,176
+aligned high regions inside the two synthetic arenas, three covered all
+six runs. None established selective display access. The minimum 46 MiB
+envelope is specific to the simulated allocator. No physical addresses
+of the native six runs were inferred.
+
+Reproduce with `make test-pro121-early-owner` and its `SANITIZE=1`
+variant. The optional replay takes `cache-a5fd425aab55b9ec` and
+`efi-platform-live-e75e04850` from the unit directory. Local results
+are under `protection-66a90131a`. Hardware takeover remains blocked.
+No changes to native code or boot media. No new boot would establish
+the required external access policy from configuration alone.

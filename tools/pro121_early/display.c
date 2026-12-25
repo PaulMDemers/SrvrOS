@@ -2,6 +2,7 @@
  * fixture. Keep its GGTT, cache, reader, flip and pixel oracles intact. */
 #include <stdlib.h>
 #include "bridge.h"
+#include "exposure.h"
 
 static const struct early_pair *loan;
 static unsigned borrowed, returned;
@@ -64,6 +65,8 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
     fault_engine=4;
     mode=modes[trial];
     model_init();
+    const struct exposure_layout layout={0xb000000c,1,{desk_gpu[0]/4096,desk_gpu[1]/4096}};
+    if(!no_extra_alias(&layout,p,ggtt,MODEL_ENTRIES,false))return false;
     struct limine_framebuffer fb={.address=recovery,.width=DESK_WIDTH,.height=DESK_HEIGHT,
         .pitch=DESK_STRIDE,.bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,
         .red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
@@ -76,6 +79,7 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
         return false;
     }
     if(!display_present_begin(7) || !translation_verified(0))return false;
+    if(!no_extra_alias(&layout,p,ggtt,MODEL_ENTRIES,true))return false;
     uint32_t *pixels=display_present_owned_staging(7)->address;
     memset(pixels,0,4000*4096);
     /* Reuse each front across both physical band boundaries and reverse. */
@@ -106,7 +110,7 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
         assert(trial==EXIT_READER && device.injected);
         return false;
     }
-    if(!translation_verified(1))return false;
+    if(!translation_verified(1) || !no_extra_alias(&layout,p,ggtt,MODEL_ENTRIES,false))return false;
     interrupts=false;
     vmm_switch_address_space(desk.root);
     model_preserved(true);
