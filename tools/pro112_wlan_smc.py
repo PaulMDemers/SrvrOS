@@ -47,7 +47,38 @@ def analyze(record):
                 evidence="No independently mapped WLAN voltage or shutdown history in these samples")
 
 
+def timer_observations(record):
+    """Summarize three separate raw reads without implying controller ownership."""
+    require(isinstance(record, dict) and set(record) == {"samples", "selector_restored", "recovery_verified"}
+            and record["selector_restored"] is True and record["recovery_verified"] is False,
+            "missing selector restoration or unsupported recovery claim")
+    rows = record["samples"]
+    require(isinstance(rows, list) and len(rows) == 3, "need three timer observations")
+    durations, values = [], []
+    previous = None
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == {"start_ns", "end_ns", "NATJ", "NATi"},
+                "invalid timer fields")
+        start, end = row["start_ns"], row["end_ns"]
+        require(type(start) is int and type(end) is int and 0 < start < end and
+                (previous is None or start-previous >= 1000000000), "timer capture order or cadence")
+        previous = end
+        durations.append(end-start)
+        for key, width in (("NATJ", 2), ("NATi", 4)):
+            require(isinstance(row[key], str) and len(row[key]) == width and
+                    re.fullmatch("[0-9a-f]+", row[key]), "invalid raw "+key)
+        values.append([row["NATJ"], row["NATi"]])
+    return dict(raw_job_timer=values, windows_ns=durations,
+                span_ns=previous-rows[0]["start_ns"],
+                all_zero=all(pair == ["00", "0000"] for pair in values),
+                selector_restored=True, recovery_verified=False)
+
+
 if __name__ == "__main__":
-    directory, samples = (json.loads(Path(arg).read_text()) for arg in sys.argv[1:])
-    print(json.dumps(dict(voltage_family=inventory(directory), timer=check_directory(directory),
-                          **analyze(samples)), indent=2))
+    if len(sys.argv) not in (3, 4):
+        sys.exit("usage: pro112_wlan_smc.py KEYS_JSON SAMPLES_JSON [TIMER_JSON]")
+    directory, samples = (json.loads(Path(arg).read_text()) for arg in sys.argv[1:3])
+    report = dict(voltage_family=inventory(directory), timer=check_directory(directory), **analyze(samples))
+    if len(sys.argv) == 4:
+        report["timer_observations"] = timer_observations(json.loads(Path(sys.argv[3]).read_text()))
+    print(json.dumps(report, indent=2))

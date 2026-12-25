@@ -95,3 +95,34 @@ class Timer(unittest.TestCase):
         entries[500] = ["OSWD", "ui16", 2]
         with self.assertRaises(ValueError):
             check_directory(dict(keys=entries))
+
+
+class TimerReplay(unittest.TestCase):
+    def setUp(self):
+        self.rows = [dict(start_ns=i*1000000010+1, end_ns=i*1000000010+11, NATJ="00", NATi="0000")
+                     for i in range(3)]
+        self.record = dict(samples=self.rows, selector_restored=True, recovery_verified=False)
+
+    def test_measurements_never_prove_recovery(self):
+        from pro112_wlan_smc import timer_observations
+        summary = timer_observations(self.record)
+        self.assertTrue(summary["all_zero"])
+        self.assertFalse(summary["recovery_verified"])
+        self.assertEqual(summary["windows_ns"], [10]*3)
+        self.assertEqual(summary["span_ns"], 2000000030)
+        for key, raw in (("NATJ", "02"), ("NATi", "000a")):
+            self.rows[1][key] = raw
+            summary = timer_observations(self.record)
+            self.assertFalse(summary["all_zero"] or summary["recovery_verified"])
+            self.rows[1][key] = "0"*len(raw)
+
+    def test_reject_timing_width_and_unsupported_claims(self):
+        from pro112_wlan_smc import timer_observations
+        for patch in (dict(selector_restored=False), dict(recovery_verified=True),
+                      dict(samples=self.rows[:2]), dict(samples=self.rows[::-1])):
+            with self.assertRaises(ValueError):
+                timer_observations({**self.record, **patch})
+        for patch in (dict(start_ns=True), dict(end_ns=-1), dict(start_ns=1000000010),
+                      dict(NATJ="0000"), dict(NATi="00"), dict(NATi="xx01"), dict(NATJ=0)):
+            with self.assertRaises(ValueError):
+                timer_observations({**self.record, "samples": [self.rows[0], {**self.rows[1], **patch}, self.rows[2]]})

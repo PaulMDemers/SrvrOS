@@ -2304,8 +2304,7 @@ zeros provide no confirmation of expiry, shutdown or power removal.
 The [tests](../../tools/test_pro112_smc_timer.py) use an in-memory driver
 and cover interrupted reads, selection loss, a changed job and malformed
 lengths. The SMC and Pro isolation suites and 340 Pro Python tests
-passed. This round verified the archived directory only. It does not
-supply a live timer reading.
+passed. That first round verified the archived directory only.
 
 **Qualification boundary.** The SMC could provide a trigger independent
 of CPU0 if a countdown survives a stalled host or interconnect. A new
@@ -2316,6 +2315,34 @@ with the radio fenced. A software restart could hand control back to
 firmware while the device is active. Even a forced S5 request needs
 [measured card power and reset](macbookpro11-2-bcm4360-rails.md#independent-progress-and-restart-timing)
 and a separate recovery boot. Keep the DMA grant closed.
+
+### Live SMC timer observations
+
+25 December 2026. The owner ran the collector from `f49529413` under
+Ubuntu on this MacBookPro11,2. All three raw observations were zero.
+The collector verified selector restoration and the index was 0 before
+and after the run. The capture spanned 2,014,639,697 ns.
+
+| Sample | NATJ before and after | NATi | Read window |
+| --- | --- | --- | --- |
+| 1 | 00 | 0000 | 4,590,910 ns |
+| 2 | 00 | 0000 | 4,134,930 ns |
+| 3 | 00 | 0000 | 5,668,755 ns |
+
+The [replay](../../tools/pro112_wlan_smc.py) takes the original
+directory and sensor files and the separate timer capture. It checks
+raw widths, increasing timestamps, at least one second between windows
+and successful selector restoration. A nonzero observation remains in
+the report. No observation establishes recovery or exclusive ownership.
+
+```sh
+python3 -B tools/pro112_wlan_smc.py KEYS_JSON SAMPLES_JSON TIMER_JSON
+```
+
+The reads establish a baseline for comparison with a later SrvrOS
+sample. They cannot distinguish byte order at zero, exclude changes
+between reads, or establish power state across an SMC or LPC stall.
+No timer value, job or reboot policy was changed on the Mac.
 
 ### Evidence needed to change the decision
 
