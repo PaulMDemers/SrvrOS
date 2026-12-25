@@ -74,6 +74,56 @@ def tree_log(native=True):
     return text.replace("pro112-efipci:", tree+"pro112-efipci:")
 
 
+def refs_log(native=True):
+    text = tree_log(native).replace("tree=1 authority", "tree=1 refs=1 authority")
+    rows = f"{clients.REFS} entries=0 additional_agents=0\n"
+    if native:
+        text = (text.replace("entries=4 opens=6 modes=26", "entries=7 opens=10 modes=31")
+                .replace("path_entries=1 network_entries=2", "path_entries=2 network_entries=5")
+                .replace("protocols=4 entries=5", "protocols=4 entries=8"))
+        rows = (f"{clients.REFS} entries=3 additional_agents=1\n"
+                f"{clients.REF} index=1 mode=1 agent=2 node=0 controller=255 parent=0 targets=8 peers=2 path=1 opens=1\n"
+                f"{clients.REF} index=2 mode=2 agent=3 node=2 controller=1 parent=0 targets=0 peers=0 path=0 opens=2\n"
+                f"{clients.REF} index=3 mode=4 agent=0 node=0 controller=0 parent=0 targets=0 peers=0 path=0 opens=1\n")
+    return text.replace("pro112-efipci:", rows+"pro112-efipci:")
+
+
+class References(unittest.TestCase):
+    def test_modes_aliases_and_vm(self):
+        text = refs_log()
+        report = clients.receipts(text, text, OBS)["references"]
+        self.assertFalse(report["disconnect_authorized"] or report["close_authorized"])
+        known, new, anonymous = report["entries"]
+        self.assertEqual(known["shared_targets"], [clients.USB])
+        self.assertTrue(known["management_agent"] and known["device_path_agent"])
+        self.assertEqual(known["controller"], "outside_tree")
+        self.assertEqual((new["mode"], new["opens"], new["agent_node"]), ("get_protocol", 2, 2))
+        self.assertFalse(new["management_agent"])
+        self.assertIsNone(anonymous["agent"])
+        self.assertEqual(clients.vm(refs_log(False), RELEASE)["references"]["entries"], [])
+        self.assertNotIn("references", clients.vm(tree_log(False), RELEASE))
+
+    def test_malformed_drift_and_truncation(self):
+        text = refs_log()
+        for old, new in ((" refs=1", ""), ("entries=3 additional", "entries=2 additional"),
+                         ("additional_agents=1", "additional_agents=2"), ("network_entries=5", "network_entries=4"),
+                         ("index=1 mode=1", "index=2 mode=1"), ("index=2 mode=2", "index=2 mode=8"),
+                         ("agent=3 node=2", "agent=4 node=2"), ("node=2 controller=1", "node=3 controller=1"),
+                         ("controller=255", "controller=3"), ("peers=2 path=1", "peers=1 path=1"),
+                         ("peers=2 path=1", "peers=2 path=0"), ("path=0 opens=2", "path=0 opens=3"),
+                         ("agent=0 node=0", "agent=0 node=1"), ("agent=3 node=2", "agent=2 node=2")):
+            bad = text.replace(old, new)
+            self.assertNotEqual(bad, text)
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                clients.receipts(bad, bad, OBS)
+        for line in text.splitlines(True):
+            if line.startswith((clients.REF, clients.REFS)):
+                with self.assertRaises(ValueError):
+                    clients.receipts(text.replace(line, ""), text.replace(line, ""), OBS)
+        with self.assertRaises(ValueError):
+            clients.receipts(text, text.replace("controller=255", "controller=0"), OBS)
+
+
 class Clients(unittest.TestCase):
     def test_management_graph_and_vm_boundary(self):
         text = tree_log()
@@ -358,6 +408,13 @@ class Clients(unittest.TestCase):
             record["observation"]["efi_clients"]["tree"] = {}
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.TREE_MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.REFS_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "reference profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["references"] = {}
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.REFS_MARKERS, clients.session)
+            del record["observation"]["efi_clients"]["references"]
             del record["observation"]["efi_clients"]["tree"]
             del record["observation"]["efi_clients"]["origin"]
             del record["observation"]["efi_clients"]["trace_complete"]

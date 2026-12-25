@@ -132,6 +132,8 @@ def qualify(source, volume, parent, stage_parent, qemu):
                             raise ValueError("Missing pre-open EFI origin")
                         if "tree" not in result["efi_clients"]:
                             raise ValueError("Missing EFI dependency inventory")
+                        if "references" not in result["efi_clients"]:
+                            raise ValueError("Missing EFI network reference inventory")
                     else:
                         import pro112_efipci
                         pro112_efipci.vm(serial, release)

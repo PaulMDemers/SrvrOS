@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Passive Simple Network references · 24 December 2026
+
+On `63c8f4ad4`, classify the three remaining entries by mode, open
+count and agent relationships from already matched snapshots. Extend
+only the private EFI client report, its kernel importer, qualification
+and replay. Refuse drift or incomplete records. Never poll SNP, change
+driver state or use the result as release authority. Rehearse on Q35
+before considering a separate attended run. Keep recovery unchanged.
+
 ### Firmware transmit accounting · 24 December 2026
 
 The [transmit tests and offline review](macbookpro11-2-bcm4360-reset-trial.md#accounting-for-firmware-transmit-buffers)

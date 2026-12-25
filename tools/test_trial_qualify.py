@@ -68,7 +68,7 @@ class QualificationTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"SRVROS_PRO112_EFICLIENTS": "1"})
     def test_clients_require_the_new_inventory_in_both_cases(self):
-        from test_pro112_eficlients import log, child_log, trace_log, origin_log, tree_log, RELEASE
+        from test_pro112_eficlients import log, child_log, trace_log, origin_log, tree_log, refs_log, RELEASE
         self.release = RELEASE
         self.serial = log(False)
         _, passed, report = self.qualify()
@@ -91,6 +91,10 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("dependency inventory", report["cases"]["present"]["error"])
         self.serial = tree_log(False)
+        _, passed, report = self.qualify()
+        self.assertFalse(passed)
+        self.assertIn("network reference inventory", report["cases"]["present"]["error"])
+        self.serial = refs_log(False)
         _, passed, report = self.qualify()
         self.assertTrue(passed)
         for case in report["cases"].values():

@@ -37,6 +37,7 @@ pub const Report = extern struct {
     child: Child = .{},
     origin: Origin = .{},
     tree: Tree = .{},
+    refs: References = .{},
 };
 
 // The failure record is separate from the report. Stable wire values only,
@@ -443,6 +444,81 @@ const Tree = extern struct {
     rows: [64]Edge = @splat(.{}),
 };
 
+// Classify only non-management SNP entries other than the matched image.
+// IDs 1..tree.agents retain their meaning. Further identities are local to
+// this snapshot. Zero means no agent. No handles leave the EFI image.
+const Reference = extern struct {
+    mode: u8 = 0,
+    agent: u8 = 0,
+    node: u8 = 0,
+    controller: u8 = 0,
+    parent: u8 = 0,
+    targets: u8 = 0,
+    peers: u8 = 0,
+    path: u8 = 0,
+    opens: u32 = 0,
+};
+const References = extern struct {
+    count: u32 = 0,
+    additional_agents: u32 = 0,
+    rows: [16]Reference = @splat(.{}),
+};
+
+fn handleOrdinal(handles: []const Handle, h: Handle) u8 {
+    for (handles, 1..) |item, i| if (item == h) return @intCast(i);
+    return 0;
+}
+
+fn references(snapshot: *const ChildSnapshot, image: Handle, parent: Handle, nodes: []const Handle, agents: []const Handle, devices: []const Snapshot, entries: []const Entry) !References {
+    const path = try forProtocol(snapshot, efi.protocol.DevicePath.guid);
+    const network = try forProtocol(snapshot, efi.protocol.SimpleNetwork.guid);
+    var result: References = .{};
+    var extra: [16]Handle = undefined;
+    for (network) |e| {
+        if (manages(e) or e.agent_handle == image) continue;
+        if (result.count == result.rows.len) return error.Limit;
+        var row: Reference = .{ .mode = @intCast(@intFromEnum(e.attributes)), .opens = e.open_count };
+        if (e.controller_handle) |h| {
+            row.controller = handleOrdinal(nodes, h);
+            if (row.controller == 0) row.controller = 255;
+        }
+        if (e.agent_handle) |agent| {
+            row.agent = handleOrdinal(agents, agent);
+            if (row.agent == 0) {
+                var id = handleOrdinal(extra[0..result.additional_agents], agent);
+                if (id == 0) {
+                    extra[result.additional_agents] = agent;
+                    result.additional_agents += 1;
+                    id = @intCast(result.additional_agents);
+                }
+                row.agent = @intCast(agents.len + id);
+            }
+            row.node = handleOrdinal(nodes, agent);
+            row.parent = @intFromBool(agent == parent);
+            row.targets = @intCast(managementTargets(e, devices, entries));
+            row.peers = managerCount(agent, devices, entries);
+            for (path) |p| if (p.agent_handle == agent) {
+                row.path = 1;
+                break;
+            };
+        }
+        result.rows[result.count] = row;
+        result.count += 1;
+    }
+    return result;
+}
+
+fn managerCount(agent: Handle, devices: []const Snapshot, entries: []const Entry) u8 {
+    var count: u8 = 0;
+    for (devices) |s| {
+        for (entries[s.first..][0..s.count]) |peer| {
+            if (manages(peer) and peer.agent_handle == agent) break;
+        } else continue;
+        count += 1;
+    }
+    return count;
+}
+
 const Walk = struct {
     handles: [32]Handle = undefined,
     agents: [64]Handle = undefined,
@@ -494,12 +570,7 @@ const Walk = struct {
                     if (child == self.handles[index - 1]) return error.SelfChild;
                     edge.child = try self.node(tree, child, boot, devices);
                 }
-                for (devices) |s| {
-                    for (entries[s.first..][0..s.count]) |peer| {
-                        if (manages(peer) and peer.agent_handle == agent) break;
-                    } else continue;
-                    edge.peers += 1;
-                }
+                edge.peers = managerCount(agent, devices, entries);
                 tree.rows[tree.edges] = edge;
                 tree.edges += 1;
             }
@@ -699,6 +770,8 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
         trace.enter(.compare);
         report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries, trace, report.origin);
         try walk.verify(bs, Pci.guid, &report.tree, trace);
+        trace.enter(.compare);
+        report.refs = try references(&child_before, efi.handle, link.agent_handle.?, walk.handles[0..report.tree.nodes], walk.agents[0..report.tree.agents], devices, entries);
     }
     report.checked = @intCast(handles.len);
     report.released = trace.closed;
@@ -729,7 +802,8 @@ test "driver ownership cannot be inferred from totals or a matching mode" {
     b[0] = e;
     b[0].open_count = 0xffffffff;
     try std.testing.expectError(error.Overflow, summarize(&.{ b[0], e }, me));
-    try std.testing.expectEqual(1240, @sizeOf(Report));
+    try std.testing.expectEqual(1440, @sizeOf(Report));
+    try std.testing.expectEqual(1240, @offsetOf(Report, "refs"));
     try std.testing.expectEqual(192, @offsetOf(Report, "tree"));
     try std.testing.expectEqual(168, @offsetOf(Report, "origin"));
 }
@@ -1025,4 +1099,41 @@ test "dependency traversal refuses boot, PCI and self links, missing handles and
     try std.testing.expectError(error.Limit, walk.node(&tree, agent, boot, &devices));
     tree.edges = tree.rows.len;
     try std.testing.expectError(error.Limit, walk.append(&tree, 1, &a, agent, boot, &devices, &.{}));
+}
+
+test "passive SNP references distinguish manager, new and absent agents" {
+    const me: Handle = @ptrFromInt(0x1000);
+    const driver_agent: Handle = @ptrFromInt(0x2000);
+    const child: Handle = @ptrFromInt(0x3000);
+    const other: Handle = @ptrFromInt(0x4000);
+    const get_entry = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    const manager = Entry{ .agent_handle = driver_agent, .controller_handle = child, .attributes = .by_driver, .open_count = 1 };
+    var a: ChildSnapshot = .{};
+    @memset(&a.entries, get_entry);
+    a.entries[1] = manager;
+    a.entries[2].agent_handle = driver_agent;
+    a.entries[2].open_count = 5;
+    a.entries[3].agent_handle = child;
+    a.entries[3].controller_handle = other;
+    a.entries[3].attributes = .by_handle_protocol;
+    a.entries[4].agent_handle = null;
+    a.entries[4].controller_handle = child;
+    a.entries[4].attributes = .test_protocol;
+    a.entries[5].agent_handle = child;
+    a.entries[6].agent_handle = driver_agent;
+    try a.add(efi.protocol.SimpleNetwork.guid, 6);
+    try a.add(efi.protocol.DevicePath.guid, 7);
+    const devs = [_]Snapshot{.{ .handle = other, .rid = 0x200, .first = 0, .count = 1 }};
+    const r = try references(&a, me, driver_agent, &.{child}, &.{driver_agent}, &devs, &.{manager});
+    try std.testing.expectEqual(4, r.count);
+    try std.testing.expectEqual(1, r.additional_agents);
+    try std.testing.expectEqual(Reference{ .mode = 2, .agent = 1, .opens = 5, .parent = 1, .path = 1, .peers = 1, .targets = 1 }, r.rows[0]);
+    try std.testing.expectEqual(Reference{ .mode = 1, .agent = 2, .node = 1, .controller = 255, .opens = 1 }, r.rows[1]);
+    try std.testing.expectEqual(Reference{ .mode = 4, .controller = 1, .opens = 1 }, r.rows[2]);
+    try std.testing.expectEqual(2, r.rows[3].agent);
+    try std.testing.expectEqual(Reference{}, r.rows[4]);
+    @memset(a.entries[0..17], a.entries[3]);
+    a.ends[0] = 17;
+    a.ends[1] = 17;
+    try std.testing.expectError(error.Limit, references(&a, me, driver_agent, &.{child}, &.{driver_agent}, &devs, &.{manager}));
 }

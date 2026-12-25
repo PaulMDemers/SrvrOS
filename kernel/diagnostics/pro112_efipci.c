@@ -54,6 +54,14 @@ struct manager_tree {
     uint32_t nodes,agents,edges,protocols,entries,classes;
     struct manager_edge rows[64];
 };
+struct network_ref {
+    uint8_t mode,agent,node,controller,parent,targets,peers,path;
+    uint32_t opens;
+};
+struct network_refs {
+    uint32_t count,additional_agents;
+    struct network_ref rows[16];
+};
 struct clients { uint32_t present,entries,opens,modes; };
 static const uint16_t sources[]={0x200,0xe2,0xfb,0xa0,0x400,0xe4};
 #endif
@@ -67,6 +75,7 @@ struct record {
     uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
     uint32_t interfaces,matched,path_entries,network_entries,path_opens,network_opens;
     struct manager_tree tree;
+    struct network_refs refs;
     uint32_t stage,reason,status,index,listed,classes,opened,closed;
     struct client_group groups[4];
 #elif defined(SRVROS_PRO112_EFILOG)
@@ -74,10 +83,11 @@ struct record {
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000009ull
-_Static_assert(sizeof(struct record)==1488 && offsetof(struct record,groups)==1344 && offsetof(struct record,rows)==88 &&
+#define PCI_MAGIC 0x112bc4360000000aull
+_Static_assert(sizeof(struct record)==1688 && offsetof(struct record,groups)==1544 && offsetof(struct record,rows)==88 &&
                offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208 &&
-               offsetof(struct record,interfaces)==240 && offsetof(struct record,tree)==264 && offsetof(struct record,stage)==1312, "EFI PCI client ABI");
+               offsetof(struct record,interfaces)==240 && offsetof(struct record,tree)==264 &&
+               offsetof(struct record,refs)==1312 && offsetof(struct record,stage)==1512, "EFI PCI client ABI");
 
 /* Ordinals are assigned in first encounter order. Require reachability
  * from the only linked WLAN child and the same PCI scope per agent. */
@@ -129,6 +139,52 @@ static bool valid_tree(const struct record *r, unsigned eligible, unsigned unnam
     return nodes==t->nodes && agents==t->agents && t->edges-root<=t->entries-r->child_entries &&
         root==r->managing && parents==root-r->other && modes==(r->child_modes&56) &&
         targets==r->child_targets && opens+r->child_entries-root<=r->child_opens;
+}
+
+/* Account for each incidental Simple Network entry exactly once. The
+ * matched image GET is already in the origin report, managers in tree. */
+static bool valid_refs(const struct record *r, unsigned eligible, unsigned unnamed) {
+    const struct network_refs *refs=&r->refs;
+    const struct manager_tree *t=&r->tree;
+    unsigned agents=t->agents, network=!!r->network_opens, accounted=network*2;
+    uint64_t opens=(uint64_t)r->network_opens+r->path_opens;
+    if (refs->count>16 || refs->additional_agents>refs->count) return false;
+    for (unsigned i=0;i<t->edges;i++) {
+        const struct manager_edge *e=&t->rows[i];
+        if (e->source!=1) continue;
+        network+=e->kind==2;
+        accounted++;
+        opens+=e->opens;
+    }
+    if (network+refs->count!=r->network_entries || accounted+refs->count>r->child_entries) return false;
+    for (unsigned i=0;i<refs->count;i++) {
+        const struct network_ref *v=&refs->rows[i];
+        unsigned named=(unsigned)__builtin_popcount(v->targets);
+        if ((v->mode!=1 && v->mode!=2 && v->mode!=4) || !(v->mode&r->child_modes) ||
+            !v->opens || v->agent>agents+1 || v->node>t->nodes ||
+            (v->controller>t->nodes && v->controller!=255) || v->path>1 || v->parent>1 ||
+            (v->parent && !(v->targets&1)) || (v->targets&~eligible) ||
+            v->peers<named || v->peers>named+unnamed ||
+            (!v->agent && (v->node || v->parent || v->peers || v->path))) return false;
+        for (unsigned j=0;j<t->edges;j++) {
+            const struct manager_edge *e=&t->rows[j];
+            if (e->agent==v->agent && (e->targets!=v->targets || e->peers!=v->peers || e->parent!=v->parent)) return false;
+            if (e->agent!=v->agent && e->parent && v->parent) return false;
+            if (e->source==1 && e->kind==1 && e->agent==v->agent && !v->path) return false;
+        }
+        for (unsigned j=0;j<i;j++) {
+            const struct network_ref *p=&refs->rows[j];
+            if (p->agent==v->agent && (p->targets!=v->targets || p->peers!=v->peers ||
+                p->parent!=v->parent || p->node!=v->node || p->path!=v->path)) return false;
+            if (p->agent!=v->agent && ((p->parent && v->parent) || (v->node && p->node==v->node))) return false;
+        }
+        if (v->agent>agents) agents++;
+        opens+=v->opens;
+    }
+    static const struct network_ref blank={0};
+    for (unsigned i=refs->count;i<16;i++)
+        if (!same(&blank,&refs->rows[i],sizeof(blank))) return false;
+    return agents==t->agents+refs->additional_agents && opens+r->child_entries-accounted-refs->count<=r->child_opens;
 }
 
 /* Groups exist only for a complete comparison that refused child clients.
@@ -278,6 +334,7 @@ static unsigned inspect(struct record *out) {
             (out->child_entries==2 && inherited!=out->child_opens)) return 15;
     }
     if (!valid_tree(out,eligible,out->checked-present)) return 16;
+    if (!valid_refs(out,eligible,out->checked-present)) return 17;
 #elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
@@ -337,7 +394,7 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 origin=1 tree=1 authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 origin=1 tree=1 refs=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
@@ -363,6 +420,14 @@ void pro112_efipci_report(void) {
         console_printf("pro112-efiedge: source=%u slot=%u class=%u mode=%u agent=%u parent=%u child=%u targets=%u peers=%u opens=%u\n",
             (uint64_t)e->source,(uint64_t)e->slot,(uint64_t)e->kind,(uint64_t)e->mode,(uint64_t)e->agent,
             (uint64_t)e->parent,(uint64_t)e->child,(uint64_t)e->targets,(uint64_t)e->peers,(uint64_t)e->opens);
+    }
+    console_printf("pro112-efirefs: entries=%u additional_agents=%u\n",
+        (uint64_t)r.refs.count,(uint64_t)r.refs.additional_agents);
+    for (unsigned i=0;i<r.refs.count;i++) {
+        const struct network_ref *v=&r.refs.rows[i];
+        console_printf("pro112-efiref: index=%u mode=%u agent=%u node=%u controller=%u parent=%u targets=%u peers=%u path=%u opens=%u\n",
+            (uint64_t)i+1,(uint64_t)v->mode,(uint64_t)v->agent,(uint64_t)v->node,(uint64_t)v->controller,
+            (uint64_t)v->parent,(uint64_t)v->targets,(uint64_t)v->peers,(uint64_t)v->path,(uint64_t)v->opens);
     }
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",

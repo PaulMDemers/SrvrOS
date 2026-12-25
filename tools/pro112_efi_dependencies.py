@@ -113,6 +113,11 @@ def transmit(observation):
     from pro112_peer_routes import CARD
 
     result = network_clients(observation["efi_clients"])
+    refs = observation["efi_clients"].get("references")
+    if refs is not None:
+        require(len(refs["entries"]) == result["protocols"]["SimpleNetwork"]["other_entries"] and
+                not refs["close_authorized"] and not refs["disconnect_authorized"], "unexpected SNP classification")
+        result["network_references"] = refs
     phases = observation["census"]["phases"]
     rows = [phase["devices"][CARD] for phase in phases]
     fence = observation["fence"]

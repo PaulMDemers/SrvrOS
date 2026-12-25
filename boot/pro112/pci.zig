@@ -222,9 +222,9 @@ fn publish(comptime mode: enum { pci, log, clients }) !void {
     var result: Pair = .{};
     if (mode == .clients) {
         comptime {
-            std.debug.assert(@sizeOf(ClientRecord) == 1488);
+            std.debug.assert(@sizeOf(ClientRecord) == 1688);
         }
-        rec.magic = 0x112bc43600000009;
+        rec.magic = 0x112bc4360000000a;
         const extended: [*]ClientRecord = @ptrCast(pages.ptr);
         extended[0].report = if (baseline)
             Clients.collect(bs, Pci, observe, rec, &trace, image.device_handle) catch |err| trace.failed(err)
