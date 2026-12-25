@@ -5,6 +5,15 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Wayland output lifecycle and stale runtime cleanup from OS
+`129adf847` with ports `d2be59c1`. Linux Qt checked a simulated second
+display, repositioning, unplug, reconnect and surface membership. A paired
+client and server checked a bind racing with unplug and a late release.
+The disposable Q35 guest exercised one framebuffer, keyboard, C demo,
+Weston, Qt and collection of a deliberately abandoned runtime. The disk
+check found no leftovers. Hardware connector discovery and physical
+hotplug remain untested. See the [bridge contract](../wayland.md#display-output).
+
 2026-12-24. Wayland output and runtime directories from OS `6f738500b`
 and ports `d2be59c1`. The disposable Q35 guest checked output versions
 1 and 4 at 1280×800, owner-only runtime permissions, keyboard input

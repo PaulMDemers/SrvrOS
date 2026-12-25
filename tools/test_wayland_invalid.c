@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <wayland-client.h>
+#include "../userspace/wayland/runtime.h"
 
 static struct wl_shm *shm;
 
@@ -106,6 +107,12 @@ int main(void) {
         wl_display_get_protocol_error(display, &interface, NULL) != WL_SHM_ERROR_INVALID_STRIDE ||
         interface != &wl_shm_pool_interface) return 1;
     wl_display_disconnect(display);
+    /* Leave a second lease behind on process exit. The next bridge must
+     * collect it, while this launch's own directory is still in use. */
+    struct runtime interrupted;
+    if (runtime_create(&interrupted) || runtime_record(&interrupted, getpid()) ||
+        lstat(runtime, &st)) return 1;
+    fprintf(stderr, "wlcheck: left interrupted runtime for next bridge\n");
     fprintf(stderr, "wlcheck: rejected short stride\n");
     return 0;
 }
