@@ -116,7 +116,8 @@ def qualify(source, volume, parent, stage_parent, qemu):
                 result = json.loads((run / case / RESULT).read_text())
                 validate_vm(case, result, staged)
                 helper = "loader/P112PCI.EFI" in staged["manifest"]["sha256"]
-                clients = os.environ.get("SRVROS_PRO112_EFICLIENTS") == "1"
+                clients = any(os.environ.get("SRVROS_PRO112_"+name) == "1"
+                              for name in ("EFICLIENTS", "TIMER"))
                 if clients and not helper:
                     raise ValueError("EFI client profile requires P112PCI.EFI")
                 if helper:

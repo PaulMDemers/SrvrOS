@@ -10,6 +10,17 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Native SMC timer inventory · 25 December 2026
+
+From `3acbd2133` with main `df3c86d9c` reviewed, check what the
+controller advertises for NATJ and NATi after the WLAN fence. Use a
+private variant of the EFI client diagnostic, the existing SMC transport
+and a separate return profile. Require successful VT-d inventory and
+live route checks. Stop on any change or failed transaction. Preserve
+the original EFI diagnostic, recovery image and ordinary SMC service.
+No key writes, deliberate stall or native Wi-Fi DMA. The next checkpoint
+is a matched pair of boot and exit observations with raw access flags.
+
 ### SMC timer investigation · 25 December 2026
 
 The [live Ubuntu capture](macbookpro11-2-bcm4360-reset-trial.md#live-smc-timer-observations)

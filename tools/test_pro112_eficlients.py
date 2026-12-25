@@ -414,6 +414,14 @@ class Clients(unittest.TestCase):
             record["observation"]["efi_clients"]["references"] = {}
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.REFS_MARKERS, clients.session)
+            record["observation"]["smc_timer"] = {}
+            with self.assertRaisesRegex(ValueError, "timer profile"):
+                clients.verify_return(d, d)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.TIMER_MARKERS)))
+            self.assertEqual(clients.verify_return(d, d), record)
+            del record["observation"]["smc_timer"]
+            with self.assertRaisesRegex(ValueError, "timer profile"):
+                clients.verify_return(d, d)
             del record["observation"]["efi_clients"]["references"]
             del record["observation"]["efi_clients"]["tree"]
             del record["observation"]["efi_clients"]["origin"]

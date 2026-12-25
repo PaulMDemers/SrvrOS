@@ -201,6 +201,9 @@ static bool target(void) {
     return expected_fans!=0;
 }
 #endif
+#ifdef SRVROS_PRO112_TIMER_INVENTORY
+#include "../../diagnostics/pro112_smc_inventory.inc"
+#endif
 static bool metadata(const uint8_t *p,unsigned length,const char type[4]) {
     if(p[0]!=length || !(p[5]&0x80))return false;
     for(unsigned i=0;i<4;i++)if(p[i+1]!=(uint8_t)type[i])return false;

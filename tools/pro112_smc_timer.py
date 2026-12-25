@@ -5,6 +5,7 @@ shared software index. The driver does not provide atomic key snapshots.
 """
 import json
 from pathlib import Path
+import re
 import signal
 import time
 
@@ -79,6 +80,41 @@ def capture(directory):
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     return dict(samples=samples, selector_restored=True, recovery_verified=False)
+
+
+MARKER = "pro112-timer:"
+ROW = re.compile(MARKER + "".join(" "+field+r"=(0|[1-9][0-9]{0,19})"
+                 for field in "begin end job_flags timer_flags job hi lo".split()) + " writes=0")
+
+
+def native_receipt(boot, final, observation):
+    """Compare the inventory with the enclosing verified drain and EFI observations."""
+    def extract(log):
+        lines = log.splitlines()
+        indices = [i for i, line in enumerate(lines) if MARKER in line]
+        require(len(indices) == 1, "missing or repeated SMC observation")
+        i = indices[0]
+        require(0 < i < len(lines)-1 and lines[i-1].startswith("pro112-draincheck: ok=1 ") and
+                lines[i+1].startswith("pro112-fwmap: phase=2 "),
+                "misplaced SMC observation")
+        return lines[i]
+
+    row = extract(boot)
+    require(row == extract(final), "changed SMC observation")
+    match = ROW.fullmatch(row)
+    require(match, "refused or malformed SMC observation")
+    begin, end, jf, tf, job, hi, lo = map(int, match.groups())
+    require(128 <= jf <= 255 and 128 <= tf <= 255 and max(job, hi, lo) <= 255,
+            "unreadable descriptor or invalid SMC byte")
+    before, after = observation["firmware_map"]["samples"][1:3]
+    require(before["cpu"] == after["cpu"] == 0 and
+            before["us"] < observation["drain_check"]["end_us"] <= begin < end <= after["us"]
+            and end-begin < 500000, "SMC outside CPU0 inventory window")
+    return dict(begin_us=begin, end_us=end, job_flags=jf, timer_flags=tf,
+                NATJ=f"{job:02x}", NATi=f"{hi:02x}{lo:02x}",
+                matches_ubuntu_zero_sample=not (job or hi or lo),
+                enclosing_smi_delta_mod32=(after["smi"]-before["smi"]) % (1 << 32),
+                exclusive_owner_proven=False, arming_verified=False, recovery_verified=False)
 
 
 def interrupted(*_):

@@ -5060,6 +5060,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(cfg.count(boot.PRO112_EFI), 1)
         self.assertLess(cfg.index(boot.PRO112_EFI), cfg.index("BOOTX64.EFI"))
 
+    def test_pro112_timer_private_kernel(self):
+        helper = self.root / "build/pro112-eficlients/P112PCI.EFI"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_bytes(b"EFI PCI client observer")
+        release = self.stage / self.check_pro112_private_kernel("timer")
+        self.assertEqual((release / boot.PRO112_EFI).read_bytes(), helper.read_bytes())
+
     def test_pro112_fwmap_private_kernel(self):
         self.check_pro112_private_kernel("fwmap")
 

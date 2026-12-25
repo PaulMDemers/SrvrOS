@@ -106,6 +106,17 @@ class QualificationTests(unittest.TestCase):
         for case in report["cases"].values():
             self.assertIn("agent profile", case["error"])
 
+    @patch.dict(os.environ, {"SRVROS_PRO112_TIMER": "1"})
+    def test_timer_requires_observer_and_absent_mac_path(self):
+        from test_pro112_eficlients import refs_log, RELEASE
+        self.release = RELEASE
+        self.serial = refs_log(False)
+        self.assertFalse(self.qualify()[1])
+        self.manifest["sha256"]["loader/P112PCI.EFI"] = "0" * 64
+        self.assertTrue(self.qualify()[1])
+        self.serial += "\npro112-timer: refused\n"
+        self.assertFalse(self.qualify()[1])
+
     def test_one_stage_two_pinned_cases_isolated_on_repeat(self):
         path, passed, report = self.qualify()
         self.assertTrue(passed)

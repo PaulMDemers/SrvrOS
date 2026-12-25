@@ -50,6 +50,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not census or vtd_state, "census requires extended register state")
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
+    from pro112_smc_timer import MARKER, native_receipt
+    if MARKER in boot or MARKER in final:
+        require(eficlients or rejected_clients, "unexpected timer profile")
     if rejected_clients:
         from pro112_eficlients import refusal
         failure = refusal(boot, final)
@@ -165,6 +168,8 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     if fwmap:
         from pro112_fwmap import receipts as firmware_receipts
         report["firmware_map"] = firmware_receipts(boot, final, report)
+        if MARKER in boot or MARKER in final:
+            report["smc_timer"] = native_receipt(boot, final, report)
     if rejected_clients:
         report["efi_refusal"] = failure
     if eficlients:

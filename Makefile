@@ -3987,8 +3987,9 @@ DMA_TEST_DEPS := tools/dma_fixture.h tools/pci_claim_fixture.h kernel/src/arch/x
 DMA_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_DMA_HOST_TEST -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include
 # Disposable one-CPU Q35 only. No diagnostic entry in a native payload.
 .PHONY: test-vtd-kernel-q35 test-pro112-smc-timer
-test-pro112-smc-timer: build/tests/pro112-timer-reader$(HOST_EXE)
+test-pro112-smc-timer: build/tests/pro112-timer-reader$(HOST_EXE) build/tests/smc-inventory-host$(HOST_EXE)
 	$<
+	build/tests/smc-inventory-host$(HOST_EXE)
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_smc_timer.py
 build/tests/pro112-timer-reader$(HOST_EXE): tools/test_pro112_timer_reader.c tools/smc_model.h kernel/diagnostics/pro112_smc_timer.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
@@ -4217,7 +4218,9 @@ build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/d
 build/tests/smc-info-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO
 build/tests/smc-values-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES
 build/tests/smc-desktop-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES -DSRVROS_PRO112_BATTERY_DESKTOP
-build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-inventory-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_TIMER_INVENTORY
+build/tests/smc-inventory-host$(HOST_EXE): kernel/diagnostics/pro112_smc_inventory.inc kernel/diagnostics/pro112_smc_timer.h
+build/tests/smc-inventory-host$(HOST_EXE) build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
@@ -8261,8 +8264,21 @@ PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(add
         $(filter-out build/pro112-peerhold/pci.o build/pro112-peerhold/hold.o build/pro112-peerhold/census.o $(PRO112_HOLD)/fence.o build/kernel/src/arch/x86_64/lapic.c.o,$(PRO112_USB_COMMON))
 $(PRO112_FWMAP)/srvros.elf: $(PRO112_FWMAP_OBJ) $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(PRO112_CHECK_COMMON)
 $(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
-$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(filter-out $(PRO112_DMA)/xhci.o $(PRO112_STOP)/plan.o,$(PRO112_CHECK_COMMON))
-$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf:
+# Same EFI observer and terminal USB checks, separate read-only SMC inventory.
+.PHONY: pro112-timer
+PRO112_TIMER := build/pro112-timer
+PRO112_TIMER_OBJ := $(addprefix $(PRO112_TIMER)/,window.o smc.o)
+$(PRO112_TIMER)/window.o: kernel/diagnostics/pro112_drain_window.c
+$(PRO112_TIMER)/smc.o: kernel/src/drivers/smc.c
+$(PRO112_TIMER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_PEERHOLD_FLAGS) -DSRVROS_PRO112_USBPLAN -DSRVROS_PRO112_IRQQUIET $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_TIMER_INVENTORY -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_TIMER_OBJ:.o=.d)
+pro112-timer: $(PRO112_TIMER)/srvros.elf $(PRO112_CLIENTS)/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_CLIENT_KERNEL = $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(filter-out $(PRO112_DMA)/xhci.o $(PRO112_STOP)/plan.o,$(PRO112_CHECK_COMMON))
+$(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_KERNEL)
+$(PRO112_TIMER)/srvros.elf: $(PRO112_TIMER_OBJ) $(filter-out $(PRO112_CHECK)/window.o build/kernel/src/drivers/smc.c.o,$(PRO112_CLIENT_KERNEL))
+$(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf $(PRO112_TIMER)/srvros.elf:
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 
 build/tests/pro112-drain-window$(HOST_EXE): tools/test_pro112_drain_window.c kernel/diagnostics/pro112_drain_window.c kernel/diagnostics/pro112_drain.c kernel/diagnostics/pro112_drain.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready

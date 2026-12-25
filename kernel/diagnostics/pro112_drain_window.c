@@ -198,4 +198,12 @@ void pro112_drain_check(const struct limine_memmap_response *map) {
     }
     console_printf("pro112-draincheck: ok=%u reads=%u writes=0 retired=%u freed=%u invlpg=%u begin=%u end=%u\n",
         (uint64_t)ok,(uint64_t)d->reads,(uint64_t)w.retired,(uint64_t)w.freed,(uint64_t)w.flushes,d->first,d->last);
+#ifdef SRVROS_PRO112_TIMER_INVENTORY
+    extern void pro112_smc_inventory(void);
+    if (ok) {
+        __asm__ volatile("cli":::"memory");
+        pro112_smc_inventory();
+        if (flags&512) __asm__ volatile("sti":::"memory");
+    }
+#endif
 }

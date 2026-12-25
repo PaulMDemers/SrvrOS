@@ -119,7 +119,50 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
         assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
     }
 }
+#ifdef SRVROS_PRO112_TIMER_INVENTORY
+static unsigned guards,loss,commands;
+static bool board;
+bool display_profile_is_pro112_board(void) { return board; }
+bool pro112_drain_hold(void) { clock_us+=100; return ++guards!=loss; }
+static void timer_command(void *ctx,uint8_t cmd) {
+    static const uint8_t data[][6]={
+        {1,'u','i','8',' ',0x81},{2,'u','i','1','6',0xc0},{2},{0,11},{2}
+    };
+    assert(commands<5 && cmd==(commands<2?0x13:0x10));
+    if (commands) assert(m.args==5 && m.reads==m.length);
+    m=(struct model){.length=commands<2?6:commands==3?2:1};
+    memcpy(m.reply,data[commands++],6);
+    model_command(ctx,cmd);
+}
+static void exercise_inventory(void) {
+    struct smc_io io={&m,model_status,model_read,timer_command,model_argument};
+    struct pro112_timer_sample out;
+    board=true;
+    assert(!timer_inventory(io,&out) && !guards);
+    devices[0].device_id=0x0d26; devices[1].device_id=0x8c4b;
+    board=false;
+    assert(!timer_inventory(io,&out) && !guards);
+    board=true;
+    assert(timer_inventory(io,&out) && commands==5 && out.job_flags==0x81 &&
+           out.timer_flags==0xc0 && out.job==2 && out.remaining==11 && out.end_us>out.start_us);
+    unsigned total=guards;
+    assert(!timer_inventory(io,&out) && guards==total);
+    for (loss=1;loss<=total;loss++) {
+        initialized=false;
+        commands=guards=0;
+        out.job=77;
+        assert(!timer_inventory(io,&out) && out.job==77 && guards==loss);
+        smc_init();
+        assert(!working && !timer_inventory(io,&out) && guards==loss);
+    }
+    devices[0].device_id=0x1626; devices[1].device_id=0x9cc3;
+    printf("PASS native timer reservation and %u fence losses\n",total);
+}
+#endif
 int main(void) {
+#ifdef SRVROS_PRO112_TIMER_INVENTORY
+    exercise_inventory();
+#endif
     chipset=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     chipset=true;firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     firmware=true;spawn_ok=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !working);

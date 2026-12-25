@@ -126,3 +126,40 @@ class TimerReplay(unittest.TestCase):
                       dict(NATJ="0000"), dict(NATi="00"), dict(NATi="xx01"), dict(NATJ=0)):
             with self.assertRaises(ValueError):
                 timer_observations({**self.record, "samples": [self.rows[0], {**self.rows[1], **patch}, self.rows[2]]})
+
+
+class NativeTimer(unittest.TestCase):
+    row = "pro112-timer: begin=100 end=115 job_flags=129 timer_flags=192 job=0 hi=0 lo=0 writes=0"
+
+    def check(self, row, other=None, stop=120):
+        from pro112_smc_timer import native_receipt
+        def log(value):
+            return f"pro112-draincheck: ok=1 reads=66\n{value}\npro112-fwmap: phase=2 cpu=0"
+        info = dict(drain_check=dict(end_us=99), firmware_map=dict(samples=[
+            {}, dict(us=95, cpu=0, smi=17), dict(us=stop, cpu=0, smi=18)]))
+        return native_receipt(log(row), log(row if other is None else other), info)
+
+    def test_readback(self):
+        result = self.check(self.row)
+        self.assertTrue(result["matches_ubuntu_zero_sample"])
+        self.assertEqual(result["enclosing_smi_delta_mod32"], 1)
+        self.assertEqual((result["job_flags"], result["timer_flags"]), (129, 192))
+        active = self.check(self.row.replace("job=0 hi=0 lo=0", "job=2 hi=1 lo=10"))
+        self.assertEqual((active["NATi"], active["NATJ"]), ("010a", "02"))
+        self.assertFalse(active["matches_ubuntu_zero_sample"])
+        for name in ("exclusive_owner_proven", "arming_verified", "recovery_verified"):
+            self.assertFalse(active[name])
+
+    def test_invalid_samples(self):
+        for a, b in (("begin=100", "begin=98"), ("115", "100"), ("115", "121"),
+                     ("129", "127"), ("192", "256"), ("lo=0", "lo=256"),
+                     ("writes=0", "writes=1"), ("job=0", "job=00")):
+            with self.subTest(a=a, b=b), self.assertRaises(ValueError):
+                self.check(self.row.replace(a, b))
+        for row in ("", "pro112-timer: refused", self.row+"\n"+self.row, "x\n"+self.row):
+            with self.assertRaises(ValueError):
+                self.check(row)
+        with self.assertRaises(ValueError):
+            self.check(self.row, self.row.replace("129", "192"))
+        with self.assertRaises(ValueError):
+            self.check(self.row.replace("115", "500100"), stop=500101)
