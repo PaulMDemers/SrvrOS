@@ -34,5 +34,12 @@ int main(void) {
     REFUSE(stage,0); REFUSE(stage,7); REFUSE(item,0); REFUSE(item,2); REFUSE(reason,9);
     REFUSE(out[0].methods[0],1); REFUSE(image[0].flags,1); REFUSE(link[0].mode,8);
     REFUSE(dev[1].rid,25); REFUSE(dev[2].rid,50); REFUSE(loaded,1);
+    routes=(struct route_report){.magic=PRO121_PCI_ONLY,
+        .dev={{16,0x162b8086,0,1},{24,0x160c8086,0,1}}};
+    assert(valid_routes(&routes,&a));
+    REFUSE(magic,0x32524750); REFUSE(stage,1); REFUSE(item,1); REFUSE(reason,1);
+    REFUSE(dev[1].rid,16); REFUSE(dev[2].id,1); REFUSE(dev[0].drivers,0);
+    REFUSE(images,1); REFUSE(edges,1); REFUSE(loaded,1); REFUSE(out[3].methods[2],1);
+    REFUSE(image[15].flags,1); REFUSE(link[47].mode,8);
     return 0;
 }

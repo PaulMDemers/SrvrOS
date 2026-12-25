@@ -97,6 +97,11 @@ pub fn reset() void {
     data.magic = 0x32524750;
     refs = @splat(null);
 }
+// Distinct tag: the kernel must never interpret a deliberately omitted
+// attribution as a successful lookup or as an attempted lookup failure.
+pub fn pciOnly() void {
+    data.magic = 0x31494350; // PCI1
+}
 pub fn inventory(i: usize, rid: u16, id: u32, cr: u32) void {
     data.devices[i] = .{ .rid = rid, .id = id, .class_rev = cr };
 }

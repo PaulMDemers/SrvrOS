@@ -68,6 +68,23 @@ class Agents(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(bad)
 
+    def test_dedicated_inventory(self):
+        prefix = routes().split('pro121-gop:')[0].replace('loaded=30 images=2 links=4', 'loaded=0 images=0 links=0')
+        marker = 'pro121-pci-only: version=1 attribution=0 grants=0'
+        log = prefix + marker
+        r = decode(log)['routes']
+        self.assertTrue(r['pci_only'])
+        self.assertEqual(r['efi_only'], ['00:00.0'])
+        self.assertIsNone(r['inventory']['efi']['00:00.0']['vendor_device'])
+        self.assertFalse(r['outputs'] or r['links'] or r['images'] or r.get('refusal'))
+        known = decode(log.replace('id=4294967295', 'id=369918086'))['routes']
+        self.assertEqual(known['inventory']['efi']['00:00.0']['vendor_device'], '8086:160c')
+        for bad in [prefix, log + '\n' + marker, routes() + '\n' + marker, log.replace('attribution=0', 'attribution=1'),
+                    log.replace('grants=0', 'grants=1'), log.replace('images=0', 'images=1'),
+                    log + '\npro121-gop: index=1', log.replace('efi=0 ', 'efi=16 ')]:
+            with self.assertRaises(ValueError):
+                decode(bad)
+
     def test_route_rejection(self):
         for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
                          ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),

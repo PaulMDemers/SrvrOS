@@ -6143,7 +6143,7 @@ $(P121_AG)/vm.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.
 $(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff/*.zig) $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
-.PHONY: test-pro121-agents vm-pro121-agents vm-pro121-agents-partial
+.PHONY: test-pro121-agents vm-pro121-agents vm-pro121-agents-partial vm-pro121-pci
 test-pro121-agents: $(ZIG)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/routes.zig
@@ -6151,6 +6151,8 @@ test-pro121-agents: $(ZIG)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro121_efi_agents.c -o $(P121_AG)/test
 	$(P121_AG)/test
 	python3 tools/test_pro121_efi_agents.py
+vm-pro121-pci: $(P121_AG)/vm.elf $(P121_AG)/pci.efi $(P121_AG)/pci_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents pci
 vm-pro121-agents-partial: $(P121_AG)/partial.efi
 vm-pro121-agents vm-pro121-agents-partial: $(P121_AG)/vm.elf $(P121_AG)/native.efi $(P121_AG)/vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents $(if $(filter vm-pro121-agents-partial,$@),partial)

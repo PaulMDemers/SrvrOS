@@ -52,8 +52,10 @@ loader=::/EFI/srvros/0000000000000001/loader
 mmd -i "$disk" ::/EFI ::/EFI/BOOT ::/EFI/srvros ::/EFI/srvros/0000000000000001 "$loader"
 mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
 if [[ ${1:-} == --agents ]]; then
-    mcopy -i "$disk" build/pro121-agents/native.efi ::/EFI/BOOT/NATIVE.EFI
+    native=native
     vector=vector
+    if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
+    mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi
     mcopy -i "$disk" "build/pro121-agents/$vector.efi" "$loader/PROBOOT.EFI"
 else
@@ -173,7 +175,10 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --agents ]]; then
         dest=build/pro121-agents
         requirement=--require-routes
-        if [[ $vector == partial ]]; then
+        if [[ $vector == pci_vector ]]; then
+            dest=$dest/pci
+            requirement=--require-pci-only
+        elif [[ $vector == partial ]]; then
             dest=$dest/partial
             requirement=--require-path-refusal
         fi

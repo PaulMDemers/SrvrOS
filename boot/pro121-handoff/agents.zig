@@ -253,9 +253,17 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         defer bs.freePool(@ptrCast(list.ptr)) catch {};
         if (list.len > 128) return error.Limit;
         report.gops = @intCast(list.len);
-        routes.trace(bs, devices, list, clients, get, compare) catch |err| {
-            if (!routes.decline(err)) return err;
-        };
+        if (@hasDecl(@import("root"), "pci_inventory_only")) {
+            if (list.len == 0 or list.len > 4) return error.OutputLimit;
+            for (list, 0..) |h, i| {
+                for (list[0..i]) |other| if (h == other) return error.Duplicate;
+            }
+            routes.pciOnly();
+        } else {
+            routes.trace(bs, devices, list, clients, get, compare) catch |err| {
+                if (!routes.decline(err)) return err;
+            };
+        }
         try routes.confirm(bs, list);
         routes.step = "client recheck";
     } else return error.NoGop;

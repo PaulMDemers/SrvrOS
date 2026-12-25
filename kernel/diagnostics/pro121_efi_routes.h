@@ -5,6 +5,7 @@
 #define PRO121_EFI_ROUTES_H
 #include "pro121_efi_agents.h"
 #include <stddef.h>
+#define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
     uint32_t flags,nodes,pci,adr,path,handle,entries,modes,managers,methods[3];
@@ -32,7 +33,7 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     if(!a->checked || a->checked>128 || !a->gops || a->gops>4 ||
-       r->magic!=0x32524750 || r->loaded>512 || r->images>16 || r->edges>48)return false;
+       (r->magic!=0x32524750 && r->magic!=PRO121_PCI_ONLY) || r->loaded>512 || r->images>16 || r->edges>48)return false;
     for(unsigned i=0;i<a->checked;i++) {
         const struct route_device *d=r->dev+i;
         if(d->rid>65535 || d->drivers>128 || route_present(r,i,d->rid+1))return false;
@@ -41,6 +42,11 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     }
     for(unsigned i=0;i<3;i++)
         if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present)return false;
+    if(r->magic==PRO121_PCI_ONLY) {
+        return !r->images && !r->edges && !r->loaded &&
+            vacant(r->out,sizeof(*r)-offsetof(struct route_report,out)) &&
+            vacant(r->dev+a->checked,sizeof(r->dev)-a->checked*sizeof(r->dev[0]));
+    }
     if(r->stage) {
         /* A failed metadata lookup has no publishable graphics records. */
         const uint32_t limit[]={0,512,a->checked,a->gops,a->gops,a->checked,16};

@@ -6395,3 +6395,26 @@ From the retry directory run `sudo python3 -I launch.py --run`. Leave GRUB
 alone. Watch for “EFI CHECK” and capture any “Pro EFI stopped” message.
 On return run `python3 -IB collect.py` then `python3 -IB verify-return.py`
 there. A manual boot of current starts Home and cannot supply this receipt.
+
+#### EFI menu retry return · 2026-12-24
+
+The retry of `7446912d410589f9` returned to a new Ubuntu boot. The
+one-shot was clear, the exact revised custom menu was installed and all
+observer, Ubuntu loader, desktop and recovery files matched. The mounted
+workspace `8adf57e0` retained all 557 hashes including the metadata index.
+There was no new session. Keep this result incomplete. The local directory
+`hardware-macbookpro12-1/efi-menu-7446912d410589f9` contains the launch,
+failed collection log, before and after inventories, and `return.json`.
+The comparison can be replayed with `python3 -IB record-return.py` there
+while this menu and payload remain installed. There is no kernel evidence
+of a PCI difference or graphics provider from this run.
+
+The operator confirmed automatic return with no observed stop. The
+last EFI step remains unknown. From `79fbfa5f0`, checked against main
+`505f425fc` and Pro11,2 bringup `2ed55d9b3`, isolate the PCI inventory
+from graphics attribution in a separate observation-only EFI profile.
+Use the Pro client survey and the existing protected kernel transport,
+USB checkpoints and one-shot return. Compare segment-zero PCI functions
+and identities on the same boot. No GOP inspection, route attribution,
+disconnects, GPU operations beyond the inherited read-only fingerprint,
+storage driver changes, remapper changes or hardware grants.

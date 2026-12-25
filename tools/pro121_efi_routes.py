@@ -27,7 +27,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -65,6 +65,13 @@ def decode(log, agents, vm):
     missing = sorted(kernel.keys()-efi.keys())
     changed = sorted(k for k in efi.keys() & kernel.keys()
                      if any(efi[k][field] != kernel[k][field] for field in ('id', 'cr')))
+
+    if lines and lines[0].startswith('pro121-pci-only:'):
+        marker = row('pci-only', 'version attribution grants')
+        check(marker == dict(version=1, attribution=0, grants=0) and
+              not (lines or s['loaded'] or s['images'] or s['links']), 'invalid PCI inventory profile')
+        return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
+                    outputs=[], images={}, links=[], loaded_count=0, pci_only=True)
 
     if not s['loaded']:
         failure = row('route-refused', 'stage item reason grants')

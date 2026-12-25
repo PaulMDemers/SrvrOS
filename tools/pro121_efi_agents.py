@@ -60,7 +60,7 @@ def decode(log, vm=False):
     if vm and (not rows[BDFS[0]]['interfaces']['gops'] or not rows[BDFS[0]]['pci']['drivers']):
         raise ValueError('VM did not exercise GOP driver path')
     result = dict(summary=summary, functions=rows, synthetic=vm, ownership_granted=False)
-    if any(line.startswith(('pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-link:', 'pro121-image:'))
+    if any(line.startswith(('pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-link:', 'pro121-image:'))
            for line in log.splitlines()):
         import pro121_efi_routes
         result['routes'] = pro121_efi_routes.decode(log, result, vm)
@@ -74,6 +74,7 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--require-routes", action="store_true")
     mode.add_argument("--require-path-refusal", action="store_true")
+    mode.add_argument("--require-pci-only", action="store_true")
     args = parser.parse_args()
     result = decode(args.log.read_text(), args.vm)
     routes = result.get("routes", {})
@@ -81,6 +82,11 @@ if __name__ == '__main__':
             and not (routes['outputs'] or routes['images'] or routes['links'] or routes['changed']
                      or routes['efi_only'] or routes['kernel_only'])):
         parser.error("Expected the synthetic path refusal and matching PCI inventories")
+    if args.require_pci_only:
+        if not routes.get('pci_only'):
+            parser.error("Missing dedicated PCI inventory")
+        if args.vm and (routes['changed'] or routes['efi_only'] or routes['kernel_only']):
+            parser.error("Q35 inventories disagree")
     if args.require_routes and not routes.get('outputs'):
         parser.error("Missing EFI route survey")
     print(json.dumps(result, sort_keys=True))

@@ -20,6 +20,10 @@ static void print_routes(void) {
             ((uint64_t)d->device_id<<16)|d->vendor_id,
             ((uint64_t)d->class_code<<24)|(d->subclass<<16)|(d->prog_if<<8)|d->revision);
     }
+    if(routes.magic==PRO121_PCI_ONLY) {
+        console_write("pro121-pci-only: version=1 attribution=0 grants=0\n");
+        return;
+    }
     if(routes.stage) {
         console_printf("pro121-route-refused: stage=%u item=%u reason=%u grants=0\n",
             (uint64_t)routes.stage,(uint64_t)routes.item,(uint64_t)routes.reason);
