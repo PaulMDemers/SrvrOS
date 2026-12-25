@@ -30,11 +30,14 @@ def compile_guests(tmp):
     native = ROOT / 'build/userspace'
     for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
                             ('demo', 'userspace/wayland/demo.c', 'client'),
+                            ('wlkeys', 'tools/test_wayland_keyboard.c', None),
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         '-c', ROOT / src, '-o', obj], check=True)
-        libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a']
+        libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
+        if name in ('demo', 'wlkeys'):
+            libs.append(lib / 'libxkbcommon.a')
         if side == 'server':
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
@@ -66,6 +69,7 @@ def disk(tmp):
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
                     '--compact-desktop', bundle(tmp, 'Wayland', 'demo'), bundle(tmp, 'Weston', 'weston-simple-shm'),
                     '--bundle=build/app-bundles/Text.app',
+                    f'wlkeys={BUILD / "wlkeys"}',
                     f'wlbridge={BUILD / "bridge"}', f'wlbad={BUILD / "invalid"}',
                     *(f'{p}=build/userspace/{p}.elf' for p in programs)],
                    cwd=ROOT, check=True)
@@ -144,6 +148,10 @@ def main():
                     time.sleep(.3)
 
                 wait(b'srv> ', 100)
+                serial.sendall(b'run /fat/bin/wlkeys\n')
+                wait(b'wlkeys: PASS 85 keys, modifiers and focus reset')
+                wait(b'exited status=0')
+                wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
                 wait(b'wlcheck: rejected short stride')
                 wait(b'wayland: child reaped status=0')
@@ -151,6 +159,8 @@ def main():
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
+                wait(b'wldemo: XKB ready')
+                wait(b'wldemo: keyboard enter')
                 wait(b'wldemo: frame 480x320 night=0 released=1')
                 shot('day')
                 check_image('day', (245, 141, 101), (39, 135, 154))
@@ -160,6 +170,32 @@ def main():
                 wait(b'night=1 released=1')
                 shot('night')
                 check_image('night', (18, 32, 61), (22, 66, 88))
+
+                def shortcut(letter, shift, caps, night):
+                    key(('shift-' if shift else '') + letter)
+                    upper = shift ^ caps
+                    wait(f'wldemo: scene shortcut uppercase={upper} shift={shift} caps={caps}'.encode())
+                    wait(f'night={night} released=1'.encode())
+
+                shortcut('d', 1, 0, 0)
+                shortcut('n', 0, 0, 1)
+                key('caps_lock')
+                shortcut('d', 0, 1, 0)
+                shortcut('n', 1, 1, 1)
+                key('caps_lock')
+                # Exercise the client-side text field, Ctrl+U, Backspace and punctuation.
+                key('ret')
+                key('x')
+                key('ctrl-u')
+                for character in 'Moon Lake':
+                    qmp.key('spc' if character == ' ' else character.lower(), character.isupper())
+                key('x')
+                key('backspace')
+                key('shift-1')
+                key('ret')
+                wait(b'wldemo: title updated length=10')
+                shot('keyboard')
+                check_image('keyboard', (18, 32, 61), (22, 66, 88))
                 # Launch native Text from the dock while the Wayland surface is mapped.
                 qmp.mouse(490 - 178, 750 - 201)
                 qmp.mouse(0, 0, 1)
@@ -171,6 +207,10 @@ def main():
                 check_image('together', (18, 32, 61), (22, 66, 88))
                 key('ctrl-q')
                 wait(b'deskd: child-exit')
+                if b'wldemo: keyboard leave' not in output:
+                    raise RuntimeError('No keyboard focus loss when Text opened')
+                shortcut('d', 0, 0, 0)
+                shortcut('n', 0, 0, 1)
                 key('meta_l-alt-down')
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
                 shot('resized')
@@ -196,7 +236,7 @@ def main():
                     a, b = first.crop(box), second.crop(box)
                     if sum(x != y for x, y in zip(a.tobytes(), b.tobytes())) < 50000:
                         raise RuntimeError('Weston frames did not change')
-                key('meta_l-w')
+                key('esc')
                 wait(b'simple-shm exiting')
                 wait(b'wayland: child reaped status=0')
                 wait(b'deskd: child-exit')
@@ -218,7 +258,7 @@ def main():
                     qmp.sock.close()
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
-        if any(n.startswith(('wl-', 'reject-', 'weston-shared-')) for n, _ in volume.entries(volume.read('tmp'))):
+        if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):
             raise RuntimeError('Leaked pool file')
         if args.save_demo:
             args.save_demo.mkdir()

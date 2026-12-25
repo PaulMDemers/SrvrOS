@@ -7,12 +7,14 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 #include "xdg-client.h"
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct wl_surface *surface;
+static struct xdg_toplevel *top;
 static struct wl_pointer *pointer;
 static int width, height, night, dirty, configured, done, busy, waiting;
 static uint8_t *mapping;
@@ -114,10 +116,133 @@ static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32
     }
 }
 
+static struct wl_keyboard *keyboard;
+static struct xkb_state *keys;
+static int focused;
+
+static void keymap(void *data, struct wl_keyboard *device, uint32_t format, int fd, uint32_t size) {
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || !size || size > 1024 * 1024) fail("keymap format");
+    char *text = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (text == MAP_FAILED || text[size - 1] != 0) fail("keymap mapping");
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES |
+                                                  XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+    if (!context) fail("XKB context");
+    struct xkb_keymap *map = xkb_keymap_new_from_string(context, text, XKB_KEYMAP_FORMAT_TEXT_V1,
+                                                       XKB_KEYMAP_COMPILE_NO_FLAGS);
+    munmap(text, size);
+    if (!map) fail("XKB parse");
+    xkb_state_unref(keys);
+    keys = xkb_state_new(map);
+    xkb_keymap_unref(map);
+    xkb_context_unref(context);
+    if (!keys) fail("XKB state");
+    fprintf(stderr, "wldemo: XKB ready\n");
+}
+
+static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+                           struct wl_array *pressed) {
+    if (focused || !keys || s != surface) fail("keyboard enter");
+    focused = 1;
+    fprintf(stderr, "wldemo: keyboard enter\n");
+}
+
+static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    if (!focused || s != surface) fail("keyboard leave");
+    xkb_state_update_mask(keys, 0, 0, 0, 0, 0, 0);
+    focused = 0;
+    fprintf(stderr, "wldemo: keyboard leave\n");
+}
+
+static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
+                               uint32_t latched, uint32_t locked, uint32_t group) {
+    if (!keys) fail("modifiers before keymap");
+    xkb_state_update_mask(keys, depressed, latched, locked, 0, 0, group);
+}
+
+/* The title is a small US-ASCII text field while editing. Keep arbitrary
+ * typed text out of the guest console. */
+static char title[40] = "Alpine Lake", draft[sizeof(title)];
+static int editing;
+
+static int active(const char *name) {
+    return xkb_state_mod_name_is_active(keys, name, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+static void edit_title(xkb_keysym_t sym, uint32_t keycode) {
+    size_t length = strlen(draft);
+    if (sym == XKB_KEY_Escape || sym == XKB_KEY_Return) {
+        if (sym == XKB_KEY_Return && length) {
+            memcpy(title, draft, length + 1);
+            fprintf(stderr, "wldemo: title updated length=%u\n", (unsigned)length);
+        }
+        editing = 0;
+        xdg_toplevel_set_title(top, title);
+        return;
+    }
+    if (active(XKB_MOD_NAME_CTRL) && (sym == XKB_KEY_u || sym == XKB_KEY_U)) {
+        draft[0] = 0;
+    } else if (sym == XKB_KEY_BackSpace && length) {
+        draft[length - 1] = 0;
+    } else if (!active(XKB_MOD_NAME_CTRL) && !active(XKB_MOD_NAME_ALT) &&
+               !active(XKB_MOD_NAME_LOGO) && length + 1 < sizeof(draft)) {
+        uint32_t ch = xkb_state_key_get_utf32(keys, keycode);
+        if (ch < 32 || ch > 126) return;
+        draft[length] = (char)ch;
+        draft[length + 1] = 0;
+    }
+    xdg_toplevel_set_title(top, *draft ? draft : "Type a title");
+}
+
+static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time,
+                         uint32_t code, uint32_t state) {
+    if (!focused) fail("key outside focus");
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(keys, code + 8);
+    if (editing) {
+        edit_title(sym, code + 8);
+        return;
+    }
+    if (active(XKB_MOD_NAME_CTRL) || active(XKB_MOD_NAME_ALT) || active(XKB_MOD_NAME_LOGO)) return;
+    if (sym == XKB_KEY_Return) {
+        editing = 1;
+        draft[0] = 0;
+        xdg_toplevel_set_title(top, "Type a title");
+        return;
+    }
+    if (sym == XKB_KEY_Escape) {
+        done = 1;
+        return;
+    }
+    if (sym == XKB_KEY_space) {
+        night = !night;
+    } else if (sym == XKB_KEY_d || sym == XKB_KEY_D) {
+        night = 0;
+    } else if (sym == XKB_KEY_n || sym == XKB_KEY_N) {
+        night = 1;
+    } else {
+        return;
+    }
+    fprintf(stderr, "wldemo: scene shortcut uppercase=%d shift=%d caps=%d\n",
+            sym == XKB_KEY_D || sym == XKB_KEY_N,
+            xkb_state_mod_name_is_active(keys, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE),
+            xkb_state_mod_name_is_active(keys, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED));
+    dirty = 1;
+}
+
+static const struct wl_keyboard_listener keyboard_events = {
+    .keymap = keymap, .enter = keyboard_enter, .leave = keyboard_leave,
+    .modifiers = keyboard_modifiers, .key = keyboard_key
+};
+
 static void capabilities(void *d, struct wl_seat *seat, uint32_t caps) {
     static const struct wl_pointer_listener events = {
         .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis
     };
+    if (!keyboard && (caps & WL_SEAT_CAPABILITY_KEYBOARD)) {
+        keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(keyboard, &keyboard_events, NULL);
+    }
     if (!pointer && (caps & WL_SEAT_CAPABILITY_POINTER)) {
         pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(pointer, &events, NULL);
@@ -154,14 +279,16 @@ int main(void) {
     surface = wl_compositor_create_surface(compositor);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm, surface);
     xdg_surface_add_listener(xdg, &surface_events, NULL);
-    struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
+    top = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(top, &top_events, NULL);
-    xdg_toplevel_set_title(top, "Alpine Lake");
+    xdg_toplevel_set_title(top, title);
     wl_surface_commit(surface);
     while (!done) {
         if (wl_display_dispatch(display) < 0) fail("dispatch");
         if (!done && configured && dirty && !busy && !waiting) draw();
     }
+    xkb_state_unref(keys);
+    if (keyboard) wl_keyboard_destroy(keyboard);
     xdg_toplevel_destroy(top);
     xdg_surface_destroy(xdg);
     wl_surface_destroy(surface);
