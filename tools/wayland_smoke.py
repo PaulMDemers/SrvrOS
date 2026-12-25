@@ -28,6 +28,7 @@ def compile_guests(tmp):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
+    fonts = ROOT / 'build/fonts'
     for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
                             ('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
@@ -38,6 +39,13 @@ def compile_guests(tmp):
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
+        if name == 'demo':
+            text = tmp / 'text.o'
+            subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{fonts / "include"}',
+                            '-c', ROOT / 'userspace/wayland/text.c', '-o', text], check=True)
+            libs.append(text)
+            libs.extend(fonts / 'lib' / f'lib{dep}.a'
+                        for dep in ('fontconfig', 'expat', 'freetype', 'harfbuzz'))
         if side == 'server':
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
@@ -51,12 +59,42 @@ def check_image(name, sky, lake, scale=1):
             raise RuntimeError(f'Unexpected {name} framebuffer')
 
 
+def check_text(name):
+    # Interior of the sky in the two fixed QEMU window layouts. Exclude the
+    # native title bar, mountains and moon. Stars alone use only two colors.
+    enlarged = name == 'resized'
+    left, top, scale = (9, 96, 1.94) if enlarged else (33, 108, 1)
+    with Image.open(OUT / f'{name}.ppm') as image:
+        def region(x, y, w, h):
+            return image.crop((left + int(x * scale), top + int(y * scale),
+                               left + int((x + w) * scale), top + int((y + h) * scale)))
+
+        label = region(16, 13, 154, 22)
+        title = region(16, 37, 245, 38)
+        greeting = region(16, 75, 110, 24)
+        ink = (18, 32, 61) if name == 'day' else (231, 255, 255)
+        for part, crop, minimum in [('label', label, 0), ('title', title, 500), ('Arabic', greeting, 40)]:
+            colors = {rgb: n for n, rgb in crop.getcolors(crop.width * crop.height)}
+            if len(colors) < 60 or colors.get(ink, 0) < minimum * scale * scale:
+                raise RuntimeError(f'Missing antialiased {part} in {name}')
+        return title.tobytes()
+
+
 def bundle(tmp, name, program):
     app = tmp / f'{name}.app'
     binary = app / 'Contents/bin/bridge'
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
+    if program == 'demo':
+        resources = app / 'Contents/resources'
+        resources.mkdir()
+        for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
+            shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
+        (resources / 'NOTICE.txt').write_text(
+            'This software is based in part on the work of the FreeType Team.\n')
+        for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
+            shutil.copyfile(license_file, resources / license_file.name)
     (app / 'Contents/manifest.json').write_text(json.dumps({
         'format': 1, 'id': f'srvros.{name.lower()}', 'name': name, 'version': '1.0.0',
         'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
@@ -159,17 +197,21 @@ def main():
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
+                wait(b'wldemo: fonts ready, ffi and RTL shaping passed')
                 wait(b'wldemo: XKB ready')
                 wait(b'wldemo: keyboard enter')
                 wait(b'wldemo: frame 480x320 night=0 released=1')
                 shot('day')
                 check_image('day', (245, 141, 101), (39, 135, 154))
+                check_text('day')
                 qmp.mouse(154, 145)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'night=1 released=1')
                 shot('night')
                 check_image('night', (18, 32, 61), (22, 66, 88))
+
+                original = check_text('night')
 
                 def shortcut(letter, shift, caps, night):
                     key(('shift-' if shift else '') + letter)
@@ -194,8 +236,12 @@ def main():
                 key('shift-1')
                 key('ret')
                 wait(b'wldemo: title updated length=10')
+                wait(b'night=1 released=1')
                 shot('keyboard')
                 check_image('keyboard', (18, 32, 61), (22, 66, 88))
+                edited = check_text('keyboard')
+                if sum(a != b for a, b in zip(original, edited)) < 1500:
+                    raise RuntimeError('Edited title did not repaint inside the client')
                 # Launch native Text from the dock while the Wayland surface is mapped.
                 qmp.mouse(490 - 178, 750 - 201)
                 qmp.mouse(0, 0, 1)
@@ -215,6 +261,7 @@ def main():
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
                 shot('resized')
                 check_image('resized', (18, 32, 61), (22, 66, 88), 4)
+                check_text('resized')
                 key('meta_l-w')
                 wait(b'wldemo: closed')
                 wait(b'wayland: child reaped status=0')

@@ -9,17 +9,19 @@ trusted clients. GTK and Qt applications are still future consumers.
 
 Use the matched OS and SrvrPorts branches. Start with the [Ubuntu host
 setup](development.md) and the [port prerequisites](../ports/srvros/wayland/PORT.md).
-Add a host `wayland-scanner` from `libwayland-bin`, GNU Bison, curl, patch and Pillow.
+Add a host `wayland-scanner` from `libwayland-bin`, GNU Bison, gperf, curl, patch and Pillow.
 
 ```sh
 tools/host-env.sh make -j4 all srvros-sysroot
 tools/host-env.sh python3 ports/srvros/wayland/build.py --fetch
-tools/host-env.sh python3 tools/wayland_smoke.py --save-demo build/wayland/keyboard-preview
+tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --save-demo build/wayland/font-preview
 ```
 
 With a locally unpacked scanner, add
 `--scanner build/wayland/host/usr/bin/wayland-scanner` to the second
-command. Omit `--fetch` after the checked archives are cached. The last
+command. The third accepts `--gperf PATH` for a local gperf.
+Omit `--fetch` after the checked archives are cached. The last
 command builds the applications and runs a disposable 1280×800 QEMU
 guest. Omit `--save-demo` for repeat tests. The option requires a new
 directory and saves the tested ISO and a pristine copy of the guest disk.
@@ -31,6 +33,11 @@ The test exercises the following cases.
   handling, repeat suppression and focus reset.
 * A separate negative client receives the Wayland invalid-stride error for
   a 64-pixel XRGB row with only 64 bytes.
+* The client matches two bundled families and checks the ffi ligature in
+  “office” and right-to-left lam-alef shaping in “سلام”. The host checks
+  antialiased text inside the day, night, edited and resized frames. It
+  compares the title pixels before and after editing, excluding the native
+  window decorations.
 * Alpine Lake uses a 64-byte offset and 16 bytes of padding per row.
   It overwrites the released mapping. The test checks actual framebuffer
   colors, clicks to change the scene, opens native Text alongside it,
@@ -52,8 +59,8 @@ From the SrvrOS root, start a graphical QEMU with a temporary disk overlay.
 
 ```sh
 tools/host-env.sh qemu-system-x86_64 -M q35 -m 512M -boot d \
-  -cdrom build/wayland/keyboard-preview/srvros.iso \
-  -drive if=none,id=disk,file=build/wayland/keyboard-preview/disk.exfat,format=raw,snapshot=on \
+  -cdrom build/wayland/font-preview/srvros.iso \
+  -drive if=none,id=disk,file=build/wayland/font-preview/disk.exfat,format=raw,snapshot=on \
   -device ich9-ahci,id=ahci -device ide-hd,drive=disk,bus=ahci.0 \
   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
   -serial stdio -monitor none -no-reboot
@@ -62,7 +69,7 @@ tools/host-env.sh qemu-system-x86_64 -M q35 -m 512M -boot d \
 At the serial `srv>` prompt run `run /fat/bin/deskd --bundle /fat/apps/Wayland.app`.
 Click inside the lake or press Space to switch scenes. D selects day and N
 selects night. Press Enter to edit the window title, type US ASCII and press
-Enter to accept. Backspace deletes a character, Ctrl+U clears the draft and
+Enter to repaint the scene with the new title. Backspace deletes a character, Ctrl+U clears the draft and
 Escape cancels editing. Outside the editor, Escape closes the application.
 Use the native window controls to resize. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
@@ -74,7 +81,8 @@ The bundle entry is `Contents/bin/bridge`. Its sibling `Contents/bin/client`
 is a statically linked SrvrOS Wayland executable. Only the native bridge
 owns a [desktop connection](desktop-connections.md). It launches the child
 with one inherited Unix stream endpoint in `WAYLAND_SOCKET`. The other
-endpoint is registered once with libwayland-server. No desktop admission
+endpoint is registered once with libwayland-server. Bundled clients also
+receive `SRVROS_BUNDLE_ROOT` to locate their resources. No desktop admission
 rules change. There is no system listener or general peer authentication.
 
 [bridge.c](../userspace/wayland/bridge.c) translates a single xdg_toplevel,
@@ -112,6 +120,22 @@ layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
 Enter. Full keypad support, other layouts, Compose, input methods and
 keymap switching remain open.
 
+## Client-side text
+
+[Alpine Lake](../userspace/wayland/text.c) registers DejaVu Sans and
+DejaVu Sans Mono with a private Fontconfig configuration. It matches each
+family and shares the selected file mapping and face index between HarfBuzz
+and FreeType. The demo shapes each UTF-8 line as a separate horizontal
+run, measures advances to fit long titles, and blends grayscale glyph
+coverage into the padded XRGB buffer. Day and night have different Arabic
+greetings. The editor still accepts US ASCII only.
+
+This software is based in part on the work of the FreeType Team. The
+demo bundle carries the library and font licenses in `Contents/resources`.
+The experiment uses trusted bundle assets only. It does not install
+system fonts or caches, implement mixed-direction paragraph layout,
+or choose fallback fonts for missing glyphs.
+
 ## Limits
 
 The tested profile uses a single seat, one surface, one outstanding frame
@@ -123,6 +147,5 @@ This proof does not qualify arbitrary clients, real hardware, sustained
 performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-The next toolkit gate is the font and text stack, followed by a small
-Qt Widgets program.
+The next toolkit gate is a small Qt Widgets program.
 Use protocol requests from real clients to prioritize additional operations.
