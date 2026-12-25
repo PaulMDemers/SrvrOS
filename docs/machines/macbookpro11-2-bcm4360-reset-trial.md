@@ -2812,6 +2812,58 @@ ownership, disconnect, remapper change, DMA, memory reuse or attachment.
 Neither sampled quiet nor Ubuntu return proves independent recovery
 from a stalled radio.
 
+### WLAN management dependencies · 24 December 2026
+
+The physical run of `ed856f90d3a6c690` matched one session, four
+files, all 34 markers and a verified exit snapshot. The observer
+identified one Simple Network handle. Device Path had 10 client
+entries and Simple Network had eight. Each list already contained
+one GET_PROTOCOL open with the image agent before the helper opened
+Loaded Image. The two lists matched both later samples. Both references
+remain outstanding. Their creator is unknown.
+
+All 25 PCI references closed. The WLAN child had 18 protocols, 56
+entries and 193 opens. Six management entries used agents different
+from the parent driver, with no management matches on the six selected
+PCI functions. The count does not establish six distinct agents.
+
+The photograph matched 8,366 events and 8,241 doorbells. All 325
+final requests completed. Six shutdown samples over 51,018 µs showed
+a halted controller with EINT, IP and IE clear. Six PCI checks over
+56,474 µs confirmed Command 2, 28 stable pages, 128 pinned and zero
+released. CPU 0 SMI count remained 13 at 3,638,264 µs. Fourteen
+other masters remained enabled. The service and collection matched
+the first Ubuntu boot, PCI state, peer paths and boot default.
+All 532 prior workspace files were intact.
+
+Version 9 follows only BY_CHILD_CONTROLLER links from the linked
+WLAN child. Number that handle 1. Assign the next ordinal at the
+first occurrence of each target or management agent. Visit each
+handle once per snapshot, including when several protocols name
+the same child. Stop at 32 handles or 64 management records. Reject
+missing child handles, self links, PCI children and the loaded
+image's device. Never invoke a child interface. Compare the ordered
+protocol lists, entry boundaries, handle identities, modes and open
+counts again after PCI cleanup. Stages 16 and 17 identify capture
+and comparison failures by node. Reason 27 protects the boot path.
+
+Require 35 markers including `pro112-efitree:`, followed by the
+declared number of contiguous `pro112-efiedge:` rows in both logs.
+The summary counts all nodes, distinct managing agents, management
+records, protocols and entries. Its class mask covers the full walk.
+Each edge reports the source, one-based protocol slot, class bit
+(zero for unclassified), mode, agent, parent agent match, child
+ordinal (zero for non-child modes), selected PCI target mask, count
+of all PCI functions managed by the agent and the open count.
+Subtract the target population from the peer count to find sharing
+outside the six named functions. The 1,488-byte mirrored record
+contains no firmware pointers. Q35 must produce an empty walk.
+
+This is a dependency inventory. It cannot exclude private firmware
+coordination or prove driver release, DMA retirement, continuous
+interrupt isolation or independent recovery. Keep any disconnect,
+remapper changes, stall injection, memory reuse and attachment blocked.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

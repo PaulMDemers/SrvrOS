@@ -46,6 +46,14 @@ struct config_entry { uint64_t guid_lo, guid_hi, address; };
 struct client_group {
     uint32_t entries, first, classes, unclassified, modes, anonymous, managing, parent, targets;
 };
+struct manager_edge {
+    uint8_t source,slot,kind,mode,agent,parent,child,targets;
+    uint32_t peers,opens;
+};
+struct manager_tree {
+    uint32_t nodes,agents,edges,protocols,entries,classes;
+    struct manager_edge rows[64];
+};
 struct clients { uint32_t present,entries,opens,modes; };
 static const uint16_t sources[]={0x200,0xe2,0xfb,0xa0,0x400,0xe4};
 #endif
@@ -58,6 +66,7 @@ struct record {
     uint32_t drivers,children,linked,pci_children,shared,targets;
     uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
     uint32_t interfaces,matched,path_entries,network_entries,path_opens,network_opens;
+    struct manager_tree tree;
     uint32_t stage,reason,status,index,listed,classes,opened,closed;
     struct client_group groups[4];
 #elif defined(SRVROS_PRO112_EFILOG)
@@ -65,10 +74,62 @@ struct record {
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000008ull
-_Static_assert(sizeof(struct record)==440 && offsetof(struct record,groups)==296 && offsetof(struct record,rows)==88 &&
+#define PCI_MAGIC 0x112bc43600000009ull
+_Static_assert(sizeof(struct record)==1488 && offsetof(struct record,groups)==1344 && offsetof(struct record,rows)==88 &&
                offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208 &&
-               offsetof(struct record,interfaces)==240 && offsetof(struct record,stage)==264, "EFI PCI client ABI");
+               offsetof(struct record,interfaces)==240 && offsetof(struct record,tree)==264 && offsetof(struct record,stage)==1312, "EFI PCI client ABI");
+
+/* Ordinals are assigned in first encounter order. Require reachability
+ * from the only linked WLAN child and the same PCI scope per agent. */
+static bool valid_tree(const struct record *r, unsigned eligible, unsigned unnamed) {
+    const struct manager_tree *t=&r->tree;
+    if (!r->valid) {
+        static const struct manager_tree empty={0};
+        return same(&empty,t,sizeof(empty));
+    }
+    if (!t->nodes || t->nodes>32 || t->edges>64 || t->agents>t->edges ||
+        t->protocols<r->protocols+t->nodes-1 || t->protocols>r->protocols+64*(t->nodes-1) ||
+        t->entries<r->child_entries || t->entries>r->child_entries+256*(t->nodes-1) ||
+        (t->classes&~255u) || (r->known&~t->classes) ||
+        (unsigned)__builtin_popcount(t->classes&~r->known)>t->protocols-r->protocols) return false;
+    unsigned nodes=1,agents=0,source=0,slot=0,root=0,parents=0,modes=0,targets=0;
+    uint64_t opens=0;
+    for (unsigned i=0;i<t->edges;i++) {
+        const struct manager_edge *e=&t->rows[i];
+        const unsigned named=(unsigned)__builtin_popcount(e->targets);
+        if (!e->source || e->source>nodes || e->source<source ||
+            !e->slot || e->slot>64 || (source==e->source && e->slot<slot) ||
+            (e->kind&(e->kind-1)) || (e->kind&~t->classes) ||
+            (e->mode!=8 && e->mode!=16 && e->mode!=32 && e->mode!=48) ||
+            !e->agent || e->agent>agents+1 || e->parent>1 ||
+            (!!e->child!=(e->mode==8)) || e->child==e->source || e->child>nodes+1 ||
+            !e->opens || (e->targets&~eligible) || e->peers<named || e->peers>named+unnamed ||
+            (e->parent && !(e->targets&1))) return false;
+        for (unsigned j=0;j<i;j++) {
+            const struct manager_edge *p=&t->rows[j];
+            if (p->source==e->source && p->slot==e->slot && p->kind!=e->kind) return false;
+            if (p->agent==e->agent && (p->parent!=e->parent || p->targets!=e->targets || p->peers!=e->peers)) return false;
+            if (p->agent!=e->agent && p->parent && e->parent) return false;
+        }
+        source=e->source;
+        slot=e->slot;
+        if (e->agent>agents) agents++;
+        if (e->child>nodes) nodes++;
+        if (source!=1) continue;
+        if (slot>r->protocols || (e->kind&~r->known)) return false;
+        root++;
+        parents+=e->parent;
+        modes|=e->mode;
+        targets|=e->targets;
+        opens+=e->opens;
+    }
+    static const struct manager_edge blank={0};
+    for (unsigned i=t->edges;i<64;i++)
+        if (!same(&blank,&t->rows[i],sizeof(blank))) return false;
+    return nodes==t->nodes && agents==t->agents && t->edges-root<=t->entries-r->child_entries &&
+        root==r->managing && parents==root-r->other && modes==(r->child_modes&56) &&
+        targets==r->child_targets && opens+r->child_entries-root<=r->child_opens;
+}
 
 /* Groups exist only for a complete comparison that refused child clients.
  * They carry no pointers and cannot be used as a successful report. */
@@ -146,12 +207,12 @@ static unsigned inspect(struct record *out) {
 #ifdef SRVROS_PRO112_EFICLIENTS
     /* Expose failure metadata only after verifying both copies, the ABI,
      * release and bounds. Partial reports can never enter the client path. */
-    if (out->stage>15 || out->status>65535 || out->index>128 || out->listed>64 ||
+    if (out->stage>17 || out->status>65535 || out->index>128 || out->listed>64 ||
         (out->classes&~255u) || (unsigned)__builtin_popcount(out->classes)>out->listed ||
         out->opened>128 || out->closed>out->opened || !valid_groups(out)) return 14;
     if (out->stage) {
         const struct record zero={0};
-        if (!out->reason || (out->reason>26 && out->reason!=255) ||
+        if (!out->reason || (out->reason>27 && out->reason!=255) ||
             !same(&zero.checked,&out->checked,offsetof(struct record,stage)-offsetof(struct record,checked)))
             return 14;
         return 9;
@@ -216,6 +277,7 @@ static unsigned inspect(struct record *out) {
             inherited+out->child_entries-2>out->child_opens ||
             (out->child_entries==2 && inherited!=out->child_opens)) return 15;
     }
+    if (!valid_tree(out,eligible,out->checked-present)) return 16;
 #elif defined(SRVROS_PRO112_EFILOG)
     if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
     for (unsigned i=0;i<3;i++)
@@ -275,7 +337,7 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 origin=1 authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 origin=1 tree=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
@@ -293,6 +355,15 @@ void pro112_efipci_report(void) {
     console_printf("pro112-efiorigin: interfaces=%u matched=%u path_entries=%u network_entries=%u path_opens=%u network_opens=%u\n",
         (uint64_t)r.interfaces,(uint64_t)r.matched,(uint64_t)r.path_entries,
         (uint64_t)r.network_entries,(uint64_t)r.path_opens,(uint64_t)r.network_opens);
+    console_printf("pro112-efitree: nodes=%u agents=%u edges=%u protocols=%u entries=%u classes=%u\n",
+        (uint64_t)r.tree.nodes,(uint64_t)r.tree.agents,(uint64_t)r.tree.edges,
+        (uint64_t)r.tree.protocols,(uint64_t)r.tree.entries,(uint64_t)r.tree.classes);
+    for (unsigned i=0;i<r.tree.edges;i++) {
+        const struct manager_edge *e=&r.tree.rows[i];
+        console_printf("pro112-efiedge: source=%u slot=%u class=%u mode=%u agent=%u parent=%u child=%u targets=%u peers=%u opens=%u\n",
+            (uint64_t)e->source,(uint64_t)e->slot,(uint64_t)e->kind,(uint64_t)e->mode,(uint64_t)e->agent,
+            (uint64_t)e->parent,(uint64_t)e->child,(uint64_t)e->targets,(uint64_t)e->peers,(uint64_t)e->opens);
+    }
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,

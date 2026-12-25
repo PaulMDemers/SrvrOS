@@ -36,6 +36,7 @@ pub const Report = extern struct {
     links: Links = .{},
     child: Child = .{},
     origin: Origin = .{},
+    tree: Tree = .{},
 };
 
 // The failure record is separate from the report. Stable wire values only,
@@ -57,6 +58,8 @@ const Stage = enum(u32) {
     compare = 13,
     early = 14,
     origin = 15,
+    tree_before = 16,
+    tree_after = 17,
 };
 // Refusal evidence only. Bit 0 selects zero opens, bit 1 our own agent.
 // These groups cannot populate the accepted client or ownership report.
@@ -123,6 +126,7 @@ pub const Trace = extern struct {
             error.MissingNetwork => 24,
             error.EarlyDrift => 25,
             error.ImageReference => 26,
+            error.BootDevice => 27,
             else => 255,
         };
         return .{};
@@ -415,7 +419,134 @@ fn managementTargets(e: Entry, devices: []const Snapshot, entries: []const Entry
     return targets;
 }
 
-fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace, origin: Origin) !Child {
+// Only ordinal identities cross the EFI boundary. Slots and nodes are
+// one-based, with node one reserved for the linked WLAN child.
+const Edge = extern struct {
+    source: u8 = 0,
+    slot: u8 = 0,
+    class: u8 = 0,
+    mode: u8 = 0,
+    agent: u8 = 0,
+    parent: u8 = 0,
+    child: u8 = 0,
+    targets: u8 = 0,
+    peers: u32 = 0,
+    opens: u32 = 0,
+};
+const Tree = extern struct {
+    nodes: u32 = 0,
+    agents: u32 = 0,
+    edges: u32 = 0,
+    protocols: u32 = 0,
+    entries: u32 = 0,
+    classes: u32 = 0,
+    rows: [64]Edge = @splat(.{}),
+};
+
+const Walk = struct {
+    handles: [32]Handle = undefined,
+    agents: [64]Handle = undefined,
+    snapshots: [31]ChildSnapshot = undefined,
+    scratch: ChildSnapshot = .{},
+
+    fn node(self: *Walk, tree: *Tree, handle: Handle, boot: Handle, devices: []const Snapshot) !u8 {
+        if (handle == boot) return error.BootDevice;
+        for (devices) |s| if (s.handle == handle) return error.PciChild;
+        for (self.handles[0..tree.nodes], 1..) |h, i| if (h == handle) return @intCast(i);
+        if (tree.nodes == self.handles.len) return error.Limit;
+        self.handles[tree.nodes] = handle;
+        tree.nodes += 1;
+        return @intCast(tree.nodes);
+    }
+
+    fn agentId(self: *Walk, tree: *Tree, handle: Handle) u8 {
+        for (self.agents[0..tree.agents], 1..) |h, i| if (h == handle) return @intCast(i);
+        // Every new agent consumes an edge, checked before this call.
+        self.agents[tree.agents] = handle;
+        tree.agents += 1;
+        return @intCast(tree.agents);
+    }
+
+    fn append(self: *Walk, tree: *Tree, index: u8, snapshot: *const ChildSnapshot, parent: Handle, boot: Handle, devices: []const Snapshot, entries: []const Entry) !void {
+        tree.protocols += @intCast(snapshot.count);
+        tree.entries += @intCast(snapshot.used());
+        var start: usize = 0;
+        for (snapshot.ids[0..snapshot.count], 0..) |id, slot| {
+            const mask = classMask(id);
+            tree.classes |= mask;
+            for (snapshot.entries[start..snapshot.ends[slot]]) |e| {
+                try validateMode(e);
+                if (!manages(e)) continue;
+                if (tree.edges == tree.rows.len) return error.Limit;
+                const agent = e.agent_handle.?;
+                var edge: Edge = .{
+                    .source = index,
+                    .slot = @intCast(slot + 1),
+                    .class = @intCast(mask),
+                    .mode = @intCast(@intFromEnum(e.attributes)),
+                    .agent = self.agentId(tree, agent),
+                    .parent = @intFromBool(agent == parent),
+                    .targets = @intCast(managementTargets(e, devices, entries)),
+                    .opens = e.open_count,
+                };
+                if (e.attributes == .by_child_controller) {
+                    const child = e.controller_handle orelse return error.NoChild;
+                    if (child == self.handles[index - 1]) return error.SelfChild;
+                    edge.child = try self.node(tree, child, boot, devices);
+                }
+                for (devices) |s| {
+                    for (entries[s.first..][0..s.count]) |peer| {
+                        if (manages(peer) and peer.agent_handle == agent) break;
+                    } else continue;
+                    edge.peers += 1;
+                }
+                tree.rows[tree.edges] = edge;
+                tree.edges += 1;
+            }
+            start = snapshot.ends[slot];
+        }
+    }
+
+    fn capture(self: *Walk, bs: *Services, pci: efi.Guid, tree: *Tree, link: Entry, boot_device: ?Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace) !void {
+        trace.enter(.tree_before);
+        const boot = boot_device orelse return error.BootDevice;
+        _ = try self.node(tree, link.controller_handle.?, boot, devices);
+        // Process each handle once, even when multiple protocols name it.
+        var i: usize = 0;
+        while (i < tree.nodes) : (i += 1) {
+            trace.index = @intCast(i + 1);
+            const snapshot = if (i == 0) &child_before else &self.snapshots[i - 1];
+            if (i != 0) {
+                try readDescendant(snapshot, bs, self.handles[i], pci, trace, false);
+                _ = try summarize(snapshot.entries[0..snapshot.used()], efi.handle);
+            }
+            try self.append(tree, @intCast(i + 1), snapshot, link.agent_handle.?, boot, devices, entries);
+        }
+    }
+
+    fn verify(self: *Walk, bs: *Services, pci: efi.Guid, tree: *const Tree, trace: *Trace) !void {
+        trace.enter(.tree_after);
+        // childReport already checked node one. Equality of all records
+        // also establishes that no new child edge was added or removed.
+        for (self.handles[1..tree.nodes], 0..) |handle, i| {
+            trace.index = @intCast(i + 2);
+            try readDescendant(&self.scratch, bs, handle, pci, trace, true);
+            try sameSnapshot(&self.snapshots[i], &self.scratch);
+        }
+    }
+};
+
+var walk: Walk = .{};
+
+fn readDescendant(snapshot: *ChildSnapshot, bs: *Services, handle: Handle, pci: efi.Guid, trace: *Trace, after: bool) !void {
+    var local: Trace = .{};
+    snapshot.read(bs, handle, pci, &local, after) catch |err| {
+        trace.status = local.status;
+        return err;
+    };
+}
+
+fn sameSnapshot(a: *const ChildSnapshot, b: *const ChildSnapshot) !void {
     // A suspect entry must never hide drift in a later protocol. Compare
     // all boundaries and records before deriving any diagnostic groups.
     if (a.count == 0 or a.count != b.count) return error.Drift;
@@ -425,6 +556,10 @@ fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, p
     for (a.entries[0..a.used()], b.entries[0..b.used()]) |left, right| {
         if (!std.meta.eql(left, right)) return error.Drift;
     }
+}
+
+fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace, origin: Origin) !Child {
+    try sameSnapshot(a, b);
     var groups: [4]Group = @splat(.{});
     var start: usize = 0;
     var known: u32 = 0;
@@ -480,7 +615,7 @@ fn closeAll(bs: *Services, comptime Pci: type, trace: *Trace) void {
     }
 }
 
-pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, record: anytype, trace: *Trace) !Report {
+pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, record: anytype, trace: *Trace, boot_device: ?Handle) !Report {
     trace.* = .{};
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
@@ -532,7 +667,9 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
             }
         }
         const link = child orelse return error.NoChild;
+        if (boot_device == null or link.controller_handle == boot_device) return error.BootDevice;
         try child_before.read(bs, link.controller_handle.?, Pci.guid, trace, false);
+        try walk.capture(bs, Pci.guid, &report.tree, link, boot_device, devices, entries, trace);
         trace.enter(.observe);
         record.data = try observe(root.?, card.?);
         record.valid = 1;
@@ -561,6 +698,7 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
         report.origin = try early_networks.origin(link.controller_handle.?, efi.handle, &child_before, &child_after, trace);
         trace.enter(.compare);
         report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries, trace, report.origin);
+        try walk.verify(bs, Pci.guid, &report.tree, trace);
     }
     report.checked = @intCast(handles.len);
     report.released = trace.closed;
@@ -591,7 +729,8 @@ test "driver ownership cannot be inferred from totals or a matching mode" {
     b[0] = e;
     b[0].open_count = 0xffffffff;
     try std.testing.expectError(error.Overflow, summarize(&.{ b[0], e }, me));
-    try std.testing.expectEqual(192, @sizeOf(Report));
+    try std.testing.expectEqual(1240, @sizeOf(Report));
+    try std.testing.expectEqual(192, @offsetOf(Report, "tree"));
     try std.testing.expectEqual(168, @offsetOf(Report, "origin"));
 }
 
@@ -827,4 +966,63 @@ test "entry matches reject duplicate, zero or managing image entries" {
     a.entries[1] = a.entries[0];
     a.ends[0] = 2;
     try std.testing.expectError(error.ImageReference, matchEarly(a.entries[0..2], id, me, &a, &a));
+}
+
+test "management edges preserve distinct agents, repeated child links and unselected PCI sharing" {
+    const root: Handle = @ptrFromInt(0x1000);
+    const leaf: Handle = @ptrFromInt(0x2000);
+    const boot: Handle = @ptrFromInt(0x3000);
+    const parent: Handle = @ptrFromInt(0x4000);
+    const agent: Handle = @ptrFromInt(0x5000);
+    const devices = [_]Snapshot{
+        .{ .handle = @ptrFromInt(0x6000), .rid = 0xa0, .first = 0, .count = 2 },
+        .{ .handle = @ptrFromInt(0x7000), .rid = 0x555, .first = 2, .count = 1 },
+    };
+    const peer = Entry{ .agent_handle = agent, .controller_handle = null, .attributes = .by_driver, .open_count = 3 };
+    const pci = [_]Entry{peer} ** 3;
+    var tree: Tree = .{};
+    _ = try walk.node(&tree, root, boot, &devices);
+    var a: ChildSnapshot = .{};
+    a.entries[0] = peer;
+    a.entries[1] = .{ .agent_handle = agent, .controller_handle = leaf, .attributes = .by_child_controller, .open_count = 1 };
+    a.entries[2] = a.entries[1];
+    a.entries[3] = peer;
+    a.entries[3].attributes = .get_protocol;
+    try a.add(efi.protocol.SimpleNetwork.guid, 2);
+    try a.add(watchdog, 4);
+    try walk.append(&tree, 1, &a, parent, boot, &devices, &pci);
+    try std.testing.expectEqual(@as(u32, 2), tree.nodes);
+    try std.testing.expectEqual(@as(u32, 1), tree.agents);
+    try std.testing.expectEqual(@as(u32, 3), tree.edges);
+    try std.testing.expectEqual(Edge{ .source = 1, .slot = 1, .class = 2, .mode = 8, .agent = 1, .child = 2, .targets = 8, .peers = 2, .opens = 1 }, tree.rows[1]);
+    try std.testing.expectEqual(@as(u8, 2), tree.rows[2].child);
+    a.entries[0].agent_handle = parent;
+    a.ends[0] = 1;
+    a.count = 1;
+    try walk.append(&tree, 2, &a, parent, boot, &devices, &pci);
+    try std.testing.expectEqual(@as(u8, 2), tree.rows[3].agent);
+    try std.testing.expectEqual(@as(u8, 1), tree.rows[3].parent);
+    var b = a;
+    b.entries[0].open_count += 1;
+    try std.testing.expectError(error.Drift, sameSnapshot(&a, &b));
+}
+
+test "dependency traversal refuses boot, PCI and self links, missing handles and exhaustion" {
+    const root: Handle = @ptrFromInt(0x1000);
+    const boot: Handle = @ptrFromInt(0x2000);
+    const agent: Handle = @ptrFromInt(0x3000);
+    const devices = [_]Snapshot{.{ .handle = @ptrFromInt(0x4000), .rid = 0x200, .first = 0, .count = 0 }};
+    var tree: Tree = .{};
+    _ = try walk.node(&tree, root, boot, &devices);
+    var a: ChildSnapshot = .{};
+    a.entries[0] = .{ .agent_handle = agent, .controller_handle = null, .attributes = .by_child_controller, .open_count = 1 };
+    try a.add(watchdog, 1);
+    inline for (.{ null, root, boot, devices[0].handle }, .{ error.NoChild, error.SelfChild, error.BootDevice, error.PciChild }) |target, err| {
+        a.entries[0].controller_handle = target;
+        try std.testing.expectError(err, walk.append(&tree, 1, &a, agent, boot, &devices, &.{}));
+    }
+    for (1..32) |i| _ = try walk.node(&tree, @ptrFromInt(0x4000 + 4096 * i), boot, &devices);
+    try std.testing.expectError(error.Limit, walk.node(&tree, agent, boot, &devices));
+    tree.edges = tree.rows.len;
+    try std.testing.expectError(error.Limit, walk.append(&tree, 1, &a, agent, boot, &devices, &.{}));
 }

@@ -62,7 +62,59 @@ def origin_log(native=True):
     return text.replace("pro112-efipci:", f"{clients.ORIGIN} {counts}\npro112-efipci:")
 
 
+def tree_log(native=True):
+    text = origin_log(native).replace("origin=1 authority", "origin=1 tree=1 authority")
+    tree = f"{clients.TREE} nodes=0 agents=0 edges=0 protocols=0 entries=0 classes=0\n"
+    if native:
+        text = text.replace("modes=18 managing=2", "modes=26 managing=2")
+        tree = (f"{clients.TREE} nodes=2 agents=2 edges=3 protocols=4 entries=5 classes=7\n"
+                f"{clients.EDGE} source=1 slot=1 class=2 mode=16 agent=1 parent=1 child=0 targets=1 peers=1 opens=1\n"
+                f"{clients.EDGE} source=1 slot=2 class=1 mode=8 agent=2 parent=0 child=2 targets=8 peers=2 opens=2\n"
+                f"{clients.EDGE} source=2 slot=1 class=4 mode=16 agent=2 parent=0 child=0 targets=8 peers=2 opens=1\n")
+    return text.replace("pro112-efipci:", tree+"pro112-efipci:")
+
+
 class Clients(unittest.TestCase):
+    def test_management_graph_and_vm_boundary(self):
+        text = tree_log()
+        tree = clients.receipts(text, text, OBS)["tree"]
+        self.assertEqual(tree["agents"], 2)
+        self.assertEqual(tree["nodes"], 2)
+        self.assertEqual(tree["edges"][1]["other_pci_functions"], 1)
+        self.assertEqual(tree["edges"][2]["shared_targets"], [clients.USB])
+        self.assertEqual(tree["edges"][2]["protocol_class"], "ManagedNetwork")
+        self.assertFalse(tree["disconnect_authorized"])
+        vm = tree_log(False)
+        self.assertEqual(clients.vm(vm, RELEASE)["tree"]["nodes"], 0)
+        with self.assertRaises(ValueError):
+            clients.vm(vm.replace("edges=0", "edges=1"), RELEASE)
+
+    def test_invalid_or_incomplete_management_graph(self):
+        text = tree_log()
+        for src, dst in [(" tree=1", ""), ("nodes=2", "nodes=3"), ("edges=3", "edges=2"),
+                         ("agents=2", "agents=3"), ("source=2", "source=3"), ("agent=2", "agent=3"),
+                         ("parent=1", "parent=0"), ("child=2", "child=1"), ("child=2", "child=0"),
+                         ("slot=2", "slot=1"), ("slot=2", "slot=4"), ("class=4", "class=3"),
+                         ("entries=5", "entries=4"), ("peers=2", "peers=0"), ("mode=8", "mode=2"),
+                         ("targets=8 peers=2 opens=1", "targets=16 peers=2 opens=1"),
+                         ("peers=2 opens=2", "peers=2 opens=6"), ("opens=1\npro112-efipci:", "opens=0\npro112-efipci:")]:
+            altered = text.replace(src, dst)
+            self.assertNotEqual(text, altered)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.receipts(altered, altered, OBS)
+        with self.assertRaises(ValueError):
+            clients.receipts(text, text.replace("peers=2", "peers=3"), OBS)
+
+    def test_descendant_failure_is_never_an_empty_tree(self):
+        log = ("pro112-efipci: rejected=9\n"
+               "pro112-efifault: stage=16 reason=4 status=14 index=2 listed=18 classes=11 opened=25 closed=24\n"
+               "pro112-fwmap: phase=0 cpu=0 smi=13 us=50703\npro112-logdisk: port=5 slot=1 ready=1")
+        self.assertEqual(clients.refusal(log, log)["stage"], "capture dependencies")
+        for bad in (log.replace("index=2", "index=1"), log.replace("index=2", "index=33"),
+                    log.replace("stage=16", "stage=17")):
+            with self.assertRaises(ValueError):
+                clients.refusal(bad, bad)
+
     def test_preexisting_references_are_counted_and_remain_outstanding(self):
         s = origin_log()
         report = clients.receipts(s, s, OBS)
@@ -300,6 +352,13 @@ class Clients(unittest.TestCase):
             record["observation"]["efi_clients"]["origin"] = {}
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.ORIGIN_MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.TREE_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "dependency profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["tree"] = {}
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.TREE_MARKERS, clients.session)
+            del record["observation"]["efi_clients"]["tree"]
             del record["observation"]["efi_clients"]["origin"]
             del record["observation"]["efi_clients"]["trace_complete"]
             del record["observation"]["efi_clients"]["child"]
