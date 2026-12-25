@@ -90,6 +90,16 @@ class ReturnAudit(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "repeated native session"):
                 audit.audit([d, d])
             self.assertNotIn("route_holds", result)
+            for name in ("live", "replay"):
+                path = d / (name+".json")
+                original = path.read_bytes()
+                duplicated = json.loads(original)
+                del duplicated["session"]
+                duplicated["session_match"] = dict(status="ambiguous", matches=[session, "session-0000000000000002-00"])
+                path.write_text(json.dumps(duplicated))
+                with self.assertRaisesRegex(ValueError, "ambiguous native session"):
+                    audit.return_evidence(d)
+                path.write_bytes(original)
             (d / "run.json").write_text(json.dumps(dict(self.run, expected_receipts=["pro112-route:"])))
             with self.assertRaisesRegex(ValueError, "missing route diagnostic"):
                 audit.audit([d])

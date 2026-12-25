@@ -131,6 +131,11 @@ def return_evidence(root):
         return json.loads((root / name).read_text())
 
     run, live, replay = map(read, ("run.json", "live.json", "replay.json"))
+    for capture in (live, replay):
+        match = capture.get("session_match", {})
+        require(match.get("status", "matched") == "matched" and
+                isinstance(capture.get("session"), str) and match.get("matches") == [capture["session"]],
+                "missing or ambiguous native session")
     session = live["session"]
     require(re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) and
             run["model"] == "MacBookPro11,2" and live["changed_host_boot"] is True and
@@ -138,7 +143,7 @@ def return_evidence(root):
             live["recovery"]["installed_recovery"] == "verified", "incomplete return")
     for capture, mode in ((live, "live"), (replay, "archive")):
         require(capture["mode"] == mode and capture["session"] == session and
-                capture["session_match"]["matches"] == [session] and capture["exit_snapshot"] == "verified" and
+                capture["exit_snapshot"] == "verified" and
                 all(capture[k] == run[k] for k in ("release", "source", "model", "workspace_uuid")),
                 "wrong session or release")
     folder = root / "return-evidence" / "sessions" / session

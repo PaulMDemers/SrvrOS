@@ -53,9 +53,12 @@ def receipts(boot, final):
             hits = [i for i, line in enumerate(log.splitlines()) if line.startswith(anchor)]
             require(len(hits) == 1 and hits[0] > previous, "misplaced USB checkpoint " + anchor)
             previous = hits[0]
-    return dict(direct_workspace=direct, requester="0000:00:14.0", pinned_pages=128, retained_pages=int(match[1]),
-                image_pages=int(match[2]), levels=4, interrupt_entries=0, published=False,
-                dma_granted=False, hardware_isolation_proven=False)
+    result = dict(requester="0000:00:14.0", pinned_pages=128, retained_pages=int(match[1]),
+                  image_pages=int(match[2]), levels=4, interrupt_entries=0, published=False,
+                  dma_granted=False, hardware_isolation_proven=False)
+    if direct:
+        result["direct_workspace"] = True
+    return result
 
 
 def session(folder):

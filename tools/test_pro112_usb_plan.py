@@ -22,6 +22,7 @@ class UsbPlanTests(unittest.TestCase):
     def test_unpublished(self):
         hold.PeerHoldTests().check(self.boot, self.final)
         result = plan.receipts(self.boot, self.final)
+        self.assertNotIn("direct_workspace", result)
         self.assertEqual(result["retained_pages"], 66)
         self.assertEqual(result["image_pages"], 9)
         self.assertFalse(result["published"] or result["dma_granted"] or result["hardware_isolation_proven"])

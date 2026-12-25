@@ -20,12 +20,26 @@ reader moved to slots 6 and 7. The plan refused 59 pages against the
 writes and a later hub reattachment. EFI agent observations were
 unchanged. All four logs matched, Ubuntu recovered and no boot is pending.
 
-Next on main through #748, limit native USB discovery to the directly
-connected workspace on root port 5 in the EFI client diagnostic. Scope
-is the private xHCI build, DMA plan, screen, tests and offline replay.
-Require one storage slot and its complete DMA image. Keep hotplug
-blocked on refusal. Preserve ordinary input and USB behavior in VMs,
-the pinned pool and Ubuntu recovery. No new hardware permissions.
+### Direct workspace trial ready · 24 December 2026
+
+Source `7e66dd689` through main #748 produced `196ebf210dabfff8`.
+The [private diagnostic](macbookpro11-2-bcm4360-reset-trial.md#direct-workspace-diagnostic--24-december-2026)
+selects the direct workspace on port 5. Host fixtures verified all
+21 port choices, rejection of other controllers, wrong disk identity,
+speed and topology, blocked hotplug, extra pages, shutdown and DMA
+faults. Both exact-stage Retina VM cases passed. Each closed all
+seven EFI references. The native port filter stayed inactive in QEMU.
+
+Archive replay preserved the prior complete 63-page result and both
+candidates from the ambiguous EFI return. Ambiguity still disqualifies
+a return. The 59-page refusal remains incomplete.
+
+Next, run the single-disk diagnostic once on AC with the workspace
+in its original port. No guest input. Collect all 31 markers, four
+logs and the complete terminal photo. Require one slot, three rings,
+28 stable pages and 128 pinned. Verify Ubuntu recovery separately.
+The installed diagnostic and fallback remain unchanged. No hardware
+acceptance, firmware disconnect, remapper writes or attachment yet.
 
 ### EFI agent observations and USB refusal · 24 December 2026
 
