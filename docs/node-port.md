@@ -3756,6 +3756,49 @@ dedicated loopback server and pauses at `remote.ts` lines 9 and 10
 with a count of 3 and total of 180. The process reports an average of
 60 after detach.
 
+## Conditional breakpoints, logpoints and evaluation (M47)
+
+Open a JavaScript or TypeScript source and move to an executable line.
+Use **Debug → Condition or Logpoint** (Ctrl T). Tab switches between
+the two modes. Enter applies the expression, Backspace deletes the last
+character, Ctrl U clears the input and Esc cancels. Ctrl T reopens the
+existing expression. F9 removes any point on the line or adds a regular
+breakpoint. Points last for the editor session, including watch restarts.
+Remote-only points disappear on detach.
+
+| Gutter | Action at the line | Example in the pricing package |
+| --- | --- | --- |
+| Red | Pause every time | F9 on the gross calculation |
+| Gold | Pause when the expression is truthy | `quantity >= 10` |
+| Teal | Print the value and continue | `units * rate` |
+
+The [debugger](../userspace/code/debug.mjs) sends the condition to V8,
+including for imports registered before their first execution. Logpoints
+write a source label and the value to the target's console. Ctrl D opens
+local Node output while running or after exit. Attached applications
+write to their own console. Use trusted expressions only. Both kinds of
+point run JavaScript in the target and can have side effects. Avoid
+logpoints on processes whose stdout carries a machine-readable protocol.
+
+While paused, select a frame with Left or Right, then use **Debug →
+Evaluate Expression** (Ctrl E). Enter a JavaScript expression using the
+runtime names in that frame. The result appears at the top of Variables.
+Enter expands an object. A new evaluation replaces the previous result.
+Changing frames or resuming clears it. V8 gets a one-second evaluation
+timeout and a request to reject potential side effects. Calls or getters
+may therefore fail. Source maps translate locations only. TypeScript type
+syntax and renamed or optimized-away bindings are unavailable.
+
+### Verification
+
+Run the [M46 guest test](#incremental-builds-watch-debugging-and-remote-maps-m46)
+and `node --test tools/test_node_code*.mjs`. The guest enters expressions
+through Silver in the linked orders and pricing packages. Each function
+receives a sample and a real order. Both calls log values and only the
+second stops. The test evaluates the gross price and shipping weight,
+edits both packages under watch, and checks the restarted applications.
+It also evaluates a worker's nested order data and a mapped remote report.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

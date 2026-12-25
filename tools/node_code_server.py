@@ -149,6 +149,25 @@ def exercise(app, qmp, captures, ports, remote):
         shot('node-timeout')
         raise RuntimeError(f'expected pause {expected}: {app.data[-1200:]!r}')
 
+    def expression(text, result=None, log=False):
+        ctrl('e' if result else 't')
+        if log:
+            qmp.key('tab')
+        for c in text:
+            qmp.key({'*': '8', '-': 'minus', '.': 'dot', '+': 'equal'}.get(c, c), c in '*+')
+        qmp.key('ret')
+        if result:
+            app.wait(('Result ' + result).encode())
+
+    def points(name, log, condition):
+        ctrl('home')
+        qmp.key('down')
+        expression(log, log=True)
+        app.wait(f'Logpoint {name}:2'.encode())
+        qmp.key('down')
+        expression(condition)
+        app.wait(f'Condition {name}:3'.encode())
+
     def dispatch(cost):
         app.wait(f'Node output Dispatch ready {cost}'.encode())
         http = HTTPConnection(LOCAL, ports[2], timeout=30)
@@ -180,7 +199,12 @@ def exercise(app, qmp, captures, ports, remote):
         qmp.key(digit)
         pause(lambda: ctrl('s'), f'Paused {entry}:1 ')
         app.wait(('Node output Changed packages/pricing/' + ('src/' if not live else '') + sibling).encode())
-        pause(lambda: ctrl('r'), f'Paused {sibling}:3 ')
+        before = len(app.data)
+        pause(lambda: ctrl('r'), f'Paused {sibling}:3 ', 'weight=6' if live else 'quantity=12')
+        for expected in ([1, 2] if live else [50, 300]):
+            marker = f'Node output [Logpoint {sibling}:2] {expected}\r\n'.encode()
+            if marker not in app.data[before:]:
+                raise RuntimeError(f'missing watch logpoint {marker!r}')
         shot('watch-' + sibling)
         pause(lambda: ctrl('u'), f'Paused {entry}:{line} ', value)
         ctrl('r')
@@ -193,15 +217,14 @@ def exercise(app, qmp, captures, ports, remote):
         qmp.key('f6')
 
     app.wait(b'Code price.ts 1 Checked', 300)
-    ctrl('home')
-    qmp.key('down')
-    qmp.key('down')
-    qmp.key('f9')
-    app.wait(b'Breakpoint price.ts:3')
+    points('price.ts', 'units*rate', 'units-2')
     qmp.key('f6')
     app.wait(b'Code order.ts 1 Checked')
     pause(lambda: ctrl('g'), 'Paused order.ts:1 ')
     pause(lambda: ctrl('r'), 'Paused price.ts:3 ', 'quantity=12', 'rate=25')
+    app.wait(b'Node output [Logpoint price.ts:2] 50')
+    app.wait(b'Node output [Logpoint price.ts:2] 300')
+    expression('quantity*rate', '300')
     shot('workspace-price')
     pause(lambda: ctrl('j'), 'Paused price.ts:4 ', 'gross=300')
     pause(lambda: ctrl('u'), 'Paused order.ts:5 ', 'total=240')
@@ -219,15 +242,15 @@ def exercise(app, qmp, captures, ports, remote):
     app.wait(b'Node output Build emitted 1 JS price.js')
 
     app.wait(b'Code shipping.js 1 Checked')
-    ctrl('home')
-    qmp.key('down')
-    qmp.key('down')
-    qmp.key('f9')
-    app.wait(b'Breakpoint shipping.js:3')
+    points('shipping.js', 'items.length', 'weight-1')
     qmp.key('f6')
     app.wait(b'Code dispatch.js 1 Checked')
     pause(lambda: ctrl('k'), 'Paused dispatch.js:1 ')
     pause(lambda: ctrl('r'), 'Paused shipping.js:3 ', 'weight=6')
+    app.wait(b'Node output [Logpoint shipping.js:2] 1')
+    app.wait(b'Node output [Logpoint shipping.js:2] 2')
+    expression('weight*2', '12')
+    shot('evaluate-shipping')
     pause(lambda: ctrl('j'), 'Paused shipping.js:4 ', 'postage=17')
     shot('workspace-shipping')
     pause(lambda: ctrl('u'), 'Paused dispatch.js:5 ', 'cost=17')
@@ -281,6 +304,7 @@ def exercise(app, qmp, captures, ports, remote):
     app.wait(b'Thread Worker ')
     pause(lambda: ctrl('r'), 'Paused worker.js:5 ', 'Worker ', 'count=7')
     pause(lambda: qmp.key('ret'), 'rate=12', 'credit=4')
+    expression('count*order.rate', '84')
     shot('worker-locals')
     pause(lambda: ctrl('j'), 'Paused worker.js:6 ', 'gross=84')
     ctrl('r')
@@ -310,6 +334,7 @@ def exercise(app, qmp, captures, ports, remote):
 
     pause(request_report, 'Paused remote.ts:9 ', 'count=3')
     pause(lambda: ctrl('j'), 'Paused remote.ts:10 ', 'total=180')
+    expression('total-count', '177')
     shot('remote-step')
     qmp.key('f12')
     app.wait(b'Debugger disconnected')

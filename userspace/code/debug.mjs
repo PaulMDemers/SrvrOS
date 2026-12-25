@@ -1,5 +1,5 @@
 // Keep locations from Chromium and the Node inspector zero-based
-// until displaying them. No expression evaluation or property getter calls.
+// until displaying them. Only evaluate expressions on explicit user requests.
 import { createRequire, SourceMap } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { basename, dirname, resolve, sep } from 'node:path'
@@ -139,14 +139,42 @@ export class Debugger {
     return !script?.lines && script?.bindings.has(line)
   }
 
+  point (file, line) { return this.points.get(file)?.get(line) }
+
   toggle (file, line) {
-    if (!this.points.has(file)) this.points.set(file, new Set())
+    this.setPoint(file, line, this.has(file, line) ? null : { kind: 'Breakpoint' })
+  }
+
+  setPoint (file, line, point) {
+    if (!this.points.has(file)) this.points.set(file, new Map())
     const points = this.points.get(file)
-    if (points.has(line)) points.delete(line)
-    else points.add(line)
-    this.change((points.has(line) ? 'Breakpoint ' : 'Removed ') + basename(file) + ':' + (line + 1))
+    if (point) points.set(line, point)
+    else points.delete(line)
+    this.change((point?.kind || 'Removed') + ' ' + basename(file) + ':' + (line + 1))
     this.sync(file)
     for (const worker of this.workers.values()) worker.sync(file)
+  }
+
+  async evaluate (expression) {
+    const { pause, epoch } = this
+    const callFrameId = pause?.frame?.callFrameId
+    if (!callFrameId) throw new Error('Select a paused project frame')
+    const { result, exceptionDetails } = await this.call('Debugger.evaluateOnCallFrame', {
+      callFrameId, expression: '(' + expression + '\n)', silent: true,
+      throwOnSideEffect: true, timeout: 1000
+    })
+    if (epoch !== this.epoch || pause !== this.pause) return
+    if (exceptionDetails) {
+      const reason = exceptionDetails.exception?.description || exceptionDetails.text
+      return this.change('Evaluation failed ' + reason.split('\n')[0].slice(0, 140))
+    }
+    const value = result.subtype === 'null' ? 'null' : result.type === 'string'
+      ? JSON.stringify(result.value) : String(result.unserializableValue ?? result.description ?? result.value ?? result.type)
+    if (pause.evaluated) pause.vars.splice(0, 1 + (pause.vars[0].children || 0))
+    pause.vars.unshift({ name: expression, value: value.slice(0, 200), id: result.objectId })
+    pause.evaluated = true
+    pause.selected = 0
+    this.change('Result ' + value.slice(0, 140))
   }
 
   sync (file) {
@@ -165,21 +193,29 @@ export class Debugger {
     if (!script) return
     script.queue = script.queue.then(async () => {
       if (this.scripts.get(file) !== script) return
-      for (const [line, breakpointId] of script.bindings) {
-        if (this.has(file, line)) continue
+      for (const [line, { breakpointId, point }] of script.bindings) {
+        if (this.point(file, line) === point) continue
         await this.call('Debugger.removeBreakpoint', { breakpointId })
         script.bindings.delete(line)
       }
-      for (const line of this.points.get(file) ?? []) {
+      for (const [line, point] of this.points.get(file) ?? []) {
         if (script.bindings.has(line)) continue
         const location = script.lines ? script.lines.get(line) : script.sites.find(site => script.map(site)?.line === line)
         const where = basename(file) + ':' + (line + 1)
         if (!location) { this.change('No executable code at ' + where); continue }
+        const options = {}
+        if (point.kind === 'Condition') options.condition = '(' + point.expression + '\n)'
+        if (point.kind === 'Logpoint') {
+          // V8 evaluates the condition in the hit frame. Always return false,
+          // even for a truthy result, so logging alone never requests a stop.
+          const label = JSON.stringify('[Logpoint ' + where + ']')
+          options.condition = `(() => { try { console.log(${label}, (${point.expression}\n)) } catch (e) { console.error(${label}, e) } return false })()`
+        }
         const { breakpointId } = script.lines
-          ? await this.call('Debugger.setBreakpointByUrl', location)
-          : await this.call('Debugger.setBreakpoint', { location })
+          ? await this.call('Debugger.setBreakpointByUrl', { ...location, ...options })
+          : await this.call('Debugger.setBreakpoint', { location, ...options })
         if (this.scripts.get(file) !== script) return
-        script.bindings.set(line, breakpointId)
+        script.bindings.set(line, { breakpointId, point })
         if (this.test) console.error('Inspector bound', where)
         this.change((script.lines ? 'Registered ' : 'Bound ') + where)
       }
@@ -463,7 +499,7 @@ export class Debugger {
         for (const [file, script] of this.scripts) {
           if (!script.map || frame.location.scriptId !== script.scriptId) continue
           const pos = script.map(frame.location)
-          if (pos) frames.push({ file, pos, name: frame.functionName || '(anonymous)', scopes: frame.scopeChain })
+          if (pos) frames.push({ file, pos, callFrameId: frame.callFrameId, name: frame.functionName || '(anonymous)', scopes: frame.scopeChain })
         }
       }
       // TypeScript may emit an unmapped CommonJS prologue before the
@@ -496,7 +532,7 @@ export class Debugger {
     const epoch = ++this.epoch
     const pause = this.pause
     const frame = pause.frames[index]
-    Object.assign(pause, { index, frame, vars: [], selected: 0 })
+    Object.assign(pause, { index, frame, vars: [], selected: 0, evaluated: false })
     if (!this.parent) this.current = this
     this.locate(frame)
     const scopes = frame.scopes.filter(s => ['local', 'block', 'catch', 'closure', 'module'].includes(s.type)).slice(0, 5)

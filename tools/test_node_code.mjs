@@ -442,3 +442,58 @@ test('watch mode debounces edits, ignores dist, survives failed builds and stops
   assert.equal(attempts, 2)
   assert.equal(session.result, 'Stopped')
 })
+
+test('changing a mapped condition to a logpoint removes the old binding and never pauses', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const file = '/shop/price.ts'
+  const calls = []
+  debug.call = async (method, params) => {
+    calls.push({ method, params })
+    return { breakpointId: 'point-' + calls.length }
+  }
+  const script = { sites: [{ scriptId: '1', lineNumber: 8, columnNumber: 2 }],
+    queue: Promise.resolve(), bindings: new Map(), map: () => ({ line: 2 }) }
+  debug.scripts.set(file, script)
+  debug.setPoint(file, 2, { kind: 'Condition', expression: 'units > 3' })
+  await script.queue
+  debug.setPoint(file, 2, { kind: 'Logpoint', expression: 'units * 2' })
+  await script.queue
+  const { runInNewContext } = await import('node:vm')
+  assert.equal(runInNewContext(calls[0].params.condition, { units: 2 }), false)
+  assert.equal(runInNewContext(calls[0].params.condition, { units: 4 }), true)
+  assert.deepEqual(calls[1], { method: 'Debugger.removeBreakpoint', params: { breakpointId: 'point-1' } })
+  const logs = []
+  assert.equal(runInNewContext(calls[2].params.condition, {
+    units: 4, console: { log: (...args) => logs.push(args) }
+  }), false)
+  assert.deepEqual(logs, [['[Logpoint price.ts:3]', 8]])
+})
+
+test('evaluate targets the selected caller and drops replies after resume', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const updates = []
+  const debug = new Debugger(status => updates.push(status), () => {})
+  const frame = callFrameId => ({ callFrameId, file: 'order.ts', pos: { line: 2 }, scopes: [] })
+  debug.pause = { frames: [frame('price'), frame('order')] }
+  await debug.frame(1)
+  debug.call = async (method, params) => {
+    assert.equal(method, 'Debugger.evaluateOnCallFrame')
+    assert.equal(params.callFrameId, 'order')
+    assert.equal(params.throwOnSideEffect, true)
+    assert.equal(params.silent, true)
+    return { result: { type: 'number', value: 0 } }
+  }
+  await debug.evaluate('units - 12')
+  assert.equal(debug.pause.vars[0].value, '0')
+  debug.call = async () => ({ exceptionDetails: { exception: { description: 'ReferenceError: missing\nstack' } } })
+  await debug.evaluate('missing')
+  assert.equal(updates.at(-1), 'Evaluation failed ReferenceError: missing')
+  let finish
+  debug.call = () => new Promise(resolve => { finish = resolve })
+  const pending = debug.evaluate('units')
+  await debug.message({ method: 'Debugger.resumed' })
+  finish({ result: { type: 'number', value: 12 } })
+  await pending
+  assert.equal(updates.at(-1), 'Debug running')
+})

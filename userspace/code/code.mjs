@@ -136,6 +136,8 @@ let generation = 0
 let nodeSession
 const debug = ui.debug = new Debugger(status => {
   ui.debug = debug.current
+  if (ui.expression && (ui.expression.doc !== ui.active ||
+      (ui.expression.kind === 'Evaluate' && ui.expression.frame !== debug.current.pause?.frame))) ui.expression = null
   if (!debug.ws) {
     for (const doc of docs.filter(d => d.remote)) docs.splice(docs.indexOf(doc), 1)
     if (ui.active.remote) ui.active = docs[0]
@@ -454,6 +456,25 @@ function panelKey (panel, usage, code, modifiers, char) {
   }
 }
 
+function expressionKey (input, usage, char, ctrl) {
+  if (usage === 41) { ui.expression = null; return paint('Cancelled') }
+  if (usage === 40) {
+    const expression = input.text.trim()
+    if (!expression) return
+    ui.expression = null
+    if (input.kind === 'Evaluate') {
+      if (input.frame !== debug.current.pause?.frame) return paint('Frame changed')
+      return debug.current.evaluate(expression).catch(report)
+    }
+    return debug.setPoint(input.doc.path, input.line, { kind: input.kind, expression })
+  }
+  if (usage === 43 && input.kind !== 'Evaluate') input.kind = input.kind === 'Condition' ? 'Logpoint' : 'Condition'
+  else if (ctrl && usage === 24) input.text = ''
+  else if (usage === 42) input.text = input.text.slice(0, -1)
+  else if (!ctrl && char && input.text.length < 512) input.text += char
+  paint()
+}
+
 // SrvrOS key events use USB HID usages, including on PS/2.
 function key (usage, code, modifiers) {
   const doc = ui.active
@@ -472,6 +493,18 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
+  if (ctrl && (usage === 23 || usage === 8)) {
+    const frame = debug.current.pause?.frame
+    const evaluate = usage === 8
+    if (evaluate && !frame) return paint('Select a paused project frame')
+    const line = doc.position().line
+    const point = debug.point(doc.path, line)
+    ui.popup = ui.search = null
+    ui.expression = { doc, line, frame, kind: evaluate ? 'Evaluate' : point?.expression ? point.kind : 'Condition',
+      text: evaluate ? '' : point?.expression || '' }
+    return paint('Enter expression')
+  }
   if (ctrl && usage === 18 && debug.target?.sources && !debug.current.pause) {
     const items = [...debug.target.sources].map(([file, source]) => ({
       file, name: source.name, command: 'Read only'
@@ -632,14 +665,14 @@ for await (const line of events) {
     painting = false
     if (changed) { changed = false; paint() }
   }
-  if (type === 'W' && !stopping) {
+  if (type === 'W' && !stopping && !ui.expression) {
     if (debug.current.pause) key(+a > 0 ? 81 : 82, 0, 0)
     else if (ui.panel?.items) panelKey(ui.panel, +a > 0 ? 81 : 82)
     else if (ui.panel) ui.panel.page(+a < 0)
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !stopping) {
+  if (type === 'M' && !stopping && !ui.expression) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++

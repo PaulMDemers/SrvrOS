@@ -759,6 +759,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   checks incremental emit counts, watch restarts and remote TypeScript
   breakpoints using a map served by the Linux test host. The automated
   test intentionally saves two edits on the disposable workspace.
+  [M47](node-port.md#conditional-breakpoints-logpoints-and-evaluation-m47)
+  checks logpoints and conditional stops in both linked packages and
+  evaluates expressions in local, worker and remote frames.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

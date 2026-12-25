@@ -110,7 +110,8 @@ export function view (ui) {
       text(side + 55, y, '>', gold)
     }
     if (debug?.has(doc.path, i)) {
-      rect(side + 3, y + 6, 11, 11, red)
+      const kind = debug.point(doc.path, i)?.kind
+      rect(side + 3, y + 6, 11, 11, kind === 'Logpoint' ? teal : kind === 'Condition' ? gold : red)
       if (!debug.bound(doc.path, i)) rect(side + 5, y + 8, 7, 7, panel)
     }
     text(side + 12, y, String(i + 1).padStart(4), i === row ? teal : 0x7488a6)
@@ -183,7 +184,8 @@ export function view (ui) {
       text(split + 230, y, item.value, item.id ? dim : teal)
     })
     rect(0, h - 34, w, 34, 0x654e24)
-    label(16, h - 28, 'Ctrl R   Continue      Ctrl J   Step over      F11   Step into      Ctrl U   Step out      F12   Detach')
+    label(16, h - 28, /^(Evaluation failed|Result |Debugger\.)/.test(status) ? status :
+      'Ctrl E   Evaluate     Ctrl R   Continue     Ctrl J   Step over     F11   Step into     Ctrl U   Step out     F12   Detach')
   } else {
     const pane = ui.panel
     const { columns, rows, top } = geometry(w, h)
@@ -233,6 +235,17 @@ export function view (ui) {
       if (popup.index === i) rect(px + 5, py + 7 + i * 25, width - 10, 25, 0x27506a)
       text(px + 12, py + 8 + i * 25, item.label.slice(0, Math.floor((width - 24) / 10)))
     })
+  }
+  if (ui.expression) {
+    const { kind, doc, line, text: input } = ui.expression
+    const color = kind === 'Condition' ? gold : teal
+    const hint = kind === 'Evaluate' ? 'Selected frame' : 'Tab   Condition / Logpoint'
+    rect(0, h - 82, w, 82, 0x18273e)
+    rect(0, h - 82, w, 2, color)
+    label(16, h - 72, kind + '   ' + doc.base.slice(-22) + ':' + (line + 1), color)
+    label(w - 365, h - 72, hint + '     Enter   Apply     Esc   Cancel', dim)
+    rect(12, h - 41, w - 24, 32, panel)
+    text(20, h - 37, '> ' + input.slice(-Math.floor((w - 80) / 10)) + '|')
   }
   if (pointer) {
     const { x, y } = pointer

@@ -1,5 +1,5 @@
 const { shipping } = require('pricing/shipping.js')
-
+console.log('Sample shipping', shipping([{ kg: 1 }]))
 const items = [{ kg: 2 }, { kg: 4 }]
 const cost = shipping(items)
 console.log('Dispatch cost', cost)
