@@ -6143,3 +6143,27 @@ The local `early-review-7859fbb0a` reproduction bundle retains the
 fixture sources, setup script, controller tests and results. Both
 queue refusals, six guard losses and six partial unmap cases were
 reproduced. No Q35 or physical boot was performed for this review.
+
+### 2026-12-24 · Simulated early graphics ownership
+
+Scope on `c46b43235` is a host-only integration of the Pro11,2 PCI and
+DMA interfaces with the Pro12,1 private scanout model. Check admission,
+two inherited blitter states, loss of any participating claim, restoration
+and pair retention under one lifetime. No firmware, kernel or boot changes.
+
+The [integrated simulation](macbookpro12-1-early-ownership.md#integrated-host-simulation-on-december-24)
+uses #681 at `bca7ce4c2` and #672 at `38aeff887`. The archived startup
+inputs alone stop before the first simulated traffic block. With explicit
+synthetic external holds, disabled and enabled-empty BCS each passed six
+full pixel comparisons, inherited return and restoration. Each passed
+13 pipeline and 26 DMA/display containment cases under both the normal
+build and address/undefined behavior sanitizers. The 8,320 pages and
+four claims remain reserved through simulated reset even on success.
+An audio PCI command change seen later in the archived boot would
+invalidate this early reservation. No ordinary driver handoff is implied.
+
+Reproduce with `make test-pro121-early-owner`. No VM, boot media, recovery
+or physical state changed. A read-only EFI agent census is the next
+candidate hardware investigation. It cannot establish the continuous
+external holds. Require firmware and peer exclusion. Keep GT reset and retirement,
+VT-d and all native graphics mutations blocked.

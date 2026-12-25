@@ -111,8 +111,65 @@ change was made in the repository or on the other Pro branch.
    clean pre-write fallback. An uncertain mutation must retain resources
    and stop instead of transferring ownership to ordinary drivers.
 
-The next useful software milestone is a Pro-specific, read-only startup
-reservation with one generation across all groups and both buffers.
-Test loss between acquisitions and across release. Keep admission
-separate from any simulated provider. No native trial is required to
-evaluate that design.
+## Integrated host simulation on December 24
+
+Run `make test-pro121-early-owner` in the Pro12,1 checkout. The
+[runner](../../tools/pro121_early/run.sh) extracts two immutable Git trees
+into temporary space. It uses the PCI registry, PMM and DMA implementation
+from #681 at `bca7ce4c2` and the private Broadwell desktop from #672 at
+`38aeff887`. Both commit objects must be present. The target is optional
+while those dependencies are outside main. Rebuild with
+`SANITIZE=1 make test-pro121-early-owner` for address and undefined behavior
+checks. Each terminal test runs in its own process to prevent an in-place
+reset from hiding leaked ownership.
+
+The [replay](../../tools/pro121_early/replay.py) reads the archived engine
+and requester fixtures. It checks the recorded topology, commands, USB
+and audio run bits, shared remapper status and running AHCI command and
+receive engines. The two SSD addresses are synthetic reserved pages from
+the SSD fixture. There are no reads of their contents. The early Wi-Fi
+command must already be 2. A later change at 00:1b.0 from 6 to 0x406 in
+the archive is replayed as a conflict if it occurs during this interval.
+This rules out quietly carrying all four groups into normal driver startup.
+It says nothing about which physical agent made that change.
+
+The [owner](../../tools/pro121_early/owner.h) serializes the boot path,
+seals the participating blitter port and holds the display token across
+all four claims. A partial acquisition unwinds in reverse order while
+the caller still owns its claims. The display epoch, four claim
+generations, five-engine queue, protected 16-page ring, both slot grants
+and independent external holds must agree. A reported lapse is sticky
+even if every sampled value returns. Observations alone refuse before
+a simulated traffic block, DMA attach or graphics store.
+
+Only the synthetic positive provider supplies continuous exclusion.
+The existing pipeline model must also see new, complete pipeline and
+memory progress for every engine and reopen traffic under that exclusion.
+The DMA broker then supplies six pinned spans of 1,400, 1,400 and
+1,360 pages per image above 4 GiB. The [display adapter](../../tools/pro121_early/display.c)
+borrows those exact CPU addresses and physical runs. The mock IOVAs are
+separate from the graphics virtual addresses. No GPU bus-master transition,
+VT-d switch or hardware cache operation occurs.
+
+For each queue state the positive test compares all visible pixels after
+each of six alternating window positions, returns to the inherited plane
+and checks the full table, blitter, original framebuffer, padding, reader
+pins and both invalidations. Only after a verified drain can the desktop
+close its views and return the display token. The four PCI claims and
+8,320 physical pages stay reserved through simulated reset. This is a
+terminal diagnostic, with no normal driver handoff.
+
+The [fault suite](../../tools/pro121_early/test.c) includes collisions at
+all 26 identities, missing evidence for either slot, changed generations,
+lost claims, reentry, a changed ring, interrupted binding, copying,
+restoration and release. Per queue it checks 13 pipeline failures and 26
+DMA or display failures after the first possible mutation. Each retains
+all acquired groups and every allocated page. The model never frees the
+first part of a pair on the strength of an individual buffer teardown.
+
+**Native decision** remains closed at step 3. PCI reservations cannot
+produce the assumed firmware, proxy, submission, peer and cache guarantees.
+The next hardware question is whether any pre-loader EFI agent still
+owns graphics or display audio. A read-only agent census could disprove
+a clean handoff. Even a clean census would still require a continuous
+provider before a first native bind. No reboot is needed to run these tests.

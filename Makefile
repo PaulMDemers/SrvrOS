@@ -12243,11 +12243,16 @@ build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIM
 build/pro121-wake/srvros.elf: build/pro121-wake/probe.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+# Optional host integration with two pinned, unmerged device branches.
+.PHONY: test-pro121-early-owner
+test-pro121-early-owner: $(LIMINE_PROTOCOL_DIR)/.ready
+	HOST_CC="$(HOST_CC)" bash tools/pro121_early/run.sh
+
 .PHONY: test-pro121-pipeline
 test-core: test-pro121-pipeline
 test-pro121-pipeline: build/tests/pro121-pipeline$(HOST_EXE)
 	$<
-build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
+build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c tools/pro121_pipeline_fixture.h kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
