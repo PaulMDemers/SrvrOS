@@ -2933,7 +2933,8 @@ or a transient regrant even if the final value matches. The peer and
 disk must retain Command 7. After 1.5 seconds without a new report,
 kill that VM within the three-second limit. Require a fresh boot with
 new firmware variables, both NICs managed again and the same disk
-marker. Check the entire disk digest after each of eight boots.
+marker. Check the entire disk digest after every boot. The original
+sequence used eight boots. The active cases below add eight more.
 
 All eight boots passed under both KVM and TCG. The six external
 stops took 1.516 to 1.532 seconds from the last observed report.
@@ -2948,6 +2949,49 @@ of both drains. Host termination of a VM cannot witness power removal
 or full reset on this Mac. Keep the physical disconnect, remapper
 changes, selector writes, DMA grant and forced stall blocked pending
 [an independent recovery path](#evidence-needed-to-change-the-decision).
+
+### Active EFI handoff in Q35
+
+The [VM fixture](../../boot/pro112/active_vm.zig) at `7399c72e9`
+extends the release rehearsal with two e1000 transmit rings, a cold
+emulated VT-d unit and masked legacy INTx. Repeat both backends on a
+KVM host with QEMU 10.2.1 and OVMF 4M.
+
+```sh
+make vm-pro112-efi-release
+python3 -B tools/pro112_efi_release_vm.py build/pro112-efi-release/fixture.efi --tcg
+```
+
+The guest accepts an empty firmware ring at any valid equal head and
+tail. OVMF sometimes left both at 1. Reject mismatched or out-of-range
+indices. The fixture stops the firmware engines with callbacks excluded,
+then assigns the NICs identical I/O addresses backed by disjoint pages.
+Only AHCI has pass-through. All 14 pages remain pinned until VM stop.
+
+| Scenario | Required observations before external stop |
+| --- | --- |
+| `write_blocked` | Read-only target ring. Head advances to 1 and masked IRQ10 remains pending. The descriptor lacks writeback despite zero reported VT-d fault status. Refuse before disconnect. |
+| `half_drain` | Two target completions and one peer completion. Withdraw the target context. A completed invalidation with only one drain bit must stop before disconnect. |
+| `gap_halt` | Both drain bits confirmed. After disconnect and exclusive open, submit a third target descriptor at Command 7 and halt silently. Require the denied read, no writeback, pending masked IRQ10 and three peer completions. |
+| `contained` | Deny the same fetch before the fence. Clear the interrupt, issue the single Command write to 0x0403 and require the fourth peer completion. |
+
+The [host observer](../../tools/pro112_efi_active.py) reads the two
+rings' registers, all 14 pages, remapper status, fault record and
+interrupt controllers twice. The descriptor completion bit is checked
+separately from head advancement. Trace order places the peer transfers
+on either side of the driver's release checks. Four denied word reads
+must cover precisely the third descriptor before any fence write.
+The gap halt shares the ordinary release message and has no dedicated
+stall report. Each recovery uses fresh variables, the same machine
+configuration and the unchanged SATA image.
+
+**Limits.** This is a cooperative guest with known rings and masked
+interrupt routes. The fixture queues its own work, retires it before
+disconnect and challenges the revoked mapping afterward. It cannot
+identify private firmware work on the Mac or establish that an
+in-flight physical transfer drained. The interrupt observations cover
+legacy INTx only. Guest termination leaves independent physical
+recovery unverified.
 
 ### Silent submission and external recovery
 

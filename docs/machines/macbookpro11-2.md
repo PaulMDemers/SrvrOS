@@ -10,16 +10,29 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Active EFI handoff investigation · 24 December 2026
+### Active EFI handoff verified in Q35 · 24 December 2026
 
-On #754, test whether the disposable OVMF guest can retire queued
-e1000 work, contain DMA and legacy interrupts through a targeted
-disconnect, and preserve peer traffic before the PCI fence. Scope
-the experiment to the VM-only EFI application, its Q35 supervisor and
-tests. Require independent device completion, fresh read and write
-drain completion, blocked traffic on the old mapping, a working peer
-and an externally supervised restart. Stop on any disagreement.
-No native payload, physical reset, remapper operation or new boot.
+At `7399c72e9` on the #754 base, the [active EFI rehearsal](macbookpro11-2-bcm4360-reset-trial.md#active-efi-handoff-in-q35)
+passed 16 boots under KVM and 16 under TCG. Each run included seven
+external stops with fresh recovery boots and an unchanged SATA image.
+The host checked both NICs, 14 pinned pages and masked interrupt routes.
+One Zig test and all 30 Pro11,2 EFI Python tests passed.
+
+A read-only transmit ring let the target head advance with an interrupt
+and no recorded fault, yet the descriptor never received writeback.
+The guest refused this case and the one-drain control before disconnect.
+With both drains requested and completed, the old address faulted while
+bus mastering was still on. The peer completed four transfers through
+the final fence. A separate silent halt left IRQ10 pending and masked
+before the write.
+
+The guest owned the test queues. The next offline question is how to
+handle a predecessor whose last submission cannot be accounted for.
+Keep all potentially reachable pages pinned on uncertainty. The Mac
+still needs an independent reset or power witness, exclusive release,
+continuous isolation and proof that outstanding work has retired.
+Leave `76acc602bd055dfa` and fallback `b9104e58fb899f42` in place.
+No physical disconnect, remapper change, stall or WLAN attachment.
 
 ### WLAN management inventory verified · 24 December 2026
 
@@ -40,13 +53,6 @@ In OVMF, targeted e1000 driver removal left bus mastering enabled.
 The separate exclusive open and PCI write cleared it. The peer NIC
 and SATA Command stayed at 7. These guest operations have no native
 boot target.
-
-Next, test coverage of the interval before the fence in a disposable
-guest with active DMA and an interrupt route. The Mac still needs
-independent recovery, exclusive firmware release, continuous isolation
-and read and write drain evidence. Keep the installed diagnostic and
-fallback. No physical disconnect, remapper changes, forced stall or
-wireless attachment.
 
 ### WLAN image references present at entry · 24 December 2026
 
