@@ -1,7 +1,23 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-25 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 25 read-only SSD integration
+
+Commit `2ae5dbe8a` included main `471eb6ec4`, Ports `d2be59c13`,
+Apps `4ffe2abfd` and UI `7ddcbd3e6`. All 13 Air SSD QEMU cases passed,
+including Files navigation, safe refusal and controller shutdown.
+Both AHCI persistence modes, three legacy exFAT cases and the single,
+mirrored and extended display tests passed. The first ext4 run detected
+an older desktop binary in the install image. After `make install-image`
+and binary verification, all nine ext4 cases passed.
+
+Commit `430382552` integrated main `556ac562c` with the same companion
+revisions. Targeted host checks passed for storage, Files, display
+presentation, VirtIO GPU, desktop scenes, sessions and overdraw.
+The physical retest was deferred. The December 24 results below apply
+to the named releases. Home still exposes the internal SSD read-only.
 
 ## December 24 read-only internal SSD
 
