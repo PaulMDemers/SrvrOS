@@ -6751,3 +6751,24 @@ including the two lines after Drift, before restarting. On return use
 `python3 -IB compare-linux.py --after` for a consistent report. Preserve
 any failed collection and verify recovery using
 `python3 -IB check-installed.py`. An EFI refusal precedes USB capture.
+
+#### 2026-12-25 · Preserve the initial GOP client list
+
+Release `fdc32bb0ff031d2c` stopped after TRACE A through D at output
+03.1. Inspection returned normally. The sole record disappeared, including
+the only agent matching the current EFI image. The removed record had
+mode 2 (GET_PROTOCOL), one open and no management rights. The photograph
+does not establish who created the record or its controller field.
+The explicit close in the original survey could remove an earlier open
+with the same identity. No provider identification was recovered.
+The one-shot cleared, all 562 workspace files matched the baseline and
+the Ubuntu inventory of 26 PCI functions matched. Installed payload,
+Home and recovery checks passed. The incomplete receipt is in
+`hardware-macbookpro12-1/efi-drift-300c873ba/return.json`.
+
+Scope on `12a1598f3` with main at `471eb6ec4` and the Pro11,2 work
+at `2ed55d9b3` is the Pro12,1 EFI diagnostic and its disposable VM
+tests. Check for the exact passive record before the survey touches PCI
+or enumerates loaded images. Preserve the full ordered list and refuse
+ambiguous clients. No new handoff privileges, kernel, device control,
+production desktop or boot default changes are in scope.

@@ -280,24 +280,34 @@ var entries: [128]Entry = undefined;
 var post: [128]Entry = undefined;
 var difference_buffer: [160]u8 = undefined;
 pub var difference: []const u8 = "";
-fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
-    const g = (try bs.openProtocol(Gop, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Gop;
+pub fn describeDrift(before: []const Entry, after: []const Entry, status: []const u8) void {
+    difference = @import("gop_difference.zig").describe(&difference_buffer, before, after, efi.handle, status);
+}
+
+// GET_PROTOCOL permits a null agent and requires no CloseProtocol.
+// A close on our image handle could delete the pre-existing record.
+pub fn borrowGop(bs: *Services, h: Handle) !*Gop {
+    return (try bs.openProtocol(Gop, h, .{ .get_protocol = .{} })) orelse error.Gop;
+}
+fn inspectGop(bs: *Services, h: Handle, o: *Output, borrow: bool) !void {
+    const g = if (borrow) try borrowGop(bs, h) else (try bs.openProtocol(Gop, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Gop;
     const ptrs = [_]usize{ @intFromPtr(g._query_mode), @intFromPtr(g._set_mode), @intFromPtr(g._blt) };
     const mode: *const ?*Gop.Mode = @ptrCast(&g.mode);
     if (mode.*) |m| {
         if (m.frame_buffer_base == 0xb0000000 and m.frame_buffer_size >= 2560 * 1600 * 4) o.flags |= 4;
         if (m.frame_buffer_size > 0) o.flags |= 32;
     }
-    bs.closeProtocol(h, Gop, efi.handle, null) catch return error.ReleaseFailed;
+    if (!borrow) bs.closeProtocol(h, Gop, efi.handle, null) catch return error.ReleaseFailed;
     for (ptrs, 0..) |ptr, i| o.methods[i] = try method(ptr);
 }
 
 // Relation kind 1 is PCI I/O, 2 is GOP consumption, 3 is Apple EG2,
 // 4 is DevicePath consumption. Zero output means controller scope.
 // Encoded RIDs are one-based so that 00:00.0 is distinct from unknown.
-pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
+pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime clients: anytype, comptime get: anytype, comptime compare: anytype, comptime Audit: type) !void {
     if (outputs.len == 0 or outputs.len > data.outputs.len) return error.OutputLimit;
     const progress = @import("provider_progress.zig");
+    if (Audit != void) try Audit.verify(bs, outputs, "post-PCI");
     progress.show("02  Enumerating loaded images");
     mark(1, 0, "image list");
     try loadImages(bs);
@@ -318,7 +328,8 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             o.handle_rid = 1 + @as(u32, s.rid);
         };
         const n = try get(bs, h, &Gop.guid, &entries);
-        const inspection = inspectGop(bs, h, o);
+        const borrow = Audit != void and try Audit.check(h, entries[0..n], "pre-GOP");
+        const inspection = inspectGop(bs, h, o, borrow);
         // Uncertain release must never be hidden by a second failure.
         if (inspection) |_| {} else |err| if (err == error.ReleaseFailed) return err;
         const m = get(bs, h, &Gop.guid, &post) catch return error.Recheck;
@@ -326,10 +337,11 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
             // Disposable VM only. Change a private copy, never firmware.
             post[0].open_count += 1;
         }
-        const stats = compare(entries[0..n], post[0..m], efi.handle) catch |err| {
+        const compareOutput = if (Audit != void) Audit.checkedCounts else compare;
+        const stats = compareOutput(entries[0..n], post[0..m], efi.handle) catch |err| {
             if (@hasDecl(@import("root"), "grub_report") and err == error.Drift) {
                 const status = if (inspection) |_| "ok" else |failure| @errorName(failure);
-                difference = @import("gop_difference.zig").describe(&difference_buffer, entries[0..n], post[0..m], efi.handle, status);
+                describeDrift(entries[0..n], post[0..m], status);
             }
             return err;
         };

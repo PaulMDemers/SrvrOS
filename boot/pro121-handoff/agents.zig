@@ -23,7 +23,7 @@ var snapshots: [128]Snapshot = undefined;
 var records: [512]Entry = undefined;
 // An installed protocol can have zero consumers and a NULL entry buffer.
 // Use the exact firmware ABI with a nullable output for this case.
-fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry) !usize {
+pub fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry) !usize {
     const read: *const fn (Handle, *const efi.Guid, *?[*]Entry, *usize) callconv(efi.cc) efi.Status =
         @ptrCast(bs._openProtocolInformation);
     var ptr: ?[*]Entry = null;
@@ -52,9 +52,14 @@ fn summarize(entries: []const Entry, self: Handle) !Counts {
     return result;
 }
 
+fn same(before: []const Entry, after: []const Entry) bool {
+    if (before.len != after.len) return false;
+    for (before, after) |a, b| if (!std.meta.eql(a, b)) return false;
+    return true;
+}
+
 fn compare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
-    if (before.len != after.len) return error.Drift;
-    for (before, after) |a, b| if (!std.meta.eql(a, b)) return error.Drift;
+    if (!same(before, after)) return error.Drift;
     return summarize(after, self);
 }
 
@@ -176,7 +181,10 @@ fn interfaces(bs: *Services, h: Handle, row: *Row, parent: ?Snapshot) !void {
         const end = a.ends[i];
         if (!id.eql(b.ids[i]) or end != b.ends[i]) return error.Drift;
         const entries = a.entries[pos..end];
-        const counts = try compare(entries, b.entries[pos..end], efi.handle);
+        const counts = if (relay and id.eql(gop)) blk: {
+            _ = try GopAudit.check(h, entries, "child");
+            break :blk try GopAudit.checkedCounts(entries, b.entries[pos..end], efi.handle);
+        } else try compare(entries, b.entries[pos..end], efi.handle);
         pos = end;
         if (id.eql(Pci.guid)) {
             _ = try compare(entries, clients(parent orelse return error.PciChild), efi.handle);
@@ -230,9 +238,87 @@ fn location(bs: *Services, h: Handle, synthetic: bool, index: usize) !u16 {
     return rid;
 }
 
+// Only the photo-stop relay can recognize an inherited, passive GOP open.
+// Keep an independent copy from before PCI and LoadedImage enumeration.
+// Never infer ownership from a matching image handle.
+const relay = @hasDecl(@import("root"), "grub_report");
+const GopAudit = struct {
+    handle: Handle,
+    list: [128]Entry,
+    count: usize,
+
+    var saved: [4]GopAudit = undefined;
+    var used: usize = 0;
+
+    fn begin(bs: *Services) !void {
+        used = 0;
+        const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &gop })) orelse return error.NoGop;
+        defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+        if (handles.len == 0 or handles.len > saved.len) return error.OutputLimit;
+        for (handles, 0..) |h, i| {
+            @import("provider_progress.zig").output(i);
+            routes.step = "initial GOP clients";
+            for (handles[0..i]) |old| if (h == old) return error.Duplicate;
+            const s = &saved[i];
+            s.handle = h;
+            s.count = try get(bs, h, &gop, &s.list);
+            _ = try passive(s.list[0..s.count], efi.handle);
+        }
+        used = handles.len;
+        routes.step = "PCI inventory";
+    }
+
+    fn passive(list: []const Entry, me: Handle) !bool {
+        for (list) |e| {
+            if (e.agent_handle != me) continue;
+            if (list.len != 1 or e.open_count != 1 or e.attributes != .get_protocol) return error.UnexpectedClient;
+            if (e.controller_handle != null) return error.PassiveController;
+            return true;
+        }
+        _ = try summarize(list, me);
+        return false;
+    }
+
+    pub fn verify(bs: *Services, handles: []const Handle, comptime stage: []const u8) !void {
+        if (handles.len != used) return error.Drift;
+        for (handles, 0..) |h, i| {
+            @import("provider_progress.zig").output(i);
+            routes.step = stage;
+            if (h != saved[i].handle) return error.Drift;
+            const n = try get(bs, h, &gop, &scratch);
+            _ = try check(h, scratch[0..n], stage);
+        }
+    }
+
+    pub fn check(h: Handle, now: []const Entry, stage: []const u8) !bool {
+        for (saved[0..used]) |*s| {
+            if (h != s.handle) continue;
+            const initial = s.list[0..s.count];
+            if (!same(initial, now)) {
+                routes.describeDrift(initial, now, stage);
+                return error.Drift;
+            }
+            return passive(initial, efi.handle);
+        }
+        return error.Drift;
+    }
+
+    // Keep the entry visible in counts. All non-GOP callers retain compare().
+    pub fn checkedCounts(before: []const Entry, after: []const Entry, me: Handle) !Counts {
+        if (!same(before, after)) return error.Drift;
+        if (try passive(before, me))
+            return .{ .present = 1, .entries = 1, .opens = before[0].open_count, .modes = @intFromEnum(before[0].attributes) };
+        return summarize(after, me);
+    }
+};
+
 pub fn capture(bs: *Services, synthetic: bool) !void {
     report = .{};
     routes.reset();
+    if (relay) {
+        try GopAudit.begin(bs);
+        @import("provider_progress.zig").show("01  Observer entered - PCI inventory");
+    }
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     if (handles.len == 0 or handles.len > snapshots.len) return error.Limit;
@@ -263,7 +349,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
             }
             routes.pciOnly();
         } else {
-            routes.trace(bs, devices, list, clients, get, compare) catch |err| {
+            routes.trace(bs, devices, list, clients, get, compare, if (relay) GopAudit else void) catch |err| {
                 // A photo trial must retain the original error and failing step.
                 if (@hasDecl(@import("root"), "hold_failure")) return err;
                 if (!routes.decline(err)) return err;
@@ -272,6 +358,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         }
         @import("provider_progress.zig").show("06  Rechecking outputs and PCI clients");
         try routes.confirm(bs, list);
+        if (relay) try GopAudit.verify(bs, list, "final");
         routes.step = "client recheck";
     } else return error.NoGop;
     for (devices) |s| {
@@ -337,4 +424,43 @@ test "driver, exclusive and child relations across separate functions" {
     try std.testing.expect(row.shared == 2 and row.children == 1 and row.drivers == 1 and row.exclusive == 1);
     records[1].controller_handle = null;
     try std.testing.expectError(error.InvalidChild, classify(&row, devs[0], &devs));
+}
+
+test "relay preserves only a single pre-existing passive GOP client and counts it" {
+    const me: Handle = @ptrFromInt(0x3000);
+    const peer: Handle = @ptrFromInt(0x4000);
+    const e = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    const a = [_]Entry{e};
+    const expect = std.testing.expect;
+    const reject = std.testing.expectError;
+    try expect(try GopAudit.passive(&a, me));
+    try expect(!try GopAudit.passive(&a, peer));
+    try expect(!try GopAudit.passive(&.{}, me));
+    const c = try GopAudit.checkedCounts(&a, &a, me);
+    try expect(c.present == 1 and c.entries == 1 and c.opens == 1 and c.modes == 2);
+    try reject(error.UnexpectedClient, compare(&a, &a, me));
+    try reject(error.Drift, GopAudit.checkedCounts(&a, &.{}, me));
+    try reject(error.Drift, GopAudit.checkedCounts(&.{}, &a, me));
+    try reject(error.UnexpectedClient, GopAudit.passive(&.{ e, e }, me));
+    var v = e;
+    v.agent_handle = peer;
+    try reject(error.Drift, GopAudit.checkedCounts(&a, &.{v}, me));
+    try reject(error.UnexpectedClient, GopAudit.passive(&.{ v, e }, me));
+    try reject(error.Drift, GopAudit.checkedCounts(&.{ v, e }, &.{ e, v }, me));
+    v = e;
+    v.controller_handle = peer;
+    try reject(error.PassiveController, GopAudit.passive(&.{v}, me));
+    try reject(error.Drift, GopAudit.checkedCounts(&a, &.{v}, me));
+    v = e;
+    for ([_]u32{ 0, 2 }) |n| {
+        v.open_count = n;
+        try reject(error.UnexpectedClient, GopAudit.passive(&.{v}, me));
+        try reject(error.Drift, GopAudit.checkedCounts(&a, &.{v}, me));
+    }
+    v = e;
+    for ([_]efi.tables.OpenProtocolAttributes{ .by_driver, .by_driver_exclusive, .exclusive, .by_child_controller, .by_handle_protocol, .test_protocol }) |attr| {
+        v.attributes = attr;
+        try reject(error.UnexpectedClient, GopAudit.passive(&.{v}, me));
+        try reject(error.Drift, GopAudit.checkedCounts(&a, &.{v}, me));
+    }
 }
