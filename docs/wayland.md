@@ -98,6 +98,46 @@ indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+## Display output
+
+Each connection exposes one virtual `wl_output`, named `SRV-1` at version 4.
+The bridge queries `gfx_info` at startup and again on native window
+configuration. It uses the desktop's startup scale hint until the first
+configuration supplies the actual session scale. The mode in the Wayland
+coordinate system is the framebuffer size divided by that scale, rounded up.
+The output has origin (0, 0), normal orientation and buffer scale 1.
+The native canvas already expands each logical pixel. Physical dimensions
+and refresh rate are unknown and reported as zero.
+
+A client receives geometry and the current preferred mode. Version 2 adds
+scale and a done event, version 3 supports release, and version 4 adds a
+stable name and description. A logical size change sends the new mode and
+a version-appropriate done event. Mapping a surface sends enter to its
+output bindings, including bindings added later. A committed unmap sends
+leave to remaining bindings. There is no monitor hotplug subscription.
+
+The guest checks version 1 and version 4 bindings together at 1280×800.
+The Linux Qt test simulates a mode change to 2880×1800 at 2× and checks
+for a 1440×900 logical mode, surface entry and output release.
+
+## Private runtime directory
+
+The bridge creates a fresh `/fat/tmp/wl-run-XXXXXX` with `mkdtemp` for
+each launch. It verifies directory type, effective user ownership and mode
+`0700` before starting the child. Both `XDG_RUNTIME_DIR` and `TMPDIR`
+point there. The bridge creates its keymap file there too. Directory
+creation or validation failure stops the launch.
+
+After reaping the child, the bridge checks the directory identity and
+removes the empty directory. A replaced directory or leftover file is
+preserved and reported as a cleanup failure. The Linux fixture checks
+those cases, launch failure and normal cleanup in a temporary parent.
+The guest checks permissions and looks for leftovers on the test disk.
+
+This is an owner-only per-launch directory on a disposable volume. It does
+not isolate processes running as the same user. A bridge crash or power
+loss can leave a directory behind. There is no stale-directory collector.
+
 ## Keyboard contract
 
 The bridge advertises a version 2 seat with the name `seat0`. A client
@@ -207,9 +247,9 @@ and repaints in the title, heading and field. The frames are saved under
 `build/review/wayland/qt-{widgets,typed,clicked}.png`. The standard
 image does not contain Qt.
 
-To keep a preview, append `--save-demo build/wayland/qt-xkb-preview` to the
+To keep a preview, append `--save-demo build/wayland/output-preview` to the
 last command using a new output directory. Use the graphical QEMU command
-above, changing both occurrences of `font-preview` to `qt-xkb-preview`.
+above, changing both occurrences of `font-preview` to `output-preview`.
 At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
 Type a name and press Return or click **Say hello**. An empty field
 uses SrvrOS as the name.
@@ -227,7 +267,4 @@ or accelerated rendering.
 
 The C demo and native Qt client use libxkbcommon with the seat's US
 keymap. Other layouts, Compose and input method editors are outside the
-tested subset. Qt uses a placeholder output because
-the bridge does not advertise a monitor. It warns about the permissions on
-the shared `/fat/tmp` runtime directory. Use only a disposable guest with
-trusted clients until the runtime directory is private.
+tested subset. Continue to use trusted clients in a disposable guest.

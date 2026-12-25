@@ -34,11 +34,55 @@ def build(work, prefix):
     # and Wayland tracing confined to this fixture's child process.
     wrapper = work / 'start'
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.join([
-        'env', f'LD_LIBRARY_PATH={lib}', f'QT_PLUGIN_PATH={plugins}', f'TMPDIR={work}',
-        f'XDG_RUNTIME_DIR={work}', 'QT_QPA_PLATFORM=wayland', 'QT_STYLE_OVERRIDE=Fusion',
+        'env', f'LD_LIBRARY_PATH={lib}', f'QT_PLUGIN_PATH={plugins}',
+        'QT_QPA_PLATFORM=wayland', 'QT_STYLE_OVERRIDE=Fusion',
         'QT_WAYLAND_DISABLE_WINDOWDECORATION=1', 'QT_WAYLAND_SHELL_INTEGRATION=xdg-shell',
         'WAYLAND_DEBUG=client', str(work / 'hello')]) + '\n')
     wrapper.chmod(0o700)
+
+
+def check_runtime(work):
+    def launch(program, parent=work):
+        return subprocess.run([work / 'bridge', program], cwd=work, timeout=5,
+                              env={'TMPDIR': str(parent), 'PATH': os.defpath},
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    probe = work / 'probe'
+    probe.write_text('#!/bin/sh\necho "$TMPDIR" > observed\necho "$XDG_RUNTIME_DIR" >> observed\n')
+    probe.chmod(0o700)
+    if launch(probe, work / 'missing').returncode != 1 or (work / 'observed').exists():
+        raise RuntimeError('Bridge started without a private runtime')
+    if launch(work / 'no-client').returncode != 1 or any(work.glob('wl-run-*')):
+        raise RuntimeError('Runtime leaked on spawn failure')
+    paths = set()
+    for _ in range(2):
+        if launch(probe).returncode:
+            raise RuntimeError('Runtime probe failed')
+        tmp, runtime = (work / 'observed').read_text().splitlines()
+        if (tmp != runtime or Path(runtime).parent != work or Path(runtime).exists()
+                or runtime in paths):
+            raise RuntimeError('Expected an isolated, retired runtime directory')
+        paths.add(runtime)
+
+    # Do not remove a different directory installed at the original path.
+    probe.write_text('#!/bin/sh\nmv "$TMPDIR" moved && mkdir "$TMPDIR"\n')
+    result = launch(probe)
+    replacements = list(work.glob('wl-run-*'))
+    if (result.returncode != 1 or b'private runtime cleanup failed' not in result.stdout
+            or len(replacements) != 1 or not (work / 'moved').is_dir()):
+        raise RuntimeError('Bridge removed a replacement directory')
+    replacements[0].rmdir()
+    (work / 'moved').rmdir()
+
+    # A client leaving files behind must fail cleanup without recursive removal.
+    probe.write_text('#!/bin/sh\necho retained > "$XDG_RUNTIME_DIR/marker"\n')
+    result = launch(probe)
+    markers = list(work.glob('wl-run-*/marker'))
+    if (result.returncode != 1 or b'private runtime cleanup failed' not in result.stdout
+            or len(markers) != 1 or markers[0].read_text() != 'retained\n'):
+        raise RuntimeError('Unsafe cleanup of nonempty runtime directory')
+    markers[0].unlink()
+    markers[0].parent.rmdir()
 
 
 def run(work):
@@ -55,8 +99,17 @@ def run(work):
             raise RuntimeError(f'Qt did not finish, see {log}') from None
     trace = log.read_text(errors='replace')
     required = ('qt: title Hello, qt', 'wayland: child reaped status=0', '.set_shape(',
-                '.set_opaque_region(', '.set_window_geometry(', '.ack_configure(')
-    if status or '.error(' in trace or any(marker not in trace for marker in required):
+                '.set_opaque_region(', '.set_window_geometry(', '.ack_configure(',
+                '.name("SRV-1")', '.description("SrvrOS desktop")', '.scale(1)',
+                '.mode(3, 1280, 800, 0)', '.mode(3, 1440, 900, 0)', '.enter(wl_output')
+    output = [line for line in trace.splitlines() if ' wl_output#' in line]
+    if (sum('.done(' in line for line in output) != 2
+            or sum('.name(' in line for line in output) != 1
+            or not any('.release(' in line for line in output)):
+        raise RuntimeError(f'Incomplete output update or release, see {log}')
+    if (status or '.error(' in trace or any(marker not in trace for marker in required)
+            or 'creating placeholder screen' in trace or 'wrong permissions' in trace
+            or any(work.glob('wl-run-*'))):
         raise RuntimeError(f'Qt protocol check failed, see {log}')
 
     def picture(name, size):
@@ -85,6 +138,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='qt-widgets-') as directory:
         work = Path(directory)
         build(work, args.qt_prefix.resolve())
+        check_runtime(work)
         run(work)
     print(f'Linux Qt Widgets bridge smoke passed. Frames and protocol log in {OUT}')
 
