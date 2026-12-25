@@ -12,13 +12,22 @@ Dated sections retain the bring-up history.
 
 ### Late firmware submission · 25 December 2026
 
-On `2352483ad`, test whether driver removal distinguishes a collected
-buffer from one submitted through a second alias after an empty poll.
-Limit changes to the disposable Q35 EFI release fixture, host checks,
-tests and notes. Check both sides of the late submission before
-disconnect. Keep the caller pages allocated. Halt at release and
-require a fresh boot from the unchanged disposable disk. Stop on
-unexpected traffic or changed peer state. Keep the Mac unchanged.
+The [late submission test](macbookpro11-2-bcm4360-reset-trial.md#a-late-submission-after-an-empty-poll)
+at `a62009768` showed that an empty poll and successful driver removal
+can coexist with an uncollected buffer. A second alias submitted after
+the empty poll. OVMF reused the first private copy address. Both cases
+sent the same frames and removed the same driver, even when only the
+first buffer had been collected. The caller pages stayed allocated.
+
+The same EFI image passed 28 boots on KVM and 28 on TCG. Each included
+13 external stops with fresh recovery boots and an unchanged SATA
+image. Stop times ranged from 1.508 to 1.532 seconds.
+
+The Mac's outstanding count remains unknown. The next question is
+whether every producer can be stopped and all submissions and returns
+accounted for across consumers before removal. A final empty poll,
+the descriptor bytes and the driver list cannot answer it. Keep the
+current diagnostic and recovery. No new physical action.
 
 ### Simple Network reference return · 24 December 2026
 

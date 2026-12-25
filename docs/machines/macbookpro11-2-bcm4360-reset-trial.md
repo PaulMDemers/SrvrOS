@@ -3129,6 +3129,57 @@ workspace files were preserved. These checks establish the diagnostic
 return only. The last submission and complete return history remain
 unknown. Do not close firmware references or take over the WLAN device.
 
+### A late submission after an empty poll
+
+The [OVMF fixture](../../boot/pro112/snp_vm.zig) at `a62009768`
+adds two cases to `vm-pro112-efi-release`. Both use a private Q35
+hub. One alias submits frame A. Another collects its buffer and then
+observes an empty GetStatus result. The host checks the capture,
+caller pages, completed descriptor and private copy before it lets
+the guest continue. A different alias then submits frame B from a
+separate page on the same protocol instance.
+
+| Case | Caller action after B | Observed before driver removal |
+| --- | --- | --- |
+| `snp_late` | No further poll | A returned, B uncollected |
+| `snp_collected` | Collect B and poll again | Both addresses returned, final poll empty |
+
+The first run stopped at the second checkpoint because the old test
+expected two distinct firmware copies. The two original transmissions
+in that test were both queued before either return. Here OVMF reused
+the private address after A's return. Both completed descriptors then
+pointed at B's bytes. The [host check](../../tools/pro112_efi_snp.py)
+now requires this exact reuse for the late cases, advancement by one
+slot including wraparound, unchanged other descriptors and the right
+packet at each checkpoint. The earlier cases still require disjoint
+copies. Any unexpected frame or receipt stops the experiment.
+
+In both cases the guest closes its own three protocol opens and calls
+DisconnectController on the target driver. The manager and all three
+target network handles disappear. Command stays 7. Peer and disk
+checks pass. After removal the host checks the three retained caller
+pages twice and never follows a former firmware ring pointer. The
+focused KVM and TCG runs had identical 2,303-event PCI traces and
+the same two frames in order. Only the caller records distinguish
+the missing return in these observations. B was transmitted in both
+cases. An uncollected buffer does not establish that DMA is active.
+
+The [UEFI 2.10 SNP contract, §§24.1.5–6 and 24.1.12–13](https://uefi.org/specs/UEFI/2.10/24_Network_Protocols_SNP_PXE_BIS.html)
+separates queue acceptance from completion. Reading a recycled address
+consumes that status. An empty poll describes what can be collected
+then. Reset empties queues and Shutdown can discard pending traffic.
+Neither reconstructs earlier returns. The fixture does not assume
+which operations a driver performs internally during removal.
+
+**Implication for the Mac.** The seven GET_PROTOCOL opens identify
+references only. The Mac capture has no evidence of a final submission
+cutoff, no list of outstanding addresses and no complete return log.
+The outstanding count is unknown. A future cooperative handoff would
+need to stop every producer before its final reconciliation, account
+for other consumers and retain each buffer until its own return. Even
+that would leave independent reset, DMA and interrupt checks. Do not
+poll, reset or disconnect the inherited Mac interface to fill this gap.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest
