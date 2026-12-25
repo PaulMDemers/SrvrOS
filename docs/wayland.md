@@ -9,12 +9,12 @@ trusted clients. GTK and Qt applications are still future consumers.
 
 Use the matched OS and SrvrPorts branches. Start with the [Ubuntu host
 setup](development.md) and the [port prerequisites](../ports/srvros/wayland/PORT.md).
-Add a host `wayland-scanner` from `libwayland-bin`, curl, patch and Pillow.
+Add a host `wayland-scanner` from `libwayland-bin`, GNU Bison, curl, patch and Pillow.
 
 ```sh
 tools/host-env.sh make -j4 all srvros-sysroot
 tools/host-env.sh python3 ports/srvros/wayland/build.py --fetch
-tools/host-env.sh python3 tools/wayland_smoke.py --save-demo build/wayland/preview
+tools/host-env.sh python3 tools/wayland_smoke.py --save-demo build/wayland/keyboard-preview
 ```
 
 With a locally unpacked scanner, add
@@ -26,14 +26,21 @@ directory and saves the tested ISO and a pristine copy of the guest disk.
 
 The test exercises the following cases.
 
+* The guest compiles the embedded keymap with libxkbcommon. It checks 85
+  key mappings, modifier masks, shifted letters and punctuation, release
+  handling, repeat suppression and focus reset.
 * A separate negative client receives the Wayland invalid-stride error for
   a 64-pixel XRGB row with only 64 bytes.
 * Alpine Lake uses a 64-byte offset and 16 bytes of padding per row.
   It overwrites the released mapping. The test checks actual framebuffer
   colors, clicks to change the scene, opens native Text alongside it,
   closes Text and resizes the Wayland window from 480×320 to 1262×623.
+  It exercises all four Shift and Caps Lock combinations, edits the title
+  with Ctrl+U, Backspace and shifted punctuation, then checks shortcuts
+  after focus returns from Text. See `keyboard.png` for the edited title.
 * Weston's upstream `simple-shm` client receives frame callbacks and redraws
-  continuously. The test compares two screen captures inside the window.
+  continuously. The test compares two screen captures inside the window
+  and sends Escape to the upstream keyboard handler.
 * Both sessions must retire their native windows, reap their children
   and leave no pool names behind. Logs and PNGs are under
   `build/review/wayland/`. Run `tools/host-env.sh make -j4 test-desktop`
@@ -45,16 +52,19 @@ From the SrvrOS root, start a graphical QEMU with a temporary disk overlay.
 
 ```sh
 tools/host-env.sh qemu-system-x86_64 -M q35 -m 512M -boot d \
-  -cdrom build/wayland/preview/srvros.iso \
-  -drive if=none,id=disk,file=build/wayland/preview/disk.exfat,format=raw,snapshot=on \
+  -cdrom build/wayland/keyboard-preview/srvros.iso \
+  -drive if=none,id=disk,file=build/wayland/keyboard-preview/disk.exfat,format=raw,snapshot=on \
   -device ich9-ahci,id=ahci -device ide-hd,drive=disk,bus=ahci.0 \
   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
   -serial stdio -monitor none -no-reboot
 ```
 
 At the serial `srv>` prompt run `run /fat/bin/deskd --bundle /fat/apps/Wayland.app`.
-Click inside the lake to switch between day and night. Use the native window
-controls to resize and close. Press Ctrl+Alt+Esc in the guest to end the
+Click inside the lake or press Space to switch scenes. D selects day and N
+selects night. Press Enter to edit the window title, type US ASCII and press
+Enter to accept. Backspace deletes a character, Ctrl+U clears the draft and
+Escape cancels editing. Outside the editor, Escape closes the application.
+Use the native window controls to resize. Press Ctrl+Alt+Esc to end the
 desktop session. At the next prompt run
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` for the upstream sample.
 
@@ -69,7 +79,7 @@ rules change. There is no system listener or general peer authentication.
 
 [bridge.c](../userspace/wayland/bridge.c) translates a single xdg_toplevel,
 configure acknowledgements, title, pointer motion and primary button,
-frame callbacks and close requests. It uses a 10 ms event loop timeout since
+keyboard focus and input, frame callbacks and close requests. It uses a 10 ms event loop timeout since
 the native combined GUI wait set cannot watch sockets. The bridge copies
 committed XRGB8888 or premultiplied ARGB8888 rows from a read-only pool
 before returning the buffer to the client. Alpha is flattened against black.
@@ -78,15 +88,41 @@ indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+## Keyboard contract
+
+The bridge advertises a version 1 keyboard on the existing seat. The
+[US key table](../userspace/wayland/us-keys.inc) supplies both the HID to
+evdev translation and the complete XKB text keymap. Each binding gets a
+fresh unlinked file containing the NUL-terminated map. The demo reads it
+through a private mapping, compiles it without X11 data directories and
+adds eight to the wire key number for XKB lookups.
+
+The [Wayland keyboard protocol](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_keyboard)
+defines focus and event ordering. The bridge sends the modifier mask
+after enter and after modifier transitions. Left and right modifiers have
+distinct keycodes and share the Shift, Control, Mod1 or Mod4 mask.
+Caps Lock uses the locked mask. Focus loss clears held keys and depressed
+modifiers. A native cancellation forces leave and re-entry. Changes made
+outside the window are reconciled from the next native key snapshot
+before interpreting a regular key.
+
+The bridge ignores unknown usages and duplicate presses. Seat v1 clients
+own repetition. The demo implements single presses only. The current
+layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
+Enter. Full keypad support, other layouts, Compose, input methods and
+keymap switching remain open.
+
+## Limits
+
 The tested profile uses a single seat, one surface, one outstanding frame
 callback and one outstanding configure. Only the subset of requests used by
 the two clients is supported. Missing request handlers return protocol errors.
 Pools use immediately unlinked temporary files on the disposable exFAT
 volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
 This proof does not qualify arbitrary clients, real hardware, sustained
-performance, multiple top-level windows, popups, keyboard input, clipboard
+performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-The next toolkit gate is keyboard input with a real keymap and modifier
-state, followed by the font and text stack and a small Qt Widgets program.
+The next toolkit gate is the font and text stack, followed by a small
+Qt Widgets program.
 Use protocol requests from real clients to prioritize additional operations.

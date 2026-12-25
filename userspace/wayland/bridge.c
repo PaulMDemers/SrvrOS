@@ -1,5 +1,6 @@
 /* Experimental single-client Wayland host. Only this process talks to deskd. */
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include <srvros/desk_log.h>
 #include <wayland-server.h>
 #include "xdg-server.h"
+#include "keyboard.h"
 
 typedef struct wl_resource Resource;
 typedef struct wl_client Client;
@@ -20,6 +22,8 @@ static struct {
     struct desk_app app;
     struct wl_display *display;
     Resource *surface, *xdg, *top, *pointer, *attachment, *frame, *submitted;
+    Resource *keyboard;
+    struct keyboard_state keys;
     struct wl_listener disconnected, destroyed;
     pid_t child;
     int private_fd, done, opened, configured, resize, entered, pressed;
@@ -44,6 +48,8 @@ int srvros_private_peer(int fd, uid_t *uid, gid_t *gid, pid_t *pid) {
     *pid = host.child;
     return 0;
 }
+
+static void keyboard_focus(int focus);
 
 static void disconnect_client(struct wl_listener *listener, void *data) {
     host.done = 1;
@@ -70,7 +76,10 @@ static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
     return r;
 }
 
-static void destroy(Client *c, Resource *r) { wl_resource_destroy(r); }
+static void destroy(Client *c, Resource *r) {
+    if (r == host.surface || r == host.top) keyboard_focus(0);
+    wl_resource_destroy(r);
+}
 
 static void detach(struct wl_listener *listener, void *data) {
     wl_list_remove(&listener->link);
@@ -154,6 +163,7 @@ static void commit(Client *c, Resource *r) {
         wl_buffer_send_release(host.attachment);
         detach(&host.destroyed, NULL);
         host.app.dirty = 1;
+        keyboard_focus(host.app.focused);
     }
     if (host.frame) {
         if (host.submitted) {
@@ -217,17 +227,93 @@ static void pointer(Client *c, Resource *r, uint32_t id) {
     create(c, id, &wl_pointer_interface, &impl, &host.pointer);
 }
 
+static void modifiers(void) {
+    wl_keyboard_send_modifiers(host.keyboard, wl_display_next_serial(host.display),
+                               host.keys.depressed, 0, host.keys.locked, 0);
+}
+
+static void keyboard_focus(int focus) {
+    if (!host.keyboard || !host.surface || !host.top || !host.image) return;
+    if (focus == host.keys.focused) return;
+    uint32_t serial = wl_display_next_serial(host.display);
+    if (focus) {
+        struct wl_array empty = {0};
+        wl_keyboard_send_enter(host.keyboard, serial, host.surface, &empty);
+        host.keys.focused = 1;
+        modifiers();
+    } else {
+        wl_keyboard_send_leave(host.keyboard, serial, host.surface);
+        keyboard_reset(&host.keys);
+    }
+}
+
+static void keyboard(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_keyboard_interface impl = {.release = destroy};
+    Resource *device = create(c, id, &wl_keyboard_interface, &impl, &host.keyboard);
+    if (!device) return;
+    /* Each client gets a private, immediately unlinked file. libwayland
+     * duplicates the descriptor while queuing the NUL-terminated map. */
+    char name[] = "/fat/tmp/keymap-XXXXXX";
+    int fd = mkostemp(name, O_CLOEXEC);
+    if (fd < 0 || unlink(name)) goto failed;
+    for (size_t offset = 0; offset < sizeof(us_keymap); ) {
+        ssize_t n = write(fd, us_keymap + offset, sizeof(us_keymap) - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) goto failed;
+        offset += n;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0) goto failed;
+    wl_keyboard_send_keymap(device, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, sizeof(us_keymap));
+    close(fd);
+    keyboard_focus(host.app.focused);
+    return;
+failed:
+    if (fd >= 0) close(fd);
+    wl_client_post_implementation_error(c, "cannot publish keyboard map");
+}
+
+static void keyboard_input(const struct desk_packet *packet) {
+    struct srv_key_event key;
+    memcpy(&key, packet->text, sizeof(key));
+    if (!host.keys.focused || key.abi_version != SRV_KEY_EVENT_VERSION ||
+        key.struct_size != sizeof(key)) return;
+    if (key.flags & SRV_KEY_CANCEL) {
+        /* Reset held keys and client-side composition after an input gap. */
+        keyboard_focus(0);
+        keyboard_focus(host.app.focused);
+        return;
+    }
+
+    unsigned code = keyboard_transition(&host.keys, &key);
+    uint32_t depressed = xkb_depressed(key.modifiers);
+    uint32_t locked = (key.modifiers & SRV_KEY_CAPS) ? 2u : 0;
+    int changed = depressed != host.keys.depressed || locked != host.keys.locked;
+    int modifier = key.usage == 0x39 || (key.usage >= 0xe0 && key.usage <= 0xe7);
+    host.keys.depressed = depressed;
+    host.keys.locked = locked;
+    /* A modifier transition is followed by its mask. For ordinary keys,
+     * resync first if the modifier changed while another app had focus. */
+    if (changed && !modifier) modifiers();
+    if (code) {
+        wl_keyboard_send_key(host.keyboard, wl_display_next_serial(host.display),
+                             (uint32_t)(key.time_us / 1000), code,
+                             key.flags & SRV_KEY_DOWN_EVENT ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                                           : WL_KEYBOARD_KEY_STATE_RELEASED);
+    }
+    if (changed && modifier) modifiers();
+}
+
 static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
     static const struct wl_compositor_interface compositor = {.create_surface = surface};
     static const struct xdg_wm_base_interface wm = {.destroy = destroy, .get_xdg_surface = role};
-    static const struct wl_seat_interface seat = {.get_pointer = pointer};
+    static const struct wl_seat_interface seat = {.get_pointer = pointer, .get_keyboard = keyboard};
     if (data == &wl_compositor_interface)
         create(c, id, data, &compositor, NULL);
     else if (data == &xdg_wm_base_interface)
         create(c, id, data, &wm, NULL);
     else {
         Resource *r = create(c, id, data, &seat, NULL);
-        if (r) wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER);
+        if (r) wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
     }
 }
 
@@ -270,6 +356,8 @@ static int desktop(void) {
             host.resize = 1;
             configure();
         } else if (p.type == DESK_POINTER) input(&p);
+        else if (p.type == DESK_FOCUS) keyboard_focus(host.app.focused);
+        else if (p.type == DESK_KEY) keyboard_input(&p);
         else if (p.type == DESK_CLOSE_REQUEST || p.type == DESK_CLOSE_ACK) {
             if (!host.close_deadline && host.top) {
                 xdg_toplevel_send_close(host.top);
