@@ -10,6 +10,32 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 receive isolation · 25 December 2026
+
+At `c5eccc465` the separate [Pro receive transport](macbookpro11-2-bcm4360-reset-trial.md#isolated-bcm4360-receive-batch)
+connects the STA queue to the kernel DMA broker. One batch has 256
+receive slots. The device sees one read-only descriptor page and 128
+write-only packet pages in the host-built VT-d image. The STA heap and
+TX rings are absent. Wi-Fi joins the original GSI 18 hold without
+programming the shared route. In a simulated live delivery the peer
+completed two interrupts and retained its own hold through teardown.
+
+`make test-pro112-rx` passed all 25 host cases, also under address
+and undefined behavior sanitizers. The two freestanding components
+linked together. The ordinary kernel linked separately without the
+transport. The Air BCM4360, Pro attach, owner, fence, isolation, peer
+hold, IRQ, PCI and DMA regressions passed, along with 336 Pro Python
+tests. All 28 Q35 kernel cases passed on the shared infrastructure.
+Q35 uses EDU hardware. The Pro receive tests use synthetic D11 registers.
+
+**No native activation.** Losing the shared route during receive left
+Command at 0x0406 in the model. The kernel retained all 129 pages and
+the claim and refused further device access. The next dependency is a
+Pro provider that can maintain isolation and recover from that state
+without trusting the lost owner. Verify the D11 address translation,
+firmware shutdown, peer coverage and independent recovery before a
+hardware trial. No physical boot, PCI change or installation.
+
 ### Kernel DMA submission and completion · 25 December 2026
 
 At `20df449fe` the [CPU0 DMA broker](macbookpro11-2-bcm4360-reset-trial.md#kernel-dma-request-ownership)

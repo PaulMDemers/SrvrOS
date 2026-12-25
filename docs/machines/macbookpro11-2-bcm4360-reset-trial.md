@@ -3332,6 +3332,68 @@ pages, route and claim. The peer completes a second transfer and MSI
 at the same IOVAs. This exercises SrvrOS teardown after a lost return.
 Apple firmware and the Pro STA path have not supplied such tickets.
 
+### Isolated BCM4360 receive batch
+
+25 December 2026. `make test-pro112-rx` builds a freestanding
+[Pro transport](../../kernel/diagnostics/pro112_rx.c) and
+[STA adapter](../../kernel/diagnostics/bcm4360_sta.c) together as
+`build/pro112-rx/transport.o`. This is a relocatable object with external
+driver and platform dependencies. It has no boot entry. Only the private
+`SRVROS_PRO112_RX` build accepts the batch transport. Other builds reject
+it and retain their existing board criteria. The Pro variant checks
+the [Ubuntu query](../../tools/fixtures/pro112-ubuntu-sta.txt) for
+106b:0134 rev 2420, core 42, PHY 11 rev 1 and radio 42069000. The
+R11 shadow product 0112 cannot substitute for the query.
+
+**Ownership.** The caller supplies the existing fenced card and RP03
+claim in requester-first order, an existing GSI 18 hold and a trusted
+[DMA provider](../../kernel/include/srvros/dma.h). The adapter binds
+their original handles and generations. A second hold joins the first
+owner's observed route. Wi-Fi uses polling with INTx disabled and MSI
+off. It never sets the shared vector, masks the line or issues an EOI.
+A pending level delivery delays release of the Wi-Fi hold. The original
+owner still controls its own hold after Wi-Fi releases its reference.
+
+**DMA exposure.** A single D11 producer update covers two ranges.
+The driver checks the original STA descriptors, then builds a separate
+descriptor page. The new addresses refer to 256 private 2 KiB slots.
+No mapping of the STA heap, original packet buffers or TX rings is
+requested. The [host test](../../tools/test_pro112_rx.c) walks the
+generated four-level legacy VT-d image and checks both boundaries,
+every packet page and the absence of a remappable interrupt entry.
+
+| Region | Device address | Device access |
+| --- | --- | --- |
+| 256 descriptors | Aligned RX ring base from the checked D11 queue | Read only, 4 KiB |
+| 256 packet slots | 0x04000000 through 0x0407ffff | Write only, 512 KiB |
+
+Both ranges receive tickets before the one producer write. Admission
+closes inside the second publication callback. There is no refill.
+A stop must clear bus mastering, confirm the reader stopped and get
+independent drain confirmation from the platform before returning either
+ticket. A short batch still requires retiring the unconsumed slots.
+After CPU sync, copy at most eight completed samples for the existing
+STA checks and scrub the packet pages before unmap. The first failed
+return, sync or unmap prevents further teardown.
+
+**Tests and limits.** The [STA harness](../../tools/test_pro112_rx_sta.c)
+calls the production posting and stop functions on synthetic PCI, D11
+and I/O APIC registers. In the live shared-line case the peer's handler
+and post-EOI callback ran twice. Vector 41 and logical IRQ 9 belong to
+that fixture. The physical shared input is GSI 18. A route change
+observed during polling prevented subsequent device access even after
+restoring the route. Command remained 0x0406 in this case. SrvrOS kept
+the claim, input hold and all 129 pinned pages. Quarantine alone cannot
+stop a bus master.
+
+The real owner must establish firmware retirement and continuous
+isolation on the include-all unit, protect peers, verify the PCIe
+address produced by D11's high word 0x80000000 and establish recovery
+if the host stalls. The test provider builds unpublished tables in RAM.
+No radio, vendor attachment, physical table installation or over-the-air
+receive has been tested by these cases. The existing stop-before-store
+diagnostic remains unchanged.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest
