@@ -37,7 +37,7 @@ def check_retirements(output, expected=3):
         raise RuntimeError('Missing compositor retirement or clean process exit')
 
 
-def compile_guests(tmp):
+def compile_guests(tmp, qt=False):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
@@ -47,8 +47,9 @@ def compile_guests(tmp):
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
+        flags = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt and name == 'bridge' else []
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
-                        '-c', ROOT / src, '-o', obj], check=True)
+                        *flags, '-c', ROOT / src, '-o', obj], check=True)
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
@@ -127,8 +128,10 @@ def check_qt_frame(name):
         if (sum(heading.histogram()[:100]) < 1200 or sum(button.histogram()[:100]) < 80
                 or sum(field.histogram()[250:]) < 4000):
             raise RuntimeError(f'Missing Qt widgets in {name}')
-        # Exclude the pointer, controls and native window shadow.
-        return gray.crop((48, 75, 220, 95)).tobytes()
+        # Keep the pointer and blinking insertion caret outside the samples.
+        title = gray.crop((48, 75, 220, 95))
+        text = gray.crop((80, 266, 226, 291))
+        return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
 def disk(tmp, qt=False):
@@ -156,7 +159,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp)
+        compile_guests(tmp, args.qt)
         disk(tmp, args.qt)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
@@ -336,21 +339,34 @@ def main():
                     wait(b'deskd: opened pid=')
                     wait(b'wayland: eight frames submitted')
                     shot('qt-widgets')
-                    title = check_qt_frame('qt-widgets')
+                    initial = check_qt_frame('qt-widgets')
+
+                    def greeting(name, expected, previous):
+                        # Check the actual xdg_toplevel title, then wait for
+                        # the desktop to present the matching frame.
+                        wait(b'wayland-test: title=[' + expected + b']', 8)
+                        deadline = time.monotonic() + 8
+                        while time.monotonic() < deadline:
+                            shot(name)
+                            current = check_qt_frame(name)
+                            # Require a repaint in the title, heading and line edit.
+                            if all(sum(a != b for a, b in zip(old, new)) >= 100
+                                   for old, new in zip(previous, current)):
+                                return current
+                        raise RuntimeError(f'Missing Qt greeting repaint in {name}')
+
+                    # Exercise the guest's Wayland keymap, not host text injection.
+                    for code in ('shift-q', 't', 'spc', 'caps_lock', 'w', 'caps_lock',
+                                 'i', 'd', 'g', 'e', 't', 'x', 'backspace', 's', 'shift-1', 'ret'):
+                        key(code)
+                    typed = greeting('qt-typed', b'Hello, Qt Widgets!', initial)
+                    key('ctrl-a')
+                    key('backspace')
                     # Initial desktop pointer is at (24, 56).
                     qmp.mouse(156, 274)
                     qmp.mouse(0, 0, 1)
                     qmp.mouse(0, 0, 0)
-                    # The native title update travels through the Qt event
-                    # thread and bridge before the compositor presents it.
-                    deadline = time.monotonic() + 8
-                    while time.monotonic() < deadline:
-                        shot('qt-clicked')
-                        changed = check_qt_frame('qt-clicked')
-                        if sum(a != b for a, b in zip(title, changed)) >= 100:
-                            break
-                    else:
-                        raise RuntimeError('Say hello did not change the native window title')
+                    greeting('qt-clicked', b'Hello, SrvrOS', typed)
                     key('meta_l-w')
                     wait(b'wayland: child reaped status=0')
                     wait(b'deskd: child-exit')

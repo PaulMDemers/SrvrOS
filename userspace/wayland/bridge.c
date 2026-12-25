@@ -218,6 +218,9 @@ static void surface(Client *c, Resource *r, uint32_t id) {
 static void title(Client *c, Resource *r, const char *value) {
     snprintf(host.title, sizeof(host.title), "%s", value);
     if (host.app.server) desk_app_title(&host.app, host.title);
+#ifdef SRVROS_WAYLAND_TEST_TITLES
+    desk_log("wayland-test: title=[%s]\n", host.title);
+#endif
 }
 
 static void app_id(Client *c, Resource *r, const char *value) {
