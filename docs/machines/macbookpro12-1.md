@@ -7029,3 +7029,51 @@ without assuming child order or Air topology. No invocation of Apple
 methods, binding changes, hardware writes, new ownership grants,
 production scheduling or device timing changes. Keep Ubuntu, Home
 and recovery available and retain the photo stop on failure.
+
+#### 2026-12-25 · CoreEG2 and panel trial preparation
+
+Diagnostic commit `2996d19c5` builds release `f2dc3892a15e3f4d`.
+The observer checks the Broadwell PCI client and CoreEG2 output
+provider IDs from the preceding boot. On the GPU handle it reads the
+open records for `53cfeb0d-9b9e-4d0a-90b6-024a79906a58`. The sole
+BY_DRIVER client must have a matching DriverBinding handle and name
+the same loaded image as all three non-console GOP methods. The
+observer never obtains the private interface or calls Apple methods.
+
+The active output must match one complete ConOut instance. Exactly
+one EG2 child path must lie strictly between the GPU and this output.
+Both passes must agree on client records, handles, paths, selection
+and the observed backlight and connector protocol flags. The report
+includes whether the child agent is the same as the driver. Child
+indices are local to the boot. Interface presence alone cannot identify
+a connector's driver. This check grants no control of the device and
+provides no exclusion after EFI exit.
+
+Host tests rejected incorrect binding handles and images, competing
+drivers, ambiguous paths and late changes. Prior reports still
+decoded and 21 mutated records failed validation. OVMF used a
+synthetic two-child topology. Both passes selected the second child
+and second ConOut instance with zero grants. The three USB reports
+agreed. Only the physical trial can establish the Pro's actual route.
+
+The first recovery rehearsal was interrupted. A fresh VM run confirmed
+the exact staged observer refused a foreign GPU, a missing observer
+stayed stopped and injected GOP drift left a photographable error.
+Each failure cleared the one-shot. A manual VM restart reached the
+default loader. The staged kernel also halted on direct entry. A local
+slot copy passed install, restoration and three injected write failures,
+and rejected an extra file. The dry run projected 33.08 MiB free on the
+EFI partition.
+
+The trial is staged locally, uninstalled, in
+`hardware-macbookpro12-1/efi-panel-2dd39b6a8`. With AC and USB
+attached, lid open and only the internal display connected, run
+`sudo python3 -I launch.py --run` there. Allow GOP TRACE to run
+automatically. Photograph any stopped screen before restarting
+manually. On success let the machine return to Ubuntu automatically.
+
+After return run `python3 -IB collect.py`, `python3 -IB verify-return.py`
+and `python3 -IB compare-linux.py --after` in order. Preserve any
+incomplete collection and check the installed state with
+`python3 -IB check-installed.py`. Review the private driver, selected
+child and interface flags alongside the previous provider roles.
