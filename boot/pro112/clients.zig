@@ -55,6 +55,19 @@ const Stage = enum(u32) {
     clients_after = 12,
     compare = 13,
 };
+// Refusal evidence only. Bit 0 selects zero opens, bit 1 our own agent.
+// These groups cannot populate the accepted client or ownership report.
+const Group = extern struct {
+    entries: u32 = 0,
+    first: u32 = 0,
+    classes: u32 = 0,
+    unclassified: u32 = 0,
+    modes: u32 = 0,
+    anonymous: u32 = 0,
+    managing: u32 = 0,
+    parent: u32 = 0,
+    targets: u32 = 0,
+};
 pub const Trace = extern struct {
     stage: Stage = .inventory,
     reason: u32 = 0,
@@ -64,6 +77,7 @@ pub const Trace = extern struct {
     known: u32 = 0,
     opened: u32 = 0,
     closed: u32 = 0,
+    groups: [4]Group = @splat(.{}),
 
     fn enter(self: *Trace, stage: Stage) void {
         self.stage = stage;
@@ -102,6 +116,7 @@ pub const Trace = extern struct {
             error.Link => 20,
             error.Identity => 21,
             error.Overflow => 22,
+            error.ChildClients => 23,
             else => 255,
         };
         return .{};
@@ -145,15 +160,19 @@ fn summarize(entries: []const Entry, self: Handle) !Counts {
     var result: Counts = .{ .present = 1, .entries = @intCast(entries.len) };
     for (entries) |e| {
         if (e.agent_handle == self or e.open_count == 0) return error.UnexpectedClient;
-        switch (e.attributes) {
-            .by_driver, .by_driver_exclusive, .exclusive, .by_child_controller => if (e.agent_handle == null) return error.NoAgent,
-            .get_protocol, .by_handle_protocol, .test_protocol => {},
-            else => return error.Mode,
-        }
+        try validateMode(e);
         result.modes |= @intFromEnum(e.attributes);
         result.opens = try std.math.add(u32, result.opens, e.open_count);
     }
     return result;
+}
+
+fn validateMode(e: Entry) !void {
+    switch (e.attributes) {
+        .by_driver, .by_driver_exclusive, .exclusive, .by_child_controller => if (e.agent_handle == null) return error.NoAgent,
+        .get_protocol, .by_handle_protocol, .test_protocol => {},
+        else => return error.Mode,
+    }
 }
 
 fn compare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
@@ -290,33 +309,59 @@ fn classMask(id: efi.Guid) u32 {
     return 0;
 }
 
-fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry) !Child {
-    if (a.count == 0 or a.count != b.count) return error.Drift;
-    var result: Child = .{ .protocols = @intCast(a.count), .entries = @intCast(a.used()) };
-    var start: usize = 0;
-    for (a.ids[0..a.count], 0..) |id, i| {
-        const end = a.ends[i];
-        if (!id.eql(b.ids[i]) or end != b.ends[i]) return error.Drift;
-        const row = try compare(a.entries[start..end], b.entries[start..end], self);
-        result.opens = try std.math.add(u32, result.opens, row.opens);
-        result.modes |= row.modes;
-        result.known |= classMask(id);
-        start = end;
-    }
-    for (a.entries[0..a.used()]) |e| {
-        if (!manages(e)) continue;
-        result.managing += 1;
-        if (e.agent_handle != parent_agent) result.other += 1;
-        for (devices) |s| {
-            for (entries[s.first..][0..s.count]) |peer| {
-                if (manages(peer) and peer.agent_handle == e.agent_handle) break;
-            } else continue;
-            for (selected, 0..) |rid, bit| {
-                if (s.rid == rid) result.targets |= @as(u32, 1) << @intCast(bit);
-            }
+fn managementTargets(e: Entry, devices: []const Snapshot, entries: []const Entry) u32 {
+    var targets: u32 = 0;
+    for (devices) |s| {
+        for (entries[s.first..][0..s.count]) |peer| {
+            if (manages(peer) and peer.agent_handle == e.agent_handle) break;
+        } else continue;
+        for (selected, 0..) |rid, bit| {
+            if (rid == s.rid) targets |= @as(u32, 1) << @intCast(bit);
         }
     }
-    return result;
+    return targets;
+}
+
+fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry, trace: *Trace) !Child {
+    // A suspect entry must never hide drift in a later protocol. Compare
+    // all boundaries and records before deriving any diagnostic groups.
+    if (a.count == 0 or a.count != b.count) return error.Drift;
+    for (a.ids[0..a.count], 0..) |id, i| {
+        if (!id.eql(b.ids[i]) or a.ends[i] != b.ends[i]) return error.Drift;
+    }
+    for (a.entries[0..a.used()], b.entries[0..b.used()]) |left, right| {
+        if (!std.meta.eql(left, right)) return error.Drift;
+    }
+    var groups: [4]Group = @splat(.{});
+    var start: usize = 0;
+    var known: u32 = 0;
+    for (a.ids[0..a.count], 0..) |id, i| {
+        const mask = classMask(id);
+        known |= mask;
+        for (a.entries[start..a.ends[i]]) |e| {
+            try validateMode(e);
+            const which = @as(usize, @intFromBool(e.open_count == 0)) + 2 * @as(usize, @intFromBool(e.agent_handle == self));
+            const g = &groups[which];
+            if (g.entries == 0) g.first = @intCast(i + 1);
+            g.entries += 1;
+            g.classes |= mask;
+            if (mask == 0) g.unclassified += 1;
+            g.modes |= @intFromEnum(e.attributes);
+            if (e.agent_handle == null) g.anonymous += 1;
+            if (!manages(e)) continue;
+            g.managing += 1;
+            if (e.agent_handle == parent_agent) g.parent += 1;
+            g.targets |= managementTargets(e, devices, entries);
+        }
+        start = a.ends[i];
+    }
+    const ordinary = groups[0];
+    if (ordinary.entries != a.used()) {
+        trace.groups = groups;
+        return error.ChildClients;
+    }
+    const row = try summarize(a.entries[0..a.used()], self);
+    return .{ .protocols = @intCast(a.count), .known = known, .entries = row.entries, .opens = row.opens, .modes = row.modes, .managing = ordinary.managing, .other = ordinary.managing - ordinary.parent, .targets = ordinary.targets };
 }
 
 fn closeAll(bs: *Services, comptime Pci: type, trace: *Trace) void {
@@ -405,7 +450,7 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
     if (child) |link| {
         try child_after.read(bs, link.controller_handle.?, Pci.guid, trace, true);
         trace.enter(.compare);
-        report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries);
+        report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries, trace);
     }
     report.checked = @intCast(handles.len);
     report.released = trace.closed;
@@ -492,16 +537,17 @@ test "child inventory preserves protocol boundaries and matches management agent
     try std.testing.expectError(error.Duplicate, a.add(watchdog, 3));
     try std.testing.expectError(error.Limit, a.add(iommu, 260));
     var b = a;
-    const result = try childReport(&a, &b, me, parent, &devs, &peers);
+    var trace: Trace = .{};
+    const result = try childReport(&a, &b, me, parent, &devs, &peers, &trace);
     try std.testing.expectEqual(Child{ .protocols = 3, .known = 3, .entries = 3, .opens = 6, .modes = 18, .managing = 2, .other = 1, .targets = 9 }, result);
     b.entries[0].agent_handle = other;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
     b = a;
     b.ends[0] = 1;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
     b = a;
     b.ids[2] = iommu;
-    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers));
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devs, &peers, &trace));
 }
 
 test "child protocol query frees firmware lists and accepts an unopened interface" {
@@ -582,4 +628,40 @@ test "PCI cleanup tries all handles and preserves a failed child query" {
     _ = trace.failed(error.Information);
     try std.testing.expectEqual(@as(usize, 3), Fake.attempts);
     try std.testing.expectEqual(Trace{ .stage = .clients_before, .index = 2, .status = 14, .reason = 4, .opened = 3, .closed = 2 }, trace);
+}
+
+test "complete child comparison separates zero counts, own agent and overlap without granting ownership" {
+    const me: Handle = @ptrFromInt(0x1000);
+    const parent: Handle = @ptrFromInt(0x2000);
+    const other: Handle = @ptrFromInt(0x3000);
+    const devices = [_]Snapshot{
+        .{ .handle = @ptrFromInt(0x4000), .rid = 0x200, .first = 0, .count = 1 },
+        .{ .handle = @ptrFromInt(0x5000), .rid = 0xa0, .first = 1, .count = 1 },
+    };
+    const pci = [_]Entry{
+        .{ .agent_handle = parent, .controller_handle = null, .attributes = .by_driver, .open_count = 1 },
+        .{ .agent_handle = other, .controller_handle = null, .attributes = .by_driver, .open_count = 1 },
+    };
+    var a: ChildSnapshot = .{};
+    a.entries[0] = pci[0];
+    a.entries[0].open_count = 0;
+    a.entries[1] = pci[1];
+    a.entries[2] = .{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    a.entries[3] = a.entries[2];
+    a.entries[3].open_count = 0;
+    try a.add(efi.protocol.SimpleNetwork.guid, 2);
+    try a.add(watchdog, 4);
+    var b = a;
+    var trace: Trace = .{ .stage = .compare };
+    b.entries[3].controller_handle = parent;
+    try std.testing.expectError(error.Drift, childReport(&a, &b, me, parent, &devices, &pci, &trace));
+    try std.testing.expectEqual(Trace{ .stage = .compare }, trace);
+    b = a;
+    try std.testing.expectError(error.ChildClients, childReport(&a, &b, me, parent, &devices, &pci, &trace));
+    try std.testing.expectEqual(Report{}, trace.failed(error.ChildClients));
+    try std.testing.expectEqual(@as(u32, 23), trace.reason);
+    try std.testing.expectEqual(Group{ .entries = 1, .first = 1, .classes = 2, .modes = 16, .managing = 1, .targets = 8 }, trace.groups[0]);
+    try std.testing.expectEqual(Group{ .entries = 1, .first = 1, .classes = 2, .modes = 16, .managing = 1, .parent = 1, .targets = 1 }, trace.groups[1]);
+    try std.testing.expectEqual(Group{ .entries = 1, .first = 2, .unclassified = 1, .modes = 2 }, trace.groups[2]);
+    try std.testing.expectEqual(trace.groups[2], trace.groups[3]);
 }

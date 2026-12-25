@@ -43,6 +43,9 @@ static uint64_t loader_release(void) {
 #include "pro112_efi_read.h"
 struct config_entry { uint64_t guid_lo, guid_hi, address; };
 #ifdef SRVROS_PRO112_EFICLIENTS
+struct client_group {
+    uint32_t entries, first, classes, unclassified, modes, anonymous, managing, parent, targets;
+};
 struct clients { uint32_t present,entries,opens,modes; };
 static const uint16_t sources[]={0x200,0xe2,0xfb,0xa0,0x400,0xe4};
 #endif
@@ -55,15 +58,49 @@ struct record {
     uint32_t drivers,children,linked,pci_children,shared,targets;
     uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
     uint32_t stage,reason,status,index,listed,classes,opened,closed;
+    struct client_group groups[4];
 #elif defined(SRVROS_PRO112_EFILOG)
     uint32_t selector[3], words[2][4], complete;
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000006ull
-_Static_assert(sizeof(struct record)==272 && offsetof(struct record,rows)==88 &&
+#define PCI_MAGIC 0x112bc43600000007ull
+_Static_assert(sizeof(struct record)==416 && offsetof(struct record,groups)==272 && offsetof(struct record,rows)==88 &&
                offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208 &&
                offsetof(struct record,stage)==240, "EFI PCI client ABI");
+
+/* Groups exist only for a complete comparison that refused child clients.
+ * They carry no pointers and cannot be used as a successful report. */
+static bool valid_groups(const struct record *r) {
+    const struct client_group empty={0};
+    unsigned total=0;
+    for (unsigned i=0;i<4;i++) {
+        const struct client_group *g=&r->groups[i];
+        if (!g->entries) {
+            if (!same(&empty,g,sizeof(empty))) return false;
+            continue;
+        }
+        unsigned n=g->entries, modes=g->modes;
+        unsigned min_managers=(unsigned)__builtin_popcount(modes&56)-((modes&48)==48);
+        if (r->reason!=23 || n>256 || !g->first || g->first>r->listed ||
+            (g->classes&~r->classes) || g->unclassified>n ||
+            (!!g->classes!=(n>g->unclassified)) ||
+            (unsigned)__builtin_popcount(g->classes)>n-g->unclassified ||
+            (g->unclassified && (unsigned)__builtin_popcount(r->classes)==r->listed) ||
+            (modes&~63u) || (!!(modes&56)!=!!g->managing) ||
+            g->managing<min_managers || g->managing>n ||
+            (!!(modes&7)!=(n>g->managing)) ||
+            (unsigned)__builtin_popcount(modes&7)>n-g->managing ||
+            g->anonymous>n-g->managing || g->parent>g->managing ||
+            (g->targets&~63u) || (g->targets && !g->managing) ||
+            (g->parent && !(g->targets&1)) ||
+            ((i&2) && (g->anonymous || g->parent || g->targets))) return false;
+        total+=n;
+    }
+    return r->reason!=23 || (r->stage==13 && !r->index && !r->status && r->valid &&
+        r->opened && r->opened==r->closed && total>r->groups[0].entries &&
+        total<=256 && total<=128*r->listed);
+}
 #elif defined(SRVROS_PRO112_EFILOG)
 #define PCI_MAGIC 0x112bc43600000002ull
 _Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
@@ -110,10 +147,10 @@ static unsigned inspect(struct record *out) {
      * release and bounds. Partial reports can never enter the client path. */
     if (out->stage>13 || out->status>65535 || out->index>128 || out->listed>64 ||
         (out->classes&~255u) || (unsigned)__builtin_popcount(out->classes)>out->listed ||
-        out->opened>128 || out->closed>out->opened) return 14;
+        out->opened>128 || out->closed>out->opened || !valid_groups(out)) return 14;
     if (out->stage) {
         const struct record zero={0};
-        if (!out->reason || (out->reason>22 && out->reason!=255) ||
+        if (!out->reason || (out->reason>23 && out->reason!=255) ||
             !same(&zero.checked,&out->checked,offsetof(struct record,stage)-offsetof(struct record,checked)))
             return 14;
         return 9;
@@ -196,6 +233,15 @@ void pro112_efipci_report(void) {
             console_printf("pro112-efifault: stage=%u reason=%u status=%u index=%u listed=%u classes=%u opened=%u closed=%u\n",
                 (uint64_t)r.stage,(uint64_t)r.reason,(uint64_t)r.status,(uint64_t)r.index,
                 (uint64_t)r.listed,(uint64_t)r.classes,(uint64_t)r.opened,(uint64_t)r.closed);
+        if (error==9 && r.reason==23) {
+            for (unsigned i=0;i<4;i++) {
+                const struct client_group *g=&r.groups[i];
+                console_printf("pro112-efigroup: flags=%u entries=%u first=%u classes=%u unknown=%u modes=%u anonymous=%u managing=%u parent=%u targets=%u\n",
+                    (uint64_t)i,(uint64_t)g->entries,(uint64_t)g->first,(uint64_t)g->classes,
+                    (uint64_t)g->unclassified,(uint64_t)g->modes,(uint64_t)g->anonymous,
+                    (uint64_t)g->managing,(uint64_t)g->parent,(uint64_t)g->targets);
+            }
+        }
 #endif
         return;
     }

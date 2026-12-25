@@ -56,7 +56,7 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     else:
         for log in (boot, final):
             require(eficlients or "pro112-logdisk:" not in log, "unexpected direct workspace")
-            require("pro112-efifault:" not in log and
+            require("pro112-efifault:" not in log and "pro112-efigroup:" not in log and
                     (eficlients or not any(k in log for k in ("pro112-efilinks:", "pro112-efichild:", "pro112-efistage:"))) and
                     ("pro112-eficlients:" in log) == eficlients and
                     (not fwmap or ("pro112-efipci:" in log) == eficlients), "wrong EFI client profile")

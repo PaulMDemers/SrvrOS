@@ -2718,6 +2718,51 @@ No result here establishes exclusive firmware ownership, continuous
 DMA or interrupt isolation, completed read and write drains or a reset
 independent of a stalled wireless module. Keep attachment disabled.
 
+### Matched EFI comparison refusal · 24 December 2026
+
+Release `d86541e5c3d2dc9b` produced one session. Live collection and
+archived replay agreed on four files, a verified exit snapshot and
+29 of 33 markers. Both logs recorded stage 13, reason 6, status 0,
+18 protocols, class mask 11 and 25 opens and closes. The helper got
+through both protocol queries and PCI cleanup. The protocol list
+includes Device Path, Simple Network and Managed Network Service
+Binding. The comparison encountered its own agent or a zero open
+count. Version 6 stopped at the first such entry. It cannot establish
+which condition fired or whether later entries matched.
+
+The matching photograph showed 8,269 events and 8,144 doorbells.
+The final 325 requests completed. Six samples over 50,967 µs showed
+the halt with EINT, IP and IE clear. The one PCI write changed Command
+from 6 to 2. Six checks over 56,457 µs left 28 stable pages, 128
+pinned and zero released. CPU 0 showed SMI count 13, delta 0 at
+3,609,212 µs. The first Ubuntu boot matched the return service, PCI
+state, peer paths and boot default. All 524 earlier files survived.
+
+Version 7 compares the entire list, protocol boundaries and each
+client record before classification. A stable comparison with suspect
+clients and valid modes yields stage 13, reason 23. The normal report
+stays empty. Four `pro112-efigroup:` rows follow the fault in both
+snapshots. The 416-byte mirrored record contains no handle values.
+
+| Flags | Open count | Agent |
+| --- | --- | --- |
+| 0 | Positive | Other or absent |
+| 1 | Zero | Other or absent |
+| 2 | Positive | Observer |
+| 3 | Zero | Observer |
+
+Each group reports its entry count, first protocol ordinal (one-based),
+known class mask, unclassified entry count, mode mask, absent agents,
+management entries, management entries from the parent driver agent
+and the mask of PCI functions managed by those agents. The class and
+target bit assignments match the original child report. Empty groups
+must be all zero. Use the refusal replay to check both copies. Changes,
+invalid modes and missing management agents remain separate failures.
+Never close another agent's references, treat a zero count as proof of
+release or accept the groups in place of the 33 success markers.
+Exclusive ownership, continuous isolation, outstanding DMA retirement
+and a recovery path independent of the wireless device remain required.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

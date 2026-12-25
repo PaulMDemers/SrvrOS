@@ -30,7 +30,10 @@ STAGES = ("", "inventory", "PCI clients before", "open and locate PCI", "agent r
 REASONS = ("", "no PCI", "limit", "provider count", "open protocol information", "no buffer",
            "unexpected client", "missing agent", "open mode", "drift", "missing child", "self child",
            "duplicate", "protocols per handle", "missing GUID", "PCI child", "route", "child topology",
-           "close", "PCI read", "link", "identity", "overflow")
+           "close", "PCI read", "link", "identity", "overflow", "unexpected child clients")
+GROUP = "pro112-efigroup:"
+GROUP_ROW = re.compile(GROUP + "".join(f" {k}=(0|[1-9][0-9]{{0,2}})" for k in
+                                       "flags entries first classes unknown modes anonymous managing parent targets".split()))
 FAULT_ROW = re.compile(FAULT + "".join(f" {k}=(0|[1-9][0-9]{{0,4}})" for k in
                                        "stage reason status index listed classes opened closed".split()))
 CLASSES = ("DevicePath", "SimpleNetwork", "ManagedNetwork", "ManagedNetworkServiceBinding",
@@ -49,7 +52,7 @@ ROW = re.compile(PREFIX + r" rid=([0-9]{1,5}) present=([01]) entries=([0-9]{1,3}
 
 def extract(log):
     lines = log.splitlines()
-    require(FAULT not in log, "refused EFI inventory")
+    require(FAULT not in log and GROUP not in log, "refused EFI inventory")
     indices = [i for i, line in enumerate(lines) if any(k in line for k in
                (PREFIX, LINKS, CHILD, TRACE, "pro112-efipci:"))]
     require(len(indices) in (8, 9, 10, 11) and indices[-1]-indices[0] == len(indices)-1, "incomplete or split EFI client inventory")
@@ -168,13 +171,40 @@ def receipts(boot, final, observation):
     return report
 
 
+def refused_groups(rows, count, known):
+    """Decode only stable, wholly compared child records that failed policy."""
+    require(len(rows) == 4, "missing EFI refusal groups")
+    groups = []
+    for i, row in enumerate(rows):
+        match = GROUP_ROW.fullmatch(row)
+        require(match, "malformed EFI refusal group")
+        flags, n, first, bits, unknown, modes, anonymous, managing, parent, targets = map(int, match.groups())
+        require(flags == i and n <= 256 and first <= count and bool(first) == bool(n) and
+                not bits & ~known and unknown <= n and bool(bits) == (n > unknown) and
+                bits.bit_count() <= n-unknown and (not unknown or known.bit_count() < count) and
+                modes < 64 and bool(modes & 56) == bool(managing) and
+                (modes & 56).bit_count() - int(modes & 48 == 48) <= managing <= n and
+                bool(modes & 7) == (n > managing) and (modes & 7).bit_count() <= n-managing and
+                anonymous <= n-managing and parent <= managing and targets < 64 and
+                (not targets or managing) and (not parent or targets & 1) and
+                (not flags & 2 or not (anonymous or parent or targets)), "inconsistent EFI refusal group")
+        groups.append(dict(zero_opens=bool(i & 1), observer_agent=bool(i & 2), entries=n,
+                           first_protocol=first, classes=[k for j, k in enumerate(CLASSES) if bits & (1 << j)],
+                           unclassified_entries=unknown, modes=modes, anonymous_entries=anonymous,
+                           management_entries=managing, parent_agent_entries=parent,
+                           shared_targets=[k for j, k in enumerate(TARGETS) if targets & (1 << j)]))
+    total = sum(g["entries"] for g in groups)
+    require(groups[0]["entries"] < total <= min(256, count*128), "missing or excess refused clients")
+    return groups
+
+
 def refusal(boot, final):
     """Only for reviewing the USB evidence of a rejected client inventory."""
     result = dict(rejected=9, inventory_verified=False, disconnect_authorized=False,
                   native_takeover_authorized=False)
     for phase, log in enumerate((boot, final)):
         rows = [s for s in log.splitlines() if "pro112-efi" in s]
-        require(len(rows) in (1, 2) and rows[0] == "pro112-efipci: rejected=9" and DISK in log and
+        require(len(rows) in (1, 2, 6) and rows[0] == "pro112-efipci: rejected=9" and DISK in log and
                 "\n".join(rows) in log and log.index(rows[-1]) < log.find(fw.PREFIX+" phase=0 "),
                 "wrong EFI refusal profile")
         if not phase:
@@ -192,6 +222,11 @@ def refusal(boot, final):
             (not count or stage >= 5) and closed <= opened <= 128 and
             (not opened or stage >= 3) and (stage <= 8 or closed == opened) and
             (stage != 8 or closed < opened), "invalid EFI failure counts")
+    if reason == 23:
+        require(stage == 13 and opened and count, "wrong EFI refusal stage")
+        result["child_groups"] = refused_groups(rows[2:], count, bits)
+    else:
+        require(len(rows) == 2, "unexpected EFI refusal groups")
     if stage in (2, 3, 10):
         require(1 <= index <= 128, "invalid PCI failure index")
     elif stage in (5, 11):

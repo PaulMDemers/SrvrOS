@@ -64,6 +64,35 @@ class Clients(unittest.TestCase):
             with self.subTest(dst=dst), self.assertRaises(ValueError):
                 clients.receipts(altered, altered, OBS)
 
+    def test_refused_groups_require_all_rows_and_never_enter_inventory(self):
+        head = ("pro112-efipci: rejected=9\n"
+                "pro112-efifault: stage=13 reason=23 status=0 index=0 listed=18 classes=11 opened=25 closed=25\n")
+        tail = "pro112-fwmap: phase=0 cpu=0 smi=13 us=50703\npro112-logdisk: port=5 slot=1 ready=1"
+        rows = [f"{clients.GROUP} flags={i} entries=1 first=1 classes=2 unknown=0 modes=16 "
+                f"anonymous=0 managing=1 parent={int(i == 1)} targets={target}\n"
+                for i, target in enumerate((8, 1, 0, 0))]
+        log = head+"".join(rows)+tail
+        result = clients.refusal(log, log)
+        groups = result["child_groups"]
+        self.assertFalse(result["inventory_verified"] or result["native_takeover_authorized"])
+        self.assertEqual(groups[0]["shared_targets"], [clients.USB])
+        self.assertEqual(groups[1]["shared_targets"], [clients.CARD])
+        self.assertTrue(groups[2]["observer_agent"] and not groups[2]["zero_opens"])
+        self.assertTrue(groups[3]["observer_agent"] and groups[3]["zero_opens"])
+        with self.assertRaises(ValueError):
+            clients.refusal(log, log.replace("targets=8", "targets=16"))
+        for src, dst in [(rows[1], ""), (rows[2], rows[1]), ("reason=23", "reason=6"),
+                         ("stage=13", "stage=12"), ("first=1", "first=19"), ("entries=1", "entries=65"),
+                         ("classes=2", "classes=4"), ("unknown=0", "unknown=1"),
+                         ("managing=1", "managing=0"), ("targets=0", "targets=1"),
+                         ("targets=1", "targets=0"), ("anonymous=0", "anonymous=1"),
+                         ("modes=16", "modes=2"), ("closed=25", "closed=24")]:
+            bad = log.replace(src, dst)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.refusal(bad, bad)
+        with self.assertRaises(ValueError):
+            clients.extract(trace_log()+rows[0])
+
     def test_rejected_child_query_cannot_verify_inventory(self):
         early = "pro112-efipci: rejected=9\n"
         late = "pro112-fwmap: phase=0 cpu=0 smi=13 us=50703\npro112-logdisk: port=5 slot=1 ready=1"
