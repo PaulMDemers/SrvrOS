@@ -22,13 +22,21 @@ Ubuntu boot. A further reboot preceded collection. The current Ubuntu
 PCI state matches the baseline. No unique return or child information
 can be inferred.
 
-Next on main through #750, preserve the first EFI observer error and
-the operation that failed. Scope is the private Pro11,2 helper, mirrored
-record, import and offline checks. Validate before exposing any counts.
-Never substitute a partial inventory for a successful one. Keep the
-direct USB diagnostic, known-good fallback and Ubuntu default. Require
-one supervised boot, both VM cases first and immediate collection on
-return. No new device writes, firmware disconnect or attachment.
+The [failure diagnostic](macbookpro11-2-bcm4360-reset-trial.md#efi-client-rejection-and-failure-diagnostics--24-december-2026)
+in `e262c9798` through #751 preserves the first EFI error, operation,
+query status and cleanup counts. Release `d86541e5c3d2dc9b` passed both
+Retina VM cases with seven PCI references opened and closed in each.
+Q35 has no Mac WLAN child. A simulated failed child query and a failed
+close preserved the original error. Both installed images matched
+their archives. The new candidate is staged and unarmed.
+
+Next, run one supervised warm boot with the direct workspace. Photograph
+each terminal result and collect on the first Ubuntu return. Require
+one session, four files, 33 markers and a matched photo. Preserve any
+failure separately. Keep the existing fences, fallback and Ubuntu
+default. No firmware disconnect, new device writes, remapper changes
+or Wi-Fi attachment. Continuous isolation, read and write drain
+completion and independent recovery remain open.
 
 ### Direct workspace shutdown verified · 24 December 2026
 
