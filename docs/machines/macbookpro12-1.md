@@ -6418,3 +6418,33 @@ USB checkpoints and one-shot return. Compare segment-zero PCI functions
 and identities on the same boot. No GOP inspection, route attribution,
 disconnects, GPU operations beyond the inherited read-only fingerprint,
 storage driver changes, remapper changes or hardware grants.
+
+#### Dedicated PCI comparison rehearsal · 2026-12-24
+
+Candidate `e8a438e8a7b1d305` from `663c06f27` is staged locally in
+`hardware-macbookpro12-1/efi-pci-79fbfa5f0`. The separate EFI producer
+keeps the checked PCI locations, identity and class reads, client census,
+GOP handle count and handle list recheck. It omits the optional image
+enumeration, path parsing, GOP method reads and driver binding inspection.
+The kernel requires a distinct PCI-only tag and an empty attribution
+payload. Unreadable PCI identities remain unknown. The cause of the
+previous missing log remains open.
+
+`make test-pro121-agents test-pro121-efi-import check-docs` and
+`make vm-pro121-pci` passed. All nine guest addresses, IDs and classes
+agreed across EFI and kernel in three checkpoints. Missing handoff and
+USB controls refused as expected. The decoder rejected a PCI-only receipt
+as a full survey and rejected both older route profiles as PCI-only.
+The exact GRUB VM selected PCI CHECK once, refused foreign hardware and
+returned to default. Direct kernel entry reached the expected halt.
+Temporary copies restored correctly after each injected write failure.
+The dry run checked the old diagnostic archive, standard images and all
+557 USB files. Two Ubuntu reads yielded 26 stable PCI identities.
+
+The launcher reuses only the archived diagnostic slot and keeps at least
+33.03 MiB projected free on the EFI volume. No installation or selection
+yet. From the candidate directory run `sudo python3 -I launch.py --run`
+and let PCI CHECK run automatically. On return run `python3 -IB collect.py`,
+`python3 -IB verify-return.py` and `python3 -IB compare-linux.py --after`.
+Only a matched receipt can identify the address difference. Both graphics
+providers and post-exit ownership remain unverified.
