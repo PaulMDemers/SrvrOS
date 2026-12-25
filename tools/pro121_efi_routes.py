@@ -48,7 +48,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-exit-profile:', 'pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -105,7 +105,7 @@ def decode(log, agents, vm):
             device['id_read_failed'] = failed
         version = marker.pop('version')
         panel_mode = int(version >= 4)
-        check(version in (1, 2, 3, 4, 5) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
+        check(version in (1, 2, 3, 4, 5, 6) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
         if version >= 4:
@@ -214,7 +214,7 @@ def decode(log, agents, vm):
                   and images[eg2['gpu']]['air_reference'] == 'Broadwell EG2'
                   and images[eg2['core']]['air_reference'] == 'Core EG2', 'unexpected Pro display stack')
         profile.update(eg2=eg2, panel=panel)
-        if version == 5:
+        if version >= 5:
             c = row('connector', 'entries drivers children output_child output_same_agent '
                     'child_binding child_image driver_image same_private same_child grants')
             check(panel['connector'] == 1 and c['drivers'] == 1 and c['children'] < c['entries'] <= 128
@@ -228,6 +228,19 @@ def decode(log, agents, vm):
                   and (not eg2['same_agent'] or c['child_binding'] and c['child_image'] == eg2['core']),
                   'inconsistent connector bindings')
             profile['connector'] = c
+        if version == 6:
+            f = row('exit-profile', 'platform panel_gate aux_gate event_set suppressed stops passes grants')
+            gates = {0: (1, 0), 0x162b0000: (1, 0), 0x162b0002: (1, 1),
+                     0x162b0004: (0, 0), 0x162b0008: (0, 0)}
+            check(gates.get(f['platform']) == (f['panel_gate'], f['aux_gate'])
+                  and f['event_set'] <= 1 and f['suppressed'] <= 1 and f['stops'] == 3
+                  and f['passes'] == 2 and not f['grants'], 'invalid graphics exit profile')
+            if not vm:
+                check(c['driver_image'] == eg2['core'] and c['child_image'] == eg2['gpu']
+                      and not (c['same_private'] or c['same_child'] or eg2['same_agent'])
+                      and c['child_binding'] and c['output_child'] and c['output_same_agent'],
+                      'changed Pro firmware bindings')
+            profile['exit_profile'] = f
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

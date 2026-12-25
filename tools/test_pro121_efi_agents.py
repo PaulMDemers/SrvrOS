@@ -162,6 +162,18 @@ class Agents(unittest.TestCase):
         v5 += ('\npro121-connector: entries=2 drivers=1 children=1 output_child=1 output_same_agent=1'
                ' child_binding=1 child_image=2 driver_image=2 same_private=0 same_child=1 grants=0')
         self.assertEqual(decode(v5)['routes']['connector']['driver_image'], 2)
+        v6 = v5.replace('version=5 device_paths','version=6 device_paths').replace(
+            'child_image=2','child_image=1').replace('same_child=1','same_child=0')
+        with self.assertRaises(ValueError):
+            decode(v6)
+        v6 += (f'\npro121-exit-profile: platform={0x162b0002} panel_gate=1 aux_gate=1 event_set=1'
+               ' suppressed=0 stops=3 passes=2 grants=0')
+        self.assertEqual(decode(v6)['routes']['exit_profile']['platform'], 0x162b0002)
+        for a,b in [('stops=3','stops=0'),('aux_gate=1','aux_gate=0'),('event_set=1','event_set=2'),
+                    ('child_image=1','child_image=2'),('suppressed=0','suppressed=10'),
+                    ('version=6 device_paths','version=5 device_paths')]:
+            with self.subTest(field=a), self.assertRaises(ValueError):
+                decode(v6.replace(a,b))
         separate = v5.replace('driver_image=2', 'driver_image=1').replace('same_child=1', 'same_child=0')
         self.assertEqual(decode(separate)['routes']['connector']['driver_image'], 1)
         for a, b in [('same_private=0','same_private=1'), ('same_child=1','same_child=2'),

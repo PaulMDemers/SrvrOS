@@ -7235,3 +7235,114 @@ Check the Pro's own firmware evidence for exit callbacks and teardown
 scope before considering a takeover. A separate binding alone cannot
 prove independent shutdown, continuous exclusion or GPU completion.
 Keep the inherited display attached and native mapping writes blocked.
+
+#### 2026-12-25 · Pro graphics firmware exit review scope
+
+Starting from `9105d8936`, checked main `df3c86d9c`, Pro11,2
+`2ed55d9b3`, pins and open PRs. Inspect only the two local graphics
+firmware files identified in session `000663709a51cfb0-00`. Determine
+what the bindings can stop and whether firmware declares exit callbacks.
+Keep raw firmware outside the repository. Separate static findings from
+runtime evidence. No callback execution, driver disconnect, hardware
+writes or change to the boot selection.
+
+#### 2026-12-25 · What the EFI exit evidence covers
+
+The same register and GGTT fingerprints were present in releases
+`dead1bef75231380`, `d3e0b7da884dba32`, `f2dc3892a15e3f4d` and
+`31e3c0c28f2d1ae3`. All twelve archived log files matched their receipts.
+The [observer](../../boot/pro121-handoff/observer.zig) captures graphics
+state before starting the child loader. Its exit notification checks the
+CPU sample and publishes that earlier observation and a timestamp. The
+[kernel reader](../../kernel/diagnostics/pro121_efi_snapshot.c) checks
+the hardware again after exit. These samples cannot identify transient
+panel operations or establish the order of another driver's callbacks.
+
+For the local static review, check both legacy event type `0x201` and
+the two exit event group GUIDs described in
+[UEFI Boot Services](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html).
+Trace the binding Stop methods independently of event registration.
+Use the [UEFI driver model](https://uefi.org/specs/UEFI/2.10_A/11_Protocols_UEFI_Driver_Model.html)
+to distinguish a child list from a whole-controller request. Do not
+invoke either path. The presence of registration code alone cannot
+establish that a notification ran on this Pro.
+
+Local review directory `hardware-macbookpro12-1/efi-exit-9105d8936`
+contains `exit-history.py` and `exit-history.json`. The extractor and
+static index were tested on local OVMF images. The test distinguished
+a VirtioBlk exit notification from an unrelated method at the same
+table offset and found five console splitter binding candidates.
+The Pro exposes its 8 MiB BIOS NOR via root-only `/dev/mtd0ro`. Run
+`python3 -I capture.py` as the desktop user in that directory. Only
+the read command uses sudo. Keep the full image in temporary memory
+and retain just the two selected graphics drivers locally. Review
+the images and their receipt before drawing Pro-specific conclusions.
+
+The captured images contain a conditional registration and distinct Stop
+routines. Extend only the Pro observer and diagnostic import to sample
+those images before loader entry. Require identity, EFI memory coverage
+and code hashes. Read fixed fields only. Never follow an event pointer,
+signal an event or change the existing exit callback. Retain the photo
+stop and the verified USB and Ubuntu return on success.
+
+#### 2026-12-25 · Pro firmware shutdown paths, BIOS 186.0.0.0.0
+
+Read the two graphics files from this Pro's BIOS dated 2019-06-14,
+matching the native connector session's file IDs. The local extraction
+receipt, `firmware-proof.json`, and `proof.py` in
+`hardware-macbookpro12-1/efi-exit-9105d8936` bind the analysis to those
+files. The review used PE section and relocation data, Capstone and
+GNU objdump. Offsets below are relative to the loaded image base.
+Neither driver was executed during the review.
+
+| Image | PE bytes | SHA-256 of extracted PE |
+| --- | ---: | --- |
+| CoreEG2 | 47,204 | `642d2fd1e1e8be21a94a12c8243e08b4d21d7c9a1d7a6574f64625b4d4e4e8f2` |
+| Broadwell EG2 | 56,196 | `fb16583db02ca34457ab90b0b9d53c901ee33e19cc4beb3f14b29dafd5b88c0a` |
+
+CoreEG2 installs three bindings from `0xb480`, `0xb4b0` and `0xb4e0`.
+Their Stop routines use the controller argument without consulting
+the child count or list. These entry points differ from those recorded
+for the Air.
+
+| Binding | Stop | Observed teardown path |
+| --- | --- | --- |
+| Private EG2 | `0x4a80` | Looks up the controller and transfers to `0x11f1`. Closes the private protocol, walks two lists via `0x1bf8` and `0x27e6`, then frees controller state. |
+| Connector | `0x49d1` | Transfers to `0x1b0f`. Closes the connector, walks associated output records via `0x3b19`, closes child relationships and releases their state. |
+| Third binding | `0x4877` | Transfers to `0x26c9`. Its conditional path calls `0x52ac`, which attempts to uninstall GOP and a companion protocol. |
+
+Broadwell EG2 constructs its binding at `0xd8e8`. Stop at `0x1774`
+branches on the child count. The nonzero path walks driver-owned lists
+at `0x2c5f` and `0x21e3` without selecting the caller's child handles.
+The latter can uninstall connector and backlight interfaces. The zero
+path attempts to uninstall private EG2 and release the controller.
+Neither image provides a verified way to detach just the desired client
+while preserving the inherited display. Do not call these methods.
+
+Broadwell EG2 caches the value published as `AAPL,ig-platform-id`
+at `0xd928`. The lookup at `0x13ab` selects a profile. The panel path
+checks profile byte `+0x19` and other conditions. Byte `+0x64` gates
+the call to `0x8f47`. Of the four table IDs with high word `0x162b`,
+only `0x162b0002` has both bytes set. PCI device ID alone cannot select
+a row. The default profile has the second byte clear.
+
+At `0x90be` Broadwell EG2 calls CreateEvent with type `0x201`, callback
+`0x8eb5`, and event storage at `0xd980`. A separate protocol notification
+for `0dfd015e-a1bb-4e63-8372-89bd526de956` targets `0x8ead`, which
+sets byte `0xd979` to ten. When that byte is ten the exit handler skips
+the panel sequence. Otherwise it calls `0x4c9c` four times for addresses
+`0x4e0`, `0x4f1`, `0x4e0` and `0x4f4`. That helper constructs native
+AUX writes and calls the transfer routine at `0x4a0d`. The review found
+no corresponding direct exit registration in CoreEG2. Neither driver
+contained either standard exit group GUID. This search cannot exclude
+indirect registrations or callbacks in other firmware components.
+
+The Pro v6 diagnostic checks the two loaded providers against the
+observed bindings, their EFI memory coverage and their relocation-free
+code section hashes. It compares both CoreEG2 Stop targets, their
+binding handles and the Broadwell Stop target with the reviewed layout.
+Two samples of the platform, table flags, event slot and suppression
+byte must agree. An opaque event value stays local and is never
+dereferenced. Only its presence is logged. The observation precedes
+child loader entry. Later suppression changes, callback delivery and
+actual AUX writes remain unobserved. No part of this grants ownership.

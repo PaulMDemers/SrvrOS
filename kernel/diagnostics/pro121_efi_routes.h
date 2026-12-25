@@ -10,6 +10,7 @@
 #define PRO121_MARKED_PATHS 0x33564f50u
 #define PRO121_PANEL 0x34564f50u
 #define PRO121_CONNECTOR 0x35564f50u
+#define PRO121_EXIT_PROFILE 0x36564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -25,6 +26,9 @@ struct connector_report {
     uint32_t entries,drivers,children,output_child,output_same_agent;
     uint32_t child_binding,child_image,driver_image,same_private,same_child;
 };
+struct exit_profile {
+    uint32_t platform,panel_gate,aux_gate,event_set,suppressed,stops,passes;
+};
 struct route_report {
     uint32_t magic,images,edges,loaded;
     struct route_device dev[128];
@@ -35,8 +39,9 @@ struct route_report {
     uint32_t id_errors[4];
     struct panel_report panel;
     struct connector_report connector;
+    struct exit_profile profile;
 };
-_Static_assert(sizeof(struct route_report)==3736,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3764,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -46,8 +51,11 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool connector_profile(uint32_t magic) {
+    return magic==PRO121_CONNECTOR || magic==PRO121_EXIT_PROFILE;
+}
 static inline bool panel_profile(uint32_t magic) {
-    return magic==PRO121_PANEL || magic==PRO121_CONNECTOR;
+    return magic==PRO121_PANEL || connector_profile(magic);
 }
 static inline bool provider_profile(uint32_t magic) {
     return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS || magic==PRO121_MARKED_PATHS || panel_profile(magic);
@@ -120,6 +128,21 @@ static inline bool valid_connector(const struct route_report *r) {
        (p->same_agent && (!c->child_binding || c->child_image!=p->core)))return false;
     return true;
 }
+static inline bool valid_exit_profile(const struct route_report *r) {
+    const struct exit_profile *p=&r->profile;
+    const struct connector_report *c=&r->connector;
+    if(p->passes!=2 || p->stops!=3 || p->event_set>1 || p->suppressed>1)return false;
+    if(!r->panel.synthetic && (c->driver_image!=r->panel.core || c->child_image!=r->panel.gpu ||
+        r->panel.same_agent || c->same_private || c->same_child || !c->child_binding ||
+        !c->output_child || !c->output_same_agent))return false;
+    /* These are table flags, not proof the event fired. */
+    switch(p->platform) {
+    case 0: case 0x162b0000: return p->panel_gate==1 && !p->aux_gate;
+    case 0x162b0002: return p->panel_gate==1 && p->aux_gate==1;
+    case 0x162b0004: case 0x162b0008: return !p->panel_gate && !p->aux_gate;
+    default: return false;
+    }
+}
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     const bool providers=provider_profile(r->magic);
@@ -141,9 +164,12 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(panel_profile(r->magic)) {
         if(!valid_panel(r,a))return false;
     } else if(!vacant(&r->panel,sizeof(r->panel)))return false;
-    if(r->magic==PRO121_CONNECTOR) {
+    if(connector_profile(r->magic)) {
         if(!valid_connector(r))return false;
     } else if(!vacant(&r->connector,sizeof(r->connector)))return false;
+    if(r->magic==PRO121_EXIT_PROFILE) {
+        if(!valid_exit_profile(r))return false;
+    } else if(!vacant(&r->profile,sizeof(r->profile)))return false;
     if(r->magic==PRO121_PCI_ONLY) {
         return !r->images && !r->edges && !r->loaded &&
             vacant(r->out,sizeof(*r)-offsetof(struct route_report,out)) &&

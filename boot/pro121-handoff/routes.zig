@@ -8,6 +8,7 @@ const Entry = efi.tables.ProtocolInformationEntry;
 const DP = efi.protocol.DevicePath;
 const Gop = efi.protocol.GraphicsOutput;
 const Loaded = efi.protocol.LoadedImage;
+const firmware = @import("firmware.zig");
 const panel = @import("panel.zig");
 const path_report = @hasDecl(@import("root"), "grub_report");
 const files = @import("file_paths.zig");
@@ -56,9 +57,10 @@ const Routes = extern struct {
     reason: u32 = 0,
     id_errors: [4]u32 = @splat(0),
     panel_report: panel.Report = .{},
+    exit_profile: firmware.Report = .{},
 };
 comptime {
-    if (@sizeOf(Routes) != 3736) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3764) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
 pub var step: []const u8 = "PCI inventory";
@@ -101,7 +103,7 @@ pub fn reset() void {
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = if (path_report) 0x35564f50 else if (providers) 0x31564f50 else 0x32524750;
+    data.magic = if (path_report) 0x36564f50 else if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted
@@ -315,6 +317,12 @@ fn loadedIndex(h: Handle) !u32 {
     return error.UnloadedAgent;
 }
 
+fn imageRange(i: u32) !Range {
+    const h = refs[i - 1] orelse return error.NoImage;
+    for (ranges[0..data.loaded]) |r| if (r.h == h) return r;
+    return error.UnloadedAgent;
+}
+
 fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptime get: anytype, comptime compare: anytype) !void {
     step = "panel providers";
     if (outputs.len != 2) return error.OutputCount;
@@ -346,6 +354,17 @@ fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptim
     }
     const previous = data.images;
     data.panel_report = try panel.capture(bs, gpu orelse return error.NoGpu, outputs[r.output - 1], refs[r.core - 1] orelse return error.NoImage, &eg2, DriverBinding, get, compare, &step, r, confirmOutput, loadedIndex);
+    @import("provider_progress.zig").show("05c  Graphics exit profile");
+    if (@hasDecl(@import("root"), "panel_fixture")) {
+        data.exit_profile = .{ .platform = 0x162b0002, .panel_gate = 1, .aux_gate = 1, .event_set = 1, .stops = 3, .passes = 2 };
+    } else {
+        step = "exit bindings";
+        const link = data.panel_report.link;
+        if (link.driver_image != r.core or link.child_image != r.gpu or link.same_private != 0 or link.same_child != 0 or
+            link.child_binding != 1 or link.output_child != 1 or link.output_same_agent != 1 or data.panel_report.same_agent != 0)
+            return error.BindingDrift;
+        data.exit_profile = try firmware.capture(bs, try imageRange(r.core), try imageRange(r.gpu), panel.privateAgent(), panel.connectorAgent(), &step);
+    }
     if (previous != data.images) {
         const images = data.image;
         for (data.image[0..previous]) |*image| image.flags &= 7;
@@ -542,4 +561,5 @@ test "PCI-only result erases partial claims and cannot hide unsafe failures" {
 test {
     _ = @import("file_paths.zig");
     _ = @import("panel.zig");
+    _ = @import("firmware.zig");
 }

@@ -201,6 +201,17 @@ fn agree(a: *const Sample, b: *const Sample) !Report {
     return r;
 }
 
+// These handles are local to the agreed sample and never enter the report.
+pub fn privateAgent() usize {
+    return @intFromPtr(first.owner.?);
+}
+pub fn connectorAgent() usize {
+    for (first.connector_opens[0..first.report.link.entries]) |e| {
+        if (e.attributes == .by_driver) return @intFromPtr(e.agent_handle.?);
+    }
+    return 0;
+}
+
 fn devicePath(bs: *Services, h: Handle, p: *Path, comptime get: anytype, comptime compare: anytype) !void {
     const n = try get(bs, h, &DP.guid, &before);
     _ = try compare(before[0..n], before[0..n], efi.handle);

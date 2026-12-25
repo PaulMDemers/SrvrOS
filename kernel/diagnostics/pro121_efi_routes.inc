@@ -26,7 +26,7 @@ static void print_routes(void) {
     }
     if(provider_profile(routes.magic))
         console_printf("pro121-providers: version=%u device_paths=%u eg2=%u grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
-            (uint64_t)(routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+            (uint64_t)(routes.magic==PRO121_EXIT_PROFILE ? 6 : routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
             (uint64_t)(panel_profile(routes.magic)),(uint64_t)(panel_profile(routes.magic)),
             (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
             (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
@@ -62,11 +62,17 @@ static void print_routes(void) {
             (uint64_t)p->instances,(uint64_t)p->instance,(uint64_t)p->gpu_nodes,(uint64_t)p->child_nodes,
             (uint64_t)p->output_nodes,(uint64_t)p->backlight,(uint64_t)p->connector,(uint64_t)p->passes);
     }
-    if(routes.magic==PRO121_CONNECTOR) {
+    if(connector_profile(routes.magic)) {
         const struct connector_report *c=&routes.connector;
         console_printf("pro121-connector: entries=%u drivers=%u children=%u output_child=%u output_same_agent=%u child_binding=%u child_image=%u driver_image=%u same_private=%u same_child=%u grants=0\n",
             (uint64_t)c->entries,(uint64_t)c->drivers,(uint64_t)c->children,(uint64_t)c->output_child,
             (uint64_t)c->output_same_agent,(uint64_t)c->child_binding,(uint64_t)c->child_image,
             (uint64_t)c->driver_image,(uint64_t)c->same_private,(uint64_t)c->same_child);
+    }
+    if(routes.magic==PRO121_EXIT_PROFILE) {
+        const struct exit_profile *p=&routes.profile;
+        console_printf("pro121-exit-profile: platform=%u panel_gate=%u aux_gate=%u event_set=%u suppressed=%u stops=%u passes=%u grants=0\n",
+            (uint64_t)p->platform,(uint64_t)p->panel_gate,(uint64_t)p->aux_gate,(uint64_t)p->event_set,
+            (uint64_t)p->suppressed,(uint64_t)p->stops,(uint64_t)p->passes);
     }
 }

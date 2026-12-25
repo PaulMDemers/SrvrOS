@@ -79,6 +79,15 @@ int main(void) {
     panel.connector.driver_image=1;
     assert(providers_complete(&panel,&two));
     PANEL_BAD(connector.same_private,1);
+    panel.magic=PRO121_EXIT_PROFILE;
+    panel.connector.child_image=1;
+    panel.connector.driver_image=2;
+    PANEL_BAD(profile.passes,2);
+    panel.profile=(struct exit_profile){.platform=0x162b0002,.panel_gate=1,.aux_gate=1,.event_set=1,.stops=3,.passes=2};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(magic,PRO121_CONNECTOR); PANEL_BAD(profile.aux_gate,0); PANEL_BAD(profile.platform,0x162b0001);
+    PANEL_BAD(profile.event_set,2); PANEL_BAD(profile.suppressed,10); PANEL_BAD(profile.stops,2);
+    PANEL_BAD(profile.passes,1); PANEL_BAD(connector.child_image,2);
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));
