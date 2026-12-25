@@ -26,6 +26,7 @@ struct display_present_backend {
     void (*damage)(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
     void (*set_checkpoint)(void (*checkpoint)(void *), void *arg);
     void (*report_end)(bool restored);
+    bool side_by_side; /* Two equal-width desktop viewports in one staging image. */
     bool pro112_desktop; /* Single guarded Retina desktop lease. */
     bool (*idle_dim)(bool dim);
     int (*brightness)(unsigned percent); /* Zero queries the undimmed setting. */
@@ -50,6 +51,7 @@ bool display_present_can_mute(uint64_t pid);
 bool display_present_handoff_idle(void);
 bool display_present_available(void);
 bool display_present_pro112_desktop(void);
+bool display_present_side_by_side(void);
 bool display_present_info_available(void);
 bool display_present_active(void);
 bool display_mode_switch_available(void);

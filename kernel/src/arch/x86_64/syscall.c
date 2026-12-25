@@ -2897,7 +2897,8 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0) |
-        (display_present_pro112_desktop() ? 0x80ull : 0);
+        (display_present_pro112_desktop() ? 0x80ull : 0) |
+        (display_present_side_by_side() ? 0x200ull : 0);
 #ifdef SRVROS_PRO121_HOME_SCAN
     if(pro121_home_hints() && !(copy.flags&0xf0ull))copy.flags|=0x100ull;
 #endif

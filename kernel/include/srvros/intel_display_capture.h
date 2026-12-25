@@ -43,6 +43,13 @@ struct intel_capture_result {
     uint32_t active_planes, linear_relation, mapped, retained;
     enum intel_air71_recipe air71_recipe;
 };
+/* A firmware-programmed Broadwell route, not a cable-presence signal. */
+struct intel_display_route {
+    unsigned port, pipe, source_width, source_height;
+    const char *link;
+};
+bool intel_display_route(const struct intel_capture_result *, unsigned transcoder,
+                         struct intel_display_route *);
 struct intel_capture_io {
     void *ctx;
     bool (*identity)(void *, struct intel_capture_identity *);
