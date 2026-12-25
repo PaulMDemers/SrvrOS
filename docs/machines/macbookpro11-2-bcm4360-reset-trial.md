@@ -791,8 +791,9 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in the original seventeen
-single-CPU cases and the [nine ownership cases](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026).
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 28 single-CPU cases,
+including [exclusive handoff](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026)
+and a [lost completion](#kernel-dma-request-ownership).
 The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
@@ -1893,6 +1894,46 @@ not SrvrOS interrupt table indexes.
 Neither inventory proves firmware exclusion, continuous coverage through
 a link change, or retirement of inherited work. The independent reset
 and [supply evidence](macbookpro11-2-bcm4360-rails.md) are still missing.
+
+#### RP03 reset scope on Ubuntu · 25 December 2026
+
+Two read-only sysfs snapshots bracketed another successful peer inventory
+and replay on Ubuntu 7.0.0-48-generic. Both showed RP03 and ARPT in D0,
+each in its own DMA-FQ group. There were still 22 functions on the shared
+unit, 21 enabled bus masters and 37 allocated MSI or MSI-X vectors.
+The [Linux 7.0 PCI ABI](https://github.com/torvalds/linux/blob/v7.0/Documentation/ABI/testing/sysfs-bus-pci#L124-L139)
+lists supported and enabled methods in order. Read each function separately.
+
+| Observation | Implication |
+| --- | --- |
+| RP03 00:1c.2 reports `pm` and exposes `reset_subordinate`. Both bus limits are 02. | The bridge's own method and its downstream control have different scopes. |
+| ARPT 02:00.0 reports only `bus`. It is the sole function on 02. None of ten PCI slot addresses match 0000:02:00. | The evidence points to secondary bus reset via RP03. There is no observed slot reset path or endpoint FLR. |
+| Both functions permit D3cold. The [PCI audit](../../tools/pro112_reset_audit.py) found endpoint NoSoftRst+ and RP03 PwrCtrl−. | A policy setting provides no observation of power loss or a PM reset. |
+
+Upstream [bus reset dispatch](https://github.com/torvalds/linux/blob/v7.0/drivers/pci/pci.c#L4604-L4633)
+prepares the IOMMU, tries a slot callback, then considers the
+[parent bridge](https://github.com/torvalds/linux/blob/v7.0/drivers/pci/pci.c#L4519-L4574)
+when that path is unsupported. The parent check excludes other functions
+on the bus. A successful probe can return before issuing a reset.
+This is a source comparison. We did not run the installed kernel's reset
+path, change the driver binding or write any PCI or GPIO control.
+
+One PCI function still encompasses multiple blocks. The Linux
+[BCMA core IDs](https://github.com/torvalds/linux/blob/v7.0/include/linux/bcma/bcma.h#L110-L150)
+again matched D11 rev 42, ARM CR4 rev 2 and USB device rev 17.
+ARPT also names a [BCMA GPIO controller](https://github.com/torvalds/linux/blob/v7.0/drivers/bcma/driver_gpio.c#L168-L193)
+with 16 lines. This inventory cannot tell us which lines are wired or
+which internal blocks retain state when the PCIe link returns.
+
+Checked lengths and checksums of the 15 December DSDT and all nine
+archived SSDTs. None contains the AML names `_RST`, `_PRR` or `_PR3`.
+Only the DSDT mentions RP03, ARPT or APWC. A joint disassembly reported
+duplicate objects, so these are direct byte searches plus individual
+disassemblies. Dynamic SSDT10–12 were outside the archive. The conditional
+APWC path still lacks evidence of a complete power cycle. A future test
+needs an independent witness of reset scope, isolation across link loss
+and a way out if the host stalls. Seeing the function enumerate again
+would leave old DMA and internal state unaccounted for.
 
 #### Ubuntu recovery dependencies and address reservations
 
@@ -3244,6 +3285,52 @@ observable firmware shutdown or independently verified reset can retire
 prior work if its history is unavailable. Keep the hardware hold until
 containment and recovery are established. Replaying more empty polls
 cannot resolve those questions.
+
+### Kernel DMA request ownership
+
+25 December 2026. The [CPU0 broker](../../kernel/src/dma.c) now records
+individual submissions. The [API](../../kernel/include/srvros/dma.h)
+covers work published through `dma_submit`. It cannot count old EFI
+transmits, raw doorbell writes or work started by another requester.
+An empty domain starts with zero **known SrvrOS requests**. A provider
+must establish ownership and prior drain independently before opening it.
+
+1. Reserve one of 64 tickets per domain before the bounded publication
+   callback runs with interrupts masked. Validate the original claim,
+   mapping, direction and device-owned byte range. Reject overlap, pool
+   space beyond the assigned extent and reuse of active tickets. Save
+   the ticket with the hardware request before starting the engine.
+2. Seal admission once. A callback already admitted can finish. Keep
+   the mapping and handler alive until each verified poll or interrupt
+   returns its ticket exactly once. CPU sync of a private buffer waits
+   for all of its ranges. A coherent ring still needs its own descriptor
+   ownership protocol. Uncertain publication or completion quarantines
+   the claim and leaves its pages pinned.
+3. Keep the fence through teardown. [MSI](../../kernel/src/arch/x86_64/msi.c)
+   cannot be newly enabled on a sealed or drained domain. Quiescence
+   requires zero tickets and the broker's bus-master grant returned.
+   Route retirement additionally requires a drained domain and the
+   matching VT-d invalidation. The broker refuses unmap or detach while
+   the route is pinned.
+
+Run `make test-dma-domain test-msi test-pci-claim test-ioapic` for the
+[host cases](../../tools/test_dma_requests.c). They cover reverse-order
+returns at capacity, sealing before and during publication, two owners
+using the same IOVA, stale tickets after handle reuse, loss of a guard
+and a provider reporting success with an outstanding request.
+
+In `make test-vtd-kernel-q35`, both [EDU endpoints](../../kernel/diagnostics/vtd_q35_dma.inc)
+use the broker for polled reads and remapped MSI writes. The exclusive
+handoff seals while the last write is outstanding, rejects a late read
+and services the write interrupt inside drain. SATA and USB keep their
+translated pools and their own command accounting.
+
+The `missing-receipt` case services the interrupt and drops just the
+driver's ticket return. The engine and LAPIC are idle. Bus mastering
+and MSI are disabled, but the kernel refuses drain and retains both
+pages, route and claim. The peer completes a second transfer and MSI
+at the same IOVAs. This exercises SrvrOS teardown after a lost return.
+Apple firmware and the Pro STA path have not supplied such tickets.
 
 ### Silent submission and external recovery
 

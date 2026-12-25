@@ -10,6 +10,34 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Kernel DMA submission and completion · 25 December 2026
+
+At `20df449fe` the [CPU0 DMA broker](macbookpro11-2-bcm4360-reset-trial.md#kernel-dma-request-ownership)
+records work before a driver starts a transfer. Sealing stops further
+submissions while accepted requests finish. In Q35 an interrupt completed
+the last write during drain. Dropping just the completion record left
+both pages pinned and the PCI claim quarantined even with the engine
+and interrupt controller idle. The peer transferred again.
+
+All 28 SrvrOS VT-d cases passed, including four external stops with both
+test disks recovered. The ordinary kernel linked. DMA, MSI, PCI, I/O APIC,
+DMAR, VT-d, Pro attach, owner and fence tests passed, along with 336 Pro
+Python tests and address and undefined behavior sanitizer runs on the
+request and MSI tests.
+
+Two [Ubuntu reset inventories](macbookpro11-2-bcm4360-reset-trial.md#rp03-reset-scope-on-ubuntu--25-december-2026)
+point to an RP03 secondary bus reset as the candidate exposed by Linux.
+They provide no evidence that a reset retired old DMA or cycled card
+power. The static ACPI review found no independent reset method.
+
+**Native handoff remains open.** Both Q35 EDU endpoints use the new
+interface. The Pro needs a device-specific owner and isolation of the
+shared remapper and GSI 18 before STA can issue work. The broker cannot
+stop earlier EFI clients or infer their outstanding buffer count.
+The next Mac question is how to witness shutdown or reset and recover
+independently through a stall. No image staged, no boot change, no
+physical reset and no change to native Wi-Fi admission.
+
 ### Cooperative firmware senders · 25 December 2026
 
 The [cooperative cutoff](macbookpro11-2-bcm4360-reset-trial.md#stopping-cooperative-transmitters-in-q35)
