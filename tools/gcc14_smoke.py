@@ -91,12 +91,21 @@ def stage_linker(base, tools, archive=None):
             'binutils-2.24', {name: name for name in files})
 
 
-def stage_recipe(base):
+def stage_recipe(base, rebuild=False):
     dest = base / 'port'
     dest.mkdir(exist_ok=True)
     for name in ['start.sh', 'linker.sh', 'heap.c', 'driver.sh', 'check.sh', 'probe.c', 'probe.cc',
-                 'compat.hpp', 'support.c', 'recognizer.py', 'configure.py', 'target.py', 'target.conf']:
+                 'compat.hpp', 'support.c', 'calendar.h', 'recognizer.py', 'configure.py', 'target.py', 'target.conf']:
         shutil.copyfile(PORT / name, dest / name)
+    if rebuild:
+        shutil.copyfile(ROOT / 'userspace/lib/src/posix_wchar.c', dest / 'posix_wchar.c')
+        # These C linkage and wide I/O declarations must match the staged
+        # libc sources even if the retained Clang seed predates the rebuild.
+        for name in ['wchar.h', 'netdb.h', 'sys/ioctl.h', 'sys/uio.h', 'utime.h']:
+            shutil.copyfile(ROOT / 'userspace/lib/include' / name, base / 'sdk/include' / name)
+        for name in ['rebuild.sh', 'native.c', 'cxx.conf', 'tsystem.h', 'hosted.h', 'hosted.c',
+                     'stdcxx.py', 'std.sh', 'hosted.sh', 'verify.sh', 'hosted.cc', 'modern.cc']:
+            shutil.copyfile(PORT / name, dest / name)
     for name in ['config.h', 'scripts.h', 'srvros.patch', 'sources', 'live.c']:
         shutil.copyfile(PORTS / 'binutils' / name, dest / name)
     for name in ['posix_alloc.c', 'posix_stdio.c', 'stdio_float.h']:
@@ -130,6 +139,8 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--math', type=Path, help='separate workspace with GMP, MPFR and MPC')
     parser.add_argument('--binutils', type=Path, help='override Binutils source archive on tools disk')
+    parser.add_argument('--rebuild', action='store_true',
+                        help='also build hosted GNU C++ and rebuild GCC with itself in this session')
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--stage-only', action='store_true', help='prepare the disk for a manual guest session')
     args = parser.parse_args()
@@ -139,9 +150,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         base = Path(tmp)
         stage_sdk(base, args.tools, args.math or args.tools)
-        stage_recipe(base)
+        stage_recipe(base, args.rebuild)
         stage_linker(base, args.tools, args.binutils)
-        subprocess.run([sys.executable, '-B', PORT / 'stage.py', args.archive, base / 'src'], check=True)
+        extra = ['--hosted'] if args.rebuild else []
+        subprocess.run([sys.executable, '-B', PORT / 'stage.py', *extra, args.archive, base / 'src'], check=True)
         subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', disk,
                         '--work-disk-1536m', '--sdk=' + str(base)], check=True)
     if args.stage_only:
@@ -160,6 +172,21 @@ def main():
                 markers = []
                 run('cd /out/sdk/work')
                 lines = run('sh ../port/check.sh', 'GCC14_NATIVE_OK', timeout=900)
+            if args.rebuild:
+                if stage == 'build':
+                    markers += [b'GCC14_UNWIND_BUILT', b'GCC14_STDCXX_BUILT',
+                                b'GCC14_REBUILD_CONFIGURED', b'GCC14_GENERATORS_OK',
+                                b'GCC14_LINKED_cc1', b'GCC14_LINKED_cc1plus']
+                    second = run('sh /out/sdk/port/rebuild.sh', 'GCC14_REBUILD_OK', timeout=86400)
+                    for marker in [b'GCC14_GENERATORS_OK', b'GCC14_LINKED_cc1', b'GCC14_LINKED_cc1plus']:
+                        if marker not in second:
+                            raise RuntimeError('missing rebuild result ' + marker.decode())
+                else:
+                    second = run('sh /out/sdk/port/verify.sh', 'GCC14_REBUILD_OK', timeout=1800)
+                for marker in ['RTTI', 'UNWIND', 'STREAMS', 'THREADS', 'WIDE', 'CXX23']:
+                    if ('GCC14_' + marker + '_OK').encode() not in second:
+                        raise RuntimeError('missing hosted C++ result ' + marker)
+                lines += second
             for marker in markers + [b'SrvrOS gcc (GCC 14.4.0, GNU Binutils)',
                                      b'SrvrOS g++ (GCC 14.4.0, GNU Binutils)',
                                      b'GCC14_C_42', b'GCC14_CXX_42']:
@@ -171,7 +198,7 @@ def main():
         boot(args.image, disk, out / stage, args.kvm, test)
         print(stage, 'passed', flush=True)
     print(check_clean_image(disk))
-    print('GCC14_GUEST_OK')
+    print('GCC14_SELF_REBUILD_GUEST_OK' if args.rebuild else 'GCC14_GUEST_OK')
 
 
 if __name__ == '__main__':

@@ -1,5 +1,49 @@
 # MacBookAir6,1 — local bring-up
 
+## GCC 14 self-rebuild and hosted C++
+
+On December 25, 2026, one offline Q35/KVM session with 4 GiB of RAM
+built GCC 14.4.0, then used it to build static hosted libstdc++, its
+exception runtime and both GCC front ends again. Use the
+[rebuild profile](../../ports/srvros/gcc14/PORT.md) and
+[guest harness](../../tools/gcc14_smoke.py) with `--rebuild`. The run
+started at 22:17 EST on December 24 and finished at 01:48 EST on
+December 25, including application checks after a second boot.
+
+The harness and SDK changes are at SrvrOS `8954cc0ce` on `f2174866f`,
+with Ports `2196241` (tested recipes `902ea9b`), Apps `6815962d0` and
+Widgets `290014624`. The boot fixture retained the earlier self-hosted
+initramfs and host-built `a7f16849e` kernel described below, relinked
+with the page-table tracking fix from `69a50f5d8`. The initial Clang
+compiler, SDK, math libraries, Binutils inputs and source selections
+were staged before boot. No GCC executable, generated compiler tables
+or GNU C++ binary archive was supplied. There were 957 GCC compilations
+and no Clang launches during the rebuild.
+
+The original per-process limit of 256 page tables caused faults in
+the compiler and linker. Earlier GCC garbage collection let the large
+generated sources compile. Linking the 174 MB C compiler object set
+still hit the limit. With capacity for 1,024 tables, the same link
+completed. The new host check covers the user address range,
+rejection at capacity and cleanup on unregister.
+
+The guest produced a 10,663,754-byte libstdc++.a (192 members), a
+15-member libgcc.a, a 49,911,032-byte second cc1 and a 53,318,960-byte
+second cc1plus. The rebuilt launchers in `/out/sdk/stage2` compiled
+and ran the C17, C++17, hosted C++ and C++23 tests on both boots.
+Coverage includes RTTI, unwinding with destructor cleanup, filesystem
+and stream I/O, regex, thread-local state, futures, wide formatting,
+ranges and std::format. Both guest checks had zero leaks and errors.
+The offline exFAT check found 310 directories and 9,044 files.
+
+| Local evidence | SHA-256 |
+| --- | --- |
+| Read-only boot image | `8ed40bef48a1980b132bc47c588f993a5348625a664978ea3c7fda3e29247ea1` |
+| Development disk after reboot | `ed3d31d0c0b434ac83a2e1765211cafafa15a156ebbaecb4f02f1e25dab3c3eb` |
+
+This is a static C and C++ profile with SrvrOS drivers and C locale
+support. No physical drive, firmware or installed system was changed.
+
 ## Modern GCC
 
 On December 24, 2026 the clean offline Q35/KVM run built GCC 14.4.0
