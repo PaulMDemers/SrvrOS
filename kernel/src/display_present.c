@@ -114,8 +114,11 @@ static bool backend_scope_live(void) {
 bool display_present_available(void) {
     return backend && !poisoned && backend_scope_live() && backend->available();
 }
-bool display_present_side_by_side(void) {
-    return display_present_available() && backend->side_by_side;
+bool display_present_viewports(struct srv_display_layout *out) {
+    if (!out || !display_present_info_available() || !display_present_available() ||
+        !backend->viewports) return false;
+    if (display_present_active()) backend->viewports(out);
+    return true;
 }
 bool display_present_pro112_desktop(void) {
     return display_present_available() && backend->pro112_desktop && owned_backend_held();

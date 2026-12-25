@@ -551,6 +551,8 @@ static struct {
     enum virtio_gpu_layout layout;
     struct virtio_gpu_connector connectors[VGPU_SCANOUTS];
     struct scanout_state outputs[VGPU_SCANOUTS];
+    struct srv_display_layout views;
+    struct virtio_gpu_connector geometry[VGPU_SCANOUTS];
     struct transport transport;
     struct queue_cursor cursor;
     struct virtio_gpu_probe_result result;
@@ -727,12 +729,88 @@ static bool create_scanout(unsigned slot) {
     return true;
 }
 
+/* A host may suggest the same origin for every output. Accept an optional
+ * colon-separated list of x,y,width,height tuples in connector order. This
+ * never enables a connector or changes the device's reported inventory. */
+bool virtio_gpu_set_geometry(const char *value, const char *end) {
+    struct virtio_gpu_connector parsed[VGPU_SCANOUTS] = {0};
+    if (presentation.prepared || !value || !end) return false;
+    for (unsigned slot = 0; ; ++slot) {
+        if (slot == VGPU_SCANOUTS) return false;
+        uint32_t fields[4] = {0};
+        for (unsigned i = 0; i < 4; ++i) {
+            if (value == end || *value < '0' || *value > '9') return false;
+            do {
+                fields[i] = 10 * fields[i] + (*value++ - '0');
+                if (fields[i] > VGPU_MAX_DIMENSION) return false;
+            } while (value != end && *value >= '0' && *value <= '9');
+            if (i < 3 && (value == end || *value++ != ',')) return false;
+        }
+        if (!fields[2] || !fields[3]) return false;
+        parsed[slot] = (struct virtio_gpu_connector){fields[0], fields[1], fields[2], fields[3]};
+        if (value == end) break;
+        if (*value++ != ':') return false;
+    }
+    for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) presentation.geometry[i] = parsed[i];
+    return true;
+}
+
+/* Project device edges onto the bounded desktop. Rounding the same edge
+ * once in each direction keeps adjacent rectangles seamless. Hosts that
+ * supply overlapping/default positions get equal columns in slot order. */
+static void project_views(const struct virtio_gpu_connector *reported, struct srv_display_layout *views) {
+    struct virtio_gpu_connector c[VGPU_SCANOUTS];
+    uint32_t left = UINT32_MAX, top = UINT32_MAX, right = 0, bottom = 0;
+    unsigned count = 0;
+    zero(views, sizeof(*views));
+    for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) {
+        c[i] = reported[i].width && presentation.geometry[i].width ? presentation.geometry[i] : reported[i];
+        if (!c[i].width) continue;
+        ++count;
+        if (c[i].x < left) left = c[i].x;
+        if (c[i].y < top) top = c[i].y;
+        if (c[i].x + c[i].width > right) right = c[i].x + c[i].width;
+        if (c[i].y + c[i].height > bottom) bottom = c[i].y + c[i].height;
+    }
+    if (!count) return;
+    uint64_t w = presentation.width, h = presentation.height;
+    for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) {
+        if (!c[i].width) continue;
+        uint32_t x = c[i].x - left, y = c[i].y - top;
+        uint32_t x0 = w * x / (right - left), y0 = h * y / (bottom - top);
+        uint32_t x1 = w * (x + c[i].width) / (right - left);
+        uint32_t y1 = h * (y + c[i].height) / (bottom - top);
+        /* Keep real scanouts large enough for a 16x16 minimum surface. */
+        if (x1 - x0 < (w >= 16 * count ? 16u : 1u) ||
+            y1 - y0 < (h >= 16 ? 16u : 1u)) goto columns;
+        for (unsigned j = 0; j < i; ++j) {
+            const struct srv_display_rect *other = &views->outputs[j];
+            if (other->width && x0 < other->x + other->width && other->x < x1 &&
+                y0 < other->y + other->height && other->y < y1) goto columns;
+        }
+        views->outputs[i] = (struct srv_display_rect){x0, y0, x1 - x0, y1 - y0};
+    }
+    return;
+columns:
+    for (unsigned i = 0, n = 0; i < VGPU_SCANOUTS; ++i) {
+        if (!c[i].width) continue;
+        uint32_t x = w * n / count;
+        ++n;
+        views->outputs[i] = (struct srv_display_rect){x, 0, w * n / count - x, h};
+    }
+}
+
+void virtio_gpu_present_viewports(struct srv_display_layout *out) {
+    if (out && presentation.active && presentation.layout == VGPU_EXTENDED)
+        *out = presentation.views;
+}
+
 bool virtio_gpu_present_begin(void) {
     return virtio_gpu_present_begin_layout(VGPU_PRIMARY);
 }
 
 bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout) {
-    if ((unsigned)layout > VGPU_SIDE_BY_SIDE || !presentation_enter()) return false;
+    if ((unsigned)layout > VGPU_EXTENDED || !presentation_enter()) return false;
     if (!presentation.prepared || presentation.blocked || presentation.active || !kernel_context()) {
         presentation_leave(); return false;
     }
@@ -763,7 +841,7 @@ bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout) {
     presentation.owned = true;
     presentation.result.status = queue_start(t, presentation.dma);
     if (presentation.result.status != VGPU_PROBE_OK) goto failed;
-    if (layout == VGPU_MIRROR) {
+    if (layout == VGPU_MIRROR || layout == VGPU_EXTENDED) {
         const struct region *device = &t->regions[4];
         if (device->length < 8 || (device->offset & 3)) {
             presentation.result.status = VGPU_PROBE_BAD_CAPABILITY;
@@ -779,11 +857,7 @@ bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout) {
     presentation.result.status = display_info(t, presentation.dma, &presentation.cursor, &display,
         presentation.connectors);
     if (presentation.result.status != VGPU_PROBE_OK) goto failed;
-    if (layout == VGPU_SIDE_BY_SIDE && (!presentation.connectors[1].width ||
-            !presentation.width || (presentation.width & 1))) {
-        presentation.result.status = VGPU_PROBE_REFUSED;
-        goto failed;
-    }
+    if (layout == VGPU_EXTENDED) project_views(presentation.connectors, &presentation.views);
     presentation.layout = layout;
     zero(presentation.outputs, sizeof(presentation.outputs));
     /* Plan the complete set before allocating. Keep the original two-buffer
@@ -791,11 +865,9 @@ bool virtio_gpu_present_begin_layout(enum virtio_gpu_layout layout) {
     uint64_t remaining = VGPU_BACKING_LIMIT / 4096;
     for (unsigned slot = 0; slot < VGPU_SCANOUTS; ++slot) {
         const struct virtio_gpu_connector *c = &presentation.connectors[slot];
-        if (!c->width || (slot && layout == VGPU_PRIMARY)) continue;
-        if (layout == VGPU_SIDE_BY_SIDE && slot > 1) continue;
+        if (!c->width || (slot && (layout == VGPU_PRIMARY || layout == VGPU_EXTENDED))) continue;
         bool native = slot && layout == VGPU_INDEPENDENT;
         uint32_t width = native ? c->width : presentation.width;
-        if (layout == VGPU_SIDE_BY_SIDE) width /= 2;
         uint32_t height = native ? c->height : presentation.height;
         uint64_t bytes = (uint64_t)width * height * 4, frames = (bytes + 4095) / 4096;
         if (frames > remaining) { presentation.result.status = VGPU_PROBE_NO_MEMORY; goto failed; }
@@ -819,7 +891,7 @@ failed:
  * A second change during the fenced request remains pending for next frame.
  * Keep removed pairs until a proven device reset, charging them to the same
  * budget and reusing them on reconnect. No DMA is freed on hot unplug. */
-static bool refresh_mirrors(void) {
+static bool refresh_connectors(void) {
     struct transport *t = &presentation.transport;
     if (!(mmio_read(t, t->events, 4) & 1u)) return true;
     mmio_write(t, t->events + 4, 4, 1);
@@ -834,7 +906,7 @@ static bool refresh_mirrors(void) {
         struct scanout_state *output = &presentation.outputs[slot];
         const struct virtio_gpu_connector *old = &presentation.connectors[slot];
         if (!next[slot].width) {
-            if (!old->width || !output->shown) continue;
+            if (!old->width || (presentation.layout != VGPU_EXTENDED && !output->shown)) continue;
             struct scanout_command *off = pmm_phys_to_virt(presentation.dma[1]);
             zero(off, sizeof(*off));
             off->header.type = 0x103;
@@ -843,6 +915,7 @@ static bool refresh_mirrors(void) {
             output->shown = false;
             continue;
         }
+        if (presentation.layout == VGPU_EXTENDED) continue;
         if (!output->width) {
             const struct scanout_state *primary = &presentation.outputs[0];
             if (frames + primary->backing_frames > VGPU_BACKING_LIMIT / 4096) continue;
@@ -853,6 +926,11 @@ static bool refresh_mirrors(void) {
         }
         if (old->width != next[slot].width || old->height != next[slot].height)
             output->pending[0] = output->pending[1] = (struct gpu_rect){0, 0, output->width, output->height};
+    }
+    if (presentation.layout == VGPU_EXTENDED) {
+        project_views(next, &presentation.views);
+        struct scanout_state *canvas = &presentation.outputs[0];
+        canvas->pending[0] = canvas->pending[1] = (struct gpu_rect){0, 0, canvas->width, canvas->height};
     }
     for (unsigned i = 0; i < VGPU_SCANOUTS; ++i) presentation.connectors[i] = next[i];
     return true;
@@ -890,11 +968,6 @@ void virtio_gpu_present_output_damage(uint32_t slot, uint32_t x, uint32_t y, uin
             for (unsigned i = 1; i < VGPU_SCANOUTS; ++i)
                 if (presentation.connectors[i].width)
                     damage_output(&presentation.outputs[i], x, y, width, height);
-        } else if (presentation.layout == VGPU_SIDE_BY_SIDE) {
-            uint32_t seam = presentation.width / 2;
-            uint32_t skip = x < seam ? seam - x : 0;
-            if (width > skip) damage_output(&presentation.outputs[1],
-                x < seam ? 0 : x - seam, y, width - skip, height);
         }
     }
     presentation_leave();
@@ -906,8 +979,7 @@ void virtio_gpu_present_damage(uint32_t x, uint32_t y, uint32_t width, uint32_t 
 
 static bool frame_output(unsigned slot, const void *framebuffer, uint64_t pitch) {
     struct scanout_state *output = &presentation.outputs[slot];
-    uint32_t origin = presentation.layout == VGPU_SIDE_BY_SIDE && slot ? output->width : 0;
-    uint64_t row_bytes = 4ull * (presentation.layout == VGPU_SIDE_BY_SIDE ? presentation.width : output->width);
+    uint64_t row_bytes = 4ull * output->width;
     /* The owner validates the source mapping and layout for this output.
      * Check pitch and span before performing any pointer arithmetic. */
     if (!framebuffer || ((uintptr_t)framebuffer & 3) || (pitch & 3) || pitch < row_bytes ||
@@ -934,7 +1006,7 @@ static bool frame_output(unsigned slot, const void *framebuffer, uint64_t pitch)
         for (uint32_t x = damage.x; x < damage.x + damage.width;) {
             unsigned chunk = damage.x + damage.width - x;
             if (chunk > budget) chunk = budget;
-            for (unsigned i = 0; i < chunk; ++i) destination[(uint64_t)y * output->width + x + i] = source[origin + x + i];
+            for (unsigned i = 0; i < chunk; ++i) destination[(uint64_t)y * output->width + x + i] = source[x + i];
             x += chunk;
             budget -= chunk;
             if (!budget) { checkpoint(&presentation.transport); budget = 65536 / sizeof(uint32_t); }
@@ -953,13 +1025,24 @@ static bool frame_output(unsigned slot, const void *framebuffer, uint64_t pitch)
     transfer->resource = 2 * slot + next + 1;
     if (!presentation_command(sizeof(*transfer))) return false;
     presentation.stats.transferred_bytes += copied_bytes;
-    struct scanout_command *scanout = pmm_phys_to_virt(presentation.dma[1]);
-    zero(scanout, sizeof(*scanout));
-    scanout->header.type = 0x103;
-    scanout->rect = rect;
-    scanout->scanout = slot;
-    scanout->resource = 2 * slot + next + 1;
-    if (!presentation_command(sizeof(*scanout))) return false;
+    /* All extended heads select rectangles of the same completed resource.
+     * Repoint every active head before the previous front becomes writable. */
+    unsigned end = presentation.layout == VGPU_EXTENDED ? VGPU_SCANOUTS : slot + 1;
+    for (unsigned i = slot; i < end; ++i) {
+        struct gpu_rect view = rect;
+        if (presentation.layout == VGPU_EXTENDED) {
+            const struct srv_display_rect *r = &presentation.views.outputs[i];
+            if (!r->width) continue;
+            view = (struct gpu_rect){r->x, r->y, r->width, r->height};
+        }
+        struct scanout_command *scanout = pmm_phys_to_virt(presentation.dma[1]);
+        zero(scanout, sizeof(*scanout));
+        scanout->header.type = 0x103;
+        scanout->rect = view;
+        scanout->scanout = i;
+        scanout->resource = 2 * slot + next + 1;
+        if (!presentation_command(sizeof(*scanout))) return false;
+    }
     struct flush_command *flush = pmm_phys_to_virt(presentation.dma[1]);
     zero(flush, sizeof(*flush));
     flush->header.type = 0x104;
@@ -980,9 +1063,9 @@ bool virtio_gpu_present_output_frame(uint32_t slot, const void *pixels, uint64_t
         presentation_leave();
         return false;
     }
-    bool ok = presentation.layout != VGPU_MIRROR || refresh_mirrors();
+    bool ok = !presentation.transport.events || refresh_connectors();
     if (ok) ok = frame_output(slot, pixels, pitch);
-    if (presentation.layout == VGPU_MIRROR || presentation.layout == VGPU_SIDE_BY_SIDE)
+    if (presentation.layout == VGPU_MIRROR)
         for (unsigned i = 1; ok && i < VGPU_SCANOUTS; ++i)
             if (presentation.connectors[i].width && presentation.outputs[i].width)
                 ok = frame_output(i, pixels, pitch);

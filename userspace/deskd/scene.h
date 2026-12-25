@@ -1,6 +1,7 @@
 #ifndef DESKD_SCENE_H
 #define DESKD_SCENE_H
 #include <srvros/desktop_preferences.h>
+#include <srvros/display_layout.h>
 #include <srvros/desktop_protocol.h>
 #include <srvros/desk_render.h>
 #include <srvros/desk_menu.h>
@@ -57,7 +58,13 @@ unsigned desktop_titlebar_hit(struct desk_rect frame,int standard,int x,int y);
 enum desktop_placement { DESKTOP_TILE_LEFT=1,DESKTOP_TILE_RIGHT,DESKTOP_CENTER,DESKTOP_MAXIMIZE_PLACEMENT };
 /* Pure geometry: keep decorated windows below the menu and above the dock,
  * honor client surface bounds, and leave output unchanged if there is no room. */
-/* Choose by pointer or window center in global logical coordinates. */
+/* Slot numbers survive reordering. A zero rectangle is disconnected. */
+struct desktop_layout { struct desk_rect views[SRV_DISPLAY_SLOTS]; };
+void desktop_project(struct desktop_layout *layout,const struct srv_display_layout *physical,
+                     unsigned pw,unsigned ph,int width,int height);
+unsigned desktop_nearest(const struct desktop_layout *layout,int x,int y);
+void desktop_project_point(const struct desktop_layout *layout,int *x,int *y);
+/* Legacy two-column layout, before the kernel supplied rectangles. */
 struct desk_rect desktop_viewport(int width,int height,int pair,int64_t anchor);
 int desktop_place_in(struct desk_rect viewport,struct desk_rect original,
     unsigned placement,struct desk_rect *result);

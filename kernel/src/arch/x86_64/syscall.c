@@ -41,6 +41,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_present.h>
+#include <srvros/display_layout.h>
 #include <srvros/display_access.h>
 #include <srvros/display_profile.h>
 #include <srvros/gui.h>
@@ -137,6 +138,7 @@ struct syscall_gfx_info {
     uint64_t scale_den;
     uint64_t accel_backend;
     uint64_t reserved;
+    struct srv_display_layout layout;
 };
 
 struct syscall_mouse_event {
@@ -2897,8 +2899,15 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
         (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0) |
-        (display_present_pro112_desktop() ? 0x80ull : 0) |
-        (display_present_side_by_side() ? 0x200ull : 0);
+        (display_present_pro112_desktop() ? 0x80ull : 0);
+    if (display_present_viewports(&copy.layout)) {
+        copy.flags |= 0x400ull;
+        /* Preserve the old two-equal-halves hint only for that geometry. */
+        const struct srv_display_rect *r = copy.layout.outputs;
+        if (r[0].width && !r[0].x && !r[0].y && r[1].x == r[0].width && !r[1].y &&
+            r[0].width == r[1].width && 2ull * r[0].width == copy.width &&
+            r[0].height == copy.height && r[1].height == copy.height) copy.flags |= 0x200ull;
+    }
 #ifdef SRVROS_PRO121_HOME_SCAN
     if(pro121_home_hints() && !(copy.flags&0xf0ull))copy.flags|=0x100ull;
 #endif
