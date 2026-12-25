@@ -22,11 +22,11 @@ static struct agent_report original;
 #include "pro121_efi_routes.inc"
 #include "pro121_efi_wake.h"
 bool pro121_kernel_wake(const struct pro121_reader *reader) {
-    if(routes.magic!=PRO121_WAKE_PROFILE)return false;
+    if(routes.magic!=PRO121_PLATFORM)return false;
     return reader->synthetic==routes.panel.synthetic && pro121_read_wake(reader,&kernel_wake);
 }
 bool pro121_providers_complete(void) {
-    if(routes.magic==PRO121_WAKE_PROFILE && !valid_wake(&kernel_wake))return false;
+    if(wake_profile(routes.magic) && !valid_wake(&kernel_wake))return false;
     return providers_complete(&routes,&original);
 }
 void pro121_print_agents(void) {

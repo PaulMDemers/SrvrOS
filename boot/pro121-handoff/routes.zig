@@ -60,11 +60,13 @@ const Routes = extern struct {
     panel_report: panel.Report = .{},
     exit_profile: firmware.Report = .{},
     wake: Wake = std.mem.zeroes(Wake),
+    platform: firmware.Platform = .{},
 };
 comptime {
-    if (@sizeOf(Routes) != 3780) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3808) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
+var platform_scanned = false;
 
 // Called only by the relay after both full surveys and before the
 // bootloader starts. The exit notification only copies the saved words.
@@ -89,7 +91,8 @@ pub fn captureWake(device: anytype) !void {
     step = "GPU wake readback";
     if (data.magic != 0x36564f50 or data.stage != 0 or data.exit_profile.passes != 2) return error.MissingProfile;
     data.wake = try stableWake(device);
-    data.magic = 0x37564f50;
+    if (!platform_scanned) return error.MissingPlatformSurvey;
+    data.magic = 0x38564f50;
 }
 
 test "passive wake samples reject failed, unstable and disabled reads" {
@@ -160,6 +163,7 @@ pub fn decline(err: anyerror) bool {
     return true;
 }
 pub fn reset() void {
+    platform_scanned = false;
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
@@ -230,6 +234,15 @@ const Path = struct {
 var paths: [128]Path = undefined;
 var output_path: Path = .{};
 var file_path: Path = .{};
+// Only consider the reviewed PE size or its page-rounded extent.
+// Do not inspect unreferenced paths on any other profile.
+const platform_guid = guid(0xde23acee, 0xcf55, 0x4fb6, .{ 0xaa, 0x77, 0x98, 0x4a, 0xb5, 0x3d, 0xe8, 0x11 });
+fn platformFile(p: *Loaded) [4]u32 {
+    if (!@hasDecl(@import("root"), "wake_survey") or @hasDecl(@import("root"), "panel_fixture") or
+        !firmware.platformSize(p.image_size)) return @splat(0);
+    return files.relative(p).file;
+}
+
 const Range = struct { h: Handle, base: usize, size: u64, file: [4]u32 };
 var ranges: [512]Range = undefined;
 var refs: [16]?Handle = @splat(null);
@@ -280,7 +293,7 @@ fn loadImages(bs: *Services) !void {
         const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Image;
         const base = @intFromPtr(p.image_base);
         const size = p.image_size;
-        const file = if (providers) @as([4]u32, @splat(0)) else fileId(p);
+        const file = if (providers) platformFile(p) else fileId(p);
         bs.closeProtocol(h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
         if (size > std.math.maxInt(usize) - base) return error.ImageOverflow;
         ranges[i] = .{ .h = h, .base = base, .size = size, .file = file };
@@ -295,7 +308,7 @@ fn identify(h: Handle) !u32 {
     for (ranges[0..data.loaded]) |r| {
         if (r.h == h) {
             img.flags |= 1;
-            img.file = r.file;
+            if (!providers) img.file = r.file;
         }
     }
     data.images += 1;
@@ -377,6 +390,25 @@ fn loadedIndex(h: Handle) !u32 {
     return error.UnloadedAgent;
 }
 
+fn platformSurvey(bs: *Services) !firmware.Platform {
+    var selected: ?Range = null;
+    for (ranges[0..data.loaded]) |r| {
+        if (!std.mem.eql(u8, std.mem.asBytes(&r.file), std.mem.asBytes(&platform_guid))) continue;
+        if (selected != null) return error.DuplicatePlatform;
+        selected = r;
+    }
+    const found = selected orelse return .{};
+    for (ranges[0..data.loaded]) |r| {
+        if (r.h != found.h and r.size != 0 and found.base < r.base + r.size and r.base < found.base + found.size)
+            return error.OverlappingImages;
+    }
+    const p = (try bs.openProtocol(Loaded, found.h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.PlatformImage;
+    const same = @intFromPtr(p.image_base) == found.base and p.image_size == found.size and std.meta.eql(platformFile(p), found.file);
+    const result = if (same) firmware.platformCapture(bs, found.base, found.size) else error.PlatformImage;
+    bs.closeProtocol(found.h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
+    return result;
+}
+
 fn imageRange(i: u32) !Range {
     const h = refs[i - 1] orelse return error.NoImage;
     for (ranges[0..data.loaded]) |r| if (r.h == h) return r;
@@ -424,6 +456,14 @@ fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptim
             link.child_binding != 1 or link.output_child != 1 or link.output_same_agent != 1 or data.panel_report.same_agent != 0)
             return error.BindingDrift;
         data.exit_profile = try firmware.capture(bs, try imageRange(r.core), try imageRange(r.gpu), panel.privateAgent(), panel.connectorAgent(), &step);
+    }
+    if (@hasDecl(@import("root"), "wake_survey")) {
+        step = "platform driver";
+        data.platform = if (@hasDecl(@import("root"), "panel_fixture"))
+            .{ .matched = 1, .slot = 1, .bar = 1, .passes = 2 }
+        else
+            try platformSurvey(bs);
+        platform_scanned = true;
     }
     if (previous != data.images) {
         const images = data.image;

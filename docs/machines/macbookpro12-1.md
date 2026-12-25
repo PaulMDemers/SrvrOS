@@ -7534,3 +7534,81 @@ The run directory contains `checkpoint.json` and the unarmed launcher.
 On a later physical return, run `collect.py`, `verify-return.py`,
 `compare-linux.py --after` and `compare-connector.py` with
 `python3 -IB` in that order. Preserve any stopped screen for a photo.
+
+#### 2026-12-25 · Pro notification publisher and additional GPU writer
+
+On this Pro, 7 of 262 extracted PE or TE sections contained the Apple
+notification GUID. The Broadwell PE matched the earlier physical
+capture exactly. Local `efi-platform-eeee34c81/platform-proof.py` checks
+104 instruction sites with Capstone and GNU objdump and binds them
+to the captured images. No code from the capture was executed.
+
+| Firmware file GUID | Static evidence in the Pro image |
+| --- | --- |
+| `2eced69b-2793-4388-ba3c-823040ebccd2` | Compares a supplied string with `Apple Inc.` at `0x5b0` and checks a one-time flag. The selected path passes the GUID to `0x373`, which attempts InstallProtocolInterface and immediately UninstallProtocolInterface with a null interface. |
+| `de23acee-cf55-4fb6-aa77-984ab53de811` | Platform notification targets `0xa806`. Also contains separate exit event creation sites. |
+| `0cb4e51b-a3ca-4afe-b5b6-cb387ed1aee3` | Verified Broadwell image. Notification targets `0x8ead`. |
+| `77402340-a443-4b7e-9456-9589ffd5d7ba` | Another graphics image with a similar byte setter at `0x7b6f`. |
+| `201a92e1-2d0f-48e9-a3ab-93e1695a92f2` | Two notification sites for handlers `0x631e` and `0x6d1a`. Prior EFI survey tied this file ID to the PCI manager at 00:1b.0. |
+| `1c41d73f-0eb4-4f5c-922c-1956e7218459` | Registers a byte setter at `0x9e3` and a separate exit handler at `0x9af`. |
+| `f7731b4c-58a2-4df4-8980-5645d39ece58` | Notification targets `0x2562`, which branches to a protocol lookup and conditional indirect call. |
+
+The platform notification sets byte `0x11d52` to ten. A nonzero
+cached base at `0x11e08` enables calls to `0x6760` and `0x9dd3`.
+The latter ORs 6 into the byte at `0xe0010004` and calls `0x9d17`
+to assert wake. That helper stores `0x10000` OR the desired bit to
+base plus `0xa188` and polls `0x130044`. The path saves and clears
+`0xa090`. The Broadwell branch includes writes at `0x907c`, `0x1229c`
+and `0x320f0`, then restores `0xa090` and requests wake release.
+A base initialization path masks the low PCI BAR at `0x68b4`.
+
+The notification also transfers to `0xa380`. Firmware separately
+passes this same routine to CreateEvent at `0x3a87` for EFI exit.
+The routine checks a one-time guard at `0xd751`. With a cached base,
+`0x6760` can assert and release wake and set byte `0x11df0`. The
+later pair of calls at `0xa401` and `0xa408` depends on that byte
+still being clear. Therefore the presence of those two calls alone
+does not prove they ran. The routine also contains PCI Command stores
+of 6 at `0xe0018004` (display audio) and, on the path without the
+Apple marker, 3 at `0xe00fb004` (SMBus). Other exit event sites pass
+`0xa672` and conditionally `0x35b5`. The first two registrations
+reuse the same event output slot at `0x11d58`. Its contents cannot
+identify a specific event. No delivery order, successful service
+return or callback execution is inferred.
+
+At `e75e04850`, extend the Pro-only relay and paired diagnostic to
+identify the platform driver in the same boot as the wake readings.
+Retain the earlier uninstalled v7 rehearsal separately. Do not follow
+the cached base, signal events or read firmware image memory at exit.
+
+#### 2026-12-25 · Pro-only platform identification in the paired trial
+
+The v8 relay uses the existing loaded-image census. For this diagnostic
+only it examines a relative file path for a PE-sized or page-rounded
+candidate (`0x11ec0` or `0x12000`). A unique platform FV file ID,
+disjoint image range, stable handle, size and path, and boot-services
+memory coverage are required before sampling the platform image.
+The two passes independently check the SHA-256 of relocation-free
+code at `[0x240, 0xcb20)` against
+`d2f55df78780dff11405febabd71b6cf997c228d0b475104a0c14f717d8aa64b`.
+Changes to a sampled field, including a change between two nonzero
+event values, refuse the observation. The cached GPU base and event
+are opaque values. Neither is dereferenced or exported.
+
+| Platform field | Interpretation before child loader entry |
+| --- | --- |
+| `matched` | One verified image. Zero with all other fields zero records no qualified relative-path match. Other loading paths may exist. |
+| `marker` | Byte at `0x11d52` equals ten. The Broadwell suppression byte is a separate observation. |
+| `guarded` | One-time guard at `0xd751`. The shared routine has multiple possible callers. |
+| `gate` | Current byte at `0x11df0`. Other code can change it before a conditional wake. |
+| `bar` | Zero for an empty cached base, one for the known BAR and two for another nonzero value. |
+| `slot` | Shared event slot populated. No specific callback identified. |
+| `passes` | Two consistent samples for a verified image, zero without a match. |
+
+Only the saved fields are copied during the EFI exit notification.
+The kernel records the live wake endpoint alongside the pre-loader sample
+through the same guarded path as v7. The remaining ambiguity includes
+changes between samples and the identity of any writer. Preserve the
+inherited display. GPU reset, retirement, GGTT stores, page flipping
+and VT-d activation remain blocked. The diagnostic does not change
+PSR, USB timing, SSD ownership or the BCM43602 fence.

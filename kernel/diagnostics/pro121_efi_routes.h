@@ -12,6 +12,7 @@
 #define PRO121_CONNECTOR 0x35564f50u
 #define PRO121_EXIT_PROFILE 0x36564f50u
 #define PRO121_WAKE_PROFILE 0x37564f50u
+#define PRO121_PLATFORM 0x38564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -34,6 +35,9 @@ struct pro121_wake { uint32_t command, request, ack, passes; };
 static inline bool valid_wake(const struct pro121_wake *w) {
     return w->command==7 && w->request!=UINT32_MAX && w->ack!=UINT32_MAX && w->passes==2;
 }
+struct platform_report {
+    uint32_t matched,marker,guarded,gate,bar,slot,passes;
+};
 struct route_report {
     uint32_t magic,images,edges,loaded;
     struct route_device dev[128];
@@ -46,8 +50,9 @@ struct route_report {
     struct connector_report connector;
     struct exit_profile profile;
     struct pro121_wake wake;
+    struct platform_report platform;
 };
-_Static_assert(sizeof(struct route_report)==3780,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3808,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -57,8 +62,11 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool wake_profile(uint32_t magic) {
+    return magic==PRO121_WAKE_PROFILE || magic==PRO121_PLATFORM;
+}
 static inline bool connector_profile(uint32_t magic) {
-    return magic==PRO121_CONNECTOR || magic==PRO121_EXIT_PROFILE || magic==PRO121_WAKE_PROFILE;
+    return magic==PRO121_CONNECTOR || magic==PRO121_EXIT_PROFILE || wake_profile(magic);
 }
 static inline bool panel_profile(uint32_t magic) {
     return magic==PRO121_PANEL || connector_profile(magic);
@@ -173,10 +181,15 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(connector_profile(r->magic)) {
         if(!valid_connector(r))return false;
     } else if(!vacant(&r->connector,sizeof(r->connector)))return false;
-    if(r->magic==PRO121_WAKE_PROFILE) {
+    const struct platform_report *p=&r->platform;
+    if(r->magic==PRO121_PLATFORM && p->matched) {
+        if(p->matched!=1 || p->marker>1 || p->guarded>1 || p->gate>1 ||
+           p->bar>2 || p->slot>1 || p->passes!=2)return false;
+    } else if(!vacant(p,sizeof(*p)))return false;
+    if(wake_profile(r->magic)) {
         if(!valid_wake(&r->wake) || (!r->panel.synthetic && a->rows[0].command!=r->wake.command))return false;
     } else if(!vacant(&r->wake,sizeof(r->wake)))return false;
-    if(r->magic==PRO121_EXIT_PROFILE || r->magic==PRO121_WAKE_PROFILE) {
+    if(r->magic==PRO121_EXIT_PROFILE || wake_profile(r->magic)) {
         if(!valid_exit_profile(r))return false;
     } else if(!vacant(&r->profile,sizeof(r->profile)))return false;
     if(r->magic==PRO121_PCI_ONLY) {

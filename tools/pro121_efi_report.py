@@ -58,9 +58,9 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
         rf'v=2 release={release} synthetic={int(synthetic)} status=(\d+) matched=([01]) '
         r'surveyed=([01]) maps=(\d+) unmaps=(\d+) uncertain=0 grants=0'))
     start, exit_time = map(int, one('pro121-efi-boot: ', r'start=(\d+) exit=(\d+) cpu=\d+ smi=\d+'))
-    # Only the relay v7 uses four extra single-word UC windows.
+    # Only the relay v7 and later uses four extra single-word UC windows.
     wake = any(line.startswith('pro121-wake-pair:') for line in lines)
-    if wake or any(line.startswith('pro121-providers: version=7 ') for line in lines):
+    if wake or any(line.startswith(('pro121-providers: version=7 ', 'pro121-providers: version=8 ', 'pro121-platform:')) for line in lines):
         import pro121_efi_agents
         if not matched or 'wake_pair' not in pro121_efi_agents.decode(previous.decode(), synthetic)['routes']:
             raise ValueError('unverified wake observation')

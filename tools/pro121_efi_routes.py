@@ -48,7 +48,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-wake-pair:', 'pro121-exit-profile:', 'pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-platform:', 'pro121-wake-pair:', 'pro121-exit-profile:', 'pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -105,7 +105,7 @@ def decode(log, agents, vm):
             device['id_read_failed'] = failed
         version = marker.pop('version')
         panel_mode = int(version >= 4)
-        check(version in (1, 2, 3, 4, 5, 6, 7) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
         if version >= 4:
@@ -241,7 +241,7 @@ def decode(log, agents, vm):
                       and c['child_binding'] and c['output_child'] and c['output_same_agent'],
                       'changed Pro firmware bindings')
             profile['exit_profile'] = f
-        if version == 7:
+        if version >= 7:
             w = row('wake-pair', 'efi_command efi_request efi_ack efi_passes '
                     'kernel_command kernel_request kernel_ack kernel_passes grants')
             check(w['efi_command'] == w['kernel_command'] == 7
@@ -249,6 +249,15 @@ def decode(log, agents, vm):
                   and w['efi_passes'] == w['kernel_passes'] == 2 and not w['grants']
                   and max(w.values()) < 0xffffffff, 'invalid wake readback')
             profile['wake_pair'] = w
+        if version == 8:
+            p = row('platform', 'matched marker guarded gate bar slot passes grants')
+            if p['matched']:
+                check(p['matched'] == 1 and p['passes'] == 2 and p['bar'] <= 2 and not p['grants']
+                      and max(p[k] for k in ('marker', 'guarded', 'gate', 'slot')) <= 1,
+                      'invalid platform image state')
+            else:
+                check(not any(p.values()), 'unmatched platform with stale fields')
+            profile['platform_driver'] = p
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

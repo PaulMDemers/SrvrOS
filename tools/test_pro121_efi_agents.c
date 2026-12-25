@@ -123,6 +123,14 @@ int main(void) {
     PANEL_BAD(magic,PRO121_EXIT_PROFILE); PANEL_BAD(wake.command,3);
     PANEL_BAD(wake.request,UINT32_MAX); PANEL_BAD(wake.ack,UINT32_MAX);
     PANEL_BAD(wake.passes,1); PANEL_BAD(profile.passes,0);
+    panel.magic=PRO121_PLATFORM;
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(platform.slot,1); PANEL_BAD(platform.passes,2);
+    panel.platform=(struct platform_report){1,0,0,0,1,1,2};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(magic,PRO121_WAKE_PROFILE); PANEL_BAD(platform.matched,0);
+    PANEL_BAD(platform.marker,10); PANEL_BAD(platform.guarded,2); PANEL_BAD(platform.gate,2);
+    PANEL_BAD(platform.bar,3); PANEL_BAD(platform.slot,2); PANEL_BAD(platform.passes,1);
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));

@@ -175,6 +175,18 @@ class Agents(unittest.TestCase):
         v7 += ('\npro121-wake-pair: efi_command=7 efi_request=65536 efi_ack=0 efi_passes=2'
                ' kernel_command=7 kernel_request=65537 kernel_ack=1 kernel_passes=2 grants=0')
         self.assertEqual(decode(v7)['routes']['wake_pair']['kernel_request'], 65537)
+        v8 = v7.replace('version=7 device_paths', 'version=8 device_paths')
+        with self.assertRaises(ValueError):
+            decode(v8)
+        absent = '\npro121-platform: matched=0 marker=0 guarded=0 gate=0 bar=0 slot=0 passes=0 grants=0'
+        self.assertFalse(decode(v8+absent)['routes']['platform_driver']['matched'])
+        v8 += '\npro121-platform: matched=1 marker=0 guarded=0 gate=0 bar=1 slot=1 passes=2 grants=0'
+        self.assertEqual(decode(v8)['routes']['platform_driver']['bar'],1)
+        for a,b in [('matched=1','matched=0'),('marker=0','marker=10'),('guarded=0','guarded=2'),
+                    ('gate=0 bar','gate=2 bar'),('bar=1','bar=3'),('slot=1','slot=2'),
+                    ('slot=1 passes=2','slot=1 passes=1'),('version=8 device_paths','version=7 device_paths')]:
+            with self.subTest(field=a), self.assertRaises(ValueError):
+                decode(v8.replace(a,b))
         for a,b in [('kernel_request=65537','kernel_request=4294967295'), ('efi_command=7','efi_command=3'),
                     ('efi_passes=2','efi_passes=0'), ('kernel_passes=2','kernel_passes=1'),
                     ('version=7 device_paths','version=6 device_paths'), ('kernel_ack=1','kernel_ack=4294967295'),

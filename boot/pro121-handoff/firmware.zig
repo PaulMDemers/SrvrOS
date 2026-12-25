@@ -165,3 +165,71 @@ test "reject uncovered, conflicting and non firmware memory" {
     rows[1] = rows[0];
     try std.testing.expectError(error.UnsafeImagePage, covered(map, 0x100000, 4096));
 }
+
+// BIOS 186 platform driver. Never use the cached BAR or event as an address.
+// A zero report means no qualified FV image was identified.
+pub const Platform = extern struct {
+    matched: u32 = 0,
+    marker: u32 = 0,
+    guarded: u32 = 0,
+    gate: u32 = 0,
+    bar: u32 = 0,
+    slot: u32 = 0,
+    passes: u32 = 0,
+};
+const PlatformSample = struct { report: Platform, base: u64, event: u64 };
+
+pub fn platformSize(size: u64) bool {
+    return size == 0x11ec0 or size == 0x12000;
+}
+
+fn platformSample(bytes: []const u8) !PlatformSample {
+    const base = word(u64, bytes, 0x11e08);
+    const event = word(u64, bytes, 0x11d58);
+    const marker = word(u8, bytes, 0x11d52);
+    const guarded = word(u8, bytes, 0xd751);
+    const gate = word(u8, bytes, 0x11df0);
+    if ((marker != 0 and marker != 10) or guarded > 1 or gate > 1) return error.PlatformFlags;
+    return .{ .report = .{
+        .matched = 1,
+        .marker = @intFromBool(marker == 10),
+        .guarded = guarded,
+        .gate = gate,
+        .bar = if (base == 0) 0 else if (base == 0xc0000000) 1 else 2,
+        .slot = @intFromBool(event != 0),
+    }, .base = base, .event = event };
+}
+
+pub fn platformCapture(bs: *efi.tables.BootServices, base: usize, size: u64) !Platform {
+    if (!platformSize(size)) return error.WrongImageSize;
+    var samples: [2]PlatformSample = undefined;
+    for (&samples) |*s| {
+        try covered(try bs.getMemoryMap(&buffer), base, 0x11ec0);
+        const bytes = @as([*]const u8, @ptrFromInt(base))[0..0x11ec0];
+        try checkText(bytes[0x240..0xcb20], "d2f55df78780dff11405febabd71b6cf997c228d0b475104a0c14f717d8aa64b");
+        s.* = try platformSample(bytes);
+    }
+    if (!std.meta.eql(samples[0], samples[1])) return error.PlatformDrift;
+    var result = samples[0].report;
+    result.passes = 2;
+    return result;
+}
+
+test "platform flags, opaque event and base classification" {
+    var bytes: [0x12000]u8 = @splat(0);
+    try std.testing.expect(!platformSize(0x11ebf) and !platformSize(0x12001));
+    try std.testing.expectEqual(0, (try platformSample(&bytes)).report.bar);
+    put(&bytes, 0x11e08, 0xc0000000);
+    put(&bytes, 0x11d58, 0x123);
+    bytes[0x11d52] = 10;
+    bytes[0xd751] = 1;
+    const r = (try platformSample(&bytes)).report;
+    try std.testing.expect(r.bar == 1 and r.slot == 1 and r.guarded == 1 and r.marker == 1 and r.gate == 0);
+    put(&bytes, 0x11e08, 0x1c0000000);
+    try std.testing.expectEqual(2, (try platformSample(&bytes)).report.bar);
+    for ([_]usize{ 0xd751, 0x11df0, 0x11d52 }) |i| {
+        bytes[i] = 2;
+        try std.testing.expectError(error.PlatformFlags, platformSample(&bytes));
+        bytes[i] = 0;
+    }
+}
