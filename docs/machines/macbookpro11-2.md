@@ -12,12 +12,25 @@ Dated sections retain the bring-up history.
 
 ### Firmware transmit accounting · 24 December 2026
 
-On `44c9f7982`, test whether a quiet e1000 transmit ring in OVMF
-establishes that the firmware caller recovered its last buffer. Limit
-changes to the Q35 release fixture, supervisor, tests and offline
-review of the saved WLAN handoff. Require independent transmit
-evidence and a fresh VM after refusal. Stop before disconnect if
-buffer ownership is uncertain. No physical changes or new boot.
+The [transmit tests and offline review](macbookpro11-2-bcm4360-reset-trial.md#accounting-for-firmware-transmit-buffers)
+at `5cbde6ed0` and `4a212c990` found an ownership gap. On OVMF,
+three network handles shared an instance. Another handle could collect
+a return, leaving the first caller with matching submissions and
+returns plus an empty poll. Only the full producer record exposed
+the omission. Both descriptors showed completion. An earlier TCG
+attempt caught an unsolicited firmware frame before the first send.
+
+The final fixture passed 24 boots on KVM and 24 on TCG. Each backend
+included 11 external stops with fresh boots and unchanged disk bytes.
+Three Zig tests and 36 EFI Python tests passed.
+
+On the Mac, three of eight Simple Network entries remain unattributed
+after accounting for the four management records and one image record.
+The archive has no submission or buffer return log. Eight clear pending
+samples cannot fill that gap. A future read-only inventory could classify
+these references by mode and local agent without polling the network
+protocol. It would still need independent evidence of release and reset.
+Keep the current diagnostic and fallback. No new physical action.
 
 ### Active EFI handoff verified in Q35 · 24 December 2026
 

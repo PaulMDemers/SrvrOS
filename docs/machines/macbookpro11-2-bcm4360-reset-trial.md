@@ -2934,7 +2934,8 @@ disk must retain Command 7. After 1.5 seconds without a new report,
 kill that VM within the three-second limit. Require a fresh boot with
 new firmware variables, both NICs managed again and the same disk
 marker. Check the entire disk digest after every boot. The original
-sequence used eight boots. The active cases below add eight more.
+sequence used eight boots. The active DMA and firmware transmit cases
+below each add eight more.
 
 All eight boots passed under both KVM and TCG. The six external
 stops took 1.516 to 1.532 seconds from the last observed report.
@@ -2992,6 +2993,64 @@ identify private firmware work on the Mac or establish that an
 in-flight physical transfer drained. The interrupt observations cover
 legacy INTx only. Guest termination leaves independent physical
 recovery unverified.
+
+### Accounting for firmware transmit buffers
+
+The [Q35 firmware test](../../boot/pro112/snp_vm.zig) at `5cbde6ed0`
+uses OVMF's existing Simple Network Protocol (SNP) instance and ring.
+Run the same `vm-pro112-efi-release` target and TCG command above.
+A one-port virtual hub has no external connection. The three target
+handles must expose the same protocol pointer. Two handles submit
+different 64-byte frames. The third polls GetStatus for returned buffers.
+The fixture never reuses a buffer. It retains all three pages and stops
+before disconnect in every case, including the matched control.
+
+| Case | Record visible to the caller | Expected result |
+| --- | --- | --- |
+| `snp_missing` | Both submissions, only one return collected | Missing return |
+| `snp_unknown` | One submission, both returns followed by an empty poll | Unknown address |
+| `snp_split` | One submission, its matching return and an empty poll. The second alias collected the other return. | Locally balanced, incomplete against the producer log |
+| `snp_matched` | Both submissions and both distinct returns followed by an empty poll | Accounted for within this fixture |
+
+The [host check](../../tools/pro112_efi_snp.py) requires both frames in
+order and no extra packet. It reads all three guest pages and samples
+the ring twice. The last two descriptors must show completion, the
+head must equal the tail and the firmware's two private copies must
+match the frames. Neither copy may overlap the caller pages or ring.
+The host also checks PCI Command 7, the exact configuration trace,
+the external stop and a fresh boot on the unchanged disk.
+
+During development a TCG guest returned a buffer on the first poll,
+before the fixture submitted anything. The capture contained one
+86-byte IPv6 frame from the virtual target. The guest refused. Moving
+the callback priority change before connecting the NIC limited the
+window for background traffic. Any pre-existing return still fails.
+These observations cover this OVMF build only.
+
+**Mac evidence.** Replay the verified management archive with
+
+```sh
+python3 -B tools/pro112_efi_dependencies.py RUN --payloads ARCHIVE --screen TRANSCRIPT --transmit
+```
+
+The [offline review](../../tools/pro112_efi_dependencies.py) at
+`4a212c990` pairs the matched entry and exit records with the network
+management tree. On `76acc602bd055dfa`, four of eight Simple Network
+entries were management records. One other entry referenced the image
+on arrival. The remaining three are counted together. Device Path had
+one management entry, one image entry and eight others. An entry may
+represent multiple opens. Agent identities for those other records
+were not saved individually.
+
+The three Managed Network branches contained 1, 1 and 16 handles,
+including each branch root. This does not show which clients submitted
+frames or whether those handles alias an interface. Eight endpoint
+Transactions Pending samples were clear across four census phases.
+The last Command 6 and first Command 0x0402 reports were 451 µs apart.
+That interval measures the distance between reports. No WLAN transmit
+history, returned buffers or fresh DMA drain are in the archive.
+Do not poll an inherited queue to discover its owner. A poll can take
+a return away from another caller. Keep the native hold in force.
 
 ### Silent submission and external recovery
 
