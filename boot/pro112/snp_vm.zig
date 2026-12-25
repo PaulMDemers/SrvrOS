@@ -4,8 +4,13 @@ const std = @import("std");
 const efi = std.os.uefi;
 const fixture = @import("release_vm.zig");
 const Net = efi.protocol.SimpleNetwork;
+const Gate = @import("snp_gate.zig").Gate;
 const base = 0x10000000;
 const page = 4096;
+
+test {
+    _ = @import("snp_gate.zig");
+}
 
 // Compare pointer identities, never counts alone. This fixture submits each
 // buffer once, with no reuse. Zero denotes an empty GetStatus result.
@@ -68,22 +73,94 @@ fn receiveBuffer(net: *Net) !usize {
     return @intFromPtr(ptr);
 }
 
-fn submit(net: *Net, bytes: []u8, i: usize) !usize {
-    const frame = bytes[page * i ..][0..64];
+fn packet(frame: *[64]u8, sequence: u8) void {
     const header = [_]u8{ 0x52, 0x54, 0, 1, 2, 4, 0x52, 0x54, 0, 1, 2, 3, 0x88, 0xb5 };
     @memcpy(frame[0..header.len], &header);
-    frame[14] = @intCast(i + 1);
+    frame[14] = sequence;
+}
+
+fn submit(net: *Net, bytes: []u8, i: usize) !usize {
+    const frame = bytes[page * i ..][0..64];
+    packet(frame, @intCast(i + 1));
     try net.transmit(0, frame, null, null, null);
     return @intFromPtr(frame.ptr);
 }
 
 // The supervisor checks the live ring and caller pages before acknowledging
 // each checkpoint. It enforces the deadline externally, even if EFI stalls.
-fn checkpoint(ack: *volatile usize, step: usize) !void {
+fn waitForHost(ack: *volatile usize, step: usize) !usize {
     if (ack.* != step - 1) return error.EarlyAck;
     fixture.log("snp checkpoint={d}", .{step});
     while (ack.* == step - 1) std.atomic.spinLoopHint();
-    if (ack.* != step) return error.WrongAck;
+    return ack.*;
+}
+
+fn checkpoint(ack: *volatile usize, step: usize) !void {
+    if (try waitForHost(ack, step) != step) return error.WrongAck;
+}
+
+fn challenge(g: *Gate, nets: [3]*Net, frame: []const u8, denied: *volatile usize) !void {
+    for (nets) |net| {
+        if (g.send(net, frame)) |_| return error.AdmittedLateSend else |err| {
+            if (err != error.Closed) return err;
+            denied.* += 1;
+        }
+    }
+}
+
+fn publish(g: *const Gate, records: *volatile [13]usize) void {
+    for (g.sent, 0..) |address, i| records[i] = address;
+    for (g.returned, 0..) |address, i| records[3 + i] = address;
+    records[7] = g.polls;
+    // Slot 8 belongs to the external supervisor, slot 11 counts denials.
+    records[9] = g.count;
+    records[10] = g.seen;
+    records[12] = @intFromBool(g.phase == .balanced);
+}
+
+fn collectReturns(g: *Gate, nets: [3]*Net, scenario: fixture.Scenario) !void {
+    // The negative controls deliberately act outside the shared owner.
+    if (scenario == .snp_stolen and try receiveBuffer(nets[1]) != base) return error.WrongStolenBuffer;
+    try g.poll(nets[2]);
+    if (scenario == .snp_hidden and try receiveBuffer(nets[1]) != base + page) return error.WrongHiddenBuffer;
+    try g.poll(nets[0]);
+    if (g.phase == .sealed) try g.poll(nets[1]);
+}
+
+fn cooperative(nets: [3]*Net, bytes: []u8, scenario: fixture.Scenario) !void {
+    const records: *volatile [13]usize = @ptrFromInt(base + 2 * page);
+    const outside = scenario == .snp_outside or scenario == .snp_hidden;
+    var g: Gate = .{};
+    packet(bytes[0..64], 1);
+    packet(bytes[page..][0..64], 2);
+    packet(bytes[128..192], 3);
+    try g.send(nets[0], bytes[0..64]);
+    if (!outside) try g.send(nets[1], bytes[page..][0..64]);
+    try g.seal();
+    try challenge(&g, nets, bytes[128..192], &records[11]);
+    publish(&g, records);
+    try checkpoint(&records[8], 1);
+
+    if (outside) try nets[1].transmit(0, bytes[page..][0..64], null, null, null);
+    const result = if (collectReturns(&g, nets, scenario)) |_| "balanced" else |err| switch (err) {
+        error.MissingReturn, error.UnknownReturn => @errorName(err),
+        else => return err,
+    };
+    try challenge(&g, nets, bytes[128..192], &records[11]);
+    publish(&g, records);
+    const witnessed = switch (try waitForHost(&records[8], 2)) {
+        2 => true,
+        3 => false,
+        else => return error.WrongAck,
+    };
+    fixture.log("snp closed=1 denied={d} sent={d} matched={d} local={s} quiet={d} pinned=3", .{
+        records[11], g.count, @popCount(g.seen), result, @intFromBool(witnessed),
+    });
+    g.finish(witnessed) catch |err| {
+        fixture.log("refused {s}", .{if (err == error.WrongPhase) result else @errorName(err)});
+        fixture.halt();
+    };
+    if (scenario != .snp_guarded) return error.UnexpectedRelease;
 }
 
 fn lateSubmission(nets: [3]*Net, bytes: []u8, collect: bool) !void {
@@ -132,8 +209,12 @@ pub fn run(bs: *efi.tables.BootServices, handles: [3]efi.Handle, scenario: fixtu
     @memset(bytes, 0);
     // The caller raised TPL before connecting to exclude normal callbacks.
     if (try receiveBuffer(nets[2]) != 0) return error.PriorReturn;
-    if (scenario == .snp_late or scenario == .snp_collected) {
-        try lateSubmission(nets, bytes, scenario == .snp_collected);
+    const guarded = switch (scenario) {
+        .snp_guarded, .snp_stolen, .snp_outside, .snp_hidden => true,
+        else => false,
+    };
+    if (guarded or scenario == .snp_late or scenario == .snp_collected) {
+        if (guarded) try cooperative(nets, bytes, scenario) else try lateSubmission(nets, bytes, scenario == .snp_collected);
         for (handles) |h| try bs.closeProtocol(h, Net, efi.handle, null);
         return;
     }

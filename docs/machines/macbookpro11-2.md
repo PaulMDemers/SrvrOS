@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Cooperative firmware senders · 25 December 2026
+
+On `5862335a9`, test one admission check shared by the three OVMF
+network aliases. Stop new sends before collecting returns. Require
+independent observations of all frames as well as address accounting.
+Test a sender outside the gate and a second consumer. Refuse removal
+on either missing evidence or disagreement. Scope is the disposable
+Q35 release fixture, host checks and documentation. Preserve caller
+pages and verify fresh boots on the unchanged test disk. No Mac action.
+
 ### Late firmware submission · 25 December 2026
 
 The [late submission test](macbookpro11-2-bcm4360-reset-trial.md#a-late-submission-after-an-empty-poll)

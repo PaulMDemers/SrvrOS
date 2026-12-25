@@ -63,6 +63,10 @@ pub const Scenario = enum(u8) {
     snp_split = 0xae,
     snp_late = 0xaf,
     snp_collected = 0xb0,
+    snp_guarded = 0xb1,
+    snp_stolen = 0xb2,
+    snp_outside = 0xb3,
+    snp_hidden = 0xb4,
 };
 
 pub fn main() efi.Status {
@@ -274,6 +278,7 @@ fn run(bs: *Services, scenario: Scenario) !void {
     // GetStatus. Never consume an unexpected prior return and proceed.
     const snp = switch (scenario) {
         .snp_unknown, .snp_missing, .snp_split, .snp_matched, .snp_late, .snp_collected => true,
+        .snp_guarded, .snp_stolen, .snp_outside, .snp_hidden => true,
         else => false,
     };
     if (snp) _ = bs.raiseTpl(.callback);
@@ -295,8 +300,8 @@ fn run(bs: *Services, scenario: Scenario) !void {
     const driver = agent orelse return error.NoDriver;
     if (driver == disk_driver) return error.SharedBootDriver;
     try before.compare(&try Clients.read(bs, target), null, false);
-    // Only the two late-submission experiments return here. They leave the
-    // caller arena allocated even after the target interfaces disappear.
+    // Only the two late controls and the witnessed cooperative handoff
+    // may return here. Keep all caller pages even after removal.
     if (snp) try @import("snp_vm.zig").run(bs, guard.networks.target, scenario);
     const Window = @import("active_vm.zig").Window;
     var window: ?Window = switch (scenario) {

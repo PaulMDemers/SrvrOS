@@ -137,7 +137,7 @@ class SnpTest(unittest.TestCase):
     def command(self, op, address, size=None):
         if op == "writeq":
             self.assertEqual(address, snp.ACK)
-            self.assertEqual(size, len(self.acks)+1)
+            self.assertIn(size, (2, 3) if self.acks else (1,))
             self.acks.append(size)
             struct.pack_into("<Q", self.data, address - snp.ROOT, size)
             return
@@ -210,6 +210,48 @@ class SnpTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 snp.observe("snp_split", self)
             self.data[offset] ^= 1
+
+    def test_guarded_and_missing_return_need_different_receipts(self):
+        for name in ("snp_guarded", "snp_stolen"):
+            self.acks = []
+            self.data = snp.gated_arena(name, 1)
+            before = snp.acknowledge(name, self, None)
+            self.data = snp.gated_arena(name, 2)
+            for offset in (128, *(2*snp.PAGE+i*8 for i in range(13))):
+                self.data[offset] ^= 1
+                with self.assertRaises(RuntimeError):
+                    snp.acknowledge(name, self, before)
+                self.data[offset] ^= 1
+            self.descriptors[32] ^= 1
+            with self.assertRaisesRegex(RuntimeError, "ring change"):
+                snp.acknowledge(name, self, before)
+            self.descriptors[32] ^= 1
+            snp.acknowledge(name, self, before)
+            self.assertEqual(self.acks, [1, 2])
+            self.assertEqual(self.data, snp.gated_arena(name, 3))
+            state = snp.observe(name, self, 3)
+            self.assertEqual(state, None if name == "snp_guarded" else before)
+
+    def test_bypassed_sender_veto_even_when_locally_balanced(self):
+        for name in ("snp_outside", "snp_hidden"):
+            self.acks = []
+            self.data = snp.gated_arena(name, 1)
+            self.registers[0x3810] = self.registers[0x3818] = 0
+            saved = self.descriptors[:16]
+            self.descriptors[:16] = bytes(16)
+            before = snp.acknowledge(name, self, None)
+            self.data = snp.gated_arena(name, 2)
+            self.registers[0x3810] = self.registers[0x3818] = 1
+            self.descriptors[:16] = saved
+            self.descriptors[32] ^= 1
+            with self.assertRaisesRegex(RuntimeError, "ring change"):
+                snp.acknowledge(name, self, before)
+            self.descriptors[32] ^= 1
+            after = snp.acknowledge(name, self, before)
+            self.assertEqual(self.acks, [1, 3])
+            self.assertEqual(snp.observe(name, self, 3), after)
+            self.assertEqual(self.data[2*snp.PAGE+12*8], int(name == "snp_hidden"))
+            self.assertNotIn("released target", CASES[name][1])
 
     def test_hardware_disagreement(self):
         for offset in (0x3810, 0x3818, 0x3800, 0x3808, 0x400):
