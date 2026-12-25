@@ -6507,3 +6507,27 @@ and allow GOP CHECK to run unattended. After Ubuntu returns run
 `python3 -IB collect.py`, `python3 -IB verify-return.py` and
 `python3 -IB compare-linux.py --after`. Even a complete provider match
 grants no permission to change display state or GPU mappings.
+
+#### Graphics provider return incomplete · 2026-12-24
+
+The operator saw GOP CHECK 3/3 and then a reboot. For release
+`012ca513ffe45f54` that message follows successful GRUB chainloading
+and precedes control transfer. It cannot establish EFI application entry.
+Ubuntu started with a new boot ID and an empty one-shot selection.
+Installed payload, menu, Ubuntu loaders, Home and recovery matched their
+archives. All 26 Ubuntu PCI identities matched before and after the trial.
+
+Two collection attempts found no new session. All 560 workspace files,
+including the index, matched the preboot inventory by path and hash.
+The normal diagnostic kernel requests a reboot only after a verified
+save and unmount. GRUB also has a reboot path if the observer returns.
+The evidence cannot distinguish an early return from an unexpected
+reset. Neither graphics provider, the ID read outcome for 00:16.1,
+nor the native guard results were captured. Leave ownership unverified.
+
+Replay the installed checks with `python3 -IB record-return.py` in
+`hardware-macbookpro12-1/efi-providers-9c7f92d24` while this diagnostic
+is installed. See `return.json` and `recheck.log`. Before another trial,
+distinguish EFI entry, image enumeration, output inspection, binding
+lookup and child loader handoff with visible stage markers. Keep the
+same protected reporting and return conditions.
