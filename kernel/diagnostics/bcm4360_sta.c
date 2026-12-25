@@ -1558,7 +1558,13 @@ static bool close_receive(void) {
             if(!(d[0x220/4]&1) && !(r->stopped_reader&0xf0000000)) {
                 r->stopped=true;break;
             }
-            if(!bus->delay(10))break;
+            bool waited=bus->delay(10);
+#ifdef SRVROS_PRO112_RX
+            /* A timeout can also carry a supervisor stop. Do not read
+             * the reader or its error register again after a lost lease. */
+            if(!pro112_rx_check(bus))return false;
+#endif
+            if(!waited)break;
         }
         r->rx_error|=d[0x234/4]&0xf0000000;
     }
@@ -1746,6 +1752,13 @@ static void receive_batch(void *iface) {
             }
         }
         if(scan && !scan->complete)refuse(BAD_QUEUE,0x500+scan->phase);
+#ifdef SRVROS_PRO112_RX
+        /* The last wait may have failed or exhausted the poll budget. */
+        if(!pro112_rx_check(bus)) {
+            refuse(BAD_QUEUE,0x220);
+            __builtin_longjmp(escape,1);
+        }
+#endif
         r->tsf_delta=d[TSF_LOW]-tsf;
         r->elapsed_us=bus->now()-live_start;
         if(!r->irq_polled) {

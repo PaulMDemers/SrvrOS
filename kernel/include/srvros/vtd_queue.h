@@ -6,7 +6,7 @@
  * Requires the original ticket in stable storage, a 4 KiB legacy queue,
  * a fresh 64-byte wait line and a prepared batch that does not wrap.
  * No root/IRTA replacement, queue reset or retry. */
-enum vtd_submission { VTD_UNUSED, VTD_CHECKING, VTD_SUBMITTED, VTD_CONFIRMED, VTD_RETAINED };
+enum vtd_submission { VTD_UNUSED, VTD_CHECKING, VTD_SUBMITTED, VTD_CONFIRMED, VTD_RETAINED, VTD_BLOCKING };
 struct vtd_ticket {
     const struct vtd_ticket *self;
     enum vtd_submission state;
@@ -34,4 +34,24 @@ struct vtd_queue_io {
 };
 
 bool vtd_queue_submit(struct vtd_ticket *, const struct vtd_job *, const struct vtd_queue_io *);
+
+/* Emergency translation denial for a single non-MSI, non-ATS requester.
+ * The supervisor owns this live legacy arena, validates its physical
+ * binding, unique domain and lack of aliases, and keeps all pages pinned.
+ * guard now attests to that independent lease, never to device stop.
+ * verify checks the full original image during VTD_CHECKING, then the
+ * image with only context Present cleared. publish makes that change
+ * visible to the remapper. This ticket cannot retire an MSI or free RAM. */
+struct vtd_block {
+    volatile uint64_t *arena;
+    size_t pages;
+    bool (*publish)(void *,uint64_t context_address);
+};
+bool vtd_block_batch(struct vtd_batch *,const struct vtd_job *);
+/* Read-only preflight before granting DMA. verify must expect the
+ * original image while the real ticket is still VTD_UNUSED. */
+bool vtd_queue_block_ready(const struct vtd_ticket *,const struct vtd_job *,
+                           const struct vtd_queue_io *,const struct vtd_block *);
+bool vtd_queue_block(struct vtd_ticket *,const struct vtd_job *,const struct vtd_queue_io *,
+                     const struct vtd_block *);
 #endif

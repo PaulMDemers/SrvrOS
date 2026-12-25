@@ -59,6 +59,28 @@ bool dma_domain_drain(struct dma_domain *);
 bool dma_domain_close(struct dma_domain *);
 bool dma_domain_quarantine(struct dma_domain *);
 
+/* Independent, CPU0-only terminal stop. Arm before start, with stable
+ * supervisor storage outside the driver's DMA arena. On loss of the
+ * client, trip from the supervisor or the failure path. Neither callback
+ * can call the client. Both must be bounded with IRQs masked. block must
+ * revoke this requester in the independently owned remapper and confirm
+ * invalidation. config_owned proves a separate, continuous PCI lease,
+ * including topology, identity, access bounds and recovery. Denial means
+ * no config access. A trip never drains, releases or re-enables anything. */
+struct dma_cutoff_ops {
+    void *ctx;
+    bool (*block)(void *,uint16_t source);
+    bool (*config_owned)(void *,uint16_t source);
+};
+struct dma_cutoff {
+    uint64_t generation;
+    bool attempted,blocked,fenced;
+};
+bool dma_cutoff_arm(struct dma_domain *,struct dma_cutoff *,const struct pci_device *,
+                    const struct dma_cutoff_ops *);
+/* True only on the first trip with at least one confirmed barrier. */
+bool dma_cutoff_trip(struct dma_cutoff *);
+
 /* Map only in setup, using page-aligned IOVA and length. The CPU owns
  * the buffer until sync_for_device. Only access the returned CPU pointer
  * while CPU-owned. Unmap after drain, CPU sync and MSI retirement. */

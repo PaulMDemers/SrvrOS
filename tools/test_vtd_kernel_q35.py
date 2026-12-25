@@ -15,7 +15,7 @@ REJECTIONS = {"storage-stale": "stale drain refused before submission",
               "storage-claim-loss": "lost claim refused before submission",
               "storage-drain-lost": "lost drain reply quarantined without retry"}
 HELD = ("storage-exclusive", "storage-tail-lost")
-CASES = ("inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
+CASES = ("cutoff-pci", "cutoff-vtd", "inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
          "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
          "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, *supervisor.HALTS)
 
@@ -139,6 +139,11 @@ def trial(qemu, kernel, case):
                 if case in HELD:
                     markers.append("retired source still fenced")
                 markers.append("inherited pages unchanged")
+        elif case in ("cutoff-pci", "cutoff-vtd"):
+            markers += ["four-level translation",
+                        "independent PCI cutoff blocked active write, queue untouched" if case == "cutoff-pci"
+                        else "independent VT-d cutoff faulted active write, master still on",
+                        "protected payload unchanged, both pages pinned, peer DMA and MSI verified"]
         elif case == "missing-receipt":
             markers += ["four-level translation", "idle source missing receipt, fenced and pinned, peer DMA and MSI live"]
             if "selective invalidation confirmed" in log or "no pending tickets" in log:

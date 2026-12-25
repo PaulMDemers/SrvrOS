@@ -14,6 +14,8 @@ bool dma_msi_ready(const struct pci_claim *, enum dma_msi_step);
 bool pci_claim_irq_released(const struct pci_claim *, const struct dma_domain *);
 bool pci_claim_detach(struct pci_claim *, const struct dma_domain *);
 bool pci_claim_master(struct pci_claim *, const struct dma_domain *, const struct pci_device *, bool enable);
+bool pci_claim_cutoff(struct pci_claim *,const struct dma_domain *,const struct pci_device *,
+                      uint64_t epoch,uint16_t source,uint32_t identity);
 struct msi_route;
 bool pci_claim_pin_msi(struct pci_claim *, const struct msi_route *);
 bool pci_claim_unpin_msi(struct pci_claim *, const struct msi_route *);

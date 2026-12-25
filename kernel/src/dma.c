@@ -26,6 +26,12 @@ struct domain {
     struct flight work[DMA_REQUEST_LIMIT];
     enum { NO_COMMAND, ALLOW_START, ALLOW_STOP } command;
     bool master,draining;
+    struct dma_cutoff *cutoff;
+    struct dma_cutoff_ops supervisor;
+    const struct pci_device *device;
+    uint64_t claim_epoch;
+    uint32_t identity;
+    bool tripped;
     struct dma_provider io;
     struct allocation buffers[BUFFER_COUNT];
 };
@@ -88,6 +94,55 @@ enum dma_state dma_domain_state(const struct dma_domain *key) {
     enum dma_state state=d ? d->state : DMA_CLOSED;
     restore_irqs(flags);
     return state;
+}
+
+bool dma_cutoff_arm(struct dma_domain *key,struct dma_cutoff *stop,const struct pci_device *device,
+                    const struct dma_cutoff_ops *ops) {
+    if (!stop || !device || !ops || !ops->ctx || !ops->block || !ops->config_owned) return false;
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    bool ok=false,exact=false;
+    if (!d || d->state!=DMA_SETUP || d->cutoff || !bound(d) || d->io.ctx==ops->ctx ||
+        stop->generation || stop->attempted || stop->blocked || stop->fenced) goto done;
+    for (unsigned i=0;i<DOMAIN_COUNT;i++) if (domains[i].cutoff==stop) goto done;
+    for (unsigned i=0;i<pci_device_count();i++) if (device==pci_device_at(i)) exact=true;
+    if (!exact || (device->header_type&0x7f) || device->device>=32 || device->function>=8 ||
+        d->requester!=(device->bus<<8 | device->device<<3 | device->function)) goto done;
+    d->device=device;
+    d->identity=((uint32_t)device->device_id<<16)|device->vendor_id;
+    d->claim_epoch=d->claim->generation;
+    d->supervisor=*ops;
+    d->cutoff=stop;
+    d->tripped=false;
+    stop->generation=d->generation;
+    ok=true;
+done:
+    restore_irqs(flags);
+    return ok;
+}
+
+bool dma_cutoff_trip(struct dma_cutoff *stop) {
+    if (!stop) return false;
+    uint64_t flags=save_irqs();
+    bool ok=false;
+    for (unsigned i=0;i<DOMAIN_COUNT;i++) {
+        struct domain *d=&domains[i];
+        if (d->cutoff!=stop || !d->key || stop->generation!=d->generation || d->tripped) continue;
+        d->tripped=true;
+        stop->attempted=true;
+        quarantine(d);
+        /* Cut translations first. Even an inaccessible endpoint cannot
+         * prevent the remapper attempt. Never infer one lease from the other. */
+        const struct dma_cutoff_ops *io=&d->supervisor;
+        stop->blocked=io->block(io->ctx,d->requester);
+        stop->fenced=io->config_owned(io->ctx,d->requester) &&
+            pci_claim_cutoff(d->claim,d->key,d->device,d->claim_epoch,d->requester,d->identity) &&
+            io->config_owned(io->ctx,d->requester);
+        ok=stop->blocked || stop->fenced;
+        break;
+    }
+    restore_irqs(flags);
+    return ok;
 }
 
 static struct domain *enter(struct dma_domain *key, enum dma_state *prior) {
@@ -426,6 +481,9 @@ bool dma_domain_close(struct dma_domain *key) {
     bool ok=d->state==DMA_BUSY && bound(d) && pci_claim_detach(d->claim,key);
     if (ok) {
         key->generation=0;
+        d->cutoff=0;
+        d->supervisor=(struct dma_cutoff_ops){0};
+        d->device=0;
         d->key=0;
         d->io.ctx=0;
         d->state=DMA_CLOSED;

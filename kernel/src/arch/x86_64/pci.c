@@ -149,6 +149,39 @@ bool pci_claim_master(struct pci_claim *key,const struct dma_domain *binding,
     return ok;
 }
 
+/* Terminal, disable-only path for a separately authorized supervisor.
+ * Check the original binding even after quarantine. Never call through
+ * the failed driver's guard or update the adjacent W1C status word. */
+bool pci_claim_cutoff(struct pci_claim *key,const struct dma_domain *domain,const struct pci_device *d,
+                      uint64_t epoch,uint16_t source,uint32_t identity) {
+#ifdef SRVROS_PRO112_HOLD
+    /* The passive diagnostic retains its strict no-second-store policy. */
+    (void)key; (void)domain; (void)d; (void)epoch; (void)source; (void)identity;
+    return false;
+#else
+    uint64_t flags=config_lock();
+    bool ok=false;
+    for (unsigned pass=0;pass<2;pass++) {
+        uint64_t saved=registry_lock();
+        struct pci_reservation *r=reservation(key);
+        bool held=r && r->state==PCI_QUARANTINED && r->generation==epoch &&
+                  domain && r->binding==domain && r->ids[0]==source;
+        registry_unlock(saved);
+        bool exact=false;
+        for (unsigned i=0;i<device_count;i++) if (devices+i==d) exact=true;
+        if (!held || !exact || !valid_bdf(d) || (d->header_type&0x7f) || requester_id(d)!=source ||
+            (((uint32_t)d->device_id<<16)|d->vendor_id)!=identity || pci_read_config32(d,0)!=identity ||
+            (pci_read_config8(d,0x0e)&0x7f)) break;
+        unsigned cmd=pci_read_config16(d,4);
+        if (cmd==0x402) { ok=true; break; }
+        if (pass || cmd!=0x406) break;
+        pci_write16_raw(d->bus,d->device,d->function,4,0x402);
+    }
+    config_unlock(flags);
+    return ok;
+#endif
+}
+
 bool pci_claim_msi_switch(struct pci_claim *key,const struct msi_route *route,
                           const struct pci_device *d,uint8_t index,bool enable) {
     if (!valid_bdf(d) || !route || (d->header_type&0x7f)) return false;

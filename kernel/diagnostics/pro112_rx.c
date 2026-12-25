@@ -9,7 +9,34 @@ enum { SOURCE=0x200, INPUT=18, PAGE=4096, PACKETS=256, SLOT=2048,
        BYTES=PACKETS*SLOT, DATA=0x4000000, HIGH=0x80000000 };
 _Static_assert(PACKETS*16==PAGE,"one descriptor page");
 
+static bool block_source(void *ctx,uint16_t id) {
+    struct pro112_supervisor *s=ctx;
+    return id==SOURCE && s->job.target.source==id &&
+        vtd_queue_block(&s->ticket,&s->job,&s->io,&s->block);
+}
+/* The independent PCI lease covers both ends of RP03. Check the route
+ * and card without relying on the STA heap, window selectors or IRQ owner. */
+static bool config_path(const struct pci_device *c,const struct pci_device *b) {
+    return c && b && c->bus==2 && !c->device && !c->function &&
+        !b->bus && b->device==28 && b->function==2 &&
+        c->vendor_id==0x14e4 && c->device_id==0x43a0 &&
+        b->vendor_id==0x8086 && b->device_id==0x8c14 &&
+        pci_read_config32(b,0)==0x8c148086 && pci_read_config32(b,0x18)==0x20200 &&
+        pci_read_config32(b,0x20)==0xa060a040 &&
+        pci_read_config32(c,0)==0x43a014e4 && pci_read_config32(c,8)==0x02800003 &&
+        pci_read_config32(c,0x10)==0xa0600004 && !pci_read_config32(c,0x14) &&
+        pci_read_config32(c,0x18)==0xa0400004 && !pci_read_config32(c,0x1c) &&
+        pci_read_config32(c,0x2c)==0x0134106b && pci_read_config32(c,0x3c)==0x100;
+}
+static bool config_owned(void *ctx,uint16_t id) {
+    struct pro112_supervisor *s=ctx;
+    return id==SOURCE && s->config_owned(s->config_ctx,id) && config_path(s->card,s->port);
+}
+
 static bool retain(struct pro112_rx *p) {
+    /* A stale client handle must not veto the armed supervisor. The
+     * broker authenticates the original stop key against its own epoch. */
+    if (p->supervisor->key.generation) dma_cutoff_trip(&p->supervisor->key);
     dma_domain_quarantine(&p->domain);
     if (p->claim->generation==p->claim_epoch) pci_claim_quarantine(p->claim);
     return false;
@@ -20,26 +47,20 @@ static bool profile(const struct pro112_rx *p) {
     if (p->bus->batch!=&p->batch || p->bus->pool!=p->pool || p->bus->capacity!=p->capacity ||
         p->bus->physical!=p->pool_base || (volatile uint32_t *)p->bus->regs!=p->regs ||
         p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
-        !pci_claim_pair(p->claim,c,b) || c->bus!=2 || c->device || c->function ||
-        b->bus || b->device!=28 || b->function!=2) return false;
-    if (c->vendor_id!=0x14e4 || c->device_id!=0x43a0 ||
-        b->vendor_id!=0x8086 || b->device_id!=0x8c14) return false;
+        !pci_claim_pair(p->claim,c,b) || !config_path(c,b)) return false;
     unsigned command=pci_read_config16(c,4);
     return (command==0x402 || command==0x406) && (p->switching || !!(command&4)==p->master) &&
-        pci_read_config32(c,0)==0x43a014e4 && pci_read_config32(c,8)==0x02800003 &&
-        pci_read_config32(c,0x10)==0xa0600004 && !pci_read_config32(c,0x14) &&
-        pci_read_config32(c,0x18)==0xa0400004 && !pci_read_config32(c,0x1c) &&
-        pci_read_config32(c,0x2c)==0x0134106b && pci_read_config32(c,0x3c)==0x100 &&
         pci_read_config32(c,0x58)==0x806805 && pci_read_config32(c,0x70)==0x18101000 &&
-        pci_read_config32(c,0x80)==0x18001000 &&
-        pci_read_config32(b,0)==0x8c148086 && pci_read_config32(b,0x18)==0x20200 &&
-        pci_read_config32(b,0x20)==0xa060a040 && pci_read_config32(b,0x80)==0x9005;
+        pci_read_config32(c,0x80)==0x18001000 && pci_read_config32(b,0x80)==0x9005;
 }
 
 static bool guard(void *ctx,uint16_t id) {
     struct pro112_rx *p=ctx;
-    return id==SOURCE && ioapic_hold_check(p->owner) && ioapic_hold_check(&p->input) &&
-        profile(p) && p->platform.guard(p->platform.ctx,id) && profile(p) &&
+    const struct dma_cutoff *key=&p->supervisor->key;
+    return id==SOURCE && !key->attempted && (!key->generation || key->generation==p->domain.generation) &&
+        ioapic_hold_check(p->owner) && ioapic_hold_check(&p->input) &&
+        profile(p) && p->platform.guard(p->platform.ctx,id) &&
+        !key->attempted && profile(p) &&
         ioapic_hold_check(&p->input) && ioapic_hold_check(p->owner);
 }
 
@@ -79,8 +100,11 @@ static bool idle(const struct pro112_rx *p) {
 }
 static bool start(void *ctx) {
     struct pro112_rx *p=ctx;
+    struct pro112_supervisor *s=p->supervisor;
     return p->platform.start(p->platform.ctx) && guard(p,SOURCE) &&
-        idle(p) && change_master(p,true);
+        s->job.target.source==SOURCE && config_owned(s,SOURCE) &&
+        vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block) &&
+        guard(p,SOURCE) && idle(p) && change_master(p,true);
 }
 static bool drain(void *ctx) {
     struct pro112_rx *p=ctx;
@@ -156,7 +180,9 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
             in[2]<bus->physical || in[2]-bus->physical>bus->capacity-SLOT) return retain(p);
         out[0]=0; out[1]=SLOT; out[2]=DATA+i*SLOT; out[3]=HIGH;
     }
-    if (!dma_sync_for_device(&p->domain,&p->ring) || !dma_sync_for_device(&p->domain,&p->data) ||
+    const struct dma_cutoff_ops emergency={p->supervisor,block_source,config_owned};
+    if (!dma_cutoff_arm(&p->domain,&p->supervisor->key,p->card,&emergency) ||
+        !dma_sync_for_device(&p->domain,&p->ring) || !dma_sync_for_device(&p->domain,&p->data) ||
         !transition(p,true) ||
         !dma_submit(&p->domain,&p->ring,0,PAGE,DMA_TO_DEVICE,reserve_ring,p) ||
         !dma_submit(&p->domain,&p->data,0,BYTES,DMA_FROM_DEVICE,publish,p)) return retain(p);
@@ -221,7 +247,7 @@ bool pro112_rx_admit(const struct sta_bus *bus) {
 bool pro112_rx_check(const struct sta_bus *bus) {
     if (!bus || !bus->batch || !bus->batch->ctx || bus->batch->post!=post) return false;
     struct pro112_rx *p=bus->batch->ctx;
-    if (!p->admitted || p->bus!=bus || p->retired) return false;
+    if (!p->admitted || p->bus!=bus || p->retired || p->supervisor->key.attempted) return false;
     if (!guard(p,SOURCE)) return retain(p);
     return true;
 }
@@ -231,10 +257,20 @@ bool pro112_rx_release_input(struct pro112_rx *p) {
 }
 
 bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci_device *card,
-                    const struct pci_device *port,const struct ioapic_hold *owner,const struct dma_provider *io) {
-    if (!p || p->batch.ctx || !owner || !io || !io->ctx || !io->guard || !io->attach || !io->map ||
+                    const struct pci_device *port,const struct ioapic_hold *owner,const struct dma_provider *io,
+                    struct pro112_supervisor *s) {
+    struct vtd_batch batch;
+    if (!s || s->card || s->port || s->ticket.attempts || s->ticket.polls || s->ticket.last ||
+        s->key.generation || s->key.attempted || s->ticket.self || s->ticket.state!=VTD_UNUSED ||
+        !s->config_ctx || !s->config_owned || !s->block.arena || !s->block.publish ||
+        !s->io.ctx || !s->io.guard || !s->io.read32 || !s->io.verify || !s->io.write_tail ||
+        !s->io.sample || s->job.target.source!=SOURCE || !vtd_block_batch(&batch,&s->job)) return false;
+    if (!p || p->batch.ctx || !owner || !io || !io->ctx || io->ctx==s->io.ctx || io->ctx==s->config_ctx ||
+        !io->guard || !io->attach || !io->map ||
         !io->sync || !io->start || !io->drain || !io->unmap || !io->detach ||
         !pci_claim_pair(claim,card,port) || pci_claim_state(claim)!=PCI_CLAIMED) return false;
+    s->card=card; s->port=port;
+    p->supervisor=s;
     p->claim_epoch=claim->generation;
     p->input_epoch=owner->generation;
     p->claim=claim; p->card=card; p->port=port; p->owner=owner; p->platform=*io;

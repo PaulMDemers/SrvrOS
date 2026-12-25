@@ -50,8 +50,20 @@ static void deliver_peer(void) {
 uint32_t ioapic_test_read(uint8_t reg) { return lines[reg]; }
 void ioapic_test_write(uint8_t reg,uint32_t value) { (void)reg;(void)value;assert(0); }
 static unsigned read_card(unsigned off) { return pci_read_config32(devices,off); }
+#include "test_pro112_cutoff.inc"
 static bool listen(void) { return true; }
-static bool delay(uint64_t us) { (void)us;return false; }
+static bool delay(uint64_t us) {
+    assert(us==10);
+    if (CASE("stop-drift") || CASE("stop-trip")) {
+        assert(read_card(4)==0x08100406 && !regs[0x220/4]);
+        if (CASE("stop-trip")) assert(dma_cutoff_trip(&supervisor.key));
+        else lines[0x34]^=1;
+        regs[0x230/4]=0x8020;
+        regs[0x234/4]=0xf0000000;
+        return CASE("stop-trip");
+    }
+    return false;
+}
 static bool guard(void *ctx,uint16_t id) { return ctx==&layout && id==0x200; }
 static bool map(void *ctx,const struct dma_mapping *m) {
     assert(ctx==&layout && mapped<2 && !starts);
@@ -94,6 +106,7 @@ static bool start(void *ctx) {
         assert(!ring[4*i] && ring[4*i+1]==SIZE && ring[4*i+2]==DATA+SIZE*i &&
                ring[4*i+3]==0x80000000 && !leaf(addresses[i]));
     }
+    prepare_queue();
     if (CASE("drift-start")) lines[0x34]^=1;
     if (CASE("wrong-source")) devices[0].device_id^=1;
     return !CASE("lost-start");
@@ -134,11 +147,16 @@ static void config(void) {
     struct ioapic_hold copy=owner,second={0};
     assert(!ioapic_hold_join(&second,&copy,18));
     struct dma_provider io={&layout,guard,guard,map,sync_mapping,start,drain,unmap,detach,NULL};
+    setup_supervisor();
+    assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,NULL));
+    supervisor.job.target.source++;
+    assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,&supervisor));
+    supervisor.job.target.source--;
     struct pci_device alias=*devices;
-    assert(!pro112_rx_bind(&rx,&claim,&alias,devices+1,&owner,&io));
-    assert(!pro112_rx_bind(&rx,&claim,devices+1,devices,&owner,&io));
-    assert(pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io));
-    assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io));
+    assert(!pro112_rx_bind(&rx,&claim,&alias,devices+1,&owner,&io,&supervisor));
+    assert(!pro112_rx_bind(&rx,&claim,devices+1,devices,&owner,&io,&supervisor));
+    assert(pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,&supervisor));
+    assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,&supervisor));
     if (CASE("rebind")) {
         assert(pci_claim_release(&claim) && pci_claim_open(&claim,pair,2));
     }
@@ -189,22 +207,30 @@ int main(int argc,char **argv) {
     }
     test_sta_post(&ops,&result,addresses);
     if (CASE("wrong-revision") || CASE("address") || CASE("high") || CASE("length") || CASE("drift-start") || CASE("lost-start") ||
+        CASE("no-pci-start") || CASE("no-unit-start") || CASE("busy-start") ||
+        CASE("token-start") || CASE("queue-drift-start") || CASE("domain-start") ||
         CASE("wrong-source") || CASE("shifted-heap") || CASE("stale-hold")) {
         assert(!result.mastered && !result.published && regs[0x224/4]==0x8000 && !(read_card(4)&4));
         assert(pci_claim_state(&claim)==PCI_QUARANTINED);
         assert(!unmaps && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==(mapped?129:0));
         return 0;
     }
+    assert(!bells && !publications && !supervisor.ticket.self && clock_tick);
     assert(result.mastered && result.published && regs[0x224/4]==BASE+4096 && (read_card(4)&0xffff)==0x406);
     unsigned count;
     assert(dma_domain_state(&rx.domain)==DMA_SEALED && dma_domain_pending(&rx.domain,&count) && count==2);
     assert(!dma_sync_for_cpu(&rx.domain,&rx.data) && !pro112_rx_release_input(&rx));
     assert(!ioapic_mask_gsi(18,true) && !ioapic_prepare_gsi(18,41,true,true));
     assert(!rx.batch.post(&rx,&ops,&result,addresses));
+    if (terminal_case()) {
+        independent_stop();
+        assert(!pro112_rx_check(&ops));
+        return 0;
+    }
     uint8_t *bytes=pmm_phys_to_virt(maps[1].mapping.physical);
     bytes[0]=31; bytes[2*SIZE-1]=19; bytes[2*SIZE]=37;
     result.completed=2; result.rx_after=0x20008020;
-    regs[0x230/4]=CASE("stuck")?0x10008020:0x8020;
+    regs[0x230/4]=(CASE("stuck") || CASE("stop-drift") || CASE("stop-trip"))?0x10008020:0x8020;
     if (CASE("live")) {
         peer_token=irq_handler_register_observed(9,peer_irq,peer_done,&owner);
         assert(peer_token);
@@ -217,6 +243,12 @@ int main(int argc,char **argv) {
         lines[0x34]^=1; assert(!ioapic_hold_check(&owner)); lines[0x34]^=1;
     }
     if (CASE("bad-count")) result.completed=3;
+    if (CASE("stale-domain")) {
+        ++rx.domain.generation;
+        assert(!pro112_rx_check(&ops) && supervisor.key.attempted && supervisor.key.blocked);
+        rx.domain.generation=supervisor.key.generation;
+        assert(dma_domain_state(&rx.domain)==DMA_QUARANTINED && !pro112_rx_check(&ops));
+    }
     if (CASE("poll-loss")) {
         lines[0x34]^=1;
         assert(!pro112_rx_check(&ops));
@@ -236,11 +268,17 @@ int main(int argc,char **argv) {
         assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
         assert(!ioapic_mask_gsi(18,true) && ioapic_hold_release(&owner));
         assert(pci_claim_release(&claim));
+        assert(!dma_cutoff_trip(&supervisor.key) && !supervisor.key.attempted);
     } else {
         assert(!ok && !pro112_rx_release_input(&rx) && !pci_claim_release(&claim));
         assert(pci_claim_state(&claim)==PCI_QUARANTINED && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         assert(!first && !last && !unused && unmaps==(unsigned)CASE("lost-unmap"));
-        assert((read_card(4)&0xffff)==((CASE("drift") || CASE("poll-loss"))?0x406:0x402));
+        assert(read_card(4)==0x08100402 && supervisor.key.attempted && supervisor.key.fenced);
+        if (CASE("stop-drift") || CASE("stop-trip"))
+            assert(supervisor.key.blocked && !result.stopped && !result.rx_error &&
+                   result.stopped_reader==0x10008020 && bells==1 && !drains);
+        if (CASE("drift") || CASE("poll-loss"))
+            assert(supervisor.key.blocked && bells==1 && !drains && regs[0x220/4]==0x036c0851);
         assert(!ioapic_mask_gsi(18,true));
     }
 }

@@ -8,6 +8,8 @@ struct submission {
     struct vtd_job job;
     struct vtd_queue_io io;
     struct vtd_batch batch;
+    struct vtd_block block;
+    unsigned length;
 };
 
 static bool held(struct submission *s) {
@@ -33,7 +35,7 @@ static bool stable(struct submission *s) {
            pair(s,IRTA,s->job.interrupts|7) && pair(s,IQA,s->job.queue);
 }
 static bool verify(struct submission *s,bool complete) {
-    uint32_t at=s->job.tail+(complete?64:0);
+    uint32_t at=s->job.tail+(complete?s->length:0);
     return stable(s) && pair(s,IQT,at) && pair(s,IQH,at) &&
            held(s) && s->io.verify(s->io.ctx,&s->job,&s->batch,complete) &&
            stable(s) && pair(s,IQH,at) && pair(s,IQT,at);
@@ -52,17 +54,75 @@ static bool valid(const struct vtd_job *j) {
     return !(j->tail&63) && j->tail<4096-64 && j->deadline && j->token;
 }
 
+bool vtd_block_batch(struct vtd_batch *batch,const struct vtd_job *j) {
+    if (!batch || !j || !valid(j) || !j->target.domain || j->target.vector ||
+        j->target.interrupt_index || (j->completion&63)) return false;
+    /* Device context, domain IOTLB with both drains and a fenced wait.
+     * No interrupt entry exists for this polled source. */
+    uint64_t did=(uint64_t)j->target.domain<<16;
+    *batch=(struct vtd_batch){{((uint64_t)j->target.source<<32)|did|0x31,0,
+        did|0xe2,0,((uint64_t)j->token<<32)|0x65,j->completion,0,0}};
+    return true;
+}
+
+static bool page_in_arena(const struct submission *s,uint64_t entry) {
+    return (entry&4095)==1 && entry>s->job.root+4*4096 &&
+        entry<s->job.root+s->block.pages*4096;
+}
+
+static bool check_context(struct submission *s,bool revoke) {
+    const struct vtd_job *j=&s->job;
+    const struct vtd_block *b=&s->block;
+    if (!b->arena || ((uintptr_t)b->arena&4095) || b->pages<9 || b->pages>1024 ||
+        !b->publish || j->root+b->pages*4096>(1ull<<52) || j->interrupts!=j->root+4096 ||
+        j->queue!=j->root+8192 || (j->completion&~4095ull)!=j->root+12288) return false;
+    unsigned slot=2*(j->target.source>>8);
+    uint64_t root=b->arena[slot];
+    if (!page_in_arena(s,root) || b->arena[slot+1]) return false;
+    uint64_t address=(root-1)+16*(j->target.source&255);
+    volatile uint64_t *context=b->arena+(address-j->root)/8;
+    uint64_t low=context[0],high=((uint64_t)j->target.domain<<8)|2;
+    if (!page_in_arena(s,low) || low==root || context[1]!=high || !held(s) ||
+        b->arena[slot]!=root || b->arena[slot+1] || context[1]!=high) return false;
+    if (!revoke) return context[0]==low;
+    s->ticket->state=VTD_BLOCKING;
+    if (!__atomic_compare_exchange_n(context,&low,low-1,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST) ||
+        !b->publish(s->io.ctx,address) || !held(s)) return false;
+    return context[0]==low-1 && context[1]==high && verify(s,false) && held(s);
+}
+
+static bool prepared(struct submission *s) {
+    const struct vtd_job *j=&s->job;
+    if (!s->io.ctx || !s->io.guard || !s->io.read32 || !s->io.verify || !s->io.write_tail ||
+        !s->io.sample || !valid(j) ||
+        !(s->length==48 ? vtd_block_batch(&s->batch,j) :
+          vtd_legacy_batch(&s->batch,&j->target,j->completion,j->token)))
+        return false;
+    uint32_t value;
+    return verify(s,false) && read_completion(s,&value) && !value && held(s);
+}
+
+static bool fresh(const struct vtd_ticket *t) {
+    return t && !t->self && t->state==VTD_UNUSED && !t->attempts && !t->polls && !t->last;
+}
+
+bool vtd_queue_block_ready(const struct vtd_ticket *ticket,const struct vtd_job *job,
+                           const struct vtd_queue_io *io,const struct vtd_block *block) {
+    if (!fresh(ticket) || !job || !io || !block) return false;
+    struct vtd_ticket probe={.self=&probe,.state=VTD_CHECKING};
+    struct submission s={.ticket=&probe,.job=*job,.io=*io,.block=*block,.length=48};
+    return prepared(&s) && check_context(&s,false) && fresh(ticket);
+}
+
 static bool submit(struct submission *s) {
     const struct vtd_job *j=&s->job;
     struct vtd_ticket *t=s->ticket;
-    if (!s->io.ctx || !s->io.guard || !s->io.read32 || !s->io.verify || !s->io.write_tail ||
-        !s->io.sample || !valid(j) || !vtd_legacy_batch(&s->batch,&j->target,j->completion,j->token))
-        return false;
     uint32_t value;
-    if (!verify(s,false) || !read_completion(s,&value) || value || !held(s)) return false;
+    if (!prepared(s)) return false;
+    if (s->length==48 && (!check_context(s,true) || !read_completion(s,&value) || value || !held(s))) return false;
     t->state=VTD_SUBMITTED;
     t->attempts=1;
-    uint32_t end=j->tail+64;
+    uint32_t end=j->tail+s->length;
     if (!s->io.write_tail(s->io.ctx,end) || !held(s)) return false;
     uint32_t previous=j->tail;
     bool seen=false;
@@ -84,14 +144,24 @@ static bool submit(struct submission *s) {
     return false;
 }
 
-bool vtd_queue_submit(struct vtd_ticket *ticket,const struct vtd_job *job,const struct vtd_queue_io *io) {
-    if (!ticket || !job || !io || ticket->self || ticket->state!=VTD_UNUSED ||
-        ticket->attempts || ticket->polls || ticket->last) return false;
+static bool execute(struct vtd_ticket *ticket,const struct vtd_job *job,const struct vtd_queue_io *io,
+                    const struct vtd_block *block) {
+    if (!fresh(ticket) || !job || !io) return false;
     ticket->self=ticket;
     ticket->state=VTD_CHECKING;
-    struct submission s={.ticket=ticket,.job=*job,.io=*io};
+    struct submission s={.ticket=ticket,.job=*job,.io=*io,.length=block?48:64};
+    if (block) s.block=*block;
     bool ok=submit(&s);
     if (ok) ticket->target=s.job.target;
     ticket->state=ok ? VTD_CONFIRMED : VTD_RETAINED;
     return ok;
+}
+
+bool vtd_queue_submit(struct vtd_ticket *ticket,const struct vtd_job *job,const struct vtd_queue_io *io) {
+    return execute(ticket,job,io,NULL);
+}
+
+bool vtd_queue_block(struct vtd_ticket *ticket,const struct vtd_job *job,const struct vtd_queue_io *io,
+                     const struct vtd_block *block) {
+    return block && execute(ticket,job,io,block);
 }

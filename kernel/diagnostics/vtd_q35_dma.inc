@@ -21,7 +21,7 @@ static struct endpoint {
     unsigned n,maps;
     bool master,switching,enabled;
 } dev[2];
-static const struct vtd_requester targets[]={{0x30,1,97,0},{0x38,2,98,1},
+static struct vtd_requester targets[]={{0x30,1,97,0},{0x38,2,98,1},
                                                {0xfa,3,0,0},{0xa0,4,0,0}};
 static struct vtd_range ranges[6];
 static uint64_t root;
@@ -110,18 +110,30 @@ static bool equal(const uint64_t *image) {
 #include "vtd_q35_handoff.inc"
 #include "vtd_q35_exclusive.inc"
 
+static bool observed_fault;
+static bool expected_fault(void) {
+    return rd(0x34)==2 && rd(0x220)==OUTPUT && !rd(0x224) &&
+           rd(0x228)==0x30 && rd(0x22c)==0x80000002;
+}
+static struct vtd_job stop_job(void) {
+    return (struct vtd_job){targets[0],root,root+PAGE,root+2*PAGE,root+3*PAGE+64,deadline,TOKEN,64};
+}
 static bool stable(void) {
     if (exclusive && !claims_held()) return false;
     if (paired && (owner.state!=PUBLISHED || !old_pages())) return false;
-    return rd(0x1c)==0xc7000000 && !rd(0x34) && rd(0x20)==root && !rd(0x24) &&
+    return rd(0x1c)==0xc7000000 && (observed_fault?expected_fault():!rd(0x34)) && rd(0x20)==root && !rd(0x24) &&
         rd(0xb8)==root+PAGE+7 && !rd(0xbc) && rd(0x90)==root+2*PAGE && !rd(0x94);
 }
 static void make_image(uint64_t *image,bool remove) {
     struct vtd_layout l={image,root,PAGES,48,targets,storage?4:2,ranges,storage?6:4};
-    CHECK((remove ? vtd_legacy_revoked(&l,targets[0].source) : vtd_legacy_build(&l))==(storage?21:13));
+    CHECK((remove && !cutoff ? vtd_legacy_revoked(&l,targets[0].source) : vtd_legacy_build(&l))==(storage?21:13));
     for (unsigned i=0;i<2;i++) {
         struct vtd_batch b;
-        CHECK(vtd_legacy_batch(&b,i ? targets : NULL,root+3*PAGE+i*64,i ? TOKEN : 0x5149444e));
+        if (cutoff && i) {
+            struct vtd_job j=stop_job();
+            CHECK(vtd_block_batch(&b,&j));
+            if (remove) image[4*PAGE/8+2*0x30]&=~1ull;
+        } else CHECK(vtd_legacy_batch(&b,i ? targets : NULL,root+3*PAGE+i*64,i ? TOKEN : 0x5149444e));
         for (unsigned j=0;j<8;j++) image[2*PAGE/8+i*8+j]=b.words[j];
     }
 }
@@ -187,11 +199,14 @@ static void install(void) {
     console_write("vtd-guest: four-level translation, queued invalidation and interrupt remapping active\n");
 }
 
+static bool polled(struct endpoint *p) { return cutoff && p==dev; }
+static bool owner_lost;
 static bool idle(struct endpoint *p) {
     return !p->bar[0x24/4] && !(p->bar[0x98/4]&1);
 }
 static bool grant_ok(void *ctx,uint16_t id) {
     struct endpoint *p=ctx;
+    CHECK(p!=dev || !owner_lost);
     const struct pci_device *d=p->device;
     uint16_t cmd=pci_read_config16(d,4);
     return targets[p->n].source==id && timer_monotonic_us()<deadline &&
@@ -225,8 +240,8 @@ static bool change_master(struct endpoint *p,bool enable) {
 static bool start(void *ctx) {
     struct endpoint *p=ctx;
     if (!active || p->maps!=2 || !equal(before) || !idle(p) ||
-        !msi_switch(&p->route,p->device,true)) return false;
-    p->enabled=true;
+        (!polled(p) && !msi_switch(&p->route,p->device,true))) return false;
+    p->enabled=!polled(p);
     return change_master(p,true);
 }
 static bool stopped(void *ctx) {
@@ -312,7 +327,7 @@ static void setup_endpoint(unsigned n) {
     const struct dma_provider io={p,grant_ok,attach,map,sync,start,drain,unmap,detach,0};
     CHECK(dma_domain_open(&p->domain,&p->claim,&io,32));
     struct msi_request r={&p->claim,targets[n],&p->ticket,p,serve,stopped};
-    CHECK(msi_reserve(&p->route,&r));
+    if (!polled(p)) CHECK(msi_reserve(&p->route,&r));
     CHECK(dma_alloc_buffer(&p->domain,&p->input,INPUT,PAGE,DMA_TO_DEVICE));
     CHECK(dma_alloc_buffer(&p->domain,&p->output,OUTPUT,PAGE,DMA_FROM_DEVICE));
     uint64_t *src=dma_cpu_address(&p->domain,&p->input);
@@ -326,10 +341,10 @@ static bool ring_doorbell(void *ctx,const struct dma_request *request) {
     struct endpoint *p=ctx;
     bool write=request->direction==DMA_FROM_DEVICE;
     unsigned pending;
-    if (!idle(p) || !msi_live(&p->route) || p->in_flight ||
+    if (!idle(p) || (!polled(p) && !msi_live(&p->route)) || p->in_flight ||
         !dma_domain_pending(&p->domain,&pending) || pending!=1) return false;
     p->in_flight=request->ticket;
-    p->interrupt_completion=write;
+    p->interrupt_completion=write && !polled(p);
     volatile uint64_t *r=(volatile uint64_t *)p->bar;
     r[0x80/8]=write ? DATA : request->iova;
     r[0x88/8]=write ? request->iova : DATA;
@@ -341,7 +356,7 @@ static bool ring_doorbell(void *ctx,const struct dma_request *request) {
         r[0x98/8]=7;
         for (;;) __asm__ volatile("hlt":::"memory");
     }
-    r[0x98/8]=write ? 7 : 1;
+    r[0x98/8]=write ? (polled(p)?3:7) : 1;
     return r[0x98/8]&1;
 }
 static void issue(struct endpoint *p,unsigned offset,bool write) {
@@ -352,7 +367,7 @@ static void wait_complete(struct endpoint *p,unsigned count) {
     uint64_t limit=timer_monotonic_us()+2000000;
     for (unsigned i=0;i<5000000;i++) {
         if (!(p->bar[0x98/4]&1) && p->served==count) {
-            CHECK(stable() && idle(p) && msi_live(&p->route));
+            CHECK(stable() && idle(p) && (polled(p) || msi_live(&p->route)));
             if (!p->interrupt_completion) {
                 CHECK(dma_complete(&p->domain,p->in_flight));
                 p->in_flight=0;
@@ -389,6 +404,8 @@ static void quarantine_transfer(void) {
     CHECK(sources_off());
 }
 
+#include "vtd_q35_cutoff.inc"
+
 static void run_domains(void) {
     CHECK(timer_reference_ready());
     deadline=timer_monotonic_us()+15000000;
@@ -419,12 +436,17 @@ static void run_domains(void) {
     if (storage) bind_storage();
     install();
     if (storage) start_storage();
+    if (cutoff) {
+        struct dma_cutoff_ops io={&stop_key,block_dma,config_owned};
+        CHECK(dma_cutoff_arm(&dev[0].domain,&stop_key,edu[0],&io));
+    }
     CHECK(dma_domain_start(&dev[0].domain));
     CHECK(dma_domain_start(&dev[1].domain));
     for (unsigned i=0;i<2;i++) issue(&dev[i],0,false);
     for (unsigned i=0;i<2;i++) wait_complete(&dev[i],0);
     for (unsigned i=0;i<2;i++) issue(&dev[i],0,true);
-    for (unsigned i=0;i<2;i++) wait_complete(&dev[i],1);
+    for (unsigned i=0;i<2;i++) wait_complete(&dev[i],polled(&dev[i])?0:1);
+    if (cutoff) test_cutoff();
     if (scenario("srvros.vtd-test=missing-receipt")) {
         struct endpoint *p=dev;
         struct lapic_vector_state irq;

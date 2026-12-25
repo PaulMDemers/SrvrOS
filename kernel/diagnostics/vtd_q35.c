@@ -12,6 +12,7 @@
 extern void __real_pci_init(void);
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 static const struct pci_device *edu[2],*controller[2];
+static bool cutoff,pci_only;
 static bool storage,extra_port,paired,exclusive,recovery;
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
@@ -109,7 +110,10 @@ void __wrap_pci_init(void) {
     dropped=scenario("srvros.vtd-test=storage-tail-lost") || scenario("srvros.vtd-test=lost-ack") || scenario("srvros.vtd-test=storage-lost");
     hidden=scenario("srvros.vtd-test=hidden");
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
-    bool run=retire || scenario("srvros.vtd-test=domains") || scenario("srvros.vtd-test=missing-receipt") ||
+    pci_only=scenario("srvros.vtd-test=cutoff-pci");
+    cutoff=pci_only || scenario("srvros.vtd-test=cutoff-vtd");
+    if (cutoff) targets[0].vector=0;
+    bool run=retire || cutoff || scenario("srvros.vtd-test=domains") || scenario("srvros.vtd-test=missing-receipt") ||
         scenario("srvros.vtd-test=loaded") || scenario("srvros.vtd-test=inactive-queue");
     inventory(run);
     if (run) run_domains();
