@@ -10,6 +10,23 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Hub enumeration changed again · 24 December 2026
+
+Release `beb5e97a8e42ed1c` had a unique return. Both optional HID
+descriptor reads failed so the deferral branch was untested. A status
+request failed and the third hub child was absent. The keyboard and card
+reader moved to slots 6 and 7. The plan refused 59 pages against the
+63 expected. Hotplug started. The photo confirmed fault 2, no terminal
+writes and a later hub reattachment. EFI agent observations were
+unchanged. All four logs matched, Ubuntu recovered and no boot is pending.
+
+Next on main through #748, limit native USB discovery to the directly
+connected workspace on root port 5 in the EFI client diagnostic. Scope
+is the private xHCI build, DMA plan, screen, tests and offline replay.
+Require one storage slot and its complete DMA image. Keep hotplug
+blocked on refusal. Preserve ordinary input and USB behavior in VMs,
+the pinned pool and Ubuntu recovery. No new hardware permissions.
+
 ### EFI agent observations and USB refusal · 24 December 2026
 
 Release `d69a1d1f7a7c6439` from `1b60fe020` returned to Ubuntu with
