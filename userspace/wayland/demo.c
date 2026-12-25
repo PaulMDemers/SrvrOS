@@ -9,6 +9,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 #include "xdg-client.h"
+#include "text.h"
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -19,6 +20,11 @@ static struct wl_pointer *pointer;
 static int width, height, night, dirty, configured, done, busy, waiting;
 static uint8_t *mapping;
 static size_t length;
+
+/* The title is a small US-ASCII text field while editing. Keep arbitrary
+ * typed text out of the guest console. */
+static char title[40] = "Alpine Lake", draft[sizeof(title)];
+static int editing;
 
 static void fail(const char *action) {
     fprintf(stderr, "wldemo: FAIL %s errno=%d\n", action, errno);
@@ -73,6 +79,7 @@ static void draw(void) {
         for (int x = 0; x < width; x++)
             row[x] = landscape(x * 480 / width, y * 320 / height);
     }
+    if (!text_draw(mapping + 64, width, height, stride, night, title)) fail("draw text");
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, length);
     close(fd);
     if (!pool) fail("shm pool");
@@ -160,11 +167,6 @@ static void keyboard_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, 
     xkb_state_update_mask(keys, depressed, latched, locked, 0, 0, group);
 }
 
-/* The title is a small US-ASCII text field while editing. Keep arbitrary
- * typed text out of the guest console. */
-static char title[40] = "Alpine Lake", draft[sizeof(title)];
-static int editing;
-
 static int active(const char *name) {
     return xkb_state_mod_name_is_active(keys, name, XKB_STATE_MODS_EFFECTIVE) > 0;
 }
@@ -174,6 +176,7 @@ static void edit_title(xkb_keysym_t sym, uint32_t keycode) {
     if (sym == XKB_KEY_Escape || sym == XKB_KEY_Return) {
         if (sym == XKB_KEY_Return && length) {
             memcpy(title, draft, length + 1);
+            dirty = 1;
             fprintf(stderr, "wldemo: title updated length=%u\n", (unsigned)length);
         }
         editing = 0;
@@ -271,6 +274,7 @@ int main(void) {
     static const struct wl_registry_listener globals = {.global = global, .global_remove = removed};
     static const struct xdg_surface_listener surface_events = {.configure = configure};
     static const struct xdg_toplevel_listener top_events = {.configure = size, .close = close_window};
+    if (!text_init()) fail("text init");
     struct wl_display *display = wl_display_connect(NULL);
     if (!display) fail("connect");
     struct wl_registry *registry = wl_display_get_registry(display);
@@ -294,6 +298,7 @@ int main(void) {
     wl_surface_destroy(surface);
     wl_display_flush(display);
     wl_display_disconnect(display);
+    text_finish();
     fprintf(stderr, "wldemo: closed\n");
     return 0;
 }

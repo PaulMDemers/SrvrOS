@@ -5,6 +5,14 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Local font experiment on OS `e26d9f797` and ports `5ac836255`
+with widgets `7ddcbd3e6` and apps `4ffe2abfd`. The desktop host suite and
+[Wayland guest](../wayland.md) passed. QEMU/KVM exercised Fontconfig
+family selection, HarfBuzz ligatures and Arabic shaping, FreeType grayscale
+rendering, editing and resize. An earlier run split a retirement message
+across serial writers. The rerun captured all three retirements and clean
+exits. No physical or system-wide font changes.
+
 2026-12-24. Keyboard follow-up from OS `15cf1a7d0` and ports `7ce034550`.
 The host and disposable guest checked the 85-key US map. QEMU/KVM passed
 modifier combinations, title editing, native focus changes and Escape in
