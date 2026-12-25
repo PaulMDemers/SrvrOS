@@ -791,9 +791,10 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 28 single-CPU cases,
-including [exclusive handoff](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026)
-and a [lost completion](#kernel-dma-request-ownership).
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 30 single-CPU cases,
+including [exclusive handoff](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026),
+a [lost completion](#kernel-dma-request-ownership) and two
+[independent stops](#independent-dma-containment).
 The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
@@ -3380,11 +3381,10 @@ return, sync or unmap prevents further teardown.
 calls the production posting and stop functions on synthetic PCI, D11
 and I/O APIC registers. In the live shared-line case the peer's handler
 and post-EOI callback ran twice. Vector 41 and logical IRQ 9 belong to
-that fixture. The physical shared input is GSI 18. A route change
-observed during polling prevented subsequent device access even after
-restoring the route. Command remained 0x0406 in this case. SrvrOS kept
-the claim, input hold and all 129 pinned pages. Quarantine alone cannot
-stop a bus master.
+that fixture. The physical shared input is GSI 18. At `c5eccc465` a route
+change observed during polling left Command at 0x0406. SrvrOS kept the
+claim, input hold and all 129 pinned pages. Quarantine alone cannot stop
+a bus master. The supervisor below now handles this failure.
 
 The real owner must establish firmware retirement and continuous
 isolation on the include-all unit, protect peers, verify the PCIe
@@ -3393,6 +3393,78 @@ if the host stalls. The test provider builds unpublished tables in RAM.
 No radio, vendor attachment, physical table installation or over-the-air
 receive has been tested by these cases. The existing stop-before-store
 diagnostic remains unchanged.
+
+### Independent DMA containment
+
+25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)
+now requires a [separate supervisor](../../kernel/diagnostics/pro112_rx.h)
+before granting DMA. It owns the original stop key, an independent PCI
+lease and one reserved invalidation job. Keep these outside the STA heap
+and all device mappings. After translation starts and before setting
+Command, check the live queue, context, full image, empty wait line and
+both authorities. A failed preflight prevents the grant and producer
+write. STA checks the lease while polling, after its last receive wait
+and across each reader stop delay.
+
+The [DMA broker](../../kernel/src/dma.c) accepts one `dma_cutoff_trip`
+on CPU0, directly from the supervisor or on detected loss. It latches
+quarantine before calling either control path. It never asks STA to
+stop D11 or acknowledge a shared interrupt. It tries the remapper
+first, then checks the separate PCI lease even if invalidation failed.
+
+| Confirmed outcome | Evidence | Remaining risk |
+| --- | --- | --- |
+| VT-d only | Context absent, device context invalidation, domain IOTLB invalidation with both drains, fenced completion | Command may still be 0x0406. The device can continue issuing requests. |
+| PCI only | Original endpoint, Command read back as 0x0402 and lease still valid | No proof of engine idle, retired transactions or revoked translations. |
+| Both | Each check passed independently | No authority to release buffers or reuse the device. |
+| Neither | No confirmed barrier | Treat DMA as active. Keep resources pinned and require independent recovery. |
+
+The [VT-d operation](../../kernel/src/arch/x86_64/vtd_queue.c) requires
+a dedicated domain and an exclusive legacy queue. The requester must
+have no aliases and must use neither ATS nor MSI. Clear just the context
+Present bit, publish that change and verify the entire image before one
+48-byte tail advance. This follows
+the [Linux context removal order](https://github.com/torvalds/linux/blob/v7.0/drivers/iommu/intel/iommu.c#L1158-L1177).
+Keep the rest of the context and all backing pages. A stale token,
+fault, timeout, lost confirmation or unrelated change prevents a
+positive result. No queue reset or retry.
+
+The [PCI operation](../../kernel/src/arch/x86_64/pci.c) requires
+the original quarantined claim, generation, DMA binding and enumerated
+endpoint. For the Pro, verify RP03, bus range, memory window, endpoint
+revision, subsystem and BARs without accessing D11. Accept 0x0402 or
+clear only bit 2 of 0x0406 with a halfword store and verify again.
+The [PCI bus master control](https://github.com/torvalds/linux/blob/v7.0/drivers/pci/pci.c#L3896-L3903)
+does not return either DMA ticket. Preserve PCI Status, the shared GSI
+hold, both tickets and all 129 pages on active loss.
+
+**Verification.** The [Pro cases](../../tools/test_pro112_cutoff.inc)
+use synthetic PCI, I/O APIC, D11 and remapper registers. They include
+loss before activation, during receive and during reader shutdown.
+The supervisor can intervene even when the driver still accepts work.
+A stale driver handle cannot veto a trip. A changed PCI generation
+prevents a Command store. If both leases fail, neither a PCI store
+nor a queue notification is allowed.
+
+The [Q35 guest](../../kernel/diagnostics/vtd_q35_cutoff.inc) first
+copies data successfully on two EDUs with overlapping IOVAs. It then
+starts another write and withdraws the first driver's authority while
+the request is busy. The [EDU timer](https://github.com/qemu/qemu/blob/v10.2.1/hw/misc/edu.c#L132-L161)
+performs the transfer later. Check busy on both sides of the trip, then
+wait for it to clear and compare the entire destination page. In
+`cutoff-pci` the queue remains unchanged and there is no VT-d fault.
+In `cutoff-vtd` Command stays at 0x0406 and the write faults at the
+expected address for requester 0x30. In each case the second EDU
+completes another copy and MSI. This covers a pending operation.
+It cannot establish what happens to a PCIe write already in the fabric.
+
+**Physical limits.** There is no native supervisor binding or automatic
+stall recovery on this Mac. CPU0 must still execute and the control
+accesses must return. The [measured watchdog](#hm87-watchdog-measurement)
+cannot provide that guarantee. Before any native grant, establish
+firmware release, D11 address translation, remapper ownership and peer
+coverage, and demonstrate recovery independent of the stalled machine.
+The passive diagnostic and ordinary boot path do not arm this mechanism.
 
 ### Silent submission and external recovery
 

@@ -10,6 +10,33 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Independent DMA containment · 25 December 2026
+
+At `400a71d5f` the [Pro receive supervisor](macbookpro11-2-bcm4360-reset-trial.md#independent-dma-containment)
+can block DMA after loss of the driver or GSI 18 owner. The adapter
+checks both emergency paths before enabling bus mastering. In the host
+model a route change during receive now leaves Command at 0x0402 and
+the VT-d context absent when both independent leases remain valid.
+With neither lease, treat DMA as active. On loss, keep the PCI claim,
+shared input hold, both receive tickets and all 129 pages.
+
+Each Q35 stop prevented an outstanding EDU write. With only PCI authority
+the invalidation queue stayed untouched. With only VT-d authority the
+write faulted while Command remained 0x0406. The other device completed
+DMA and MSI again in both cases. All 30 Q35 scenarios passed, including
+four external stops followed by disk recovery. All 52 Pro receive cases
+passed normally and under ASan and UBSan. The ordinary kernel linked
+separately. The Air BCM4360 and Pro regressions, 336 Pro Python tests
+and the kernel DMA, IRQ, PCI and remapping checks passed.
+
+**No native activation.** CPU0 and the surviving control path must
+still respond. The emergency stop cannot prove D11 idle or retire
+a write already in the fabric. The Mac still needs verified firmware
+release, D11 address translation, continuous isolation of the other
+devices on its remapper and recovery independent of a stalled CPU.
+Keep diagnostic `4ca4267519748957` and recovery `b9104e58fb899f42`.
+No boot, installation or physical device changes.
+
 ### BCM4360 receive isolation · 25 December 2026
 
 At `c5eccc465` the separate [Pro receive transport](macbookpro11-2-bcm4360-reset-trial.md#isolated-bcm4360-receive-batch)
