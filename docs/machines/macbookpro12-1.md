@@ -6167,3 +6167,38 @@ or physical state changed. A read-only EFI agent census is the next
 candidate hardware investigation. It cannot establish the continuous
 external holds. Require firmware and peer exclusion. Keep GT reset and retirement,
 VT-d and all native graphics mutations blocked.
+
+### 2026-12-24 · EFI graphics and audio client survey
+
+From `c153f35cb` with main `cc7b0298d`, compare the Pro11,2 client
+observer at `e14e3f7e7`. Check open protocols for graphics, display
+audio and PCH audio before Limine. Preserve the Pro EFI handoff guards,
+USB logging and one-shot Ubuntu return. A missing or changed record is
+inconclusive. Even a stable empty list grants no hardware authority.
+
+The separate `agent_native.zig` entry samples PCI I/O open records
+before the ordinary observer opens graphics. It reads locations and
+selected PCI identities and commands, closes its temporary GET queries
+and rechecks the handle list and exact client tuples. The report covers
+00:02.0, 00:03.0 and 00:1b.0. It separates driver, child-controller and
+exclusive opens from ordinary users. Shared-agent bits 0, 1 and 2 follow
+that device order. On each selected handle and distinct direct child,
+two protocol samples count graphics output separately from other
+interfaces. A missing audio function has a distinct absent row. A
+refusal, unlinked output or no recorded client cannot certify exclusion
+of firmware, SMM or DMA.
+
+Only bounded counts, mode masks and PCI identity fields travel in the
+exit witness. The diagnostic kernel checks both reads with the original
+release, CPU, exit, register and full GGTT checks. The ordinary ABI still
+requires zero padding. The USB writer runs after observation under the
+existing RAM-only guards. It never invokes a client, disconnects a driver
+or requests exclusive access during enumeration.
+
+Reproduce with `make test-pro121-agents vm-pro121-agents` and
+`make build/pro121-agents/native.elf`. The first VM exposed an ordering
+error on a deliberately changed synthetic flag. Check the original
+binding first and validate the extension only for an accepted handoff.
+The corrected OVMF rehearsal checked and released nine PCI handles,
+identified one graphics driver and child and found no managing PCI I/O
+opens on either emulated audio function. These are guest results only.

@@ -15,9 +15,34 @@ __attribute__((used, section(".limine_requests")))
 static volatile struct limine_executable_file_request file_request = {
     .id=LIMINE_EXECUTABLE_FILE_REQUEST_ID
 };
+#ifdef PRO121_EFI_AGENTS
+#include "pro121_efi_agents.h"
+#include <srvros/console.h>
+static struct agent_report original;
+void pro121_print_agents(void) {
+    console_printf("pro121-agents: version=1 checked=%u released=%u gops=%u grants=0\n",
+        (uint64_t)original.checked,(uint64_t)original.released,(uint64_t)original.gops);
+    static const unsigned rid[]={16,24,216};
+    for(unsigned i=0;i<3;i++) {
+        const struct agent_row *r=original.rows+i;
+        console_printf("pro121-agent: rid=%u present=%u id=%u command=%u entries=%u opens=%u modes=%u drivers=%u children=%u exclusive=%u shared=%u\n",
+            (uint64_t)rid[i],(uint64_t)r->present,(uint64_t)r->id,(uint64_t)r->command,
+            (uint64_t)r->entries,(uint64_t)r->opens,(uint64_t)r->modes,(uint64_t)r->drivers,
+            (uint64_t)r->children,(uint64_t)r->exclusive,(uint64_t)r->shared);
+        console_printf("pro121-interface: rid=%u protocols=%u entries=%u managing=%u gops=%u gop_entries=%u gop_managing=%u\n",
+            (uint64_t)rid[i],(uint64_t)r->protocols,(uint64_t)r->clients,(uint64_t)r->managers,
+            (uint64_t)r->gops,(uint64_t)r->gop_entries,(uint64_t)r->gop_managers);
+    }
+}
+#endif
 struct boot_stamp {
     uint64_t format, address, release, start, exited;
+#ifdef PRO121_EFI_AGENTS
+    struct agent_report agents;
+    uint8_t padding[4096-40-sizeof(struct agent_report)];
+#else
     uint8_t padding[4096-40];
+#endif
 };
 static struct boot_stamp boot;
 
@@ -183,6 +208,13 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
     if (marker!=captured.marker || !same(&boot,witness,sizeof(boot)) || pro121_loader_release()!=release || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
         !same(&captured,page,sizeof(captured)) || marker!=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE))
         return PRO121_EFI_CHANGED;
+#ifdef PRO121_EFI_AGENTS
+    if(result==PRO121_EFI_READY || result==PRO121_EFI_CONSISTENT) {
+        if(!valid_agents(&boot.agents,x->synthetic))return PRO121_EFI_COPY;
+        if(begin)original=boot.agents;
+        else if(!same(&original,&boot.agents,sizeof(original)))return PRO121_EFI_CHANGED;
+    }
+#endif
     return result;
 }
 

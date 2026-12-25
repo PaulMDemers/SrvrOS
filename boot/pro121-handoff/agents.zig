@@ -1,0 +1,311 @@
+// Adapted from Pro11,2 clients.zig at e14e3f7e7. Pre-Limine observation only.
+// PCI I/O clients before Limine. Never disconnect another driver or
+// request exclusive access. Keep firmware pointers out of the handoff.
+const std = @import("std");
+const efi = std.os.uefi;
+const Services = efi.tables.BootServices;
+const Entry = efi.tables.ProtocolInformationEntry;
+const Handle = efi.Handle;
+const Counts = extern struct {
+    present: u32 = 0,
+    entries: u32 = 0,
+    opens: u32 = 0,
+    modes: u32 = 0,
+};
+const Snapshot = struct {
+    handle: Handle,
+    first: usize,
+    count: usize,
+    rid: u16,
+};
+// Bounded storage in the EFI image, never the loader's stack or the NVS page.
+var snapshots: [128]Snapshot = undefined;
+var records: [512]Entry = undefined;
+// An installed protocol can have zero consumers and a NULL entry buffer.
+// Use the exact firmware ABI with a nullable output for this case.
+fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry) !usize {
+    const read: *const fn (Handle, *const efi.Guid, *?[*]Entry, *usize) callconv(efi.cc) efi.Status =
+        @ptrCast(bs._openProtocolInformation);
+    var ptr: ?[*]Entry = null;
+    var count: usize = 0;
+    if (read(h, id, &ptr, &count) != .success) return error.Information;
+    if (ptr) |buffer| {
+        defer bs.freePool(@ptrCast(buffer)) catch {};
+        if (count > dest.len or count > 128) return error.Limit;
+        @memcpy(dest[0..count], buffer[0..count]);
+    } else if (count != 0) return error.NoBuffer;
+    return count;
+}
+
+fn summarize(entries: []const Entry, self: Handle) !Counts {
+    var result: Counts = .{ .present = 1, .entries = @intCast(entries.len) };
+    for (entries) |e| {
+        if (e.agent_handle == self or e.open_count == 0) return error.UnexpectedClient;
+        switch (e.attributes) {
+            .by_driver, .by_driver_exclusive, .exclusive, .by_child_controller => if (e.agent_handle == null) return error.NoAgent,
+            .get_protocol, .by_handle_protocol, .test_protocol => {},
+            else => return error.Mode,
+        }
+        result.modes |= @intFromEnum(e.attributes);
+        result.opens = try std.math.add(u32, result.opens, e.open_count);
+    }
+    return result;
+}
+
+fn compare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
+    if (before.len != after.len) return error.Drift;
+    for (before, after) |a, b| if (!std.meta.eql(a, b)) return error.Drift;
+    return summarize(after, self);
+}
+
+fn driver(e: Entry) bool {
+    return e.attributes == .by_driver or e.attributes == .by_driver_exclusive;
+}
+
+fn manages(e: Entry) bool {
+    return driver(e) or e.attributes == .by_child_controller or e.attributes == .exclusive;
+}
+const ChildSnapshot = struct {
+    ids: [64]efi.Guid = undefined,
+    ends: [64]usize = undefined,
+    entries: [256]Entry = undefined,
+    count: usize = 0,
+
+    fn add(self: *ChildSnapshot, id: efi.Guid, end: usize) !void {
+        if (self.count >= self.ids.len or end > self.entries.len or end < self.used() or end - self.used() > 128)
+            return error.Limit;
+        for (self.ids[0..self.count]) |previous| if (previous.eql(id)) return error.Duplicate;
+        self.ids[self.count] = id;
+        self.ends[self.count] = end;
+        self.count += 1;
+    }
+
+    fn used(self: *const ChildSnapshot) usize {
+        return if (self.count == 0) 0 else self.ends[self.count - 1];
+    }
+
+    fn read(self: *ChildSnapshot, bs: *Services, child: Handle) !void {
+        self.count = 0;
+        // Check both levels of the firmware output before building a slice.
+        const enumerate: *const fn (Handle, *?[*]?*const efi.Guid, *usize) callconv(efi.cc) efi.Status =
+            @ptrCast(bs._protocolsPerHandle);
+        var ptr: ?[*]?*const efi.Guid = null;
+        var count: usize = 0;
+        if (enumerate(child, &ptr, &count) != .success) return error.Protocols;
+        const list = ptr orelse return error.NoBuffer;
+        defer bs.freePool(@ptrCast(list)) catch {};
+        if (count == 0 or count > self.ids.len) return error.Limit;
+        for (list[0..count]) |item| {
+            const id align(8) = (item orelse return error.NoGuid).*;
+            const start = self.used();
+            const n = try get(bs, child, &id, self.entries[start..]);
+            try self.add(id, start + n);
+        }
+    }
+};
+var child_before: ChildSnapshot = .{};
+var child_after: ChildSnapshot = .{};
+
+const Pci = @import("observer.zig").Pci;
+const selected = [_]u16{ 0x10, 0x18, 0xd8 };
+const ids = [_]u32{ 0x162b8086, 0x160c8086, 0x9ca08086 };
+const gop = efi.protocol.GraphicsOutput.guid;
+const Row = extern struct {
+    id: u32 = 0,
+    command: u32 = 0,
+    pci: Counts = .{},
+    drivers: u32 = 0,
+    children: u32 = 0,
+    exclusive: u32 = 0,
+    shared: u32 = 0,
+    other_protocols: u32 = 0,
+    other_entries: u32 = 0,
+    other_managers: u32 = 0,
+    gop_handles: u32 = 0,
+    gop_entries: u32 = 0,
+    gop_managers: u32 = 0,
+};
+const Report = extern struct {
+    magic: u32 = 0x31414750,
+    checked: u32 = 0,
+    released: u32 = 0,
+    gops: u32 = 0,
+    rows: [3]Row = @splat(.{}),
+};
+var report: Report = .{};
+var scratch: [128]Entry = undefined;
+comptime {
+    if (@sizeOf(Report) != 208) @compileError("client report layout");
+}
+fn clients(s: Snapshot) []const Entry {
+    return records[s.first..][0..s.count];
+}
+fn classify(row: *Row, s: Snapshot, all: []const Snapshot) !void {
+    for (clients(s)) |e| {
+        if (driver(e)) row.drivers += 1;
+        if (e.attributes == .exclusive or e.attributes == .by_driver_exclusive) row.exclusive += 1;
+        if (e.attributes == .by_child_controller) {
+            if (e.controller_handle == null or e.controller_handle == s.handle) return error.InvalidChild;
+            row.children += 1;
+        }
+        if (!manages(e)) continue;
+        for (all) |other| {
+            for (selected, 0..) |rid, bit| {
+                if (other.rid != rid or other.rid == s.rid) continue;
+                for (clients(other)) |peer| {
+                    if (manages(peer) and e.agent_handle == peer.agent_handle)
+                        row.shared |= @as(u32, 1) << @intCast(bit);
+                }
+            }
+        }
+    }
+}
+
+// Do not open any of these protocols. Compare both the GUID sequence and
+// the actual agent/controller tuples, even when the aggregate counts agree.
+fn interfaces(bs: *Services, h: Handle, row: *Row, parent: ?Snapshot) !void {
+    const a = &child_before;
+    const b = &child_after;
+    try a.read(bs, h);
+    try b.read(bs, h);
+    if (a.count != b.count) return error.Drift;
+    var pos: usize = 0;
+    var saw_pci = false;
+    for (a.ids[0..a.count], 0..) |id, i| {
+        const end = a.ends[i];
+        if (!id.eql(b.ids[i]) or end != b.ends[i]) return error.Drift;
+        const entries = a.entries[pos..end];
+        const counts = try compare(entries, b.entries[pos..end], efi.handle);
+        pos = end;
+        if (id.eql(Pci.guid)) {
+            _ = try compare(entries, clients(parent orelse return error.PciChild), efi.handle);
+            saw_pci = true;
+            continue;
+        }
+        var managers: u32 = 0;
+        for (entries) |e| {
+            if (manages(e)) managers += 1;
+        }
+        if (id.eql(gop)) {
+            row.gop_handles += 1;
+            row.gop_entries += counts.entries;
+            row.gop_managers += managers;
+        } else {
+            row.other_protocols += 1;
+            row.other_entries += counts.entries;
+            row.other_managers += managers;
+        }
+    }
+    if (saw_pci != (parent != null)) return error.Drift;
+}
+
+fn location(bs: *Services, h: Handle, synthetic: bool) !u16 {
+    const p = (try bs.openProtocol(Pci, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.NoPci;
+    var closed = false;
+    errdefer if (!closed) bs.closeProtocol(h, Pci, efi.handle, null) catch {};
+    var seg: usize = 0;
+    var bus: usize = 0;
+    var dev: usize = 0;
+    var fun: usize = 0;
+    if (p.location(p, &seg, &bus, &dev, &fun) != .success or seg != 0 or bus > 255 or dev > 31 or fun > 7) return error.Route;
+    const rid: u16 = @intCast(bus << 8 | dev << 3 | fun);
+    for (selected, 0..) |target, i| {
+        if (target != rid) continue;
+        const id = try p.cfg(0);
+        if (!synthetic and id != ids[i]) return error.ForeignDevice;
+        const command = (try p.cfg(4)) & 0xffff;
+        if (id == 0 or id == 0xffffffff or command == 0xffff) return error.ForeignDevice;
+        report.rows[i].id = id;
+        report.rows[i].command = command;
+    }
+    closed = true;
+    try bs.closeProtocol(h, Pci, efi.handle, null);
+    report.released += 1;
+    return rid;
+}
+
+pub fn capture(bs: *Services, synthetic: bool) !void {
+    report = .{};
+    const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
+    defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+    if (handles.len == 0 or handles.len > snapshots.len) return error.Limit;
+    const devices = snapshots[0..handles.len];
+    var used: usize = 0;
+    for (handles, 0..) |h, i| {
+        for (handles[0..i]) |old| if (old == h) return error.Duplicate;
+        const n = try get(bs, h, &Pci.guid, records[used..]);
+        _ = try summarize(records[used..][0..n], efi.handle);
+        devices[i] = .{ .handle = h, .first = used, .count = n, .rid = 0 };
+        used += n;
+    }
+    for (devices, 0..) |*s, i| {
+        s.rid = try location(bs, s.handle, synthetic);
+        for (devices[0..i]) |old| if (old.rid == s.rid) return error.Duplicate;
+    }
+    if (try bs.locateHandleBuffer(.{ .by_protocol = &efi.protocol.GraphicsOutput.guid })) |list| {
+        defer bs.freePool(@ptrCast(list.ptr)) catch {};
+        if (list.len > 128) return error.Limit;
+        report.gops = @intCast(list.len);
+    }
+    for (devices) |s| {
+        for (selected, 0..) |target, i| {
+            if (target != s.rid) continue;
+            const row = &report.rows[i];
+            row.pci = try summarize(clients(s), efi.handle);
+            try classify(row, s, devices);
+            try interfaces(bs, s.handle, row, s);
+            if (row.children > 16) return error.Limit;
+            for (clients(s), 0..) |e, j| {
+                if (e.attributes != .by_child_controller) continue;
+                for (clients(s)[0..j]) |prev| {
+                    if (prev.attributes == .by_child_controller and prev.controller_handle == e.controller_handle) break;
+                } else try interfaces(bs, e.controller_handle.?, row, null);
+            }
+        }
+    }
+    const again = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
+    defer bs.freePool(@ptrCast(again.ptr)) catch {};
+    if (!std.mem.eql(Handle, handles, again)) return error.Drift;
+    for (devices) |s| {
+        const n = try get(bs, s.handle, &Pci.guid, &scratch);
+        _ = try compare(clients(s), scratch[0..n], efi.handle);
+        report.checked += 1;
+    }
+    if (report.checked != report.released) return error.Close;
+}
+
+// Only scalar counts and PCI identity are published. Do not call EFI at exit.
+pub fn publish(padding: []u8) void {
+    @memcpy(padding[0..@sizeOf(Report)], std.mem.asBytes(&report));
+}
+
+test "agent replacement and observer contamination" {
+    const me: Handle = @ptrFromInt(0x3000);
+    const owner: Handle = @ptrFromInt(0x4000);
+    const e = Entry{ .agent_handle = owner, .controller_handle = null, .attributes = .by_driver, .open_count = 2 };
+    const a = [_]Entry{e};
+    var b = a;
+    try std.testing.expect((try compare(&a, &b, me)).opens == 2);
+    b[0].agent_handle = @ptrFromInt(0x5000);
+    try std.testing.expectError(error.Drift, compare(&a, &b, me));
+    try std.testing.expectError(error.UnexpectedClient, summarize(&a, owner));
+    b[0].open_count = 0;
+    try std.testing.expectError(error.UnexpectedClient, summarize(&b, me));
+    try std.testing.expect((try summarize(&.{}, me)).entries == 0);
+}
+test "driver, exclusive and child relations across separate functions" {
+    const agent: Handle = @ptrFromInt(0x4000);
+    const child: Handle = @ptrFromInt(0x5000);
+    const devs = [_]Snapshot{
+        .{ .handle = @ptrFromInt(0x1000), .rid = 16, .first = 0, .count = 2 },
+        .{ .handle = @ptrFromInt(0x2000), .rid = 24, .first = 2, .count = 1 },
+    };
+    records[0] = .{ .agent_handle = agent, .controller_handle = null, .attributes = .by_driver_exclusive, .open_count = 1 };
+    records[1] = .{ .agent_handle = agent, .controller_handle = child, .attributes = .by_child_controller, .open_count = 1 };
+    records[2] = records[0];
+    var row: Row = .{};
+    try classify(&row, devs[0], &devs);
+    try std.testing.expect(row.shared == 2 and row.children == 1 and row.drivers == 1 and row.exclusive == 1);
+    records[1].controller_handle = null;
+    try std.testing.expectError(error.InvalidChild, classify(&row, devs[0], &devs));
+}

@@ -40,6 +40,7 @@ case ${1:-} in
     --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 ;;
+    --agents) kernel=yes; payload=build/pro121-agents/vm.elf ;;
     --kernel) kernel=yes ;;
     '') kernel=no ;;
     *) exit 2 ;;
@@ -50,8 +51,13 @@ mformat -i "$disk" ::
 loader=::/EFI/srvros/0000000000000001/loader
 mmd -i "$disk" ::/EFI ::/EFI/BOOT ::/EFI/srvros ::/EFI/srvros/0000000000000001 "$loader"
 mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i "$disk" "$out/observer.efi" ::/EFI/BOOT/NATIVE.EFI
-mcopy -i "$disk" "$out/vector.efi" "$loader/PROBOOT.EFI"
+if [[ ${1:-} == --agents ]]; then
+    mcopy -i "$disk" build/pro121-agents/native.efi ::/EFI/BOOT/NATIVE.EFI
+    mcopy -i "$disk" build/pro121-agents/vector.efi "$loader/PROBOOT.EFI"
+else
+    mcopy -i "$disk" "$out/observer.efi" ::/EFI/BOOT/NATIVE.EFI
+    mcopy -i "$disk" "$out/vector.efi" "$loader/PROBOOT.EFI"
+fi
 extra=()
 reset=(-no-reboot)
 if [[ $kernel == yes ]]; then
@@ -89,6 +95,10 @@ GRUB
     python3 tools/pro121_efi_disk.py create "$tmp"
     extra=(-device VGA -device qemu-xhci,id=xhci -drive "if=none,id=stick,format=raw,file=$tmp/usb"
            -device usb-storage,drive=stick,bus=xhci.0)
+    if [[ ${1:-} == --agents ]]; then
+        extra[1]=VGA,addr=02.0
+        extra+=(-device intel-hda,addr=03.0 -device ich9-intel-hda,addr=1b.0)
+    fi
     cat >"$tmp/limine.conf" <<'CONF'
 timeout: 0
 serial: yes
@@ -158,6 +168,10 @@ if [[ $kernel == yes ]]; then
         grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
     fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
+    if [[ ${1:-} == --agents ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-agents/
+        python3 tools/pro121_efi_agents.py "$tmp/exit.log" --vm
+    fi
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
     fi

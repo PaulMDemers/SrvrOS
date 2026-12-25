@@ -13,7 +13,7 @@ const makeGuid = guid;
 
 // EFI_PCI_IO_PROTOCOL through GetLocation. Only the two reads and GetLocation
 // are called. EFI status is checked before using any output.
-const Pci = extern struct {
+pub const Pci = extern struct {
     poll_mem: usize,
     poll_io: usize,
     mem_read: *const fn (*Pci, u32, u8, u64, usize, *u32) callconv(cc) Status,
@@ -29,7 +29,7 @@ const Pci = extern struct {
     flush: usize,
     location: *const fn (*Pci, *usize, *usize, *usize, *usize) callconv(cc) Status,
     pub const guid align(8) = makeGuid(0x4cf5b200, 0x68b8, 0x4ca5, .{ 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a });
-    fn cfg(p: *Pci, offset: u32) !u32 {
+    pub fn cfg(p: *Pci, offset: u32) !u32 {
         var value: u32 = undefined;
         if (p.cfg_read(p, 2, offset, 1, &value) != .success) return error.PciRead;
         return value;
@@ -314,6 +314,7 @@ fn Owner(comptime Source: type) type {
                 const now = Native.nonce();
                 if (now <= self.record.nonce) return;
                 b.* = .{ .format = version, .address = self.record.address, .release = self.record.release, .start = self.record.nonce, .exited = now, .padding = @splat(0) };
+                if (@hasDecl(@import("root"), "agents")) @import("root").agents.publish(&b.padding);
             }
             p.final = self.record;
             if (!equal(self.record.cpu, Source.cpu() orelse return)) return;
@@ -355,6 +356,7 @@ fn stop() noreturn {
 }
 pub fn launch(comptime Source: type) !Status {
     const bs = efi.system_table.boot_services orelse return error.NoServices;
+    if (@hasDecl(@import("root"), "agents")) try @import("root").agents.capture(bs, Source != Native);
     const device = try Source.find(bs);
     const st = efi.system_table;
     for (st.configuration_table[0..st.number_of_table_entries]) |item|

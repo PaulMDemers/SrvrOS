@@ -6130,6 +6130,29 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 # Explicit only. The EFI observer and synthetic volume never enter a release.
 .PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
 P121_EFI := build/pro121-efi
+# Separate observation-only image. The regular handoff still rejects all
+# nonzero padding and does not call the client survey.
+P121_AG := build/pro121-agents
+$(P121_AG)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_return.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -Wframe-larger-than=2048 -c $< -o $@
+$(P121_AG)/native.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_AG)/vm.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff/*.zig) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+.PHONY: test-pro121-agents vm-pro121-agents
+test-pro121-agents: $(ZIG)
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
+	@mkdir -p $(P121_AG)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro121_efi_agents.c -o $(P121_AG)/test
+	$(P121_AG)/test
+	python3 tools/test_pro121_efi_agents.py
+vm-pro121-agents: $(P121_AG)/vm.elf $(P121_AG)/native.efi $(P121_AG)/vector.efi $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents
+
 test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
 	$<
 	$(P121_EFI)/snapshot-test$(HOST_EXE)

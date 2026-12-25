@@ -1,6 +1,9 @@
 /* Post-survey only. Keep the normal xHCI driver and workspace durability
  * protocol. No desktop, audio, networking, or internal storage driver. */
 #include "pro121_efi_return.h"
+#ifdef PRO121_EFI_AGENTS
+#include "pro121_efi_agents.h"
+#endif
 #ifdef PRO121_PARKED_POWER
 #include "pro121_cpu.h"
 #endif
@@ -55,6 +58,9 @@ bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
         (r->surveyed && r->opened!=(r->expected->synthetic ? 0u : 4123u)) ||
         (r->result==PRO121_EFI_CONSISTENT && (!r->surveyed || r->expected->release!=r->release)) || !safe(false)) return false;
     report(r);
+#ifdef PRO121_EFI_AGENTS
+    if(r->result==PRO121_EFI_CONSISTENT)pro121_print_agents();
+#endif
     block_init();
     vfs_init();
     scheduler_init();
