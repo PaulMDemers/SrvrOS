@@ -7397,3 +7397,39 @@ python3 -IB verify-return.py &&
 python3 -IB compare-linux.py --after &&
 python3 -IB compare-connector.py
 ```
+
+#### 2026-12-25 · Native graphics exit profile verified before loader entry
+
+Release `5c172fe84c007cd5` from `ef4b535b0` returned to Ubuntu.
+Session `000663712fa129ea-00` supplied three consistent native logs.
+Both loaded code sections and all three checked Stop targets matched
+the reviewed Pro images. Both pre-loader samples reported platform
+`0x162b0002`, panel and AUX gates set, event slot populated and the
+suppression condition false. Treat the Broadwell panel callback as a
+possible writer through EFI exit. This observation cannot establish
+that the event was delivered, that suppression stayed clear through
+exit or that any AUX transfer occurred.
+
+The provider survey otherwise matched `31e3c0c28f2d1ae3`. The observer
+released all 27 checked handles and balanced 4,123 mappings with 4,123
+unmaps. The kernel's 26 PCI devices matched Ubuntu. EFI alone still
+reported `00:16.1` with all-ones configuration values. All 15 archived
+logs across five boots matched their receipts and showed the same
+display register and GGTT fingerprints at both endpoints. Transient
+activity remains outside this measurement.
+
+The USB checkpoint and guards passed. All 576 prior files outside the
+metadata index were preserved. The installed diagnostic, Ubuntu loaders,
+standard desktop `67797f99737744c2` and recovery `f9cbab44a38847a8`
+verified and the one-shot selection cleared. Both AHCI samples showed
+the inherited command list and receive engine running. VT-d translation
+stayed disabled in both samples and Wi-Fi stayed fenced. No ownership
+was granted. Local evidence includes `return.json`,
+`connector-comparison.json` and `exit-history-return.json` in
+`hardware-macbookpro12-1/efi-exit-9105d8936`.
+
+Next, check which Pro firmware components publish or consume the Apple
+notification and whether a separate platform callback can change GPU
+controls at exit, as seen in the [Air7,2 review](macbookair7-2-current.md).
+Keep the display attached. Do not signal the notification, disconnect
+a driver or infer permission for native GPU writes from these samples.
