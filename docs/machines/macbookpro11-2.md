@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Two matching image handles on the WLAN child · 24 December 2026
+
+Release `20827880330f31e7` at `5cfed5193` matched one session, four
+files, the photo and first Ubuntu return. Both copies show stage 13,
+reason 23 and 29 of 33 markers. All 25 PCI opens closed. Comparing
+all 18 child protocols found two positive GET_PROTOCOL entries with
+the image's agent handle, one each on Device Path and Simple Network.
+Neither managed the child. None of the 56 entries had zero opens. Six
+of the other 54 entries reported management, with no agent match on
+the six selected PCI functions. The acquisition time is unknown.
+USB shutdown verified 325 final completions, Command 2, 28 stable
+pages and no releases. Ubuntu PCI state, peers and boot default
+recovered. All 528 prior files remained intact.
+
+Next through #752, capture protocol information before the helper
+opens Loaded Image or PCI I/O. Match the exact child handle and both
+client lists across the two later snapshots. Preserve any existing
+references separately in the private helper, kernel import and replay.
+Never release an inherited reference, infer its creator or grant
+ownership. Keep USB, isolation and recovery gates unchanged.
+
 ### Unexpected WLAN child client · 24 December 2026
 
 One session from `d86541e5c3d2dc9b` at `e262c9798` matched the photo,
