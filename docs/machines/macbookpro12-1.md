@@ -7612,3 +7612,41 @@ changes between samples and the identity of any writer. Preserve the
 inherited display. GPU reset, retirement, GGTT stores, page flipping
 and VT-d activation remain blocked. The diagnostic does not change
 PSR, USB timing, SSD ownership or the BCM43602 fence.
+
+#### 2026-12-25 · Combined platform and wake trial ready for physical observation
+
+Release `978769398aff11f4` from `6a48bc875` supersedes the uninstalled
+v7 candidate for this test. Use the local directory
+`hardware-macbookpro12-1/efi-platform-live-e75e04850`. The physical
+diagnostic slot remains at the verified `5c172fe84c007cd5` until
+the launcher is run. Ubuntu remains the default.
+
+The host fixture used the extracted platform image as data with a
+synthetic EFI memory map and mutable fields. It checked 48 states,
+event drift, damaged code, bad size and alignment. Replaying the
+archived native layout accepted the 48 simulated states and one
+no-match report and rejected 335 inconsistent records. The relay VM
+recorded the synthetic platform and changed wake values consistently
+in all three USB logs. Missing-record and USB controls refused
+completion. The exact-stage VM held on EFI refusal, a missing image
+and a client count change. It cleared the one-shot and verified
+default recovery after manual restart. Direct kernel refusal halted.
+Local install rollback passed three injected write failures. The
+Ubuntu dry run projected 32.93 MiB minimum free EFI space.
+
+With AC, USB and the built-in display, start the one-shot from that
+directory with `sudo python3 -I launch.py --run`. Allow GOP TRACE
+to run. On a stop, photograph the full screen before restarting.
+Success saves and unmounts the USB workspace and returns automatically.
+
+After Ubuntu returns, run the matching checks in order in that directory.
+
+```bash
+python3 -IB collect.py &&
+python3 -IB verify-return.py &&
+python3 -IB compare-linux.py --after &&
+python3 -IB compare-connector.py
+```
+
+Preserve incomplete results. Use `python3 -IB check-installed.py` to
+verify the installed slot separately if no matching session appears.
