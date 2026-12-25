@@ -10,6 +10,28 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Recovery without CPU0 · 25 December 2026
+
+At `d4b6214fe` the [Q35 chipset timer](macbookpro11-2-bcm4360-reset-trial.md#chipset-recovery-without-cpu0)
+powered off the VM independently in two cases. CPU0 halted silently
+in one. In the other the broker lost both PCI and VT-d authority
+during an outstanding write. The final write reached the pinned page
+before each poweroff. Both fresh boots recovered the original disks
+with one confirmed SATA flush and the USB image unchanged. With reboot
+inhibited, the third case refused DMA before handoff. All 33 Q35
+scenarios and seven observer tests passed.
+
+**Physical recovery is still unverified.** On this Mac the
+[HM87 watchdog](macbookpro11-2-bcm4360-reset-trial.md#hm87-watchdog-measurement)
+was halted with NO_REBOOT set. The archived 601-key directory contains
+a separate [SMC timer candidate](macbookpro11-2-bcm4360-reset-trial.md#apple-smc-timer-candidate).
+`NATJ` and `NATi` are present. The newer `OSWD` is absent. Only the
+descriptors have been verified. No timer job or timeout was written.
+A timer must be armed before CPU0 can stall and remain
+effective through an interconnect failure. Verify shutdown independently
+at the card, including both supplies and reset, before relying on it.
+Keep the installed diagnostic, Ubuntu recovery and native DMA fence.
+
 ### Independent DMA containment · 25 December 2026
 
 At `400a71d5f` the [Pro receive supervisor](macbookpro11-2-bcm4360-reset-trial.md#independent-dma-containment)

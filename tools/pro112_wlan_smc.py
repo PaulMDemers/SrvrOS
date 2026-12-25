@@ -8,6 +8,7 @@ import re
 import sys
 
 from pro112_binding import require
+from pro112_smc_timer import check_directory
 
 DIRECTORY = "71e110f9386253617f80e9bef775cd50345f5feb3d848246beac6c48326056ef"
 SENSORS = {"IAPC": "sp4b", "PAPC": "sp78", "VC0C": "sp2d", "VD0R": "sp5a",
@@ -48,4 +49,5 @@ def analyze(record):
 
 if __name__ == "__main__":
     directory, samples = (json.loads(Path(arg).read_text()) for arg in sys.argv[1:])
-    print(json.dumps(dict(voltage_family=inventory(directory), **analyze(samples)), indent=2))
+    print(json.dumps(dict(voltage_family=inventory(directory), timer=check_directory(directory),
+                          **analyze(samples)), indent=2))

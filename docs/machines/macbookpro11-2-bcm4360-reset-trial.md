@@ -791,10 +791,11 @@ and an independent exit from any stalled access.
 #### Translated storage in the guest
 
 `make test-vtd-kernel-q35` boots the separate
-[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 30 single-CPU cases,
+[SrvrOS test kernel](../../kernel/diagnostics/vtd_q35.c) in 33 single-CPU cases,
 including [exclusive handoff](#exclusive-handoff-and-external-recovery-in-q35--24-december-2026),
-a [lost completion](#kernel-dma-request-ownership) and two
-[independent stops](#independent-dma-containment).
+a [lost completion](#kernel-dma-request-ownership), two
+[independent stops](#independent-dma-containment) and three
+[chipset watchdog cases](#chipset-recovery-without-cpu0).
 The [runner](../../tools/test_vtd_kernel_q35.py)
 creates new images for each boot. The two storage controllers and
 two EDUs have four distinct domains. A controller address can have a
@@ -2269,6 +2270,53 @@ This measurement covers Ubuntu only. No watchdog driver load, reload,
 status clear, reset, writability test or SrvrOS access occurred. Keep
 the independent power and recovery requirements below.
 
+### Apple SMC timer candidate
+
+25 December 2026. The [archived directory](macbookpro11-2.md#wlan-voltage-and-smc-evidence--21-december-2026)
+on this unit provides a second lead. Both passes agreed on all 601
+names, types and lengths. Replaying the [directory check](../../tools/pro112_wlan_smc.py)
+confirmed `NATJ` at index 388 (one byte, `ui8 `) and `NATi` at 389
+(two bytes, `ui16`). The newer `OSWD` key was absent.
+
+The [VirtualSMC catalog](https://github.com/acidanthera/VirtualSMC/blob/master/Docs/SMCKeys.txt#L615-L624)
+describes a countdown and a job that can request forced S5 or restart.
+A [proposed Linux driver](https://lkml.iu.edu/2612.0/12008.html)
+also distinguishes the paired interface from `OSWD`. These are leads
+for investigation. The directory establishes neither behavior on this
+firmware nor safe programming order. In particular, a zero timeout
+combined with a live job could cause an immediate reset. Do not probe
+writability or attempt to cancel another owner's timer.
+
+The [Ubuntu collector](../../tools/pro112_smc_timer.py) only reads the
+two SMC keys. It changes the [Linux driver's shared index](https://github.com/torvalds/linux/blob/v7.0/drivers/hwmon/applesmc.c#L941-L1028)
+and restores the original selection on completion or an ordinary read
+failure. Run alone with other SMC key browsers closed. The driver
+cannot provide an atomic snapshot. A competing selection can invalidate
+the capture. No part of this tool can arm or refresh the timer.
+
+```sh
+sudo /usr/bin/python3 -I -B tools/pro112_smc_timer.py
+```
+
+Each of three samples brackets the raw timer bytes with two matching
+job reads. Inspect the raw values before interpreting them. Even stable
+zeros provide no confirmation of expiry, shutdown or power removal.
+The [tests](../../tools/test_pro112_smc_timer.py) use an in-memory driver
+and cover interrupted reads, selection loss, a changed job and malformed
+lengths. The SMC and Pro isolation suites and 340 Pro Python tests
+passed. This round verified the archived directory only. It does not
+supply a live timer reading.
+
+**Qualification boundary.** The SMC could provide a trigger independent
+of CPU0 if a countdown survives a stalled host or interconnect. A new
+operation issued after the stall would already be too late. Before any
+use, establish exclusive ownership, the exact command semantics,
+timer clock, behavior across a partial transaction and terminal action
+with the radio fenced. A software restart could hand control back to
+firmware while the device is active. Even a forced S5 request needs
+[measured card power and reset](macbookpro11-2-bcm4360-rails.md#independent-progress-and-restart-timing)
+and a separate recovery boot. Keep the DMA grant closed.
+
 ### Evidence needed to change the decision
 
 1. Identify the actual board and module and obtain their reset scope,
@@ -3465,6 +3513,56 @@ cannot provide that guarantee. Before any native grant, establish
 firmware release, D11 address translation, remapper ownership and peer
 coverage, and demonstrate recovery independent of the stalled machine.
 The passive diagnostic and ordinary boot path do not arm this mechanism.
+
+### Chipset recovery without CPU0
+
+25 December 2026. In the [disposable Q35 kernel](../../kernel/diagnostics/vtd_q35_tco.inc),
+fence all nine PCI functions and check the cold remapper before arming
+the emulated ICH9 TCO watchdog. Verify the LPC identity, PM decode at
+0x600, RCBA, disabled SMI, empty status, timer configuration and reboot
+policy. Read GCS through a read-only mapping. Keep the four-tick default
+and issue one reload before remapper handoff. Check the running countdown
+again before the first storage grant and before the final EDU transfer.
+There is no guest refresh, watchdog interrupt handler or policy change.
+
+The [QEMU 10.2.1 model](https://github.com/qemu/qemu/blob/v10.2.1/hw/acpi/ich9_tco.c#L30-L78)
+uses the virtual machine clock. Require two 2.4 second intervals,
+including the model's automatic reload at the first timeout, and
+[forced VM poweroff](https://www.qemu.org/docs/master/system/invocation.html)
+at the second. The [observer](../../tools/vtd_q35_supervisor.py) does
+not schedule a host kill in these runs. Cleanup after a timeout is a
+failure. The [trace check](../../tools/vtd_q35_trace.py) rejects a
+second guest reload, an unexpected timer access, an inhibited expiry,
+a different action or a missing final event. It verifies timer ordering
+alongside the PCI, VT-d, DMA and interrupt records.
+
+| Q35 case | Failure | Required observation |
+| --- | --- | --- |
+| `storage-tco-silent` | CPU0 halts immediately after submission with interrupts disabled | No guest report after the ordinary transfer checkpoint. The pending write completes and the chipset powers off the VM. |
+| `storage-tco-lost` | The broker loses both independent authorities while a write is busy | Neither barrier confirms. The quarantined guest spins with interrupts disabled. The same timer expires. |
+| `storage-tco-inhibited` | The model has NO_REBOOT set | No reload, handoff or DMA grant. Both original disk images remain unchanged. |
+
+**Recovery can occur after a write.** In both poweroffs the observer
+saw the late payload on the original private page, a pending MSI and
+the unchanged remapper image. The two fresh recovery boots used the
+original SATA and USB images. Whole-disk comparisons before and after
+recovery required one completed SATA flush and no USB changes.
+The harness supplies the fresh boot. No autonomous restart is implied.
+
+In the first runs the final check required two whole ticks remaining
+before the first expiry and refused at one. The revised minimum of one
+leaves at least 600 ms for the final pair of [100 ms EDU operations](https://github.com/qemu/qemu/blob/v10.2.1/hw/misc/edu.c#L161-L184)
+plus the full second interval before poweroff. The observer still
+requires completion before the first timeout. This is a fixture budget.
+The [measured HM87 policy](#hm87-watchdog-measurement) prevents using
+this mechanism on the Mac. A halted vCPU also cannot reproduce a wedged
+physical bus or establish loss of power on the BCM4360.
+
+```sh
+make build/vtd-q35/srvros.elf
+python3 -B tools/test_vtd_kernel_q35.py qemu-system-x86_64 build/vtd-q35/srvros.elf \
+  storage-tco-inhibited storage-tco-lost storage-tco-silent
+```
 
 ### Silent submission and external recovery
 
