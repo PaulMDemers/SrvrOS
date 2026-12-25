@@ -1,0 +1,140 @@
+"""Decode only pointer-free EFI v2 route data. Indices expire at reboot."""
+import re
+import struct
+import uuid
+
+# Existing Air reference file IDs. A file ID is not a version or content hash.
+KNOWN = {'0cb4e51b-a3ca-4afe-b5b6-cb387ed1aee3': 'Broadwell EG2',
+         '4ddeafa4-f480-4b9d-889b-1e3ae6605bd6': 'Core EG2'}
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def bdf(n):
+    check(0 <= n <= 0xffff, 'bad PCI address')
+    return f'{n >> 8:02x}:{(n >> 3) & 31:02x}.{n & 7}'
+
+
+def provider(methods):
+    """One containing loaded image for all three entry points, or no attribution."""
+    if len(methods) == 3 and len(set(methods)) == 1 and methods[0]:
+        return methods[0]
+    return None
+
+
+def decode(log, agents, vm):
+    lines = [line for line in log.splitlines() if line.startswith(
+        ('pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+
+    def row(prefix, keys):
+        keys = keys.split()
+        pat = 'pro121-' + prefix + ': ' + ' '.join(k+r'=(\d{1,10})' for k in keys)
+        m = re.fullmatch(pat, lines.pop(0)) if lines else None
+        check(m and max(map(int, m.groups())) <= 0xffffffff, 'invalid or missing ' + prefix)
+        return dict(zip(keys, map(int, m.groups())))
+
+    s = row('routes', 'version efi kernel outputs loaded images links grants')
+    check(s['version'] == 2 and not s['grants'] and 1 <= s['loaded'] <= 512
+          and 0 < s['kernel'] <= 128 and s['efi'] == agents['summary']['checked']
+          and 0 < s['outputs'] <= 4 and s['outputs'] == agents['summary']['gops']
+          and s['images'] <= 16 and s['links'] <= 48, 'inconsistent route header')
+    tables = {}
+    for stage in ('efi', 'kernel'):
+        table = tables[stage] = {}
+        for _ in range(s[stage]):
+            r = row('rid', stage + ' id cr' + (' drivers' if stage == 'efi' else ''))
+            name = bdf(r.pop(stage))
+            check(name not in table and r.get('drivers', 0) <= 128, 'duplicate or invalid ' + name)
+            ident, cr = r['id'], r['cr']
+            # Keep the raw readings. An EFI handle with no readable function
+            # must not be counted as an additional responding PCI device.
+            readable = (ident & 0xffff) not in (0, 0xffff)
+            r.update(vendor_device=f'{ident & 0xffff:04x}:{ident >> 16:04x}' if readable else None,
+                     pci_class=f'{cr >> 8:06x}' if readable and cr != 0xffffffff else None)
+            table[name] = r
+    efi, kernel = tables.values()
+    for name, a in agents['functions'].items():
+        p = a['pci']
+        check(bool(p['present']) == (name in efi) and
+              (not p['present'] or (p['id'], p['drivers']) == (efi[name]['id'], efi[name]['drivers'])),
+              'agent mismatch ' + name)
+    extra = sorted(efi.keys()-kernel.keys())
+    missing = sorted(kernel.keys()-efi.keys())
+    changed = sorted(k for k in efi.keys() & kernel.keys()
+                     if any(efi[k][field] != kernel[k][field] for field in ('id', 'cr')))
+
+    def ref(n):
+        if not n:
+            return None
+        name = bdf(n-1)
+        check(name in efi, 'unknown EFI parent')
+        return name
+
+    outputs = []
+    for index in range(1, s['outputs']+1):
+        r = row('gop', 'index flags nodes pci adr path handle entries modes managers query set blt')
+        flags = r['flags']
+        check(r['index'] == index and flags < 64 and r['nodes'] <= 63 and r['pci'] <= 256
+              and bool(flags & 2) == bool(r['nodes']) and (r['nodes'] or
+              not (flags & 24 or r['path'] or r['pci'])) and (not r['adr'] or flags & 8)
+              and (not flags & 16 or r['path']) and (not flags & 4 or flags & 32)
+              and r['managers'] <= r['entries'] <= 128 and r['modes'] <= 63
+              and bool(r['modes'] & 56) == bool(r['managers']) and bool(r['entries']) == bool(r['modes']),
+              'invalid GOP')
+        r.update(parent='ambiguous' if r['path'] == 65537 else ref(r['path']),
+                 direct=ref(r['handle']), console=bool(flags & 1), pro_framebuffer=bool(flags & 4),
+                 method_image=provider([r['query'], r['set'], r['blt']]))
+        outputs.append(r)
+
+    images = {}
+    for i in range(1, s['images']+1):
+        r = row('image', 'index flags version a b c d')
+        guid = uuid.UUID(bytes_le=struct.pack('<4I', *(r[k] for k in 'abcd')))
+        flags = r['flags']
+        check(r['index'] == i and flags < 8 and (flags & 1 or not guid.int)
+              and (flags & 2 or not (r['version'] or flags & 4)), 'invalid image')
+        images[i] = dict(loaded=bool(flags & 1), binding=bool(flags & 2), version=r['version'],
+                         differing_versions=bool(flags & 4), file=str(guid) if guid.int else None,
+                         air_reference=KNOWN.get(str(guid)))
+    for o in outputs:
+        for k in ('query', 'set', 'blt'):
+            check(not o[k] or (o[k] in images and images[o[k]]['loaded']), 'bad method image')
+
+    links = []
+    for _ in range(s['links']):
+        r = row('link', 'output kind rid image mode')
+        kind, out, mode = r['kind'], r['output'], r['mode']
+        check(1 <= kind <= 4 and out <= len(outputs) and r['image'] in images
+              and mode in (8, 16, 32, 48), 'bad link')
+        r['parent'] = ref(r['rid'])
+        if kind in (2, 4):
+            check(out and not r['rid'], 'bad GOP or device-path consumer')
+        else:
+            check((kind == 3 or r['rid']) and (not out or mode == 8)
+                  and not (kind == 1 and mode == 8 and not out), 'bad controller link')
+        r['protocol'] = ('PCI I/O', 'GOP', 'EG2', 'DevicePath')[kind-1]
+        links.append(r)
+    check(not lines, 'unexpected route records')
+    for name, a in agents['functions'].items():
+        check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)
+                                        for l in links), 'PCI manager count')
+    for o in outputs:
+        check(o['managers'] == sum(l['output'] == o['index'] and l['kind'] == 2 for l in links),
+              'GOP manager count')
+        # A console splitter can forward to a controller-backed output.
+        # Keep the method provider, controller manager and clients distinct.
+        parents = {o['direct'], o['parent']} - {None, 'ambiguous'}
+        parents.update(l['parent'] for l in links if l['kind'] == 1 and l['output'] == o['index'])
+        o['controller_candidates'] = sorted(parents)
+        o['controller_drivers'] = sorted({l['image'] for l in links if l['kind'] == 1
+                                          and l['parent'] in parents and l['mode'] & 16})
+        o['gop_clients'] = sorted({l['image'] for l in links
+                                   if l['kind'] == 2 and l['output'] == o['index']})
+    if vm:
+        check(any(o['parent'] == '00:02.0' and o['method_image'] for o in outputs),
+              'VM did not exercise graphics path and image resolution')
+    return dict(efi_only=extra, kernel_only=missing, changed=changed, inventory=tables,
+                outputs=outputs, images={str(k): v for k, v in images.items()}, links=links, loaded_count=s['loaded'])

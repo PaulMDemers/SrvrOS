@@ -1,0 +1,85 @@
+/* Scalar wire format from boot/pro121-handoff/routes.zig. No raw handles,
+ * pointers, executable addresses or device paths. All references use
+ * one-based indices except the device rows themselves (raw PCI RIDs). */
+#ifndef PRO121_EFI_ROUTES_H
+#define PRO121_EFI_ROUTES_H
+#include "pro121_efi_agents.h"
+#include <stddef.h>
+struct route_device {uint32_t rid,id,cr,drivers;};
+struct route_output {
+    uint32_t flags,nodes,pci,adr,path,handle,entries,modes,managers,methods[3];
+};
+struct route_image {uint32_t flags,version,file[4];};
+struct route_link {uint32_t output,kind,rid,image,mode;};
+struct route_report {
+    uint32_t magic,images,edges,loaded;
+    struct route_device dev[128];
+    struct route_output out[4];
+    struct route_image image[16];
+    struct route_link link[48];
+};
+_Static_assert(sizeof(struct route_report)==3600,"EFI route layout");
+static inline bool vacant(const void *p,size_t n) {
+    const uint8_t *b=p;
+    for(size_t i=0;i<n;i++)if(b[i])return false;
+    return true;
+}
+static inline bool route_present(const struct route_report *r,unsigned n,uint32_t ref) {
+    for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
+    return false;
+}
+static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
+    static const unsigned target[]={16,24,216};
+    if(!a->checked || a->checked>128 || !a->gops || a->gops>4 ||
+       r->magic!=0x32524750 || !r->loaded || r->loaded>512 || r->images>16 || r->edges>48)return false;
+    for(unsigned i=0;i<a->checked;i++) {
+        const struct route_device *d=r->dev+i;
+        if(d->rid>65535 || d->drivers>128 || route_present(r,i,d->rid+1))return false;
+        for(unsigned j=0;j<3;j++)if(d->rid==target[j] &&
+            (d->id!=a->rows[j].id || d->drivers!=a->rows[j].drivers))return false;
+    }
+    for(unsigned i=0;i<r->images;i++) {
+        const struct route_image *v=r->image+i;
+        if(v->flags>7 || (!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
+           (!(v->flags&2) && (v->version || (v->flags&4))))return false;
+    }
+    unsigned managers[4]={0},drivers[3]={0};
+    for(unsigned i=0;i<r->edges;i++) {
+        const struct route_link *l=r->link+i;
+        if(l->output>a->gops || !l->kind || l->kind>4 || !l->image || l->image>r->images ||
+           (l->mode!=8 && l->mode!=16 && l->mode!=32 && l->mode!=48) ||
+           (l->rid && !route_present(r,a->checked,l->rid)))return false;
+        if(l->kind==1) {
+            if(!l->rid || !!l->output!=(l->mode==8))return false;
+            for(unsigned j=0;j<3;j++)if(l->rid==target[j]+1 && (l->mode&16))drivers[j]++;
+        }
+        if(l->kind==2 || l->kind==4) {
+            if(!l->output || l->rid)return false;
+            if(l->kind==2)managers[l->output-1]++;
+        }
+        if(l->kind==3 && l->output && l->mode!=8)return false;
+    }
+    for(unsigned i=0;i<3;i++)if(route_present(r,a->checked,target[i]+1)!=!!a->rows[i].present ||
+                                drivers[i]!=a->rows[i].drivers)return false;
+    for(unsigned i=0;i<a->gops;i++) {
+        const struct route_output *o=r->out+i;
+        if(o->flags>63 || o->nodes>63 || o->pci>256 || !!(o->flags&2)!=!!o->nodes ||
+           (!o->nodes && (o->pci || o->path || (o->flags&24))) ||
+           (!(o->flags&8) && o->adr) || ((o->flags&16) && !o->path) ||
+           ((o->flags&4) && !(o->flags&32)) ||
+           (o->path && o->path!=65537 && !route_present(r,a->checked,o->path)) ||
+           (o->handle && !route_present(r,a->checked,o->handle)) ||
+           o->entries>128 || o->modes>63 || !!o->entries!=!!o->modes ||
+           o->managers!=managers[i] || o->managers>o->entries ||
+           !!o->managers!=!!(o->modes&56))return false;
+        for(unsigned j=0;j<3;j++) {
+            unsigned m=o->methods[j];
+            if(m>r->images || (m && !(r->image[m-1].flags&1)))return false;
+        }
+    }
+#define TAIL_EMPTY(field,n) vacant(r->field+(n),sizeof(r->field)-(n)*sizeof(r->field[0]))
+    return TAIL_EMPTY(dev,a->checked) && TAIL_EMPTY(out,a->gops) &&
+           TAIL_EMPTY(image,r->images) && TAIL_EMPTY(link,r->edges);
+#undef TAIL_EMPTY
+}
+#endif

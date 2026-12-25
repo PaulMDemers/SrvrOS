@@ -6257,3 +6257,13 @@ difference cannot identify a device or establish an extra DMA requester.
 Next compare normalized EFI and kernel PCI addresses and trace both
 graphics outputs by device path and agent relationships in one read-only
 pass. Keep native ownership, reset, retirement and page flips blocked.
+
+### 2026-12-24 · EFI PCI inventory and graphics output routing
+
+From `a4ac32fbd` after checking main `e26d9f797` and Pro11,2
+`947626089`, extend only the client diagnostic. Compare EFI and kernel
+PCI addresses and identities in the same boot. Enumerate global GOPs,
+trace paths, child links and managing agents, and retain ambiguous
+results without granting ownership. Preserve USB logging and one-shot
+Ubuntu recovery. No driver disconnects, device writes by the observer,
+GT operations, SSD changes or remapper activation.

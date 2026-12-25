@@ -59,12 +59,21 @@ def decode(log, vm=False):
         raise ValueError('More targets than handles')
     if vm and (not rows[BDFS[0]]['interfaces']['gops'] or not rows[BDFS[0]]['pci']['drivers']):
         raise ValueError('VM did not exercise GOP driver path')
-    return dict(summary=summary, functions=rows, synthetic=vm, ownership_granted=False)
+    result = dict(summary=summary, functions=rows, synthetic=vm, ownership_granted=False)
+    if any(line.startswith(('pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-link:', 'pro121-image:'))
+           for line in log.splitlines()):
+        import pro121_efi_routes
+        result['routes'] = pro121_efi_routes.decode(log, result, vm)
+    return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
     parser.add_argument('--vm', action='store_true')
+    parser.add_argument("--require-routes", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(decode(args.log.read_text(), args.vm), sort_keys=True))
+    result = decode(args.log.read_text(), args.vm)
+    if args.require_routes and "routes" not in result:
+        parser.error("Missing EFI route survey")
+    print(json.dumps(result, sort_keys=True))

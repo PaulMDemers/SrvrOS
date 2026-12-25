@@ -1,0 +1,41 @@
+#include "pro121_efi_routes.h"
+#include <srvros/pci.h>
+static struct route_report routes;
+static void print_routes(void) {
+    uint64_t count=pci_device_count();
+    if(count>PCI_MAX_DEVICES)return;
+    console_printf("pro121-routes: version=2 efi=%u kernel=%u outputs=%u loaded=%u images=%u links=%u grants=0\n",
+        (uint64_t)original.checked,count,(uint64_t)original.gops,
+        (uint64_t)routes.loaded,(uint64_t)routes.images,(uint64_t)routes.edges);
+    for(unsigned i=0;i<original.checked;i++) {
+        const struct route_device *d=&routes.dev[i];
+        console_printf("pro121-rid: efi=%u id=%u cr=%u drivers=%u\n",
+            (uint64_t)d->rid,(uint64_t)d->id,(uint64_t)d->cr,(uint64_t)d->drivers);
+    }
+    for(unsigned i=0;i<count;i++) {
+        const struct pci_device *d=pci_device_at(i);
+        if(!d)return;
+        console_printf("pro121-rid: kernel=%u id=%u cr=%u\n",
+            ((uint64_t)d->bus<<8)|(d->device<<3)|d->function,
+            ((uint64_t)d->device_id<<16)|d->vendor_id,
+            ((uint64_t)d->class_code<<24)|(d->subclass<<16)|(d->prog_if<<8)|d->revision);
+    }
+    for(unsigned i=0;i<original.gops;i++) {
+        const struct route_output *o=&routes.out[i];
+        console_printf("pro121-gop: index=%u flags=%u nodes=%u pci=%u adr=%u path=%u handle=%u entries=%u modes=%u managers=%u query=%u set=%u blt=%u\n",
+            (uint64_t)i+1,(uint64_t)o->flags,(uint64_t)o->nodes,(uint64_t)o->pci,(uint64_t)o->adr,
+            (uint64_t)o->path,(uint64_t)o->handle,(uint64_t)o->entries,(uint64_t)o->modes,
+            (uint64_t)o->managers,(uint64_t)o->methods[0],(uint64_t)o->methods[1],(uint64_t)o->methods[2]);
+    }
+    for(unsigned i=0;i<routes.images;i++) {
+        const struct route_image *v=&routes.image[i];
+        console_printf("pro121-image: index=%u flags=%u version=%u a=%u b=%u c=%u d=%u\n",
+            (uint64_t)i+1,(uint64_t)v->flags,(uint64_t)v->version,(uint64_t)v->file[0],
+            (uint64_t)v->file[1],(uint64_t)v->file[2],(uint64_t)v->file[3]);
+    }
+    for(unsigned i=0;i<routes.edges;i++) {
+        const struct route_link *l=&routes.link[i];
+        console_printf("pro121-link: output=%u kind=%u rid=%u image=%u mode=%u\n",
+            (uint64_t)l->output,(uint64_t)l->kind,(uint64_t)l->rid,(uint64_t)l->image,(uint64_t)l->mode);
+    }
+}

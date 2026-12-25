@@ -1,5 +1,6 @@
 #include <assert.h>
 #include "../kernel/diagnostics/pro121_efi_agents.h"
+#include "../kernel/diagnostics/pro121_efi_routes.h"
 int main(void) {
     struct agent_report a={.magic=0x31414750,.checked=26,.released=26,.gops=1};
     assert(!valid_agents(&a,false));
@@ -15,5 +16,16 @@ int main(void) {
         .modes=48,.drivers=1,.exclusive=1,.shared=1};
     a.rows[0].shared=2;
     assert(valid_agents(&a,false));
+    a.checked=a.released=2;
+    struct route_report routes={.magic=0x32524750,.images=1,.edges=3,.loaded=5,
+        .dev={{16,0x162b8086,0,1},{24,0x160c8086,0,1}},
+        .out={{.flags=2,.nodes=2,.path=17,.entries=1,.modes=16,.managers=1,.methods={1,1,1}}},
+        .image={{.flags=3}},.link={{0,1,17,1,16},{0,1,25,1,48},{1,2,0,1,16}}};
+    assert(valid_routes(&routes,&a));
+#define REFUSE(field,n) do {struct route_report c=routes; c.field=n; assert(!valid_routes(&c,&a));} while(0)
+    REFUSE(dev[1].rid,16); REFUSE(dev[0].id,1); REFUSE(edges,49); REFUSE(images,17);
+    REFUSE(link[0].image,0); REFUSE(link[1].rid,30); REFUSE(out[0].path,9);
+    REFUSE(out[0].methods[2],2); REFUSE(out[0].managers,0); REFUSE(image[0].flags,2);
+    REFUSE(dev[2].id,123); REFUSE(link[2].output,0); REFUSE(link[2].mode,2);
     return 0;
 }

@@ -13,10 +13,54 @@ def sample():
     return '\n'.join(rows)
 
 
+def routes():
+    rows = [sample().replace('=26 ', '=4 '),
+            'pro121-routes: version=2 efi=4 kernel=3 outputs=2 loaded=30 images=2 links=4 grants=0']
+    for stage in ('efi', 'kernel'):
+        for rid, ident in zip((16, 24, 216), IDS):
+            rows.append(f'pro121-rid: {stage}={rid} id={ident} cr=0' + (' drivers=1' if stage == 'efi' else ''))
+        if stage == 'efi':
+            rows.append('pro121-rid: efi=0 id=4294967295 cr=4294967295 drivers=0')
+    rows.extend([
+        'pro121-gop: index=1 flags=42 nodes=3 pci=17 adr=1 path=17 handle=0 entries=1 modes=16 managers=1 query=1 set=1 blt=1',
+        'pro121-gop: index=2 flags=1 nodes=0 pci=0 adr=0 path=0 handle=0 entries=0 modes=0 managers=0 query=2 set=2 blt=2',
+        'pro121-image: index=1 flags=3 version=16 a=0 b=0 c=0 d=0',
+        'pro121-image: index=2 flags=1 version=0 a=0 b=0 c=0 d=0',
+        'pro121-link: output=1 kind=2 rid=0 image=2 mode=16'])
+    for rid in (17, 25, 217):
+        rows.append(f'pro121-link: output=0 kind=1 rid={rid} image=1 mode=16')
+    return '\n'.join(rows)
+
+
 class Agents(unittest.TestCase):
     def test_replay(self):
         self.assertFalse(decode(sample())['ownership_granted'])
         self.assertEqual(len(decode(sample())['functions']), 3)
+
+    def test_provider_and_client(self):
+        r = decode(routes())['routes']
+        self.assertEqual(r['efi_only'], ['00:00.0'])
+        self.assertEqual(r['kernel_only'] + r['changed'], [])
+        a, b = r['outputs']
+        self.assertEqual((a['parent'], a['method_image']), ('00:02.0', 1))
+        self.assertEqual(r['links'][0]['image'], 2)
+        self.assertIsNone(r['inventory']['efi']['00:00.0']['vendor_device'])
+        self.assertEqual(r['inventory']['efi']['00:02.0']['vendor_device'], '8086:162b')
+        self.assertEqual((a['controller_drivers'], a['gop_clients']), ([1], [2]))
+        self.assertTrue(b['console'])
+        self.assertEqual((b['parent'], b['method_image']), (None, 2))
+        mixed = routes().replace('blt=1', 'blt=2').replace('path=17', 'path=65537')
+        a = decode(mixed)['routes']['outputs'][0]
+        self.assertEqual((a['parent'], a['method_image']), ('ambiguous', None))
+        drift = routes().replace(f'kernel=16 id={IDS[0]}', 'kernel=16 id=1')
+        self.assertEqual(decode(drift)['routes']['changed'], ['00:02.0'])
+
+    def test_route_rejection(self):
+        for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
+                         ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),
+                         ('index=2 flags=1 version', 'index=2 flags=0 version'), ('rid=217', 'rid=25')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                decode(routes().replace(old, new, 1))
 
     def test_drift(self):
         for old, new in [('released=26', 'released=25'), ('grants=0', 'grants=1'),

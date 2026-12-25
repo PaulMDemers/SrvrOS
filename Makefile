@@ -6133,7 +6133,7 @@ P121_EFI := build/pro121-efi
 # Separate observation-only image. The regular handoff still rejects all
 # nonzero padding and does not call the client survey.
 P121_AG := build/pro121-agents
-$(P121_AG)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_return.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+$(P121_AG)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_agents.h kernel/diagnostics/pro121_efi_routes.h kernel/diagnostics/pro121_efi_routes.inc kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_return.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO121_EFI_AGENTS -Wframe-larger-than=2048 -c $< -o $@
 $(P121_AG)/native.elf: $(P121_AG)/import.o $(P121_AG)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
@@ -6146,6 +6146,7 @@ $(P121_AG)/%.efi: boot/pro121-handoff/agent_%.zig $(wildcard boot/pro121-handoff
 .PHONY: test-pro121-agents vm-pro121-agents
 test-pro121-agents: $(ZIG)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/routes.zig
 	@mkdir -p $(P121_AG)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro121_efi_agents.c -o $(P121_AG)/test
 	$(P121_AG)/test

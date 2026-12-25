@@ -106,6 +106,7 @@ const ChildSnapshot = struct {
 var child_before: ChildSnapshot = .{};
 var child_after: ChildSnapshot = .{};
 
+const routes = @import("routes.zig");
 const Pci = @import("observer.zig").Pci;
 const selected = [_]u16{ 0x10, 0x18, 0xd8 };
 const ids = [_]u32{ 0x162b8086, 0x160c8086, 0x9ca08086 };
@@ -199,7 +200,7 @@ fn interfaces(bs: *Services, h: Handle, row: *Row, parent: ?Snapshot) !void {
     if (saw_pci != (parent != null)) return error.Drift;
 }
 
-fn location(bs: *Services, h: Handle, synthetic: bool) !u16 {
+fn location(bs: *Services, h: Handle, synthetic: bool, index: usize) !u16 {
     const p = (try bs.openProtocol(Pci, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.NoPci;
     var closed = false;
     errdefer if (!closed) bs.closeProtocol(h, Pci, efi.handle, null) catch {};
@@ -209,9 +210,11 @@ fn location(bs: *Services, h: Handle, synthetic: bool) !u16 {
     var fun: usize = 0;
     if (p.location(p, &seg, &bus, &dev, &fun) != .success or seg != 0 or bus > 255 or dev > 31 or fun > 7) return error.Route;
     const rid: u16 = @intCast(bus << 8 | dev << 3 | fun);
+    const id = p.cfg(0) catch 0xffffffff;
+    const cr = if (id & 0xffff == 0xffff) 0xffffffff else p.cfg(8) catch 0xffffffff;
+    routes.inventory(index, rid, id, cr);
     for (selected, 0..) |target, i| {
         if (target != rid) continue;
-        const id = try p.cfg(0);
         if (!synthetic and id != ids[i]) return error.ForeignDevice;
         const command = (try p.cfg(4)) & 0xffff;
         if (id == 0 or id == 0xffffffff or command == 0xffff) return error.ForeignDevice;
@@ -226,6 +229,7 @@ fn location(bs: *Services, h: Handle, synthetic: bool) !u16 {
 
 pub fn capture(bs: *Services, synthetic: bool) !void {
     report = .{};
+    routes.reset();
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     if (handles.len == 0 or handles.len > snapshots.len) return error.Limit;
@@ -239,14 +243,15 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         used += n;
     }
     for (devices, 0..) |*s, i| {
-        s.rid = try location(bs, s.handle, synthetic);
+        s.rid = try location(bs, s.handle, synthetic, i);
         for (devices[0..i]) |old| if (old.rid == s.rid) return error.Duplicate;
     }
     if (try bs.locateHandleBuffer(.{ .by_protocol = &efi.protocol.GraphicsOutput.guid })) |list| {
         defer bs.freePool(@ptrCast(list.ptr)) catch {};
         if (list.len > 128) return error.Limit;
         report.gops = @intCast(list.len);
-    }
+        try routes.trace(bs, devices, list, clients, get, compare);
+    } else return error.NoGop;
     for (devices) |s| {
         for (selected, 0..) |target, i| {
             if (target != s.rid) continue;
@@ -277,6 +282,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
 // Only scalar counts and PCI identity are published. Do not call EFI at exit.
 pub fn publish(padding: []u8) void {
     @memcpy(padding[0..@sizeOf(Report)], std.mem.asBytes(&report));
+    routes.publish(padding[@sizeOf(Report)..]);
 }
 
 test "agent replacement and observer contamination" {

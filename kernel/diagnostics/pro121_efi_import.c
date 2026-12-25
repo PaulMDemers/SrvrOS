@@ -19,7 +19,9 @@ static volatile struct limine_executable_file_request file_request = {
 #include "pro121_efi_agents.h"
 #include <srvros/console.h>
 static struct agent_report original;
+#include "pro121_efi_routes.inc"
 void pro121_print_agents(void) {
+    print_routes();
     console_printf("pro121-agents: version=1 checked=%u released=%u gops=%u grants=0\n",
         (uint64_t)original.checked,(uint64_t)original.released,(uint64_t)original.gops);
     static const unsigned rid[]={16,24,216};
@@ -39,7 +41,8 @@ struct boot_stamp {
     uint64_t format, address, release, start, exited;
 #ifdef PRO121_EFI_AGENTS
     struct agent_report agents;
-    uint8_t padding[4096-40-sizeof(struct agent_report)];
+    struct route_report routes;
+    uint8_t padding[4096-40-sizeof(struct agent_report)-sizeof(struct route_report)];
 #else
     uint8_t padding[4096-40];
 #endif
@@ -211,8 +214,12 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
 #ifdef PRO121_EFI_AGENTS
     if(result==PRO121_EFI_READY || result==PRO121_EFI_CONSISTENT) {
         if(!valid_agents(&boot.agents,x->synthetic))return PRO121_EFI_COPY;
-        if(begin)original=boot.agents;
-        else if(!same(&original,&boot.agents,sizeof(original)))return PRO121_EFI_CHANGED;
+        if(!valid_routes(&boot.routes,&boot.agents))return PRO121_EFI_COPY;
+        if(begin) {
+            original=boot.agents;
+            routes=boot.routes;
+        } else if(!same(&original,&boot.agents,sizeof(original)) ||
+                  !same(&routes,&boot.routes,sizeof(routes)))return PRO121_EFI_CHANGED;
     }
 #endif
     return result;

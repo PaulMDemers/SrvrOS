@@ -170,7 +170,7 @@ if [[ $kernel == yes ]]; then
     python3 tools/pro121_efi_disk.py verify "$tmp"
     if [[ ${1:-} == --agents ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-agents/
-        python3 tools/pro121_efi_agents.py "$tmp/exit.log" --vm
+        python3 tools/pro121_efi_agents.py "$tmp/exit.log" --vm --require-routes
     fi
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/

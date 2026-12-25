@@ -1,0 +1,324 @@
+// Pre-Limine only. Never invoke GOP methods, DriverBinding, or Apple protocols.
+// Firmware pointers are compared locally. Only boot-local indices and IDs leave.
+const std = @import("std");
+const efi = std.os.uefi;
+const Services = efi.tables.BootServices;
+const Handle = efi.Handle;
+const Entry = efi.tables.ProtocolInformationEntry;
+const DP = efi.protocol.DevicePath;
+const Gop = efi.protocol.GraphicsOutput;
+const Loaded = efi.protocol.LoadedImage;
+fn guid(a: u32, b: u16, c: u16, d: [8]u8) efi.Guid {
+    return .{ .time_low = a, .time_mid = b, .time_high_and_version = c, .clock_seq_high_and_reserved = d[0], .clock_seq_low = d[1], .node = d[2..8].* };
+}
+const makeGuid = guid;
+const DriverBinding = extern struct {
+    supported: usize,
+    start: usize,
+    stop: usize,
+    version: u32,
+    image: Handle,
+    binding: Handle,
+    pub const guid align(8) = makeGuid(0x18a031ab, 0xb443, 0x4d1a, .{ 0xa5, 0xc0, 0x0c, 0x09, 0x26, 0x1e, 0x9f, 0x71 });
+};
+// Same Apple EG2 identifier as boot/air-handoff. Query only the open database.
+const eg2 align(8) = guid(0x53cfeb0d, 0x9b9e, 0x4d0a, .{ 0x90, 0xb6, 0x02, 0x4a, 0x79, 0x90, 0x6a, 0x58 });
+const Device = extern struct { rid: u32, id: u32, class_rev: u32, drivers: u32 = 0 };
+const Output = extern struct {
+    flags: u32 = 0,
+    nodes: u32 = 0,
+    last_pci: u32 = 0,
+    adr: u32 = 0,
+    path_rid: u32 = 0,
+    handle_rid: u32 = 0,
+    entries: u32 = 0,
+    modes: u32 = 0,
+    managers: u32 = 0,
+    methods: [3]u32 = @splat(0),
+};
+const Image = extern struct { flags: u32 = 0, version: u32 = 0, file: [4]u32 = @splat(0) };
+const Edge = extern struct { out: u32, kind: u32, rid: u32, image: u32, mode: u32 };
+const Routes = extern struct {
+    magic: u32,
+    images: u32,
+    edges: u32,
+    loaded: u32,
+    devices: [128]Device,
+    outputs: [4]Output,
+    image: [16]Image,
+    links: [48]Edge,
+};
+comptime {
+    if (@sizeOf(Routes) != 3600) @compileError("EFI routes ABI");
+}
+var data: Routes = undefined;
+pub fn reset() void {
+    data = std.mem.zeroes(Routes);
+    data.magic = 0x32524750;
+    refs = @splat(null);
+}
+pub fn inventory(i: usize, rid: u16, id: u32, cr: u32) void {
+    data.devices[i] = .{ .rid = rid, .id = id, .class_rev = cr };
+}
+pub fn publish(dst: []u8) void {
+    @memcpy(dst[0..@sizeOf(Routes)], std.mem.asBytes(&data));
+}
+
+// Copy a bounded, single-instance path, excluding its end node. No raw
+// path, serial number, file name or controller pointer is logged.
+const Path = struct {
+    bytes: [1024]u8 = undefined,
+    len: usize = 0,
+    nodes: u32 = 0,
+    pci: u32 = 0,
+    adr: ?u32 = null,
+    file: [4]u32 = @splat(0),
+    fn parse(self: *Path, raw: [*]const u8) !void {
+        self.* = .{};
+        for (0..64) |_| {
+            if (self.len > self.bytes.len - 4) return error.PathLimit;
+            const p = raw + self.len;
+            const size = std.mem.readInt(u16, p[2..4], .little);
+            if (size < 4 or size > self.bytes.len - self.len) return error.PathSize;
+            if (p[0] == 0x7f) {
+                if (p[1] != 255 or size != 4) return error.End;
+                return;
+            }
+            if (p[0] == 1 and p[1] == 1) {
+                if (size != 6 or p[4] > 7 or p[5] > 31) return error.PciNode;
+                self.pci = 1 + (@as(u32, p[5]) << 3) + p[4];
+            }
+            if (p[0] == 2 and p[1] == 3) {
+                if (size < 8 or size % 4 != 0) return error.AdrNode;
+                self.adr = std.mem.readInt(u32, p[4..8], .little);
+            }
+            if (p[0] == 4 and p[1] == 6 and size == 20) @memcpy(std.mem.asBytes(&self.file), p[4..20]);
+            @memcpy(self.bytes[self.len..][0..size], p[0..size]);
+            self.len += size;
+            self.nodes += 1;
+        }
+        return error.PathLimit;
+    }
+    fn read(self: *Path, bs: *Services, h: Handle) !bool {
+        self.* = .{};
+        const path = (try bs.openProtocol(DP, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return false;
+        const result = self.parse(@ptrCast(path));
+        try bs.closeProtocol(h, DP, efi.handle, null);
+        try result;
+        return self.len != 0;
+    }
+};
+var paths: [128]Path = undefined;
+var output_path: Path = .{};
+var file_path: Path = .{};
+const Range = struct { h: Handle, base: usize, size: u64, file: [4]u32 };
+var ranges: [512]Range = undefined;
+var refs: [16]?Handle = @splat(null);
+
+fn loadImages(bs: *Services) !void {
+    const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Loaded.guid })) orelse return error.NoImages;
+    defer bs.freePool(@ptrCast(list.ptr)) catch {};
+    if (list.len == 0 or list.len > ranges.len) return error.Limit;
+    for (list, 0..) |h, i| {
+        for (list[0..i]) |old| if (h == old) return error.Duplicate;
+        const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Image;
+        const base = @intFromPtr(p.image_base);
+        const size = p.image_size;
+        // LoadedImage.FilePath may be null for memory-loaded images.
+        const path: *const ?*DP = @ptrCast(&p.file_path);
+        var file: [4]u32 = @splat(0);
+        if (path.*) |node| {
+            if (file_path.parse(@ptrCast(node))) |_| {
+                file = file_path.file;
+            } else |_| {}
+        }
+        try bs.closeProtocol(h, Loaded, efi.handle, null);
+        if (size > std.math.maxInt(usize) - base) return error.ImageOverflow;
+        ranges[i] = .{ .h = h, .base = base, .size = size, .file = file };
+    }
+    data.loaded = @intCast(list.len);
+}
+fn identify(h: Handle) !u32 {
+    for (refs[0..data.images], 0..) |v, i| if (v == h) return @intCast(i + 1);
+    if (data.images >= refs.len) return error.ImageLimit;
+    refs[data.images] = h;
+    const img = &data.image[data.images];
+    for (ranges[0..data.loaded]) |r| {
+        if (r.h == h) {
+            img.flags |= 1;
+            img.file = r.file;
+        }
+    }
+    data.images += 1;
+    return data.images;
+}
+fn method(ptr: usize) !u32 {
+    var owner: ?Handle = null;
+    for (ranges[0..data.loaded]) |r| {
+        if (r.base != 0 and ptr >= r.base and ptr - r.base < r.size) {
+            if (owner != null) return 0; // No unique image.
+            owner = r.h;
+        }
+    }
+    return if (owner) |h| try identify(h) else 0;
+}
+fn agent(bs: *Services, h: Handle) !u32 {
+    const binding = (try bs.openProtocol(DriverBinding, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return identify(h);
+    const match = binding.binding == h;
+    const version = binding.version;
+    const image = binding.image;
+    try bs.closeProtocol(h, DriverBinding, efi.handle, null);
+    if (!match) return error.Binding;
+    const n = try identify(image);
+    const ref = &data.image[n - 1];
+    if (ref.flags & 2 != 0 and ref.version != version) ref.flags |= 4;
+    ref.flags |= 2;
+    ref.version = version;
+    return n;
+}
+
+fn edge(bs: *Services, e: Entry, out: u32, kind: u32, rid: u32) !void {
+    if (data.edges == data.links.len) return error.EdgeLimit;
+    data.links[data.edges] = .{ .out = out, .kind = kind, .rid = rid, .image = try agent(bs, e.agent_handle orelse return error.Agent), .mode = @intFromEnum(e.attributes) };
+    data.edges += 1;
+}
+fn managing(e: Entry) bool {
+    return @intFromEnum(e.attributes) & 56 != 0;
+}
+fn outputIndex(outputs: []const Handle, h: ?Handle) u32 {
+    for (outputs, 0..) |v, i| if (v == h) return @intCast(i + 1);
+    return 0;
+}
+fn matchPath(o: *Output, child: *const Path, devices: anytype) void {
+    var best: usize = 0;
+    for (devices, 0..) |s, i| {
+        const p = &paths[i];
+        if (p.len == 0 or p.len < best or p.len > child.len or !std.mem.startsWith(u8, child.bytes[0..child.len], p.bytes[0..p.len])) continue;
+        o.path_rid = if (best == p.len) 65537 else 1 + @as(u32, s.rid);
+        best = p.len;
+    }
+    if (best != 0 and best == child.len) o.flags |= 16;
+}
+var entries: [128]Entry = undefined;
+var post: [128]Entry = undefined;
+fn inspectGop(bs: *Services, h: Handle, o: *Output) !void {
+    const g = (try bs.openProtocol(Gop, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Gop;
+    const ptrs = [_]usize{ @intFromPtr(g._query_mode), @intFromPtr(g._set_mode), @intFromPtr(g._blt) };
+    const mode: *const ?*Gop.Mode = @ptrCast(&g.mode);
+    if (mode.*) |m| {
+        if (m.frame_buffer_base == 0xb0000000 and m.frame_buffer_size >= 2560 * 1600 * 4) o.flags |= 4;
+        if (m.frame_buffer_size > 0) o.flags |= 32;
+    }
+    try bs.closeProtocol(h, Gop, efi.handle, null);
+    for (ptrs, 0..) |ptr, i| o.methods[i] = try method(ptr);
+}
+
+// Relation kind 1 is PCI I/O, 2 is GOP consumption, 3 is Apple EG2,
+// 4 is DevicePath consumption. Zero output means controller scope.
+// Encoded RIDs are one-based so that 00:00.0 is distinct from unknown.
+pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
+    if (outputs.len == 0 or outputs.len > data.outputs.len) return error.OutputLimit;
+    try loadImages(bs);
+    for (devices, 0..) |s, i| _ = try paths[i].read(bs, s.handle);
+    for (outputs, 0..) |h, i| {
+        for (outputs[0..i]) |other| if (h == other) return error.Duplicate;
+        const o = &data.outputs[i];
+        const index: u32 = @intCast(i + 1);
+        if (h == efi.system_table.console_out_handle) o.flags |= 1;
+        for (devices) |s| if (h == s.handle) {
+            o.handle_rid = 1 + @as(u32, s.rid);
+        };
+        const n = try get(bs, h, &Gop.guid, &entries);
+        try inspectGop(bs, h, o);
+        const m = try get(bs, h, &Gop.guid, &post);
+        const stats = try compare(entries[0..n], post[0..m], efi.handle);
+        o.entries = stats.entries;
+        o.modes = stats.modes;
+        for (entries[0..n]) |e| {
+            if (!managing(e)) continue;
+            o.managers += 1;
+            try edge(bs, e, index, 2, 0);
+        }
+        if (try output_path.read(bs, h)) {
+            o.flags |= 2;
+            o.nodes = output_path.nodes;
+            o.last_pci = output_path.pci;
+            if (output_path.adr) |a| {
+                o.flags |= 8;
+                o.adr = a;
+            }
+            matchPath(o, &output_path, devices);
+            const count = try get(bs, h, &DP.guid, &entries);
+            const after = try get(bs, h, &DP.guid, &post);
+            _ = try compare(entries[0..count], post[0..after], efi.handle);
+            for (entries[0..count]) |e| if (managing(e)) try edge(bs, e, index, 4, 0);
+        }
+    }
+    for (devices, 0..) |s, i| {
+        const rid = 1 + @as(u32, s.rid);
+        var relevant = s.rid == 16 or s.rid == 24 or s.rid == 216;
+        for (data.outputs[0..outputs.len]) |o| {
+            if (o.handle_rid == rid or o.path_rid == rid) relevant = true;
+        }
+        for (clients(s)) |e| {
+            if (!managing(e)) continue;
+            const child = if (e.attributes == .by_child_controller) outputIndex(outputs, e.controller_handle) else 0;
+            if (@intFromEnum(e.attributes) & 16 != 0) data.devices[i].drivers += 1;
+            if (child != 0 or (relevant and e.attributes != .by_child_controller)) try edge(bs, e, child, 1, rid);
+        }
+    }
+    if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
+        defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+        if (handles.len > 16) return error.Limit;
+        for (handles) |h| {
+            var rid: u32 = 0;
+            for (devices) |s| if (s.handle == h) {
+                rid = 1 + @as(u32, s.rid);
+            };
+            const n = try get(bs, h, &eg2, &entries);
+            const m = try get(bs, h, &eg2, &post);
+            _ = try compare(entries[0..n], post[0..m], efi.handle);
+            for (entries[0..n]) |e| {
+                if (!managing(e)) continue;
+                const child = if (e.attributes == .by_child_controller) outputIndex(outputs, e.controller_handle) else 0;
+                try edge(bs, e, child, 3, rid);
+            }
+        }
+    }
+    const again = (try bs.locateHandleBuffer(.{ .by_protocol = &Gop.guid })) orelse return error.NoGop;
+    defer bs.freePool(@ptrCast(again.ptr)) catch {};
+    if (!std.mem.eql(Handle, outputs, again)) return error.Drift;
+}
+
+test "bounded paths, complete-node prefixes, missing and ambiguous parents" {
+    const nodes = [_]u8{ 1, 1, 6, 0, 0, 2, 2, 3, 8, 0, 0x34, 0x12, 0, 0, 127, 255, 4, 0 };
+    var child: Path = .{};
+    try child.parse(&nodes);
+    try std.testing.expect(child.pci == 17 and child.adr.? == 0x1234);
+    const prefix = [_]u8{ 1, 1, 6, 0, 0, 2, 127, 255, 4, 0 };
+    try paths[0].parse(&prefix);
+    paths[1] = paths[0];
+    const ds = [_]struct { rid: u16 }{ .{ .rid = 16 }, .{ .rid = 24 } };
+    var o: Output = .{};
+    matchPath(&o, &child, ds[0..1]);
+    try std.testing.expect(o.path_rid == 17 and o.flags == 0);
+    matchPath(&o, &child, &ds);
+    try std.testing.expect(o.path_rid == 65537);
+    paths[1] = child;
+    matchPath(&o, &child, &ds);
+    try std.testing.expect(o.path_rid == 25 and o.flags == 16);
+    try std.testing.expectError(error.PathSize, child.parse(&.{ 1, 1, 0, 0 }));
+    try std.testing.expectError(error.PciNode, child.parse(&.{ 1, 1, 6, 0, 8, 1 }));
+    try std.testing.expectError(error.End, child.parse(&.{ 127, 1, 4, 0 }));
+}
+test "only unique loaded image ranges produce an owner" {
+    reset();
+    ranges[0] = .{ .h = @ptrFromInt(8), .base = 4096, .size = 512, .file = @splat(0) };
+    ranges[1] = .{ .h = @ptrFromInt(16), .base = 4352, .size = 256, .file = @splat(0) };
+    data.loaded = 2;
+    try std.testing.expect(try method(4096) == 1);
+    try std.testing.expect(try method(4351) == 1);
+    try std.testing.expect(try method(4352) == 0);
+    try std.testing.expect(try method(4608) == 0);
+    try std.testing.expect(try method(4095) == 0);
+}
