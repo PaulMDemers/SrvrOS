@@ -5,6 +5,15 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Qt Widgets bring-up from OS `0dbe6a14d` and ports `c15818d`.
+Widgets `7ddcbd3e6` and apps `4ffe2abfd` remain pinned. The Linux
+Qt 6.10.2 client passed typing, clicking, resize and shutdown through the
+bridge with a test desktop. The QEMU Wayland regression passed with the
+C client and Weston. Early runs hit interleaved serial records. The
+[Qt check](../wayland.md#qt-widgets-bring-up) compiles the sample and
+QCoreApplication for SrvrOS. Linking and running guest Qt remain open.
+No physical or default image changes.
+
 2026-12-24. Local font experiment on OS `e26d9f797` and ports `5ac836255`
 with widgets `7ddcbd3e6` and apps `4ffe2abfd`. The desktop host suite and
 [Wayland guest](../wayland.md) passed. QEMU/KVM exercised Fontconfig

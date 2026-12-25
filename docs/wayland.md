@@ -3,7 +3,8 @@
 This experimental bridge runs a single software-rendered xdg-shell window
 inside an ordinary SrvrOS application bundle. The normal desktop and ISO
 build have no new dependencies. The bridge is a development target for
-trusted clients. GTK and Qt applications are still future consumers.
+trusted clients. A Linux Qt Widgets client now exercises this bridge in a
+host test. The guest still uses the C demo and Weston.
 
 ## Build and test
 
@@ -98,7 +99,8 @@ disposing of the canvas.
 
 ## Keyboard contract
 
-The bridge advertises a version 1 keyboard on the existing seat. The
+The bridge advertises a version 2 seat with the name `seat0`. A client
+that binds version 1 receives no name event. The
 [US key table](../userspace/wayland/us-keys.inc) supplies both the HID to
 evdev translation and the complete XKB text keymap. Each binding gets a
 fresh unlinked file containing the NUL-terminated map. The demo reads it
@@ -114,8 +116,8 @@ modifiers. A native cancellation forces leave and re-entry. Changes made
 outside the window are reconciled from the next native key snapshot
 before interpreting a regular key.
 
-The bridge ignores unknown usages and duplicate presses. Seat v1 clients
-own repetition. The demo implements single presses only. The current
+The bridge ignores unknown usages and duplicate presses. Seat v1 and v2
+clients own repetition. The demo implements single presses only. The current
 layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
 Enter. Full keypad support, other layouts, Compose, input methods and
 keymap switching remain open.
@@ -136,16 +138,44 @@ The experiment uses trusted bundle assets only. It does not install
 system fonts or caches, implement mixed-direction paragraph layout,
 or choose fallback fonts for missing glyphs.
 
+## Qt Widgets bring-up
+
+[Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
+push button. Two separate checks exercise it. Both need the rebuilt
+Wayland port above. See the [Qt port notes](../ports/srvros/qtbase/PORT.md)
+for host packages, source versions and flags.
+
+```sh
+tools/host-env.sh python3 tools/qt_widgets_smoke.py
+tools/host-env.sh make -j2 srvros-cxx-sdk
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --fetch
+```
+
+The first command builds the bridge on x86-64 Ubuntu and runs the host's
+Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_qt_desktop.c)
+supplies keyboard, pointer, resize and close events. The test types `qt`,
+clicks **Say hello**, checks the changed title and heading pixels, and
+captures the 640×400 repaint. See `build/review/qt-widgets/` for the three
+frames and wire log. This test uses Linux Qt, libwayland and fonts.
+
+The last command generates target headers and compiles the same client
+with the SrvrOS SDK. It stops before linking. The QEMU test exercises
+requests observed from Qt through Alpine Lake, including the named seat,
+opaque regions, size hints, origin-aligned window geometry, cursor shape
+and a null attachment after destroying the xdg role. Native window sizing
+and the native arrow remain in control. The bridge accepts opaque-region
+hints and continues to copy full frames. It rejects window margins.
+
 ## Limits
 
 The tested profile uses a single seat, one surface, one outstanding frame
 callback and one outstanding configure. Only the subset of requests used by
-the two clients is supported. Missing request handlers return protocol errors.
+these clients is supported. Missing request handlers return protocol errors.
 Pools use immediately unlinked temporary files on the disposable exFAT
 volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
 This proof does not qualify arbitrary clients, real hardware, sustained
 performance, multiple top-level windows, popups, clipboard
 or accelerated rendering.
 
-The next toolkit gate is a small Qt Widgets program.
-Use protocol requests from real clients to prioritize additional operations.
+The next milestone is linking the static Qt libraries and platform plugins
+into a guest application and running the interaction test inside QEMU.

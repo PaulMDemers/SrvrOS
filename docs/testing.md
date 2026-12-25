@@ -297,6 +297,7 @@ Build with `tools/host-env.sh make -j2 all` before running VM scripts.
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
 | [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
+| [Qt Widgets on the Linux host](wayland.md#qt-widgets-bring-up) with Qt 6 and the Wayland port | `tools/host-env.sh python3 tools/qt_widgets_smoke.py` | `qt-widgets` |
 | Arrangement and input/save across resizes | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1440x900` | `desktop-arrange-1440x900` |
 | Text bottom-edge growth, click, type and save | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1920x1080 --resize-stress` | `desktop-arrange-1920x1080-resize` |
 | Minimum supported display | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --small` | `desktop-arrange-small` |
