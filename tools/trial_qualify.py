@@ -126,6 +126,8 @@ def qualify(source, volume, parent, stage_parent, qemu):
                         result["efi_clients"] = pro112_eficlients.vm(serial, release)
                         if "child" not in result["efi_clients"]:
                             raise ValueError("Missing EFI child inventory")
+                        if not result["efi_clients"].get("trace_complete"):
+                            raise ValueError("Missing EFI completion trace")
                     else:
                         import pro112_efipci
                         pro112_efipci.vm(serial, release)

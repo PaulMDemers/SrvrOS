@@ -2680,6 +2680,44 @@ invalidates the inventory. Even zero management entries cannot rule
 out private firmware activity or authorize a disconnect, remapper
 write, forced stall, memory reuse or attachment.
 
+### EFI client rejection and failure diagnostics · 24 December 2026
+
+Release `3f6d1e207e86abfc` produced two matching sessions. Both
+had four intact files and 29 of 32 markers. In both snapshots of
+each session, rejection 9 replaced the client, relationship and child
+rows. Version 5 discarded the first collection error. The same
+rejection covers inconsistent counts. The cause remains unknown.
+
+Only the second session has a matching photograph. The controller
+halted with EINT, IP and IE clear. Six checks over 50,974 µs and six
+PCI checks over 56,490 µs passed. Command was 2, all 28 pages stayed
+stable, all 128 stayed pinned and none were released. The last 325
+completions match the change in the event count. EFI exit was observed
+on CPU 0 with no SMI count change during the measured interval.
+The return service verified the first Ubuntu boot. Another boot
+preceded collection. Keep the USB result separate and reject the
+ambiguous return even though the live PCI baseline matched again.
+
+Version 6 mirrors 272 bytes. On failure preserve the stage, reason,
+query status, one-based item index where applicable, known protocol
+mask and counts. The observer enumerates identifiers before querying
+each protocol's open records. It attempts to close every acquired
+PCI reference even after a failure. Stages 1–4 cover PCI inventory,
+clients, opens and relationships. Stages 5–6 and 11–12 cover child
+lists and clients before and after observation. Stages 7–10 cover PCI
+observation, cleanup and repeated PCI inventory and clients. Stage 13
+compares child snapshots. See `Trace.failed` for reason codes. Query
+status 65535 denotes an unclassified EFI result.
+
+Replay `tools/pro112_eficlients.py --refused SESSION` for diagnostics
+only. A consistent refusal still exits nonzero. Never infer an empty
+child or accept a partial report. Success requires the additional
+`pro112-efistage:` row in both snapshots, all 33 markers, a unique
+session, matching terminal evidence and same-boot Ubuntu verification.
+No result here establishes exclusive firmware ownership, continuous
+DMA or interrupt isolation, completed read and write drains or a reset
+independent of a stalled wireless module. Keep attachment disabled.
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

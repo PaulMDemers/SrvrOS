@@ -37,6 +37,77 @@ pub const Report = extern struct {
     child: Child = .{},
 };
 
+// The failure record is separate from the report. Stable wire values only,
+// never an error-set ordinal, handle, pointer, or partially verified row.
+const Stage = enum(u32) {
+    complete = 0,
+    inventory = 1,
+    pci_before = 2,
+    open = 3,
+    relations = 4,
+    list_before = 5,
+    clients_before = 6,
+    observe = 7,
+    close = 8,
+    inventory_after = 9,
+    pci_after = 10,
+    list_after = 11,
+    clients_after = 12,
+    compare = 13,
+};
+pub const Trace = extern struct {
+    stage: Stage = .inventory,
+    reason: u32 = 0,
+    status: u32 = 0,
+    index: u32 = 0,
+    protocols: u32 = 0,
+    known: u32 = 0,
+    opened: u32 = 0,
+    closed: u32 = 0,
+
+    fn enter(self: *Trace, stage: Stage) void {
+        self.stage = stage;
+        self.index = 0;
+    }
+
+    fn ok(self: *Trace, status: efi.Status) bool {
+        if (status == .success) return true;
+        const code = @intFromEnum(status);
+        const high = @as(usize, 1) << 63;
+        self.status = if (code > high and code - high < 65535) @intCast(code - high) else 65535;
+        return false;
+    }
+
+    pub fn failed(self: *Trace, err: anyerror) Report {
+        self.reason = switch (err) {
+            error.NoPci => 1,
+            error.Limit => 2,
+            error.ProviderCount => 3,
+            error.Information => 4,
+            error.NoBuffer => 5,
+            error.UnexpectedClient => 6,
+            error.NoAgent => 7,
+            error.Mode => 8,
+            error.Drift => 9,
+            error.NoChild => 10,
+            error.SelfChild => 11,
+            error.Duplicate => 12,
+            error.Protocols => 13,
+            error.NoGuid => 14,
+            error.PciChild => 15,
+            error.Route => 16,
+            error.ChildTopology => 17,
+            error.Close => 18,
+            error.PciRead => 19,
+            error.Link => 20,
+            error.Identity => 21,
+            error.Overflow => 22,
+            else => 255,
+        };
+        return .{};
+    }
+};
+
 const Snapshot = struct {
     handle: Handle,
     first: usize,
@@ -56,12 +127,12 @@ fn providers(bs: *Services, id: *const efi.Guid) !u32 {
 
 // An installed protocol can have zero consumers and a NULL entry buffer.
 // Use the exact firmware ABI with a nullable output for this case.
-fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry) !usize {
+fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry, trace: *Trace) !usize {
     const read: *const fn (Handle, *const efi.Guid, *?[*]Entry, *usize) callconv(efi.cc) efi.Status =
         @ptrCast(bs._openProtocolInformation);
     var ptr: ?[*]Entry = null;
     var count: usize = 0;
-    if (read(h, id, &ptr, &count) != .success) return error.Information;
+    if (!trace.ok(read(h, id, &ptr, &count))) return error.Information;
     if (ptr) |buffer| {
         defer bs.freePool(@ptrCast(buffer)) catch {};
         if (count > dest.len or count > 128) return error.Limit;
@@ -174,33 +245,53 @@ const ChildSnapshot = struct {
         return if (self.count == 0) 0 else self.ends[self.count - 1];
     }
 
-    fn read(self: *ChildSnapshot, bs: *Services, child: Handle, pci: efi.Guid) !void {
+    fn read(self: *ChildSnapshot, bs: *Services, child: Handle, pci: efi.Guid, trace: *Trace, after: bool) !void {
+        trace.enter(if (after) .list_after else .list_before);
+        trace.protocols = 0;
+        trace.known = 0;
         self.count = 0;
         // Check both levels of the firmware output before building a slice.
         const enumerate: *const fn (Handle, *?[*]?*const efi.Guid, *usize) callconv(efi.cc) efi.Status =
             @ptrCast(bs._protocolsPerHandle);
         var ptr: ?[*]?*const efi.Guid = null;
         var count: usize = 0;
-        if (enumerate(child, &ptr, &count) != .success) return error.Protocols;
+        if (!trace.ok(enumerate(child, &ptr, &count))) return error.Protocols;
         const list = ptr orelse return error.NoBuffer;
         defer bs.freePool(@ptrCast(list)) catch {};
         if (count == 0 or count > self.ids.len) return error.Limit;
-        for (list[0..count]) |item| {
+        // Copy and validate the full protocol list before asking about
+        // consumers. The index is one-based within this list.
+        for (list[0..count], 0..) |item, i| {
+            trace.index = @intCast(i + 1);
             const id = (item orelse return error.NoGuid).*;
             if (id.eql(pci)) return error.PciChild;
-            const start = self.used();
-            const n = try get(bs, child, &id, self.entries[start..]);
-            try self.add(id, start + n);
+            try self.add(id, 0);
+            trace.protocols += 1;
+            trace.known |= classMask(id);
+        }
+        trace.enter(if (after) .clients_after else .clients_before);
+        var start: usize = 0;
+        for (self.ids[0..count], 0..) |*id, i| {
+            trace.index = @intCast(i + 1);
+            start += try get(bs, child, id, self.entries[start..], trace);
+            self.ends[i] = start;
         }
     }
 };
 var child_before: ChildSnapshot = .{};
 var child_after: ChildSnapshot = .{};
 
-fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry) !Child {
-    if (a.count == 0 or a.count != b.count) return error.Drift;
+fn classMask(id: efi.Guid) u32 {
     const p = efi.protocol;
     const classes = [_]efi.Guid{ p.DevicePath.guid, p.SimpleNetwork.guid, p.ManagedNetwork.guid, p.ManagedNetwork.ServiceBinding.guid, p.BlockIo.guid, p.SimpleFileSystem.guid, p.SimpleTextInput.guid, p.SimpleTextOutput.guid };
+    for (classes, 0..) |known, bit| {
+        if (id.eql(known)) return @as(u32, 1) << @intCast(bit);
+    }
+    return 0;
+}
+
+fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, parent_agent: Handle, devices: []const Snapshot, entries: []const Entry) !Child {
+    if (a.count == 0 or a.count != b.count) return error.Drift;
     var result: Child = .{ .protocols = @intCast(a.count), .entries = @intCast(a.used()) };
     var start: usize = 0;
     for (a.ids[0..a.count], 0..) |id, i| {
@@ -209,9 +300,7 @@ fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, p
         const row = try compare(a.entries[start..end], b.entries[start..end], self);
         result.opens = try std.math.add(u32, result.opens, row.opens);
         result.modes |= row.modes;
-        for (classes, 0..) |known, bit| {
-            if (id.eql(known)) result.known |= @as(u32, 1) << @intCast(bit);
-        }
+        result.known |= classMask(id);
         start = end;
     }
     for (a.entries[0..a.used()]) |e| {
@@ -230,34 +319,38 @@ fn childReport(a: *const ChildSnapshot, b: *const ChildSnapshot, self: Handle, p
     return result;
 }
 
-fn closeAll(bs: *Services, comptime Pci: type, n: usize) bool {
-    var ok = true;
-    for (snapshots[0..n]) |s| bs.closeProtocol(s.handle, Pci, efi.handle, null) catch {
-        ok = false;
-    };
-    return ok;
+fn closeAll(bs: *Services, comptime Pci: type, trace: *Trace) void {
+    for (snapshots[0..trace.opened]) |s| {
+        bs.closeProtocol(s.handle, Pci, efi.handle, null) catch continue;
+        trace.closed += 1;
+    }
 }
 
-pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, record: anytype) !Report {
+pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, record: anytype, trace: *Trace) !Report {
+    trace.* = .{};
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     if (handles.len == 0 or handles.len > snapshots.len) return error.Limit;
     var report: Report = .{ .iommu_count = try providers(bs, &iommu), .watchdog_count = try providers(bs, &watchdog) };
+    trace.enter(.pci_before);
     var used: usize = 0;
     for (handles, 0..) |h, i| {
+        trace.index = @intCast(i + 1);
         for (handles[0..i]) |old| if (old == h) return error.Duplicate;
-        const count = try get(bs, h, &Pci.guid, records[used..]);
+        const count = try get(bs, h, &Pci.guid, records[used..], trace);
         _ = try summarize(records[used..][0..count], efi.handle);
         snapshots[i] = .{ .handle = h, .first = used, .count = count, .rid = 0 };
         used += count;
     }
-    var held: usize = 0;
-    errdefer _ = closeAll(bs, Pci, held);
+    trace.enter(.open);
+    var cleanup = true;
+    errdefer if (cleanup) closeAll(bs, Pci, trace);
     var root: ?*Pci = null;
     var card: ?*Pci = null;
     for (handles, 0..) |h, i| {
+        trace.index = @intCast(i + 1);
         const p = (try bs.openProtocol(Pci, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.NoPci;
-        held += 1;
+        trace.opened += 1;
         var seg: usize = 0;
         var bus: usize = 0;
         var dev: usize = 0;
@@ -271,6 +364,7 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
     }
     const devices = snapshots[0..handles.len];
     const entries = records[0..used];
+    trace.enter(.relations);
     report.links = try relations(devices, entries);
     var child: ?Entry = null;
     // Q35 has no Mac route. Still exercise the full open/close comparison.
@@ -284,31 +378,38 @@ pub fn collect(bs: *Services, comptime Pci: type, comptime observe: anytype, rec
             }
         }
         const link = child orelse return error.NoChild;
-        try child_before.read(bs, link.controller_handle.?, Pci.guid);
+        try child_before.read(bs, link.controller_handle.?, Pci.guid, trace, false);
+        trace.enter(.observe);
         record.data = try observe(root.?, card.?);
         record.valid = 1;
     }
-    const closed = closeAll(bs, Pci, held);
-    held = 0;
-    if (!closed) return error.Close;
+    trace.enter(.close);
+    cleanup = false;
+    closeAll(bs, Pci, trace);
+    if (trace.closed != trace.opened) return error.Close;
+    trace.enter(.inventory_after);
     const again = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(again.ptr)) catch {};
     if (!std.mem.eql(Handle, handles, again) or report.iommu_count != try providers(bs, &iommu) or
         report.watchdog_count != try providers(bs, &watchdog)) return error.Drift;
     var buf: [128]Entry = undefined;
-    for (snapshots[0..handles.len]) |s| {
-        const count = try get(bs, s.handle, &Pci.guid, &buf);
+    trace.enter(.pci_after);
+    for (devices, 0..) |s, ordinal| {
+        trace.index = @intCast(ordinal + 1);
+        const count = try get(bs, s.handle, &Pci.guid, &buf, trace);
         const row = try compare(records[s.first..][0..s.count], buf[0..count], efi.handle);
         for (selected, 0..) |rid, i| if (s.rid == rid) {
             report.rows[i] = row;
         };
     }
     if (child) |link| {
-        try child_after.read(bs, link.controller_handle.?, Pci.guid);
+        try child_after.read(bs, link.controller_handle.?, Pci.guid, trace, true);
+        trace.enter(.compare);
         report.child = try childReport(&child_before, &child_after, efi.handle, link.agent_handle.?, devices, entries);
     }
     report.checked = @intCast(handles.len);
-    report.released = report.checked;
+    report.released = trace.closed;
+    trace.enter(.complete);
     return report;
 }
 
@@ -410,6 +511,7 @@ test "child protocol query frees firmware lists and accepts an unopened interfac
         var count: usize = 2;
         var freed: usize = 0;
         var calls: usize = 0;
+        var fail: bool = false;
         var rows = [_]Entry{.{ .agent_handle = @ptrFromInt(0x1000), .controller_handle = handle, .attributes = .by_driver, .open_count = 1 }};
 
         fn protocols(h: Handle, out: *?[*]?*const efi.Guid, len: *usize) callconv(efi.cc) efi.Status {
@@ -421,6 +523,7 @@ test "child protocol query frees firmware lists and accepts an unopened interfac
         fn information(h: Handle, id: *const efi.Guid, out: *?[*]Entry, len: *usize) callconv(efi.cc) efi.Status {
             if (h != handle) return .invalid_parameter;
             calls += 1;
+            if (fail) return .not_found;
             const used = id.eql(efi.protocol.SimpleNetwork.guid);
             out.* = if (used) &rows else null;
             len.* = @intFromBool(used);
@@ -437,12 +540,46 @@ test "child protocol query frees firmware lists and accepts an unopened interfac
     bs._openProtocolInformation = @ptrCast(&Fake.information);
     bs._freePool = Fake.release;
     var snapshot: ChildSnapshot = .{};
-    try snapshot.read(&bs, Fake.handle, iommu);
+    var trace: Trace = .{};
+    try snapshot.read(&bs, Fake.handle, iommu, &trace, false);
     try std.testing.expect(snapshot.count == 2 and snapshot.used() == 1 and Fake.calls == 2 and Fake.freed == 2);
-    try std.testing.expectError(error.PciChild, snapshot.read(&bs, Fake.handle, efi.protocol.SimpleNetwork.guid));
+    try std.testing.expectError(error.PciChild, snapshot.read(&bs, Fake.handle, efi.protocol.SimpleNetwork.guid, &trace, true));
+    try std.testing.expect(trace.stage == .list_after and trace.index == 1);
     Fake.ids[0] = null;
-    try std.testing.expectError(error.NoGuid, snapshot.read(&bs, Fake.handle, iommu));
+    try std.testing.expectError(error.NoGuid, snapshot.read(&bs, Fake.handle, iommu, &trace, false));
     Fake.count = 65;
-    try std.testing.expectError(error.Limit, snapshot.read(&bs, Fake.handle, iommu));
+    try std.testing.expectError(error.Limit, snapshot.read(&bs, Fake.handle, iommu, &trace, false));
     try std.testing.expect(Fake.freed == 5 and Fake.calls == 2);
+    Fake.count = 2;
+    Fake.ids[0] = &efi.protocol.SimpleNetwork.guid;
+    Fake.fail = true;
+    const report = blk: {
+        snapshot.read(&bs, Fake.handle, iommu, &trace, false) catch |err| break :blk trace.failed(err);
+        return error.ExpectedFailure;
+    };
+    try std.testing.expectEqual(Report{}, report);
+    try std.testing.expectEqual(Trace{ .stage = .clients_before, .reason = 4, .status = 14, .index = 1, .known = 3, .protocols = 2 }, trace);
+    try std.testing.expect(Fake.freed == 6 and Fake.calls == 3);
+}
+
+test "PCI cleanup tries all handles and preserves a failed child query" {
+    const Fake = struct {
+        var attempts: usize = 0;
+        fn close(h: Handle, _: *const efi.Guid, agent: Handle, controller: ?Handle) callconv(efi.cc) efi.Status {
+            if (attempts >= 3 or h != snapshots[attempts].handle or agent != efi.handle or controller != null) return .invalid_parameter;
+            attempts += 1;
+            return if (attempts == 2) .not_found else .success;
+        }
+    };
+    var bs: Services = undefined;
+    bs._closeProtocol = Fake.close;
+    efi.handle = @ptrFromInt(0x8000);
+    for (snapshots[0..3], 1..) |*s, i| {
+        s.* = .{ .handle = @ptrFromInt(i * 4096), .first = 0, .count = 0, .rid = 0 };
+    }
+    var trace: Trace = .{ .stage = .clients_before, .index = 2, .status = 14, .opened = 3 };
+    closeAll(&bs, efi.protocol.SimpleNetwork, &trace);
+    _ = trace.failed(error.Information);
+    try std.testing.expectEqual(@as(usize, 3), Fake.attempts);
+    try std.testing.expectEqual(Trace{ .stage = .clients_before, .index = 2, .status = 14, .reason = 4, .opened = 3, .closed = 2 }, trace);
 }

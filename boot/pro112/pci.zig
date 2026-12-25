@@ -194,6 +194,7 @@ const Clients = @import("clients.zig");
 const ClientRecord = extern struct {
     base: Record,
     report: Clients.Report,
+    trace: Clients.Trace,
 };
 pub fn clients() Status {
     publish(.clients) catch return .aborted;
@@ -219,11 +220,13 @@ fn publish(comptime mode: enum { pci, log, clients }) !void {
     var result: Pair = .{};
     if (mode == .clients) {
         comptime {
-            std.debug.assert(@sizeOf(ClientRecord) == 240);
+            std.debug.assert(@sizeOf(ClientRecord) == 272);
         }
-        rec.magic = 0x112bc43600000005;
+        rec.magic = 0x112bc43600000006;
         const extended: [*]ClientRecord = @ptrCast(pages.ptr);
-        extended[0].report = Clients.collect(bs, Pci, observe, rec) catch .{};
+        var trace: Clients.Trace = .{};
+        extended[0].report = Clients.collect(bs, Pci, observe, rec, &trace) catch |err| trace.failed(err);
+        extended[0].trace = trace;
         extended[1] = extended[0];
     } else if (sample(bs, mode == .log, &result)) |s| {
         rec.data = s;

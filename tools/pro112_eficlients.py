@@ -19,6 +19,20 @@ MARKERS = (*LEGACY_MARKERS, LINKS)
 DISK_MARKERS = (*MARKERS, DISK)
 CHILD = "pro112-efichild:"
 CHILD_MARKERS = (*DISK_MARKERS, CHILD)
+TRACE = "pro112-efistage:"
+TRACE_MARKERS = (*CHILD_MARKERS, TRACE)
+PROFILES = (LEGACY_MARKERS, MARKERS, DISK_MARKERS, CHILD_MARKERS, TRACE_MARKERS)
+FAULT = "pro112-efifault:"
+STAGES = ("", "inventory", "PCI clients before", "open and locate PCI", "agent relationships",
+          "child protocols before", "child clients before", "PCI observation", "close PCI",
+          "repeat inventory", "PCI clients after", "child protocols after", "child clients after",
+          "compare child clients")
+REASONS = ("", "no PCI", "limit", "provider count", "open protocol information", "no buffer",
+           "unexpected client", "missing agent", "open mode", "drift", "missing child", "self child",
+           "duplicate", "protocols per handle", "missing GUID", "PCI child", "route", "child topology",
+           "close", "PCI read", "link", "identity", "overflow")
+FAULT_ROW = re.compile(FAULT + "".join(f" {k}=(0|[1-9][0-9]{{0,4}})" for k in
+                                       "stage reason status index listed classes opened closed".split()))
 CLASSES = ("DevicePath", "SimpleNetwork", "ManagedNetwork", "ManagedNetworkServiceBinding",
            "BlockIo", "SimpleFileSystem", "SimpleTextInput", "SimpleTextOutput")
 CHILD_ROW = re.compile(CHILD + r" protocols=([0-9]{1,2}) known=([0-9]{1,3}) entries=([0-9]{1,3}) "
@@ -28,15 +42,17 @@ LINK_ROW = re.compile(LINKS + r" drivers=([0-9]{1,3}) children=([0-9]{1,3}) link
                       r"pci_children=([0-9]{1,3}) shared=([0-9]{1,3}) targets=([0-9]{1,2})")
 TARGETS = (CARD, PORT, SMBUS, USB, SATA, RP05)
 HEADER = re.compile(PREFIX + r" release=0x([0-9a-f]{16}) checked=([0-9]{1,3}) closed=([0-9]{1,3}) "
-                    r"iommu=([0-9]{1,3}) watchdog=([0-9]{1,3})(?: links=1(?: child=1)?)? authority=none")
+                    r"iommu=([0-9]{1,3}) watchdog=([0-9]{1,3})(?: links=1(?: child=1(?: trace=1)?)?)? authority=none")
 ROW = re.compile(PREFIX + r" rid=([0-9]{1,5}) present=([01]) entries=([0-9]{1,3}) "
                  r"opens=([0-9]{1,10}) modes=([0-9]{1,2})")
 
 
 def extract(log):
     lines = log.splitlines()
-    indices = [i for i, line in enumerate(lines) if any(k in line for k in (PREFIX, LINKS, CHILD, "pro112-efipci:"))]
-    require(len(indices) in (8, 9, 10) and indices[-1]-indices[0] == len(indices)-1, "incomplete or split EFI client inventory")
+    require(FAULT not in log, "refused EFI inventory")
+    indices = [i for i, line in enumerate(lines) if any(k in line for k in
+               (PREFIX, LINKS, CHILD, TRACE, "pro112-efipci:"))]
+    require(len(indices) in (8, 9, 10, 11) and indices[-1]-indices[0] == len(indices)-1, "incomplete or split EFI client inventory")
     return [lines[i] for i in indices]
 
 
@@ -89,7 +105,8 @@ def inventory(rows):
     header = HEADER.fullmatch(rows[0])
     require(header and rows[-1].startswith("pro112-efipci: release=0x"+header[1]+" "), "EFI image mismatch")
     require((" links=1 " in rows[0]) == (len(rows) >= 9), "missing or unexpected EFI links")
-    require((" child=1 " in rows[0]) == (len(rows) == 10), "missing or unexpected EFI child report")
+    require((" child=1 " in rows[0]) == (len(rows) >= 10), "missing or unexpected EFI child report")
+    require((" trace=1 " in rows[0]) == (len(rows) == 11), "missing or unexpected EFI trace")
     checked, closed, iommu, watchdog = map(int, header.groups()[1:])
     require(0 < checked == closed <= 128 and max(iommu, watchdog) <= 128, "unclosed EFI references")
     devices = {}
@@ -112,8 +129,14 @@ def inventory(rows):
                   independent_recovery_proven=False, native_takeover_authorized=False)
     if len(rows) >= 9:
         result["relationships"] = relations(rows[7], devices, checked)
-    if len(rows) == 10:
+    if len(rows) >= 10:
         result["child"] = child_report(rows[8], devices, result["relationships"])
+    if len(rows) == 11:
+        child = result["child"]
+        known = sum(1 << i for i, name in enumerate(CLASSES) if name in child["classes"])
+        require(rows[9] == f"{TRACE} complete=1 listed={child['protocols']} classes={known} "
+                f"opened={checked} closed={closed}", "inconsistent EFI completion trace")
+        result["trace_complete"] = True
     return result
 
 
@@ -145,6 +168,49 @@ def receipts(boot, final, observation):
     return report
 
 
+def refusal(boot, final):
+    """Only for reviewing the USB evidence of a rejected client inventory."""
+    result = dict(rejected=9, inventory_verified=False, disconnect_authorized=False,
+                  native_takeover_authorized=False)
+    for phase, log in enumerate((boot, final)):
+        rows = [s for s in log.splitlines() if "pro112-efi" in s]
+        require(len(rows) in (1, 2) and rows[0] == "pro112-efipci: rejected=9" and DISK in log and
+                "\n".join(rows) in log and log.index(rows[-1]) < log.find(fw.PREFIX+" phase=0 "),
+                "wrong EFI refusal profile")
+        if not phase:
+            first = rows
+        require(rows == first, "changed EFI refusal")
+    if len(rows) == 1:
+        return result
+    m = FAULT_ROW.fullmatch(rows[1])
+    require(m, "malformed EFI failure")
+    stage, reason, status, index, count, bits, opened, closed = map(int, m.groups())
+    require(0 < stage < len(STAGES) and (0 < reason < len(REASONS) or reason == 255) and
+            status <= 65535 and bool(status) == (reason in (4, 13)) and
+            (reason != 4 or stage in (2, 6, 10, 12)) and (reason != 13 or stage in (5, 11)) and
+            count <= 64 and bits < 256 and bits.bit_count() <= count and
+            (not count or stage >= 5) and closed <= opened <= 128 and
+            (not opened or stage >= 3) and (stage <= 8 or closed == opened) and
+            (stage != 8 or closed < opened), "invalid EFI failure counts")
+    if stage in (2, 3, 10):
+        require(1 <= index <= 128, "invalid PCI failure index")
+    elif stage in (5, 11):
+        require(index <= 64 and (not index or index == count+1), "invalid protocol list index")
+    elif stage in (6, 12):
+        require(1 <= index <= count, "invalid child failure index")
+    else:
+        require(not index, "unexpected EFI failure index")
+    result.update(stage=STAGES[stage], reason=REASONS[reason] if reason != 255 else "other",
+                  status=status, index=index, listed=count, opened=opened, closed=closed,
+                  observed_classes=[name for i, name in enumerate(CLASSES) if bits & (1 << i)])
+    return result
+
+
+def rejected_session(folder):
+    # Deliberately separate from session() and from all acceptance paths.
+    return fw.session(folder, rejected_clients=True)
+
+
 def session(folder):
     return fw.session(folder, eficlients=True)
 
@@ -152,16 +218,18 @@ def session(folder):
 def verify_return(root, archive):
     run = json.loads((root / "run.json").read_text())
     legacy = run.get("expected_receipts") == list(LEGACY_MARKERS)
-    markers = next((m for m in (LEGACY_MARKERS, MARKERS, DISK_MARKERS, CHILD_MARKERS)
+    markers = next((m for m in PROFILES
                     if run.get("expected_receipts") == list(m)), None)
     require(markers is not None, "unknown EFI client profile")
-    direct = markers in (DISK_MARKERS, CHILD_MARKERS)
+    direct = markers in (DISK_MARKERS, CHILD_MARKERS, TRACE_MARKERS)
     result = inventory_return(root, archive, markers, session)
     require(result["observation"].get("usb_plan", {}).get("direct_workspace", False) == direct,
             "wrong workspace profile")
     require(("relationships" in result["observation"]["efi_clients"]) != legacy, "wrong EFI agent profile")
-    require(("child" in result["observation"]["efi_clients"]) == (markers == CHILD_MARKERS),
+    require(("child" in result["observation"]["efi_clients"]) == (markers in (CHILD_MARKERS, TRACE_MARKERS)),
             "wrong EFI child profile")
+    require(result["observation"]["efi_clients"].get("trace_complete", False) == (markers == TRACE_MARKERS),
+            "wrong EFI trace profile")
     require(result["observation"]["efi_clients"]["release"] == run["release"], "wrong EFI release")
     manifest = json.loads((archive / run["release"] / "manifest.json").read_text())
     require("loader/P112PCI.EFI" in manifest["sha256"], "missing EFI observer")
@@ -173,7 +241,13 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--payloads", type=Path)
     parser.add_argument("--screen", type=Path)
+    parser.add_argument("--refused", action="store_true", help="review a rejected session folder, always exits 1")
     args = parser.parse_args()
+    if args.refused:
+        if args.payloads or args.screen:
+            parser.error("--refused is for an incomplete session only")
+        print(json.dumps(rejected_session(args.folder), indent=2))
+        raise SystemExit(1)
     if args.screen and not args.payloads:
         parser.error("--screen requires --payloads")
     result = verify_return(args.folder, args.payloads) if args.payloads else session(args.folder)

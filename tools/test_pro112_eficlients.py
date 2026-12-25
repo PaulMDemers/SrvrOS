@@ -45,7 +45,48 @@ def child_log(native=True):
     return s.replace("pro112-efipci:", clients.CHILD+" "+row+"\npro112-efipci:")
 
 
+def trace_log(native=True):
+    counts = "listed=3 classes=3" if native else "listed=0 classes=0"
+    row = f"{clients.TRACE} complete=1 {counts} opened=21 closed=21"
+    return child_log(native).replace("child=1 authority", "child=1 trace=1 authority").replace(
+        "pro112-efipci:", row+"\npro112-efipci:")
+
+
 class Clients(unittest.TestCase):
+    def test_completion_trace(self):
+        s = trace_log()
+        self.assertTrue(clients.receipts(s, s, OBS)["trace_complete"])
+        self.assertTrue(clients.vm(trace_log(False), RELEASE)["trace_complete"])
+        for src, dst in [(" trace=1", ""), ("listed=3", "listed=4"), ("classes=3", "classes=5"),
+                         ("opened=21", "opened=22"), ("complete=1", "complete=0"),
+                         (clients.TRACE, clients.TRACE+"\n"+clients.TRACE)]:
+            altered = s.replace(src, dst)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.receipts(altered, altered, OBS)
+
+    def test_rejected_child_query_cannot_verify_inventory(self):
+        early = "pro112-efipci: rejected=9\n"
+        late = "pro112-fwmap: phase=0 cpu=0 smi=13 us=50703\npro112-logdisk: port=5 slot=1 ready=1"
+        row = "pro112-efifault: stage=6 reason=4 status=14 index=1 listed=2 classes=3 opened=25 closed=25\n"
+        old, new = early+late, early+row+late
+        self.assertNotIn("stage", clients.refusal(old, old))
+        detail = clients.refusal(new, new)
+        self.assertEqual(detail["observed_classes"], ["DevicePath", "SimpleNetwork"])
+        self.assertEqual(detail["stage"], "child clients before")
+        self.assertFalse(detail["inventory_verified"] or detail["disconnect_authorized"])
+        with self.assertRaises(ValueError):
+            clients.refusal(old, new)
+        with self.assertRaises(ValueError):
+            clients.receipts(new, new, OBS)
+        for src, dst in [("stage=6", "stage=0"), ("stage=6", "stage=11"), ("index=1", "index=3"),
+                         ("status=14", "status=0"), ("reason=4", "reason=255"), ("closed=25", "closed=26"),
+                         ("listed=2", "listed=1"), ("classes=3", "classes=256"), (row, row+row),
+                         (row, "pro112-efilinks: drivers=0\n"), (row, "gap\n"+row)]:
+            bad = new.replace(src, dst)
+            with self.subTest(dst=dst), self.assertRaises(ValueError):
+                clients.refusal(bad, bad)
+
+
     def test_child_and_recovery_agents(self):
         s = child_log()
         child = clients.receipts(s, s, OBS)["child"]
@@ -174,6 +215,13 @@ class Clients(unittest.TestCase):
             record["observation"]["efi_clients"]["child"] = {}
             self.assertEqual(clients.verify_return(d, d), record)
             audit.assert_called_with(d, d, clients.CHILD_MARKERS, clients.session)
+            run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.TRACE_MARKERS)))
+            with self.assertRaisesRegex(ValueError, "trace profile"):
+                clients.verify_return(d, d)
+            record["observation"]["efi_clients"]["trace_complete"] = True
+            self.assertEqual(clients.verify_return(d, d), record)
+            audit.assert_called_with(d, d, clients.TRACE_MARKERS, clients.session)
+            del record["observation"]["efi_clients"]["trace_complete"]
             del record["observation"]["efi_clients"]["child"]
             del record["observation"]["usb_plan"]
             run.write_text(json.dumps(dict(release=RELEASE, expected_receipts=clients.LEGACY_MARKERS)))

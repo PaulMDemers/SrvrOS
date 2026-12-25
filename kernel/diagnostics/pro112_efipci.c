@@ -54,14 +54,16 @@ struct record {
     struct clients rows[6];
     uint32_t drivers,children,linked,pci_children,shared,targets;
     uint32_t protocols,known,child_entries,child_opens,child_modes,managing,other,child_targets;
+    uint32_t stage,reason,status,index,listed,classes,opened,closed;
 #elif defined(SRVROS_PRO112_EFILOG)
     uint32_t selector[3], words[2][4], complete;
 #endif
 };
 #ifdef SRVROS_PRO112_EFICLIENTS
-#define PCI_MAGIC 0x112bc43600000005ull
-_Static_assert(sizeof(struct record)==240 && offsetof(struct record,rows)==88 &&
-               offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208, "EFI PCI client ABI");
+#define PCI_MAGIC 0x112bc43600000006ull
+_Static_assert(sizeof(struct record)==272 && offsetof(struct record,rows)==88 &&
+               offsetof(struct record,drivers)==184 && offsetof(struct record,protocols)==208 &&
+               offsetof(struct record,stage)==240, "EFI PCI client ABI");
 #elif defined(SRVROS_PRO112_EFILOG)
 #define PCI_MAGIC 0x112bc43600000002ull
 _Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
@@ -104,6 +106,20 @@ static unsigned inspect(struct record *out) {
         out->extended>1 || (out->extended && out->header!=0x13c10001) ||
         (!out->extended && (out->ue || out->ce))) return 8;
 #ifdef SRVROS_PRO112_EFICLIENTS
+    /* Expose failure metadata only after verifying both copies, the ABI,
+     * release and bounds. Partial reports can never enter the client path. */
+    if (out->stage>13 || out->status>65535 || out->index>128 || out->listed>64 ||
+        (out->classes&~255u) || (unsigned)__builtin_popcount(out->classes)>out->listed ||
+        out->opened>128 || out->closed>out->opened) return 14;
+    if (out->stage) {
+        const struct record zero={0};
+        if (!out->reason || (out->reason>22 && out->reason!=255) ||
+            !same(&zero.checked,&out->checked,offsetof(struct record,stage)-offsetof(struct record,checked)))
+            return 14;
+        return 9;
+    }
+    if (out->reason || out->status || out->index || out->listed!=out->protocols ||
+        out->classes!=out->known || out->opened!=out->checked || out->closed!=out->released) return 14;
     if (!out->checked || out->checked>128 || out->checked!=out->released ||
         out->iommu>128 || out->watchdog>128) return 9;
     unsigned present=0,entries=0;
@@ -175,6 +191,12 @@ void pro112_efipci_report(void) {
     unsigned error=inspect(&r);
     if (error) {
         console_printf("pro112-efipci: rejected=%u\n",(uint64_t)error);
+#ifdef SRVROS_PRO112_EFICLIENTS
+        if (error==9 && r.stage)
+            console_printf("pro112-efifault: stage=%u reason=%u status=%u index=%u listed=%u classes=%u opened=%u closed=%u\n",
+                (uint64_t)r.stage,(uint64_t)r.reason,(uint64_t)r.status,(uint64_t)r.index,
+                (uint64_t)r.listed,(uint64_t)r.classes,(uint64_t)r.opened,(uint64_t)r.closed);
+#endif
         return;
     }
 #ifdef SRVROS_PRO112_AERLOG
@@ -192,7 +214,7 @@ void pro112_efipci_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO112_EFICLIENTS
-    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 authority=none\n",
+    console_printf("pro112-eficlients: release=%x checked=%u closed=%u iommu=%u watchdog=%u links=1 child=1 trace=1 authority=none\n",
         r.release,(uint64_t)r.checked,(uint64_t)r.released,(uint64_t)r.iommu,(uint64_t)r.watchdog);
     for (unsigned i=0;i<6;i++) {
         const struct clients *c=&r.rows[i];
@@ -205,6 +227,8 @@ void pro112_efipci_report(void) {
     console_printf("pro112-efichild: protocols=%u known=%u entries=%u opens=%u modes=%u managing=%u other=%u targets=%u\n",
         (uint64_t)r.protocols,(uint64_t)r.known,(uint64_t)r.child_entries,(uint64_t)r.child_opens,
         (uint64_t)r.child_modes,(uint64_t)r.managing,(uint64_t)r.other,(uint64_t)r.child_targets);
+    console_printf("pro112-efistage: complete=1 listed=%u classes=%u opened=%u closed=%u\n",
+        (uint64_t)r.listed,(uint64_t)r.classes,(uint64_t)r.opened,(uint64_t)r.closed);
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,
