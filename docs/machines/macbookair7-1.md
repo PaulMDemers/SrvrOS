@@ -5,6 +5,18 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-25. OS baseline `df6c2c44d`, ports `d2be59c1`. Host and Q35
+[external link trials](../display-presentation.md#broadwell-external-link-trial)
+passed with simulated DDI B and C on a pre-staged pipe B. Both ordered
+register I/O and synthetic pages exercised four lanes at 1.62 Gbit/s,
+a drive adjustment, 1920×1080 scanout checks and dark-source retirement.
+All 18 source write positions were tested for uncertain completion.
+Host ASan, UBSan, freestanding compilation and VMM alias tests passed.
+Both physical DP outputs remained disconnected. Next correlate a cable
+cycle, qualify the owner, pinned mappings, PHY and inactive pipe image,
+then rehearse recovery before any physical trial. No live register access,
+native boot or media changes.
+
 2026-12-25. OS baseline `dfe22e520`, ports `d2be59c1`. The
 [external AUX provider](../display-presentation.md#broadwell-external-aux-provider)
 completed simulated B/C discovery on the host and in Q35. Both ordered
