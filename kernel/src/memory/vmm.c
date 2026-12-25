@@ -11,7 +11,10 @@
 #define PAGE_SIZE 4096
 #define VMM_MAX_ADDRESS_SPACES 64
 #define VMM_MAX_KERNEL_MAPPINGS 128
-#define VMM_MAX_TRACKED_TABLES 256
+/* A 4 KiB leaf table spans 2 MiB. The user range through USER_TLS_LIMIT
+ * needs 928 leaf tables plus two directories and a PDPT. Keep tracking
+ * allocation-free on the fault path even for large native links. */
+#define VMM_MAX_TRACKED_TABLES 1024
 #define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
 
 enum reserved_mutation {RESERVED_MAP,RESERVED_REMOVE,RESERVED_PROTECT,RESERVED_ROOT,RESERVED_SWITCH};
@@ -675,7 +678,7 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
         *physical_address = entry & PAGE_MASK;
     }
     pt[index] = 0;
-    /* A single sequential scan can cross more than 256 leaf tables.
+    /* A single sequential scan can cross hundreds of leaf tables.
      * Detach empty, private user PTs from the root's destruction ledger
      * before recycling them. Never touch a shared supervisor subtree. */
     uint64_t retired=0;

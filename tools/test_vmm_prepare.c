@@ -189,6 +189,27 @@ static void root_observation_tests(void) {
     }
     address_space_occupancy=0;root_observation_case(kernel_cr3,0,0,1,1);
 }
+static void large_user_table_tracking(void)
+{
+    reset_mapping();
+    struct address_space_record *record=find_address_space_record(root());
+    assert(record && record->table_count==1);
+    /* Reproduce the old 256-table ceiling, then cover every possible
+     * 2 MiB span of the x86 user range, including the upper levels. */
+    const uint64_t required=0x74000000ull/(PAGE_SIZE*ENTRIES_PER_TABLE)+3;
+    for(uint64_t i=1;i<required;i++)
+        assert(track_page_table(root(),0x123000+i*PAGE_SIZE));
+    assert(record->table_count==required);
+    for(uint64_t i=0;i<required;i++)
+        assert(record->tables[i]==0x123000+i*PAGE_SIZE);
+    for(uint64_t i=required;i<VMM_MAX_TRACKED_TABLES;i++)
+        assert(track_page_table(root(),0x123000+i*PAGE_SIZE));
+    assert(!track_page_table(root(),0x900000));
+    assert(record->table_count==VMM_MAX_TRACKED_TABLES);
+    unregister_address_space(root());
+    assert(!record->table_count && !find_address_space_record(root()));
+}
+
 int main(void)
 {
     long page=sysconf(_SC_PAGESIZE);assert(page>=4096 && page%4096==0);host_page=(size_t)page;
@@ -196,6 +217,7 @@ int main(void)
         tables[i]=mmap(NULL,host_page,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
         assert(tables[i]!=MAP_FAILED);memset(tables[i],0xa5,host_page);
     }
+    large_user_table_tracking();
     root_observation_tests();
     reset_mapping();
     address_space_count=0;address_space_occupancy=0;memset(address_space_records,0,sizeof(address_space_records));
