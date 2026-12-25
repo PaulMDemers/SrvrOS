@@ -6267,3 +6267,43 @@ trace paths, child links and managing agents, and retain ambiguous
 results without granting ownership. Preserve USB logging and one-shot
 Ubuntu recovery. No driver disconnects, device writes by the observer,
 GT operations, SSD changes or remapper activation.
+
+#### Output routing rehearsal · 2026-12-24
+
+Candidate `af7f6d00f77290bc` from `4025d1317` is staged locally in
+`hardware-macbookpro12-1/efi-routes-a4ac32fbd`. The diagnostic adds a
+bounded 3,600-byte extension in the existing handoff page. Only scalar
+references, firmware file IDs and protocol observations cross the handoff.
+No GOP method or driver binding method is invoked by the survey. It closes
+its queries and checks the observer's PCI and GOP client records. The kernel
+compares both copies and prints its existing PCI inventory for correlation.
+
+Run `make test-pro121-agents test-pro121-efi-import` and
+`make vm-pro121-agents`. Replay the saved VM log with
+`python3 tools/pro121_efi_agents.py build/pro121-agents/exit.log --vm --require-routes`.
+Host checks covered missing and ambiguous paths, overlapping images, an
+EFI-only address, changed IDs and malformed records. An initial test fixture
+accidentally replaced the prefix of an audio ID when changing the handle
+count. Narrowing the fixture substitution preserved the ID and the tests passed.
+
+In Q35/OVMF all nine PCI addresses and identities matched. The first GOP
+had a path and child link to 00:02.0. Its three entry points resolved to the
+image managing PCI I/O there. The GOP client was a different image. The
+console GOP lacked a device path and resolved to a third image. All three
+USB checkpoints agreed. Missing handoff and missing USB controls refused
+as expected. The exact staged image refused foreign hardware, GRUB consumed
+the selection and the default boot ran. Direct kernel entry without the
+observer reached the expected halt in the separate negative VM test.
+
+The Ubuntu dry run verified the archived and installed previous diagnostic
+`d7d0ca6e6237dc09`, current, recovery, Ubuntu loaders and USB inventory.
+The launcher reuses only that completed diagnostic slot, with at least
+33.04 MiB projected free at preflight. Local copies passed restoration after
+each of three injected write failures. Installation and one-shot selection
+remain pending. Run `sudo python3 -I launch.py --run` from the staging
+directory with AC and USB attached. On return run `python3 -IB collect.py`
+and `python3 -IB verify-return.py` there. Preserve any incomplete receipt.
+Compare EFI-only, kernel-only and changed devices, including unreadable
+identities. Check each method image against path, binding and consumer
+evidence. A pre-exit association provides no post-exit exclusion guarantee.
+No physical route result or hardware grant yet.
