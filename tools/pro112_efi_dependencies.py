@@ -63,11 +63,79 @@ def dependencies(tree):
                 shared_pci_agents=sorted(shared), disconnect_authorized=False)
 
 
+def network_clients(clients):
+    """Count records, not open counts, callers or packets. Only use the matched root."""
+    tree, origin = clients["tree"], clients["origin"]
+    dependencies(tree)
+    require(origin["matched"] and origin["interfaces"] == 1 and
+            origin["network_image_opens"] and origin["path_image_opens"] and
+            not origin["close_authorized"] and not origin["disconnect_authorized"],
+            "need matched pre-existing image references")
+    root = [e for e in tree["edges"] if e["source"] == 1]
+    require(len(root) == clients["child"]["management_entries"], "changed root management count")
+    counts = {}
+    for kind, key in (("SimpleNetwork", "network"), ("DevicePath", "path")):
+        group = [e for e in root if e["protocol_class"] == kind]
+        slots = {e["protocol"] for e in group}
+        require(len(slots) == 1 and all(e["protocol_class"] == kind for e in root if e["protocol"] in slots),
+                "ambiguous root protocol")
+        # matchEarly verified one image entry with this open count across
+        # three snapshots. Repeated opens on that entry do not consume slots.
+        entries = origin[key + "_entries"]
+        require(entries >= len(group) + 1, "management and image entries exceed origin")
+        counts[kind] = dict(entries=entries, management=len(group), image_opens=origin[key + "_image_opens"],
+                            other_entries=entries-len(group)-1)
+
+    children = defaultdict(list)
+    for e in tree["edges"]:
+        if e["child"]:
+            children[e["source"]].append(e["child"])
+
+    def size(node):
+        return 1 + sum(size(child) for child in children[node])
+
+    branches = {}
+    for e in root:
+        if e["protocol_class"] != "SimpleNetwork" or not e["child"]:
+            continue
+        child = e["child"]
+        managers = [m["agent"] for m in tree["edges"] if m["source"] == child and
+                    m["protocol_class"] == "ManagedNetwork" and not m["child"]]
+        require(len(managers) == 1, "missing or ambiguous managed network driver")
+        branches[str(child)] = dict(driver=managers[0], handles_including_child=size(child))
+    require(branches, "no managed network branches")
+    return dict(protocols=counts, managed_network_branches=branches, transmitters_identified=False,
+                submission_history_available=False, buffer_returns_available=False, disconnect_authorized=False)
+
+
+def transmit(observation):
+    """Align the immutable network inventory with the later endpoint samples."""
+    from pro112_peer_routes import CARD
+
+    result = network_clients(observation["efi_clients"])
+    phases = observation["census"]["phases"]
+    rows = [phase["devices"][CARD] for phase in phases]
+    fence = observation["fence"]
+    before, after, held, last = fence["checked_us"]
+    require([r["command"] for r in rows] == [6, 6, 0x402, 0x402] and
+            all(r["pending"] == [1, 1] for r in rows) and
+            phases[1]["end"] <= before < after < held <= phases[2]["begin"] and
+            phases[2]["end"] < last <= phases[3]["begin"] and
+            not fence["engine_idle_proven"] and not observation["census"]["prior_work_drained"] and
+            not observation["drain_check"]["drain_completion_observed"], "unexpected WLAN retirement evidence")
+    result.update(clear_pending_samples=sum(len(r["pending"]) for r in rows),
+                  command_report_interval_us=after-before, prior_work_retired=False, memory_reuse_authorized=False)
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--payloads", type=Path, required=True)
     parser.add_argument("--screen", type=Path, required=True)
+    parser.add_argument("--transmit", action="store_true", help="compare root network records and PCI observations")
     args = parser.parse_args()
     verified = review(args.folder, args.payloads, args.screen)
-    print(json.dumps(dependencies(verified["observation"]["efi_clients"]["tree"]), indent=2))
+    observation = verified["observation"]
+    result = transmit(observation) if args.transmit else dependencies(observation["efi_clients"]["tree"])
+    print(json.dumps(result, indent=2))

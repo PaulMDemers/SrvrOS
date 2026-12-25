@@ -1,7 +1,8 @@
 """A paired EFI graph is evidence of dependencies only."""
 import unittest
 
-from pro112_efi_dependencies import dependencies
+from pro112_efi_dependencies import dependencies, network_clients, transmit
+from pro112_peer_routes import CARD
 
 
 def sample():
@@ -50,3 +51,55 @@ class Dependencies(unittest.TestCase):
                      dict(sample(), nodes=4), dict(sample(), agents=3)):
             with self.assertRaises(ValueError):
                 dependencies(tree)
+
+
+class NetworkClients(unittest.TestCase):
+    def setUp(self):
+        tree = sample()
+        for edge, kind in zip(tree["edges"], ("SimpleNetwork", "SimpleNetwork", "DevicePath",
+                                              "ManagedNetwork", "ManagedNetwork", None), strict=True):
+            edge["protocol_class"] = kind
+        self.clients = dict(tree=tree, child=dict(management_entries=3),
+                            origin=dict(interfaces=1, matched=True, network_entries=6, path_entries=4,
+                                        network_image_opens=3, path_image_opens=1,
+                                        disconnect_authorized=False, close_authorized=False))
+        phases = [dict(begin=t, end=t+1, devices={CARD: dict(command=cmd, pending=[1, 1])})
+                  for t, cmd in ((1, 6), (3, 6), (10, 0x402), (14, 0x402))]
+        self.obs = dict(efi_clients=self.clients, census=dict(phases=phases, prior_work_drained=False),
+                        fence=dict(checked_us=[5, 7, 9, 13], engine_idle_proven=False),
+                        drain_check=dict(drain_completion_observed=False))
+
+    def test_records_not_open_counts(self):
+        result = transmit(self.obs)
+        self.assertEqual(result["protocols"]["SimpleNetwork"],
+                         dict(entries=6, management=2, image_opens=3, other_entries=3))
+        self.assertEqual(result["managed_network_branches"], {"2": dict(driver=2, handles_including_child=2)})
+        self.assertEqual(result["command_report_interval_us"], 2)
+        self.assertEqual(result["clear_pending_samples"], 8)
+        for key in ("transmitters_identified", "prior_work_retired", "memory_reuse_authorized",
+                    "disconnect_authorized", "submission_history_available", "buffer_returns_available"):
+            self.assertIs(result[key], False)
+
+    def test_conflicting_origin_or_protocol(self):
+        for change in (dict(interfaces=2), dict(network_entries=2), dict(path_entries=1),
+                       dict(close_authorized=True), dict(network_image_opens=0)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                network_clients(dict(self.clients, origin=dict(self.clients["origin"], **change)))
+        for i in (0, 1, 2, 3):
+            edge = self.clients["tree"]["edges"][i]
+            original = edge["protocol_class"]
+            edge["protocol_class"] = None
+            with self.subTest(index=i), self.assertRaises(ValueError):
+                network_clients(self.clients)
+            edge["protocol_class"] = original
+
+    def test_reject_changed_state_and_unwitnessed_retirement(self):
+        for key, change in (("census", dict(prior_work_drained=True)),
+                            ("fence", dict(checked_us=[5, 11, 12, 13])),
+                            ("fence", dict(engine_idle_proven=True)),
+                            ("drain_check", dict(drain_completion_observed=True))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                transmit({**self.obs, key: {**self.obs[key], **change}})
+        self.obs["census"]["phases"][1]["devices"][CARD]["pending"][1] = 2
+        with self.assertRaises(ValueError):
+            transmit(self.obs)
