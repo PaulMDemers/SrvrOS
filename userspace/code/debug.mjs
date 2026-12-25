@@ -1,5 +1,7 @@
 // Keep locations from Chromium and the Node inspector zero-based
 // until displaying them. Only evaluate expressions on explicit user requests.
+import { randomUUID } from 'node:crypto'
+import { anchors, relocate, sourceText } from './external.mjs'
 import { createRequire, SourceMap } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { basename, dirname, relative, resolve, sep } from 'node:path'
@@ -152,6 +154,19 @@ export function movePoints (points, text, start, end, insert) {
 // conditions from project directories or persist inspector-only source URLs.
 export function debugSettings (path, root, roots) {
   const state = { points: new Map(), unsaved: new Map(), watches: [], exceptions: 'none' }
+  const saved = new Map()
+  state.capture = (file, text) => {
+    const points = state.points.get(file)
+    if (points?.size) saved.set(file, anchors(points, text))
+    else saved.delete(file)
+  }
+  state.reload = (file, text) => {
+    const points = state.unsaved.get(file) ?? state.points.get(file)
+    if (!points) return
+    state.unsaved.delete(file)
+    state.points.set(file, relocate(points, saved.get(file), text))
+    state.capture(file, text)
+  }
   const local = file => roots.some(dir => file.startsWith(dir + sep)) && file.startsWith(root + sep)
   try {
     if (realpathSync(path) !== path || statSync(path).size > 1024 * 1024) throw new Error('Invalid debugger settings')
@@ -172,6 +187,14 @@ export function debugSettings (path, root, roots) {
       if (item.disabled === true) point.disabled = true
       if (kind !== 'Logpoint' && Number.isSafeInteger(item.from) && item.from > 1) point.from = item.from
       state.points.get(file).set(line, point)
+      if (Array.isArray(item.anchor) && item.anchor.length === 3 &&
+          item.anchor.every(value => typeof value === 'string' && /^(?:[a-f0-9]{24})?$/.test(value))) {
+        if (!saved.has(file)) saved.set(file, new Map())
+        saved.get(file).set(line, item.anchor)
+      }
+    }
+    for (const file of state.points.keys()) {
+      try { state.reload(file, sourceText(file)) } catch { state.points.delete(file) }
     }
   } catch (error) {
     if (error.code !== 'ENOENT') {
@@ -183,7 +206,16 @@ export function debugSettings (path, root, roots) {
     const points = []
     for (const [file, lines] of state.points) {
       if (!local(file)) continue
-      for (const [line, point] of state.unsaved.get(file) ?? lines) points.push({ file: relative(root, file), line, ...point })
+      const current = state.unsaved.get(file) ?? lines
+      let hints = saved.get(file)
+      if ([...current.keys()].some(line => !hints?.has(line))) {
+        try {
+          const fresh = anchors(current, sourceText(file))
+          if (!hints) saved.set(file, hints = new Map())
+          for (const [line, anchor] of fresh) if (!hints.has(line)) hints.set(line, anchor)
+        } catch { /* A deleted file may still have an open buffer. */ }
+      }
+      for (const [line, point] of current) points.push({ file: relative(root, file), line, ...point, anchor: hints?.get(line) })
     }
     const data = JSON.stringify({ version: 1, points, watches: state.watches, exceptions: state.exceptions })
     if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Debugger settings too large')
@@ -209,6 +241,7 @@ export class Debugger {
     this.scripts = new Map()
     this.pending = new Map()
     this.next = 0
+    this.logSerial = 0
     this.epoch = 0
   }
 
@@ -231,7 +264,10 @@ export class Debugger {
     else points.delete(line)
     this.change((point?.kind || 'Removed') + ' ' + basename(file) + ':' + (line + 1))
     this.syncAll(file)
-    if (!file.startsWith('remote:/')) this.persist()
+    if (!file.startsWith('remote:/')) {
+      this.persist()
+      this.onPoints?.()
+    }
   }
 
   syncAll (file) {
@@ -350,18 +386,28 @@ export class Debugger {
         const where = basename(file) + ':' + (line + 1)
         if (!location) { this.change('No executable code at ' + where); continue }
         const options = {}
+        let logId
         if (point.kind === 'Condition') options.condition = '(' + point.expression + '\n)'
         if (point.kind === 'Logpoint') {
           // V8 evaluates the condition in the hit frame. Always return false,
           // even for a truthy result, so logging alone never requests a stop.
+          // Runtime.addBinding delivers a separate event for each visit.
+          // Never infer hits from application output or introduce a pause.
+          if (!this.logBinding) {
+            this.logName = '__srvrCodeHit_' + randomUUID().replaceAll('-', '')
+            this.logBinding = this.call('Runtime.addBinding', { name: this.logName })
+          }
+          await this.logBinding
+          if (this.scripts.get(file) !== script) return
+          logId = String(++this.logSerial)
           const label = JSON.stringify('[Logpoint ' + where + ']')
-          options.condition = `(() => { try { console.log(${label}, (${point.expression}\n)) } catch (e) { console.error(${label}, e) } return false })()`
+          options.condition = `(() => { try { globalThis.${this.logName}?.("${logId}") } catch {} try { console.log(${label}, (${point.expression}\n)) } catch (e) { console.error(${label}, e) } return false })()`
         }
         const { breakpointId } = script.lines
           ? await this.call('Debugger.setBreakpointByUrl', { ...location, ...options })
           : await this.call('Debugger.setBreakpoint', { location, ...options })
         if (this.scripts.get(file) !== script) return
-        script.bindings.set(line, { breakpointId, point })
+        script.bindings.set(line, { breakpointId, point, logId })
         if (this.test) console.error('Inspector bound', where)
         this.change((script.lines ? 'Registered ' : 'Bound ') + where)
       }
@@ -522,6 +568,7 @@ export class Debugger {
   }
 
   clear (message) {
+    this.logBinding = this.logName = undefined
     this.ws = null
     this.target = undefined
     this.localImports = false
@@ -611,6 +658,20 @@ export class Debugger {
       this.pending.delete(id)
       if (error) request.reject(new Error(error.message))
       else request.resolve(result)
+      return
+    }
+    if (method === 'Runtime.bindingCalled' && this.logName && params.name === this.logName) {
+      const root = this.parent || this
+      for (const [file, script] of this.scripts) {
+        for (const [line, { point, logId }] of script.bindings) {
+          if (!logId || logId !== params.payload) continue
+          const count = this.count(point) + 1
+          root.hits.set(point, count)
+          if (this.test) console.error('Log hit', basename(file) + ':' + (line + 1), count)
+          root.onLogHit?.()
+          return
+        }
+      }
       return
     }
     if (method === 'NodeWorker.attachedToWorker') return this.attachWorker(params)

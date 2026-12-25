@@ -26,7 +26,7 @@ ENTRIES = ['shop/packages/pricing/src/price.ts', 'shop/packages/orders/src/order
 
 def stage_server(tmp, commands):
     commands.append('mkdir /server')
-    for name in (*FILES, 'package.json', 'tsconfig.json', 'tsconfig.debug.json'):
+    for name in (*FILES, 'change.cjs', 'package.json', 'tsconfig.json', 'tsconfig.debug.json'):
         shutil.copyfile(SOURCE / name, tmp / name)
         commands.append(f'write {name} /server/{name}')
     commands.append('mkdir /shop')
@@ -181,6 +181,16 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
         finally:
             http.close()
 
+    def terminal(command):
+        for ch in command:
+            qmp.key({' ': 'spc', '/': 'slash', '.': 'dot'}.get(ch, ch))
+        qmp.key('ret')
+
+    def external_edit(mode):
+        qmp.key('f4')
+        app.wait(b'Terminal prompt orders')
+        terminal('node /vol/server/change.cjs ' + mode)
+
     def watch_edit(entry, sibling, row, left, digit, line, value, output):
         live = entry == 'dispatch.js'
         if live:
@@ -220,6 +230,23 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
         app.wait(('Node output ' + output).encode())
         if live:
             dispatch(23)
+        else:
+            app.wait(b'Node output Watching order.ts after exit 0')
+        pause(lambda: external_edit('shipping' if live else 'price'), f'Paused {entry}:1 ')
+        app.wait(f'Reloaded external {sibling} 7'.encode())
+        app.wait(f'External points {sibling} 4,5'.encode())
+        pause(lambda: ctrl('r'), f'Paused {sibling}:5 ', 'weight=6' if live else 'quantity=12')
+        app.wait(f'Log hit {sibling}:4 2'.encode())
+        app.wait(f'Node output [Logpoint {sibling}:4] '.encode())
+        ctrl('m')
+        shot('external-' + sibling)
+        qmp.key('esc')
+        pause(lambda: ctrl('u'), f'Paused {entry}:{line} ', 'cost=29' if live else 'total=150')
+        ctrl('r')
+        if live:
+            dispatch(29)
+        else:
+            app.wait(b'Node output Order total 150')
         ctrl('k')
         app.wait(f'Node {entry} Stopped'.encode())
         qmp.key('esc')
@@ -310,7 +337,12 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     app.wait(b'Hit shipping.js:3 1')
     app.wait(b'Hit shipping.js:3 2')
     ctrl('m')
+    app.wait(b'Log hit shipping.js:2 2')
     shot('breakpoint-manager')
+    qmp.key('up')
+    qmp.key('r')
+    app.wait(b'Reset hits shipping.js:2')
+    qmp.key('down')
     qmp.key('r')
     app.wait(b'Reset hits shipping.js:3')
     qmp.key('ret')
@@ -332,7 +364,7 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     ctrl('x')
     app.wait(b'Code reject.js 1 Exceptions uncaught')
     pause(lambda: ctrl('g'), 'Paused reject.js:1 ')
-    pause(lambda: ctrl('r'), 'Paused reject.js:4 ', 'Exception RangeError: Shipping exceeds budget', 'cost=8', 'budget=3')
+    pause(lambda: ctrl('r'), 'Paused reject.js:4 ', 'Exception RangeError: Shipping exceeds budget', 'cost=9', 'budget=3')
     shot('uncaught-shipping')
     ctrl('r')
     app.wait(b'Node reject.js exit 1')
@@ -341,6 +373,20 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     app.wait(b'Code reject.js 1 Exceptions all')
     ctrl('x')
     app.wait(b'Code reject.js 1 Exceptions none')
+    qmp.key('end')
+    qmp.key('spc')
+    external_edit('conflict')
+    app.wait(b'External conflict reject.js')
+    terminal('exit')
+    app.wait(b'Terminal orders exit 0')
+    qmp.key('f4')
+    ctrl('s')
+    app.wait(b'File changed on disk. Save cancelled.')
+    shot('external-conflict')
+    ctrl('shift-r')
+    app.wait(b'Confirm reload')
+    ctrl('shift-r')
+    app.wait(b'Reloaded external reject.js 3')
     qmp.key('f6')
 
     for name, port, line, ready, local, price, value, total in [
@@ -467,10 +513,11 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if not args.interactive:
             disk('rm /code/node-test')
     if not args.interactive:
-        original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 4')
-        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 3')
+        original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 2')
+        original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 4')
         for name in [ENTRIES[0], ENTRIES[2]]:
-            original[name] = original[name].replace(b'\n', b'\n\n', 1)
+            original[name] = original[name].replace(b'\n', b'\n  // external update\n\n', 1)
+        original[ENTRIES[4]] += b'// updated externally\n'
         for name, data in original.items():
             if read(volume, '/' + name) != data:
                 raise RuntimeError('debugger modified ' + name)
@@ -483,9 +530,9 @@ def run(args, tmp, volume, image, captures, finish_editor):
         settings = json.loads(read(volume, '/code/debug-state.json'))
         points = {(p['file'], p['line']): p for p in settings['points']}
         for name in [ENTRIES[0], ENTRIES[2]]:
-            if points[name, 2]['kind'] != 'Logpoint' or points[name, 3]['kind'] != 'Condition':
+            if points[name, 3]['kind'] != 'Logpoint' or points[name, 4]['kind'] != 'Condition':
                 raise RuntimeError('relocated points missing on disk')
-        if points[ENTRIES[2], 3].get('from') != 2:
+        if points[ENTRIES[2], 4].get('from') != 2:
             raise RuntimeError('missing hit threshold')
         if settings['watches'] or settings['exceptions'] != 'none' or any(
                 p['file'].startswith('remote:') or p['file'].endswith('/order.ts') for p in settings['points']):

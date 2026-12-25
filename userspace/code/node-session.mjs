@@ -266,9 +266,14 @@ export class NodeSession {
           pending.add(path)
           clearTimeout(this.debounce)
           this.debounce = setTimeout(() => {
-            const change = [...pending].find(file => !this.outputs?.has(file))
+            const changes = [...pending].filter(file => !this.outputs?.has(file))
+            const change = changes[0]
             pending.clear()
             if (this.stopped || !change) return
+            if (this.ui.refresh?.(this.workspace, changes) === false) {
+              this.log('Watch restart skipped. Resolve unsaved or missing files and restart with Ctrl K.')
+              return
+            }
             this.log('Changed ' + relative(this.workspace, change))
             this.restart = true
             if (!this.building) this.interrupt()

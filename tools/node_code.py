@@ -43,7 +43,7 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
-    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs']:
+    for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs']:
         files[name] = Path('userspace/code') / name
     from node_code_web import bundle, vue_project, TABS
     files.update(bundle(args.build))

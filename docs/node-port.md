@@ -3860,8 +3860,8 @@ For example, set a breakpoint on the shipping calculation, press Ctrl M
 and type H, 2, Enter. Continue past the sample shipment. The editor
 stops on the second qualifying shipment and every subsequent one.
 Set the threshold to 1 to stop on every match. The inspector checks
-the source condition first. Logpoints still print without pausing and
-have no stop counter. Counts combine main and worker hits in one debug
+the source condition first. Logpoints print without pausing and
+count visits separately (M50). Counts combine main and worker hits in one debug
 run. A new launch, watch restart or point replacement starts a fresh
 count. Disabled state and thresholds survive relaunch. Counts do not.
 
@@ -3882,6 +3882,49 @@ points across a relaunch, stops on the second JavaScript shipment and
 inserts a blank line above both packages' computations. The test checks
 the new logpoint and pause locations in the restarted targets and the
 saved lines and threshold on the unmounted workspace disk.
+
+## External edits and logpoint counts (M50)
+
+Srvr Code uses [native directory notifications](../userspace/code/external.mjs)
+for local tabs and files with saved breakpoints. Changes from an editor,
+formatter or generator can arrive as writes or as atomic replacements.
+After a short debounce, clean tabs reload, clear their old undo history
+and notify the language servers. An unchanged disk image, including a
+notification from Ctrl S, leaves the document alone.
+
+An exclamation mark on a tab indicates a conflict or unavailable file.
+The editor keeps unsaved edits and refuses to overwrite a conflicting
+disk version. Copy any work you want to keep before choosing **Ctrl
+Shift R** twice to discard the buffer and reload. For a missing file,
+restore it on disk and retry with Ctrl Shift R. If a watch restart was
+skipped because the workspace had unsaved changes, resolve them and
+stop and restart watch debugging with Ctrl K.
+
+The debugger records fingerprints of marked lines and their neighbors
+in the workspace settings. It looks for the statement after an external
+edit, including when reopening the workspace. Neighboring lines help
+identify repeated statements and edits to the statement itself. Review
+disabled points in Ctrl M after ambiguous changes. A point may disappear
+if two map to the same line. Existing processes still execute the code
+they loaded. Ctrl K restarts with the new locations automatically.
+
+**Ctrl M** shows the number of visits to each logpoint alongside
+breakpoint counts. **R** resets the selected counter. The inspector
+installs a randomly named runtime binding in targets with logpoints.
+Each visit reports a point identifier independently of console output,
+including when evaluating the expression throws. Counts combine workers
+and the main thread, reset at launch and stay out of saved settings.
+Logpoints remain non-stopping and have no first-stop threshold.
+
+### Verification
+
+Run `node --test tools/test_node_code*.mjs` and
+`make -j1 test-node-silver NODE_APP_FLAGS="--kvm --node-debug"`.
+The [guest terminal helper](../tools/fixtures/node-debug/change.cjs)
+atomically replaces TypeScript pricing code and rewrites JavaScript
+shipping code in place. The [Silver workflow](../tools/node_code_server.py)
+checks both logpoint counts, relocated stops, order totals, HTTP
+responses, a conflicting unsaved edit and the final disk contents.
 
 ## Historical runtime notes
 

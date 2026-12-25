@@ -102,7 +102,7 @@ export function view (ui) {
     }
     rect(tx + tabWidth - 1, 51, 1, 37, line)
     text(tx + 12, 59, d.base.slice(0, Math.floor((tabWidth - 50) / 10)), selected ? ink : dim)
-    text(tx + tabWidth - 26, 59, d.dirty ? '*' : 'x', d.dirty ? gold : dim)
+    text(tx + tabWidth - 26, 59, d.external ? '!' : d.dirty ? '*' : 'x', d.external ? red : d.dirty ? gold : dim)
   })
   for (let i = top; i < top + rows && i < lines.length; ++i) {
     const y = 99 + (i - top) * 23
@@ -239,6 +239,10 @@ export function view (ui) {
       text(px + 12, py + 8 + i * 25, item.label.slice(0, Math.floor((width - 24) / 10)))
     })
   }
+  if (doc.external && !ui.breakpoints && !ui.expression) {
+    rect(0, h - 34, w, 34, 0x743a30)
+    label(14, h - 28, doc.external, ink)
+  }
   if (ui.breakpoints) {
     const { index, digits } = ui.breakpoints
     const items = (debug.parent || debug).entries()
@@ -266,7 +270,7 @@ export function view (ui) {
       const location = (path + ':' + (line + 1)).slice(-size)
       text(px + 144, y + 5, location, ink)
       text(px + 164 + location.length * 10, y + 5, (point.expression || '').slice(0, Math.max(0, size - location.length - 2)), dim)
-      if (!log) label(px + width - 175, y + 7, 'Hits  ' + debug.count(point) + (point.from > 1 ? '    From  ' + point.from : ''), gold)
+      label(px + width - 175, y + 7, 'Hits  ' + debug.count(point) + (point.from > 1 ? '    From  ' + point.from : ''), gold)
     })
     label(px + 18, py + height - 56, digits === undefined
       ? 'Enter   Go to line      Space   Enable / disable      Del   Remove'

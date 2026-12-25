@@ -464,10 +464,21 @@ test('changing a mapped condition to a logpoint removes the old binding and neve
   assert.equal(runInNewContext(calls[0].params.condition, { units: 4 }), true)
   assert.deepEqual(calls[1], { method: 'Debugger.removeBreakpoint', params: { breakpointId: 'point-1' } })
   const logs = []
-  assert.equal(runInNewContext(calls[2].params.condition, {
+  assert.equal(calls[2].method, 'Runtime.addBinding')
+  const name = calls[2].params.name
+  const events = []
+  assert.equal(runInNewContext(calls[3].params.condition, {
+    [name]: payload => events.push({ method: 'Runtime.bindingCalled', params: { name, payload } }),
     units: 4, console: { log: (...args) => logs.push(args) }
   }), false)
   assert.deepEqual(logs, [['[Logpoint price.ts:3]', 8]])
+  await debug.message(events[0])
+  const point = debug.point(file, 2)
+  assert.equal(debug.count(point), 1)
+  debug.toggle(file, 2)
+  await script.queue
+  await debug.message(events[0])
+  assert.equal(debug.count(point), 1)
 })
 
 test('evaluate targets the selected caller and drops replies after resume', async () => {
@@ -643,4 +654,68 @@ test('disabled points and thresholds survive relaunch, dirty coordinates and hit
   next.setPoint(file, 0, point)
   await next.scripts.get(file).queue
   assert.deepEqual(calls, ['Debugger.setBreakpointByUrl', 'Debugger.removeBreakpoint'])
+})
+
+test('disk anchors survive multi-hunk edits between launches without persisting source text', async t => {
+  const { Debugger, debugSettings } = await import('../userspace/code/debug.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'disk-points-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'shipping.js')
+  const state = join(dir, 'settings.json')
+  const open = () => new Debugger(() => {}, () => {}, debugSettings(state, dir, [dir]))
+  writeFileSync(file, 'begin()\nconst fee = quote()\nreturn fee\n')
+  const debug = open()
+  debug.setPoint(file, 1, { kind: 'Condition', expression: 'ready', from: 2 })
+  debug.setPoint(file, 2, { kind: 'Logpoint', expression: 'fee' })
+  assert(!readFileSync(state, 'utf8').includes('quote()'))
+  writeFileSync(file, '// new\r\nbegin()\r\nconst fee = revisedQuote()\r\n  return fee\r\n// end')
+  const reopened = open()
+  assert.deepEqual(reopened.point(file, 2), debug.point(file, 1))
+  assert.deepEqual(reopened.point(file, 3), debug.point(file, 2))
+  reopened.persist()
+  assert.deepEqual(open().entries(), reopened.entries())
+})
+
+test('external relocation disambiguates repeated statements and disables uncertain matches', async () => {
+  const { anchors, relocate } = await import('../userspace/code/external.mjs')
+  const point = { kind: 'Breakpoint' }
+  const points = new Map([[1, point]])
+  const saved = anchors(points, 'first()\ncheck()\nsecond()')
+  assert.equal(relocate(points, saved, 'check()\nfirst()\ncheck()\nsecond()').get(2), point)
+  assert.equal(relocate(points, saved, 'check()\ncheck()').get(1).disabled, true)
+  assert.equal(relocate(points, saved, 'first()\nsecond()').get(1).disabled, true)
+})
+
+test('editor directory subscription follows atomic replacement, deletion and recreation', { timeout: 5000 }, async t => {
+  const { sourceText, subscriptions } = await import('../userspace/code/external.mjs')
+  const { renameSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'editor-watch-'))
+  const file = join(dir, 'edit.js')
+  writeFileSync(file, 'initial')
+  let next
+  const events = subscriptions(path => next.resolve(path), error => next.reject(error))
+  t.after(() => { events.close(); rmSync(dir, { recursive: true, force: true }) })
+  events.update([file, 'remote:/edit.js'])
+  for (const change of [
+    () => { writeFileSync(file + '.new', 'replacement'); renameSync(file + '.new', file) },
+    () => rmSync(file),
+    () => writeFileSync(file, 'recreated'),
+    () => writeFileSync(file, 'updated')
+  ]) {
+    next = Promise.withResolvers()
+    change()
+    assert.equal(await next.promise, file)
+  }
+  assert.equal(sourceText(file), 'updated')
+  symlinkSync(file, file + '.link')
+  assert.throws(() => sourceText(file + '.link'))
+})
+
+test('unchanged repeated blocks retain the selected occurrence across reopen', async () => {
+  const { anchors, relocate } = await import('../userspace/code/external.mjs')
+  const block = 'prepare()\nsubmit()\nfinish()\n'
+  const points = new Map([[4, { kind: 'Logpoint', expression: 'order.id' }]])
+  const saved = anchors(points, block + block)
+  assert.equal(relocate(points, saved, block + block), points)
+  assert.equal(relocate(points, saved, block + block + '// footer'), points)
 })

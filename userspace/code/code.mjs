@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSy
 import { basename, dirname, extname, relative, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
+import { sourceText, subscriptions } from './external.mjs'
 import { language } from './language.mjs'
 import { terminal, scripts } from './tools.mjs'
 import { NodeSession, workspaceRoot } from './node-session.mjs'
@@ -101,7 +102,7 @@ class Document {
 
   save () {
     if (this.remote) throw new Error('Read-only remote source')
-    if (readFileSync(this.path, 'utf8') !== this.saved) throw new Error('File changed on disk. Save cancelled.')
+    if (sourceText(this.path) !== this.saved) throw new Error('File changed on disk. Save cancelled.')
     const temp = this.path + '.srvr-' + process.pid
     const stat = statSync(this.path)
     if (stat.nlink > 1) throw new Error('Cannot replace a hard-linked file')
@@ -113,6 +114,8 @@ class Document {
       throw error
     }
     this.saved = this.text
+    this.external = null
+    settings.capture(this.path, this.text)
     if (settings.unsaved.delete(this.path)) {
       debug.persist()
       if (trace) console.error('Relocated', this.base, [...debug.points.get(this.path).keys()].map(line => line + 1).join(','))
@@ -168,6 +171,71 @@ const debug = ui.debug = new Debugger(status => {
   doc.cursor = doc.offset(frame.pos)
   activate(doc, 'Reading variables...')
 }, settings)
+
+const external = subscriptions(refreshFile, report)
+function trackFiles () {
+  external.update([...docs.map(d => d.path), ...[...settings.points].filter(([, rows]) => rows.size).map(([file]) => file)])
+}
+debug.onPoints = trackFiles
+trackFiles()
+
+function refreshFile (file, discard = false) {
+  if (stopping) return
+  const doc = docs.find(d => d.path === file && !d.remote)
+  const points = settings.points.get(file)
+  if (!doc && !points?.size) return
+  let text
+  try { text = sourceText(file) } catch {
+    if (doc) doc.external = 'File missing or unreadable. Buffer retained. Ctrl Shift R retries.'
+    paint('Unavailable ' + basename(file))
+    return
+  }
+  if (doc && text === doc.saved && !discard) {
+    if (doc.external) { doc.external = null; paint('File restored') }
+    return
+  }
+  if (doc?.dirty && !discard && text !== doc.text) {
+    doc.external = 'File changed on disk. Your edits are intact. Ctrl Shift R to reload from disk.'
+    if (trace) console.error('External conflict', doc.base)
+    paint('External conflict ' + doc.base)
+    return
+  }
+  if (points) {
+    if (doc?.dirty && text === doc.text) {
+      settings.unsaved.delete(file)
+      settings.capture(file, text)
+    } else settings.reload(file, text)
+    debug.persist()
+    if (trace) console.error('External points', basename(file), [...settings.points.get(file).keys()].map(n => n + 1).join(','))
+  }
+  if (!doc) return
+  const position = doc.position()
+  doc.external = null
+  doc.saved = doc.text = text
+  doc.newline = text.includes('\r\n') ? '\r\n' : '\n'
+  doc.cursor = doc.offset(position)
+  doc.undo = []
+  doc.redo = []
+  doc.version++
+  doc.issues = []
+  doc.checked = false
+  if (doc === ui.active) {
+    generation++
+    ui.popup = ui.expression = null
+  }
+  changedDocument(doc)
+  if (trace) console.error('Reloaded external', doc.base, doc.version)
+  paint('Reloaded ' + doc.base)
+}
+
+// Reconcile notifications before the launcher's debounce expires. Never
+// launch against a disk version that conflicts with the visible buffer.
+ui.refresh = (workspace, changes) => {
+  for (const file of changes) refreshFile(file)
+  return !docs.some(doc => doc.path.startsWith(workspace + '/') && (doc.external || doc.dirty))
+}
+
+debug.onLogHit = () => { if (ui.breakpoints) paint() }
 
 function paint (status) {
   if (status !== undefined) ui.status = status
@@ -305,6 +373,7 @@ function openFile (file) {
     if (doc.path !== file) throw new Error('Path changed. Refresh the folder.')
     if (ui.online) opened(doc)
     docs.push(doc)
+    trackFiles()
   }
   return doc
 }
@@ -315,6 +384,7 @@ function closeTab (doc) {
   if (ui.online && doc.language && !doc.web) for (const server of servers) server.notify('didClose', { textDocument: doc.id })
   const index = docs.indexOf(doc)
   docs.splice(index, 1)
+  trackFiles()
   activate(doc === ui.active ? docs[Math.min(index, docs.length - 1)] : ui.active, 'Closed ' + doc.base)
 }
 
@@ -328,13 +398,18 @@ function edit (doc, start, end, text, direction) {
     doc.redo.length = 0
     doc.replace(start, end, text)
   }
+  changedDocument(doc)
+  if (!doc.dirty && doc.external) refreshFile(doc.path)
+  paint(!doc.language ? 'Edited' : ui.online ? 'Checking...' : 'Starting...')
+}
+
+function changedDocument (doc) {
   if (ui.online && doc.language) {
     if (!doc.web) for (const server of servers) server.notify('didChange', {
       textDocument: { ...doc.id, version: doc.version }, contentChanges: [{ text: doc.text }]
     })
     schedule()
   }
-  paint(!doc.language ? 'Edited' : ui.online ? 'Checking...' : 'Starting...')
 }
 
 async function command (doc, action) {
@@ -546,7 +621,7 @@ function managePoints (usage, char, ctrl) {
     menu.index = Math.max(0, Math.min(menu.index, items.length - 2))
     return debug.setPoint(file, line, null)
   } else if (usage === 11 && point.kind !== 'Logpoint') menu.digits = ''
-  else if (usage === 21 && point.kind !== 'Logpoint') {
+  else if (usage === 21) {
     debug.hits.delete(point)
     return paint('Reset hits ' + basename(file) + ':' + (line + 1))
   }
@@ -574,6 +649,14 @@ function key (usage, code, modifiers) {
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
   if (ui.breakpoints) return managePoints(usage, char, ctrl)
+  if (ctrl && !terminalInput && (modifiers & 0x22) && usage === 21 && !doc.remote) {
+    if (doc.dirty && doc.confirmReload !== generation - 1) {
+      doc.confirmReload = generation
+      doc.external = 'Press Ctrl Shift R again to discard your edits and reload from disk.'
+      return paint('Confirm reload')
+    }
+    return refreshFile(doc.path, true)
+  }
   if (ctrl && !terminalInput && usage === 16) {
     ui.popup = ui.search = null
     const items = debug.entries()
@@ -617,7 +700,7 @@ function key (usage, code, modifiers) {
     if (debug.ws || vite || changingServer) return paint('Stop Vite or detach the debugger first')
     if (!/\.[cm]?[jt]s$/.test(doc.path) || /\.d\.[cm]?ts$/.test(doc.path)) return paint('Open a Node JS or TS entry file')
     const workspace = workspaceRoot(doc.project)
-    if (docs.some(d => d.dirty && d.path.startsWith(workspace + '/'))) return paint('Save workspace edits before debugging')
+    if (docs.some(d => (d.dirty || d.external) && d.path.startsWith(workspace + '/'))) return paint('Save workspace edits before debugging')
     nodeSession = new NodeSession(ui, debug, doc, panelUpdate, trace && existsSync(join(import.meta.dirname, 'node-test')))
     showPanel(nodeSession, 'Launching Node')
     nodeSession.closed = nodeSession.run(usage === 14)
@@ -814,6 +897,7 @@ for await (const line of events) {
   }
 }
 stopping = true
+external.close()
 clearTimeout(timer)
 clearTimeout(searchTimer)
 debug.disconnect()

@@ -768,6 +768,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M49](node-port.md#breakpoint-management-hit-counts-and-relocation-m49)
   checks the breakpoint manager, hit thresholds and relocation across
   inserted lines in both packages during watch restarts.
+  [M50](node-port.md#external-edits-and-logpoint-counts-m50)
+  runs a separate guest Node writer from the terminal to verify atomic
+  replacement, in-place edits, relocated logpoints and dirty-tab conflicts.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed
