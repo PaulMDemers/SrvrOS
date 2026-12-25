@@ -6542,3 +6542,44 @@ Keep console calls and delays outside the paired GPU surveys, exit
 callback and kernel. Preserve the existing one-shot return, release
 checks, refusal paths and hardware restrictions. A screen marker proves
 entry into a step only. Require a consistent saved receipt for attribution.
+
+#### EFI progress rehearsal · 2026-12-24
+
+Release `9d44197e1a560f37` from `633adc5a5` is staged in
+`hardware-macbookpro12-1/efi-steps-aa1c83dcd`. The kernel and Limine
+binary are identical to the previous trial. GRUB shows GOP STEPS 1/3
+through 3/3. The EFI observer then prints each PRO STEP on the existing
+text console and allows 1.5 seconds to read it. With two outputs the
+ten lines add about 15 seconds before the timing checks.
+
+| Last visible step | Operation about to start |
+| --- | --- |
+| 01 | PCI inventory inside the observer |
+| 02 | Loaded image enumeration |
+| 03.1 or 03.2 | Inspect the first or second output and its clients |
+| 04 | Match PCI driver bindings |
+| 05 | Recheck the image list and read referenced file IDs |
+| 06 | Confirm the outputs and PCI clients |
+| 07 | Check the graphics device and handoff slots |
+| 08 | Load the child and reserve handoff pages |
+| 09 | Begin paired surveys and guarded handoff |
+
+SKIP indicates an optional lookup refusal. A returned child has a
+distinct ChildReturned refusal. No console calls or delays occur between
+the timed baseline and exit. Console visibility on this Mac is unverified.
+
+Host tests passed. OVMF rejected the foreign device at 01 and then
+showed the complete sequence on the simulated path. Three saved reports
+agreed and decoded identically to the previous VM run. Missing handoff
+and USB controls passed. The exact GRUB VM saw 01 only, showed the
+expected refusal and returned to default. Direct kernel entry halted
+as expected. A temporary slot copy restored after both injected write
+failures. Dry run verified the archived slot, USB, Home and recovery,
+with 33.16 MiB projected EFI free. No boot is queued.
+
+From the candidate directory run `sudo python3 -I launch.py --run`.
+Keep AC and USB attached. Observe the last PRO STEP and any refusal.
+On Ubuntu return run `python3 -IB collect.py`, `python3 -IB verify-return.py`
+and `python3 -IB compare-linux.py --after` in order. If collection fails,
+retain the failure and check recovery separately with
+`python3 -IB check-installed.py`.
