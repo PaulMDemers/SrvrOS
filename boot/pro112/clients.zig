@@ -152,7 +152,7 @@ fn providers(bs: *Services, id: *const efi.Guid) !u32 {
 
 // An installed protocol can have zero consumers and a NULL entry buffer.
 // Use the exact firmware ABI with a nullable output for this case.
-fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry, trace: *Trace) !usize {
+pub fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry, trace: *Trace) !usize {
     const read: *const fn (Handle, *const efi.Guid, *?[*]Entry, *usize) callconv(efi.cc) efi.Status =
         @ptrCast(bs._openProtocolInformation);
     var ptr: ?[*]Entry = null;

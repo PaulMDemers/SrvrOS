@@ -22,11 +22,20 @@ exclusive release. All 325 final USB requests completed. Command 2,
 28 stable pages, 128 pinned and zero released verified. Fourteen
 other masters remained enabled. All 536 prior files survived.
 
-Next on #753, use a separate Q35/OVMF fixture to test targeted
-network driver release and ownership readback, including preservation
-of peers and a refusal case. Keep the fixture out of every native
-payload. No Mac disconnect, remapper change, DMA grant, forced stall
-or wireless attachment. Retain the current diagnostic and fallback.
+The [offline replay and Q35 release test](macbookpro11-2-bcm4360-reset-trial.md#wlan-dependencies-and-firmware-release-rehearsal--24-december-2026)
+on #754 found 18 paired child links on the Mac. Four agents managed
+multiple controllers. Sixteen protocol slots remain unidentified.
+In OVMF, targeted e1000 driver removal left bus mastering enabled.
+The separate exclusive open and PCI write cleared it. The peer NIC
+and SATA Command stayed at 7. These guest operations have no native
+boot target.
+
+Next, test coverage of the interval before the fence in a disposable
+guest with active DMA and an interrupt route. The Mac still needs
+independent recovery, exclusive firmware release, continuous isolation
+and read and write drain evidence. Keep the installed diagnostic and
+fallback. No physical disconnect, remapper changes, forced stall or
+wireless attachment.
 
 ### WLAN image references present at entry · 24 December 2026
 

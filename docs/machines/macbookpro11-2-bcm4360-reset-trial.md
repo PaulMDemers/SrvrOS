@@ -2864,6 +2864,91 @@ coordination or prove driver release, DMA retirement, continuous
 interrupt isolation or independent recovery. Keep any disconnect,
 remapper changes, stall injection, memory reuse and attachment blocked.
 
+### WLAN dependencies and firmware release rehearsal · 24 December 2026
+
+**Physical return.** Release `76acc602bd055dfa` from `66bb31b26`
+passed all 35 markers and four saved snapshots. The matched photo
+recorded 8,422 events and 8,297 doorbells. Six checks over 50,997 µs
+showed xHCI halted with EINT, IP and IE clear. The PCI fence took one
+write. Six checks over 56,484 µs confirmed Command 2, 28 stable pages,
+128 pinned and zero released. Both faults were zero. CPU 0 recorded
+13 SMIs with zero change at 3,597,262 µs. All 325 final USB requests
+completed. The first Ubuntu boot recovered PCI state, peers and the
+boot default. All 536 earlier files survived.
+
+Replay the matched archive offline with
+`python3 -B tools/pro112_efi_dependencies.py RUN --payloads ARCHIVE --screen TRANSCRIPT`.
+The tool rechecks the return and peer evidence before analyzing the
+management records. Pair each child link with a driver on the same
+handle, protocol slot and agent. Reject duplicate parents, cycles,
+ambiguous opens or missing driver matches. This analysis accepts one
+rooted tree. More general graphs need separate review.
+
+The 19 handles spanned five levels of 1, 3, 7, 5 and 3 handles.
+All 18 child records paired. The 21 driver records described 20
+controller and agent pairs. Four of 11 agents managed more than one
+controller. One managed six. Of the two direct agents, one managed
+Simple Network with three child links. The other managed Device Path
+and an unidentified protocol. Sixteen managed protocol slots overall
+were unclassified. No agent matched a PCI manager across the 25
+inventoried functions. Both pre-existing image references remained.
+The graph does not reveal private firmware users or give permission
+to close someone else's open.
+
+**Disposable guests only.** Run `make vm-pro112-efi-release` with
+QEMU, OVMF 4M, the e1000 EFI ROM, dosfstools and mtools. The
+[EFI application](../../boot/pro112/release_vm.zig) has its own build
+target outside every trial recipe. It checks for the hypervisor,
+QEMU signature, scenario byte and exact six-function Q35 inventory.
+The [supervisor](../../tools/pro112_efi_release_vm.py) creates a
+temporary FAT volume, an AHCI disk and two unconnected e1000 NICs.
+No host disks, host NICs or assigned devices enter the VM.
+
+The unbound control performs no disconnect. A request naming the
+disk driver on the network controller must leave the target manager,
+three network handles and PCI state in place. Check actual opens
+after [DisconnectController](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-disconnectcontroller)
+because a success status alone cannot establish release.
+
+With the correct driver, require disappearance of exactly one PCI
+manager and all three target network interfaces. Compare the remaining
+PCI clients and the peer's network handles, reread the disk marker and
+check peer and disk Command. Release alone leaves Command **0x0007**
+with bus mastering enabled. Only after confirming removal, open PCI
+I/O exclusively, verify the new open and issue a single 16-bit write
+to **0x0403** to clear bus mastering and mask INTx. Preserve the open
+until the guest is destroyed.
+
+| Deliberate CPU halt | Last guest observation | Host Command |
+| --- | --- | --- |
+| After release | Driver gone, peer and disk checked | 0x0007 |
+| After fence | Exclusive open and fence readback checked | 0x0403 |
+| Immediately after write | Release checked, no write result or readback | 0x0403 |
+
+The supervisor requires a running VM with its CPU halted and IF clear
+at two observations. It reads PCI identity and Command externally and
+checks the exact QEMU configuration trace from the last pre-decision
+samples through both observations. Reject missing reads, extra writes,
+or a transient regrant even if the final value matches. The peer and
+disk must retain Command 7. After 1.5 seconds without a new report,
+kill that VM within the three-second limit. Require a fresh boot with
+new firmware variables, both NICs managed again and the same disk
+marker. Check the entire disk digest after each of eight boots.
+
+All eight boots passed under both KVM and TCG. The six external
+stops took 1.516 to 1.532 seconds from the last observed report.
+This measures the time to stop QEMU. Booting the fresh guest takes
+additional time.
+
+**Limits.** The Mac has a managed WLAN child and no equivalent e1000
+PCI driver handoff. An EFI exclusive open still leaves incidental
+references. Command readback cannot establish continuous DMA or
+interrupt isolation, retirement of outstanding requests or completion
+of both drains. Host termination of a VM cannot witness power removal
+or full reset on this Mac. Keep the physical disconnect, remapper
+changes, selector writes, DMA grant and forced stall blocked pending
+[an independent recovery path](#evidence-needed-to-change-the-decision).
+
 ### Silent submission and external recovery
 
 The disposable Q35 case `storage-halt-silent` removes the last guest

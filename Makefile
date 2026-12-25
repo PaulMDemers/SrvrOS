@@ -8213,6 +8213,14 @@ test-pro112-fwmap: build/tests/pro112-fwmap$(HOST_EXE) test-pro112-draincheck
 	$<
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_fwmap.py
 
+# Disposable OVMF only. Never stage this program on a native boot volume.
+.PHONY: vm-pro112-efi-release
+vm-pro112-efi-release: $(ZIG)
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_efi_release_vm.py
+	@mkdir -p build/pro112-efi-release
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall boot/pro112/release_vm.zig -femit-bin=build/pro112-efi-release/fixture.efi
+	$(PYTHON) -B tools/pro112_efi_release_vm.py build/pro112-efi-release/fixture.efi
+
 # Record pre-Limine protocol users, reusing the fenced firmware-map kernel.
 .PHONY: pro112-eficlients test-pro112-eficlients
 PRO112_CLIENTS := build/pro112-eficlients
@@ -8233,6 +8241,7 @@ test-pro112-eficlients: $(ZIG) test-pro112-fwmap test-pro112-efipci build/tests/
 	@set -e; for t in normal bad-port bad-id bad-hub bad-speed extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do build/tests/pro112-logdisk$(HOST_EXE) $$t; done
 	$(ZIG) test boot/pro112/clients.zig
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_eficlients.py
+	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_efi_dependencies.py
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_logdisk.py
 
 PRO112_CHECK_COMMON = $(filter-out $(PRO112_DMA)/main.o,$(PRO112_DMA_OBJ)) $(addprefix $(PRO112_STOP)/,plan.o quiet.o fence.o) build/pro112-irqquiet/lapic.o \

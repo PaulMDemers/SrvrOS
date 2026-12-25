@@ -12,7 +12,7 @@ const makeGuid = guid;
 
 // EFI_PCI_IO_PROTOCOL through GetLocation. Only configuration reads and GetLocation
 // are called. EFI status is checked before using any output.
-const Pci = extern struct {
+pub const Pci = extern struct {
     poll_mem: usize,
     poll_io: usize,
     unused: [4]usize,
@@ -26,7 +26,7 @@ const Pci = extern struct {
     flush: usize,
     location: *const fn (*Pci, *usize, *usize, *usize, *usize) callconv(cc) Status,
     pub const guid align(8) = makeGuid(0x4cf5b200, 0x68b8, 0x4ca5, .{ 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a });
-    fn cfg(p: *Pci, offset: u32) !u32 {
+    pub fn cfg(p: *Pci, offset: u32) !u32 {
         var value: u32 = undefined;
         if (p.cfg_read(p, 2, offset, 1, &value) != .success or value == 0xffffffff) return error.PciRead;
         return value;
