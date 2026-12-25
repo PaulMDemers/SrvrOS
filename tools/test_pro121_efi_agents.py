@@ -103,6 +103,32 @@ class Agents(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(bad)
 
+    def test_provider_file_paths(self):
+        import struct
+        import uuid
+        from pro121_efi_routes import KNOWN
+        marker = 'pro121-providers: version=2 device_paths=0 eg2=0 grants=0 errors0=0 errors1=0 errors2=0 errors3=0'
+        log = routes().replace('pro121-gop: index=1', marker + '\npro121-gop: index=1')
+        log = log.replace('flags=42 nodes=3 pci=17 adr=1 path=17', 'flags=32 nodes=0 pci=0 adr=0 path=0')
+        log = log.replace('flags=3 version=16', f'flags={0x0c0103} version=16')
+        log = log.replace('flags=1 version=0', f'flags={0x040201} version=0')
+        with self.assertRaises(ValueError):
+            decode(log)
+        for key, name in KNOWN.items():
+            words = struct.unpack('<4I', uuid.UUID(key).bytes_le)
+            row = 'version=0 ' + ' '.join(f'{k}={v}' for k, v in zip('abcd', words))
+            text = log.replace('version=0 a=0 b=0 c=0 d=0', row)
+            result = decode(text)['routes']
+            self.assertTrue(result['image_paths'])
+            a, b = result['images'].values()
+            self.assertEqual((a['relative_path'], a['full_path']), ('null', 'protocol-absent'))
+            self.assertEqual((b['relative_path'], b['full_path'], b['air_reference']), ('empty', 'fv-file', name))
+            for flags in (1, 0x0c0101, 0x040c01, 0x110401, 0x040181, 0x01040401):
+                with self.assertRaises(ValueError):
+                    decode(text.replace(str(0x040201), str(flags)))
+            with self.assertRaises(ValueError):
+                decode(text.replace(marker, marker.replace('version=2', 'version=1')))
+
     def test_route_rejection(self):
         for old, new in [('efi=0 ', 'efi=16 '), ('kernel=3 ', 'kernel=2 '), ('links=4', 'links=3'),
                          ('blt=1', 'blt=3'), ('path=17', 'path=999'), ('kind=2', 'kind=4'),

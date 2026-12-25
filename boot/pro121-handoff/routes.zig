@@ -8,6 +8,8 @@ const Entry = efi.tables.ProtocolInformationEntry;
 const DP = efi.protocol.DevicePath;
 const Gop = efi.protocol.GraphicsOutput;
 const Loaded = efi.protocol.LoadedImage;
+const path_report = @hasDecl(@import("root"), "grub_report");
+const files = @import("file_paths.zig");
 const providers = @hasDecl(@import("root"), "provider_survey");
 fn guid(a: u32, b: u16, c: u16, d: [8]u8) efi.Guid {
     return .{ .time_low = a, .time_mid = b, .time_high_and_version = c, .clock_seq_high_and_reserved = d[0], .clock_seq_low = d[1], .node = d[2..8].* };
@@ -97,7 +99,7 @@ pub fn reset() void {
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
-    data.magic = if (providers) 0x31564f50 else 0x32524750;
+    data.magic = if (path_report) 0x32564f50 else if (providers) 0x31564f50 else 0x32524750;
     refs = @splat(null);
 }
 // Distinct tag: the kernel must never interpret a deliberately omitted
@@ -178,7 +180,7 @@ fn fileId(p: *Loaded) [4]u32 {
 
 // The provider-only profile examines file paths only for referenced images.
 // Ranges and the loaded handle list must still match the original census.
-fn providerFiles(bs: *Services) !void {
+fn providerFiles(bs: *Services, comptime get: anytype, comptime compare: anytype) !void {
     mark(1, 0, "provider list");
     const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Loaded.guid })) orelse return error.Recheck;
     defer bs.freePool(@ptrCast(list.ptr)) catch {};
@@ -191,9 +193,15 @@ fn providerFiles(bs: *Services) !void {
             mark(1, i + 1, "provider file");
             const p = (try bs.openProtocol(Loaded, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.Recheck;
             const same = r.base == @intFromPtr(p.image_base) and r.size == p.image_size;
-            if (same) data.image[j].file = fileId(p);
+            const relative = if (path_report and same) files.relative(p) else null;
+            if (!path_report and same) data.image[j].file = fileId(p);
             bs.closeProtocol(h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
             if (!same) return error.Drift;
+            if (path_report) {
+                mark(1, j + 1, "loaded image path");
+                const full = try files.full(bs, h, get, compare, &entries, &post);
+                try files.merge(&data.image[j], relative.?, full);
+            }
         }
     }
 }
@@ -387,7 +395,7 @@ pub fn trace(bs: *Services, devices: anytype, outputs: []const Handle, comptime 
     }
     if (providers) {
         progress.show("05  Reading provider file IDs");
-        return providerFiles(bs);
+        return providerFiles(bs, get, compare);
     }
     mark(6, 0, "EG2");
     if (try bs.locateHandleBuffer(.{ .by_protocol = &eg2 })) |handles| {
@@ -469,4 +477,8 @@ test "PCI-only result erases partial claims and cannot hide unsafe failures" {
     try std.testing.expect(data.devices[0].drivers == 1 and data.devices[0].rid == 16 and data.stage == 4 and data.item == 1 and data.reason == 3);
     try std.testing.expect(data.images == 0 and data.loaded == 0 and data.edges == 0);
     inline for (.{ "outputs", "links", "image" }) |field| try std.testing.expect(std.mem.allEqual(u8, std.mem.asBytes(&@field(data, field)), 0));
+}
+
+test {
+    _ = @import("file_paths.zig");
 }

@@ -3,6 +3,13 @@ import re
 import struct
 import uuid
 
+# POV2 image flags use separate status bytes for LoadedImage.FilePath and
+# the full loaded-image device path protocol. Only index 4 supplies an ID.
+PATH_STATUS = (None, 'null', 'empty', 'no-file-node', 'fv-file', 'zero-id',
+               'duplicate-file', 'bad-file-size', 'malformed', 'bad-end',
+               'multiple-instances', 'limit', 'protocol-absent', 'media-path',
+               'vendor-node', 'memory-map', 'unpacked')
+
 # Existing Air reference file IDs. A file ID is not a version or content hash.
 KNOWN = {'0cb4e51b-a3ca-4afe-b5b6-cb387ed1aee3': 'Broadwell EG2',
          '4ddeafa4-f480-4b9d-889b-1e3ae6605bd6': 'Core EG2'}
@@ -82,7 +89,10 @@ def decode(log, agents, vm):
             failed = bool(errors & (1 << i))
             check(not failed or device['id'] == device['cr'] == 0xffffffff, 'contradictory PCI read status')
             device['id_read_failed'] = failed
-        check(marker == dict(version=1, device_paths=0, eg2=0, grants=0), 'invalid provider profile')
+        version = marker.pop('version')
+        check(version in (1, 2) and marker == dict(device_paths=0, eg2=0, grants=0), 'invalid provider profile')
+        if version == 2:
+            profile['image_paths'] = True
         profile['providers_only'] = True
 
     if not s['loaded']:
@@ -129,11 +139,18 @@ def decode(log, agents, vm):
         r = row('image', 'index flags version a b c d')
         guid = uuid.UUID(bytes_le=struct.pack('<4I', *(r[k] for k in 'abcd')))
         flags = r['flags']
+        paths = {}
+        if profile.get('image_paths') and flags & 1:
+            relative, full = (flags >> 8) & 255, (flags >> 16) & 255
+            check(0 < relative < len(PATH_STATUS) and relative != 12 and 0 < full < len(PATH_STATUS)
+                  and bool(guid.int) == (4 in (relative, full)), 'inconsistent image path evidence')
+            paths = dict(relative_path=PATH_STATUS[relative], full_path=PATH_STATUS[full])
+            flags &= ~0xffff00
         check(r['index'] == i and flags < 8 and (flags & 1 or not guid.int)
               and (flags & 2 or not (r['version'] or flags & 4)), 'invalid image')
         images[i] = dict(loaded=bool(flags & 1), binding=bool(flags & 2), version=r['version'],
                          differing_versions=bool(flags & 4), file=str(guid) if guid.int else None,
-                         air_reference=KNOWN.get(str(guid)))
+                         air_reference=KNOWN.get(str(guid)), **paths)
     for o in outputs:
         for k in ('query', 'set', 'blt'):
             check(not o[k] or (o[k] in images and images[o[k]]['loaded']), 'bad method image')

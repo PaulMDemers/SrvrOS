@@ -6855,3 +6855,15 @@ The workspace added only the three session logs and updated its index.
 See `result.json`, `comparison.json` and `return.json` under
 `hardware-macbookpro12-1/efi-borrow-12a1598f3`. No hardware ownership
 or display write permissions follow from this result.
+
+#### 2026-12-25 · Identify the source of missing firmware file IDs
+
+From `9d14d177f`, after reviewing main `d9b8b9907`, Pro11,2 bringup
+`2ed55d9b3` and open PRs, limit this change to the Pro12,1 EFI relay,
+its diagnostic importer, decoder and tests. Compare the referenced
+images' relative FilePath with the optional full loaded-image device
+path. Distinguish absent data, path structure, bounds failures and
+unambiguous firmware file IDs. Preserve legacy receipt decoding and
+the boot-local provider graph. No raw paths, names, pointers or
+driver invocations. Keep recovery, USB timing, SSD, graphics, Wi-Fi,
+remapper and production behavior unchanged.

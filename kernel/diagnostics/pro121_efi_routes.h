@@ -6,6 +6,7 @@
 #include "pro121_efi_agents.h"
 #include <stddef.h>
 #define PRO121_PROVIDERS 0x31564f50u
+#define PRO121_PROVIDER_PATHS 0x32564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -32,9 +33,21 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool provider_profile(uint32_t magic) {
+    return magic==PRO121_PROVIDERS || magic==PRO121_PROVIDER_PATHS;
+}
+/* POV2 preserves the v1 flag bits. Each loaded image must report both
+ * bounded outcomes from file_paths.zig. Only a unique FV node yields an ID. */
+static inline bool valid_image_paths(const struct route_image *v) {
+    const unsigned relative=(v->flags>>8)&255, full=(v->flags>>16)&255;
+    if(v->flags & ~0x00ffff07u)return false;
+    if(!(v->flags&1))return !relative && !full && vacant(v->file,sizeof(v->file));
+    if(!relative || relative>16 || relative==12 || !full || full>16)return false;
+    return (relative==4 || full==4)==!vacant(v->file,sizeof(v->file));
+}
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
-    const bool providers=r->magic==PRO121_PROVIDERS;
+    const bool providers=provider_profile(r->magic);
     if(!a->checked || a->checked>128 || !a->gops || a->gops>4 ||
        (r->magic!=0x32524750 && r->magic!=PRO121_PCI_ONLY && !providers) || r->loaded>512 || r->images>16 || r->edges>48)return false;
     for(unsigned i=0;i<128;i++) {
@@ -69,7 +82,10 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
     if(!r->loaded || r->reason || r->item)return false;
     for(unsigned i=0;i<r->images;i++) {
         const struct route_image *v=r->image+i;
-        if(v->flags>7 || (!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
+        if(r->magic==PRO121_PROVIDER_PATHS) {
+            if(!valid_image_paths(v))return false;
+        } else if(v->flags>7)return false;
+        if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
            (!(v->flags&2) && (v->version || (v->flags&4))))return false;
     }
     unsigned managers[4]={0},drivers[3]={0};
@@ -116,7 +132,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
 /* Only the two-output photo trial requires complete attribution to
  * authorize automatic return. A valid refusal is still useful evidence. */
 static inline bool providers_complete(const struct route_report *r,const struct agent_report *a) {
-    if(r->magic!=PRO121_PROVIDERS || r->stage || a->gops!=2 || !valid_routes(r,a))return false;
+    if(!provider_profile(r->magic) || r->stage || a->gops!=2 || !valid_routes(r,a))return false;
     for(unsigned i=0;i<2;i++) {
         const uint32_t *m=r->out[i].methods;
         if(!m[0] || m[0]!=m[1] || m[0]!=m[2])return false;
