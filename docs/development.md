@@ -40,6 +40,11 @@ make smoke
 For an existing checkout, run `git submodule update --init --recursive` from
 the repository root before building.
 
+For [installed disk images](disk-installation.md#fresh-ext4-installation),
+also install `e2fsprogs` and `fakeroot`. Run `make -j2 install-image` to build
+`build/srvros.ext4` and its boot components. The installer assembles these
+into a GPT disk file. The live USB target remains separate.
+
 `-j2` is suitable for this dual-core MacBook Air. `make run` opens QEMU;
 `make run-ahci-net` attaches the generated exFAT disk and forwards host port
 8080 to guest port 80. Interactive disk changes persist in that image. Smoke

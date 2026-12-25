@@ -11,9 +11,9 @@ driver for an installed system.
 | 3. ext4 recovery | Replay JBD2 logs with up to 16,384 targets, including checksummed async commits. Recover fast commits for file mappings, creation, links, deletion, directory growth, HTree splits, paired directory moves and symbolic links. Recover updates to files undergoing truncation alongside orphan cleanup. Stage full data writes | Extend recovery to directories created or grown and then removed in one fast log |
 | 4. ext2 and ext3 parity | Maintain HTrees and links. Recover ext3 deletions and truncations. Support wide journal records, checksummed async commits and up to 16,384 targets | Index new directories and compact sparse trees |
 | 5. Streams and metadata | Stream reads and create new files by appending chunks on FAT and ext volumes. Persist mode, owner, group and second-resolution timestamps on writable ext volumes | Expand large-file limits, reduce pointer rewrites and extend timestamp handling |
-| 6. Interoperability | Host driver tests on removable storage, independent filesystem checks and QEMU USB tests | Native hardware trials with a dedicated test drive and controlled disconnects |
+| 6. Interoperability | Host and QEMU USB tests, independent filesystem checks and [physical writes across four partitions](machines/macbookair7-2-current.md#december-24-physical-usb-regression-on-the-merged-installer-branch) on Air7,2 | Extend hardware coverage to more devices and interrupted writes |
 | 7. More formats | Explicit read-only ISO 9660 primary volume mounts and range reads | Add read-only NTFS and UDF with malformed-image tests |
-| 8. Installation and boot | Existing exFAT installation and recovery paths remain in place | Define per-driver system volume admission, integrity, update and rollback requirements before enabling additional formats |
+| 8. Installation and boot | [Journaled ext4 by default](disk-installation.md#fresh-ext4-installation), legacy exFAT boot and recovery, external ext4 persistence on Air7,2 | Offline ext4 profile provisioning and export, internal-disk qualification, upgrade and rollback |
 
 ## Removable storage checks on Linux
 

@@ -4034,17 +4034,17 @@ void kmain(void) {
             halt_forever();
         }
     }
+    const char *installed_driver = NULL;
     enum installed_root_result installed = installed_root_select(cmdline,
-        &installed_volume, &installed_reason);
+        &installed_volume, &installed_driver, &installed_reason);
     if(trial_flash && (installed!=INSTALLED_ROOT_SELECTED || block_parent(installed_volume)!=trial_disk ||
         !usb_storage_enable_volume_writes(installed_volume))) {
         installed=INSTALLED_ROOT_INVALID;
         installed_reason="trial-flash-selection";
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
-        bool mounted = authenticated_boot
-            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
-            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
+        bool mounted = fs_mount_block(fs_driver_named(installed_driver), "/fat", installed_volume,
+            authenticated_boot ? FS_AUTHENTICATED : FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
@@ -4052,8 +4052,8 @@ void kmain(void) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
-            console_printf("installed-root: selected device=%s format=exfat-v1 role=system\n",
-                installed_volume->name);
+            console_printf("installed-root: selected device=%s format=%s-v1 role=system\n",
+                installed_volume->name, installed_driver);
         }
     }
     if (installed == INSTALLED_ROOT_INVALID) {

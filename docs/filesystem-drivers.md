@@ -497,7 +497,17 @@ unmount /vol
 Automatic USB writes require a clean internal journal and successful
 validation. Supported ext4 volumes without a journal stay read-only.
 Read-only mounts report zero available blocks and refuse media requiring
-recovery. Boot image and authenticated workspace admission remain unsupported.
+recovery. The live boot image and the selected exFAT workspace use
+separate admission paths.
+
+### Installed ext4 system
+
+For a [fresh installation](disk-installation.md#fresh-ext4-installation),
+the boot selector passes the matching GPT partition to the ext4 driver
+with `FS_CLEAN` or `FS_AUTHENTICATED`. Both require a writable, clean
+journaled volume. Pending replay or orphan cleanup stops boot. The driver
+allows native credentials on an ext4 volume only when it was admitted as
+the installed system at `/fat`. Mounting a data volume does not grant that role.
 
 ### Writable ext4 and recovery
 
@@ -937,7 +947,8 @@ and controllers that lose previously flushed data remain outside the guarantee.
 
 ## Mounting a volume
 
-1. Select a driver. Boot, installation, workspace and diagnostic paths that
+1. Select a driver. Identity-bound boot uses the driver selected by
+   `installed_root_select`. Live image, workspace and diagnostic paths that
    require exFAT use `fs_driver_named("exfat")`. USB discovery uses `fs_probe`.
    Probes only read. An I/O error, no match or multiple matches stops discovery.
    A signature match does not validate the filesystem or authorize writes.

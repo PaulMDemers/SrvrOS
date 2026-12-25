@@ -73,7 +73,19 @@ after the single-volume run to exercise source verification, native compilation,
 installation and an offline reboot on a private copy. `--fetch` includes
 the seven external releases and enables networking during the first boot.
 
-See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
+See [filesystem drivers](filesystem-drivers.md) for data-volume tests.
+For the installed system, run the following checks from the repository root.
+
+```sh
+python3 tools/test_installed_root.py
+python3 tools/test_installed_root.py --sanitize
+PYTHONPATH=tools python3 -m unittest test_installation_image test_installed_disk_smoke
+```
+
+Then run the [disposable QEMU installer tests](disk-installation.md#fresh-ext4-installation)
+sequentially. The default ext4 run checks publication, two desktop boots
+with reversed disk order, five refusal cases and console enrollment and
+sign-in. The legacy run checks publication and both desktop boots on exFAT.
 
 For ARM64 macOS image builds and interactive QEMU, use the
 [macOS guide](macos-development.md). The full suite below is not qualified on
