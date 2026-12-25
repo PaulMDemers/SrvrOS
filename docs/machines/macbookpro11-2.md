@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### WLAN management inventory verified · 24 December 2026
+
+Release `76acc602bd055dfa` at `66bb31b26` passed all 35 markers,
+four snapshots, the matched terminal photograph and first Ubuntu
+return. The six management records directly on the WLAN child belong
+to two agents. The full walk found 19 handles, 11 agents, 39 management
+records and 36 protocols. No managing agent matched one managing PCI
+I/O across the 25 inventoried functions. This does not establish
+exclusive release. All 325 final USB requests completed. Command 2,
+28 stable pages, 128 pinned and zero released verified. Fourteen
+other masters remained enabled. All 536 prior files survived.
+
+Next on #753, use a separate Q35/OVMF fixture to test targeted
+network driver release and ownership readback, including preservation
+of peers and a refusal case. Keep the fixture out of every native
+payload. No Mac disconnect, remapper change, DMA grant, forced stall
+or wireless attachment. Retain the current diagnostic and fallback.
+
 ### WLAN image references present at entry · 24 December 2026
 
 Release `ed856f90d3a6c690` at `4d2e42e78` passed all 34 markers in
