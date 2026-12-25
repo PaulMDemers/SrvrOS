@@ -3,6 +3,15 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland desktop experiment
+
+2026-12-24. The opt-in [Wayland bridge](../wayland.md) passed the desktop
+host suite and disposable QEMU/KVM test with the upstream simple-shm
+client and native Text. Local work is based on OS `cc7b0298d`, ports
+`c17707b05`, apps `4ffe2abfd` and widgets `7ddcbd3e6`. The port
+adaptation and OS consumer were tested together. No physical staging
+or shared scanout changes.
+
 ## Saved Home trackpad timing
 
 Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169

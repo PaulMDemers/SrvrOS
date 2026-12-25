@@ -1,0 +1,172 @@
+/* A software-only xdg-shell client. No SrvrOS display or input calls. */
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "xdg-client.h"
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct xdg_wm_base *wm;
+static struct wl_surface *surface;
+static struct wl_pointer *pointer;
+static int width, height, night, dirty, configured, done, busy, waiting;
+static uint8_t *mapping;
+static size_t length;
+
+static void fail(const char *action) {
+    fprintf(stderr, "wldemo: FAIL %s errno=%d\n", action, errno);
+    exit(1);
+}
+
+static void released(void *data, struct wl_buffer *buffer) {
+    /* Deliberately overwrite released storage before the next repaint. */
+    memset(mapping, 0, length);
+    munmap(mapping, length);
+    wl_buffer_destroy(buffer);
+    busy = 0;
+}
+
+static void presented(void *data, struct wl_callback *callback, uint32_t time) {
+    wl_callback_destroy(callback);
+    waiting = 0;
+    fprintf(stderr, "wldemo: frame %dx%d night=%d released=%d\n", width, height, night, !busy);
+}
+
+static uint32_t landscape(int x, int y) {
+    int dx = x - 318, dy = y - 109;
+    int far = 104 + abs(x - 138) * 2 / 3;
+    int near = 172 + abs(x - 375) / 2;
+    if (y > 256) {
+        int reflection = abs(dx) < 8 + (y * 23 % 42) && y % 6 < 3;
+        if (reflection) return night ? 0x99dedc : 0xffc570;
+        return night ? 0x164258 : 0x27879a;
+    }
+    if (y >= near || y > 203 + x / 4) return night ? 0x0e2438 : 0x134960;
+    if (y >= far || y >= 144 + abs(x - 246) * 2 / 3)
+        return night ? 0x23445f : 0x31718a;
+    if (dx * dx + dy * dy <= 43 * 43) return night ? 0xe7ffff : 0xfff4ba;
+    if (night && (x * 37 + y * 79) % 977 < 2) return 0xaedddd;
+    return night ? 0x12203d : 0xf58d65;
+}
+
+static void draw(void) {
+    /* Exercise a nonzero offset and padding beyond the last visible pixel. */
+    int stride = width * 4 + 16;
+    length = 64 + stride * height;
+    char path[256];
+    const char *tmp = getenv("TMPDIR");
+    if (snprintf(path, sizeof(path), "%s/wl-XXXXXX", tmp ? tmp : "/tmp") >= sizeof(path)) fail("TMPDIR");
+    int fd = mkstemp(path);
+    if (fd < 0) fail("mkstemp");
+    if (unlink(path) || ftruncate(fd, length)) fail("prepare pool");
+    mapping = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mapping == MAP_FAILED) fail("mmap");
+    for (int y = 0; y < height; y++) {
+        uint32_t *row = (uint32_t *)(mapping + 64 + y * stride);
+        for (int x = 0; x < width; x++)
+            row[x] = landscape(x * 480 / width, y * 320 / height);
+    }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, length);
+    close(fd);
+    if (!pool) fail("shm pool");
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 64, width, height, stride,
+                                                         WL_SHM_FORMAT_XRGB8888);
+    wl_shm_pool_destroy(pool);
+    if (!buffer) fail("buffer");
+    static const struct wl_buffer_listener release = {.release = released};
+    static const struct wl_callback_listener frame = {.done = presented};
+    wl_buffer_add_listener(buffer, &release, NULL);
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, width, height);
+    wl_callback_add_listener(wl_surface_frame(surface), &frame, NULL);
+    wl_surface_commit(surface);
+    busy = waiting = 1;
+    dirty = 0;
+}
+
+static void size(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    width = w ? w : 480;
+    height = h ? h : 320;
+    if (width < 1 || height < 1 || width > 1440 || height > 900) fail("size");
+}
+
+static void configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    xdg_surface_ack_configure(s, serial);
+    configured = dirty = 1;
+}
+
+static void close_window(void *d, struct xdg_toplevel *t) { done = 1; }
+static void ping(void *d, struct xdg_wm_base *w, uint32_t serial) { xdg_wm_base_pong(w, serial); }
+static void enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w,
+                  wl_fixed_t x, wl_fixed_t y) {}
+static void leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *w) {}
+static void motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {}
+static void axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t delta) {}
+static void button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t state) {
+    if (b == 0x110 && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        night = !night;
+        dirty = 1;
+    }
+}
+
+static void capabilities(void *d, struct wl_seat *seat, uint32_t caps) {
+    static const struct wl_pointer_listener events = {
+        .enter = enter, .leave = leave, .motion = motion, .button = button, .axis = axis
+    };
+    if (!pointer && (caps & WL_SEAT_CAPABILITY_POINTER)) {
+        pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(pointer, &events, NULL);
+    }
+}
+
+static void global(void *d, struct wl_registry *r, uint32_t id, const char *name, uint32_t version) {
+    static const struct wl_seat_listener seats = {.capabilities = capabilities};
+    static const struct xdg_wm_base_listener shell = {.ping = ping};
+    if (!strcmp(name, "wl_compositor"))
+        compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
+    else if (!strcmp(name, "wl_shm"))
+        shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
+    else if (!strcmp(name, "xdg_wm_base")) {
+        wm = wl_registry_bind(r, id, &xdg_wm_base_interface, 1);
+        xdg_wm_base_add_listener(wm, &shell, NULL);
+    } else if (!strcmp(name, "wl_seat")) {
+        struct wl_seat *seat = wl_registry_bind(r, id, &wl_seat_interface, 1);
+        wl_seat_add_listener(seat, &seats, NULL);
+    }
+}
+
+static void removed(void *d, struct wl_registry *r, uint32_t name) {}
+
+int main(void) {
+    static const struct wl_registry_listener globals = {.global = global, .global_remove = removed};
+    static const struct xdg_surface_listener surface_events = {.configure = configure};
+    static const struct xdg_toplevel_listener top_events = {.configure = size, .close = close_window};
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) fail("connect");
+    struct wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &globals, NULL);
+    if (wl_display_roundtrip(display) < 0 || !wm || !compositor || !shm) fail("registry");
+    surface = wl_compositor_create_surface(compositor);
+    struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm, surface);
+    xdg_surface_add_listener(xdg, &surface_events, NULL);
+    struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
+    xdg_toplevel_add_listener(top, &top_events, NULL);
+    xdg_toplevel_set_title(top, "Alpine Lake");
+    wl_surface_commit(surface);
+    while (!done) {
+        if (wl_display_dispatch(display) < 0) fail("dispatch");
+        if (!done && configured && dirty && !busy && !waiting) draw();
+    }
+    xdg_toplevel_destroy(top);
+    xdg_surface_destroy(xdg);
+    wl_surface_destroy(surface);
+    wl_display_flush(display);
+    wl_display_disconnect(display);
+    fprintf(stderr, "wldemo: closed\n");
+    return 0;
+}

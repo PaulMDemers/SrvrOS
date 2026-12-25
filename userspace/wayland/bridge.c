@@ -1,0 +1,411 @@
+/* Experimental single-client Wayland host. Only this process talks to deskd. */
+#include <errno.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <srvros/app_bundle.h>
+#include <srvros/desk_connection.h>
+#include <srvros/desk_log.h>
+#include <wayland-server.h>
+#include "xdg-server.h"
+
+typedef struct wl_resource Resource;
+typedef struct wl_client Client;
+static struct {
+    struct desk_connection connection;
+    struct desk_app app;
+    struct wl_display *display;
+    Resource *surface, *xdg, *top, *pointer, *attachment, *frame, *submitted;
+    struct wl_listener disconnected, destroyed;
+    pid_t child;
+    int private_fd, done, opened, configured, resize, entered, pressed;
+    uint32_t serial, width, height, frames;
+    int64_t close_deadline;
+    uint32_t *image;
+    char title[sizeof(((struct desk_packet *)0)->text)];
+} host = {.private_fd = -1};
+
+static uint32_t now(void) { return (uint32_t)(srv_monotonic_us() / 1000); }
+
+/* This SDK has no peer credentials. Accept exactly the endpoint paired with
+ * the descriptor passed to our child. Neither identity nor fd is reusable. */
+int srvros_private_peer(int fd, uid_t *uid, gid_t *gid, pid_t *pid) {
+    if (fd < 0 || fd != host.private_fd || host.child <= 0) {
+        errno = EPERM;
+        return -1;
+    }
+    host.private_fd = -1;
+    *uid = getuid();
+    *gid = getgid();
+    *pid = host.child;
+    return 0;
+}
+
+static void disconnect_client(struct wl_listener *listener, void *data) {
+    host.done = 1;
+}
+
+static void clear_resource(Resource *r) {
+    Resource **ref = wl_resource_get_user_data(r);
+    if (ref) *ref = NULL;
+}
+
+static Resource *create(Client *c, uint32_t id, const struct wl_interface *type,
+                        const void *impl, Resource **ref) {
+    if (ref && *ref) {
+        wl_client_post_implementation_error(c, "only one %s supported", type->name);
+        return NULL;
+    }
+    Resource *r = wl_resource_create(c, type, 1, id);
+    if (!r) {
+        wl_client_post_no_memory(c);
+        return NULL;
+    }
+    if (ref) *ref = r;
+    wl_resource_set_implementation(r, impl, ref, clear_resource);
+    return r;
+}
+
+static void destroy(Client *c, Resource *r) { wl_resource_destroy(r); }
+
+static void detach(struct wl_listener *listener, void *data) {
+    wl_list_remove(&listener->link);
+    host.attachment = NULL;
+}
+
+static void attach(Client *c, Resource *r, Resource *buffer, int32_t x, int32_t y) {
+    if (!buffer || x || y || !wl_shm_buffer_get(buffer)) {
+        wl_client_post_implementation_error(c, "expected an unshifted shm buffer");
+        return;
+    }
+    if (host.attachment) detach(&host.destroyed, NULL);
+    host.attachment = buffer;
+    host.destroyed.notify = detach;
+    wl_resource_add_destroy_listener(buffer, &host.destroyed);
+}
+
+static void damage(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {
+    /* Always copy the entire committed buffer. */
+}
+
+static void frame(Client *c, Resource *r, uint32_t id) {
+    create(c, id, &wl_callback_interface, NULL, &host.frame);
+}
+
+static void configure(void) {
+    if (!host.top || !host.xdg || !host.app.width || host.serial) return;
+    struct wl_array states = {0};
+    host.serial = wl_display_next_serial(host.display);
+    xdg_toplevel_send_configure(host.top, host.app.width, host.app.height, &states);
+    xdg_surface_send_configure(host.xdg, host.serial);
+    host.resize = 0;
+}
+
+static void ack(Client *c, Resource *r, uint32_t serial) {
+    if (!host.serial || host.serial != serial) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SERIAL, "unknown configure");
+        return;
+    }
+    host.configured = 1;
+    host.serial = 0;
+    if (host.resize) configure();
+}
+
+static void commit(Client *c, Resource *r) {
+    if (!host.top || !host.xdg || (!host.configured && host.attachment)) {
+        wl_client_post_implementation_error(c, "expected configured xdg_toplevel");
+        return;
+    }
+    if (!host.opened) {
+        const char *name = *host.title ? host.title : "Wayland";
+        if (desk_window_open(&host.connection, &host.app, name, 480, 320)) {
+            wl_client_post_implementation_error(c, "cannot open native window");
+            return;
+        }
+        host.opened = 1;
+    }
+    if (host.attachment) {
+        struct wl_shm_buffer *b = wl_shm_buffer_get(host.attachment);
+        uint32_t w = wl_shm_buffer_get_width(b), h = wl_shm_buffer_get_height(b);
+        int stride = wl_shm_buffer_get_stride(b);
+        if (!w || !h || w > DESK_MAX_WIDTH || h > DESK_MAX_HEIGHT || stride < (int)w * 4) {
+            wl_client_post_implementation_error(c, "invalid buffer geometry");
+            return;
+        }
+        /* Keep a private snapshot across native surface release and resize.
+         * The client may overwrite every byte immediately after release. */
+        uint32_t *pixels = realloc(host.image, w * h * 4);
+        if (!pixels) {
+            wl_client_post_no_memory(c);
+            return;
+        }
+        host.image = pixels;
+        host.width = w;
+        host.height = h;
+        wl_shm_buffer_begin_access(b);
+        const uint8_t *data = wl_shm_buffer_get_data(b);
+        for (uint32_t y = 0; y < h; y++)
+            memcpy(pixels + y * w, data + y * stride, w * 4);
+        wl_shm_buffer_end_access(b);
+        wl_buffer_send_release(host.attachment);
+        detach(&host.destroyed, NULL);
+        host.app.dirty = 1;
+    }
+    if (host.frame) {
+        if (host.submitted) {
+            wl_client_post_implementation_error(c, "frame still pending");
+            return;
+        }
+        host.submitted = host.frame;
+        host.frame = NULL;
+        wl_resource_set_user_data(host.submitted, &host.submitted);
+        host.app.dirty = 1;
+    }
+}
+
+static const struct wl_surface_interface surface_impl = {
+    .destroy = destroy, .attach = attach, .commit = commit, .damage = damage, .frame = frame
+};
+
+static void surface(Client *c, Resource *r, uint32_t id) {
+    if (host.opened) {
+        wl_client_post_implementation_error(c, "one surface per session");
+        return;
+    }
+    create(c, id, &wl_surface_interface, &surface_impl, &host.surface);
+}
+
+static void title(Client *c, Resource *r, const char *value) {
+    snprintf(host.title, sizeof(host.title), "%s", value);
+    if (host.app.server) desk_app_title(&host.app, host.title);
+}
+
+static void app_id(Client *c, Resource *r, const char *value) {
+    /* Desktop identity comes from the native bundle. */
+}
+
+static const struct xdg_toplevel_interface top_impl = {
+    .destroy = destroy, .set_title = title, .set_app_id = app_id
+};
+
+static void toplevel(Client *c, Resource *r, uint32_t id) {
+    create(c, id, &xdg_toplevel_interface, &top_impl, &host.top);
+}
+
+static const struct xdg_surface_interface xdg_impl = {
+    .destroy = destroy, .get_toplevel = toplevel, .ack_configure = ack
+};
+
+static void role(Client *c, Resource *r, uint32_t id, Resource *s) {
+    if (!s || s != host.surface) {
+        wl_client_post_implementation_error(c, "unknown surface");
+        return;
+    }
+    create(c, id, &xdg_surface_interface, &xdg_impl, &host.xdg);
+}
+
+static void cursor(Client *c, Resource *r, uint32_t serial, Resource *s, int32_t x, int32_t y) {
+    /* Native cursor stays in control. */
+}
+
+static void pointer(Client *c, Resource *r, uint32_t id) {
+    static const struct wl_pointer_interface impl = {.set_cursor = cursor};
+    create(c, id, &wl_pointer_interface, &impl, &host.pointer);
+}
+
+static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
+    static const struct wl_compositor_interface compositor = {.create_surface = surface};
+    static const struct xdg_wm_base_interface wm = {.destroy = destroy, .get_xdg_surface = role};
+    static const struct wl_seat_interface seat = {.get_pointer = pointer};
+    if (data == &wl_compositor_interface)
+        create(c, id, data, &compositor, NULL);
+    else if (data == &xdg_wm_base_interface)
+        create(c, id, data, &wm, NULL);
+    else {
+        Resource *r = create(c, id, data, &seat, NULL);
+        if (r) wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER);
+    }
+}
+
+static void input(const struct desk_packet *p) {
+    if (!host.pointer || !host.surface || !host.image) return;
+    int cancel = p->value & DESK_POINTER_CANCEL;
+    if (!cancel) {
+        wl_fixed_t x = wl_fixed_from_int(p->x), y = wl_fixed_from_int(p->y);
+        if (!host.entered)
+            wl_pointer_send_enter(host.pointer, wl_display_next_serial(host.display), host.surface, x, y);
+        host.entered = 1;
+        wl_pointer_send_motion(host.pointer, now(), x, y);
+    }
+    int pressed = !cancel && (p->value & DESK_POINTER_LEFT);
+    if (host.pressed != pressed) {
+        wl_pointer_send_button(host.pointer, wl_display_next_serial(host.display), now(),
+                               0x110, pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+        host.pressed = pressed;
+    }
+    if (cancel && host.entered) {
+        wl_pointer_send_leave(host.pointer, wl_display_next_serial(host.display), host.surface);
+        host.entered = 0;
+    }
+}
+
+static int desktop(void) {
+    if (!host.opened || host.app.closed) return 0;
+    for (int i = 0; i < 32; i++) {
+        struct desk_packet p;
+        struct desk_app *window;
+        int event = desk_connection_poll(&host.connection, &window, &p);
+        if (event <= 0) {
+            if (event < 0) return -1;
+            break;
+        }
+        if (event != 1) continue;
+        if (window != &host.app || p.type == DESK_WINDOW_FAILED ||
+            (p.type == DESK_OPEN_REPLY && p.value != DESK_OPEN_OK)) return -1;
+        if (p.type == DESK_CONFIGURE) {
+            host.resize = 1;
+            configure();
+        } else if (p.type == DESK_POINTER) input(&p);
+        else if (p.type == DESK_CLOSE_REQUEST || p.type == DESK_CLOSE_ACK) {
+            if (!host.close_deadline && host.top) {
+                xdg_toplevel_send_close(host.top);
+                host.close_deadline = srv_monotonic_us() + 2000000;
+            }
+            return 0;
+        }
+    }
+    if (!host.image || host.app.closing || host.close_deadline) return 0;
+    struct desk_canvas canvas;
+    int ready = desk_app_canvas(&host.app, &canvas);
+    if (ready <= 0) return ready;
+    unsigned scale = desk_canvas_scale(&canvas);
+    for (int y = 0; y < canvas.height; y++) {
+        for (int x = 0; x < canvas.width; x++) {
+            uint32_t rgb = (x < host.width && y < host.height)
+                ? host.image[y * host.width + x] & 0xffffff : 0;
+            for (unsigned n = 0; n < scale; n++)
+                for (unsigned m = 0; m < scale; m++)
+                    canvas.pixels[(y * scale + n) * canvas.stride + x * scale + m] = rgb;
+        }
+    }
+    int result = desk_app_present(&host.app);
+    if (result > 0 && host.submitted) {
+        if (++host.frames == 8) desk_log("wayland: eight frames submitted\n");
+        wl_callback_send_done(host.submitted, now());
+        wl_resource_destroy(host.submitted);
+    }
+    return result;
+}
+
+static int start_client(const char *path) {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
+    char socket_env[40];
+    snprintf(socket_env, sizeof(socket_env), "WAYLAND_SOCKET=%d", pair[1]);
+    char *env[] = {socket_env, "TMPDIR=/fat/tmp", "XDG_RUNTIME_DIR=/fat/tmp", NULL};
+    char *argv[] = {(char *)path, NULL};
+    posix_spawn_file_actions_t actions;
+    int err = posix_spawn_file_actions_init(&actions);
+    if (!err) {
+        err = posix_spawn_file_actions_addclose(&actions, pair[0]);
+        if (!err) err = posix_spawn(&host.child, path, &actions, NULL, argv, env);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    if (err) {
+        close(pair[0]);
+        errno = err;
+        return -1;
+    }
+    host.private_fd = pair[0];
+    Client *client = wl_client_create(host.display, pair[0]);
+    if (!client) {
+        close(pair[0]);
+        return -1;
+    }
+    host.disconnected.notify = disconnect_client;
+    wl_client_add_destroy_listener(client, &host.disconnected);
+    return 0;
+}
+
+static int run(const char *path) {
+    const struct wl_interface *globals[] = {
+        &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface
+    };
+    for (unsigned i = 0; i < sizeof(globals)/sizeof(*globals); i++)
+        if (!wl_global_create(host.display, globals[i], 1, (void *)globals[i], bind_global)) return -1;
+    if (wl_display_init_shm(host.display) || start_client(path)) return -1;
+    struct wl_event_loop *loop = wl_display_get_event_loop(host.display);
+    while (!host.done) {
+        if (host.close_deadline && srv_monotonic_us() >= host.close_deadline) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        if (desktop() < 0) return -1;
+        wl_display_flush_clients(host.display);
+        /* The native GUI wait set does not accept sockets. Bound input lag. */
+        if (!host.done && wl_event_loop_dispatch(loop, 10) < 0 && errno != EINTR) return -1;
+    }
+    return 0;
+}
+
+/* Keep the owning process alive until deskd has finished copying any sealed
+ * surface. The connection runtime bounds missing releases and close replies. */
+static int retire(void) {
+    desk_window_close(&host.app);
+    while (!host.app.closed) {
+        struct desk_packet event;
+        struct desk_app *window;
+        int result = desk_connection_poll(&host.connection, &window, &event);
+        if (result < 0) return -1;
+        if (!result) srv_sleep_ticks(1);
+    }
+    return desk_window_dispose(&host.app);
+}
+
+int main(int argc, char **argv) {
+    char path[SRV_BUNDLE_PATH];
+    const char *root = getenv(SRV_BUNDLE_ROOT_ENV);
+    const char *client = NULL;
+    if (root) {
+        int n = snprintf(path, sizeof(path), "%s/Contents/bin/client", root);
+        if (n <= 0 || (size_t)n >= sizeof(path)) return 1;
+        client = path;
+    } else if (argc == 2 && argv[1][0] == '/') {
+        client = argv[1];
+    } else {
+        return 1;
+    }
+    desk_connection_init(&host.connection);
+    host.display = wl_display_create();
+    int result = host.display ? run(client) : -1;
+    if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
+    if (host.display) {
+        wl_display_destroy_clients(host.display);
+        wl_display_destroy(host.display);
+    }
+    if (host.opened && retire()) {
+        desk_log("wayland: retirement failed\n");
+        result = -1;
+    }
+    free(host.image);
+    if (host.child > 0) {
+        int status = 0;
+        for (int i = 0; i < 100; i++) {
+            pid_t pid = waitpid(host.child, &status, WNOHANG);
+            if (pid == host.child) {
+                desk_log("wayland: child reaped status=%d\n", status);
+                return result || status;
+            }
+            if (pid < 0 && errno != EINTR) return 1;
+            srv_sleep_ticks(1);
+        }
+        kill(host.child, SIGKILL);
+        waitpid(host.child, NULL, 0);
+    }
+    return 1;
+}
