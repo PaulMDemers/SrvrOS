@@ -6323,3 +6323,36 @@ From `1ecd4dae4` after checking main `0dbe6a14d` and Pro11,2 bringup
 Keep PCI identity and release checks independent of optional route data.
 Never accept partial driver attribution. Retain all platform safety gates,
 the existing USB reporting path, automatic return and zero hardware grants.
+
+#### PCI-only receipt and early refusal display · 2026-12-24
+
+Release `7446912d410589f9` from `2b31b4fd7` is staged locally in
+`hardware-macbookpro12-1/efi-refusal-1ecd4dae4`. The route extension uses
+12 more bytes of the reserved page for a stage, item and reason. An
+optional metadata failure discards all output, image and relationship
+records. PCI-only reporting still requires stable handle lists, checked
+PCI clients and releases, the existing verified handoff and platform
+safety checks. Failed closes, failed rechecks and drift stop the survey.
+If the EFI observer returns an error, it attempts to show the failing
+step and error name on the firmware text console for eight seconds.
+No firmware variables or extra storage writes are needed for this message.
+
+Host checks passed with `make test-pro121-agents test-pro121-efi-import check-docs`.
+Both `make vm-pro121-agents-partial` and `make vm-pro121-agents` passed,
+including missing handoff and missing workspace controls. The injected
+first GOP path failure preserved nine matching PCI addresses and reported
+`4/1/3` across all three checkpoints with no provider attribution.
+The normal VM resolved both outputs. The full-survey decoder rejected
+the partial log. Archived native v1 and VM v2 results decoded unchanged.
+
+The staged foreign-hardware test showed `Pro EFI stopped - PCI inventory /
+ForeignDevice`, cleared the one-shot and reached the default boot. Kernel
+entry without the observer reached the expected halt. The Ubuntu dry run
+verified the current, recovery, Ubuntu and prior trial files. Local slot
+rollback tests passed. The launcher reuses only the archived incomplete
+trial slot with 33.03 MiB projected free. No installation or selection
+yet. Run `sudo python3 -I launch.py --run` there with AC and USB attached.
+Watch for a stop message and preserve it if visible. After Ubuntu returns,
+run `python3 -IB collect.py` and `python3 -IB verify-return.py`. Check for
+a refusal before interpreting any route. No physical provider attribution,
+extra PCI identity or authorization for graphics writes has been established.
