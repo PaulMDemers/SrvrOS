@@ -157,7 +157,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
+    parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
+    parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
+    if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
+        os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
+                                       sys.executable, *sys.argv])
     if args.qt and not QT_CLIENT.is_file():
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
@@ -169,7 +174,8 @@ def main():
         disk(tmp, args.qt)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
-        iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy())
+        iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
+                        cmdline='srvros.virtio-gpu=extend' if args.extend else None)
         port = choose_port(30001, 38000)
         cmd = ['qemu-system-x86_64', '-M', 'q35', '-m', '512M', '-cdrom', str(iso), '-boot', 'd',
                '-drive', f'if=none,id=disk,file={tmp/"disk.exfat"},format=raw',
@@ -178,6 +184,9 @@ def main():
                '-serial', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-qmp', f'unix:{tmp/"qmp"},server=on,wait=off', '-display', 'none',
                '-monitor', 'none', '-no-reboot']
+        if args.extend:
+            cmd[cmd.index('-display') + 1] = 'dbus'
+            cmd.extend(['-vga', 'none', '-device', 'virtio-vga,id=vgpu,max_outputs=2'])
         if os.access('/dev/kvm', os.W_OK):
             cmd.extend(['-accel', 'kvm', '-cpu', 'host'])
         with (OUT / 'qemu.log').open('wb') as errors:
@@ -386,6 +395,37 @@ def main():
                             b'creating placeholder screen', b'QStandardPaths: wrong permissions',
                             b'XDG_RUNTIME_DIR not set', b'QWaylandShmBuffer: failed')):
                         raise RuntimeError('Invalid Qt output or runtime directory')
+                if args.extend:
+                    def plug(on):
+                        geometry = ['310', '190', '640', '0', '640', '800'] if on else ['0'] * 6
+                        subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.qemu',
+                                        '--object-path', '/org/qemu/Display1/Console_1',
+                                        '--method', 'org.qemu.Display1.Console.SetUIInfo',
+                                        *geometry], check=True, timeout=5, stdout=subprocess.DEVNULL)
+
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
+                    wait(b'wldemo: output SRV-1 at 0,0 1280x800')
+                    wait(b'wldemo: entered SRV-1')
+                    plug(True)
+                    wait(b'wldemo: output SRV-2 at 640,0 640x800')
+                    # Keep the same surface size while crossing one edge at a time.
+                    qmp.mouse(156, 24)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(250, 0, 1)
+                    wait(b'wldemo: entered SRV-2')
+                    qmp.mouse(420, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wldemo: left SRV-1')
+                    plug(False)
+                    wait(b'wldemo: left SRV-2')
+                    wait(b'wldemo: removed SRV-2')
+                    plug(True)
+                    wait(b'wldemo: output SRV-2 at 640,0 640x800')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    exit_desktop()
+                    check_retirements(output, expected=5 if args.qt else 4)
             except Exception:
                 if qmp and process.poll() is None:
                     shot('failure')

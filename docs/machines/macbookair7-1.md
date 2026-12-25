@@ -5,6 +5,16 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Native display outputs
 
+2026-12-25. OS baseline `556ac562c`, ports `d2be59c1`. Q35 ran the
+Wayland demo across two virtual displays. It entered both during a drag,
+left the first, then left the second before registry removal. The second
+display returned as `SRV-2`. Native Qt Widgets input and close passed.
+The [read-only hotplug diagnostic](../display-presentation.md#external-hotplug-signal-diagnostic)
+is host tested only. Simulated B transitions survived noise on C, and
+failed reads and uncertain cleanup emitted no levels. Next verify port
+wiring and a cable cycle in an attended observation with recovery
+confirmed. No physical trial, hardware writes or boot media changes.
+
 2026-12-25. OS baseline `471eb6ec4`, ports `d2be59c1`. A disposable Q35
 guest with the [extended layout](../display-presentation.md#multiple-virtio-outputs)
 went from two displays to one, two, three and back to two without further

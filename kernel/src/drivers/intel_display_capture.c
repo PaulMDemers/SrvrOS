@@ -186,6 +186,7 @@ static enum intel_air71_recipe observation_recipe(const char *line) {
                     "gt-bootstrap-scanout-v3"
 #endif
                     ))return AIR71_EFI_SCANOUT;
+    if(match_recipe(line,DISPLAY_PREFIX "srvros.intel-hpd=read-only srvros.capture-failure=reboot"))return AIR71_HPD;
     if(match_recipe(line,DISPLAY_PREFIX "srvros.capture-failure=reboot"))return AIR71_DISPLAY;
     if(match_recipe(line,BACKING_PREFIX "srvros.capture-failure=reboot"))return AIR71_BACKING;
     if(match_recipe(line,BACKING_PREFIX "srvros.intel-lifetime=shadow srvros.capture-failure=reboot"))return AIR71_SHADOW;
@@ -350,6 +351,59 @@ static bool same(const struct intel_capture_identity *a,const struct intel_captu
     for(unsigned i=0;i<4;i++) if(a->bar[i]!=b->bar[i]) return false;
     return true;
 }
+/* Read the PCH live level only. No pending interrupt, enable, AUX or
+ * hotplug control registers are accessed. Keep raw history for debounce
+ * and evidence review after the temporary mapping has retired. */
+void intel_hpd_observe(struct intel_hpd_watch *w,const struct intel_capture_result *r,
+                       const struct intel_capture_io *io) {
+    if(!w)return;
+    *w=(struct intel_hpd_watch){.status=INTEL_CAPTURE_INVALID};
+    if(!r || !io || !io->identity || !io->map || !io->read || !io->unmap || !io->now ||
+       r->status!=INTEL_CAPTURE_OBSERVED || r->air71_recipe!=AIR71_HPD ||
+       r->mapped!=INTEL_CAPTURE_PAGES || r->retained || r->active_planes!=1 ||
+       r->after.subsystem!=0x011a106b || !same(&r->before,&r->after))return;
+    struct intel_capture_identity id;
+    uint64_t base=0;
+    w->status=INTEL_CAPTURE_IDENTITY;
+    if(!io->identity(io->ctx,&id) || !same(&r->after,&id) ||
+       admit(&id,&base,&r->fb,AIR71_HPD,false)!=INTEL_CAPTURE_OBSERVED || base!=r->mmio_base)return;
+    w->status=INTEL_CAPTURE_MAP;
+    if(!io->map(io->ctx,0,base+INTEL_HPD_SDEISR))return;
+    uint64_t start=io->now(io->ctx),last=start;
+    w->status=INTEL_CAPTURE_CLOCK;
+    if(!start || start<r->sample[1].end_us)goto done;
+    for(unsigned i=0;i<INTEL_HPD_SAMPLES;i++) {
+        uint64_t at=last;
+        w->status=INTEL_CAPTURE_CLOCK;
+        for(unsigned spin=0;i && at-last<100000;spin++) {
+            if(spin==4000000)goto done;
+            uint64_t tick=io->now(io->ctx);
+            if(tick<at || tick-last>150000)goto done;
+            at=tick;
+#if defined(__x86_64__) || defined(__i386__)
+            __asm__ volatile("pause");
+#endif
+        }
+        if(at-start>11000000)goto done;
+        w->status=INTEL_CAPTURE_UNSTABLE;
+        if(!io->identity(io->ctx,&id) || !same(&r->after,&id))goto done;
+        uint32_t raw;
+        w->status=INTEL_CAPTURE_REGISTER;
+        if(!io->read(io->ctx,INTEL_HPD_SDEISR,&raw) || raw==UINT32_MAX)goto done;
+        w->levels[i]=(raw>>21)&7u;
+        w->elapsed_us[i]=(uint32_t)(at-start);
+        w->count++;
+        last=at;
+    }
+    w->status=io->identity(io->ctx,&id) && same(&r->after,&id) ?
+        INTEL_CAPTURE_OBSERVED:INTEL_CAPTURE_UNSTABLE;
+done:
+    if(!io->unmap(io->ctx,0)) {
+        w->retained=1;
+        w->status=INTEL_CAPTURE_RETAINED_MAPPING;
+    }
+}
+
 static bool fb_valid(const struct intel_capture_fb *f,uint64_t base) {
     if(!f->physical || !f->width || f->width>4096 || !f->height || f->height>4096 ||
        f->pitch<f->width*4 || f->pitch>65536 || (f->pitch&3) || f->bpp!=32 ||

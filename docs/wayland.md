@@ -102,8 +102,8 @@ disposing of the canvas.
 
 The [output manager](../userspace/wayland/outputs.c) reads a complete
 [desktop snapshot](../userspace/wayland/outputs.h) on startup, on native
-window configuration and every 100 ms while the bridge runs. It tracks up
-to eight monitors by stable ID, with logical origin, size and a flag for
+window configuration, on content movement and every 100 ms while the bridge
+runs. It tracks up to 16 monitors by stable ID, with logical origin, size and a flag for
 whether this window intersects each monitor. An empty snapshot disconnects
 every output. A failed or malformed query after startup keeps the previous
 layout intact.
@@ -119,15 +119,29 @@ removal after leave. It accepts binds in flight for five seconds and keeps
 old resources inert until released. Reconnecting reuses the monitor name
 with a new registry ID.
 
-The native graphics API currently supplies one framebuffer at (0, 0).
-The bridge divides its dimensions by the desktop scale, rounding up.
-It uses the startup hint until the first configuration supplies the session
-scale. The native canvas expands logical pixels, so the Wayland buffer scale
-is 1. Physical measurements and refresh rate are unknown and reported as
-zero. [VirtIO mirror and extended modes](display-presentation.md#multiple-virtio-outputs)
-use one staging image. The bridge currently reports the whole canvas.
-Advertising individual monitors to Wayland still needs
-window positions from the compositor for surface membership.
+In [extended mode](display-presentation.md#multiple-virtio-outputs) the
+bridge projects each connected slot from `gfx_info` into logical desktop
+coordinates. Slot 0 is `SRV-1`, slot 15 is `SRV-16`. Gaps in the slot list
+do not renumber displays. The initial scale comes from the framebuffer
+hint. The compositor then supplies the actual logical canvas and window
+bounds through [desktop view events](desktop-connections.md#admission-and-identity).
+Membership uses the content area, excluding decorations. An edge touching
+a screen without overlapping it does not count. The buffer scale remains
+1 because the desktop expands logical pixels. Physical measurements and
+refresh rate are unknown and reported as zero. Mirrored and single-output
+sessions advertise one logical screen.
+
+To check guest hotplug with the matched kernel, use the existing Wayland
+build and a QEMU installation with the D-Bus backend, `dbus-run-session`
+and `gdbus`. Run
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --extend --kernel build/kernel/srvros.elf
+```
+
+The guest adds a second output, moves the demo across the seam without
+resizing it, then removes and reconnects the output. The client logs
+geometry, surface membership and registry removal to the serial log.
 
 The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
 Qt fixture adds a second display, moves it to the left, reverses the

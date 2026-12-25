@@ -4,7 +4,10 @@
 #include <stdint.h>
 #include <wayland-server-core.h>
 
-#define MAX_OUTPUTS 8
+#include <srvros/desktop_protocol.h>
+#include <srvros/display_layout.h>
+
+#define MAX_OUTPUTS SRV_DISPLAY_SLOTS
 
 /* Complete desktop snapshot in logical pixels. IDs are stable across
  * reordering and reconnect. The desktop knows where the window is. */
@@ -15,13 +18,16 @@ struct monitor {
 };
 
 /* Return the number connected, including zero, or -1 if unavailable. */
-int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale);
-int framebuffer_output(struct monitor *primary, uint32_t scale);
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                    const struct desk_output_view *view);
+int framebuffer_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                        const struct desk_output_view *view);
 
 struct outputs {
     struct wl_list monitors;
     struct wl_resource *mapped;
     int64_t next_poll;
+    struct desk_output_view view;
 };
 
 void outputs_map(struct outputs *outputs, struct wl_resource *surface);
