@@ -9,10 +9,14 @@ import time
 
 from test_intel_peer_dma_q35 import PAGE, Qtest, VTD
 
-# Arm on the same ordinary progress message as a successful transfer.
+# Observe a normal progress message. TCO is already armed before handoff.
 # A missing final report must never prevent the independent timer firing.
 SILENT = "distinct DMA payloads at identical IOVAs and two MSI handlers verified"
-HALTS = {"storage-halt-silent": (1, SILENT),
+TCO_LOST = "both DMA barriers unavailable, claim and ticket retained"
+TCO = ("storage-tco-silent", "storage-tco-lost")
+INHIBITED = "storage-tco-inhibited"
+HALTS = {TCO[0]: (1, SILENT), TCO[1]: (1, TCO_LOST),
+         "storage-halt-silent": (1, SILENT),
          "storage-halt-drain": (0, "submitting drain, old tables retained, no storage writes"),
          "storage-halt-work": (1, "closing submission, final write busy, one storage flush complete"),
          "storage-halt-tail": (2, "submitting tail, peer busy, two storage flushes complete")}
@@ -146,9 +150,12 @@ def silent_submission(q, bar, start):
 
 
 def supervise(args, folder, case):
-    # The watchdog does not use the guest's timer, IRQs, disk or CPU.
-    # Its callback must also run if the observer blocks on qtest.
+    # For TCO runs only the emulated chipset can produce a successful
+    # stop. Observe both submissions starting at normal progress, never
+    # wait for the loss report to start a timer.
     flushed, message = HALTS[case]
+    chipset = case in TCO
+    checkpoint = SILENT if chipset else message
     channel = folder/"supervisor.sock"
     path = folder/"serial"
     args = [*args, "-qtest", f"unix:{channel},server=on,wait=off", "-qtest-log", "/dev/null"]
@@ -156,12 +163,13 @@ def supervise(args, folder, case):
         deadline = time.monotonic()+50
         watchdog = None
         try:
-            while ("vtd-guest: "+message).encode() not in path.read_bytes():
+            while ("vtd-guest: "+checkpoint).encode() not in path.read_bytes():
                 require(vm.poll() is None and time.monotonic() < deadline, "guest missed halt checkpoint")
                 time.sleep(0.01)
             start = time.monotonic()
-            watchdog = threading.Timer(1.5, vm.kill)
-            watchdog.start()
+            if not chipset:
+                watchdog = threading.Timer(1.5, vm.kill)
+                watchdog.start()
             with socket.socket(socket.AF_UNIX) as conn:
                 conn.settimeout(1)
                 conn.connect(str(channel))
@@ -182,7 +190,7 @@ def supervise(args, folder, case):
                         require(len(bars) == 1 and int(bars[0], 16) in (0x81000000, 0x81100000),
                                 "missing EDU BAR")
                         bar = int(bars[0], 16)
-                        if message == SILENT:
+                        if checkpoint == SILENT:
                             silent_submission(q, bar, start)
                             require(first == observe(q, flushed), "tables changed across silent submission")
                         offset = 8*PAGE+8
@@ -196,9 +204,8 @@ def supervise(args, folder, case):
                                 q.command("readq", output) == 0x636f707900 and
                                 q.command("readq", output+8) == 0x7361666500,
                                 "missing late device write")
-                        if message == SILENT:
-                            # Keep sampling until the last part of the
-                            # external timeout. Never pet the watchdog.
+                        if checkpoint == SILENT:
+                            # Never pet the watchdog or acknowledge the interrupt.
                             checks = 0
                             while time.monotonic()-start < 1.1:
                                 require(first == observe(q, flushed) and q.command("readl", bar+0x24) == 0x100
@@ -207,13 +214,18 @@ def supervise(args, folder, case):
                                 checks += 1
                                 time.sleep(0.05)
                             require(checks >= 3, "insufficient post-completion observations")
-                            print(f"Observed silent read and write, pending MSI and {checks} late arena checks")
-            require(vm.wait(timeout=3) == -signal.SIGKILL, "guest exited without external containment")
+                            print(f"Observed pending read and write, pending MSI and {checks} late arena checks")
+            status = vm.wait(timeout=8 if chipset else 3)
             elapsed = time.monotonic()-start
-            require(1.5 <= elapsed < 3, "watchdog outside test deadline")
+            if chipset:
+                require(status == 0 and 2.4 <= elapsed < 8, "missing or late chipset poweroff")
+                print(f"Observed ICH9 exit {case} after {elapsed:.3f}s, checking watchdog trace")
+            else:
+                require(status == -signal.SIGKILL and 1.5 <= elapsed < 3, "missing or late outside stop")
             log = path.read_text(errors="replace").replace("\r", "")
             halted(log, flushed, message)
-            print(f"PASS external containment {case} after {elapsed:.3f}s, both VT-d images verified")
+            if not chipset:
+                print(f"PASS external containment {case} after {elapsed:.3f}s, both VT-d images verified")
             return log, first
         except Exception:
             print(path.read_text(errors="replace")[-1600:])

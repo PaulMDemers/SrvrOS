@@ -17,7 +17,7 @@ REJECTIONS = {"storage-stale": "stale drain refused before submission",
 HELD = ("storage-exclusive", "storage-tail-lost")
 CASES = ("cutoff-pci", "cutoff-vtd", "inventory", "domains", "missing-receipt", "retire", "lost-ack", "hidden", "storage", "storage-lost", "storage-extra",
          "loaded", "inactive-queue", "storage-refused", "storage-interrupted", "storage-drift", "storage-released",
-         "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, *supervisor.HALTS)
+         "storage-master", "storage-intx", "storage-msi", *REJECTIONS, *HELD, supervisor.INHIBITED, *supervisor.HALTS)
 
 
 def prepare(folder, qemu, kernel, ovmf, case):
@@ -72,16 +72,25 @@ def trial(qemu, kernel, case):
                 shutil.copyfile(sata, other)
                 args.extend(["-drive", f"if=none,id=other,file={other},format=raw",
                              "-device", "ide-hd,drive=other,bus=ide.1"])
-        traced = case in REJECTIONS or case in HELD or case in supervisor.HALTS
+        tco = case in supervisor.TCO or case == supervisor.INHIBITED
+        if tco:
+            inhibited = "on" if case == supervisor.INHIBITED else "off"
+            args.extend(["-global", "ICH9-LPC.enable_tco=on", "-global", "ICH9-LPC.noreboot="+inhibited,
+                         "-action", "watchdog=poweroff"])
+        traced = tco or case in REJECTIONS or case in HELD or case in supervisor.HALTS
         if traced:
-            trace.enable(args, folder)
+            trace.enable(args, folder, tco)
         if case in supervisor.HALTS:
             flushed, _ = supervisor.HALTS[case]
             fallback = folder/"fallback"
             fallback.mkdir()
             boot = prepare(fallback, qemu, kernel, ovmf, "storage-recover-"+str(flushed))
             log, observed = supervisor.supervise(args, folder, case)
-            trace.verify(log, (folder/"trace").read_text(), case, observed)
+            events = (folder/"trace").read_text()
+            if tco:
+                events = trace.timer(log, events, False)
+                print("PASS two TCO expirations, no guest refresh, chipset poweroff")
+            trace.verify(log, events, "storage-halt-silent" if tco else case, observed)
             supervisor.disks(sata, usb, flushed)
             # Fresh CPU, RAM, firmware variables and boot disk. Keep the
             # original data drives without reseeding or repairing either.
@@ -102,6 +111,12 @@ def trial(qemu, kernel, case):
         log = p.stdout.decode(errors="replace").replace("\r", "")
         if traced:
             events = (folder/"trace").read_text()
+            if case == supervisor.INHIBITED:
+                supervisor.require(p.returncode == 33, "failed inhibited watchdog check")
+                trace.timer(log, events, True)
+                supervisor.disks(sata, usb, 0)
+                print("PASS SrvrOS VT-d guest", case, "refused before arming or DMA")
+                return
             trace.verify(log, events, case)
             if case == "storage-exclusive":
                 trace.challenge(log, events)

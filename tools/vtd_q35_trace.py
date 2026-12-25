@@ -1,7 +1,7 @@
 """Account for the disposable guest's QEMU control writes and translated traffic."""
 import re
 
-from vtd_q35_supervisor import PAGE, require
+from vtd_q35_supervisor import PAGE, ordered, require
 
 EVENTS = ("pci_cfg_write", "ioapic_mem_write", "vtd_reg_write", "vtd_inv_desc",
           "vtd_dmar_translate", "vtd_dmar_fault", "vtd_ir_remap_msi_req", "vtd_ir_remap_msi",
@@ -11,9 +11,10 @@ DEVICES = ("mch 00:00.0", "VGA 00:01.0", "virtio-blk-pci 00:05.0", "edu 00:06.0"
 DMA = re.compile(r"vtd_dmar_translate dev 00:(\w\w\.\d\d) iova (0x[0-9a-f]+) -> gpa (0x[0-9a-f]+) mask 0xfff")
 
 
-def enable(args, folder):
+def enable(args, folder, tco=False):
     events = folder/"events"
-    events.write_text("\n".join(EVENTS)+"\n")
+    names = EVENTS + (("tco_*", "watchdog_*") if tco else ())
+    events.write_text("\n".join(names)+"\n")
     args.extend(["-trace", f"events={events},file={folder/'trace'}"])
 
 
@@ -47,6 +48,50 @@ def addresses(log, names):
     return [int(x, 16) for x in found[0].groups()]
 
 
+def fence():
+    return [pci(i, 4, 0x402 if i in (3, 4, 5, 7) else 0x403) for i in range(9)]
+
+
+def timer(log, trace, inhibited):
+    """Validate QEMU 10.2 ICH9 observations before ordinary DMA verification."""
+    rows = trace.splitlines()
+    start = fence()[0]
+    require(rows.count(start) == 1, "ambiguous watchdog fence")
+    prefix = rows.index(start)
+    require(not any(r.startswith(("tco_", "watchdog_")) for r in rows[:prefix]), "prior watchdog use")
+    rows = rows[prefix:]
+    profile = [f"tco_io_read addr={a:#x} val={v:#x}" for a, v in ((8, 0), (4, 0), (6, 0), (18, 4))]
+    count = "tco_io_read addr=0x0 val="
+    initial = fence() + profile + [count+"0x0"]
+    if inhibited:
+        ordered(log, ["cold remapper verified twice", "TCO reboot inhibited, no arm or DMA grant", "result=pass"])
+        require(rows == initial and "vtd-guest: ICH9 TCO armed" not in log, "exposure with reboot inhibited")
+        return
+    ordered(log, ["cold remapper verified twice", "ICH9 TCO armed before handoff, no refresh",
+                  "adjacent root and IRTA", "storage phase 0", "distinct DMA payloads"])
+    reload = "tco_timer_reload ticks=4 (2400 ms)"
+    arm = initial + ["tco_io_write addr=0x0 val=0x4", reload, count+"0x3"] + profile
+    end = ["tco_timer_expired timeouts_no=0 no_reboot=0/0", reload,
+           "tco_timer_expired timeouts_no=1 no_reboot=0/0", "watchdog_perform_action action=2"]
+    require(rows[:len(arm)] == arm and rows[-4:] == end, "incorrect watchdog arm or poweroff")
+    body = rows[len(arm):-4]
+    # Before the first storage master and again before the final DMA
+    # request. Remove only these exact probes. Every other row is audited.
+    first = pci(7, 4, 0x406)
+    require(body.count(first) == 1, "missing first grant")
+    at = body.index(first)
+    previous = 3
+    for pos in (at-5, len(body)-9):
+        probe = body[pos:pos+5]
+        require(pos >= 0 and probe[:4] == profile and len(probe) == 5 and
+                probe[4] in [count+hex(i) for i in range(1, previous+1)], "missing or stale TCO countdown")
+        previous = int(probe[4][-1])
+    require(at < len(body)-9, "wrong watchdog probe order")
+    clean = body[:at-5]+body[at:-9]+body[-4:]
+    require(not any(r.startswith(("tco_", "watchdog_")) for r in clean), "extra watchdog activity")
+    return "\n".join(fence()+clean)
+
+
 def verify(log, trace, case, observed=None):
     # The initial write to the host bridge identifies the beginning of
     # the guest's nine-device stop sequence. Never resync after a mismatch.
@@ -54,7 +99,7 @@ def verify(log, trace, case, observed=None):
     first = pci(0, 4, 0x403)
     require(rows.count(first) == 1, "ambiguous PCI fence start")
     rows = rows[rows.index(first):]
-    expected = [pci(i, 4, 0x402 if i in (3, 4, 5, 7) else 0x403) for i in range(9)]
+    expected = fence()
     for i in range(2):
         expected += [pci(3+i, 0x44, 0xfee00010+32*i), pci(3+i, 0x48, 0), pci(3+i, 0x4c, 0)]
     old, = addresses(log, "predecessor")

@@ -126,3 +126,48 @@ class Recovery(unittest.TestCase):
         put(0x14000, 0x200003)
         with self.assertRaises(RuntimeError):
             monitor.tables(image, base, True)
+
+
+class ChipsetRecovery(unittest.TestCase):
+    def test_inhibited_never_grants_or_arms(self):
+        import vtd_q35_trace as trace
+        log = ("vtd-guest: cold remapper verified twice\n"
+               "vtd-guest: TCO reboot inhibited, no arm or DMA grant\n"
+               "vtd-guest: result=pass\n")
+        rows = [*trace.fence(), *self.profile(), "tco_io_read addr=0x0 val=0x0"]
+        trace.timer(log, "\n".join(rows), True)
+        for extra in ("tco_io_write addr=0x0 val=0x4", trace.pci(3, 4, 0x406), trace.reg(0x88, 64)):
+            with self.assertRaises(RuntimeError):
+                trace.timer(log, "\n".join(rows+[extra]), True)
+
+    @staticmethod
+    def profile():
+        return ["tco_io_read addr=0x8 val=0x0", "tco_io_read addr=0x4 val=0x0",
+                "tco_io_read addr=0x6 val=0x0", "tco_io_read addr=0x12 val=0x4"]
+
+    def test_require_both_expirations_and_single_arm(self):
+        import vtd_q35_trace as trace
+        messages = ["cold remapper verified twice", "ICH9 TCO armed before handoff, no refresh",
+                    "adjacent root and IRTA", "storage phase 0", "distinct DMA payloads"]
+        log = "".join("vtd-guest: "+message+"\n" for message in messages)
+        profile = self.profile()
+        reload = "tco_timer_reload ticks=4 (2400 ms)"
+        remaining = "tco_io_read addr=0x0 val="
+        trigger = "tco_io_write addr=0x0 val=0x4"
+        arm = [*trace.fence(), *profile, remaining+"0x0", trigger, reload, remaining+"0x3", *profile]
+        grant = trace.pci(7, 4, 0x406)
+        work = ["read", "write", *trace.msi(0)]
+        body = [*profile, remaining+"0x2", grant, *profile, remaining+"0x1", *work]
+        expiry = ["tco_timer_expired timeouts_no=0 no_reboot=0/0", reload,
+                  "tco_timer_expired timeouts_no=1 no_reboot=0/0", "watchdog_perform_action action=2"]
+        rows = arm+body+expiry
+        self.assertEqual(trace.timer(log, "\n".join(rows), False).splitlines(), trace.fence()+[grant]+work)
+        for pos in range(len(rows)+1):
+            with self.assertRaises(RuntimeError):
+                trace.timer(log, "\n".join(rows[:pos]+[trigger]+rows[pos:]), False)
+        events = "\n".join(rows)
+        for before, after in (("action=2", "action=0"), ("no_reboot=0/0", "no_reboot=1/1"),
+                              ("timeouts_no=0", "timeouts_no=1"), (remaining+"0x1", remaining+"0x3"),
+                              (remaining+"0x1", remaining+"0x0"), (trigger, ""), (reload, "")):
+            with self.assertRaises(RuntimeError):
+                trace.timer(log, events.replace(before, after), False)

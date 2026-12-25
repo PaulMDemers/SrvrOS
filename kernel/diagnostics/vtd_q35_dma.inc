@@ -349,7 +349,8 @@ static bool ring_doorbell(void *ctx,const struct dma_request *request) {
     r[0x80/8]=write ? DATA : request->iova;
     r[0x88/8]=write ? request->iova : DATA;
     r[0x90/8]=request->bytes;
-    if (write && p==dev && request->iova==OUTPUT+8 && scenario("srvros.vtd-test=storage-halt-silent")) {
+    if (write && p==dev && request->iova==OUTPUT+8 && (scenario("srvros.vtd-test=storage-halt-silent") ||
+            scenario("srvros.vtd-test=storage-tco-silent"))) {
         /* Last accepted request. Stop before even reading the reply or
          * reporting the pending transfer to the outside observer. */
         __asm__ volatile("cli; mfence":::"memory");
@@ -405,6 +406,7 @@ static void quarantine_transfer(void) {
 }
 
 #include "vtd_q35_cutoff.inc"
+#include "vtd_q35_tco.inc"
 
 static void run_domains(void) {
     CHECK(timer_reference_ready());
@@ -415,6 +417,7 @@ static void run_domains(void) {
         pci_write_config16(d,4,cmd);
         CHECK(pci_read_config16(d,4)==cmd);
     }
+    if (tco) arm_timer();
     bool tables=scenario("srvros.vtd-test=loaded");
     uint64_t prior=(tables || scenario("srvros.vtd-test=inactive-queue")) ? predecessor(tables) : 0;
     if (exclusive) exclusive_handoff();
@@ -435,8 +438,9 @@ static void run_domains(void) {
     setup_endpoint(1);
     if (storage) bind_storage();
     install();
+    if (tco) check_timer_live();
     if (storage) start_storage();
-    if (cutoff) {
+    if (cutoff || tco_lost) {
         struct dma_cutoff_ops io={&stop_key,block_dma,config_owned};
         CHECK(dma_cutoff_arm(&dev[0].domain,&stop_key,edu[0],&io));
     }
@@ -512,9 +516,20 @@ static bool sample(void *ctx,uint64_t address,uint32_t *value) {
 static void retire_first(void) {
     struct endpoint *p=dev;
     if (exclusive) {
+        if (tco) check_timer_live();
         issue(p,8,false);
         wait_complete(p,1);
         issue(p,8,true);
+        if (tco_lost) {
+            CHECK(p->in_flight && (p->bar[0x98/4]&1));
+            owner_lost=true;
+            CHECK(!dma_cutoff_trip(&stop_key) && stop_key.attempted &&
+                  !stop_key.blocked && !stop_key.fenced && blocks==1 && permits==1 &&
+                  dma_domain_state(&p->domain)==DMA_QUARANTINED &&
+                  pci_claim_state(&p->claim)==PCI_QUARANTINED && !dma_cutoff_trip(&stop_key));
+            console_write("vtd-guest: both DMA barriers unavailable, claim and ticket retained\n");
+            for (;;) __asm__ volatile("cli; pause":::"memory");
+        }
     }
     unsigned completions=exclusive ? 2 : 1;
     CHECK(dma_domain_seal(&p->domain) && dma_domain_state(&p->domain)==DMA_SEALED);
