@@ -6809,3 +6809,49 @@ return requires the complete successful path. After Ubuntu returns use
 `python3 -IB compare-linux.py --after` for a matching session. Preserve
 any failed collection and check installation with
 `python3 -IB check-installed.py`.
+
+#### 2026-12-25 · Native graphics provider survey completed
+
+Release `9a9ff8b93eca054d` from `6b63e9eaa` saved session
+`0006636ea12afb6c-00`. Boot, session and exit decoded identically.
+The relay passed its ordered client checks through provider lookup.
+The exported counts do not retain the agent identity or lookup branch,
+so they cannot establish who opened the passive record on the prior boot.
+
+Of 173 loaded EFI images, five were referenced. Numbers below are local
+to this boot. Both GOPs reported the inherited framebuffer at
+`0xb0000000` with space for the 2560 × 1600 display. Each output's
+QueryMode, SetMode and Blt addresses resolved to a single loaded image.
+
+| Interface | Image providing the methods | Management observed |
+| --- | --- | --- |
+| GOP 1, EFI console | 1 | One GET_PROTOCOL record, no managing open |
+| GOP 2 | 2 | Three records including a BY_DRIVER open by image 3 |
+
+Image 4 managed GPU PCI I/O at `00:02.0`. Image 5 managed audio PCI
+I/O at `00:1b.0`. No BY_DRIVER open was recorded at `00:03.0`.
+The two GOPs provide views of the same framebuffer. The observations
+do not establish a second buffer or which image controls scanout after
+EFI exits. This profile skipped device path routing and Apple EG2.
+All five firmware file IDs decoded as absent. The current fileId helper
+returns zeros for a null path, failed path parse or no recognized
+firmware file node. Before comparing against Air driver IDs, distinguish
+these outcomes with bounded path status reporting for the referenced
+images only. Keep paths, pointers and file names private.
+
+The observer released all 27 PCI I/O opens. The sole EFI-only address
+`00:16.1` had no BY_DRIVER open. Its ID read succeeded with `0xffffffff`
+and the class read was skipped. This resolves the prior read-error
+ambiguity without establishing an active device. All 26 kernel devices
+matched Ubuntu before and after the trial.
+
+Display and GGTT fingerprints matched. All 4,123 inspection mappings
+closed with zero uncertainty and zero grants. Both SSD samples retained
+running command and receive engines. Translation stayed off in both
+samples and Wi-Fi was fenced. The return checkpoint and guards passed.
+Ubuntu restarted with the one-shot clear. Home, recovery, Ubuntu loaders,
+the trial payload and 561 prior non-index workspace files verified.
+The workspace added only the three session logs and updated its index.
+See `result.json`, `comparison.json` and `return.json` under
+`hardware-macbookpro12-1/efi-borrow-12a1598f3`. No hardware ownership
+or display write permissions follow from this result.
