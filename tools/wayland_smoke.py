@@ -228,6 +228,8 @@ def main():
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/wlbridge /fat/bin/wlbad\n')
+                wait(b'wlcheck: output v1 and v4 SRV-1 1280x800 scale 1')
+                wait(b'wlcheck: owner-only runtime verified')
                 wait(b'wlcheck: rejected short stride')
                 wait(b'wayland: child reaped status=0')
                 wait(b'run: pid=')
@@ -373,6 +375,10 @@ def main():
                     wait(b'status=0 ')
                     exit_desktop()
                     check_retirements(output, expected=4)
+                    if any(warning in output for warning in (
+                            b'creating placeholder screen', b'QStandardPaths: wrong permissions',
+                            b'XDG_RUNTIME_DIR not set', b'QWaylandShmBuffer: failed')):
+                        raise RuntimeError('Invalid Qt output or runtime directory')
             except Exception:
                 if qmp and process.poll() is None:
                     shot('failure')
@@ -386,7 +392,7 @@ def main():
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
         if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):
-            raise RuntimeError('Leaked pool file')
+            raise RuntimeError('Leaked runtime directory or pool file')
         if args.save_demo:
             args.save_demo.mkdir()
             shutil.copyfile(tmp / 'pristine.exfat', args.save_demo / 'disk.exfat')

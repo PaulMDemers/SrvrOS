@@ -5,6 +5,13 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Wayland desktop experiment
 
+2026-12-24. Wayland output and runtime directories from OS `6f738500b`
+and ports `d2be59c1`. The disposable Q35 guest checked output versions
+1 and 4 at 1280×800, owner-only runtime permissions, keyboard input
+and clean client shutdown. The Linux Qt fixture observed a second mode
+at 1440×900 logical pixels and checked failed launches and safe cleanup.
+No physical display or storage testing. See the [bridge contract](../wayland.md#display-output).
+
 2026-12-24. Qt XKB integration from OS `60f256b42` and ports `28482b66`,
 with the tested ports tree merged in `d2be59c1` (SrvrPorts #42).
 Qt consumed the Wayland seat's US map through static libxkbcommon in a
