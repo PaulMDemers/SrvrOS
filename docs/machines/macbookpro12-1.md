@@ -7077,3 +7077,50 @@ and `python3 -IB compare-linux.py --after` in order. Preserve any
 incomplete collection and check the installed state with
 `python3 -IB check-installed.py`. Review the private driver, selected
 child and interface flags alongside the previous provider roles.
+
+#### 2026-12-25 · CoreEG2 client and active panel verified on the Pro
+
+Release `f2dc3892a15e3f4d` from `2996d19c5` completed session
+`00066370066171b2-00`. The three native logs agree. Removing only
+the new EG2 and panel observations gives the same decoded provider
+survey as `d3e0b7da884dba32`, including all five firmware file IDs.
+
+Broadwell EG2 managed PCI I/O at 00:02.0. Of eight private EG2 open
+records, exactly one was BY_DRIVER and six were BY_CHILD_CONTROLLER.
+None was exclusive. The driver's binding referenced the same loaded
+CoreEG2 image as all three methods of non-console GOP 2. GopConsole
+remained the driver client of that GOP.
+
+Both passes selected the first of six children in this boot's record
+order. Its three-node path extended the two-node GPU path and uniquely
+prefixed the four-node output matching the sole ConOut instance. The
+child advertised the connector and backlight protocols. The selected
+child record's agent handle **differed** from the private driver's
+binding handle. Different handles can refer to one image. This survey
+did not resolve the child agent's image or inspect connector clients.
+No handle index should be reused in a later boot.
+
+After return Ubuntu reported only eDP-1 connected and enabled, at
+00:02.0 with ACPI path `IGPU.DD1F` and first listed mode 2560×1600.
+Ubuntu's 76-byte ConOut contained the ACPI root, PCI 2.0 and two
+vendor messaging nodes. Its FNV-1a 64-bit hash including the end node
+was `a9167657801a6afb`, matching the [Air7,2 record](macbookair7-2-current.md).
+The EFI survey compared its own paths directly. It exported counts
+and match results only, so the hash comparison is between Ubuntu
+observations. These results establish the pre-exit route. They grant
+no authority to detach drivers, change mappings or flip buffers.
+
+Display and GGTT fingerprints matched across both boots and on both
+sides of the handoff. All 4,123 inspection windows closed, 27 PCI
+opens were released and grants stayed zero. The two SSD samples
+retained running engines, VT-d translation remained off and Wi-Fi
+stayed fenced. The 26-device Ubuntu and kernel inventories agreed.
+EFI alone still reported 00:16.1 with an all-ones ID. The return guards
+passed, the one-shot cleared, Ubuntu, Home and recovery verified and
+all 570 prior non-index USB files matched.
+
+Evidence is in `hardware-macbookpro12-1/efi-panel-2dd39b6a8`.
+Replay `python3 -IB compare-panel.py` against `panel-comparison.json`.
+Next resolve the selected child agent and the connector's BY_DRIVER
+client independently by binding and loaded image. Use existing open
+records only, keeping the panel and all drivers attached.
