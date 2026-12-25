@@ -5,6 +5,7 @@
 /* Private to the kernel DMA broker. A provider must keep its original
  * binding alive and retain exclusion on any uncertain completion. */
 struct dma_domain;
+bool pci_claim_pair(const struct pci_claim *,const struct pci_device *,const struct pci_device *);
 bool pci_claim_attach(struct pci_claim *, const struct dma_domain *);
 bool pci_claim_bound(const struct pci_claim *, const struct dma_domain *);
 /* MSI teardown and mapping removal are ordered in both directions. */

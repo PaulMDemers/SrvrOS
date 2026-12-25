@@ -1,0 +1,246 @@
+/* The PCI registry, I/O APIC holds, PMM, broker, STA queue path and
+ * translation builder are real. No PCI hardware or published remapper. */
+#include "dma_fixture.h"
+#include <srvros/vtd_legacy.h>
+#include <srvros/irq_handlers.h>
+#include "../kernel/diagnostics/pro112_rx.h"
+#define SRVROS_IOAPIC_HOST_TEST
+#include "../kernel/src/arch/x86_64/ioapic.c"
+
+void test_sta_post(const struct sta_bus *,struct sta_result *,const unsigned *);
+bool test_sta_close(uint8_t *,uint8_t *,uint8_t *);
+
+enum { BASE=0x1008000, DATA=0x4000000, TABLE=0x8000000, PAGES=16, SIZE=2048 };
+static uint32_t lines[256],regs[1024],addresses[256];
+static uint8_t heap[1024*1024] __attribute__((aligned(4096)));
+static uint64_t arena[PAGES*512] __attribute__((aligned(4096)));
+static struct vtd_requester target={0x200,1,0,0};
+static struct vtd_range maps[2];
+static struct vtd_layout layout={arena,TABLE,PAGES,39,&target,1,maps,2};
+static struct pci_claim claim;
+static struct ioapic_hold owner;
+static struct pro112_rx rx;
+static struct sta_result result;
+static unsigned mapped,starts,drains,unmaps;
+static const char *test;
+static unsigned peer_calls,peer_completions;
+static uint64_t peer_token;
+
+/* Fixture only. GSI 18 is active-low level on vector 41, handled by
+ * logical IRQ 9. The peer owns device acknowledgement and the generic
+ * dispatcher owns EOI. Neither number is a native vector assignment. */
+static bool peer_irq(void *context) {
+    assert(context==&owner && ioapic_hold_check(&owner) && (lines[0x34]&REMOTE_IRR));
+    assert(!irq_handler_remove(peer_token));
+    ++peer_calls;
+    return true;
+}
+static void peer_done(void *context) {
+    assert(context==&owner && !(lines[0x34]&REMOTE_IRR));
+    assert(++peer_completions==peer_calls);
+}
+static void deliver_peer(void) {
+    assert(irq_handlers_dispatch(9));
+    lines[0x34]&=~REMOTE_IRR; /* Simulate the LAPIC EOI broadcast. */
+    irq_handlers_complete(9);
+    irq_handlers_finish(9);
+}
+#define CASE(s) (!strcmp(test,s))
+
+uint32_t ioapic_test_read(uint8_t reg) { return lines[reg]; }
+void ioapic_test_write(uint8_t reg,uint32_t value) { (void)reg;(void)value;assert(0); }
+static unsigned read_card(unsigned off) { return pci_read_config32(devices,off); }
+static bool listen(void) { return true; }
+static bool delay(uint64_t us) { (void)us;return false; }
+static bool guard(void *ctx,uint16_t id) { return ctx==&layout && id==0x200; }
+static bool map(void *ctx,const struct dma_mapping *m) {
+    assert(ctx==&layout && mapped<2 && !starts);
+    assert(pmm_frames_have_tag(m->physical,m->bytes/4096,PMM_FRAME_DMA_PINNED));
+    maps[mapped++]=(struct vtd_range){0x200,*m};
+    return true;
+}
+static bool sync_mapping(void *ctx,const struct dma_mapping *m,bool device) {
+    assert(ctx==&layout && mapped==2 && (device?!starts:drains==1));
+    assert(m->physical==maps[m->direction==DMA_FROM_DEVICE].mapping.physical);
+    return true;
+}
+static uint64_t *child_table(uint64_t entry) {
+    unsigned long long pa=entry&~4095ull;
+    assert(pa>=TABLE && pa<TABLE+sizeof arena);
+    return arena+(pa-TABLE)/8;
+}
+static uint64_t leaf(unsigned long long address) {
+    uint64_t *ctx=child_table(arena[4]);
+    uint64_t *page=child_table(ctx[0]);
+    for (unsigned shift=39;shift>12;shift-=9) {
+        uint64_t entry=page[(address>>shift)&511];
+        if (!entry) return 0;
+        page=child_table(entry);
+    }
+    return page[(address>>12)&511];
+}
+static bool start(void *ctx) {
+    assert(ctx==&layout && !starts++ && mapped==2 && (read_card(4)&0xffff)==0x402);
+    assert(vtd_legacy_build(&layout));
+    for (unsigned i=0;i<512;i++) {
+        if (i!=4) assert(!arena[i]);
+        assert(!arena[512+i]); /* No remappable MSI. */
+    }
+    assert(leaf(BASE)==(maps[0].mapping.physical|1));
+    assert(!leaf(BASE-4096) && !leaf(BASE+4096) && !leaf(DATA-4096) && !leaf(DATA+128*4096));
+    for (unsigned i=0;i<128;i++) assert(leaf(DATA+4096*i)==((maps[1].mapping.physical+4096*i)|2));
+    uint32_t *ring=pmm_phys_to_virt(maps[0].mapping.physical);
+    for (unsigned i=0;i<256;i++) {
+        assert(!ring[4*i] && ring[4*i+1]==SIZE && ring[4*i+2]==DATA+SIZE*i &&
+               ring[4*i+3]==0x80000000 && !leaf(addresses[i]));
+    }
+    if (CASE("drift-start")) lines[0x34]^=1;
+    if (CASE("wrong-source")) devices[0].device_id^=1;
+    return !CASE("lost-start");
+}
+static bool drain(void *ctx) {
+    unsigned pending;
+    assert(ctx==&layout && !drains++ && (read_card(4)&0xffff)==0x402);
+    assert(dma_domain_pending(&rx.domain,&pending) && pending==2);
+    if (CASE("drift-drain")) lines[0x35]^=1u<<24;
+    return !CASE("lost-drain");
+}
+static bool unmap(void *ctx,const struct dma_mapping *m) {
+    assert(ctx==&layout && drains==1 && unmaps<2);
+    if (!unmaps) {
+        assert(m->direction==DMA_FROM_DEVICE);
+        const uint8_t *p=pmm_phys_to_virt(m->physical);
+        for (unsigned i=0;i<m->bytes;i++) assert(!p[i]);
+        assert(vtd_legacy_revoked(&layout,0x200) && !child_table(arena[4])[0]);
+    }
+    ++unmaps;
+    return !CASE("lost-unmap");
+}
+static bool detach(void *ctx) { return ctx==&layout && unmaps==2; }
+static void config(void) {
+    memory_setup();
+    volatile uint32_t *card=pci_ecam_config32(2,0,0,0),*port=pci_ecam_config32(0,28,2,0);
+    card[0]=0x43a014e4; card[1]=0x08100402; card[2]=0x02800003;
+    card[0x10/4]=0xa0600004;card[0x18/4]=0xa0400004;card[0x70/4]=0x18101000;
+    port[0x20/4]=0xa060a040;
+    card[0x2c/4]=0x0134106b; card[0x3c/4]=0x100; card[0x58/4]=0x806805; card[0x80/4]=0x18001000;
+    port[0]=0x8c148086; port[0x18/4]=0x20200; port[0x80/4]=0x9005;
+    const struct pci_device *pair[]={devices,devices+1};
+    assert(pci_claim_open(&claim,pair,2));
+    ioapic=lines;max_redirection_entry=23;
+    lines[0x34]=CASE("live") ? 0xa029 : 0x10000;
+    lines[0x36]=0x10000;
+    assert(ioapic_hold_gsi(&owner,CASE("wrong-gsi")?19:18,lines[0x34],0));
+    struct ioapic_hold copy=owner,second={0};
+    assert(!ioapic_hold_join(&second,&copy,18));
+    struct dma_provider io={&layout,guard,guard,map,sync_mapping,start,drain,unmap,detach,NULL};
+    struct pci_device alias=*devices;
+    assert(!pro112_rx_bind(&rx,&claim,&alias,devices+1,&owner,&io));
+    assert(!pro112_rx_bind(&rx,&claim,devices+1,devices,&owner,&io));
+    assert(pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io));
+    assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io));
+    if (CASE("rebind")) {
+        assert(pci_claim_release(&claim) && pci_claim_open(&claim,pair,2));
+    }
+    if (CASE("wrong-bar")) card[0x14/4]=1;
+    if (CASE("wrong-port")) port[0x20/4]^=0x100000;
+    if (CASE("wrong-board")) card[0x2c/4]^=1;
+    if (CASE("msi")) card[0x58/4]|=1u<<16;
+    if (CASE("intx")) card[1]&=~0x400;
+    uint32_t *ring=(void *)(heap+0x8000);
+    for (unsigned i=0;i<256;i++) {
+        ring[4*i+1]=SIZE;
+        addresses[i]=ring[4*i+2]=0x1010000+i*SIZE;
+        ring[4*i+3]=0x80000000;
+    }
+    if (CASE("address")) ring[1022]+=1;
+    if (CASE("high")) ring[1023]=0;
+    if (CASE("length")) ring[1021]++;
+    regs[0x220/4]=0x036c0851;regs[0x224/4]=0x8000;regs[0x228/4]=BASE;
+    regs[0x22c/4]=0x80000000;regs[0x230/4]=0x20008000;
+    result=(struct sta_result){.initial_base=BASE,.initial_index=0x8000,.requested=BASE+4096,
+        .staged=256,.active=256,.ring_valid=true,.rx_gate=4,.ring_heads=15,.tx_idle=15};
+}
+int main(int argc,char **argv) {
+    assert(argc==2);
+    test=argv[1]; config();
+    struct sta_bus ops={.regs=(volatile uint8_t *)regs,.pool=heap,.capacity=sizeof heap,.physical=0x1000000,
+        .base=0xa0600000,.ram_base=0xa0400000,.single_batch=true,.read=read_card,.delay=delay,.batch=&rx.batch,.before_listen=listen};
+    struct sta_revision captured={.vendor=0x14e4,.device=0x43a0,.board=0x134,.board_vendor=0x106b,
+        .boardrev=0x2420,.chip=0x4360,.chiprev=3,.core=42,.phy=11,.phyrev=1,.radio=0x42069000,.bus=1};
+    assert(pro112_rx_revision(&captured));
+    result.rev=captured;
+    if (CASE("wrong-revision")) result.rev.boardrev=0x2205;
+    ops.single_batch=false;
+    assert(!pro112_rx_admit(&ops));
+    ops.single_batch=true;
+    bool admitted=pro112_rx_admit(&ops);
+    assert(!pro112_rx_admit(&ops));
+    if (CASE("wrong-gsi") || CASE("wrong-bar") || CASE("wrong-port") ||
+        CASE("wrong-board") || CASE("msi") || CASE("intx") || CASE("rebind")) {
+        assert(!admitted && !mapped && !starts && !rx.attempted);
+        assert(pci_claim_state(&claim)==(CASE("rebind")?PCI_CLAIMED:PCI_QUARANTINED));
+        return 0;
+    }
+    assert(admitted && pro112_rx_check(&ops));
+    if (CASE("shifted-heap")) ops.pool+=4096;
+    if (CASE("stale-hold")) {
+        assert(ioapic_hold_release(&owner) && ioapic_hold_gsi(&owner,18,0x10000,0));
+    }
+    test_sta_post(&ops,&result,addresses);
+    if (CASE("wrong-revision") || CASE("address") || CASE("high") || CASE("length") || CASE("drift-start") || CASE("lost-start") ||
+        CASE("wrong-source") || CASE("shifted-heap") || CASE("stale-hold")) {
+        assert(!result.mastered && !result.published && regs[0x224/4]==0x8000 && !(read_card(4)&4));
+        assert(pci_claim_state(&claim)==PCI_QUARANTINED);
+        assert(!unmaps && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==(mapped?129:0));
+        return 0;
+    }
+    assert(result.mastered && result.published && regs[0x224/4]==BASE+4096 && (read_card(4)&0xffff)==0x406);
+    unsigned count;
+    assert(dma_domain_state(&rx.domain)==DMA_SEALED && dma_domain_pending(&rx.domain,&count) && count==2);
+    assert(!dma_sync_for_cpu(&rx.domain,&rx.data) && !pro112_rx_release_input(&rx));
+    assert(!ioapic_mask_gsi(18,true) && !ioapic_prepare_gsi(18,41,true,true));
+    assert(!rx.batch.post(&rx,&ops,&result,addresses));
+    uint8_t *bytes=pmm_phys_to_virt(maps[1].mapping.physical);
+    bytes[0]=31; bytes[2*SIZE-1]=19; bytes[2*SIZE]=37;
+    result.completed=2; result.rx_after=0x20008020;
+    regs[0x230/4]=CASE("stuck")?0x10008020:0x8020;
+    if (CASE("live")) {
+        peer_token=irq_handler_register_observed(9,peer_irq,peer_done,&owner);
+        assert(peer_token);
+        lines[0x34]|=REMOTE_IRR;
+        deliver_peer();
+        assert(peer_completions==1 && ioapic_hold_check(&rx.input));
+        lines[0x34]|=REMOTE_IRR;
+    }
+    if (CASE("drift")) {
+        lines[0x34]^=1; assert(!ioapic_hold_check(&owner)); lines[0x34]^=1;
+    }
+    if (CASE("bad-count")) result.completed=3;
+    if (CASE("poll-loss")) {
+        lines[0x34]^=1;
+        assert(!pro112_rx_check(&ops));
+        lines[0x34]^=1;
+    }
+    uint8_t first,last,unused;
+    bool ok=test_sta_close(&first,&last,&unused);
+    assert(!(heap[0x10000] || heap[0x10fff]));
+    if (CASE("masked") || CASE("live")) {
+        assert(ok && first==31 && last==19 && !unused && result.fenced && result.filter_restored);
+        assert(rx.retired && unmaps==2 && !pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
+        if (CASE("live")) {
+            assert(!pro112_rx_release_input(&rx));
+            deliver_peer();
+            assert(peer_completions==2 && irq_handler_remove(peer_token));
+        }
+        assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
+        assert(!ioapic_mask_gsi(18,true) && ioapic_hold_release(&owner));
+        assert(pci_claim_release(&claim));
+    } else {
+        assert(!ok && !pro112_rx_release_input(&rx) && !pci_claim_release(&claim));
+        assert(pci_claim_state(&claim)==PCI_QUARANTINED && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+        assert(!first && !last && !unused && unmaps==(unsigned)CASE("lost-unmap"));
+        assert((read_card(4)&0xffff)==((CASE("drift") || CASE("poll-loss"))?0x406:0x402));
+        assert(!ioapic_mask_gsi(18,true));
+    }
+}

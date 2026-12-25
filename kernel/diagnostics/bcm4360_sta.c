@@ -3,6 +3,12 @@
  * leave this synchronous owner. No Linux module or Linux runtime is loaded. */
 #include "bcm4360_sta.h"
 #include <stdarg.h>
+#ifdef SRVROS_PRO112_RX
+#if defined(SRVROS_PRO112_OWNER) || defined(SRVROS_PRO112_ATTACH_MODEL)
+#error The Pro receive transport must be a separate build
+#endif
+#include "pro112_rx.h"
+#endif
 #ifdef SRVROS_PRO112_OWNER
 #include "pro112_owner.h"
 #ifdef SRVROS_PRO112_ATTACH_MODEL
@@ -35,6 +41,7 @@ _Static_assert(sizeof(struct sta_revision)==68,"WLC_GET_REVINFO ABI");
 
 static const struct sta_bus *bus;
 static struct sta_result *result;
+static bool sta_rx_enabled(const struct sta_bus *ops) { return ops->master || ops->batch; }
 static unsigned used,window;
 static void *controller;
 static bool starting,stopping,servicing,firing;
@@ -324,7 +331,7 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write,unsigned value) {
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
-    if(write && bus->master && !result->attempted && window==0x18001000 &&
+    if(write && sta_rx_enabled(bus) && !result->attempted && window==0x18001000 &&
        offset>=0x260 && offset<0x380 &&
        (offset&63)>=32 && (offset&63)<56)
         result->aux_writes|=1u<<((offset-0x220)/64);
@@ -895,10 +902,14 @@ void osl_os_close_image(void *image) {}
 bool sta_matches(uint16_t vendor,uint16_t device) {
     return vendor==0x14e4 && device==0x43a0 && wlc_chipmatch(vendor,device);
 }
-static bool matched_air(const struct sta_revision *r) {
+static bool matched_board(const struct sta_revision *r) {
+#ifdef SRVROS_PRO112_RX
+    return pro112_rx_revision(r);
+#else
     return r->vendor==0x14e4 && r->device==0x43a0 && r->chip==0x4360 && r->bus==PCI &&
         r->chiprev==3 && r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000 &&
         r->board==0x117 && r->boardrev==0x2205;
+#endif
 }
 
 /* The first producer wrap proposes a power-of-two ring size. Accept it
@@ -1159,7 +1170,7 @@ static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value) 
     if(!result->held) {
         result->initial_base=low;
         result->initial_index=index;
-        if(bus->master)sample_secondary(d,true);
+        if(sta_rx_enabled(bus))sample_secondary(d,true);
     }
     result->held++;
     result->requested=value;
@@ -1535,6 +1546,9 @@ static bool replenish(volatile uint32_t *d) {
 /* No vendor callback here. Also used when the watchdog abandons live
  * processing, before any PCI window restoration or pool retirement. */
 static bool close_receive(void) {
+#ifdef SRVROS_PRO112_RX
+    if(!pro112_rx_check(bus))return false;
+#endif
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
     if(r->mastered && bus->read(0x80)==0x18001000 && (bus->read(4)&0x406)==0x406) {
@@ -1548,7 +1562,7 @@ static bool close_receive(void) {
         }
         r->rx_error|=d[0x234/4]&0xf0000000;
     }
-    r->fenced=bus->master(false);
+    r->fenced=bus->batch ? bus->batch->finish(bus->batch->ctx,r,saved_rx) : bus->master(false);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return r->fenced && (!r->mastered || r->stopped) && restore_filter(d);
 }
@@ -1583,6 +1597,21 @@ static bool connect_turn(volatile uint32_t *d) {
 
 #include "bcm4360_scan.inc"
 
+static void post_receive(volatile uint32_t *d) {
+    struct sta_result *r=result;
+    r->attempted=true;
+    r->mastered=bus->batch ? bus->batch->post(bus->batch->ctx,bus,r,posted_rx) : bus->master(true);
+    if(r->mastered) {
+        if(!bus->batch) {
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            d[0x224/4]=r->requested;
+        }
+        r->rx_tail=d[0x224/4];
+        r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
+        r->live_tail=r->rx_tail;
+    }
+}
+
 static void receive_batch(void *iface) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
@@ -1607,7 +1636,14 @@ static void receive_batch(void *iface) {
     if(r->refused || r->timed_out)return;
     /* Refuse before touching the MAC filter, while normal teardown is
      * still possible. The owner checks status again at the DMA grant. */
+#ifdef SRVROS_PRO112_RX
+    if(!pro112_rx_check(bus) || !bus->before_listen() || !pro112_rx_check(bus)) {
+        refuse(BAD_QUEUE,0x220);
+        __builtin_longjmp(escape,1);
+    }
+#else
     if(bus->before_listen && !bus->before_listen())return;
+#endif
     r->rx_gate=4;
     step(21,bus->scan?"Starting passive network discovery":"Listening for beacons and servicing the live queue");
     r->mac_before=d[MAC_CTL];
@@ -1625,14 +1661,8 @@ static void receive_batch(void *iface) {
     }
     unsigned tsf=d[TSF_LOW];
     uint64_t live_start=bus->now();
-    r->attempted=true;
-    r->mastered=bus->master(true);
+    post_receive(d);
     if(r->mastered) {
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        d[0x224/4]=r->requested;
-        r->rx_tail=d[0x224/4];
-        r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
-        r->live_tail=r->rx_tail;
         struct sta_scan *scan=bus->scan;
         if(scan && r->published) {
             r->refill_target=r->requested;
@@ -1644,6 +1674,12 @@ static void receive_batch(void *iface) {
         uint64_t resumed=live_start,last_timer=live_start,last_query=live_start;
         unsigned idle_polls=0;
         for(unsigned i=0;r->published && !r->refused && i<360000 && (scan || idle_polls<8000);i++) {
+#ifdef SRVROS_PRO112_RX
+            if(!pro112_rx_check(bus)) {
+                refuse(BAD_QUEUE,0x220);
+                __builtin_longjmp(escape,1);
+            }
+#endif
             if(bus->single_batch && bus->now()-live_start>=1000000u)break;
             uint64_t now=desktop?bus->now():0;
             bool query=scan && (desktop?(!i || now-last_query>=25600):!(i&255));
@@ -1729,6 +1765,7 @@ static void receive_batch(void *iface) {
         if(bus->probe && bus->probe->consumed && bus->probe->gate==6 && r->stopped)
             inspect_responses();
     }
+    if(bus->batch)for(unsigned i=0;i<SAMPLE_LIMIT;i++)samples[i]=saved_rx[i];
     if(r->stopped && r->completed && !r->rx_error && (r->rx_after>>28)<=2) {
         for(unsigned i=0;i<r->completed && i<SAMPLE_LIMIT;i++) {
             unsigned n=*(const volatile uint16_t *)samples[i];
@@ -1768,7 +1805,7 @@ static void prepare_radio(void *wl,void *core,void *iface) {
             unsigned ch=channels[i];
             if(ch && ch<197)bus->scan->allowed[ch]=true;
         }
-    } else if(bus->master && !result->refused) {
+    } else if(sta_rx_enabled(bus) && !result->refused) {
         for(unsigned i=1;i<=result->channels;i++)if(channels[i]==161) {
             unsigned channel=161;
             result->tune_error=wlc_ioctl(core,SET_CHANNEL,&channel,sizeof channel,iface);
@@ -1806,13 +1843,13 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         step(10,"Checking radio power");
         if(!wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface))result->powered=!radio;
         result->radio=radio;
-        if(bus->master) {
+        if(sta_rx_enabled(bus)) {
             unsigned tune[3]={0};
             if(!wlc_ioctl(core,GET_CHANNEL,tune,sizeof tune,iface))result->channel=tune[0];
         }
         step(11,"Verifying receive buffers");
         inspect_rings();
-        if(bus->master && connect_turn(NULL))receive_batch(iface);
+        if(sta_rx_enabled(bus) && connect_turn(NULL))receive_batch(iface);
     }
     step(12,"Stopping the radio");
     wl_intrsoff(wl);
@@ -1823,10 +1860,16 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
 #ifdef SRVROS_PRO112_ATTACH_MODEL
     if(prepare || !ops || ops->master || !model_authorized(ops))return false;
 #endif
+#ifndef SRVROS_PRO112_RX
+    if(ops && ops->batch)return false;
+#endif
     if(bus || !ops || !out || !ops->regs || !ops->ram || !ops->pool || !ops->physical ||
        !ops->capacity || ops->capacity>UINT32_MAX-ops->physical ||
        ((ops->physical|(uintptr_t)ops->pool)&4095) || !ops->read || !ops->write ||
        !ops->now || !ops->delay || !sta_matches(0x14e4,0x43a0))return false;
+#ifdef SRVROS_PRO112_RX
+    if(!prepare || !pro112_rx_admit(ops))return false;
+#endif
     *out=(struct sta_result){0};
     bus=ops;result=out;packets=used=0;held_buffer=NULL;
     data_buffer=returned_data=NULL;
@@ -1867,7 +1910,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         step(3,"Checking board and radio revisions");
         void *iface=wlc_wlcif_get_by_index(core,0);
         out->queried=iface && !wlc_ioctl(core,GET_REVINFO,&out->rev,sizeof(out->rev),iface);
-        if(prepare && out->queried && !out->error && !out->refused && matched_air(&out->rev))
+        if(prepare && out->queried && !out->error && !out->refused && matched_board(&out->rev))
             prepare_radio(&unit,core,iface);
         step(13,"Detaching the driver");
 #ifdef SRVROS_PRO112_ATTACH_MODEL
@@ -1892,9 +1935,9 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
          * classify the revision separately after retiring the fixture. */
         out->attached && out->detach_returned && !out->timed_out &&
 #else
-        matched_air(&out->rev) &&
+        matched_board(&out->rev) &&
 #endif
-        (!prepare || !ops->master || out->received) &&
+        (!prepare || !sta_rx_enabled(ops) || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
 #ifdef SRVROS_PRO112_OWNER

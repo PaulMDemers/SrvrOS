@@ -8290,7 +8290,26 @@ test-pro112-peerhold: build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-
 build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
-test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
+# Private receive transport. Compile the freestanding object, but never
+# include it in the boot path or grant a physical device to these tests.
+.PHONY: test-pro112-rx
+PRO112_RX_CASES := masked live shifted-heap stale-hold poll-loss wrong-revision wrong-gsi wrong-board wrong-bar wrong-port \
+                   msi intx rebind address high length drift-start lost-start wrong-source drift drift-drain lost-drain lost-unmap stuck bad-count
+PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c kernel/src/arch/x86_64/vtd_legacy.c
+build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
+-include build/pro112-rx/pro112_rx.d build/pro112-rx/bcm4360_sta.d
+build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(DMA_TEST_FLAGS) -Wno-unused-parameter -DSRVROS_IRQ_HANDLERS_HOST_TEST -DSRVROS_PRO112_RX $(PRO112_RX_SRC) -Wl,--gc-sections -o $@
+build/pro112-rx/transport.o: build/pro112-rx/pro112_rx.o build/pro112-rx/bcm4360_sta.o
+	$(LD) -m elf_x86_64 -r $^ -o $@
+test-pro112-rx: build/tests/pro112-rx$(HOST_EXE) build/pro112-rx/transport.o
+	@set -e; for t in $(PRO112_RX_CASES); do $< $$t || { echo "failed $$t"; exit 1; }; done
+	@echo "PASS $(words $(PRO112_RX_CASES)) Pro BCM4360 translated RX and shared GSI cases"
+
+test-pro112-isolation: build/tests/pro112-isolation$(HOST_EXE) build/tests/pro112-route-hold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE) test-pro112-rx
 	$<
 	build/tests/pro112-route-hold$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_route_hold.py

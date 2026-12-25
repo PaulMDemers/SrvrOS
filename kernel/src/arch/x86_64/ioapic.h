@@ -25,6 +25,9 @@ bool ioapic_restore_masked_gsi(uint32_t gsi, uint32_t low, uint32_t high);
  * A changed route permanently retains exclusion for this boot. */
 struct ioapic_hold { uint64_t generation; };
 bool ioapic_hold_gsi(struct ioapic_hold *, uint32_t gsi, uint32_t low, uint32_t high);
+/* Join an existing owner's exact GSI without acquiring a newly sampled
+ * route after drift. Neither handle can release the other's exclusion. */
+bool ioapic_hold_join(struct ioapic_hold *,const struct ioapic_hold *owner,uint32_t gsi);
 bool ioapic_hold_check(const struct ioapic_hold *);
 bool ioapic_hold_release(struct ioapic_hold *);
 

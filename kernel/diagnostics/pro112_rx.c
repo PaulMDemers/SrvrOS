@@ -1,0 +1,243 @@
+#include "pro112_rx.h"
+#include "pro112_admission.h"
+#include "../src/pci_claim_internal.h"
+
+/* One producer update covers both ranges. No refill, TX or access to
+ * the STA allocator. Only the low DMA address becomes an IOVA. The high
+ * D11 word still requires independent validation on the physical bridge. */
+enum { SOURCE=0x200, INPUT=18, PAGE=4096, PACKETS=256, SLOT=2048,
+       BYTES=PACKETS*SLOT, DATA=0x4000000, HIGH=0x80000000 };
+_Static_assert(PACKETS*16==PAGE,"one descriptor page");
+
+static bool retain(struct pro112_rx *p) {
+    dma_domain_quarantine(&p->domain);
+    if (p->claim->generation==p->claim_epoch) pci_claim_quarantine(p->claim);
+    return false;
+}
+
+static bool profile(const struct pro112_rx *p) {
+    const struct pci_device *c=p->card,*b=p->port;
+    if (p->bus->batch!=&p->batch || p->bus->pool!=p->pool || p->bus->capacity!=p->capacity ||
+        p->bus->physical!=p->pool_base || (volatile uint32_t *)p->bus->regs!=p->regs ||
+        p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
+        !pci_claim_pair(p->claim,c,b) || c->bus!=2 || c->device || c->function ||
+        b->bus || b->device!=28 || b->function!=2) return false;
+    if (c->vendor_id!=0x14e4 || c->device_id!=0x43a0 ||
+        b->vendor_id!=0x8086 || b->device_id!=0x8c14) return false;
+    unsigned command=pci_read_config16(c,4);
+    return (command==0x402 || command==0x406) && (p->switching || !!(command&4)==p->master) &&
+        pci_read_config32(c,0)==0x43a014e4 && pci_read_config32(c,8)==0x02800003 &&
+        pci_read_config32(c,0x10)==0xa0600004 && !pci_read_config32(c,0x14) &&
+        pci_read_config32(c,0x18)==0xa0400004 && !pci_read_config32(c,0x1c) &&
+        pci_read_config32(c,0x2c)==0x0134106b && pci_read_config32(c,0x3c)==0x100 &&
+        pci_read_config32(c,0x58)==0x806805 && pci_read_config32(c,0x70)==0x18101000 &&
+        pci_read_config32(c,0x80)==0x18001000 &&
+        pci_read_config32(b,0)==0x8c148086 && pci_read_config32(b,0x18)==0x20200 &&
+        pci_read_config32(b,0x20)==0xa060a040 && pci_read_config32(b,0x80)==0x9005;
+}
+
+static bool guard(void *ctx,uint16_t id) {
+    struct pro112_rx *p=ctx;
+    return id==SOURCE && ioapic_hold_check(p->owner) && ioapic_hold_check(&p->input) &&
+        profile(p) && p->platform.guard(p->platform.ctx,id) && profile(p) &&
+        ioapic_hold_check(&p->input) && ioapic_hold_check(p->owner);
+}
+
+static bool attach(void *ctx,uint16_t id) {
+    struct pro112_rx *p=ctx;
+    return id==SOURCE && p->platform.attach(p->platform.ctx,id);
+}
+static bool map(void *ctx,const struct dma_mapping *m) {
+    struct pro112_rx *p=ctx;
+    return ((m->iova==p->base && m->bytes==PAGE && m->direction==DMA_TO_DEVICE) ||
+            (m->iova==DATA && m->bytes==BYTES && m->direction==DMA_FROM_DEVICE)) &&
+        p->platform.map(p->platform.ctx,m);
+}
+static bool sync_buffer(void *ctx,const struct dma_mapping *m,bool device) {
+    struct pro112_rx *p=ctx;
+    return p->platform.sync(p->platform.ctx,m,device);
+}
+static bool unmap(void *ctx,const struct dma_mapping *m) {
+    struct pro112_rx *p=ctx;
+    return p->platform.unmap(p->platform.ctx,m);
+}
+static bool detach(void *ctx) {
+    struct pro112_rx *p=ctx;
+    return p->platform.detach(p->platform.ctx);
+}
+static bool change_master(struct pro112_rx *p,bool enable) {
+    p->switching=true;
+    bool ok=dma_provider_master(&p->domain,p->card,enable);
+    p->switching=false;
+    if (ok) p->master=enable;
+    return ok;
+}
+static bool idle(const struct pro112_rx *p) {
+    volatile uint32_t *q=p->regs+0x220/4;
+    return q[0]==0x036c0851 && q[1]==(p->base&0xffff) && q[2]==p->base &&
+           q[3]==HIGH && q[4]==(0x20000000|(p->base&0xffff)) && !(q[5]&0xf0000000);
+}
+static bool start(void *ctx) {
+    struct pro112_rx *p=ctx;
+    return p->platform.start(p->platform.ctx) && guard(p,SOURCE) &&
+        idle(p) && change_master(p,true);
+}
+static bool drain(void *ctx) {
+    struct pro112_rx *p=ctx;
+    /* Revoke the grant even if the reader did not acknowledge stop.
+     * Never convert a posted count or a Command readback into a return. */
+    if (!change_master(p,false) || !p->posted || !p->result->stopped ||
+        (p->regs[0x220/4]&1) || (p->regs[0x230/4]&0xf0000000) ||
+        !p->platform.drain(p->platform.ctx) || !guard(p,SOURCE)) return false;
+    return dma_complete(&p->domain,p->data_ticket) && dma_complete(&p->domain,p->ring_ticket);
+}
+
+static bool transition(struct pro112_rx *p,bool enable) {
+#ifndef SRVROS_DMA_HOST_TEST
+    uint64_t flags;
+    __asm__ volatile("pushfq;popq %0;cli":"=r"(flags)::"memory");
+#endif
+    bool ok=enable ? dma_domain_start(&p->domain) : dma_domain_drain(&p->domain);
+#ifndef SRVROS_DMA_HOST_TEST
+    if (flags&(1u<<9)) __asm__ volatile("sti":::"memory");
+#endif
+    return ok;
+}
+
+static bool reserve_ring(void *ctx,const struct dma_request *r) {
+    struct pro112_rx *p=ctx;
+    if (p->ring_ticket || r->iova!=p->base || r->bytes!=PAGE || r->direction!=DMA_TO_DEVICE)
+        return false;
+    p->ring_ticket=r->ticket;
+    return true;
+}
+static bool publish(void *ctx,const struct dma_request *r) {
+    struct pro112_rx *p=ctx;
+    unsigned n;
+    if (!p->ring_ticket || p->data_ticket || r->iova!=DATA || r->bytes!=BYTES ||
+        r->direction!=DMA_FROM_DEVICE || !dma_domain_pending(&p->domain,&n) || n!=2 ||
+        !dma_domain_seal(&p->domain) || !guard(p,SOURCE) || !idle(p)) return false;
+    p->data_ticket=r->ticket;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    p->regs[0x224/4]=p->base+PAGE;
+    unsigned tail=p->regs[0x224/4];
+    p->posted=tail==p->base+PAGE || tail==((p->base+PAGE)&0xffff);
+    return p->posted;
+}
+
+static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,const unsigned *addresses) {
+    struct pro112_rx *p=ctx;
+    if (p->attempted) return false;
+    p->attempted=true;
+    if (!p->admitted || bus!=p->bus || !r || !pro112_rx_revision(&r->rev) || !addresses ||
+        bus->batch!=&p->batch || !bus->single_batch || bus->master ||
+        !bus->regs || (((uintptr_t)bus->regs|(uintptr_t)bus->pool|bus->physical)&3) ||
+        bus->base!=0xa0600000 || bus->ram_base!=0xa0400000 ||
+        !bus->pool || bus->capacity<PAGE || bus->capacity>UINT32_MAX-bus->physical ||
+        !r->attempted || r->mastered || r->refused || r->timed_out || r->rx_gate!=4 ||
+        !r->ring_valid || r->staged!=PACKETS || r->active!=PACKETS || r->tx_maps ||
+        r->aux_holes || r->ring_heads!=15 || r->tx_idle!=15 ||
+        (r->initial_base&(PAGE-1)) || r->initial_base<bus->physical ||
+        r->initial_base-bus->physical>bus->capacity-PAGE || r->initial_base>=DATA ||
+        r->requested!=r->initial_base+PAGE || r->initial_index!=(r->initial_base&0xffff) ||
+        p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
+        !guard(p,SOURCE)) return retain(p);
+    p->base=r->initial_base;
+    p->result=r;
+    const struct dma_provider io={p,guard,attach,map,sync_buffer,start,drain,unmap,detach,NULL};
+    if (!dma_domain_open(&p->domain,p->claim,&io,32) ||
+        !dma_alloc_buffer(&p->domain,&p->ring,p->base,PAGE,DMA_TO_DEVICE) ||
+        !dma_alloc_buffer(&p->domain,&p->data,DATA,BYTES,DMA_FROM_DEVICE)) return retain(p);
+    uint32_t *out=dma_cpu_address(&p->domain,&p->ring);
+    if (!out) return retain(p);
+    const uint32_t *in=(const void *)(bus->pool+(p->base-bus->physical));
+    for (unsigned i=0;i<PACKETS;i++,in+=4,out+=4) {
+        if (in[0] || in[1]!=SLOT || in[2]!=addresses[i] || in[3]!=HIGH ||
+            in[2]<bus->physical || in[2]-bus->physical>bus->capacity-SLOT) return retain(p);
+        out[0]=0; out[1]=SLOT; out[2]=DATA+i*SLOT; out[3]=HIGH;
+    }
+    if (!dma_sync_for_device(&p->domain,&p->ring) || !dma_sync_for_device(&p->domain,&p->data) ||
+        !transition(p,true) ||
+        !dma_submit(&p->domain,&p->ring,0,PAGE,DMA_TO_DEVICE,reserve_ring,p) ||
+        !dma_submit(&p->domain,&p->data,0,BYTES,DMA_FROM_DEVICE,publish,p)) return retain(p);
+    return true;
+}
+
+static bool finish(void *ctx,const struct sta_result *r,uint8_t samples[8][2048]) {
+    struct pro112_rx *p=ctx;
+    if (p->retired) return false;
+    if (!r || r!=p->result || !p->posted || !transition(p,false) ||
+        !r->published || r->rx_error || r->completed>PACKETS ||
+        (r->completed && ((r->rx_after>>28)>2 ||
+         ((r->rx_after-r->initial_index)&0xffff)!=r->completed*16)) ||
+        !dma_sync_for_cpu(&p->domain,&p->ring) || !dma_sync_for_cpu(&p->domain,&p->data))
+        return retain(p);
+    uint8_t *bytes=dma_cpu_address(&p->domain,&p->data);
+    if (!bytes || !samples) return retain(p);
+    for (unsigned i=0;i<r->completed && i<8;i++)
+        for (unsigned j=0;j<SLOT;j++) samples[i][j]=bytes[i*SLOT+j];
+    /* Scrub packet storage while still CPU-owned, before PMM retirement. */
+    volatile uint8_t *scrub=(volatile uint8_t *)bytes;
+    for (unsigned i=0;i<BYTES;i++) scrub[i]=0;
+    if (!dma_unmap_buffer(&p->domain,&p->data) || !dma_unmap_buffer(&p->domain,&p->ring) ||
+        !dma_domain_close(&p->domain)) {
+        for (unsigned i=0;i<8;i++)
+            for (unsigned j=0;j<SLOT;j++) samples[i][j]=0;
+        return retain(p);
+    }
+    p->retired=true;
+    return true;
+}
+
+/* Match the captured Ubuntu query, separately from Air and the R11
+ * shadow product. This observation alone cannot authorize attachment. */
+bool pro112_rx_revision(const struct sta_revision *r) {
+    return pro112_classify_revision(r)==PRO112_PCI_ID && r->boardrev==0x2420 &&
+        r->phy==11 && r->phyrev==1 && !r->analog && !r->nvram && r->radio==0x42069000;
+}
+
+bool pro112_rx_admit(const struct sta_bus *bus) {
+    if (!bus || !bus->batch || !bus->batch->ctx || bus->batch->post!=post ||
+        bus->batch->finish!=finish || !bus->single_batch || !bus->before_listen ||
+        bus->master || bus->scan || bus->focused || bus->hold || bus->probe || bus->link ||
+        bus->proof || bus->personal || bus->discovery_only || bus->beacon || bus->target ||
+        bus->scan_turn || bus->connect_turn || bus->prepare_peer || bus->join ||
+        bus->base!=0xa0600000 || bus->ram_base!=0xa0400000) return false;
+    struct pro112_rx *p=bus->batch->ctx;
+    if (bus->batch!=&p->batch || p->admitted || p->attempted) return false;
+    p->bus=bus;
+    p->pool=bus->pool;
+    p->pool_base=bus->physical;
+    p->capacity=bus->capacity;
+    p->regs=(volatile uint32_t *)bus->regs;
+    p->admitted=true;
+    if (p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
+        !ioapic_hold_join(&p->input,p->owner,INPUT) || !guard(p,SOURCE)) return retain(p);
+    return true;
+}
+
+/* Check again before touching an active queue, including on timeout.
+ * Losing ownership forbids further MMIO even if Command is still set. */
+bool pro112_rx_check(const struct sta_bus *bus) {
+    if (!bus || !bus->batch || !bus->batch->ctx || bus->batch->post!=post) return false;
+    struct pro112_rx *p=bus->batch->ctx;
+    if (!p->admitted || p->bus!=bus || p->retired) return false;
+    if (!guard(p,SOURCE)) return retain(p);
+    return true;
+}
+
+bool pro112_rx_release_input(struct pro112_rx *p) {
+    return p && p->retired && ioapic_hold_release(&p->input);
+}
+
+bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci_device *card,
+                    const struct pci_device *port,const struct ioapic_hold *owner,const struct dma_provider *io) {
+    if (!p || p->batch.ctx || !owner || !io || !io->ctx || !io->guard || !io->attach || !io->map ||
+        !io->sync || !io->start || !io->drain || !io->unmap || !io->detach ||
+        !pci_claim_pair(claim,card,port) || pci_claim_state(claim)!=PCI_CLAIMED) return false;
+    p->claim_epoch=claim->generation;
+    p->input_epoch=owner->generation;
+    p->claim=claim; p->card=card; p->port=port; p->owner=owner; p->platform=*io;
+    p->batch=(struct sta_batch){p,post,finish};
+    return true;
+}

@@ -132,6 +132,14 @@ static inline unsigned sta_lifetime_limit(bool personal,unsigned diagnostic) {
     return personal?(UINT32_MAX/16-4096):diagnostic;
 }
 struct sta_result;
+struct sta_bus;
+/* Optional translated, single-batch RX. The transport owns the only
+ * producer store and returns CPU samples only after a verified drain. */
+struct sta_batch {
+    void *ctx;
+    bool (*post)(void *,const struct sta_bus *,const struct sta_result *,const unsigned *addresses);
+    bool (*finish)(void *,const struct sta_result *,uint8_t samples[8][2048]);
+};
 struct sta_bus {
     volatile uint8_t *regs, *ram;
     uint32_t base, ram_base;
@@ -165,6 +173,7 @@ struct sta_bus {
     bool (*match_rsn)(const uint8_t *,unsigned);
     const uint8_t *join;
     void (*beacon)(const uint8_t *,unsigned,unsigned);
+    const struct sta_batch *batch;
 };
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;

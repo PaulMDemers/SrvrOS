@@ -263,6 +263,22 @@ out:
     return ok;
 }
 
+bool ioapic_hold_join(struct ioapic_hold *key,const struct ioapic_hold *owner,uint32_t gsi) {
+    if (!owner || !key || owner==key) return false;
+    uint64_t flags=lock();
+    bool ok=false;
+    for (unsigned i=0;i<HOLD_LIMIT;i++) {
+        const struct held_route *h=&held_routes[i];
+        if (h->owner!=owner || h->generation!=owner->generation || h->gsi!=gsi || h->changed) continue;
+        /* Reuse the original stable image. Acquisition also checks both
+         * pending bits and all other observers under the same IRQ mask. */
+        ok=ioapic_hold_gsi(key,gsi,h->low,h->high);
+        break;
+    }
+    unlock(flags);
+    return ok;
+}
+
 static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *release) {
     if (!key) return false;
     uint64_t flags=lock();

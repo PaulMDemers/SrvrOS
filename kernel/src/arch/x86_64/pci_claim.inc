@@ -127,6 +127,21 @@ bool pci_claim_requester(const struct pci_claim *key, uint16_t *id) {
     return ok;
 }
 
+/* Require both original enumerated descriptors in requester-first order. */
+bool pci_claim_pair(const struct pci_claim *key,const struct pci_device *device,const struct pci_device *port) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool endpoint=false,bridge=false;
+    if (r && r->count==2 && r->state!=PCI_QUARANTINED) {
+        for (unsigned i=0;i<device_count;i++) {
+            if (device==devices+i && requester_id(device)==r->ids[0]) endpoint=true;
+            if (port==devices+i && requester_id(port)==r->ids[1]) bridge=true;
+        }
+    }
+    registry_unlock(flags);
+    return endpoint && bridge;
+}
+
 bool pci_claim_attach(struct pci_claim *key, const struct dma_domain *domain) {
     uint64_t flags = registry_lock();
     struct pci_reservation *r = reservation(key);
