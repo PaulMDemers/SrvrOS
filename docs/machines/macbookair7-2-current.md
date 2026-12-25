@@ -3,6 +3,65 @@
 Updated 2026-12-24 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 24 installer integration through #752
+
+Merged main `a3f66ef40` into the ext4 installer branch as `8d1128c11`
+with Ports `8bd6f3997`, Apps `4ffe2abfd` and UI `7ddcbd3e6`. Only
+documentation was edited during verification. The kernel, initramfs,
+ext4 and exFAT image hashes matched the earlier #748 regression.
+
+All nine ext4 and three legacy exFAT cases passed in QEMU TCG.
+The documented image build, preparation, publication and inspection
+commands passed, as did recovery configuration for both formats.
+The 26 focused installer tests, normal and sanitized root selection,
+exFAT admission and VFS time checks passed. See
+`evidence/ext4-install/final-20261224` in the parent workspace.
+Physical results below apply to `de3e680d2`. No new reboot is armed.
+
+## December 24 installed ext4 system on external USB
+
+The 29.3 GiB ProductCode drive passed two physical EFI boots on
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. The operator confirmed
+PASS 1, reboot, then PASS 2. The first boot wrote and synced
+`/home/air-proof`. The second read it and synced `/home/air-return`.
+The saved native log showed six GPT partitions, writable USB storage,
+AHCI disabled and `usb0p2` selected as the `ext4-v1` system.
+
+Ubuntu verified both files, the three trial scripts, both GPT copies,
+the EFI partition and all 12 prior files on the four data volumes.
+Offline filesystem checks passed. Ubuntu remained the default with no
+one-shot pending. Both recovery copies verified. This covers external
+installed-system persistence. Internal installation remains untested.
+See `evidence/ext4-install/usb29-20261224/return.md` in the parent workspace.
+
+## December 24 physical USB regression on the merged installer branch
+
+MacBookAir7,2 booted Home release `6318c2ca75e53dba` built from
+`de3e680d27e5b640e3b12456af1006e165ccff6f`. Session
+`0006636a572e5cd9-00` recorded six writable mounts on three drives.
+The four partitions of one drive mounted together at `/usb2` through
+`/usb5`. FAT16, ext2, ext3 and ext4 each passed write, flush, remount
+and readback of `SR7FA123.TXT`. All six paths closed cleanly.
+
+Ubuntu verified the four hashes against QEMU, both older sets of files,
+the FAT12 and exFAT markers and the workspace check. The EFI trace,
+all six archived hashes, Ubuntu default and both recovery copies passed
+verification. No one-shot remained. See
+`evidence/usb-hotplug/ext4-merged-20261224/return.md` in the parent workspace.
+
+This run used the RAM system. The separate physical installed-system
+trial on a 480 MiB UDisk stopped with `recovery reason=missing` before
+init. Ubuntu saw the expected system GUID. Both GPT copies matched and
+offline e2fsck passed. Neither proof file nor the guest boot log existed.
+Ubuntu had mounted the ext4 partition before collection. The photo and
+disk copy are under `evidence/ext4-install/native-20261224` in the parent workspace.
+
+The earlier hardware log also showed `udisk barrier=unavailable`.
+The checked FAT12 exception does not provide ext4 write durability.
+This independently rules out this stick for the writable system trial.
+The missing-device cause remains open. The 29.3 GiB retry above used
+the same kernel and passed two QEMU boots before the physical trial.
+
 ## December 24 ext4 installer after merging main through #748
 
 **Host and QEMU only.** Tested `9b2d3daf097517a39e42f28203e7e044b12ed538`

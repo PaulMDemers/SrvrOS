@@ -4,7 +4,8 @@
 
 Fresh installations use a journaled ext4 system partition by default.
 On Linux, install `e2fsprogs` and `fakeroot` alongside the usual build tools.
-From the repository root, choose an unused staging directory and run
+From the repository root, replace `STAGE` with a path that does not yet
+exist. The parent directory must exist. Run the following commands in order.
 
 ```sh
 make -j2 install-image
@@ -20,13 +21,22 @@ publication before first boot. Booting changes the system volume. All steps
 operate on regular files without mounting or formatting a host device.
 
 The builder packages a fresh copy of the live system payload with native
-Unix permissions in `build/srvros.ext4`. To supply your own matching image,
-add `--ext4 PATH`. The FAT32 EFI partition still carries Limine, the kernel
+Unix permissions in the 128 MiB `build/srvros.ext4`. It never imports
+changes from a previously booted `build/srvros.exfat`. To supply your own
+matching image, add `--ext4 PATH` to `prepare`.
+The FAT32 EFI partition still carries Limine, the kernel
 and an init-only bootstrap. Version 3 plans bind the Linux filesystem
 partition to its GPT GUID, `srvros-system-v1` name and `ext4-v1` format.
 The writable system remains available through `/bin`, `/usr`, `/home`, `/var`
-and the compatibility path `/fat`. Missing, ambiguous, corrupt or
-recovery-pending roots halt before init. Keep the image offline for repair.
+and the compatibility path `/fat`.
+
+The selector checks the GPT of every disk it scans. An invalid map on
+another disk or duplicate disk or partition GUIDs can stop boot even
+when the intended system is present. Check attached disks and compare
+`srvros.root` with `selection.partition_guid` in `STAGE/ready.json`.
+A missing or mismatched root or a filesystem requiring recovery stops
+before init. Keep the image offline for repair. The selector never
+chooses a different root or automatically replays a pending journal.
 
 Existing exFAT installations and live media remain unchanged. To prepare
 a legacy image, build `build/srvros.exfat` and pass
@@ -42,8 +52,17 @@ make -j2 install-image build/srvros.exfat
 python3 tools/installed_ext4_smoke.py --ovmf "$OVMF_CODE" --ovmf-vars "$OVMF_VARS"
 ```
 
-Add `--accel kvm` when available. To repeat the desktop test with exFAT,
+The test uses a separate exFAT workspace, reverses disk order between
+desktop boots and checks recovery refusals and console sign-in. It prints
+a directory under `build/review/installed-ext4` containing `receipt.json`.
+The default emulator is QEMU TCG. Add `--accel kvm` to request KVM.
+To repeat just publication and the two desktop boots with an exFAT root,
 build `build/tests/exfat-driver` and add `--legacy`.
+
+The [MacBookAir7,2 hardware trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
+used a separately prepared external USB disk with USB writes enabled and
+AHCI disabled. It verified persistence across two boots. The commands
+above create image files only. Internal SSD installation remains untested.
 
 ## MacBookAir6,2 read-only desktop
 
