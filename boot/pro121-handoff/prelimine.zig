@@ -163,7 +163,7 @@ fn sample(io: anytype, comptime emulated: bool) !Sample {
     return .{ .gsts = status, .version = version, .cap = cap, .ecap = ecap, .root = root, .irta = irta };
 }
 
-fn repeat(io: anytype, comptime emulated: bool) !Sample {
+pub fn repeat(io: anytype, comptime emulated: bool) !Sample {
     const first = try sample(io, emulated);
     if (!std.meta.eql(first, try sample(io, emulated))) return error.UnitChanged;
     return first;

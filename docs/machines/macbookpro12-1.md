@@ -8395,3 +8395,57 @@ The photo and receipt are in local `efi-cpuio-7d624b34b`. Replay with
 Next qualify the legacy memory-read ABI and provider in isolation with
 mocked calls before considering hardware access. Keep register access
 blocked and preserve the running SSD and existing DMA safeguards.
+
+### Legacy CPU I/O memory-read simulation scope · 2026-12-26
+
+Device branch device/macbookpro12-1/home-acceptance at 3d8bd2753,
+main df3c86d9c. Check the x64 Framework Mem.Read ABI with an independent
+C provider, synthetic EFI discovery and the Pro two-pass sampler. Use
+host tests and a disposable OVMF guest in tools/pro121_early. Stop on
+provider drift, bad transfers or sample differences. No live protocol
+lookup, firmware registration, VT-d device, installed payload change,
+native boot or authorization of hardware access. Retain the original
+discovery and terminal observer binaries as regression controls.
+
+#### Simulation contract and results
+
+The [Framework CpuIo.h](https://raw.githubusercontent.com/tianocore/edk2/UDK2018/IntelFrameworkPkg/Include/Protocol/CpuIo.h)
+uses the [CpuIo2.h](https://raw.githubusercontent.com/tianocore/edk2/UDK2018/MdePkg/Include/Protocol/CpuIo2.h)
+interface layout with the legacy identifier. The simulation targets
+Framework discovery only. The four x64 function slots are Mem.Read,
+Mem.Write, Io.Read and Io.Write, in that order. A separate C translation
+unit provides the table and checks the Microsoft x64 ABI call from Zig.
+It expects the precise provider, a 32-bit width argument of 2, the
+64-bit address token, a native-sized count of 1 and the aligned output
+pointer. The synthetic base 0x100004000 exercises the high address bits.
+The C mock compares tokens numerically and supplies data from constants.
+No system table, real protocol installation, MMIO or table dereference
+is involved in the test. The VM uses debug and exit ports for reporting.
+
+Run `tools/pro121_early/legacy_sim.sh` from the repository root. Select
+`ACCEL=kvm` or `ACCEL=tcg` to override acceleration. The host and both
+disposable Q35/OVMF runs passed these cases.
+
+* Four stable synthetic status words each completed the original two
+  15-read passes and reconstructed both 64-bit table tokens. Enabled
+  states are inputs to the sampler only.
+* All 330 single-call faults were rejected. These cover 11 variations
+  at every position, including failure with data, a warning, untouched
+  or all-ones output, inconsistent halves, changed status, a damaged
+  buffer guard and a changed or missing method.
+* A missing method at admission and 24 discovery failures were rejected.
+  The fixture repeated legacy discovery twice before and twice after
+  sampling. No other method ran. Host controls also rejected each of
+  five invalid arguments, including truncated address and oversized count.
+
+This qualifies the caller against a known mock provider. It cannot
+establish the identity, implementation or MMIO permissions of Apple's
+actual method. A stable pair of lookups cannot rule out transient
+changes. Next establish the provider image, method address and readable
+interface extent without calling any method. The Pro's physical
+pre-Limine VT-d state remains unknown.
+
+The two rebuilt native observer images compared byte for byte with
+the archived discovery release 07c3e321f3730ed4 and the earlier
+PI2-only release acaafd20dc108334. Local simulation evidence is in
+`legacy-sim-3d8bd2753`. No native retry was staged or armed.

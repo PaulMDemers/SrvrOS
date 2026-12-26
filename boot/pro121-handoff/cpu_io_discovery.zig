@@ -77,6 +77,15 @@ fn state(a: Sample, b: Sample) State {
     return .unclear;
 }
 
+// The host/OVMF simulation supplies its own BootServices and known
+// provider. Do not return an interface or inspect a method table here.
+pub fn verifyLegacyIdentity(bs: *Services, handle: efi.Handle, interface: *const anyopaque) !void {
+    const a = try sample(bs, &legacy);
+    const b = try sample(bs, &legacy);
+    if (state(a, b) != .present or a.handle != handle or a.direct != interface)
+        return error.LegacyIdentity;
+}
+
 const Pair = struct {
     first: Sample,
     second: Sample,
