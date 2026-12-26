@@ -21,7 +21,7 @@ def git(root, *args, check=True):
     return subprocess.run(['git', *args], cwd=root, env=env, capture_output=True, check=check)
 
 
-def stage(tmp, commands):
+def stage(tmp, commands, remote=None):
     root = tmp / 'shop'
     shutil.copytree(SHOP, root)
     git(root, 'init', '-b', 'main', '--template=', '--object-format=sha1')
@@ -40,10 +40,14 @@ def stage(tmp, commands):
     git(root, 'checkout', 'main')
     price.write_text(original.replace('gross / 5', 'gross / 4'))
     git(root, 'commit', '-am', 'pricing')
+    if remote:
+        remote.git('fetch', str(root.resolve()), '+main:refs/heads/main')
+        git(root, 'config', 'remote.origin.url', remote.url)
     result = git(root, 'merge', '--no-commit', 'discount', check=False)
     if result.returncode != 1 or git(root, 'ls-files', '-u').stdout.count(b'\n') != 3:
         raise RuntimeError('expected a three-stage price conflict')
-    (root / SHIP).write_text((root / SHIP).read_text().replace('weight * 2', 'weight * 3'))
+    (root / SHIP).write_text((root / SHIP).read_text().replace('function shipping', 'function calculate')
+                             .replace('weight * 2', 'weight * 3'))
     commands.append('mkdir /shop')
     for file in sorted(root.rglob('*')):
         path = file.relative_to(tmp)
@@ -51,7 +55,7 @@ def stage(tmp, commands):
     return ENTRIES[:4]
 
 
-def exercise(app, qmp, captures, port):
+def exercise(app, qmp, captures, port, remote):
     def key(name):
         if '-' in name:
             qmp.call('human-monitor-command', {'command-line': 'sendkey ' + name})
@@ -95,8 +99,23 @@ def exercise(app, qmp, captures, port):
     action('ctrl-shift-g', 'Git status main 2')
     action('s', 'Git staged ' + PRICE)
     commit('merge discount')
+    action('b', 'Git branches main')
+    action('n', 'Git new branch')
+    for ch in 'topic':
+        key(ch)
+    action('ret', 'Git create topic')
     action('d', 'Git diff Working tree')
     key('esc')
+    action('h', 'Git hunks 2')
+    key('down')
+    shot('git-hunks')
+    action('ret', 'Git hunk staged 2')
+    action('j', 'Git hunks 1')
+    action('ret', 'Git hunk unstaged 1')
+    action('h', 'Git hunks 2')
+    action('ret', 'Git hunk staged 1')
+    shot('git-partial')
+    commit('rename function')
     action('s', 'Git staged ' + SHIP)
     action('u', 'Git unstaged ' + SHIP)
     action('s', 'Git staged ' + SHIP)
@@ -104,6 +123,28 @@ def exercise(app, qmp, captures, port):
     shot('git-staged')
     key('esc')
     commit('adjust shipping')
+    action('b', 'Git branches topic')
+    key('up')
+    shot('git-branches')
+    action('ret', 'Git switch main')
+    action('b', 'Git branches main')
+    key('down')
+    action('m', 'Git merge topic')
+    action('b', 'Git branches main')
+    key('down')
+    action('delete', 'Git confirm delete topic')
+    action('ret', 'Git delete topic')
+    action('p', 'Git confirm push')
+    shot('git-push')
+    action('ret', 'Git push origin/main')
+    remote.pushed = remote.git('rev-parse', 'HEAD')
+    if remote.git('log', '-1', '--format=%s') != 'adjust shipping':
+        raise RuntimeError('missing pushed commit')
+    remote.tip = remote.advance(SHIP, remote.git('show', 'HEAD:' + SHIP).replace('weight * 3', 'weight * 4'))
+    action('f', 'Git confirm fetch')
+    action('ret', 'Git fetch origin/main')
+    action('l', 'Git confirm pull')
+    action('ret', 'Git pull origin/main')
     shot('git-clean')
     key('esc')
     action('f6', 'Code order.ts 1 Checked')
@@ -114,21 +155,21 @@ def exercise(app, qmp, captures, port):
     key('f6')
     action('f6', 'Code dispatch.js 1 Checked')
     action('ctrl-g', 'Paused dispatch.js:1 ')
-    action('ctrl-r', 'Node output Dispatch ready 23')
+    action('ctrl-r', 'Node output Dispatch ready 29')
     http = HTTPConnection(LOCAL, port, timeout=30)
     try:
         http.request('GET', '/', headers={'Connection': 'close'})
         response = http.getresponse()
-        if response.status != 200 or json.load(response) != {'cost': 23}:
+        if response.status != 200 or json.load(response) != {'cost': 29}:
             raise RuntimeError('incorrect dispatch response')
-        print('Dispatch HTTP 200 cost 23', flush=True)
+        print('Dispatch HTTP 200 cost 29', flush=True)
     finally:
         http.close()
     action('ctrl-g', 'Node dispatch.js Stopped')
     key('ctrl-q')
 
 
-def run(args, tmp, volume, image, captures, finish_editor):
+def run(args, tmp, volume, image, captures, finish_editor, remote):
     def disk(command):
         subprocess.run(['debugfs', '-w', '-R', command, volume.resolve()], cwd=tmp, check=True)
 
@@ -143,7 +184,7 @@ def run(args, tmp, volume, image, captures, finish_editor):
             port = expose_port(qmp, 3182)
             app = App(serial, '--bundle /fat/apps/Code.app', program='deskd')
             if not args.interactive:
-                exercise(app, qmp, captures, port)
+                exercise(app, qmp, captures, port, remote)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)
     finally:
         if not args.interactive:
@@ -157,13 +198,26 @@ def run(args, tmp, volume, image, captures, finish_editor):
     git(root, 'fsck', '--full')
     if git(root, 'status', '--porcelain').stdout or git(root, 'ls-files', '-u').stdout:
         raise RuntimeError('expected clean index and worktree')
-    if git(root, 'log', '-2', '--format=%s').stdout.splitlines() != [b'adjust shipping', b'merge discount']:
+    remote.git('fsck', '--full', '--strict')
+    for service in ('git-upload-pack', 'git-receive-pack'):
+        if ('POST', '/project.git/' + service) not in remote.requests:
+            raise RuntimeError('missing HTTPS ' + service)
+    if (git(root, 'branch', '--show-current').stdout.strip() != b'main' or
+            git(root, 'branch', '--list', 'topic').stdout or
+            git(root, 'rev-parse', 'HEAD', 'origin/main', 'HEAD^').stdout.decode().splitlines() !=
+            [remote.tip, remote.tip, remote.pushed]):
+        raise RuntimeError('wrong local or remote refs')
+    if git(root, 'log', '-3', '--format=%s', 'HEAD^').stdout.splitlines() != [
+            b'adjust shipping', b'rename function', b'merge discount']:
         raise RuntimeError('wrong commits')
-    parents = git(root, 'show', '-s', '--format=%P', 'HEAD^').stdout.split()
+    parents = git(root, 'show', '-s', '--format=%P', 'HEAD~3').stdout.split()
     if parents != [git(tmp / 'shop', 'rev-parse', ref).stdout.strip() for ref in ('main', 'discount')]:
         raise RuntimeError('wrong merge parents')
+    original = (SHOP / SHIP).read_bytes()
     if (git(root, 'show', 'HEAD:' + PRICE).stdout != (SHOP / PRICE).read_bytes() or
-            git(root, 'show', 'HEAD^:' + SHIP).stdout != (SHOP / SHIP).read_bytes() or
-            git(root, 'show', 'HEAD:' + SHIP).stdout != (tmp / 'shop' / SHIP).read_bytes()):
+            git(root, 'show', 'HEAD~3:' + SHIP).stdout != original or
+            git(root, 'show', 'HEAD~2:' + SHIP).stdout != original.replace(b'function shipping', b'function calculate') or
+            git(root, 'show', 'HEAD^:' + SHIP).stdout != (tmp / 'shop' / SHIP).read_bytes() or
+            (root / SHIP).read_bytes() != (tmp / 'shop' / SHIP).read_bytes().replace(b'weight * 3', b'weight * 4')):
         raise RuntimeError('incorrect staged contents')
-    print('Linux Git fsck, merge parents, independent staged commits and clean worktree passed')
+    print('Linux Git fsck, merge parents, partial commits, branch cleanup, HTTPS refs and clean worktree passed')

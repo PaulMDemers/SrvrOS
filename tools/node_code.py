@@ -26,7 +26,7 @@ REACT = 'react-app/src/App.tsx'
 COUNTER = 'typed/src/counter.ts'
 
 
-def stage(args, tmp, volume, image):
+def stage(args, tmp, volume, image, remote=None):
     if args.from_workspace:
         if volume.exists():
             raise FileExistsError(volume)
@@ -43,6 +43,16 @@ def stage(args, tmp, volume, image):
     verify_templates(volume)
     # Never replace files on the supplied disk. Stage into a private copy.
     files = {'pty': args.build / 'code-pty', 'screen': args.build / 'code-screen', 'rpc.mjs': args.app / 'rpc.mjs'}
+    if remote:
+        files['git-ca.pem'] = remote.ca
+    else:
+        # Use the same public roots as the pinned Node runtime.
+        roots = Path('ports/upstream/node/src/node_root_certs.h').read_text()
+        pem = ''.join(json.loads(line.rstrip(',')) + ('\n' if 'END CERTIFICATE' in line else '')
+                      for line in roots.splitlines() if line.startswith('"'))
+        bundle = tmp / 'roots.pem'
+        bundle.write_text(pem)
+        files['git-ca.pem'] = bundle
     files['git'] = args.build / 'code-git'
     files['git.licenses'] = args.build / 'code-git.licenses'
     for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs', 'merge.mjs', 'git.mjs']:
@@ -53,7 +63,7 @@ def stage(args, tmp, volume, image):
     commands = ['mkdir /code']
     if args.git:
         from node_code_history import stage as stage_git
-        tabs = stage_git(tmp, commands)
+        tabs = stage_git(tmp, commands, remote)
     if args.node_debug:
         from node_code_server import stage_server
         tabs = stage_server(tmp, commands)
@@ -305,7 +315,9 @@ def test(args):
     image = args.build / ('silver.exfat' if args.silver else 'frontend-registry.exfat')
     captures = args.build / ('silver-captures' if args.silver else 'code-captures')
     captures.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.build) as tmp:
+    from devkit.git_fixture import fixture
+    origin = fixture() if args.git and not args.interactive else nullcontext()
+    with tempfile.TemporaryDirectory(dir=args.build) as tmp, origin as remote:
         tmp = Path(tmp)
         volume = args.workspace or tmp / 'code.ext2'
         if args.reopen:
@@ -317,7 +329,7 @@ def test(args):
                     read(volume, '/code/debug.mjs')
                     read(volume, '/code/ws/index.js')
         else:
-            stage(args, tmp, volume, image)
+            stage(args, tmp, volume, image, remote)
         original = {name: read(volume, '/' + name) for name in (MAIN, REACT, COUNTER)}
         if args.web and not args.interactive:
             from node_code_web import TABS, COMPONENT
@@ -327,7 +339,7 @@ def test(args):
         args.display = 'gtk' if args.interactive else 'none'
         if args.git:
             from node_code_history import run
-            return run(args, tmp, volume, image, captures, finish_editor)
+            return run(args, tmp, volume, image, captures, finish_editor, remote)
         if args.node_debug:
             from node_code_server import run
             return run(args, tmp, volume, image, captures, finish_editor)

@@ -631,6 +631,70 @@ function managePoints (usage, char, ctrl) {
   paint()
 }
 
+function checkGitBuffers (client, path) {
+  if (docs.some(doc => !doc.remote && (path ? doc.path === path : doc.path.startsWith(client.root + '/')) &&
+    (doc.dirty || doc.external))) throw new Error('Save or reload affected files first')
+}
+
+async function gitOperation (panel, usage, item, path) {
+  const { client, menu } = panel
+  const action = { 9: 'fetch', 15: 'pull', 19: 'push' }[usage]
+  if (!menu) {
+    if (usage === 5) {
+      const { names, current } = await client.branches()
+      panel.menu = { names, current, index: Math.max(0, names.indexOf(current)) }
+      return 'Git branches ' + current
+    }
+    if (usage === 11 || usage === 13) {
+      if (!item) throw new Error('Select a modified file')
+      const plan = await client.hunks(item, usage === 13)
+      panel.menu = { plan, index: 0, offset: 0, top: 0 }
+      return 'Git hunks ' + plan.hunks.length
+    }
+    const target = await client.destination()
+    const cols = Math.floor((ui.width - 54) / 10)
+    if (target.branch.length + 20 > cols || Math.ceil(target.url.length / cols) * 23 > ui.height - 278) {
+      throw new Error('Enlarge the window to review the remote')
+    }
+    panel.menu = { target, action }
+    return 'Git confirm ' + action
+  }
+  let result
+  if (menu.plan) {
+    const { plan, index } = menu
+    if (usage !== 40) return
+    if (!plan.staged) checkGitBuffers(client, path)
+    await client.applyHunk(plan, index)
+    result = 'Git hunk ' + (plan.staged ? 'unstaged ' : 'staged ') + (index + 1)
+  } else if (menu.target) {
+    if (usage !== 40) return
+    if (menu.action === 'pull') checkGitBuffers(client)
+    panel.menu = null
+    await client.remote(menu.action, menu.target)
+    result = 'Git ' + menu.action + ' origin/' + menu.target.branch
+  } else {
+    if (usage === 17) {
+      menu.name = ''
+      return 'Git new branch'
+    }
+    const name = menu.name ?? menu.names[menu.index]
+    if (usage === 76 && name && name !== menu.current) {
+      menu.remove = true
+      return 'Git confirm delete ' + name
+    }
+    const op = menu.remove ? 'delete' : menu.name !== undefined ? 'create' : usage === 16 ? 'merge' : 'switch'
+    if (!name || (usage !== 40 && usage !== 16)) return
+    if (op !== 'delete') checkGitBuffers(client)
+    await client.branch(op, name)
+    result = 'Git ' + op + ' ' + name
+  }
+  panel.menu = null
+  for (const doc of docs) {
+    if (!doc.remote && doc.path.startsWith(client.root + '/')) refreshFile(doc.path)
+  }
+  return result
+}
+
 async function gitKey (usage, char) {
   let panel = ui.git
   if (panel?.busy) return
@@ -641,7 +705,9 @@ async function gitKey (usage, char) {
     panel = ui.git = { client: new Git(root), items: [], index: 0 }
     usage = 21
   } else if (usage === 41 || usage === 10 && !char) {
-    if (panel.message !== undefined) delete panel.message
+    panel.error = ''
+    if (panel.menu) panel.menu = null
+    else if (panel.message !== undefined) delete panel.message
     else ui.git = null
     return paint('Ready')
   }
@@ -652,6 +718,26 @@ async function gitKey (usage, char) {
   if (panel.message !== undefined && usage !== 40) {
     if (usage === 42) panel.message = panel.message.slice(0, -1)
     else if (char && panel.message.length < 240) panel.message += char
+    return paint()
+  }
+  const menu = panel.menu
+  if (menu?.name !== undefined && usage !== 40) {
+    if (usage === 42) menu.name = menu.name.slice(0, -1)
+    else if (char && menu.name.length < 120) menu.name += char
+    return paint()
+  }
+  if (menu && (menu.target || menu.remove) && usage !== 40) return
+  if (menu && [81, 82].includes(usage)) {
+    const count = menu.names?.length ?? menu.plan.hunks.length
+    if (count) menu.index = (menu.index + count + (usage === 81 ? 1 : -1)) % count
+    menu.top = menu.offset = 0
+    return paint()
+  }
+  if (menu?.plan && [75, 78, 79, 80].includes(usage)) {
+    const rows = Math.max(1, Math.floor((ui.height - 242) / 23))
+    if (usage < 79) menu.top = Math.max(0, Math.min(menu.plan.hunks[menu.index].lines.length - rows,
+      menu.top + (usage === 78 ? rows : -rows)))
+    else menu.offset = Math.max(0, menu.offset + (usage === 79 ? 8 : -8))
     return paint()
   }
   if (usage === 81 || usage === 82) {
@@ -666,6 +752,9 @@ async function gitKey (usage, char) {
       const id = await client.commit(panel.message, panel.snapshot)
       delete panel.message
       status = 'Git committed ' + id
+    } else if (menu || [5, 9, 11, 13, 15, 19].includes(usage)) {
+      status = await gitOperation(panel, usage, item, path)
+      if (panel.menu) return
     } else if (usage === 6) {
       if (items.some(row => row.conflict)) throw new Error('Resolve and stage conflicts before committing')
       if (!panel.merge && !items.some(row => row.staged)) throw new Error('Stage changes first')
@@ -706,7 +795,7 @@ async function gitKey (usage, char) {
       status = 'Git diff ' + ui.review.diff
       return
     } else if (usage === 22 && item) {
-      if (docs.some(doc => doc.path === path && (doc.dirty || doc.external))) throw new Error('Save or reload before staging')
+      checkGitBuffers(client, path)
       await client.stage(item)
       status = 'Git staged ' + item.path
     } else if (usage === 24 && item) {

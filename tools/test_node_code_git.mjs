@@ -84,3 +84,48 @@ test('merge from three Git stages, block markers and commit only staged files', 
   assert.equal(repository(join(root, name), join(root, 'pkg')), undefined)
   run('fsck', '--full')
 })
+
+test('branch create, switch, fast-forward and safe delete', async t => {
+  const { git, run, write } = fixture(t)
+  write('a', 'one')
+  run('add', '.')
+  run('commit', '-m', 'initial')
+  await git.branch('create', 'fix/a')
+  write('a', 'two')
+  run('commit', '-am', 'fix')
+  await git.branch('switch', 'main')
+  await assert.rejects(git.branch('delete', 'fix/a'))
+  await git.branch('merge', 'fix/a')
+  await git.branch('delete', 'fix/a')
+  assert.deepEqual(await git.branches(), { current: 'main', names: ['main'] })
+  assert.equal(run('show', 'HEAD:a'), 'two')
+  await assert.rejects(git.branch('create', '--help'))
+  run('config', 'remote.origin.url', 'https://example.invalid/test.git')
+  const target = await git.destination()
+  run('config', 'remote.origin.url', 'https://example.invalid/changed.git')
+  await assert.rejects(git.remote('push', target), /changed/)
+})
+
+test('stage and reverse individual hunks with preceding inserts, deletes, spaces and no final newline', async t => {
+  const { root, git, run, write } = fixture(t)
+  const name = 'pkg/a b.ts'
+  const base = 'a\nb\nc\nd\ne'
+  const edited = 'extra\na\nc\nd\nlast'
+  write(name, base)
+  run('add', '.')
+  run('commit', '-m', 'base')
+  write(name, edited)
+  const item = (await git.status()).items[0]
+  const plan = await git.hunks(item, false)
+  assert.equal(plan.hunks.length, 3)
+  await git.applyHunk(plan, 2)
+  assert.equal(run('show', ':' + name), 'a\nb\nc\nd\nlast')
+  await assert.rejects(git.applyHunk(plan, 0), /changed/)
+  await git.applyHunk(await git.hunks(item, false), 1)
+  assert.equal(run('show', ':' + name), 'a\nc\nd\nlast')
+  await git.applyHunk(await git.hunks(item, false), 0)
+  assert.equal(run('show', ':' + name), edited)
+  await git.applyHunk(await git.hunks((await git.status()).items[0], true), 1)
+  assert.equal(run('show', ':' + name), 'extra\na\nb\nc\nd\nlast')
+  assert.equal(readFileSync(join(root, name), 'utf8'), edited)
+})

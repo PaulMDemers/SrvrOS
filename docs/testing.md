@@ -777,6 +777,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   Use `--git` separately for [M52](node-port.md#git-staging-commits-and-merge-resolution-m52).
   The guest resolves a real Git conflict, stages, unstages and commits files
   and runs the edited packages. Linux Git verifies both commits and the index.
+  [M53](node-port.md#git-branches-remotes-and-partial-staging-m53) extends
+  this test with local branch management, hunk staging and verified HTTPS
+  push, fetch and pull against a temporary server. It needs Git and OpenSSL.
   Run `node --test tools/test_node_code_git.mjs` for host Git coverage.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).

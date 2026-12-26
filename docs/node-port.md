@@ -4000,7 +4000,7 @@ Return to Source Control and stage the resolution explicitly. Git writes
 the merge parents when you commit. Changing staged content while typing a
 message requires a fresh review.
 
-The panel works at file granularity. Renames appear as deletion and addition.
+M52 works at file granularity. Renames appear as deletion and addition.
 Review supports regular UTF-8 text with both sides present, including add/add,
 within the 2 MiB editor and command output limits. Resolve delete/modify,
 binary and custom merge cases separately. Use a standard repository with a
@@ -4016,6 +4016,48 @@ Linux Git, resolves it in Silver and commits a separate JavaScript edit.
 It checks the TypeScript order total and JavaScript HTTP response in the
 guest, then extracts the repository for Linux Git fsck, history, tree and
 index checks. Captures are under `build/node-linux/silver-captures/git-*.png`.
+
+## Git branches, remotes and partial staging (M53)
+
+Open Source Control with **Ctrl Shift G** in a trusted workspace.
+
+| Key | Action |
+| --- | --- |
+| B | List local branches. The current branch has an asterisk |
+| N in branches | Type a name and press Enter to create and switch |
+| Up, Down, Enter in branches | Choose and switch to a local branch |
+| M in branches | Fast-forward the current branch to the selected local branch |
+| Delete in branches | Confirm deletion of a merged branch with Enter |
+| H or J | Review working hunks to stage or reverse staged hunks to unstage |
+| Up, Down in hunks | Choose a hunk. Page Up/Down and Left/Right scroll within it |
+| Enter in hunks | Apply only the selected change to the index. The working file stays intact |
+| F, L, P | Review fetch, fast-forward pull or push for the current branch on origin |
+| Esc | Back out without applying the operation |
+
+The hunk view shows the patch to apply, including reversed additions and
+deletions for J. Only modified regular text files with unchanged mode and
+a diff within the 2 MiB command limit qualify. A fresh diff must match the
+preview. Use S or U for whole files, including additions and deletions.
+Save or reconcile open edits before switching branches, merging or pulling.
+
+Configure the remote in the project terminal with
+`/vol/code/git config remote.origin.url https://host/path.git`. Review the
+URL, branch and local commit before pressing Enter. The panel rechecks all
+three and uses the SrvrPorts native Smart HTTPS client. It supports anonymous
+HTTPS access and the same branch name on both sides. Push requires an existing
+remote branch with a compatible history and a server allowing writes.
+The panel does not forward credentials, force updates or retry pushes.
+Interactive disks use the pinned Node public roots in `/vol/code/git-ca.pem`.
+For a private CA, install the appropriate trusted PEM bundle there.
+
+Run the expanded M52 command with `--git`. The automatic test uses OpenSSL,
+a temporary CA and a loopback-only Linux Git HTTP backend. It creates a topic
+branch, reverses a staged hunk, commits two edits to shipping.js independently,
+switches, fast-forwards and removes the merged branch. After a push the server
+changes the shipping rate. Silver fetches and pulls, then runs the TypeScript
+order and JavaScript HTTP applications. Linux checks both object stores, refs,
+the exact intermediate blobs and the final working tree. No external repository
+is involved. Interactive runs leave origin configuration to the user.
 
 ## Historical runtime notes
 

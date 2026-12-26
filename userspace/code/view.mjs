@@ -54,7 +54,45 @@ export function view (ui) {
     rect(0, 0, w, h, 0x0e1625)
     rect(0, 0, w, 56, 0x1c2940)
     label(22, 17, 'SOURCE CONTROL     /     ' + (branch || 'Git'), ink)
-    label(w - 280, 17, busy ? 'Working...' : merge ? 'MERGE IN PROGRESS' : items.length + ' changed files', merge ? gold : teal)
+    label(w - 280, 17, busy ? 'Working...' : merge ? 'MERGE IN PROGRESS' : items.length + (items.length === 1 ? ' changed file' : ' changed files'), merge ? gold : teal)
+    const { menu } = ui.git
+    if (menu) {
+      const { names, current, plan, target, action, index: selected } = menu
+      const cols = Math.floor((w - 54) / 10)
+      let hint
+      if (names) {
+        label(22, 75, 'LOCAL BRANCHES', dim)
+        const first = Math.max(0, selected - rows + 1)
+        names.slice(first, first + rows).forEach((name, i) => {
+          const y = 108 + i * 30
+          if (selected === first + i) rect(12, y, w - 24, 30, 0x284665)
+          text(22, y + 4, (name === current ? '*  ' : '   ') + name, name === current ? teal : ink)
+        })
+        hint = menu.name !== undefined ? 'New branch   ' + menu.name + '|' : menu.remove
+          ? 'Delete merged branch ' + names[selected] + '?' : 'Up / Down   Select      Enter   Switch      N   New      M   Fast-forward current      Delete   Remove'
+      } else if (plan) {
+        const hunk = plan.hunks[selected]
+        label(22, 75, (plan.staged ? 'UNSTAGE' : 'STAGE') + '     Hunk ' + (selected + 1) + ' of ' + plan.hunks.length + '     /     ' + plan.item.path, gold)
+        const count = Math.max(1, Math.floor((h - 242) / 23))
+        hunk.lines.slice(menu.top, menu.top + count).forEach((line, i) => {
+          const y = 113 + i * 23
+          if (/^[+-]/.test(line)) rect(12, y, w - 24, 23, line[0] === '+' ? 0x133c3b : 0x492937)
+          text(22, y, line.slice(menu.offset, menu.offset + cols), line[0] === '@' ? violet : ink)
+        })
+        hint = 'Up / Down   Hunk     PgUp / PgDn   Lines     Left / Right   Scroll     Enter   ' + (plan.staged ? 'Unstage' : 'Stage')
+      } else {
+        label(22, 81, action.toUpperCase() + '     /     origin/' + target.branch, gold)
+        text(22, 118, 'Local HEAD   ' + target.head, ink)
+        for (let i = 0; i < target.url.length; i += cols) text(22, 155 + 23 * (i / cols), target.url.slice(i, i + cols), teal)
+        hint = action === 'push' ? 'Publish this commit and its history to the existing remote branch?' :
+          action === 'pull' ? 'Fast-forward the current branch and update files?' : 'Update the remote tracking branch?'
+      }
+      rect(0, h - 123, w, 123, panel)
+      label(22, h - 111, busy ? 'Working...' : error || status, error ? red : teal)
+      text(22, h - 75, hint)
+      label(22, h - 38, (target || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
+      return commands.join('\n') + '\nP\n'
+    }
     label(22, 75, 'INDEX', dim)
     label(122, 75, 'WORKTREE', dim)
     label(256, 75, 'PATH', dim)
@@ -73,9 +111,10 @@ export function view (ui) {
     if (error) label(22, h - 111, error.slice(0, Math.floor((w - 48) / 9)), red)
     else if (message !== undefined) text(22, h - 111, 'Message   ' + message.slice(-Math.floor((w - 180) / 10)) + '|', teal)
     else label(22, h - 111, status, teal)
-    label(22, h - 74, message !== undefined ? 'Enter   Commit staged changes     Esc   Cancel' :
+    label(22, h - 85, message !== undefined ? 'Enter   Commit staged changes     Esc   Cancel' :
       'S   Stage      U   Unstage      C   Commit      R   Refresh      Enter   Open / resolve', ink)
-    label(22, h - 38, 'D   Working diff      I   Staged diff      Up / Down   Select      Esc   Close', dim)
+    label(22, h - 58, 'D   Working diff      I   Staged diff      H   Stage hunk      J   Unstage hunk      Up / Down   Select', dim)
+    label(22, h - 31, 'B   Branches      F   Fetch      L   Pull      P   Push      Esc   Close', dim)
     return commands.join('\n') + '\nP\n'
   }
   if (ui.review) {

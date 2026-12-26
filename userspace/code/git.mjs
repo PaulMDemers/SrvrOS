@@ -1,9 +1,9 @@
 // Local, file-level operations. Pass literal path arguments directly to Git.
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { hash } from 'node:crypto'
+import { hash, randomUUID } from 'node:crypto'
 
 const run = promisify(execFile)
 const limit = 2 * 1024 * 1024
@@ -40,6 +40,7 @@ export class Git {
       const { stdout } = await run(this.executable, ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', ...args], {
         cwd: this.root, maxBuffer: limit, encoding: 'buffer',
         env: { PATH: process.env.PATH, HOME: process.env.HOME || '/vol/code',
+          GIT_SSL_CAINFO: join(import.meta.dirname, 'git-ca.pem'),
           GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', GIT_PAGER: '', LC_ALL: 'C' }
       })
       return new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(stdout)
@@ -87,6 +88,56 @@ export class Git {
     return { base, ours, theirs, listing }
   }
 
+  async branches () {
+    const names = (await this.command('branch', '--list', '--format=%(refname)')).split('\n')
+    const current = (await this.command('branch', '--show-current')).trim()
+    return { current, names: names.filter(ref => ref.startsWith('refs/heads/')).map(ref => ref.slice(11)).sort() }
+  }
+
+  async branch (action, name) {
+    if (!name || name.startsWith('-') || /[\s\x00-\x1f]/.test(name)) throw new Error('Invalid branch name')
+    if (action === 'create') return this.command('checkout', '-b', name)
+    if (!(await this.branches()).names.includes(name)) throw new Error('Refresh the branch list')
+    if (action === 'switch') return this.command('checkout', name, '--')
+    if (action === 'merge') return this.command('merge', '--ff-only', 'refs/heads/' + name)
+    if (action === 'delete') return this.command('branch', '-d', '--', name)
+    throw new Error('Unknown branch operation')
+  }
+
+  async destination () {
+    const url = (await this.command('config', '--local', '--get', 'remote.origin.url')).trim()
+    if (!/^https:\/\/[a-zA-Z0-9._:-]+\/[a-zA-Z0-9._/-]+$/.test(url)) throw new Error('Configure a plain HTTPS origin')
+    const branch = (await this.command('branch', '--show-current')).trim()
+    if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch)) throw new Error('Select a supported local branch')
+    const head = (await this.command('rev-parse', 'HEAD')).trim()
+    return { url, branch, head }
+  }
+
+  async remote (action, target) {
+    const { url, branch, head } = await this.destination()
+    if (url !== target.url || branch !== target.branch || head !== target.head) throw new Error('Branch or origin changed. Review again')
+    if (!['fetch', 'pull', 'push'].includes(action)) throw new Error('Unknown remote operation')
+    return this.command(action, ...(action === 'pull' ? ['--ff-only'] : []), 'origin', branch)
+  }
+
+  async hunks (item, staged) {
+    if ((staged ? item.code[0] : item.code[1]) !== 'M' || item.conflict) throw new Error('Select a modified text file')
+    // Reverse the staged diff so both directions apply forward to the index.
+    const patch = await this.command('diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames',
+      '--src-prefix=a/', '--dst-prefix=b/', '--unified=0', ...(staged ? ['--cached', '-R'] : []), '--', item.path)
+    return { ...parsePatch(patch), patch, staged, item }
+  }
+
+  async applyHunk (plan, index) {
+    const { patch, staged, item, hunks } = plan
+    if ((await this.hunks(item, staged)).patch !== patch) throw new Error('Diff changed. Refresh before applying')
+    const file = join(this.root, '.git', 'code-' + randomUUID() + '.patch')
+    writeFileSync(file, plan.header + hunks[index].body, { flag: 'wx', mode: 0o600 })
+    try {
+      await this.command('apply', '--cached', '--unidiff-zero', '--whitespace=nowarn', file)
+    } finally { unlinkSync(file) }
+  }
+
   async snapshot () {
     return hash('sha256', await this.command('ls-files', '--stage', '-z'))
   }
@@ -97,4 +148,23 @@ export class Git {
     await this.command('commit', '-m', message.trim())
     return (await this.command('rev-parse', '--short', 'HEAD')).trim()
   }
+}
+
+// Keep Git's quoted paths and no-newline records verbatim. Rebase the
+// destination line onto the original index when skipping earlier hunks.
+export function parsePatch (patch) {
+  const [header, ...parts] = patch.split(/(?=^@@ )/m)
+  if (!parts.length || !/^index [a-f0-9]+\.\.[a-f0-9]+ 100(644|755)$/m.test(header) ||
+      !/^--- /m.test(header) || !/^\+\+\+ /m.test(header)) throw new Error('No regular text hunks')
+  const hunks = parts.map(part => {
+    const range = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(part)
+    if (!range) throw new Error('Invalid Git hunk')
+    const start = Number(range[1])
+    const oldCount = Number(range[2] ?? 1)
+    const newCount = Number(range[3] ?? 1)
+    const dest = start + (oldCount ? 0 : 1) - (newCount ? 0 : 1)
+    const body = part.replace(range[0], '@@ -' + start + ',' + oldCount + ' +' + dest + ',' + newCount + ' @@')
+    return { start, body, lines: part.slice(0, -1).split('\n') }
+  })
+  return { header, hunks }
 }
