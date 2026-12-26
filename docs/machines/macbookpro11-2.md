@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### SMC cause and timer correlation · 26 December 2026
+
+Starting at `914f1d53a`, with main `df3c86d9c` reviewed, check whether
+the returned Ubuntu boot has a usable SMC shutdown-cause baseline.
+Keep the SMC key data read-only and preserve the selector. Compare
+decoded timer observations with the independent card trace offline.
+Stop on mismatched unit, missing evidence or competing access.
+Leave the installed pair, boot selection and WLAN grant unchanged.
+
+The [warm return comparison](macbookpro11-2-bcm4360-reset-trial.md#shutdown-cause-on-the-warm-return)
+matched the first Ubuntu boot after the read-only timer inventory.
+The SMC returned `MSSD=05` three times, bracketed by `MSPP=00` and
+`MSPS=0004`, with both timer values zero. No evidence dates the cause
+or ties it uniquely to a watchdog. Preserve it as a control.
+
 ### Workspace link on restart · 26 December 2026
 
 The same USB workspace appeared at 480 Mb/s on Linux `1-5` before

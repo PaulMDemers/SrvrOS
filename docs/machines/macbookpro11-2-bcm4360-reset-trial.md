@@ -2398,6 +2398,47 @@ Compare [both possible clock origins](macbookpro11-2-bcm4360-rails.md#timing-an-
 against the same recorded action. No external recorder or captures were
 available. The boot log stops before any hypothetical stalled interval.
 
+### Shutdown cause on the warm return
+
+26 December 2026. The [VirtualSMC catalog](https://github.com/acidanthera/VirtualSMC/blob/master/Docs/SMCKeys.txt#L521-L609)
+associates signed MSSD codes −61 and −62 with timer shutdown and
+restart. It describes different possible sources for a read based
+on MSPP. It also describes software that can overwrite the cause.
+The local directory contains MSSD at 338, MSPP at 326, MSPS at 327,
+and no MSSW. The catalog is a hypothesis for this firmware. Even a
+matching code could be stale or software supplied.
+
+On the first Ubuntu return from `7c501a937d844cee` the owner ran the
+[reader](../../tools/pro112_smc_timer.py) with other SMC key browsers
+closed. Only the driver's software selector is writable in this tool.
+The [offline comparison](../../tools/pro112_smc_cause.py) matched
+the current boot ID to the Ubuntu return service and replayed all
+four native logs, both release archives and the key directory.
+
+| Reading | Observed bytes |
+| --- | --- |
+| REV before and after | `02180f000015` |
+| MSPP on both sides of each cause | `00` |
+| MSPS on both sides | `0004` |
+| MSSD in all three samples | `05` |
+| NATJ on both sides of NATi | `00` |
+| NATi | `0000` |
+
+The three samples spanned 2,032,163,889 ns. The Linux selector was
+restored to 0. This is one **unarmed warm return**. The cause could
+predate SrvrOS. A timer experiment would still need a separate
+observation of selection, countdown and action, along with evidence
+at the card. No timer setting, shutdown cause or firmware variable
+was written.
+
+For a future comparison, use a fresh output file on the first Ubuntu
+return. Preserve the raw data, including changes between samples.
+
+```sh
+sudo /usr/bin/python3 -I -B tools/pro112_smc_timer.py --shutdown-cause > "$new_reading"
+python3 -B tools/pro112_smc_cause.py "$new_reading" "$keys" "$return_archive" "$payloads"
+```
+
 ### SMC timer model in Q35
 
 The [diagnostic reader](../../kernel/diagnostics/pro112_smc_timer.h)

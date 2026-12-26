@@ -7,10 +7,13 @@ import json
 from pathlib import Path
 import re
 import signal
+import sys
 import time
 
 
 KEYS = {388: ("NATJ", "ui8 ", 1), 389: ("NATi", "ui16", 2)}
+CAUSE_KEYS = {326: ("MSPP", "ui8 ", 1), 327: ("MSPS", "hex_", 2),
+              338: ("MSSD", "si8 ", 1), 458: ("REV ", "{rev", 6)}
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -28,7 +31,8 @@ def check_directory(record):
     return dict(job=entries[388], timer=entries[389], oswd=False, recovery_verified=False)
 
 
-def capture(directory):
+def capture(directory, *, cause=False):
+    keys = {**KEYS, **CAUSE_KEYS} if cause else KEYS
     index = directory/"key_at_index"
     count = directory/"key_count"
     previous = int(index.read_text())
@@ -43,7 +47,7 @@ def capture(directory):
         require(int(index.read_text()) == i, "selection failed")
 
     def verify(i):
-        name, fmt, length = KEYS[i]
+        name, fmt, length = keys[i]
         require(int(index.read_text()) == i and
                 (directory/"key_at_index_name").read_text() == name+"\n" and
                 (directory/"key_at_index_type").read_text() == fmt+"\n" and
@@ -55,19 +59,32 @@ def capture(directory):
         verify(i)
         raw = (directory/"key_at_index_data").read_bytes()
         verify(i)
-        require(len(raw) == KEYS[i][2], "short or extra key data")
+        require(len(raw) == keys[i][2], "short or extra key data")
         return raw.hex()
 
     samples = []
     try:
+        if cause:
+            revision = read(458)
         for _ in range(3):
             if samples:
                 time.sleep(1)
             start = time.monotonic_ns()
+            if cause:
+                power_before, states_before = read(326), read(327)
+                shutdown = read(338)
+                states_after, power_after = read(327), read(326)
             before, timer, after = read(388), read(389), read(388)
             end = time.monotonic_ns()
             require(before == after, "job changed around timer read")
             samples.append(dict(start_ns=start, end_ns=end, NATJ=before, NATi=timer))
+            if cause:
+                # Preserve changes instead of assigning one interpretation
+                # to a cause sampled across a power-state transition.
+                samples[-1].update(MSPP=[power_before, power_after], MSPS=[states_before, states_after],
+                                   MSSD=shutdown)
+        if cause:
+            require(revision == read(458), "SMC revision changed")
         require(int(count.read_text()) == 601, "inventory changed during capture")
     finally:
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
@@ -79,7 +96,10 @@ def capture(directory):
             require(int(index.read_text()) == previous, "selector restoration failed")
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-    return dict(samples=samples, selector_restored=True, recovery_verified=False)
+    result = dict(samples=samples, selector_restored=True, recovery_verified=False)
+    if cause:
+        result.update(revision=revision, selector=previous)
+    return result
 
 
 MARKER = "pro112-timer:"
@@ -122,13 +142,23 @@ def interrupted(*_):
 
 
 def main():
+    require(sys.argv[1:] in ([], ["--shutdown-cause"]), "only --shutdown-cause is supported")
+    cause = bool(sys.argv[1:])
     dmi = Path("/sys/class/dmi/id")
     require((dmi/"product_name").read_text().strip() == "MacBookPro11,2" and
             (dmi/"board_name").read_text().strip() == "Mac-3CBD00234E554E41", "different Mac")
     directory, = Path("/sys/devices/platform").glob("applesmc.*")
     for sig in SIGNALS:
         signal.signal(sig, interrupted)
-    print(json.dumps(capture(directory)))
+    if cause:
+        boot = Path("/proc/sys/kernel/random/boot_id")
+        current = boot.read_text().strip()
+        bios = (dmi/"bios_version").read_text().strip()
+    result = capture(directory, cause=cause)
+    if cause:
+        require(current == boot.read_text().strip(), "boot changed")
+        result.update(boot_id=current, bios=bios)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

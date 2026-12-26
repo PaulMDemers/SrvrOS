@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from pro112_smc_timer import KEYS, capture, check_directory
+from pro112_smc_timer import CAUSE_KEYS, KEYS, capture, check_directory
 
 
 class Driver:
@@ -24,7 +24,7 @@ class Driver:
                     return str(owner.index)
                 if field == "key_count":
                     return "601"
-                name, fmt, length = KEYS[owner.index]
+                name, fmt, length = {**KEYS, **CAUSE_KEYS}[owner.index]
                 return {"key_at_index_name": name, "key_at_index_type": fmt,
                         "key_at_index_data_length": str(length)}[field]+"\n"
 
@@ -58,6 +58,34 @@ class Timer(unittest.TestCase):
             self.assertFalse(result["recovery_verified"])
             self.assertEqual(driver.writes, [388, 389, 388]*3+[77])
             self.assertEqual([s["NATi"] for s in result["samples"]], ["000a"]*3)
+
+    def test_cause_brackets_and_all_selector_failures(self, _):
+        rev = bytes.fromhex("010203040506")
+        reads = [rev] + [b"\x07", b"\x07\x01", b"\xc2", b"\x07\x01", b"\x07",
+                         b"\x00", b"\x00\x00", b"\x00"]*3 + [rev]
+        for i in range(len(reads)):
+            driver = Driver()
+            driver.values = reads.copy()
+            driver.values[i] = OSError("read lost")
+            with self.subTest(i=i), self.assertRaises(OSError):
+                capture(driver, cause=True)
+            self.assertEqual(driver.index, 77)
+            self.assertEqual(len(driver.values), len(reads)-i-1)
+        driver = Driver()
+        driver.values = reads.copy()
+        driver.values[-1] = bytes(6)
+        with self.assertRaisesRegex(ValueError, "revision changed"):
+            capture(driver, cause=True)
+        self.assertEqual(driver.index, 77)
+        driver.values = reads.copy()
+        driver.values[5] = b"\x06"
+        driver.writes.clear()
+        result = capture(driver, cause=True)
+        self.assertEqual(result["revision"], rev.hex())
+        self.assertEqual(result["samples"][0]["MSPP"], ["07", "06"])
+        self.assertEqual(result["samples"][0]["MSSD"], "c2")
+        self.assertEqual(driver.writes, [458]+[326, 327, 338, 327, 326, 388, 389, 388]*3+[458, 77])
+        self.assertFalse(result["recovery_verified"])
 
     def test_read_failure_restores_selector(self, _):
         for failure in (OSError(), InterruptedError(), b"", bytes(3)):
@@ -163,3 +191,45 @@ class NativeTimer(unittest.TestCase):
             self.check(self.row, self.row.replace("129", "192"))
         with self.assertRaises(ValueError):
             self.check(self.row.replace("115", "500100"), stop=500101)
+
+
+class CauseReplay(unittest.TestCase):
+    boot = "00000000-1111-2222-3333-444444444444"
+
+    def record(self):
+        return dict(bios="MBP112.88Z.0142.B00.1708080655", revision="010203040506",
+                    boot_id=self.boot, selector=0, selector_restored=True, recovery_verified=False,
+                    samples=[dict(start_ns=i*2000000000+1, end_ns=i*2000000000+2, MSSD="c3",
+                                  MSPP=["07", "07"], MSPS=["0701", "0701"], NATJ="00", NATi="0000")
+                             for i in range(3)])
+
+    def test_context_and_signed_code_do_not_prove_expiry(self):
+        from pro112_smc_cause import analyze
+        for raw, signed, hint in (("c3", -61, "shutdown"), ("c2", -62, "restart"), ("05", 5, None)):
+            record = self.record()
+            for row in record["samples"]:
+                row["MSSD"] = raw
+            report = analyze(record, self.boot)
+            self.assertEqual(report["cause_signed"], [signed]*3)
+            self.assertEqual(report["catalog_timer_label"], hint)
+            self.assertFalse(any(report[k] for k in ("arming_verified", "expiry_verified",
+                                 "cause_freshness_proven", "independent_card_reset_proven", "dma_granted")))
+        for key, changed in (("MSPP", ["07", "06"]), ("MSPS", ["0000"]*2), ("MSSD", "c2")):
+            record = self.record()
+            record["samples"][1][key] = changed
+            report = analyze(record, self.boot)
+            self.assertFalse(report["stable_context"])
+            self.assertIsNone(report["catalog_timer_label"])
+
+    def test_invalid_record(self):
+        from pro112_smc_cause import analyze
+        for key, value in (("boot_id", "other"), ("selector_restored", False), ("revision", "0"),
+                           ("bios", "other"), ("selector", 601), ("recovery_verified", True)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                analyze(dict(self.record(), **{key: value}), self.boot)
+        for key, value in (("MSPP", ["07"]), ("MSPS", ["0000", "xx"]), ("MSSD", 0),
+                           ("NATi", "00"), ("end_ns", -1), ("start_ns", True)):
+            record = self.record()
+            record["samples"][1][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                analyze(record, self.boot)
