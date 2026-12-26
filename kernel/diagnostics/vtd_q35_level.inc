@@ -13,6 +13,7 @@ static uint64_t line_token[2];
 static volatile uint32_t *line_bar[2];
 static volatile unsigned calls[2],acks[2],completed[2];
 static bool joined;
+static unsigned previous;
 
 static unsigned line_bits(void) {
     struct lapic_vector_state irq;
@@ -109,7 +110,7 @@ static void level_setup(void) {
 static void level_pending(void) {
     CHECK(line_bits()==6 && line_low()==(ROUTE|REMOTE));
     for (unsigned n=0;n<2;n++) {
-        CHECK(line_bar[n][0x24/4]==1 && !calls[n] && !acks[n] && !completed[n]);
+        CHECK(line_bar[n][0x24/4]==1 && calls[n]==previous && acks[n]==previous && completed[n]==previous);
         CHECK(!ioapic_hold_leave(line_share+n,line_owner+n));
     }
     pinned_line();
@@ -129,16 +130,16 @@ static void level_deliver(unsigned count) {
 }
 
 static void level_finish(void) {
-    unsigned count=level_test==LEVEL_HELD ? 2:1;
+    unsigned count=previous+(level_test==LEVEL_HELD ? 2:1);
     if (level_test!=LEVEL_SERVICE) {
         level_pending();
         level_deliver(count);
     }
-    CHECK(acks[0]==1 && acks[1]==1);
+    CHECK(acks[0]==previous+1 && acks[1]==previous+1);
     pinned_line();
     if (level_test==LEVEL_HELD)
         console_write("vtd-guest: held peer redelivered after first EOI\n");
-    if (clean) {
+    if (clean && level_test!=LEVEL_RETAIN) {
         for (unsigned n=0;n<2;n++) CHECK(ioapic_hold_leave(line_share+n,line_owner+n));
         joined=false;
     }
@@ -147,8 +148,108 @@ static void level_finish(void) {
         unsigned other=acks[1-n];
         line_bar[n][0x60/4]=1;
         level_deliver(++count);
-        CHECK(acks[n]==2 && acks[1-n]==other && ioapic_hold_check(line_owner+n));
+        CHECK(acks[n]==previous+2 && acks[1-n]==other && ioapic_hold_check(line_owner+n));
     }
     if (joined) pinned_line();
     console_write("vtd-guest: both peers acknowledged once, then serviced independently\n");
+}
+
+/* CPU1 hands back the untouched queue only on normal acknowledged
+ * closure. Use a fresh CPU0 ticket under a stopped-device lease. */
+static uint64_t lease(void *ctx);
+static uint64_t retire_guard(void *ctx) {
+    return ctx==&stop_key && device_watch_state(&watch)==WATCH_DONE &&
+        denial.state==VTD_UNUSED && !submissions ? lease(dev) : 0;
+}
+static bool retire_image(void *ctx,const struct vtd_job *job,const struct vtd_batch *b,bool done) {
+    if (ctx!=&stop_key || job->target.source!=0x30 || job->target.domain!=1 ||
+        job->tail!=64 || job->token!=TOKEN) return false;
+    for (unsigned i=0;i<8;i++) if (b->words[i]!=before[2*PAGE/8+8+i]) return false;
+    return after[3*PAGE/8+8]==(done?TOKEN:0) && equal(dev->ticket.state==VTD_CHECKING ? before : after);
+}
+static bool retire_tail(void *ctx,uint32_t tail) {
+    return submit_stop(ctx,tail) && level_test!=LEVEL_RETAIN;
+}
+static void level_detach(void) {
+    wait_ap(&finished);
+    CHECK(stopped(dev) && !stop_key.attempted && equal(before) && rd(0x88)==64);
+    verify_copy(dev,2);
+    CHECK(dma_sync_for_cpu(&dev->domain,&dev->input));
+    level_pending();
+    struct vtd_job job=stop_job();
+    struct vtd_queue_io io={&stop_key,retire_guard,inspect,retire_image,retire_tail,reply};
+    struct vtd_block arena={actual,PAGES,visible};
+    bool ok=vtd_queue_block(&dev->ticket,&job,&io,&arena);
+    CHECK(dev->ticket.attempts==1 && !vtd_queue_block(&dev->ticket,&job,&io,&arena));
+    CHECK(rd(0x88)==112 && equal(after));
+    if (level_test==LEVEL_RETAIN) {
+        CHECK(!ok && dev->ticket.state==VTD_RETAINED && dma_domain_quarantine(&dev->domain));
+        console_write("vtd-guest: lost retirement reply, no retry or release\n");
+        return;
+    }
+    CHECK(ok && dev->ticket.state==VTD_CONFIRMED);
+    retired=true;
+    CHECK(dma_unmap_buffer(&dev->domain,&dev->input) && dma_unmap_buffer(&dev->domain,&dev->output));
+    CHECK(dma_domain_close(&dev->domain) && pci_claim_release(&dev->claim));
+    CHECK(dma_recovery_poll(&stop_key,true)==DMA_RECOVERY_INVALID && !dma_cutoff_trip(&stop_key));
+    console_write("vtd-guest: target detached and both pages released with shared IRQ pending\n");
+}
+
+static void level_recovery(void) {
+    issue(dev,8,true);
+    uint64_t until=timer_monotonic_us()+(clean ? 1000000 : 5000);
+    CHECK(dma_recovery_begin(&stop_key,timer_monotonic_us,until,5000000)==DMA_RECOVERY_WAIT);
+    CHECK(dma_domain_state(&dev->domain)==DMA_SEALED && !dma_domain_drain(&dev->domain));
+    CHECK(!dma_submit(&dev->domain,&dev->input,0,8,DMA_TO_DEVICE,ring_doorbell,dev));
+    CHECK(dma_recovery_poll(&stop_key,false)==DMA_RECOVERY_WAIT);
+    level_raise();
+    level_deliver(1);
+    previous=1;
+    unsigned pending;
+    CHECK(dma_domain_pending(&dev->domain,&pending) && pending==1 && (dev->bar[0x98/4]&1));
+    console_write("vtd-guest: peers serviced while sealed with one pending write\n");
+    level_raise();
+    enum dma_recovery_result result;
+    do {
+        result=dma_recovery_poll(&stop_key,false);
+        if (result!=DMA_RECOVERY_WAIT) break;
+        __asm__ volatile("pause");
+    } while (!clean || (dev->bar[0x98/4]&1));
+    if (clean) {
+        CHECK(result==DMA_RECOVERY_WAIT && idle(dev) && dma_complete(&dev->domain,dev->in_flight));
+        dev->in_flight=0;
+        do {
+            result=dma_recovery_poll(&stop_key,true);
+            __asm__ volatile("pause");
+        } while (result==DMA_RECOVERY_WAIT);
+        CHECK(result==DMA_RECOVERY_DRAINED);
+        level_detach();
+    } else {
+        /* The PCI lease is deliberately unavailable. The AP's ordinary
+         * gap exceeds EDU latency, so CPU0's timeout must request denial. */
+        owner_lost=true;
+        CHECK(result==DMA_RECOVERY_RETAINED && timer_monotonic_us()>=until);
+        CHECK(stop_key.attempted && !stop_key.blocked && !stop_key.fenced && permits==1);
+        CHECK(dma_recovery_poll(&stop_key,true)==result && !dma_cutoff_trip(&stop_key));
+        wait_ap(&finished);
+        CHECK(device_watch_state(&watch)==WATCH_BLOCKED && expected_fault() && equal(after));
+        observed_fault=true;
+        CHECK(!dma_complete(&dev->domain,dev->in_flight));
+        console_write("vtd-guest: recovery deadline expired, CPU1 denied pending write\n");
+    }
+    if (!retired) {
+        CHECK(dma_domain_state(&dev->domain)==DMA_QUARANTINED &&
+              pci_claim_state(&dev->claim)==PCI_QUARANTINED && !pci_claim_release(&dev->claim));
+        CHECK(!dma_domain_drain(&dev->domain) && !dma_unmap_buffer(&dev->domain,&dev->input));
+    }
+    for (unsigned i=0;i<2;i++)
+        CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,retired ? PMM_FRAME_FREE : PMM_FRAME_DMA_PINNED));
+    level_finish();
+    issue(dev+1,8,false);
+    wait_complete(dev+1,1);
+    issue(dev+1,8,true);
+    wait_complete(dev+1,2);
+    verify_copy(dev+1,2);
+    CHECK(stable() && equal(after));
+    console_write("vtd-guest: peer DMA and MSI verified after recovery\n");
 }

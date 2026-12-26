@@ -348,7 +348,8 @@ To repeat only the shared INTx cases with its diagnostic kernel, run
 
 ```sh
 python3 -B tools/test_vtd_watch_q35.py qemu-system-x86_64 build/vtd-watch/srvros.elf \
-    level level-service level-held level-clean level-lost level-silent level-no-eoi
+    level level-service level-held level-clean level-lost level-silent level-no-eoi \
+    level-recover level-timeout level-retain
 ```
 
 Q35 routes INTA from slots 6, 10 and 14 to GSI 22. Slot 6 is the
@@ -366,6 +367,17 @@ receipt. Run these cases serially.
 | `level-lost` | A lost invalidation reply retains the quarantine without retry. CPU0 can still service the peers. |
 | `level-silent` | CPU0 halts before dispatch with the line asserted and the vector pending. |
 | `level-no-eoi` | CPU0 halts after clearing both devices. The line is low but the vector is still in service. |
+| `level-recover` | A late write completes during recovery. After CPU1 closes, CPU0 verifies selective invalidation, releases both pages and detaches with the shared IRQ still pending. |
+| `level-timeout` | CPU0's deadline expires before the write. The PCI fallback is unavailable. CPU1 denies the write and the target stays quarantined. |
+| `level-retain` | The write completes but the invalidation reply is lost after the tail write. Both pages and the claim stay pinned without retry. |
+
+The three recovery cases service both peers with one accepted transfer
+still outstanding. They then queue a second shared interrupt across the
+teardown decision. Check both individual sources afterward and verify
+DMA and MSI on slot 7. Run `make test-dma-domain test-pro112-rx` for
+the host checks, including interrupted publication, clock and budget
+failures, a late supervisor reply, fresh attachment after clean detach,
+and GSI 18 delivery during a watched Pro receive shutdown.
 
 In both halt cases QMP must confirm the CPU0 halt site, disabled interrupts,
 local APIC state and I/O APIC remote IRR twice after CPU1 reports the DMA

@@ -17,6 +17,7 @@ static bool silent,lost_reply,clean,inject_fault;
 static unsigned online,begin,tightened,finished,submissions;
 static bool trap_live,trap_tail,explicit_stop;
 static unsigned write_pending;
+static bool recovering;
 
 /* Q35 virtual TSC units, read solely on CPU1. Never touches CPU0's
  * accumulated ACPI clock. No physical rate or synchronized TSC assumed. */
@@ -137,10 +138,12 @@ static void prepare_watch(void) {
     CHECK(r && !r->bsp_lapic_id && r->cpu_count==(scenario("srvros.vtd-test=watch-missing") ? 1u : 2u));
     silent=level_test==LEVEL_SILENT || level_test==LEVEL_NO_EOI ||
         scenario("srvros.vtd-test=watch-silent") || scenario("srvros.vtd-test=watch-msi-silent");
-    clean=level_test==LEVEL_CLEAN || scenario("srvros.vtd-test=watch-clean");
+    recovering=level_test==LEVEL_RECOVER || level_test==LEVEL_TIMEOUT || level_test==LEVEL_RETAIN;
+    clean=level_test==LEVEL_RECOVER || level_test==LEVEL_RETAIN ||
+        level_test==LEVEL_CLEAN || scenario("srvros.vtd-test=watch-clean");
     lost_reply=level_test==LEVEL_LOST || scenario("srvros.vtd-test=watch-lost") || scenario("srvros.vtd-test=watch-msi-lost");
     inject_fault=scenario("srvros.vtd-test=watch-fault");
-    explicit_stop=level_test==LEVEL_SERVICE || scenario("srvros.vtd-test=watch-msi-stop");
+    explicit_stop=recovering || level_test==LEVEL_SERVICE || scenario("srvros.vtd-test=watch-msi-stop");
     trap_live=scenario("srvros.vtd-test=watch-trap-live");
     trap_tail=scenario("srvros.vtd-test=watch-trap-tail");
     CHECK(level_test || explicit_stop || silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
@@ -206,6 +209,10 @@ static void test_watch(void) {
     __atomic_store_n(&begin,1,__ATOMIC_RELEASE);
     wait_ap(&tightened);
     CHECK(device_watch_state(&watch)==WATCH_LIVE && device_watch_progress(&watch));
+    if (recovering) {
+        level_recovery();
+        finish(true);
+    }
     if (clean) {
         /* No outstanding work. Close before issuing another doorbell. */
         unsigned pending;
@@ -274,6 +281,10 @@ static bool watched_write(volatile uint64_t *bar) {
      * No late register read, self-report or CPU0 lock needed by CPU1. */
     if (device_watch_state(&watch)!=WATCH_LIVE || supervisor_faulted()) return false;
     __asm__ volatile("cli; mfence":::"memory");
+    if (recovering) {
+        bar[0x98/8]=3;
+        return bar[0x98/8]&1;
+    }
     if (level_test) level_raise();
     if (!polled(dev)) pending_msi(false);
     CHECK(device_watch_state(&watch)==WATCH_LIVE);

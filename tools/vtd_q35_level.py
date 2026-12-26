@@ -3,8 +3,9 @@ import re
 
 from vtd_q35_supervisor import require
 
+RECOVERY = ("level-recover", "level-timeout", "level-retain")
 CASES = ("level", "level-service", "level-held", "level-clean", "level-lost",
-         "level-silent", "level-no-eoi")
+         "level-silent", "level-no-eoi") + RECOVERY
 HALTED = ("level-silent", "level-no-eoi")
 
 HIGH = "ioapic_set_irq vector: 22 level: 1"

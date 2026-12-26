@@ -15,7 +15,8 @@ static const struct pci_device *edu[2],*controller[2];
 static bool cutoff,pci_only,tco,smc_model,lost_barriers;
 static bool storage,extra_port,paired,exclusive,recovery;
 static enum { NO_LEVEL, LEVEL_PENDING, LEVEL_SERVICE, LEVEL_HELD, LEVEL_LOST,
-              LEVEL_CLEAN, LEVEL_SILENT, LEVEL_NO_EOI } level_test;
+              LEVEL_CLEAN, LEVEL_SILENT, LEVEL_NO_EOI, LEVEL_RECOVER, LEVEL_TIMEOUT,
+              LEVEL_RETAIN } level_test;
 static const struct pci_device *level_pci[2];
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
@@ -141,6 +142,9 @@ void __wrap_pci_init(void) {
     if (scenario("srvros.vtd-test=watch-level-clean")) level_test=LEVEL_CLEAN;
     if (scenario("srvros.vtd-test=watch-level-silent")) level_test=LEVEL_SILENT;
     if (scenario("srvros.vtd-test=watch-level-no-eoi")) level_test=LEVEL_NO_EOI;
+    if (scenario("srvros.vtd-test=watch-level-recover")) level_test=LEVEL_RECOVER;
+    if (scenario("srvros.vtd-test=watch-level-timeout")) level_test=LEVEL_TIMEOUT;
+    if (scenario("srvros.vtd-test=watch-level-retain")) level_test=LEVEL_RETAIN;
     cutoff=true;
 #endif
     if (cutoff) {

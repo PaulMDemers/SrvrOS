@@ -10,6 +10,54 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Bounded DMA recovery · 26 December 2026
+
+Start at `6ebab3689` on #681, main `1be3c6092` reviewed. Matched UI
+`7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can a timed-out
+requester finish teardown while a peer shares its interrupt input?
+Exercise the DMA broker, watched cutoff and Q35 shared route with a
+pending transfer. Require bounded progress, verified retirement or
+retention, and later independent peer service. Stop on unconfirmed
+ownership or an unexpected route change. No changes to the Mac boot pair.
+
+The [broker recovery path](../architecture.md#bounded-dma-recovery) seals
+the domain with the original cutoff handle. An interrupt can still report
+a completion. Once the provider can drain without waiting for an IRQ,
+the broker runs it once and waits for any dedicated interrupt retirement
+and CPU1 closure. Each poll restores the caller's IRQ state. CPU0 uses
+its own absolute deadline and a poll limit. Failure trips the available
+cutoff paths and retains the claim. A late receipt cannot reopen it.
+
+The watched Pro receiver uses this path after stopping the D11 reader.
+In the host fixture the SMBus handler serviced GSI 18 during the closure
+wait, then completed again after the Wi-Fi hold left. Expiry during
+drain or before closure kept all 129 pages and the original handler
+pinned. Even a later positive reply could not release the claim.
+
+Three [Q35 cases](../testing.md#supervised-shared-interrupts) service
+both INTx peers on GSI 22 with one accepted write still outstanding.
+They then leave a second delivery pending. On clean drain CPU1 returns
+an untouched queue and CPU0 submits a fresh invalidation under the
+stopped-device lease. Only a confirmed reply permits release of both
+pages and the PCI claim. Losing the reply retains them without replay.
+On CPU0 deadline expiry with no independent PCI lease, CPU1 denied the
+write and verified the unchanged destination. After each outcome both
+INTx sources worked individually and slot 7 completed DMA and MSI.
+
+All 22 watch guests, eight single-CPU Q35 regressions and 356 Pro Python
+tests passed. The 14 broker recovery cases and 76 Pro receive cases also
+passed with ASan and UBSan. The first frozen-clock
+test incorrectly ran the target's reentry assertion in the peer's drain.
+The fixture now installs that assertion only on the recovering domain.
+
+**Native status.** This is cooperative recovery for a responsive CPU0.
+Independent monitoring still covers a stopped CPU0 in the test guest.
+No Mac boot, install, SMC write or card DMA occurred. The next driver
+step is to bind the Pro STA attachment path to these lifetimes in a host
+fixture, before scan, association or traffic. Firmware release, physical
+GSI 18 ownership, remapper control and recovery if both CPUs stall remain
+unverified on this Mac.
+
 ### Shared level delivery in Q35 · 26 December 2026
 
 Start at `e5513cce2` on #681 with main `df3c86d9c` reviewed. Matched

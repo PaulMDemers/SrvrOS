@@ -89,7 +89,25 @@ def verify(case, log, ap, trace):
         events += [dma(3), *msi(1), dma(0)]
         if case in level.CASES:
             events += level.pending(case)
-        if case in ("clean", "level-clean"):
+        if case in level.RECOVERY:
+            markers.append("peers serviced while sealed with one pending write")
+            events += ["servicing", level.HIGH, level.LOW, *level.EOI, "idle", *level.pending(case)]
+            batch = descriptors(root, True)
+            if case == "level-timeout":
+                replies += ["CPU1 invalidation confirmed", "CPU1 saw fault for 00:06.0, destination unchanged"]
+                markers.append("recovery deadline expired, CPU1 denied pending write")
+            else:
+                replies.append("CPU1 closed without revocation")
+                events += [dma(1), pci(3, 4, 0x402)]
+                markers.append("lost retirement reply, no retry or release" if case == "level-retain"
+                               else "target detached and both pages released with shared IRQ pending")
+            events += [reg(0x88, 112), batch[0], batch[1], batch[3]]
+            if case == "level-timeout":
+                events += ["vtd_dmar_fault sid 0x30 fault 2 addr 0x401008 write 1",
+                           "vtd_dmar_fault sid 0x30 fault 2 addr 0x40100c write 1"]
+            events += level.finish(case, markers) + [dma(2), dma(3), *msi(1)]
+            markers.append("peer DMA and MSI verified after recovery")
+        elif case in ("clean", "level-clean"):
             events.append(pci(3, 4, 0x402))
             if case == "level-clean":
                 events += level.finish(case, markers)
