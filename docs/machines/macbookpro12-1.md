@@ -8743,3 +8743,29 @@ Mac's same-boot transition and pointer equality are still unknown.
 Two matching endpoints cannot establish table contents, continuous
 protection, attribution or SSD DMA completion. Preserve all hardware
 restrictions from the preceding scope.
+
+### Attended VT-d pair prepared · 2026-12-26
+
+Private stage `efi-pair-7534b4cd6`, source `7534b4cd6`, release
+`54ffefa42a092837`. The default Limine binary matches the preceding
+trial. All four load segments and the entry point match the tested
+native ELF. The staged observer and Ubuntu EFI loaders held the foreign
+PCI refusal in Q35. GRUB cleared the selection, held a missing observer
+and reached the default on manual guest restart. A direct guest boot
+of the paired kernel halted on the foreign platform. Both synthetic
+paired receipts verified again.
+
+The unprivileged GRUB probe warned about raw partition access. The
+Ubuntu UUID, environment file and empty selection agreed. Recheck
+privileged GRUB and offline USB allocation at launch. Desktop, recovery,
+Ubuntu loaders, 589 USB files and PCI inventory passed the dry run.
+Reuse only the archived photo trial slot at installation. Projected
+EFI reserve 32.39 MiB. A disposable copy restored successfully after
+each of three injected write failures.
+
+No installation or pending selection at preparation. Leave AC and USB
+connected. On success expect one three-snapshot session followed by
+Ubuntu. On a stop photograph the full screen before manual restart.
+After return verify the new boot, release and USB with the staged
+`verify-return.py`. Require both status endpoints and table pointer
+equality before recording a match. No new hardware authority.
