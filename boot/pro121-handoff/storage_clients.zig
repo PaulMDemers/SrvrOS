@@ -77,6 +77,57 @@ pub fn describe(buf: []u8, s: Site, list: []const Entry, me: Handle, boot: ?Hand
         "controller={s} baseline={s}", .{ s.pass, @tagName(s.role), s.index, origin, name(s.id), s.id.time_low, i + 1, list.len, @intFromBool(e.agent_handle == me), hits, @intFromEnum(e.attributes), e.open_count, controller, baseline }) catch "media detail unavailable";
 }
 
+// The order of BlockIo handles is bound to this invocation. A record
+// on a different handle is never evidence for the same list position.
+const PathLists = struct {
+    handles: [max_paths]Handle = undefined,
+    ends: [max_paths]usize = undefined,
+    entries: [max_entries]Entry = undefined,
+    count: usize = 0,
+
+    fn list(self: *const PathLists, h: Handle, index: usize) ![]const Entry {
+        if (index == 0 or index > self.count or self.handles[index - 1] != h) return error.PathIdentity;
+        const start = if (index == 1) 0 else self.ends[index - 2];
+        return self.entries[start..self.ends[index - 1]];
+    }
+
+    fn order(self: *const PathLists, handles: []const Handle) !void {
+        if (self.count == 0 or !std.mem.eql(Handle, self.handles[0..self.count], handles)) return error.PathOrder;
+    }
+};
+var baseline_paths: PathLists = .{};
+var latest: [128]Entry = undefined;
+
+pub fn initialPath(s: Site) ![]const Entry {
+    return baseline_paths.list(s.h, s.index);
+}
+
+// Take the first snapshot before PCI inventory. Re-read only open
+// metadata at the final check. No BlockIo interface or method is used.
+pub fn checkPaths(bs: *efi.tables.BootServices, comptime get: anytype, comptime initial: bool) !void {
+    const b = &baseline_paths;
+    if (initial) b.count = 0;
+    const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Block.guid })) orelse return error.NoBlock;
+    defer bs.freePool(@ptrCast(list.ptr)) catch {};
+    if (list.len == 0 or list.len > max_paths) return error.BlockLimit;
+    if (!initial) try b.order(list);
+    var used: usize = 0;
+    for (list, 0..) |h, i| {
+        if (initial) {
+            for (list[0..i]) |prev| if (prev == h) return error.Duplicate;
+            b.handles[i] = h;
+            used += try get(bs, h, &efi.protocol.DevicePath.guid, b.entries[used..]);
+            b.ends[i] = used;
+        } else {
+            const prior = try b.list(h, i + 1);
+            const n = try get(bs, h, &efi.protocol.DevicePath.guid, &latest);
+            if (n != prior.len) return error.PathDrift;
+            for (prior, latest[0..n]) |a, c| if (!std.meta.eql(a, c)) return error.PathDrift;
+        }
+    }
+    if (initial) b.count = list.len;
+}
+
 const Record = struct { handle: Handle, guid: efi.Guid, end: usize };
 const Snapshot = struct {
     root: panel.Path,
@@ -152,6 +203,7 @@ const Snapshot = struct {
         const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Block.guid })) orelse return error.NoBlock;
         defer bs.freePool(@ptrCast(list.ptr)) catch {};
         if (list.len == 0 or list.len > max_paths) return error.BlockLimit;
+        try baseline_paths.order(list);
         self.report.scanned = @intCast(list.len);
         for (list, 0..) |child, i| {
             for (list[0..i]) |old| if (old == child) return error.Duplicate;
@@ -238,4 +290,24 @@ test "unique physical path, nested partitions, unrelated disk and raw client dri
     try std.testing.expectError(error.DuplicatePath, second.classify());
     second.used = max_entries;
     try std.testing.expectError(error.ClientLimit, second.add(first.handles[0], disk, &.{e}));
+}
+
+test "block path baselines reject reordered, missing and substituted handles" {
+    const a: Handle = @ptrFromInt(0x1000);
+    const b: Handle = @ptrFromInt(0x2000);
+    var saved: PathLists = .{};
+    try std.testing.expectError(error.PathOrder, saved.order(&.{}));
+    saved.handles[0] = a;
+    saved.handles[1] = b;
+    saved.ends[0] = 0;
+    saved.ends[1] = 2;
+    saved.count = 2;
+    try saved.order(&.{ a, b });
+    try std.testing.expect((try saved.list(a, 1)).len == 0);
+    try std.testing.expect((try saved.list(b, 2)).len == 2);
+    try std.testing.expectError(error.PathOrder, saved.order(&.{ b, a }));
+    try std.testing.expectError(error.PathOrder, saved.order(&.{a}));
+    try std.testing.expectError(error.PathIdentity, saved.list(b, 1));
+    try std.testing.expectError(error.PathIdentity, saved.list(a, 0));
+    try std.testing.expectError(error.PathIdentity, saved.list(a, 3));
 }

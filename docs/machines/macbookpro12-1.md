@@ -8003,3 +8003,57 @@ The separate VM fixture opens a device path, exercises the refusal
 and checks restoration of the entire list before returning to GRUB.
 Local evidence goes in `efi-clients-1ad84f400`. Native client identity,
 indirect submission exclusion and SSD DMA completion remain unresolved.
+
+### 2026-12-25 · Identify pre-existing block device path records
+
+Release `187e35922e1c895a` from `8f51bd2ac` held at 05e, pass one,
+first unclassified path, on a handle different from the boot volume.
+The DevicePath list contained ten entries. Its last record matched
+the image once, GET_PROTOCOL, three opens, no controller. The baseline
+covered only the boot volume and was unavailable for this path.
+This check precedes the path lookup. Neither SSD affiliation nor who
+created the row can be inferred. No USB session was saved. The 586
+files and all 26 Ubuntu PCI identities matched. The one-shot cleared,
+installed image, Home, recovery and Ubuntu verified. The photo and
+incomplete return are in `efi-clients-1ad84f400`.
+
+With main at `df3c86d9c`, check whether the photographed passive
+DevicePath record predates PCI enumeration and remains identical
+through the full survey. Limit changes to the Pro observer, its
+disposable tests and this record. Refuse changed paths or lists,
+ambiguous records and storage protocol self opens. Preserve all client
+counts, both scans, unchanged kernel and zero grants. Keep failure
+holds and the successful USB save and return path. No controller,
+GPU, remapper, Wi-Fi, production scheduler or USB timing changes.
+
+For the wake survey, record up to 64 block handles in order and up
+to 512 DevicePath open records in total before PCI enumeration.
+Require the same handles in both passes and on final recheck. Compare
+each full ordered list before and after the null-agent lookup, while
+examining any matching SSD protocols and again after PCI revalidation.
+The only newly recognized self record is one passive GET_PROTOCOL
+row per non-boot DevicePath with three opens and no controller. The
+list must match its own handle's baseline, including other clients.
+A different handle at the original index cannot substitute. No path
+record is closed by the observer. Generic client validation, the SSD
+controller path and every storage protocol retain their strict checks.
+
+In disposable OVMF, the fixture created three tracked DevicePath opens
+on non-boot media. It checked both reads, verified unchanged counts and
+list contents, released the fixture's own record and detected the
+removal at recheck. The ordinary survey produced the same decoded v10
+report as before. The kernel image was byte-identical. Missing handoff
+or USB evidence still prevented automatic return.
+
+A successful v10 report retains matched client totals. It cannot
+distinguish a boot with no self record from a stable passive record or
+attribute earlier opens to a particular program. No result of this
+check establishes exclusive submission control or SSD DMA completion.
+
+An initial host assertion confused the decimal open total with the
+hexadecimal mode mask. The corrected test checks both named flags
+separately from the total. The VM fixture also verifies the exact
+three-open row. The rebuilt native EFI image matched the first build.
+The agent and importer suites, documentation, three comparison matrices
+and archived replays passed. Local evidence is in `efi-paths-8f51bd2ac`.
+Physical confirmation remains pending.

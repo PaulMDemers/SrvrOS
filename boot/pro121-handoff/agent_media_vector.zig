@@ -23,7 +23,7 @@ fn probe(bs: *efi.tables.BootServices) !void {
     _ = (try bs.openProtocol(DP, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.NoDevicePath;
     const result = blk: {
         defer bs.closeProtocol(h, DP, efi.handle, null) catch relay.reportRefusal(error.ReleaseFailed);
-        agents.beginMedia(bs);
+        try agents.beginMedia(bs);
         media.site = .{ .h = h, .id = DP.guid, .pass = 1, .role = .path, .index = 1 };
         var path = panel.Path{};
         break :blk panel.devicePath(bs, h, &path, agents.get, agents.mediaCompare);

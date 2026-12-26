@@ -192,7 +192,7 @@ run_guest() {
 run_guest 33
 {
     if [[ ${2:-} != relay ]]; then printf 'started\nforeign refused\n'; fi
-    if [[ ${2:-} == relay ]]; then printf 'GOP passive lookup preserved and fixture released\n'; fi
+    if [[ ${2:-} == relay ]]; then printf 'GOP passive lookup preserved and fixture released\nDevicePath triple open preserved, released and removal detected\n'; fi
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'

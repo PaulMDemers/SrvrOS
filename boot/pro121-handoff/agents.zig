@@ -38,9 +38,15 @@ pub fn get(bs: *Services, h: Handle, id: *const efi.Guid, dest: []Entry) !usize 
 }
 
 fn summarize(entries: []const Entry, self: Handle) !Counts {
+    return countEntries(entries, self, null);
+}
+
+// The only optional row is the already verified DevicePath record.
+// Keep the record in every total, including open-count overflow checks.
+fn countEntries(entries: []const Entry, self: Handle, passive: ?usize) !Counts {
     var result: Counts = .{ .present = 1, .entries = @intCast(entries.len) };
-    for (entries) |e| {
-        if (e.agent_handle == self or e.open_count == 0) return error.UnexpectedClient;
+    for (entries, 0..) |e, i| {
+        if ((e.agent_handle == self and passive != i) or e.open_count == 0) return error.UnexpectedClient;
         switch (e.attributes) {
             .by_driver, .by_driver_exclusive, .exclusive, .by_child_controller => if (e.agent_handle == null) return error.NoAgent,
             .get_protocol, .by_handle_protocol, .test_protocol => {},
@@ -120,9 +126,10 @@ var detail_buffer: [200]u8 = undefined;
 pub var media_detail: []const u8 = "";
 const media = @import("storage_clients.zig");
 
-pub fn beginMedia(bs: *Services) void {
+pub fn beginMedia(bs: *Services) !void {
     media_detail = "";
     boot_read = false;
+    try media.checkPaths(bs, get, true);
     const h = boot_device orelse return;
     initial_boot.read(bs, h) catch return;
     boot_read = true;
@@ -138,11 +145,32 @@ fn initialList(h: Handle, g: efi.Guid) ?[]const Entry {
     return null;
 }
 
+fn blockPath(s: media.Site) bool {
+    return (s.role == .path or s.role == .matched) and s.id.eql(efi.protocol.DevicePath.guid);
+}
+
+fn checkedMedia(s: media.Site, prior: ?[]const Entry, before: []const Entry, after: []const Entry, self: Handle) !Counts {
+    if (!blockPath(s)) return compare(before, after, self);
+    const saved = prior orelse return error.PathIdentity;
+    if (!same(before, after) or !same(saved, before)) return error.PathDrift;
+    var passive: ?usize = null;
+    for (after, 0..) |e, i| {
+        if (e.agent_handle != self) continue;
+        // Only the non-boot DevicePath shape observed at 05e. Agreement
+        // says nothing about who opened it. Never close or claim it.
+        if (boot_device == null or boot_device == s.h or passive != null or
+            e.attributes != .get_protocol or e.controller_handle != null or e.open_count != 3) return error.UnexpectedClient;
+        passive = i;
+    }
+    return countEntries(after, self, passive);
+}
+
 pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
-    return compare(before, after, self) catch |err| {
+    const s = media.site;
+    const prior = if (blockPath(s)) try media.initialPath(s) else initialList(s.h, s.id);
+    return checkedMedia(s, prior, before, after, self) catch |err| {
         if (err == error.UnexpectedClient) {
-            const s = media.site;
-            media_detail = media.describe(&detail_buffer, s, after, self, boot_device, initialList(s.h, s.id));
+            media_detail = media.describe(&detail_buffer, s, after, self, boot_device, prior);
         }
         return err;
     };
@@ -352,7 +380,10 @@ const GopAudit = struct {
 pub fn capture(bs: *Services, synthetic: bool) !void {
     report = .{};
     routes.reset();
-    if (@hasDecl(@import("root"), "wake_survey")) beginMedia(bs);
+    if (@hasDecl(@import("root"), "wake_survey")) {
+        routes.step = "initial block path clients";
+        try beginMedia(bs);
+    }
     if (relay) {
         try GopAudit.begin(bs);
         @import("provider_progress.zig").show("01  Observer entered - PCI inventory");
@@ -425,6 +456,10 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
         report.checked += 1;
     }
     if (report.checked != report.released) return error.Close;
+    if (@hasDecl(@import("root"), "wake_survey")) {
+        routes.step = "final block path clients";
+        try media.checkPaths(bs, get, false);
+    }
     routes.step = "graphics handoff";
 }
 
@@ -538,4 +573,59 @@ test "SSD refusal distinguishes self, zero opens and changed baseline without ad
     boot_read = false;
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&list, &list, me));
     try std.testing.expect(std.mem.indexOf(u8, media_detail, "baseline=n/a") != null);
+}
+
+test "three inherited path opens stay counted and cannot authorize a storage client" {
+    const me: Handle = @ptrFromInt(0x1200);
+    const boot: Handle = @ptrFromInt(0x2000);
+    const h: Handle = @ptrFromInt(0x3000);
+    boot_device = boot;
+    defer boot_device = null;
+    const passive = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 3 };
+    const other = Entry{ .agent_handle = boot, .controller_handle = h, .attributes = .by_driver, .open_count = 1 };
+    var rows = [_]Entry{other} ** 10;
+    rows[9] = passive;
+    var s = media.Site{ .h = h, .index = 1, .role = .path, .pass = 1, .id = efi.protocol.DevicePath.guid };
+    const c = try checkedMedia(s, &rows, &rows, &rows, me);
+    try std.testing.expectEqual(@as(u32, 10), c.entries);
+    try std.testing.expectEqual(@as(u32, 12), c.opens);
+    try std.testing.expectEqual(@intFromEnum(other.attributes) | @intFromEnum(passive.attributes), c.modes);
+    try std.testing.expectError(error.UnexpectedClient, compare(&rows, &rows, me));
+    try std.testing.expectError(error.PathIdentity, checkedMedia(s, null, &rows, &rows, me));
+    try std.testing.expectError(error.PathDrift, checkedMedia(s, rows[0..9], &rows, &rows, me));
+    var changed = rows;
+    changed[0].agent_handle = h;
+    try std.testing.expectError(error.PathDrift, checkedMedia(s, &rows, &changed, &changed, me));
+    try std.testing.expectError(error.PathDrift, checkedMedia(s, &rows, &rows, &changed, me));
+    changed[0] = passive;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    changed[0] = other;
+    changed[0].open_count = 0;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    changed[0].open_count = 0xffffffff;
+    try std.testing.expectError(error.Overflow, checkedMedia(s, &changed, &changed, &changed, me));
+    for (0..5) |i| {
+        if (i == 3) continue;
+        changed = rows;
+        changed[9].open_count = @intCast(i);
+        try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    }
+    changed = rows;
+    changed[9].controller_handle = h;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    changed = rows;
+    changed[9].attributes = .by_driver;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    s.role = .controller;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+    s.role = .matched;
+    s.pass = 2;
+    _ = try checkedMedia(s, &rows, &rows, &rows, me);
+    s.id = efi.protocol.BlockIo.guid;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+    s.id = efi.protocol.DevicePath.guid;
+    boot_device = h;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+    boot_device = null;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
 }
