@@ -37,6 +37,14 @@ static bool fixture_listen(void) {
     assert(result.initial_base==BASE && result.active==256 && result.rx_maps==256 && !result.tx_maps);
     const uint32_t *ring=(const void *)(heap+0x8000);
     for (unsigned i=0;i<256;i++) addresses[i]=ring[i*4+2];
+    assert(rx.startup==PRO112_CHANNEL && result.rx_gate==3 && pro112_rx_radio_valid(&rx));
+    if (STAGE("gate-mac")) regs[0x120/4]^=1u<<26;
+    if (STAGE("gate-channel")) result.target_channel=1;
+    if (STAGE("gate-clock")) regs[0x1e0/4]=0;
+    if (STAGE("gate-swap")) {
+        uint32_t *desc=(void *)(heap+0x8000);
+        unsigned tmp=desc[2];desc[2]=desc[6];desc[6]=tmp;
+    }
     if (STAGE("policy")) rx.batch.finish=NULL;
     if (STAGE("drift")) lines[0x35]=1u<<24;
     return true;
@@ -108,7 +116,7 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
 #else
     bool ok=sta_prepare(ops,&result);
     assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
-    assert(ok==STAGE("ok"));
+    assert(ok==(STAGE("ok") || STAGE("default")));
     assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
     unsigned failed=fixture_trace_end(regs,&result);
     if (failed) {
@@ -147,6 +155,20 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
         assert(result.init_returned==(init_failed || up_failed) && result.up_returned==up_failed);
         assert(rx.startup==(hold_failed?0:init_failed?PRO112_HELD:PRO112_INIT_RETURN));
     }
+    bool power_failed=STAGE("disabled") || STAGE("radio-error");
+    bool channel_failed=STAGE("channel-error") || STAGE("scanning") || STAGE("target") ||
+                        STAGE("partial") || STAGE("mistune") || STAGE("unlisted") || STAGE("dfs");
+    bool gate_failed=STAGE("gate-mac") || STAGE("gate-channel") || STAGE("gate-clock") || STAGE("gate-swap");
+    if (power_failed || channel_failed || gate_failed) {
+        assert(result.up && result.refused && result.powered==!power_failed && !result.published);
+        assert(rx.startup==(power_failed?PRO112_UP_RETURN:channel_failed?PRO112_POWER:PRO112_CHANNEL));
+        assert(result.rx_gate==(gate_failed?3u:0u) && !result.mac_listen && !rx.attempted);
+        if (!gate_failed) assert(result.detail==(power_failed?37u:29u));
+    }
+    if (STAGE("mpc-error") || STAGE("tune-error") || STAGE("bands-error") || STAGE("no-channels")) {
+        expected&=~VISIT(7);
+        assert(result.refused && !result.init_calls && !result.up && !result.rx_maps);
+    }
     bool clean=ok || STAGE("revision") || STAGE("empty");
     if (clean || STAGE("detach") || STAGE("detach-pending") || STAGE("down-pending") ||
         STAGE("late-drift") || STAGE("leak")) {
@@ -164,24 +186,26 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     assert(result.timed_out==(STAGE("attach") || STAGE("startup") || STAGE("interrupt") || STAGE("detach")));
     assert(!result.tx_maps && !result.refilled && !irq_handler_remove(peer_token));
     if (ok) {
-        assert(result.init_returned && result.up_returned && rx.startup==PRO112_UP_RETURN);
+        assert(result.init_returned && result.up_returned && rx.startup==PRO112_RECEIVE);
+        assert(rx.channel==(STAGE("default")?36u:161u) && result.requested_channel==(STAGE("default")?0u:161u));
         assert(result.received && result.checked_frames==8 && result.completed==8 && result.filter_restored);
         assert(result.ring_count==5 && result.rx_maps==256 && result.unmaps==256 && waits==1);
     }
     if (STAGE("empty")) assert(!result.received && result.fenced && !result.completed);
     bool clock_loss=STAGE("grant-clock") || STAGE("publish-clock");
-    if (clock_loss) {
-        assert(rx.startup==PRO112_UP_RETURN && !result.published && !rx.posted);
-        assert(!regs[0x1e0/4] && regs[0x224/4]==0x8000 && !rx.data_ticket);
-        assert(!!rx.ring_ticket==STAGE("publish-clock"));
+    bool grant_failed=clock_loss || STAGE("grant-radio") || STAGE("publish-mac");
+    if (grant_failed) {
+        assert(rx.startup==PRO112_RECEIVE && !result.published && !rx.posted);
+        assert((!clock_loss || !regs[0x1e0/4]) && regs[0x224/4]==0x8000 && !rx.data_ticket);
+        assert(!!rx.ring_ticket==(STAGE("publish-clock") || STAGE("publish-mac")));
     }
     if (STAGE("budget"))
         assert(!rx.master && !result.mastered && !rx.posted && !rx.ring_ticket && !rx.data_ticket);
-    if (clock_loss || STAGE("interrupt") || STAGE("budget")) {
+    if (grant_failed || STAGE("interrupt") || STAGE("budget")) {
         assert(device_watch_state(&watch.state)==WATCH_STOPPING && !bells);
         assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED && bells==1);
     }
-    if (clock_loss || STAGE("expire") || STAGE("deadline") || STAGE("interrupt") || STAGE("budget")) {
+    if (grant_failed || STAGE("expire") || STAGE("deadline") || STAGE("interrupt") || STAGE("budget")) {
         assert(supervisor.key.attempted && supervisor.key.fenced && !rx.retired && !unmaps);
         assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         assert(drains==(unsigned)STAGE("deadline") && bells==(unsigned)!STAGE("deadline"));

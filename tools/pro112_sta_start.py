@@ -31,7 +31,7 @@ UP = {
     "f4205122dd6c64f053bbfbb95e31617cb6d01b4e50e8933d503c258f0a0d5321",
 }
 # Continuation controls in the order used by test_pro112_sta_start.inc.
-RETURNS = (UP, HELD[1], None, INIT, INIT, UP, UP, UP, None)
+RETURNS = (UP, HELD[1], None, INIT, INIT, UP, UP, UP, None) + (UP,) * 9
 
 
 def main():
@@ -57,7 +57,7 @@ def main():
             run(ready, cut=cut)
     for fault, expected in enumerate(RETURNS, 4):
         run(1, fault, expected=expected)
-    print("PASS vendor STA through wlc_init and wlc_up, 256 RX mappings held, "
+    print("PASS vendor STA through radio and channel queries to the receive gate, 256 RX mappings held, "
           "clock and queue checks, 160 PCI/queue interruptions, no publication")
 
 

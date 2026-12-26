@@ -156,9 +156,19 @@ bool pro112_rx_staged(struct pro112_rx *p) {
     }
     return p->regs[0x1e0/4]==clock && guard(p,SOURCE);
 }
+bool pro112_rx_radio_valid(const struct pro112_rx *p) {
+    const struct sta_result *r=p->result;
+    return r->up && r->powered && !r->radio_error && !r->radio && !r->mpc_error &&
+        !r->tune_error && !r->channel_error && !r->scan_channel && p->channel &&
+        r->channel==p->channel && r->target_channel==p->channel &&
+        (!r->requested_channel || r->requested_channel==p->channel);
+}
 static bool grant_ready(struct pro112_rx *p) {
     if (!p->session) return idle(p);
-    return p->startup==PRO112_UP_RETURN && pro112_rx_staged(p);
+    const struct sta_result *r=p->result;
+    return p->startup==PRO112_RECEIVE && pro112_rx_radio_valid(p) && pro112_rx_staged(p) &&
+        r->mac_before==p->mac && r->mac_listen==(p->mac|(1u<<20)) &&
+        p->regs[0x120/4]==r->mac_listen && guard(p,SOURCE);
 }
 /* Attachment can consume the entire CPU0 shutdown budget even if
  * CPU1 has just started its independent watch. Check both gates. */

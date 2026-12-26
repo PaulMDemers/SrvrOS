@@ -45,17 +45,29 @@ int wlc_ioctl(void *core,int op,void *data,int bytes,void *iface) {
         *(struct sta_revision *)data=fixture_board;
         if(FAULT("revision"))((struct sta_revision *)data)->board=0x112;
         return 0;
-    case 140: v[0]=1;return 0;
-    case 217: v[0]=1;v[1]=161;return 0;
-    case 30: assert(*v==161);return 0;
-    case 37: *v=0;return 0;
-    case 29: *v=161;return 0;
+    case 140: v[0]=1;return FAULT("bands-error")?-1:0;
+    case 217:
+        v[0]=FAULT("no-channels")?0:1;
+        v[1]=FAULT("default") || FAULT("unlisted")?36:FAULT("dfs")?52:161;
+        if(FAULT("mistune")) { v[0]=2;v[2]=36; }
+        return 0;
+    case 30: assert(*v==161 && !FAULT("default"));return FAULT("tune-error")?-1:0;
+    case 37:
+        assert(bytes==4 && rx_session->startup==PRO112_UP_RETURN);
+        *v=FAULT("disabled");
+        return FAULT("radio-error")?-1:0;
+    case 29:
+        assert(bytes==12 && result->powered && rx_session->startup==PRO112_POWER);
+        v[0]=FAULT("default") || FAULT("mistune")?36:FAULT("dfs")?52:161;
+        v[1]=FAULT("target")?36:v[0];
+        if(!FAULT("partial"))v[2]=FAULT("scanning")?36:0;
+        return FAULT("channel-error")?-1:0;
     default: assert(0);return -1;
     }
 }
 int wlc_iovar_setint(void *core,const char *name,int value) {
     assert(core==&fixture_core && !strcmp(name,"mpc") && !value);
-    return 0;
+    return FAULT("mpc-error")?-1:0;
 }
 unsigned wlc_intrsoff(void *core) { assert(core==&fixture_core);return 0; }
 void wlc_intrsrestore(void *core,unsigned mask) { assert(core==&fixture_core && !mask); }

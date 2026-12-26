@@ -8345,6 +8345,11 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
 PRO112_RX_CASES := live-watch-sta-ok live-watch-sta-revision live-watch-sta-attach live-watch-sta-startup \
+                   live-watch-sta-tune-error live-watch-sta-mpc-error live-watch-sta-disabled live-watch-sta-radio-error \
+                   live-watch-sta-channel-error live-watch-sta-scanning live-watch-sta-target live-watch-sta-partial \
+                   live-watch-sta-mistune live-watch-sta-default live-watch-sta-unlisted live-watch-sta-dfs \
+                   live-watch-sta-gate-mac live-watch-sta-gate-clock live-watch-sta-gate-channel live-watch-sta-gate-swap \
+                   live-watch-sta-grant-radio live-watch-sta-publish-mac live-watch-sta-bands-error live-watch-sta-no-channels \
                    live-watch-sta-up-secondary live-watch-sta-up-extra-tx \
                    live-watch-sta-repeat-producer live-watch-sta-early-unmap live-watch-sta-grant-clock live-watch-sta-publish-clock \
                    live-watch-sta-no-clock live-watch-sta-dead-clock live-watch-sta-init-clock live-watch-sta-init-tx \

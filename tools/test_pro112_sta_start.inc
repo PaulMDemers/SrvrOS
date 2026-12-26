@@ -1,5 +1,5 @@
 /* Optional private Linux process. Run the pinned STA implementation only
- * through the return of wlc_up. The PCI image, register banks, clock
+ * through the final pre-DMA gate. The PCI image, register banks, clock
  * and DMA addresses below are entirely local. No payload leaves the model. */
 #include <srvros/sha256.h>
 #ifdef NDEBUG
@@ -7,7 +7,11 @@
 #endif
 
 enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE, FINISH_UP, OWNER_NOT_READY,
-       MISSING_PLL, INIT_CLOCK, INIT_TX, UP_CLOCK, UP_ROUTE, UP_SWAP, DENY_PHY };
+       MISSING_PLL, INIT_CLOCK, INIT_TX, UP_CLOCK, UP_ROUTE, UP_SWAP, DENY_PHY,
+       FINAL_GATE, DENY_RADIO, RADIO_CLOCK, DENY_CHANNEL, CHANNEL_ROUTE,
+       CHANNEL_MAC, LISTEN_SWAP, LISTEN_TX, FINAL_CLOCK };
+static unsigned radio_reads;
+static bool listening;
 static unsigned init_end,pll_reads;
 static uint16_t indexed[2][65536];
 static struct sha256_state transcript;
@@ -15,13 +19,44 @@ static uint8_t banks[4][8192],fixed_regs[32768];
 static unsigned ready,fault,interrupt_at,critical,requests,clock_reads,elapsed,queue_ops;
 static bool stopped,interrupted,phy_pending;
 
-static uint64_t vendor_now(void) { return elapsed; }
+static uint64_t vendor_now(void) {
+    if(fault==FINAL_CLOCK && listening && result->mac_listen)rx_session->regs[0x1e0/4]=0;
+    return elapsed;
+}
 static bool vendor_delay(uint64_t us) {
     if(us>3000000-elapsed)return false;
     elapsed+=us;
     return true;
 }
-static bool deny_listen(void) { assert(0); }
+static bool vendor_listen(void) {
+    assert(fault>=FINAL_GATE && !listening && radio_reads==2 && result->rx_gate==3);
+    assert(result->step==20 && rx_session->startup==PRO112_CHANNEL && pro112_rx_radio_valid(rx_session));
+    assert(result->ring_valid && result->ring_heads==15 && result->tx_idle==15);
+    assert(!rx_session->attempted && rx_session->regs[MAC_CTL]==0x40020403);
+    listening=true;
+    if(fault==LISTEN_SWAP) {
+        uint32_t *ring=(void *)(bus->pool+(result->initial_base-bus->physical));
+        unsigned tmp=ring[2];ring[2]=ring[6];ring[6]=tmp;
+    }
+    if(fault==LISTEN_TX)rx_session->regs[0x208/4]+=16;
+    return true;
+}
+
+/* End the local process before post_receive can ask for a DMA grant.
+ * Undo only the modeled filter change, still under the original lease. */
+static _Noreturn void replay_ready(void) {
+    volatile uint32_t *d=rx_session->regs;
+    assert(fault==FINAL_GATE && listening && result->step==21 && result->rx_gate==4);
+    assert(rx_session->startup==PRO112_RECEIVE && !rx_session->attempted && !result->attempted);
+    assert(result->mac_before==0x40020403 && result->mac_listen==0x40120403);
+    assert(d[MAC_CTL]==result->mac_listen && d[0x1e0/4]==0x20000 && d[0x224/4]==0x9000);
+    assert(result->held==1 && result->verified==POSTED && pro112_rx_staged(rx_session));
+    check_session();
+    assert(restore_filter(d) && result->filter_restored && d[MAC_CTL]==0x40020403);
+    check_session();
+    stopped=true;
+    __builtin_longjmp(escape,1);
+}
 
 static void startup_pci(unsigned off,bool write,unsigned *v) {
     if(write) {
@@ -110,6 +145,25 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
     assert(cursor==CLOCK_EVENTS-3 && selectors==SELECTORS && query_complete(&probes));
     assert(result->attached && result->queried && pro112_rx_revision(&result->rev));
     assert(!result->refused && !result->published && !rx_session->attempted);
+    /* Check the suffix separately so the wlc_up receipt stays exact. */
+    if(result->step==10) {
+        assert(fault>=FINAL_GATE && requests==30226 && radio_reads<2 && !stopped);
+        assert(window==0x18001000 && wrapper_window==0x18101000);
+        assert(!pci && !write && n==4 && off==0x120 && result->up && result->held==1);
+        assert(rx_session->startup==(radio_reads?PRO112_POWER:PRO112_UP_RETURN));
+        assert(result->powered==(radio_reads==1));
+        memcpy(value,banks[1]+off,n);
+        assert(*value==0x40020403);
+        if(++radio_reads==1) {
+            if(fault==DENY_RADIO)return false;
+            if(fault==RADIO_CLOCK)rx_session->regs[0x1e0/4]=0;
+        } else {
+            if(fault==DENY_CHANNEL)return false;
+            if(fault==CHANNEL_ROUTE)fixture_lose_route();
+            if(fault==CHANNEL_MAC)rx_session->regs[MAC_CTL]^=1u<<26;
+        }
+        return true;
+    }
     assert(result->step<=9 && ++requests<=30226 && !interrupted && !stopped);
     unsigned core=(window-0x18000000)/4096;
     bool queue=!pci && core==1 && off>=0x200 && off<0x380;
@@ -215,6 +269,7 @@ static void vendor_progress(unsigned id,const char *name) {
     }
     if(id==10) {
         assert(result->up && result->up_returned && rx_session->startup==PRO112_UP_RETURN);
+        if(fault>=FINAL_GATE)return;
         stopped=true;
         __builtin_longjmp(escape,1); /* No radio ioctl, DMA or detach. */
     }
@@ -235,7 +290,7 @@ static bool return_watch(int (*fn)(void *),void *ctx,int *rc,struct sta_result *
 
 bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     assert(scanf("%u%u%u",&ready,&fault,&interrupt_at)==3);
-    assert(ready<=1 && fault<=DENY_PHY && interrupt_at<=80 && !(fault && interrupt_at));
+    assert(ready<=1 && fault<=FINAL_CLOCK && interrupt_at<=80 && !(fault && interrupt_at));
     fixture_trace_init("recorded");
     assert(length==CLOCK_EVENTS && !cut);
     if(fault>=FINISH_UP) {
@@ -248,9 +303,12 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     ((volatile uint32_t *)ops->regs)[0x1e0/4]=ready && fault!=OWNER_NOT_READY?0x20002:2;
     ops->now=vendor_now;
     ops->delay=vendor_delay;
-    ops->before_listen=deny_listen;
+    ops->before_listen=vendor_listen;
+    /* Separate owner model input. Do not copy the vendor shadow. */
+    if(fault>=FINAL_GATE)((volatile uint32_t *)ops->regs)[MAC_CTL]=0x40020403;
     sha256_start(&transcript);
-    assert(!sta_prepare(ops,r) && !r->unmaps && !r->tx_maps && !r->powered);
+    assert(!sta_prepare(ops,r) && !r->unmaps && !r->tx_maps);
+    if(fault<FINAL_GATE)assert(!r->powered && !radio_reads);
     assert(r->ring_count==10 && r->ring_frees==4 && cursor==length-3);
     if(interrupt_at) {
         assert(interrupted && critical==interrupt_at && !stopped && !r->held);
@@ -270,7 +328,25 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
         assert(requests==13306 && r->refused==BAD_REG && r->detail==0x3664 && !r->init_returned);
         return true;
     }
-    if(fault<FINISH_UP || fault==OWNER_NOT_READY) {
+    if(fault>=FINAL_GATE) {
+        const struct pro112_rx *owner=ops->batch->ctx;
+        bool power_failed=fault==DENY_RADIO || fault==RADIO_CLOCK;
+        bool channel_failed=fault>=DENY_CHANNEL && fault<=CHANNEL_MAC;
+        assert(init_end==30163 && requests==30226 && pll_reads==2 && r->up && r->up_returned);
+        assert(radio_reads==(power_failed?1u:2u) && r->powered==!power_failed);
+        assert(r->requested_channel==161 && r->verified==POSTED && !owner->attempted);
+        assert(listening==(!power_failed && !channel_failed));
+        if(listening) {
+            assert(!r->radio_error && !r->radio && !r->channel_error && !r->scan_channel);
+            assert(r->channel==161 && r->target_channel==161 && r->step==21);
+        }
+        assert(stopped==(fault==FINAL_GATE) && r->rx_gate==(stopped?4u:listening?3u:0u));
+        assert(owner->startup==(stopped?PRO112_RECEIVE:listening?PRO112_CHANNEL:
+                               power_failed?PRO112_UP_RETURN:PRO112_POWER));
+        if(stopped)assert(!r->refused && r->filter_restored);
+        else if(fault==DENY_RADIO || fault==DENY_CHANNEL)assert(r->refused==BAD_REG && r->detail==0x120);
+        else assert(r->refused==BAD_QUEUE);
+    } else if(fault<FINISH_UP || fault==OWNER_NOT_READY) {
         assert(requests==(ready?13287:17287) && clock_reads==(ready?4:4004));
         assert(r->step==9 && !r->init_returned && !r->up_returned && !r->up);
         if(fault==NORMAL && ready)assert(stopped && !r->refused);
@@ -289,5 +365,5 @@ bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     sha256_finish(&transcript,digest);
     for(unsigned i=0;i<sizeof digest;i++)printf("%02x",digest[i]);
     puts("");
-    return fault!=LOST_ROUTE && fault!=UP_ROUTE;
+    return fault!=LOST_ROUTE && fault!=UP_ROUTE && fault!=CHANNEL_ROUTE;
 }

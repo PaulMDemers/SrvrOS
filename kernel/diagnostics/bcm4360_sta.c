@@ -300,6 +300,9 @@ static bool model_revision(const struct sta_revision *r);
 #error STA replay requires the hosted Pro receive fixture
 #endif
 static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value);
+#ifdef PRO112_PRIVATE_START
+static _Noreturn void replay_ready(void);
+#endif
 #endif
 static inline bool rx_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
 #ifdef SRVROS_PRO112_RX
@@ -1348,17 +1351,17 @@ static unsigned owned_tx_heads(const unsigned bases[4],unsigned *minimum) {
 #ifdef SRVROS_PRO112_RX
 /* Freeze the five queue identities and all 256 buffer addresses at the
  * held update. A different but internally valid set cannot replace it. */
-static void startup_checkpoint(enum pro112_startup_point point) {
+static void recheck_held(bool capture) {
     struct pro112_rx *p=rx_session;
     struct sta_result *r=result;
     check_session();
-    if(!p || p->startup+1!=point || p->attempted || p->master || r->step!=9 ||
+    if(!p || p->attempted || p->master || r->timed_out ||
        r->refused || r->held!=1 || r->verified!=POSTED || r->active!=POSTED ||
        r->rx_maps!=POSTED || r->tx_maps || r->unmaps || r->published ||
        r->requested!=r->initial_base+4096 || r->initial_index!=(r->initial_base&0xffff) ||
        window!=0x18001000 || !ring_inventory() || !valid_fill(r->initial_base,r->requested))
         rx_refuse(BAD_QUEUE,0x224);
-    if(point==PRO112_HELD) {
+    if(capture) {
         p->base=r->initial_base;
         for(unsigned i=0;i<4;i++)p->tx_base[i]=p->regs[0x208/4+i*16];
     }
@@ -1368,10 +1371,16 @@ static void startup_checkpoint(enum pro112_startup_point point) {
     const uint32_t *desc=(const void *)(p->pool+(p->base-p->pool_base));
     for(unsigned i=0;i<POSTED;i++,desc+=4) {
         if(desc[0] || desc[1]!=2048 || desc[3]!=0x80000000 ||
-           (point!=PRO112_HELD && posted_rx[i]!=desc[2]))rx_refuse(BAD_QUEUE,0x228);
+           (!capture && posted_rx[i]!=desc[2]))rx_refuse(BAD_QUEUE,0x228);
         posted_rx[i]=desc[2];
     }
     if(!pro112_rx_staged(p))rx_refuse(BAD_QUEUE,0x1e0);
+}
+static void startup_checkpoint(enum pro112_startup_point point) {
+    struct pro112_rx *p=rx_session;
+    unsigned expected=point<=PRO112_UP_RETURN?9:point<=PRO112_CHANNEL?10:21;
+    if(!p || p->startup+1!=point || result->step!=expected)rx_refuse(BAD_QUEUE,0x224);
+    recheck_held(point==PRO112_HELD);
     p->startup=point;
 }
 #endif
@@ -1430,6 +1439,14 @@ static bool queues_ready(volatile uint32_t *d) {
  * original register untouched. No general promiscuous or monitor mode. */
 enum { MAC_CTL=0x120/4, MAC_IRQ=0x128/4, TSF_LOW=0x180/4, RX_IRQ=0x20/4,
        BEACON_FILTER=1u<<20, MAC_WAKE=1u<<26, MAC_GMODE=1u<<31 };
+
+#ifdef SRVROS_PRO112_RX
+static void check_radio_gate(void) {
+    recheck_held(false);
+    if(rx_session->startup!=PRO112_CHANNEL || !pro112_rx_radio_valid(rx_session) ||
+       rx_session->regs[MAC_CTL]!=rx_session->mac)rx_refuse(BAD_QUEUE,0x120);
+}
+#endif
 
 /* Between guarded calls require the exact last confirmed control word.
  * Only STA changes the wake override and the band during a scan. */
@@ -1740,7 +1757,12 @@ static void receive_batch(void *iface) {
        bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
     if(bus->single_batch && (bus->scan || bus->hold || bus->probe || bus->link || bus->proof ||
        bus->beacon || bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
+#ifdef SRVROS_PRO112_RX
+    check_radio_gate();
+    if(!queues_ready(d))rx_refuse(BAD_QUEUE,0x220);
+#else
     if(!queues_ready(d))return;
+#endif
     if(bus->scan && (!r->channel || r->channel>=197 || !bus->scan->allowed[r->channel]))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
@@ -1760,16 +1782,23 @@ static void receive_batch(void *iface) {
     /* Refuse before touching the MAC filter, while normal teardown is
      * still possible. The owner checks status again at the DMA grant. */
 #ifdef SRVROS_PRO112_RX
+    check_radio_gate();
     if(!pro112_rx_check(bus) || !bus->before_listen() || !pro112_rx_check(bus)) {
         refuse(BAD_QUEUE,0x220);
         __builtin_longjmp(escape,1);
     }
 #else
     if(bus->before_listen && !bus->before_listen())return;
-#endif
     r->rx_gate=4;
+#endif
     step(21,bus->scan?"Starting passive network discovery":"Listening for beacons and servicing the live queue");
+#ifdef SRVROS_PRO112_RX
+    check_radio_gate();
+#endif
     r->mac_before=d[MAC_CTL];
+#ifdef SRVROS_PRO112_RX
+    if(r->mac_before!=rx_session->mac)rx_refuse(BAD_QUEUE,0x120);
+#endif
     /* Running MAC and microcode. Reject AP mode and broad capture. */
     if((r->mac_before&3)!=3 || (r->mac_before&((1u<<18)|(1u<<24))))return;
     unsigned listen=r->mac_before|BEACON_FILTER;
@@ -1784,6 +1813,16 @@ static void receive_batch(void *iface) {
     }
     unsigned tsf=d[TSF_LOW];
     uint64_t live_start=bus->now();
+#ifdef SRVROS_PRO112_RX
+    check_session();
+    if(!pro112_rx_radio_valid(rx_session) || r->mac_before!=rx_session->mac ||
+       r->mac_listen!=listen || d[MAC_CTL]!=listen)rx_refuse(BAD_QUEUE,0x120);
+    startup_checkpoint(PRO112_RECEIVE);
+    r->rx_gate=4;
+#if defined(SRVROS_PRO112_STA_REPLAY) && defined(PRO112_PRIVATE_START)
+    replay_ready();
+#endif
+#endif
     post_receive(d);
     if(r->mastered) {
         struct sta_scan *scan=bus->scan;
@@ -1924,9 +1963,16 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     step(4,"Reading supported bands");
     if(!wlc_ioctl(core,GET_BANDS,bands,sizeof bands,iface) && bands[0]<=2)
         result->bands=bands[0];
+#ifdef SRVROS_PRO112_RX
+    if(!result->bands)rx_refuse(UNEXPECTED_IO,GET_BANDS);
+#endif
     step(5,"Reading valid channels");
     if(!wlc_ioctl(core,GET_CHANNELS,channels,sizeof channels,iface) && channels[0]<=256)
         result->channels=channels[0];
+#ifdef SRVROS_PRO112_RX
+    const unsigned channel_count=result->channels;
+    if(!channel_count)rx_refuse(UNEXPECTED_IO,GET_CHANNELS);
+#endif
     /* Prefer the locally observed 5 GHz channel only when listed by
      * the radio's board policy. Otherwise leave the default tuning. */
     if(bus->scan) {
@@ -1938,15 +1984,24 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     } else if(sta_rx_enabled(bus) && !result->refused) {
         for(unsigned i=1;i<=result->channels;i++)if(channels[i]==161) {
             unsigned channel=161;
+#ifdef SRVROS_PRO112_RX
+            result->requested_channel=channel;
+#endif
             result->tune_error=wlc_ioctl(core,SET_CHANNEL,&channel,sizeof channel,iface);
             break;
         }
     }
     if(result->refused || (bus->read(4)&0x406)!=0x402)return;
+#ifdef SRVROS_PRO112_RX
+    if(result->tune_error)rx_refuse(UNEXPECTED_IO,SET_CHANNEL);
+#endif
     result->activation=true;
     controller=core;
     step(6,"Setting radio power policy");
     result->mpc_error=wlc_iovar_setint(core,"mpc",0);
+#ifdef SRVROS_PRO112_RX
+    if(result->mpc_error)rx_refuse(UNEXPECTED_IO,6);
+#endif
     /* Initialize the private STA instance before enabling DMA. Like the
      * platform adapter, request infrastructure mode explicitly. Open
      * system authentication here is the 802.11 step preceding WPA2. */
@@ -1975,12 +2030,40 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     if(!result->up_error) {
         result->up=true;
         step(10,"Checking radio power");
+#ifdef SRVROS_PRO112_RX
+        struct pro112_rx *p=rx_session;
+        recheck_held(false);
+        p->mac=p->regs[MAC_CTL];
+        if((p->mac&3)!=3 || (p->mac&((1u<<18)|(1u<<24))))rx_refuse(BAD_QUEUE,0x120);
+        result->radio_error=wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface);
+        result->radio=radio;
+        check_session();
+        if(result->radio_error || radio)rx_refuse(UNEXPECTED_IO,GET_RADIO);
+        if(p->regs[MAC_CTL]!=p->mac)rx_refuse(BAD_QUEUE,0x120);
+        startup_checkpoint(PRO112_POWER);
+        result->powered=true;
+
+        /* A short reply must never imply that scanning has stopped. */
+        unsigned tune[3]={UINT32_MAX,UINT32_MAX,UINT32_MAX};
+        result->channel_error=wlc_ioctl(core,GET_CHANNEL,tune,sizeof tune,iface);
+        check_session();
+        result->channel=tune[0];
+        result->target_channel=tune[1];
+        result->scan_channel=tune[2];
+        if(sta_primary_spec(tune[0]))
+            for(unsigned i=1;i<=channel_count;i++)
+                if(channels[i]==tune[0]) { p->channel=tune[0];break; }
+        if(!pro112_rx_radio_valid(p))rx_refuse(UNEXPECTED_IO,GET_CHANNEL);
+        if(p->regs[MAC_CTL]!=p->mac)rx_refuse(BAD_QUEUE,0x120);
+        startup_checkpoint(PRO112_CHANNEL);
+#else
         if(!wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface))result->powered=!radio;
         result->radio=radio;
         if(sta_rx_enabled(bus)) {
             unsigned tune[3]={0};
             if(!wlc_ioctl(core,GET_CHANNEL,tune,sizeof tune,iface))result->channel=tune[0];
         }
+#endif
         step(11,"Verifying receive buffers");
         inspect_rings();
         if(sta_rx_enabled(bus) && connect_turn(NULL))receive_batch(iface);
