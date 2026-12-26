@@ -1,4 +1,5 @@
 #include "pci_claim_fixture.h"
+#include <srvros/dma.h>
 
 static struct pci_claim owner;
 static const struct pci_device *group[]={devices,devices+1};
@@ -57,6 +58,17 @@ int main(void) {
         owner.generation=fresh;
         assert(pci_claim_release(&owner));
     }
+    struct dma_domain a={0},b={0};
+    const struct pci_device *peer[]={devices+2};
+    assert(pci_claim_open(&owner,group,2) && pci_claim_open(&other,peer,1));
+    assert(pci_claim_pin_domain(&owner,&a) && !pci_claim_release(&owner));
+    assert(!pci_claim_pin_domain(&owner,&b) && !pci_claim_pin_domain(&other,&a));
+    assert(!pci_claim_attach(&other,&a) && !pci_claim_attach(&owner,&b));
+    assert(pci_claim_attach(&owner,&a) && !pci_claim_unpin_domain(&owner,&a));
+    assert(pci_claim_detach(&owner,&a) && !pci_claim_attach(&owner,&a));
+    assert(!pci_claim_release(&owner) && !pci_claim_unpin_domain(&owner,&b));
+    assert(pci_claim_unpin_domain(&owner,&a) && !pci_claim_unpin_domain(&owner,&a));
+    assert(pci_claim_release(&owner) && pci_claim_release(&other));
     assert(pci_claim_open(&owner,one,1));
     assert(pci_claim_quarantine(&owner) && pci_claim_quarantine(&owner));
     write_all(&alias);

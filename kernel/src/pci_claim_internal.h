@@ -5,6 +5,10 @@
 /* Private to the kernel DMA broker. A provider must keep its original
  * binding alive and retain exclusion on any uncertain completion. */
 struct dma_domain;
+/* Optional single-use domain reservation around a longer driver session.
+ * Keep the group claimed before DMA opens and after it detaches. */
+bool pci_claim_pin_domain(struct pci_claim *,const struct dma_domain *);
+bool pci_claim_unpin_domain(struct pci_claim *,const struct dma_domain *);
 bool pci_claim_pair(const struct pci_claim *,const struct pci_device *,const struct pci_device *);
 bool pci_claim_attach(struct pci_claim *, const struct dma_domain *);
 bool pci_claim_bound(const struct pci_claim *, const struct dma_domain *);

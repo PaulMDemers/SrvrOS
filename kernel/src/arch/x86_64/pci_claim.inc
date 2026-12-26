@@ -7,7 +7,8 @@
 
 struct pci_reservation {
     const struct pci_claim *owner;
-    const struct dma_domain *binding;
+    const struct dma_domain *binding,*pin;
+    bool used;
     const struct msi_route *route;
     struct vtd_requester irq;
     uint64_t generation;
@@ -145,13 +146,42 @@ bool pci_claim_pair(const struct pci_claim *key,const struct pci_device *device,
     return endpoint && bridge;
 }
 
+static bool domain_available(const struct pci_reservation *r,const struct dma_domain *domain) {
+    if (!domain || !r || r->state!=PCI_CLAIMED) return false;
+    for (unsigned i=0;i<PCI_MAX_DEVICES;i++) {
+        const struct pci_reservation *other=pci_reservations+i;
+        if (other->binding==domain || (other!=r && other->pin==domain)) return false;
+    }
+    return true;
+}
+
+bool pci_claim_pin_domain(struct pci_claim *key,const struct dma_domain *domain) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=domain_available(r,domain) && !r->pin;
+    if (ok) r->pin=domain;
+    registry_unlock(flags);
+    return ok;
+}
+
+bool pci_claim_unpin_domain(struct pci_claim *key,const struct dma_domain *domain) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=domain && r && r->state==PCI_CLAIMED && r->pin==domain;
+    if (ok) {
+        r->pin=0;
+        r->used=false;
+    }
+    registry_unlock(flags);
+    return ok;
+}
+
 bool pci_claim_attach(struct pci_claim *key, const struct dma_domain *domain) {
     uint64_t flags = registry_lock();
     struct pci_reservation *r = reservation(key);
-    bool ok = domain && r && r->state == PCI_CLAIMED;
-    for (unsigned i = 0; ok && i < PCI_MAX_DEVICES; ++i)
-        if (pci_reservations[i].binding == domain) ok = false;
+    bool ok=domain_available(r,domain) && (!r->pin || (r->pin==domain && !r->used));
     if (ok) {
+        if (r->pin) r->used=true;
         r->state = PCI_ATTACHED;
         r->binding = domain;
     }
@@ -220,7 +250,7 @@ bool pci_claim_detach(struct pci_claim *key, const struct dma_domain *domain) {
 bool pci_claim_release(struct pci_claim *key) {
     uint64_t flags = registry_lock();
     struct pci_reservation *r = reservation(key);
-    bool ok = r && r->state == PCI_CLAIMED;
+    bool ok = r && r->state == PCI_CLAIMED && !r->pin;
     if (ok) {
         *r = (struct pci_reservation){0};
         key->generation = 0;
