@@ -8827,3 +8827,14 @@ No installation, hardware changes, new authority or pending boot. Next
 test an EFI reservation list against loader allocations and early memory
 map changes before PMM initialization, in simulation. Keep the shared
 unit unchanged, Wi-Fi fenced, SSD running and native GPU takeover blocked.
+
+### Inherited table reservation scope · 2026-12-26
+
+At `e422ae002`, main `df3c86d9c`, test whether every discovered
+translation and interrupt page remains outside loader and allocator
+use. Extend only the Pro host fixtures and add a disposable Q35 test
+under `tools/pro121_early`. Use the existing synthetic peer tables,
+pinned Limine and kernel memory allocator. Compare an independently
+held EFI reservation with missing, conflicting or stale coverage.
+Require refusal before allocation on any bad kernel handoff. No
+native reads, remapper commands, installation or reboot.
