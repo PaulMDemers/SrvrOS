@@ -381,12 +381,14 @@ export function view (ui) {
     paused.vars.slice(first, first + rows).forEach((item, i) => {
       const y = top + 42 + 22 * i
       if (paused.selected === first + i) rect(split + 1, y, w - split - 1, 22, 0x223652)
-      text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), item.watch ? gold : blue)
+      const indent = (item.depth || 0) * 12
+      text(split + 12 + indent, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18 - Math.ceil(indent / 10)), item.watch ? gold : blue)
       text(split + 230, y, item.value.slice(0, Math.max(4, Math.floor((w - split - 343) / 10))), item.id ? dim : teal)
-      if (item.scope) text(w - 100, y, item.scope + (item.scopeNumber !== undefined ? ' V' : ''), dim)
+      if (item.parent) text(w - 100, y, item.writable ? 'field V' : 'readonly', dim)
+      else if (item.scope) text(w - 100, y, item.scope + (item.scopeNumber !== undefined ? ' V' : ''), dim)
     })
     rect(0, h - 34, w, 34, 0x654e24)
-    label(16, h - 28, /^(Variable |Edit failed|Read only|Inspect failed|Evaluation failed|Result |Debugger\.)/.test(status) ? status :
+    label(16, h - 28, /^(Property |Properties |Variable |Edit failed|Read only|Inspect failed|Evaluation failed|Result |Debugger\.)/.test(status) ? status :
       paused.exception ? 'X   Inspect     S   Stack     Ctrl R   Continue      ' + paused.exception :
       'V   Edit    S   Stack    Ctrl E   Evaluate    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
   } else {
@@ -512,7 +514,7 @@ export function view (ui) {
   if (ui.expression) {
     const { kind, doc, line, text: input } = ui.expression
     const color = kind === 'Condition' ? gold : teal
-    const hint = kind === 'Variable' ? 'JSON or JS primitive' : kind === 'Evaluate' ? 'Tab   Watch' : kind === 'Watch' ? 'Up / Down   Browse     Del   Remove' : 'Tab   Condition / Logpoint'
+    const hint = kind === 'Variable' ? (ui.expression.expression ? 'Expression   Tab   Literal' : 'Literal   Tab   Expression') : kind === 'Evaluate' ? 'Tab   Watch' : kind === 'Watch' ? 'Up / Down   Browse     Del   Remove' : 'Tab   Condition / Logpoint'
     const title = kind === 'Variable' ? 'Set   ' + ui.expression.item.name + '    Current   ' + ui.expression.item.value.slice(0, 24) : kind === 'Watch' ? 'Watch   ' + (ui.expression.index === debug.settings.watches.length ? 'New' : ui.expression.index + 1)
       : kind + '   ' + (ui.expression.file?.split('/').at(-1) || doc.base).slice(-22) + ':' + (line + 1)
     rect(0, h - 82, w, 82, 0x18273e)

@@ -144,8 +144,13 @@ test('scope inspection excludes getters and functions and preserves falsy primit
   const values = variables([{ name: 'getter', get: {} }, { name: 'method', value: { type: 'function' } },
     { name: 'total', value: { type: 'number', value: 0 } },
     { name: 'valid', value: { type: 'boolean', value: false } },
-    { name: 'items', value: { type: 'object', description: 'Array(2)', objectId: 'array' } }])
-  assert.deepEqual(values.map(v => v.value), ['0', 'false', 'Array(2)'])
+    { name: 'items', value: { type: 'object', description: 'Array(2)', objectId: 'array' } },
+    { name: 'empty', value: { type: 'object', subtype: 'null', value: null } },
+    { name: 'wrapped', value: { type: 'object', subtype: 'proxy', description: 'Proxy', objectId: 'proxy' } },
+    { name: 'symbol', writable: true, symbol: {}, value: { type: 'number', value: 5 } }])
+  assert.deepEqual(values.map(v => v.value), ['0', 'false', 'Array(2)', 'null', 'Proxy', '5'])
+  assert.equal(values[4].id, undefined)
+  assert.equal(values[5].writable, false)
   assert.equal(values[2].id, 'array')
 })
 
@@ -175,7 +180,7 @@ test('debugger binds only executable positions and removes the matching remote b
   ])
 })
 
-test('debugger navigates mapped frames, expands one level and ignores late scope replies', async () => {
+test('debugger navigates mapped frames, expands nested objects and ignores late scope replies', async () => {
   const { Debugger } = await import('../userspace/code/debug.mjs')
   const visited = []
   const debug = new Debugger(() => {}, frame => visited.push(frame.name))
@@ -191,7 +196,14 @@ test('debugger navigates mapped frames, expands one level and ignores late scope
   ] } })
   assert.equal(debug.pause.frames.length, 2)
   await debug.expand()
-  assert.deepEqual(debug.pause.vars[1], { name: '  counter', value: '2' })
+  const { vars } = debug.pause
+  assert.equal(vars[1].name, 'counter')
+  assert.equal(vars[1].parent, vars[0])
+  assert.equal(vars[1].id, 'nested')
+  debug.pause.selected = 1
+  await debug.expand()
+  assert.equal(vars[2].depth, 2)
+  debug.pause.selected = 0
   await debug.expand()
   assert.equal(debug.pause.vars.length, 1)
   let finish
@@ -858,4 +870,99 @@ test('bulk point operations synchronize each affected file once and scope count 
   assert.deepEqual(debug.entries().map(row => row.file), ['b'])
   assert.deepEqual(synced, ['a', 'a', 'b', 'a'])
   assert.equal(saves, 3)
+})
+
+test('nested property writes preserve unusual keys, refresh watches and reselect the edited field', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const key = 'a.b["x"]'
+  const item = { [key]: 2 }
+  let getterCalls = 0
+  Object.defineProperty(item, 'accessor', { get () { getterCalls++ } })
+  const frame = { file: 'test.js', pos: { line: 1 }, callFrameId: 'f',
+    scopes: [{ type: 'local', object: { objectId: 'scope' } }] }
+  debug.pause = { frames: [frame] }
+  debug.settings.watches = ['total']
+  const ref = (name, objectId) => ({ name, writable: true, value: { objectId, type: 'object' } })
+  debug.call = async (method, args) => {
+    if (method === 'Debugger.evaluateOnCallFrame') {
+      assert.equal(args.callFrameId, 'f')
+      assert.equal(args.throwOnSideEffect, true)
+      return { result: { type: 'number', value: item[key] * 2 } }
+    }
+    if (method === 'Runtime.getProperties') {
+      assert.equal(args.ownProperties, true)
+      if (args.objectId === 'scope') return { result: [ref('items', 'array')] }
+      if (args.objectId === 'array') return { result: [ref('0', 'item')] }
+      assert.equal(args.objectId, 'item')
+      return { result: [{ name: key, writable: true, value: { type: 'number', value: item[key] } },
+        { name: 'fixed', writable: false, value: { type: 'number', value: 1 } },
+        { name: 'accessor', get: {} }] }
+    }
+    assert.equal(method, 'Runtime.callFunctionOn')
+    assert.equal(args.objectId, 'item')
+    assert.deepEqual(args.arguments, [{ value: key }, { value: 4 }])
+    assert(!args.functionDeclaration.includes(key))
+    const apply = Function('return (' + args.functionDeclaration + ')')()
+    assert.equal(apply.call(item, 'accessor', 1), false)
+    assert.equal(apply.call(item, 'missing', 1), false)
+    return { result: { value: apply.call(item, ...args.arguments.map(arg => arg.value)) } }
+  }
+  await debug.frame(0)
+  await debug.expand()
+  debug.pause.selected++
+  await debug.expand()
+  assert.equal(debug.pause.vars.length, 5)
+  await assert.rejects(debug.editVariable(frame, debug.pause.vars[4], '1'), /editable/)
+  await debug.editVariable(frame, debug.pause.vars[3], 'total', true)
+  assert.equal(item[key], 4)
+  assert.equal(debug.pause.vars[0].value, '8')
+  assert.equal(debug.pause.selected, 3)
+  assert.equal(debug.pause.vars[3].value, '4')
+  assert.equal(getterCalls, 0)
+})
+
+test('expression edits preserve object identity, reject failed evaluations and ignore late results', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const frame = { file: 'test.js', pos: { line: 1 }, callFrameId: 'f',
+    scopes: [{ type: 'local', object: { objectId: 'scope' } }] }
+  debug.pause = { frames: [frame] }
+  debug.properties = async () => [{ name: 'x', value: '1' }]
+  await debug.frame(0)
+  const writes = []
+  debug.call = async (method, args) => {
+    if (method === 'Debugger.evaluateOnCallFrame') {
+      assert(args.throwOnSideEffect)
+      if (args.expression.includes('++')) return { exceptionDetails: { text: 'side effect' } }
+      return { result: { type: 'object', objectId: 'other' } }
+    }
+    assert.equal(method, 'Debugger.setVariableValue')
+    writes.push(args.newValue)
+  }
+  await assert.rejects(debug.editVariable(frame, debug.pause.vars[0], 'x++', true), /side effect/)
+  await debug.editVariable(frame, debug.pause.vars[0], 'other', true)
+  let resolve
+  debug.readExpression = () => new Promise(done => { resolve = done })
+  const pending = debug.editVariable(frame, debug.pause.vars[0], 'other', true)
+  await debug.message({ method: 'Debugger.resumed' })
+  resolve({ result: { type: 'number', value: 0 } })
+  await pending
+  assert.deepEqual(writes, [{ objectId: 'other' }])
+})
+
+test('cyclic output stays bounded and replacing an evaluation removes the entire subtree', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  debug.pause = { frame: { callFrameId: 'f' }, vars: [{ name: 'local' }] }
+  debug.inspect = async () => ({ value: 'Object', id: 'cycle' })
+  debug.properties = async () => [{ name: 'self', id: 'cycle' }]
+  await debug.evaluate('first')
+  for (let i = 0; i < 9; i++) {
+    debug.pause.selected = i
+    await debug.expand()
+  }
+  assert.equal(debug.pause.vars.length, 10)
+  await debug.evaluate('second')
+  assert.deepEqual(debug.pause.vars.map(v => v.name), ['second', 'local'])
 })

@@ -115,9 +115,10 @@ export async function remoteMappings (target, file, url) {
 }
 
 export function variables (descriptors) {
-  return descriptors.filter(p => p.value && p.value.type !== 'function').map(({ name, value }) => ({
-    name, value: String(value.unserializableValue ?? value.description ?? value.value ?? value.type).slice(0, 110),
-    id: value.objectId
+  return descriptors.filter(p => p.value && p.value.type !== 'function').map(({ name, value, writable, symbol }) => ({
+    name, value: value.subtype === 'null' ? 'null' : String(value.unserializableValue ?? value.description ?? value.value ?? value.type).slice(0, 110),
+    id: value.subtype === 'proxy' ? undefined : value.objectId,
+    writable: writable === true && !symbol
   }))
 }
 
@@ -373,7 +374,7 @@ export class Debugger {
       .map(thread => thread.frame(thread.pause.index, false)))
   }
 
-  async inspect (callFrameId, expression) {
+  async readExpression (callFrameId, expression) {
     const { result, exceptionDetails } = await this.call('Debugger.evaluateOnCallFrame', {
       callFrameId, expression: '(' + expression + '\n)', silent: true,
       throwOnSideEffect: true, timeout: 1000
@@ -382,9 +383,15 @@ export class Debugger {
       const reason = exceptionDetails.exception?.description || exceptionDetails.text
       return { error: reason.split('\n')[0].slice(0, 140) }
     }
+    return { result }
+  }
+
+  async inspect (callFrameId, expression) {
+    const { result, error } = await this.readExpression(callFrameId, expression)
+    if (error) return { error }
     const value = result.subtype === 'null' ? 'null' : result.type === 'string'
       ? JSON.stringify(result.value) : String(result.unserializableValue ?? result.description ?? result.value ?? result.type)
-    return { value: value.slice(0, 200), id: result.objectId }
+    return { value: value.slice(0, 200), id: result.subtype === 'proxy' ? undefined : result.objectId }
   }
 
   async evaluate (expression) {
@@ -394,7 +401,10 @@ export class Debugger {
     const { value, id, error } = await this.inspect(callFrameId, expression)
     if (epoch !== this.epoch || pause !== this.pause) return
     if (error) return this.change('Evaluation failed ' + error)
-    if (pause.evaluated) pause.vars.splice(0, 1 + (pause.vars[0].children || 0))
+    if (pause.evaluated) {
+      this.collapse(pause.vars[0])
+      pause.vars.shift()
+    }
     pause.vars.unshift({ name: expression, value, id })
     pause.evaluated = true
     pause.selected = 0
@@ -831,12 +841,23 @@ export class Debugger {
       (pause.exception ? ' Exception ' + pause.exception : ''))
   }
 
-  async editVariable (frame, item, text) {
+  async editVariable (frame, item, text, expression = false) {
     const { pause, epoch } = this
-    if (!pause || frame !== pause.frame || !pause.vars.includes(item) || item.scopeNumber === undefined) {
+    if (!pause || frame !== pause.frame || !pause.vars.includes(item) || (item.scopeNumber === undefined && !(item.parent && item.writable))) {
       throw new Error('Select an editable variable in the current frame')
     }
-    const newValue = variableValue(text)
+    let newValue
+    if (expression) {
+      const { result, error } = await this.readExpression(frame.callFrameId, text)
+      if (epoch !== this.epoch || pause !== this.pause || !pause.vars.includes(item)) return
+      if (error) throw new Error(error)
+      if (result.type === 'function' || result.subtype === 'proxy') throw new Error('Choose a data value')
+      newValue = result.objectId ? { objectId: result.objectId }
+        : result.unserializableValue !== undefined ? { unserializableValue: result.unserializableValue }
+          : result.type === 'undefined' ? {} : { value: result.value }
+    } else newValue = variableValue(text)
+    if (item.parent) return this.editProperty(item, newValue)
+
     await this.call('Debugger.setVariableValue', {
       callFrameId: frame.callFrameId, scopeNumber: item.scopeNumber, variableName: item.name, newValue
     })
@@ -880,19 +901,73 @@ export class Debugger {
     return rows
   }
 
-  async expand () {
+  async editProperty (item, newValue) {
+    const { pause, epoch } = this
+    const path = []
+    let root = item
+    while (root.parent) {
+      path.unshift(root.name)
+      root = root.parent
+    }
+    const evaluated = pause.evaluated && root === pause.vars[0]
+    // Pass keys and values as protocol arguments, including references to
+    // existing objects. Recheck the descriptor immediately before writing.
+    const { exceptionDetails, result } = await this.call('Runtime.callFunctionOn', {
+      objectId: item.parent.id, silent: true, returnByValue: true,
+      functionDeclaration: `function (key, value) {
+        const descriptor = Object.getOwnPropertyDescriptor(this, key)
+        if (!descriptor || !descriptor.writable) return false
+        Object.defineProperty(this, key, { value })
+        return true
+      }`,
+      arguments: [{ value: item.name }, newValue]
+    })
+    if (epoch !== this.epoch || pause !== this.pause) return
+    if (exceptionDetails || result?.value !== true) throw new Error(exceptionDetails?.exception?.description || 'Property is no longer writable')
+    // Drop stale aliases and recompute watches, then reopen the edited path.
+    await this.frame(pause.index, false)
+    const current = () => this.pause === pause && this.epoch === epoch + 1
+    if (!current()) return
+    if (evaluated) await this.evaluate(root.name)
+    if (!current()) return
+    let row = evaluated ? pause.vars[0] : pause.vars.find(v => v.name === root.name && v.watch === root.watch)
+    for (const key of path) {
+      if (!row?.id || !pause.vars.includes(row)) return this.change('Property updated. Path unavailable')
+      pause.selected = pause.vars.indexOf(row)
+      await this.expand(false)
+      if (!current()) return
+      row = pause.vars.find(v => v.parent === row && v.name === key)
+    }
+    if (!row) return this.change('Property updated. Path unavailable')
+    pause.selected = pause.vars.indexOf(row)
+    this.change('Property ' + row.name + ' = ' + row.value)
+  }
+
+  collapse (item) {
+    const rows = this.pause.vars
+    const start = rows.indexOf(item) + 1
+    let end = start
+    while ((rows[end]?.depth || 0) > (item.depth || 0)) end++
+    rows.splice(start, end - start)
+    item.children = false
+  }
+
+  async expand (notify = true) {
     const pause = this.pause
     const item = pause.vars[pause.selected]
     if (!item?.id) return
     if (item.children) {
-      pause.vars.splice(pause.selected + 1, item.children)
-      item.children = 0
+      this.collapse(item)
     } else {
-      const children = (await this.properties(item.id)).slice(0, 40)
+      const depth = (item.depth || 0) + 1
+      if (depth > 8) return this.change('Property depth limit reached')
+      const fields = await this.properties(item.id)
       if (this.pause !== pause || pause.vars[pause.selected] !== item || item.children) return
-      item.children = children.length
-      pause.vars.splice(pause.selected + 1, 0, ...children.map(({ name, value }) => ({ name: '  ' + name, value })))
+      const children = fields.slice(0, 40).map(field => ({ ...field, depth, parent: item }))
+      item.children = children.length > 0
+      pause.vars.splice(pause.selected + 1, 0, ...children)
+      if (notify) return this.change('Properties ' + item.name + ' ' + children.length + ' of ' + fields.length)
     }
-    this.change()
+    if (notify) this.change('Collapsed ' + item.name)
   }
 }

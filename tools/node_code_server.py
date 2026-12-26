@@ -531,7 +531,7 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     return app
 
 
-def edit_workflow(app, qmp, captures, port):
+def edit_workflow(app, qmp, captures, port, objects):
     def key(name):
         if '-' in name:
             qmp.call('human-monitor-command', {'command-line': 'sendkey ' + name})
@@ -585,9 +585,17 @@ def edit_workflow(app, qmp, captures, port):
     action('ret', 'Paused order.ts:4')
     action('left', 'Paused price.ts:2', 'units=12')
     action('v', 'Edit variable units')
-    key('1')
-    key('5')
-    shot('debug-variable-edit')
+    if objects:
+        action('tab', 'Expression mode')
+        for ch in 'units':
+            key(ch)
+        qmp.key('equal', True)
+        action('3', 'Expression mode', 'Input length 7')
+        shot('debug-expression-edit')
+    else:
+        key('1')
+        key('5')
+        shot('debug-variable-edit')
     action('ret', 'Variable units = 15')
     action('ctrl-j', 'Paused price.ts:3', 'quantity=15')
     action('ctrl-x', 'Exceptions uncaught')
@@ -613,18 +621,44 @@ def edit_workflow(app, qmp, captures, port):
     action('ctrl-g', 'Paused dispatch.js:1')
     action('ctrl-r', 'Paused shipping.js:2')
     action('ctrl-r', 'Paused shipping.js:2')
-    action('v', 'Edit variable items')
-    key('bracket_left')
-    key('bracket_right')
-    action('ret', 'Variable items = Array(0)')
-    action('ctrl-r', 'Node output Dispatch ready 5')
+    if objects:
+        action('ret', 'Properties items ')
+        key('down')
+        action('ret', 'Properties 0 ')
+        key('down')
+        action('v', 'Edit property kg')
+        key('3')
+        action('ret', 'Property kg = 3')
+        action('v', 'Edit property kg')
+        action('tab', 'Expression mode')
+        for ch in 'items':
+            key(ch)
+        key('bracket_left')
+        key('1')
+        key('bracket_right')
+        key('dot')
+        key('k')
+        key('g')
+        qmp.key('8', True)
+        action('2', 'Expression mode', 'Input length ' + str(len('items[1].kg*2')))
+        shot('debug-property-expression')
+        action('ret', 'Property kg = 8')
+        shot('debug-property-updated')
+        cost = 29
+    else:
+        action('v', 'Edit variable items')
+        key('bracket_left')
+        key('bracket_right')
+        action('ret', 'Variable items = Array(0)')
+        cost = 5
+    action('ctrl-r', f'Node output Dispatch ready {cost}')
     http = HTTPConnection(LOCAL, port, timeout=30)
     try:
         http.request('GET', '/', headers={'Connection': 'close'})
         response = http.getresponse()
-        if response.status != 200 or json.load(response) != {'cost': 5}:
+        if response.status != 200 or json.load(response) != {'cost': cost}:
             raise RuntimeError('incorrect edited dispatch result')
-        print('Dispatch HTTP 200 cost 5 after replacing items', flush=True)
+        print('Dispatch HTTP 200 cost', cost, flush=True)
     finally:
         http.close()
     action('ctrl-g', 'Node dispatch.js Stopped')
@@ -662,7 +696,7 @@ def run(args, tmp, volume, image, captures, finish_editor):
                 for name, port in zip((*FILES[:2], 'dispatch.js'), ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
             elif args.debug_edit:
-                edit_workflow(app, qmp, captures, ports[2])
+                edit_workflow(app, qmp, captures, ports[2], args.debug_objects)
             else:
                 app = exercise(app, qmp, captures, ports, remote, finish_editor)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)

@@ -246,6 +246,7 @@ function paint (status) {
   painting = true
   const doc = ui.active
   stamp = ['Code', doc.base, doc.version, ui.status, ...doc.issues.map(d => d.tag)].join(' ')
+  if (trace && debug.test && ui.expression?.kind === 'Variable') stamp += ' Input length ' + ui.expression.text.length
   if (trace && debug.test && debug.current.pause?.frame && ui.status.startsWith('Paused ')) {
     const vars = debug.current.pause.vars.filter(v => !v.id).slice(0, 12)
     if (debug.current.label) stamp += ' ' + debug.current.label
@@ -558,7 +559,7 @@ function expressionKey (input, usage, char, ctrl) {
     if (!expression) return
     ui.expression = null
     if (input.kind === 'Variable') {
-      return debug.current.editVariable(input.frame, input.item, expression).catch(error => paint('Edit failed ' + error.message))
+      return debug.current.editVariable(input.frame, input.item, expression, input.expression).catch(error => paint('Edit failed ' + error.message))
     }
     if (input.kind === 'Watch') return debug.setWatch(input.index, expression).catch(report)
     if (input.kind === 'Evaluate') {
@@ -579,7 +580,10 @@ function expressionKey (input, usage, char, ctrl) {
   } else if (input.kind === 'Watch' && usage === 76 && input.index < settings.watches.length) {
     ui.expression = null
     return debug.setWatch(input.index, '').catch(report)
-  } else if (usage === 43 && input.kind !== 'Variable') {
+  } else if (usage === 43 && input.kind === 'Variable') {
+    input.expression = !input.expression
+    return paint(input.expression ? 'Expression mode' : 'Literal mode')
+  } else if (usage === 43) {
     if (input.kind === 'Evaluate') input.kind = 'Watch'
     else if (input.kind === 'Watch') {
       if (input.frame) input.kind = 'Evaluate'
@@ -1183,9 +1187,9 @@ function key (usage, code, modifiers) {
     const state = debug.current.pause
     if (!ctrl && usage === 25) {
       const item = state.vars[state.selected]
-      if (item?.scopeNumber === undefined) return paint('Read only. Select a local, closure or catch variable')
+      if (item?.scopeNumber === undefined && !(item?.parent && item.writable)) return paint('Read only. Select a binding or writable property')
       ui.expression = { doc, frame: state.frame, item, kind: 'Variable', text: '' }
-      return paint('Edit variable ' + item.name)
+      return paint((item.parent ? 'Edit property ' : 'Edit variable ') + item.name)
     }
     if (!ctrl && usage === 22) {
       const full = !state.frames.length

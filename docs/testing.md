@@ -795,6 +795,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   Use `--debug-edit` for the separate [M59 debugger test](node-port.md#editing-paused-programs-in-srvr-code-m59).
   It checks stack navigation, variable edits, exception inspection and
   breakpoint groups in a TypeScript order calculation and a Node HTTP service.
+  Use `--debug-objects` for [M60](node-port.md#nested-objects-and-expression-edits-m60)
+  to edit a binding and a nested array element's property using expressions
+  and verify the resulting order total and live HTTP response.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

@@ -3253,7 +3253,7 @@ The standard Silver tests still run without `--debug`.
 4. Trigger the code in the browser. The paused line is highlighted.
    Use the left and right arrows to select a project stack frame.
    Use up and down to select a variable. Enter expands or collapses
-   an object's own data properties one level. Clicking also works.
+   an object's own data properties. Repeat on a child to go deeper. Clicking also works.
 5. Ctrl J steps over, F11 steps into and Ctrl U steps out. Ctrl R
    continues a paused page or requests a pause while running.
 6. Press F12 to detach. F5 stops Vite. Stop the current server before
@@ -3487,7 +3487,7 @@ continue to the first breakpoint, or to pause running code.
 
 - Ctrl J steps over, F11 steps into and Ctrl U steps out.
 - Left and Right select mapped stack frames. Up and Down select variables.
-  Enter expands one level of own data properties without calling getters.
+  Enter expands own data properties without calling getters. Repeat on nested objects.
 - Ctrl D toggles output while running or after exit. Esc hides the output
   panel. F12 detaches and Ctrl G stops a running child, including a detached one.
   The debugger disconnects when Node reports it is waiting to exit.
@@ -4197,7 +4197,7 @@ the selected thread and frame.
   BigInt literals. Esc cancels. V8 writes the binding in the paused program
   and the editor reads it back and refreshes watches. This can change
   application behavior beyond the pause. It leaves source files alone.
-  Watches, expanded properties, block and module scopes are read-only.
+  Watch expressions and block and module bindings are read-only. See M60 for property edits.
   The inspector can reject optimized or unavailable bindings.
 - S opens the project stack. Tab includes runtime frames. Select a mapped
   frame and press Enter to open its source and load its variables. Unmapped
@@ -4221,6 +4221,34 @@ orders and pricing npm workspaces, changes a TypeScript argument, inspects
 a caught credit limit error, then replaces the JavaScript shipping items
 and checks the HTTP response. After shutdown it compares the fixture files
 and checks the saved breakpoint and exception settings.
+
+## Nested objects and expression edits (M60)
+
+While paused, select an object or array with Up and Down. Enter or click
+to expand it, then repeat on a child. Closing a branch hides all its
+descendants. The viewer shows up to 40 own data fields per expansion
+and eight levels per path, including cyclic objects. Accessors and
+functions are omitted from the property list. Proxies cannot be expanded.
+
+Select a writable field marked `field V` and press V. The prompt starts in
+literal mode. Tab switches between literal and expression input for both
+fields and bindings. Enter applies the edit. Esc cancels. Expressions run
+in the selected JavaScript frame with V8 side-effect checks and a one-second
+timeout. Use runtime names even in mapped TypeScript. Passing an existing
+object by expression preserves its identity, so changes can affect other
+references to it. A watch or evaluation may create a temporary object whose
+changes disappear on reevaluation.
+
+The debugger checks the own property descriptor before writing, refreshes
+variables and watches, and reopens the edited path if available. Symbol keys
+and read-only properties cannot be edited. No new keys are created.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-objects"`.
+The test changes the TypeScript pricing argument with `units + 3` and
+checks an order total of 300. In the JavaScript shipping service it opens
+`items`, then index 0, and sets `kg` first to 3 and then to `items[1].kg * 2`. The expected
+weights are 8 and 4, so the HTTP response must report a cost of 29.
+The test also checks the original sources after the guest exits.
 
 ## Historical runtime notes
 
