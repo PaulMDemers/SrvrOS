@@ -16,20 +16,23 @@ OUT = ROOT / 'build/review/gtk3'
 SOURCE = ROOT / 'userspace/gtk/hello.c'
 
 
-def build(work, prefix):
+def build(work, prefix, target_glib):
     # Only use the toolkit include directories. Never add /usr/include to
     # the freestanding SDK search path or pass Linux libraries to its linker.
     include = prefix / 'include'
-    modules = ('gtk-3.0', 'glib-2.0', 'cairo', 'pango-1.0', 'atk-1.0', 'harfbuzz',
+    modules = ('gtk-3.0', 'cairo', 'pango-1.0', 'atk-1.0', 'harfbuzz',
                'gdk-pixbuf-2.0', 'freetype2', 'fribidi')
     if not (include / 'gtk-3.0/gtk/gtk.h').is_file():
         raise SystemExit(f'Expected GTK 3 development headers under {prefix}')
     flags = ['-std=gnu11', '-Wall', '-Werror', *(f'-I{include / m}' for m in modules),
-             f'-I{prefix}/lib/x86_64-linux-gnu/glib-2.0/include', f'-I{WAYLAND}/include']
-    subprocess.run([ROOT / 'ports/srvros/webkit/cc', *flags, '-c', SOURCE,
+             f'-I{WAYLAND}/include']
+    host = [f'-I{include}/glib-2.0', f'-I{prefix}/lib/x86_64-linux-gnu/glib-2.0/include']
+    target = host if target_glib is None else [
+        f'-I{target_glib}/include/glib-2.0', f'-I{target_glib}/lib/glib-2.0/include']
+    subprocess.run([ROOT / 'ports/srvros/webkit/cc', *flags, *target, '-c', SOURCE,
                     '-o', OUT / 'hello-srvros.o'], check=True)
     # Link against the host runtime even with privately extracted headers.
-    subprocess.run(['gcc', *flags, SOURCE, '-l:libgtk-3.so.0', '-l:libgdk-3.so.0',
+    subprocess.run(['gcc', *flags, *host, SOURCE, '-l:libgtk-3.so.0', '-l:libgdk-3.so.0',
                     '-l:libpango-1.0.so.0', '-l:libglib-2.0.so.0', '-l:libgobject-2.0.so.0',
                     '-o', work / 'hello'], check=True)
     build_bridge(work)
@@ -86,11 +89,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--gtk-prefix', type=Path, default=Path('/usr'),
                         help='Ubuntu x86-64 GTK 3 development header prefix')
+    parser.add_argument('--target-glib', type=Path,
+                        help='use the native GLib prefix for the SDK compilation only')
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='gtk3-') as directory:
         work = Path(directory)
-        build(work, args.gtk_prefix.resolve())
+        build(work, args.gtk_prefix.resolve(), args.target_glib)
         run(work)
     print(f'Linux GTK 3 bridge smoke and unlinked SrvrOS object passed. Evidence in {OUT}')
 

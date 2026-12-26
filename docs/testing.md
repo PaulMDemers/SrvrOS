@@ -306,6 +306,11 @@ Use [the native desktop guide](native-desktop.md) for current functionality and
 [the toolkit guide](../userspace/widgets/README.md) when extending controls.
 Build with `tools/host-env.sh make -j2 all` before running VM scripts.
 
+For native GLib, GObject and GIO use the
+[GTK development prefix test](browser-glib-prereq.md#gtk-development-prefix).
+It builds and links the libraries separately from the Linux GTK bridge
+test and writes Q35 receipts under `build/browser-glib-prereq/`.
+
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
 | [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
