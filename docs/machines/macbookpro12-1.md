@@ -8487,3 +8487,29 @@ x2 Legacy, file ID, eb0, 628 and four matching slots before crediting
 provider identity. Photograph the held result and restart manually.
 No physical acceptance, permission to call a method or translation
 continuity follows from these tests.
+
+### Native legacy CPU I/O provider verified · 2026-12-26
+
+Attended release `ea07440d7dd676cc` from `393a9661a` reached
+`PRO STOP CPU PROVIDER` with `x2 Legacy`. Both passes matched the
+expected runtime code mapping, image extent, firmware file
+`bae7599f-3c6b-43b7-bdf0-9ce07aa91aa6`, code digest and four relocated
+slots. The readable 32-byte table started at RVA 0xeb0 and Mem.Read
+pointed to RVA 0x628. EFI status 21 is the intentional aborted return
+that holds the report at GRUB. The photographed release and complete
+measurement distinguish this stop from a refusal.
+
+The Ubuntu boot ID changed, the selector cleared and the installed
+payload, Ubuntu loaders, current `67797f99737744c2` and recovery
+`f9cbab44a38847a8` matched their archives. All 589 files on workspace
+`8ADF-57E0` matched. The local photo, transcription and return receipt
+are in `efi-cpu-provider-2c57b3b1d`. Limine never started. No new
+kernel session was expected.
+
+The observer made zero CPU I/O method calls and sampled no VT-d
+registers. Two samples establish provider identity at those instants.
+Pre-Limine translation state and continuity through exit remain unknown.
+Next qualify single aligned reads from observer-owned RAM with known
+values, buffer guards and provider revalidation before considering
+any MMIO. GPU reset, retirement and VT-d activation remain blocked.
+Keep USB timing unchanged, the running SSD undisturbed and Wi-Fi fenced.
