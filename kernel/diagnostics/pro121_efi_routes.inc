@@ -27,7 +27,7 @@ static void print_routes(void) {
     }
     if(provider_profile(routes.magic))
         console_printf("pro121-providers: version=%u device_paths=%u eg2=%u grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
-            (uint64_t)(routes.magic==PRO121_STORAGE ? 9 : routes.magic==PRO121_PLATFORM ? 8 : routes.magic==PRO121_WAKE_PROFILE ? 7 : routes.magic==PRO121_EXIT_PROFILE ? 6 : routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+            (uint64_t)(routes.magic==PRO121_MEDIA ? 10 : routes.magic==PRO121_STORAGE ? 9 : routes.magic==PRO121_PLATFORM ? 8 : routes.magic==PRO121_WAKE_PROFILE ? 7 : routes.magic==PRO121_EXIT_PROFILE ? 6 : routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
             (uint64_t)(panel_profile(routes.magic)),(uint64_t)(panel_profile(routes.magic)),
             (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
             (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
@@ -87,5 +87,17 @@ static void print_routes(void) {
         console_printf("pro121-platform: matched=%u marker=%u guarded=%u gate=%u bar=%u slot=%u passes=%u grants=0\n",
             (uint64_t)p->matched,(uint64_t)p->marker,(uint64_t)p->guarded,(uint64_t)p->gate,
             (uint64_t)p->bar,(uint64_t)p->slot,(uint64_t)p->passes);
+    }
+    if(routes.magic==PRO121_MEDIA) {
+        const struct media_report *c=&routes.clients;
+        console_printf("pro121-media: scanned=%u media=%u descendants=%u disk=%u fs=%u info=%u paired=%u passes=%u grants=0\n",
+            (uint64_t)c->scanned,(uint64_t)c->media,(uint64_t)c->descendants,(uint64_t)c->disk,
+            (uint64_t)c->fs,(uint64_t)c->info,(uint64_t)c->paired,(uint64_t)c->passes);
+        console_printf("pro121-opens: block=%u disk=%u fs=%u other=%u drivers=%u children=%u exclusive=%u shared=%u agents=%u anonymous=%u\n",
+            (uint64_t)c->block_users,(uint64_t)c->disk_users,(uint64_t)c->fs_users,(uint64_t)c->other_users,
+            (uint64_t)c->drivers,(uint64_t)c->children,(uint64_t)c->exclusive,(uint64_t)c->shared,
+            (uint64_t)c->agents,(uint64_t)c->anonymous);
+        console_printf("pro121-split: interfaces=%u entries=%u drivers=%u anonymous=%u\n",
+            (uint64_t)c->split,(uint64_t)c->split_users,(uint64_t)c->split_drivers,(uint64_t)c->split_anonymous);
     }
 }

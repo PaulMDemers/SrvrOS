@@ -14,6 +14,7 @@
 #define PRO121_WAKE_PROFILE 0x37564f50u
 #define PRO121_PLATFORM 0x38564f50u
 #define PRO121_STORAGE 0x39564f50u
+#define PRO121_MEDIA 0x41564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -39,6 +40,12 @@ static inline bool valid_wake(const struct pro121_wake *w) {
 struct platform_report {
     uint32_t matched,marker,guarded,gate,bar,slot,passes;
 };
+struct media_report {
+    uint8_t scanned,media,descendants,disk,fs,info,paired,split;
+    uint16_t block_users,disk_users,fs_users,other_users;
+    uint16_t drivers,children,exclusive,shared,agents,anonymous,passes;
+    uint16_t split_users,split_drivers,split_anonymous;
+};
 struct route_report {
     uint32_t magic,images,edges,loaded;
     struct route_device dev[128];
@@ -52,8 +59,9 @@ struct route_report {
     struct exit_profile profile;
     struct pro121_wake wake;
     struct platform_report platform;
+    struct media_report clients;
 };
-_Static_assert(sizeof(struct route_report)==3808,"EFI route layout");
+_Static_assert(sizeof(struct route_report)==3844,"EFI route layout");
 static inline bool vacant(const void *p,size_t n) {
     const uint8_t *b=p;
     for(size_t i=0;i<n;i++)if(b[i])return false;
@@ -63,8 +71,24 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool storage_profile(uint32_t magic) {
+    return magic==PRO121_STORAGE || magic==PRO121_MEDIA;
+}
+static inline bool valid_media(const struct media_report *c) {
+    const int n=c->block_users+c->disk_users+c->fs_users+c->other_users;
+    return c->passes==2 && c->scanned<=64 && c->media<=c->scanned && c->media<=32 &&
+        c->media==1+c->descendants && c->disk<=c->media && c->fs<=c->media &&
+        c->info<=c->media && c->paired<=c->split && c->split<=c->media && n<=512 &&
+        c->split_users<=c->other_users && c->split_users<=128*c->split &&
+        c->split_drivers<=c->drivers && c->split_anonymous<=c->anonymous &&
+        c->split_drivers+c->split_anonymous<=c->split_users &&
+        c->drivers-c->split_drivers+c->anonymous-c->split_anonymous<=n-c->split_users &&
+        c->block_users<=128*c->media && c->disk_users<=128*c->disk && c->fs_users<=128*c->fs &&
+        n==c->drivers+c->children+c->exclusive+c->shared && c->anonymous<=c->shared &&
+        c->agents+c->anonymous<=n && (!!c->agents==(n>c->anonymous));
+}
 static inline bool platform_profile(uint32_t magic) {
-    return magic==PRO121_PLATFORM || magic==PRO121_STORAGE;
+    return magic==PRO121_PLATFORM || storage_profile(magic);
 }
 static inline bool wake_profile(uint32_t magic) {
     return magic==PRO121_WAKE_PROFILE || platform_profile(magic);
@@ -230,6 +254,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
             vacant(r->dev+a->checked,sizeof(r->dev)-a->checked*sizeof(r->dev[0]));
     }
     if(r->stage) {
+        if(!vacant(&r->clients,sizeof r->clients))return false;
         if(providers && (r->stage==2 || r->stage==4 || r->stage==6))return false;
         /* A failed metadata lookup has no publishable graphics records. */
         const uint32_t limit[]={0,512,a->checked,a->gops,a->gops,a->checked,16};
@@ -249,7 +274,10 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
         if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
            (!(v->flags&2) && (v->version || (v->flags&4))))return false;
     }
-    if(r->magic==PRO121_STORAGE && !valid_storage(r,a->checked))return false;
+    if(storage_profile(r->magic) && !valid_storage(r,a->checked))return false;
+    if(r->magic==PRO121_MEDIA) {
+        if(!valid_media(&r->clients))return false;
+    } else if(!vacant(&r->clients,sizeof r->clients))return false;
     unsigned managers[4]={0},drivers[3]={0};
     for(unsigned i=0;i<r->edges;i++) {
         const struct route_link *l=r->link+i;

@@ -48,7 +48,7 @@ def provider(methods):
 
 def decode(log, agents, vm):
     lines = [line for line in log.splitlines() if line.startswith(
-        ('pro121-platform:', 'pro121-wake-pair:', 'pro121-exit-profile:', 'pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
+        ('pro121-media:', 'pro121-opens:', 'pro121-split:', 'pro121-platform:', 'pro121-wake-pair:', 'pro121-exit-profile:', 'pro121-connector:', 'pro121-eg2:', 'pro121-panel:', 'pro121-providers:', 'pro121-pci-only:', 'pro121-route-refused:', 'pro121-routes:', 'pro121-rid:', 'pro121-gop:', 'pro121-image:', 'pro121-link:'))]
 
     def row(prefix, keys):
         keys = keys.split()
@@ -105,7 +105,7 @@ def decode(log, agents, vm):
             device['id_read_failed'] = failed
         version = marker.pop('version')
         panel_mode = int(version >= 4)
-        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
         if version >= 4:
@@ -258,7 +258,7 @@ def decode(log, agents, vm):
             else:
                 check(not any(p.values()), 'unmatched platform with stale fields')
             profile['platform_driver'] = p
-        if version == 9:
+        if version >= 9:
             name, ident, cr = ('00:1f.2', 0x29228086, 0x01060102) if vm else ('04:00.0', 0xa801144d, 0x01060101)
             check(all(name in table and (table[name]['id'], table[name]['cr']) == (ident, cr)
                       for table in (efi, kernel)) and efi[name]['drivers'] == 1, 'SSD identity changed')
@@ -275,6 +275,27 @@ def decode(log, agents, vm):
                   (not matched or (not vm and driver['version'] == 0xfffffff0)), 'SSD binding mismatch')
             profile['storage_driver'] = dict(controller=name, image=len(images), file=driver['file'],
                                              version=driver['version'], candidate=matched, grants=0)
+        if version == 10:
+            m = row('media', 'scanned media descendants disk fs info paired passes grants')
+            o = row('opens', 'block disk fs other drivers children exclusive shared agents anonymous')
+            check(m['passes'] == 2 and not m['grants'] and m['scanned'] <= 64
+                  and m['descendants'] + 1 == m['media'] <= min(32, m['scanned'])
+                  and max(m[k] for k in ('disk', 'fs', 'info', 'paired')) <= m['media'],
+                  'invalid SSD device paths')
+            n = sum(o[k] for k in ('block', 'disk', 'fs', 'other'))
+            check(n <= 512 and o['block'] <= 128*m['media'] and o['disk'] <= 128*m['disk']
+                  and o['fs'] <= 128*m['fs']
+                  and n == sum(o[k] for k in ('drivers', 'children', 'exclusive', 'shared'))
+                  and o['anonymous'] <= o['shared'] and o['agents'] + o['anonymous'] <= n
+                  and bool(o['agents']) == (n > o['anonymous']), 'invalid SSD clients')
+            sub = row('split', 'interfaces entries drivers anonymous')
+            rest = o['drivers'] - sub['drivers'] + o['anonymous'] - sub['anonymous']
+            check(m['paired'] <= sub['interfaces'] <= m['media']
+                  and sub['entries'] <= min(o['other'], 128*sub['interfaces'])
+                  and sub['drivers'] <= o['drivers'] and sub['anonymous'] <= o['anonymous']
+                  and sub['drivers'] + sub['anonymous'] <= sub['entries'] and rest <= n - sub['entries'],
+                  'invalid split I/O protocol subset')
+            profile.update(media=m, media_opens=o, split_io=sub)
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

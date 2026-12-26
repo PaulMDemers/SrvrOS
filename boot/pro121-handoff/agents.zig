@@ -89,7 +89,7 @@ const ChildSnapshot = struct {
         return if (self.count == 0) 0 else self.ends[self.count - 1];
     }
 
-    fn read(self: *ChildSnapshot, bs: *Services, child: Handle) !void {
+    pub fn read(self: *ChildSnapshot, bs: *Services, child: Handle) !void {
         self.count = 0;
         // Check both levels of the firmware output before building a slice.
         const enumerate: *const fn (Handle, *?[*]?*const efi.Guid, *usize) callconv(efi.cc) efi.Status =
@@ -356,7 +356,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
                 @import("provider_progress.zig").show("SKIP  Provider lookup declined - PCI only");
             };
         }
-        if (@hasDecl(@import("root"), "wake_survey")) try routes.storageSurvey(bs, devices, clients, get, compare);
+        if (@hasDecl(@import("root"), "wake_survey")) try routes.storageSurvey(bs, devices, clients, get, compare, &child_before);
         @import("provider_progress.zig").show("06  Rechecking outputs and PCI clients");
         try routes.confirm(bs, list);
         if (relay) try GopAudit.verify(bs, list, "final");

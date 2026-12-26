@@ -47,11 +47,11 @@ const Connector = extern struct {
     same_child: u32 = 0,
 };
 
-const Path = struct {
+pub const Path = struct {
     raw: [bound]u8 = @splat(0),
     len: usize = 0,
     nodes: u32 = 0,
-    fn body(p: *const Path) []const u8 {
+    pub fn body(p: *const Path) []const u8 {
         return p.raw[0..p.len];
     }
     // Firmware DevicePath interfaces have no byte count. Advance only
@@ -80,7 +80,7 @@ const Path = struct {
         }
         return error.PathLimit;
     }
-    fn prefix(p: *const Path, longer: *const Path) bool {
+    pub fn prefix(p: *const Path, longer: *const Path) bool {
         return p.len != 0 and p.len < longer.len and std.mem.startsWith(u8, longer.body(), p.body());
     }
 };
@@ -212,7 +212,7 @@ pub fn connectorAgent() usize {
     return 0;
 }
 
-fn devicePath(bs: *Services, h: Handle, p: *Path, comptime get: anytype, comptime compare: anytype) !void {
+pub fn devicePath(bs: *Services, h: Handle, p: *Path, comptime get: anytype, comptime compare: anytype) !void {
     const n = try get(bs, h, &DP.guid, &before);
     _ = try compare(before[0..n], before[0..n], efi.handle);
     const dp = (try bs.openProtocol(DP, h, .{ .get_protocol = .{} })) orelse return error.NoDevicePath;

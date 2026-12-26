@@ -512,3 +512,82 @@ verify prior work completion and bound interrupt destinations while
 both engines continue running. No driver disconnect, storage command,
 MSI change or live graphics action follows from this identity match.
 Continuous SMM exclusion remains unproved.
+
+### Indirect submissions and the limits of passive completion checks
+
+The captured 186.0.0.0.0 AHCI file above installs Block I/O, Disk
+Info and two additional interfaces at RVA 0x295e. It then requests
+recursive driver connection at 0x29b4. Higher layers can therefore
+reach the SSD without a second PCI I/O driver open. A child path can
+exist even without a matching PCI I/O child open. The analysis below
+is static. The observer never calls these methods.
+
+| Path in this file | Evidence and limit |
+| --- | --- |
+| Standard Block I/O | The table built at 0x19e2 points to read, write and flush methods at 0x1c35, 0x1c70 and 0x1c8f. The disk paths can converge on the command routine at 0x3fb4. Even the cache flush can issue a command. |
+| Separate submission and status | The interface installed under `5b27263b-9083-415e-889e-6432caa9b813` has methods at 0x1ec3 and 0x1f6f. The first passes a flag of one at 0x1f48, where the ordinary read sets zero at 0x1c5d. The flag travels through 0x2bda and 0x3fb4 to 0x41e5. After writing PxCI at 0x42e2, the branch at 0x42ed can return without the wait at 0x42f9. |
+| Status and recovery | The second method checks interrupt status and can read PxCI through 0x3f84. On an error path it calls the engine stop helper at 0x2001. Treating that method as a passive poll would violate SSD continuity. |
+| Other callers | The first method can locate another protocol and call it before submission. A conditional timer can also reach port service code. A GUID reference, open record or method address alone never proves a call occurred. |
+
+The [EFI observer](../../boot/pro121-handoff/storage_clients.zig)
+enumerates Block I/O handles and selects strict, whole-node descendants
+of the known AHCI controller path. It requires one top-level disk with
+unique paths beneath it. It compares the ordered handles and paths,
+protocol identifiers and individual open records twice before starting
+Limine. The two surveys use bounded buffers in the EFI image. No storage
+interface pointer, method invocation, firmware path, serial number or
+client address crosses the handoff. Version 10 uses 36 previously
+reserved bytes. Earlier profiles require those bytes to be zero.
+
+`media` includes the disk and nested Block I/O handles. `paired` counts
+handles advertising both additional interface IDs. `opens` counts
+records by protocol and by open mode, with driver-exclusive counted
+once as a driver. `agents` counts distinct non-null agent handles.
+`split` reports the specific interface above. Its records are a subset
+of `other` and must not be added again. The counts include metadata
+clients. They are neither operations nor a census of all possible
+callers. [UEFI boot services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
+report tracked clients and deactivate timers during exit. The survey
+cannot see previously cached references, later loader reads, untracked
+firmware activity or SMM. Booting from the SSD can itself require
+later transfers.
+
+**Completion decision.** A useful drain must follow the last possible
+unrestricted submission. Preserve the running engines and both pinned
+pages. Require continuous control of submission, addressing and
+interrupt routing before crediting any completion observation.
+
+1. [AHCI 1.3.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf)
+   describes PxCI, PxSACT and PxCMD.FRE. Two clear command masks give
+   two observations. An entire transfer can fit between them, and the
+   enabled receive engine can still update its FIS area.
+2. [Block I/O FlushBlocks](https://uefi.org/specs/UEFI/2.10/13_Protocols_Media_Access.html)
+   concerns persistence on the medium. It cannot certify host DMA
+   completion. [PCI I/O Flush](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html)
+   covers posted writes at the host bridge. The device and intervening
+   bridges require their own ordering step. Neither EFI operation is
+   invoked. A pre-loader flush would also precede possible later I/O.
+3. No verified post-exit controller and fabric completion guarantee or
+   continuous writer exclusion is available. The observation cannot
+   satisfy the simulated drain ticket. Even a report with no clients
+   leaves the first graphics checkout blocked.
+
+There is a narrower conditional path. The [Linux device I/O
+guide](https://docs.kernel.org/driver-api/device-io.html) describes
+the ordering of PCI read responses behind outstanding DMA writes.
+The Pro's early sampler already performs aligned volatile device reads
+after checking the command masks. With verified ordering on this path,
+such a response could cover earlier writes. It cannot prevent a new
+submission, certify a command that has yet to post its data, or bind
+future interrupt destinations. The earlier PCI status reading
+`pending=0` supplies no such ownership either.
+
+A local single-slot model interleaved issue, posted data and slot
+clear with the two samples, an ideal ordered read and a later graphics
+reader. Even granting this ordering, an issue after the second mask
+sample can remain active at the graphics reader. Holding submissions
+before the first sample and ordering the old writes together removed
+that counterexample in the model. The control deliberately omits
+queued commands, recovery, interrupt writes and new FIS receptions.
+It grants no hardware permission. See `order.py` and `order.json`
+in the unit's `efi-submit-9d8eff5ee` archive.

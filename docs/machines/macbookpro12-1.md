@@ -7917,3 +7917,47 @@ includes `return.json`, `storage-return.json` and `audit-return.py`.
 Keep native graphics ownership blocked. Next investigate indirect
 firmware submission paths and the evidence needed to bound SSD DMA
 across exit without stopping the controller.
+
+### 2026-12-25 · Indirect storage clients and completion
+
+At `9d8eff5ee` with main `df3c86d9c`, trace indirect SSD users and
+check what evidence could bound DMA without stopping the running
+controller. Limit work to the Pro observation profile, replay, tests
+and unit records. Preserve the accepted graphics and storage identity
+checks. Stop on drift, ambiguity or any need for a live command or
+controller change. No production, remapper, GPU, USB timing or Wi-Fi
+changes. Rehearse a useful passive survey and its return path before
+requesting any native boot.
+
+Static inspection of the [indirect paths](macbookpro12-1-early-ownership.md#indirect-submissions-and-the-limits-of-passive-completion-checks)
+found a private submission path that can skip the driver's normal
+wait. Its companion status method can stop the port during recovery.
+The survey uses EFI metadata only. It compares the full open records
+and paths twice before the loader, including agent changes that leave
+the totals unchanged. No live storage, interrupt or graphics method
+was added. The new profile retains the existing EFI and kernel wake
+samples, one-shot USB log checks and failure hold.
+
+The single-slot experiment using the prior return as a baseline
+still allowed a conflict with ideal read ordering when submissions
+were left open. No continuous exclusion or DMA completion follows
+from observed inactivity. Keep the first native graphics transfer
+blocked. Count opens on the private pair separately from the other
+client records during the next observation. A zero count alone
+cannot establish whether the methods ever ran.
+
+An initial unpartitioned SATA VM run distinguished the test disk
+from other media. The host compiler then rejected a signedness mismatch
+in the totals check. The corrected validator uses a promoted integer
+sum. The partitioned VM selected exactly the disk and partition among
+five Block I/O handles, observed two Disk I/O interfaces, one filesystem
+and no Apple split I/O interface. The three snapshots agreed. The
+negative VM runs refused automatic return without valid evidence.
+
+`make test-pro121-agents test-pro121-efi-import check-docs` and
+`make build/pro121-agents/wake.elf vm-pro121-relay` passed. Local
+replay preserved the v9 archive, rejected 69 contradictory v10
+records and compared the kernel and Python rules on 1,800 private
+interface subsets (440 valid). The prior path and connector matrices
+also passed. Device-specific files, static checks, model and stage
+evidence stay in `efi-submit-9d8eff5ee`. Physical confirmation pending.

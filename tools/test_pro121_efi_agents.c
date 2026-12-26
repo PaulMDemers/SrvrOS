@@ -146,6 +146,21 @@ int main(void) {
     PANEL_BAD(link[3].image,1); PANEL_BAD(link[3].mode,8); PANEL_BAD(link[3].rid,25);
     PANEL_BAD(connector.child_image,3); PANEL_BAD(connector.driver_image,3);
     PANEL_BAD(link[2].image,3); PANEL_BAD(edges,3); PANEL_BAD(out[1].methods[0],3);
+    PANEL_BAD(clients.passes,2);
+    panel.magic=PRO121_MEDIA;
+    assert(!valid_routes(&panel,&two));
+    panel.clients=(struct media_report){.scanned=6,.media=3,.descendants=2,.disk=2,.fs=1,
+        .info=1,.paired=1,.split=1,.split_users=2,.split_drivers=1,.block_users=3,.disk_users=1,.fs_users=1,.other_users=2,
+        .drivers=2,.children=2,.shared=3,.agents=4,.anonymous=1,.passes=2};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(magic,PRO121_STORAGE); PANEL_BAD(clients.passes,1); PANEL_BAD(clients.media,2);
+    PANEL_BAD(clients.scanned,2); PANEL_BAD(clients.scanned,65); PANEL_BAD(clients.disk,0);
+    PANEL_BAD(clients.fs,0); PANEL_BAD(clients.info,4); PANEL_BAD(clients.paired,4);
+    PANEL_BAD(clients.split,0); PANEL_BAD(clients.split_users,3); PANEL_BAD(clients.split_drivers,3);
+    PANEL_BAD(clients.split_anonymous,2); PANEL_BAD(clients.split_users,0);
+    PANEL_BAD(clients.children,3); PANEL_BAD(clients.shared,4); PANEL_BAD(clients.agents,0);
+    PANEL_BAD(clients.agents,7); PANEL_BAD(clients.anonymous,4); PANEL_BAD(clients.other_users,512);
+    PANEL_BAD(dev[2].drivers,0); PANEL_BAD(image[2].version,1);
     two.checked=two.released=2;
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
@@ -197,6 +212,7 @@ int main(void) {
         .dev={{16,0x162b8086,0,1},{24,0x160c8086,0,1}}};
     assert(valid_routes(&routes,&a));
     REFUSE(magic,PRO121_PROVIDERS);
+    REFUSE(clients.passes,2);
     REFUSE(stage,0); REFUSE(stage,7); REFUSE(item,0); REFUSE(item,2); REFUSE(reason,9);
     REFUSE(out[0].methods[0],1); REFUSE(image[0].flags,1); REFUSE(link[0].mode,8);
     REFUSE(dev[1].rid,25); REFUSE(dev[2].rid,50); REFUSE(loaded,1);

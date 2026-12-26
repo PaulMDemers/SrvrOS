@@ -123,6 +123,21 @@ GRUB
     extra=(-device VGA -device qemu-xhci,id=xhci -drive "if=none,id=stick,format=raw,file=$tmp/usb"
            -device usb-storage,drive=stick,bus=xhci.0)
     if [[ ${1:-} == --agents ]]; then
+        if [[ ${2:-} == relay ]]; then
+            # Disposable SATA media on the Q35 AHCI controller, separate from USB and the boot disk.
+            truncate -s 32M "$tmp/sata"
+            python3 - "$tmp/sata" <<'PARTITION'
+import struct, sys
+# A single 31 MiB FAT partition, without boot code.
+with open(sys.argv[1], 'r+b') as f:
+    f.seek(446)
+    f.write(struct.pack('<B3sB3sII', 0, bytes(3), 6, bytes(3), 2048, 63488))
+    f.seek(510)
+    f.write(bytes.fromhex('55aa'))
+PARTITION
+            mformat -i "$tmp/sata@@1048576" -T 63488 ::
+            extra+=(-drive "if=none,id=media,format=raw,snapshot=on,file=$tmp/sata" -device ide-hd,drive=media,bus=ide.0)
+        fi
         extra[1]=VGA,addr=02.0
         extra+=(-device intel-hda,addr=03.0 -device ich9-intel-hda,addr=1b.0)
     fi
@@ -235,6 +250,18 @@ STEPS
             python3 tools/pro121_efi_agents.py "$tmp/$snapshot.log" --vm "$requirement" >"$tmp/$snapshot.json"
             cmp "$tmp/boot.json" "$tmp/$snapshot.json"
         done
+        if [[ $vector == relay_vector ]]; then
+            python3 - "$tmp/exit.json" <<'MEDIA'
+import json, sys
+with open(sys.argv[1]) as f:
+    routes = json.load(f)['routes']
+m, o = routes['media'], routes['media_opens']
+if not (m['media'] == 2 and m['descendants'] == 1 and m['scanned'] > 2 and
+        m['fs'] == 1 and m['disk'] and o['block'] and o['drivers'] and not m['paired']):
+    raise SystemExit(f'Wrong SATA path or clients: {m}, {o}')
+print('PASS disposable SATA disk and partition distinguished from USB and boot media')
+MEDIA
+        fi
         cat "$tmp/exit.json"
     fi
     if [[ ${1:-} == --residency ]]; then

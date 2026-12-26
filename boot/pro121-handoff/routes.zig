@@ -9,6 +9,7 @@ const DP = efi.protocol.DevicePath;
 const Gop = efi.protocol.GraphicsOutput;
 const Loaded = efi.protocol.LoadedImage;
 const firmware = @import("firmware.zig");
+const media = @import("storage_clients.zig");
 const panel = @import("panel.zig");
 const path_report = @hasDecl(@import("root"), "grub_report");
 const files = @import("file_paths.zig");
@@ -61,9 +62,10 @@ const Routes = extern struct {
     exit_profile: firmware.Report = .{},
     wake: Wake = std.mem.zeroes(Wake),
     platform: firmware.Platform = .{},
+    clients: media.Report = .{},
 };
 comptime {
-    if (@sizeOf(Routes) != 3808) @compileError("EFI routes ABI");
+    if (@sizeOf(Routes) != 3844) @compileError("EFI routes ABI");
 }
 var data: Routes = undefined;
 var platform_scanned = false;
@@ -94,7 +96,8 @@ pub fn captureWake(device: anytype) !void {
     data.wake = try stableWake(device);
     if (!platform_scanned) return error.MissingPlatformSurvey;
     if (!storage_scanned) return error.StorageMissing;
-    data.magic = 0x39564f50;
+    if (data.clients.passes != 2) return error.MissingMedia;
+    data.magic = 0x41564f50;
 }
 
 test "passive wake samples reject failed, unstable and disabled reads" {
@@ -461,7 +464,7 @@ fn storageObservation(bs: *Services, h: Handle, comptime get: anytype, comptime 
     return .{ .image = image, .owner = binding.image, .controller = h, .methods = methods };
 }
 
-pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
+pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype, comptime get: anytype, comptime compare: anytype, scratch: anytype) !void {
     @import("provider_progress.zig").show("05d  Checking SSD driver identity");
     step = "SSD PCI driver";
     const vm = @hasDecl(@import("root"), "panel_fixture");
@@ -484,6 +487,9 @@ pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype,
             data.image[previous] = first.image;
             data.links[data.edges] = .{ .out = 0, .kind = 1, .rid = rid + 1, .image = data.images, .mode = @intFromEnum(e.attributes) };
             data.edges += 1;
+            step = "SSD media clients";
+            @import("provider_progress.zig").show("05e  Checking SSD client paths");
+            data.clients = try media.capture(bs, s.handle, scratch, get, compare);
             storage_scanned = true;
             return;
         }

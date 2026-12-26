@@ -37,11 +37,11 @@ static bool storage_present(bool synthetic) {
 }
 bool pro121_kernel_wake(const struct pro121_reader *reader) {
     /* The VM enumerates PCI during save. Native enumeration precedes wake. */
-    if(routes.magic!=PRO121_STORAGE || (!reader->synthetic && !storage_present(false)))return false;
+    if(routes.magic!=PRO121_MEDIA || (!reader->synthetic && !storage_present(false)))return false;
     return reader->synthetic==routes.panel.synthetic && pro121_read_wake(reader,&kernel_wake);
 }
 bool pro121_providers_complete(void) {
-    if(routes.magic==PRO121_STORAGE && !storage_present(routes.panel.synthetic))return false;
+    if(storage_profile(routes.magic) && !storage_present(routes.panel.synthetic))return false;
     if(wake_profile(routes.magic) && !valid_wake(&kernel_wake))return false;
     return providers_complete(&routes,&original);
 }
