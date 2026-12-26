@@ -270,12 +270,16 @@ int main(int argc, char **argv)
         copy(PORT "gcc/driver.c","bootstrap/driver.c");
         copy("userspace/app.ld","lib/app.ld");
         edit("lib/app.ld","0x500000","0x1000000");
+        edit("lib/app.ld","    tls PT_TLS FLAGS(4);",
+             "    tls PT_TLS FLAGS(4);\n    stack PT_GNU_STACK FLAGS(6);");
         copy(NATIVE "gcc.sh","gcc.sh");
         copy(NATIVE "gcc-tools.sh","gcc-tools.sh");
     } else {
         apply_patch(NATIVE "tinycc.patch","");
     }
     apply_patch(NATIVE "image.patch","");
+    if (system_gcc)
+        edit("system/Makefile","-DSRVROS_SELFHOST","-DSRVROS_SELFHOST -DSRVROS_SYSTEM_GCC");
     directory("kernel/obj");
     directory("system/obj");
     directory("system/bin");

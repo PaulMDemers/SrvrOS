@@ -70,6 +70,7 @@ def generation(args, image, disk, logs, commits, number):
             run('stage2/gcc -o limits port/limits.c', timeout=600)
             run('./limits', 'GCC_FILE_128M_PLUS_OK', timeout=1200)
             run('git --version', 'git version 2.56.1.srvros')
+            run('curl -q --version')
             run('srvapp inspect /fat/apps/Sketch.app')
         run('sh port/verify.sh', 'GCC14_REBUILD_OK', timeout=1800)
         if number < 2:
@@ -79,7 +80,12 @@ def generation(args, image, disk, logs, commits, number):
             compiled = bytes(output[start:])
             if b'GCC_KERNEL_READY ' not in compiled or b' /fat/bin/cc ' in compiled:
                 raise RuntimeError('wrong system compiler')
+            if number == 1:
+                # This private replay disk still holds the first export.
+                # Its checked copy is the current read-only boot medium.
+                run('rm /out/srvros.img', timeout=600)
             run('/build/sdk/system/mkiso export-usb', timeout=2400)
+            run('cp /build/sdk/system/selector.efi /out/sdk/selector.efi')
         serial.sendall(b'exit\n')
         wait(b'srv> ', 60)
         if number == 2:
@@ -102,6 +108,10 @@ def generation(args, image, disk, logs, commits, number):
         out = logs / 'srvros.img'
         with read_disk(disk) as fs:
             out.write_bytes(fs.read('srvros.img'))
+            loader = fs.read('sdk/selector.efi')
+            if not loader.startswith(b'MZ') or b'developer: consumed trial' not in loader:
+                raise RuntimeError('missing developer selector')
+            (logs / 'selector.efi').write_bytes(loader)
         verify_refresh_image(out, (logs / 'serial.log').read_bytes(), gcc=True)
         print('GCC image', number+1, hashlib.sha256(out.read_bytes()).hexdigest(), flush=True)
         return out

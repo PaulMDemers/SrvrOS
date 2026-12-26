@@ -9,7 +9,7 @@ cd /build/sdk/bootstrap
 cd /build/sdk/nasm
 ../gmake/gmake -r
 cd /build/sdk/uefi
-../gmake/gmake -r
+../gmake/gmake -r selector
 echo SELFHOST_UEFI
 cd /build/sdk/system
 ../gmake/gmake -r usb

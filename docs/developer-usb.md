@@ -101,7 +101,9 @@ from the checkouts. The second boot uses the saved development disk
 offline to rebuild the system. The third boot checks the resulting
 kernel and desktop. The host supplies QEMU and copies the exported
 images for the next boot. The toolchain remains on the development
-disk. The generated UEFI live images do not embed GCC.
+disk. The generated UEFI live images do not embed GCC. Keep a hardware
+or virtio entropy source available even offline. Curl initializes TLS
+during its build check.
 
 For manual replay add `--stage-only` to the second command. Boot the
 live image, mount the new disk at `/out`, run
@@ -115,9 +117,24 @@ sh /build/sdk/gcc.sh
 /build/sdk/system/mkiso export-usb
 ```
 
-The export writes `/out/srvros.img`. Preserve earlier images elsewhere.
-Use `work.exfat` and one of the generated images with the initial
-assembly steps above to create a workstation. Its shell selects
+The export writes `/out/srvros.img`. Preserve earlier images elsewhere
+before exporting again. The GCC build also produces a separate
+`/build/sdk/system/selector.efi` from the same Limine objects. Save that
+file before ending a manual session. The automated check saves both
+outputs together in each build's log directory. To assemble and test
+the second generation on a single removable disk image, use the matched
+selector and the workspace created with `--tools`.
+
+```sh
+tools/host-env.sh python3 -B tools/developer_usb.py \
+    --image .local/gcc-system/boot1/srvros.img \
+    --selector .local/gcc-system/boot1/selector.efi \
+    --workspace .local/gcc-system/work.exfat --output .local/gcc-system/developer.img
+tools/host-env.sh python3 -B tools/developer_usb_smoke.py --kvm --gcc --catalog \
+    .local/gcc-system/developer.img .local/gcc-system/cold-boots
+```
+
+The workstation shell selects
 `/out/sdk/stage2/gcc` and `g++` via PATH, CC and CXX. The original
 tool versions remain in `/out/local/bin`. The GCC system build uses the
 freshly built libraries under `/build/sdk/lib`. The incremental TinyCC

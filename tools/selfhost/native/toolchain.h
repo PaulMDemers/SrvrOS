@@ -121,6 +121,8 @@ static void nasm(void)
 
 static void loader(int efi)
 {
+    const char *gcc_flags="-mno-red-zone -mno-sse -fPIC -fno-jump-tables "
+        "-I/out/sdk/work/include -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1";
     const char *dir=efi ? "uefi" : "bios";
     const char *files=text(fmt(LIM "%s.files",dir));
     struct list objs={0},mk={0};
@@ -166,8 +168,7 @@ static void loader(int efi)
         step++;
         add(&objs,"%s.o\n",stem);
         if (ends(p,".c")) {
-            if (efi && system_gcc) add(&mk,"\t$(CC) -mno-red-zone -mno-sse -fPIC -fno-jump-tables "
-                "-I/out/sdk/work/include -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1 -c -o %s.o %s\n",stem,p);
+            if (efi && system_gcc) add(&mk,"\t$(CC) %s -c -o %s.o %s\n",gcc_flags,stem,p);
             else if (efi) add(&mk,"\t$(CC) -mno-sse -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1 -c -o %s.o %s\n",stem,p);
             else add(&mk,"\t../i386/cc32 %s %s.o\n",p,stem);
         } else add(&mk,"\t../nasm/nasm -f %s -o %s.o %s\n",
@@ -178,6 +179,11 @@ static void loader(int efi)
         "\t../i386/ld32\n\t../i386/limlzpack stage2.bin stage2.bin.limlz\n"
         "\t../nasm/nasm -f bin -o decompressor.bin decompressor.asm\n"
         "\t../nasm/nasm -f bin -o ../system/limine-bios-cd.bin bootsect.asm\n");
+    if (efi && system_gcc) {
+        copy("tools/developer/selector.c","uefi/selector.c");
+        add(&mk,"selector: all\n\t$(CC) %s -I../kernel/kernel/include -c -o selector.o selector.c\n"
+                "\t./pe64 --selector\n",gcc_flags);
+    }
     put(fmt("%s/objects",dir),objs.data);
     put(fmt("%s/Makefile",dir),fmt("CC = " CC "\n\nall: step%d\n%s",(step+23)/24,mk.data));
 }

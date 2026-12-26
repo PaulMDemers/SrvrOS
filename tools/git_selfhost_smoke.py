@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -207,8 +208,15 @@ def verify_refresh_image(image, output, reference=None, gcc=False):
             if path.endswith("/Contents/manifest.json"):
                 app = json.loads(data)
                 entry = path.removesuffix("manifest.json") + app["entry"]
-                if not installed.get(entry, b"").startswith(b"\x7fELF") or app["id"] in apps:
+                elf = installed.get(entry, b"")
+                if not elf.startswith(b"\x7fELF\x02\x01") or app["id"] in apps:
                     raise RuntimeError("invalid application entry: " + entry)
+                phoff, = struct.unpack_from("<Q", elf, 32)
+                size, count = struct.unpack_from("<HH", elf, 54)
+                headers = (struct.unpack_from("<II", elf, phoff + i*size) for i in range(count))
+                # PT_GNU_STACK must agree with the kernel's read/write, NX stack.
+                if [flags for kind, flags in headers if kind == 0x6474e551] != [6]:
+                    raise RuntimeError("unexpected application stack flags: " + entry)
                 apps.add(app["id"])
         if not {"srvros.sketch", "srvros.terminal"} <= apps:
             raise RuntimeError("missing development bundles")
