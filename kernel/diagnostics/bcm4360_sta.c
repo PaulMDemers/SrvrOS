@@ -89,6 +89,7 @@ static void budget(void) {
 }
 #ifdef SRVROS_PRO112_RX
 static struct pro112_rx *rx_session;
+static void startup_checkpoint(enum pro112_startup_point point);
 static _Noreturn void rx_refuse(unsigned code,unsigned detail) {
     if((starting || servicing) && bus->watch_stop)bus->watch_stop();
     refuse(code,detail);
@@ -233,7 +234,15 @@ void osl_mfree(void *os,void *ptr,unsigned n) {
     ((uint32_t *)ptr)[-1]=0;result->allocated-=n;
 }
 unsigned osl_malloced(void *os) { (void)os;return result->allocated; }
+/* Once held, only the controlled shutdown may dismantle the queue. */
+static inline void check_dma_change(void) {
+#ifdef SRVROS_PRO112_RX
+    if(rx_session && result->held && result->step!=12 && result->step!=13)
+        rx_refuse(BAD_QUEUE,0x224);
+#endif
+}
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
+    check_dma_change();
 #ifdef SRVROS_PRO112_OWNER
     owner_stop(BAD_MAP,n);
 #endif
@@ -252,6 +261,7 @@ void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total
     return p;
 }
 void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
+    check_dma_change();
     if(servicing) { refuse(BAD_QUEUE,n);return; }
     for(unsigned i=0;i<MAX_RINGS;i++) {
         if(rings[i].pa==pa && rings[i].length==n &&
@@ -382,6 +392,7 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write,unsigned value) {
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
+    if(write && window==0x18001000 && offset>=0x200 && offset<0x380)check_dma_change();
     if(write && sta_rx_enabled(bus) && !result->attempted && window==0x18001000 &&
        offset>=0x260 && offset<0x380 &&
        (offset&63)>=32 && (offset&63)<56)
@@ -562,6 +573,7 @@ static bool data_bar_window(const struct sta_link *l) {
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
+    check_dma_change();
 #ifdef SRVROS_PRO112_OWNER
     owner_stop(BAD_MAP,n);
 #endif
@@ -639,6 +651,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     return pa;
 }
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
+    check_dma_change();
     bool tx=dir==1 && bus->hold;
     if(tx && bus->link) {
         if(!held_count() || (!result->fenced && (!servicing || !holding() ||
@@ -950,6 +963,10 @@ void wl_init(void *wl) {
     step(9,"Initializing the wireless core");
     result->init_calls++;
     wlc_init(controller);
+#ifdef SRVROS_PRO112_RX
+    result->init_returned=true;
+    startup_checkpoint(PRO112_INIT_RETURN);
+#endif
     milestone(8,"Wireless core initialization returned");
 }
 void osl_pcmcia_read_attr(void *os,unsigned off,char *buf,int n) { refuse(UNEXPECTED_IO,13); }
@@ -1246,6 +1263,9 @@ static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value) 
         return true;
     }
     result->verified=result->active;
+#ifdef SRVROS_PRO112_RX
+    startup_checkpoint(PRO112_HELD);
+#endif
     milestone(15,"Receive buffers verified without publishing");
     return true;
 }
@@ -1324,6 +1344,37 @@ static unsigned owned_tx_heads(const unsigned bases[4],unsigned *minimum) {
     }
     return empty;
 }
+
+#ifdef SRVROS_PRO112_RX
+/* Freeze the five queue identities and all 256 buffer addresses at the
+ * held update. A different but internally valid set cannot replace it. */
+static void startup_checkpoint(enum pro112_startup_point point) {
+    struct pro112_rx *p=rx_session;
+    struct sta_result *r=result;
+    check_session();
+    if(!p || p->startup+1!=point || p->attempted || p->master || r->step!=9 ||
+       r->refused || r->held!=1 || r->verified!=POSTED || r->active!=POSTED ||
+       r->rx_maps!=POSTED || r->tx_maps || r->unmaps || r->published ||
+       r->requested!=r->initial_base+4096 || r->initial_index!=(r->initial_base&0xffff) ||
+       window!=0x18001000 || !ring_inventory() || !valid_fill(r->initial_base,r->requested))
+        rx_refuse(BAD_QUEUE,0x224);
+    if(point==PRO112_HELD) {
+        p->base=r->initial_base;
+        for(unsigned i=0;i<4;i++)p->tx_base[i]=p->regs[0x208/4+i*16];
+    }
+    unsigned room=0;
+    if(r->initial_base!=p->base || owned_tx_heads(p->tx_base,&room)!=15)
+        rx_refuse(BAD_QUEUE,0x208);
+    const uint32_t *desc=(const void *)(p->pool+(p->base-p->pool_base));
+    for(unsigned i=0;i<POSTED;i++,desc+=4) {
+        if(desc[0] || desc[1]!=2048 || desc[3]!=0x80000000 ||
+           (point!=PRO112_HELD && posted_rx[i]!=desc[2]))rx_refuse(BAD_QUEUE,0x228);
+        posted_rx[i]=desc[2];
+    }
+    if(!pro112_rx_staged(p))rx_refuse(BAD_QUEUE,0x1e0);
+    p->startup=point;
+}
+#endif
 
 static unsigned empty_tx_heads(struct sta_scan *s) {
     return owned_tx_heads(s->tx_base,&s->tx_min_bytes);
@@ -1696,7 +1747,11 @@ static void receive_batch(void *iface) {
     unsigned offset=(r->rx_ctl&0xfe)>>1;
     for(unsigned i=0;i<POSTED;i++,desc+=4) {
         if((desc[2]&1) || (desc[1]&0x7fff)!=2048)return;
+#ifdef SRVROS_PRO112_RX
+        if(posted_rx[i]!=desc[2])rx_refuse(BAD_QUEUE,0x228);
+#else
         posted_rx[i]=desc[2];
+#endif
         if(i>=SAMPLE_LIMIT)continue;
         samples[i]=bus->pool+(desc[2]-bus->physical);
         if(*(const volatile uint16_t *)samples[i])return;
@@ -1913,6 +1968,10 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     uint64_t up_start=bus->now();
     result->up_error=wl_up(wl);
     result->up_us=bus->now()-up_start;
+#ifdef SRVROS_PRO112_RX
+    result->up_returned=true;
+    if(!result->up_error)startup_checkpoint(PRO112_UP_RETURN);
+#endif
     if(!result->up_error) {
         result->up=true;
         step(10,"Checking radio power");

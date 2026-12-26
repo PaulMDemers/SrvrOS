@@ -86,6 +86,7 @@ void wlc_init(void *core) {
         assert(0);
     }
     volatile uint32_t *d=(void *)bus->regs;
+    d[0x1e0/4]=FAULT("no-clock")?2:FAULT("dead-clock")?0xdeadbeef:0x20002;
     queue_requests(RESET_OPS,START_OPS-1);
     if(FAULT("startup"))osl_delay(50);
     for(unsigned i=0;i<POSTED;i++) {
@@ -101,12 +102,27 @@ void wlc_init(void *core) {
     osl_writel(3,d+MAC_CTL);
     queue_requests(START_OPS-1,START_OPS);
     assert(result->held==1 && result->verified==POSTED && !result->published);
+    if(FAULT("repeat-producer"))osl_writel(result->requested,d+0x224/4);
+    if(FAULT("early-unmap"))osl_dma_unmap(fixture_os,fixture_ring[0][2],2048,2);
+    if(FAULT("init-clock"))d[0x1e0/4]=2;
+    if(FAULT("init-tx"))d[0x208/4]+=16;
+    if(FAULT("init-swap")) {
+        uint32_t *ring=fixture_ring[0],old=ring[2];
+        ring[2]=ring[6];ring[6]=old;
+    }
     assert(d[0x224/4]==(FAULT("no-idle")?0:(fixture_base[0]&0xffff)));
 }
 int wlc_up(void *core) {
     assert(core==&fixture_core);
     fixture_visit(7);
     wl_init(fixture_wl);
+    assert(result->init_returned && rx_session->startup==PRO112_INIT_RETURN);
+    volatile uint32_t *d=(void *)bus->regs;
+    d[0x1e0/4]=FAULT("up-clock")?0:0x20000;
+    if(FAULT("up-rx"))d[0x224/4]+=16;
+    if(FAULT("up-secondary"))d[0x260/4]=1;
+    if(FAULT("up-extra-tx"))d[0x300/4]=1;
+    if(FAULT("up-tx"))fixture_ring[1][0]=1;
     return 0;
 }
 unsigned wlc_down(void *core) {

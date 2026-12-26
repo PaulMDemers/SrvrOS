@@ -207,7 +207,7 @@ struct sta_result {
     unsigned refusals;
     bool detach_started, detach_returned, transaction_clean;
 #elif defined(SRVROS_PRO112_RX)
-    bool detach_started, detach_returned;
+    bool init_returned,up_returned,detach_started,detach_returned;
 #endif
     struct sta_revision rev;
 };

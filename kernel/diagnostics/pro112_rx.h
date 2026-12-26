@@ -46,6 +46,7 @@ struct pro112_supervisor {
  * exclusion and bounded recovery throughout. start publishes translations
  * without changing Command. drain verifies retirement after BME clears.
  * Only the independent supervisor may revoke a lost grant. No boot registration. */
+enum pro112_startup_point { PRO112_HELD=1, PRO112_INIT_RETURN, PRO112_UP_RETURN };
 struct pro112_rx {
     struct sta_batch batch;
     struct pro112_supervisor *supervisor;
@@ -64,7 +65,8 @@ struct pro112_rx {
     volatile uint32_t *regs;
     const struct sta_result *result;
     uint64_t claim_epoch,input_epoch,ring_ticket,data_ticket;
-    uint32_t base;
+    uint32_t base,tx_base[4];
+    enum pro112_startup_point startup;
     bool admitted,attempted,master,switching,posted,retired;
     bool session,detached;
 };
@@ -75,6 +77,7 @@ bool pro112_watch_start(struct pro112_supervisor *,struct watch_target,uint64_t 
  * and PCI group stay pinned until the driver has actually detached. */
 struct pro112_rx *pro112_rx_session_begin(const struct sta_bus *,struct sta_result *);
 bool pro112_rx_session_check(struct pro112_rx *);
+bool pro112_rx_staged(struct pro112_rx *);
 bool pro112_rx_session_end(struct pro112_rx *,bool detached);
 bool pro112_rx_admit(const struct sta_bus *);
 bool pro112_rx_check(const struct sta_bus *);

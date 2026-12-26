@@ -1,16 +1,19 @@
 /* Optional private Linux process. Run the pinned STA implementation only
- * through its first producer request. The PCI image, register banks, clock
+ * through the return of wlc_up. The PCI image, register banks, clock
  * and DMA addresses below are entirely local. No payload leaves the model. */
 #include <srvros/sha256.h>
 #ifdef NDEBUG
 #error Vendor startup requires assertions
 #endif
 
-enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE };
+enum { NORMAL, NO_IDLE, BAD_DESCRIPTOR, LOST_ROUTE, FINISH_UP, OWNER_NOT_READY,
+       MISSING_PLL, INIT_CLOCK, INIT_TX, UP_CLOCK, UP_ROUTE, UP_SWAP, DENY_PHY };
+static unsigned init_end,pll_reads;
+static uint16_t indexed[2][65536];
 static struct sha256_state transcript;
 static uint8_t banks[4][8192],fixed_regs[32768];
 static unsigned ready,fault,interrupt_at,critical,requests,clock_reads,elapsed,queue_ops;
-static bool stopped,interrupted;
+static bool stopped,interrupted,phy_pending;
 
 static uint64_t vendor_now(void) { return elapsed; }
 static bool vendor_delay(uint64_t us) {
@@ -45,9 +48,8 @@ static void startup_pci(unsigned off,bool write,unsigned *v) {
 }
 
 /* Use the adapter's actual producer guard, including coherent allocation
- * and packet ownership checks. Never let the object finish wlc_up, enter
- * receive service or tear down an interrupted instance. */
-static _Noreturn void first_producer(unsigned tail) {
+ * and packet ownership checks. Only the extended model may continue. */
+static void first_producer(unsigned tail) {
     volatile uint32_t *d=(void *)bus->regs;
     unsigned low=d[0x228/4],index=d[0x224/4];
     assert(starting && result->step==9 && result->active==POSTED && !result->held);
@@ -78,18 +80,43 @@ static _Noreturn void first_producer(unsigned tail) {
     if(fault==BAD_DESCRIPTOR)
         assert(result->refused==BAD_QUEUE && !result->verified && result->fill_slot==POSTED-1);
     else assert(!result->refused && result->verified==POSTED && result->fill_check==6);
+    if(fault>=FINISH_UP) {
+        assert(rx_session->startup==PRO112_HELD);
+        if(fault==INIT_CLOCK)d[0x1e0/4]=2;
+        if(fault==INIT_TX)d[0x208/4]+=16;
+        return;
+    }
     stopped=true;
     bus->watch_stop();
     __builtin_longjmp(escape,1);
+}
+
+/* After the hold, a 32-bit PHY/radio write selects a word and
+ * supplies its data. Halfword data accesses use the last selector. */
+static uint8_t *indirect(uint8_t *p,unsigned off,unsigned n,bool write,unsigned v) {
+    if(off!=0x3fc && off!=0x3fe && off!=0x3d8 && off!=0x3da)return p;
+    uint16_t *words=indexed[off<0x3fc];
+    if(off&2) {
+        uint16_t address;
+        assert(n==2);
+        memcpy(&address,banks[1]+(off&~3u),2);
+        return (uint8_t *)&words[address];
+    }
+    if(n==4 && write)words[v&0xffff]=v>>16;
+    return p;
 }
 
 static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
     assert(cursor==CLOCK_EVENTS-3 && selectors==SELECTORS && query_complete(&probes));
     assert(result->attached && result->queried && pro112_rx_revision(&result->rev));
     assert(!result->refused && !result->published && !rx_session->attempted);
-    assert(result->step<=9 && ++requests<=17287 && !interrupted && !stopped);
+    assert(result->step<=9 && ++requests<=30226 && !interrupted && !stopped);
     unsigned core=(window-0x18000000)/4096;
     bool queue=!pci && core==1 && off>=0x200 && off<0x380;
+    if(result->held) {
+        assert(fault>=FINISH_UP && core==1 && result->active==POSTED);
+        if(pci || queue)return false;
+    }
     if((pci || queue) && ++critical==interrupt_at) {
         interrupted=true;
         return false;
@@ -100,13 +127,44 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
     } else {
         assert(off<32768 && (n==2 || n==4) && core<4 && wrapper_window==window+0x100000);
         uint8_t *p=(off<8192?banks[core]:fixed_regs)+off;
+        if(result->held) {
+            p=indirect(p,off,n,write,*value);
+            /* The vendor supplied different words at this exact access.
+             * Preserve each complete transcript. No later reply may
+             * depend on the varying word before it is overwritten. */
+            if(requests==21230) {
+                assert(off==0x3fe && n==2 && write && p==(uint8_t *)&indexed[0][0x11]);
+                if(fault==DENY_PHY)return false;
+                phy_pending=true;
+            } else if(phy_pending && p==(uint8_t *)&indexed[0][0x11]) {
+                assert(write && requests==21501);
+                phy_pending=false;
+            }
+        }
         if(!write) {
             memcpy(value,p,n);
+            if(result->held && off==0x3664) {
+                /* Modeled PLL words from the prior ChipCommon policy.
+                 * Unknown inputs must stop before returning data. */
+                uint32_t selector;
+                memcpy(&selector,fixed_regs+0x3660,4);
+                assert(n==4 && pll_reads<2 && selector==2+pll_reads);
+                if(fault==MISSING_PLL)return false;
+                *value=pll_reads++?0x100e:0xc31;
+            }
             if(core==1 && off==0x1e0) {
                 clock_reads++;
                 if(ready && (*value&2))*value|=0x20000;
             }
-        } else if(!queue || off!=0x224)memcpy(p,value,n);
+        } else if(!queue || off!=0x224) {
+            if(result->held && off==0x1e0) {
+                assert(result->init_returned && *value==0x20000);
+                /* Release the request bit. The owner status bit is a
+                 * separate device input, never echoed from STA. */
+                ((volatile uint32_t *)bus->regs)[off/4]&=~2u;
+            }
+            memcpy(p,value,n);
+        }
     }
     /* Pin order, widths, both selectors, replies, writes and map timing
      * without emitting firmware, calibration or packet contents. */
@@ -119,7 +177,7 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
         struct query_op op=startup_queue_op(queue_ops++,bases);
         assert(off==op.off && write==op.write && *value==op.value);
         if(write) {
-            if(off==0x224)first_producer(*value);
+            if(off==0x224) { first_producer(*value);return true; }
             assert(!result->active && (off&0x1f)!=4);
             volatile uint32_t *d=(void *)bus->regs;
             d[off/4]=*value;
@@ -133,31 +191,103 @@ static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned
     return true;
 }
 
+/* Keep the historical trace exact for the producer-only tests. The
+ * extended fixture changes one artificial PHY reply before attachment.
+ * The archived XOR pattern at +0x00b selects seven register groups and
+ * is unsuitable for running the subsequent PHY initialization. */
+static void model_phy(void) {
+    unsigned found=0;
+    for(unsigned i=1;i<length;i++) {
+        const struct request *a=script+i-1;
+        struct request *r=script+i;
+        if(a->pci || a->off!=0x3fc || !a->write || a->value!=0xb || a->width!=2)continue;
+        assert(r->core==0x18001000 && r->off==0x3fe && !r->write && r->width==2);
+        assert(!found++ && r->value==0x123f);
+        r->value=0x123b;
+    }
+    assert(found==1);
+}
+
+static void vendor_progress(unsigned id,const char *name) {
+    if(id==278) { /* wl_init has checked the return from wlc_init. */
+        assert(result->init_returned && !init_end && rx_session->startup==PRO112_INIT_RETURN);
+        init_end=requests;
+    }
+    if(id==10) {
+        assert(result->up && result->up_returned && rx_session->startup==PRO112_UP_RETURN);
+        stopped=true;
+        __builtin_longjmp(escape,1); /* No radio ioctl, DMA or detach. */
+    }
+}
+
+static bool (*platform_watch)(int (*)(void *),void *,int *,struct sta_result *);
+static bool return_watch(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
+    bool ok=platform_watch(fn,ctx,rc,r);
+    assert(ok && !*rc && r->init_returned && !r->up_returned && init_end==30163);
+    if(fault==UP_CLOCK)rx_session->regs[0x1e0/4]=0;
+    if(fault==UP_ROUTE)fixture_lose_route();
+    if(fault==UP_SWAP) {
+        uint32_t *ring=(void *)(bus->pool+(r->initial_base-bus->physical));
+        unsigned tmp=ring[2];ring[2]=ring[6];ring[6]=tmp;
+    }
+    return true;
+}
+
 bool vendor_start(struct sta_bus *ops,struct sta_result *r) {
     assert(scanf("%u%u%u",&ready,&fault,&interrupt_at)==3);
-    assert(ready<=1 && fault<=LOST_ROUTE && interrupt_at<=80 && !(fault && interrupt_at));
+    assert(ready<=1 && fault<=DENY_PHY && interrupt_at<=80 && !(fault && interrupt_at));
     fixture_trace_init("recorded");
     assert(length==CLOCK_EVENTS && !cut);
+    if(fault>=FINISH_UP) {
+        assert(ready);
+        model_phy();
+        ops->progress=vendor_progress;
+        platform_watch=ops->watch;
+        ops->watch=return_watch;
+    }
+    ((volatile uint32_t *)ops->regs)[0x1e0/4]=ready && fault!=OWNER_NOT_READY?0x20002:2;
     ops->now=vendor_now;
     ops->delay=vendor_delay;
     ops->before_listen=deny_listen;
     sha256_start(&transcript);
-    assert(!sta_prepare(ops,r) && !r->up && !r->unmaps && !r->tx_maps);
+    assert(!sta_prepare(ops,r) && !r->unmaps && !r->tx_maps && !r->powered);
     assert(r->ring_count==10 && r->ring_frees==4 && cursor==length-3);
     if(interrupt_at) {
         assert(interrupted && critical==interrupt_at && !stopped && !r->held);
         assert(r->refused==BAD_CFG || r->refused==BAD_REG);
         return true;
     }
-    assert(queue_ops==START_OPS);
-    assert(requests==(ready?13287:17287) && critical==80 && clock_reads==(ready?4:4004));
-    assert(r->activation && r->bands==2 && r->channels==20 && !r->mpc_error && !r->tune_error);
-    assert(r->step==9 && r->init_calls==1 && r->reset_calls==1 && r->active==POSTED);
-    if(fault==LOST_ROUTE)assert(!stopped && r->refused==BAD_QUEUE && !r->held);
-    else assert(stopped);
+    assert(queue_ops==START_OPS && !r->published && !r->attempted);
+    assert(critical==80 && r->activation && r->bands==2 && r->channels==20);
+    assert(!r->mpc_error && !r->tune_error && r->init_calls==1 && r->reset_calls==1);
+    assert(r->active==POSTED && r->held==(fault!=LOST_ROUTE));
+    assert(!phy_pending);
+    if(fault==DENY_PHY) {
+        assert(requests==21230 && r->refused==BAD_REG && r->detail==0x3fe && !r->init_returned);
+        return true;
+    }
+    if(fault==MISSING_PLL) {
+        assert(requests==13306 && r->refused==BAD_REG && r->detail==0x3664 && !r->init_returned);
+        return true;
+    }
+    if(fault<FINISH_UP || fault==OWNER_NOT_READY) {
+        assert(requests==(ready?13287:17287) && clock_reads==(ready?4:4004));
+        assert(r->step==9 && !r->init_returned && !r->up_returned && !r->up);
+        if(fault==NORMAL && ready)assert(stopped && !r->refused);
+        else assert(r->refused==BAD_QUEUE);
+    } else {
+        bool init_failed=fault==INIT_CLOCK || fault==INIT_TX;
+        assert(pll_reads==2 && r->init_returned && !r->up_error && r->verified==POSTED);
+        assert(requests==(init_failed?30163:30226) && r->up_returned==!init_failed);
+        const struct pro112_rx *owner=ops->batch->ctx;
+        assert(owner->startup==(init_failed?PRO112_HELD:fault==FINISH_UP?PRO112_UP_RETURN:PRO112_INIT_RETURN));
+        assert(init_end==(init_failed?0u:30163u));
+        if(fault==FINISH_UP)assert(stopped && r->up && r->step==10 && !r->refused);
+        else assert(!stopped && !r->up && r->refused==BAD_QUEUE);
+    }
     uint8_t digest[32];
     sha256_finish(&transcript,digest);
     for(unsigned i=0;i<sizeof digest;i++)printf("%02x",digest[i]);
     puts("");
-    return fault!=LOST_ROUTE;
+    return fault!=LOST_ROUTE && fault!=UP_ROUTE;
 }

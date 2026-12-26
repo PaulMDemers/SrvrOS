@@ -131,6 +131,35 @@ static bool idle(const struct pro112_rx *p) {
     return q[0]==0x036c0851 && q[1]==(p->base&0xffff) && q[2]==p->base &&
            q[3]==HIGH && q[4]==(0x20000000|(p->base&0xffff)) && !(q[5]&0xf0000000);
 }
+/* Read the owner's D11 aperture directly under the PCI and IRQ lease.
+ * STA may drop its request (bit 1) before returning from wlc_up. Require
+ * the status bit itself on both sides of the idle queue observations. */
+bool pro112_rx_staged(struct pro112_rx *p) {
+    if (!p || !p->session || !p->admitted || !p->result || p->detached || p->posted ||
+        p->retired || !guard(p,SOURCE)) return false;
+    uint32_t clock=p->regs[0x1e0/4];
+    if (!(clock&0x20000) || clock==UINT32_MAX || clock==0xdeadbeef || !idle(p)) return false;
+    for (unsigned i=0;i<4;i++) {
+        volatile uint32_t *q=p->regs+0x200/4+i*16;
+        uint32_t addr=p->tx_base[i],index=addr&0xffff;
+        if (!addr || q[0]!=0x03780841 || q[1]!=index || q[2]!=addr || q[3]!=HIGH ||
+            q[4]!=(0x20000000|index) || (q[5]&0xf0000000)) return false;
+    }
+    /* No fifth TX or secondary RX engine may become active. Do not
+     * accept unmapped banks as idle on this Pro profile. */
+    if (p->result->aux_writes || (p->regs[0x300/4]&1) || (p->regs[0x340/4]&1)) return false;
+    for (unsigned i=1;i<6;i++) {
+        volatile uint32_t *q=p->regs+0x220/4+i*16;
+        const unsigned *first=p->result->aux[i-1];
+        if ((first[0]&1) || (first[4]>>28) || (first[5]>>28)) return false;
+        for (unsigned j=0;j<6;j++) if (first[j]==UINT32_MAX || q[j]!=first[j]) return false;
+    }
+    return p->regs[0x1e0/4]==clock && guard(p,SOURCE);
+}
+static bool grant_ready(struct pro112_rx *p) {
+    if (!p->session) return idle(p);
+    return p->startup==PRO112_UP_RETURN && pro112_rx_staged(p);
+}
 /* Attachment can consume the entire CPU0 shutdown budget even if
  * CPU1 has just started its independent watch. Check both gates. */
 static bool recovery_ready(const struct pro112_rx *p) {
@@ -148,7 +177,7 @@ static bool start(void *ctx) {
     return guard(p,SOURCE) && s->job.target.source==SOURCE && !s->job.target.vector &&
         config_owned(s,SOURCE) && (p->watch ||
             vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block)) &&
-        guard(p,SOURCE) && idle(p) && recovery_ready(p) && change_master(p,true);
+        guard(p,SOURCE) && grant_ready(p) && recovery_ready(p) && change_master(p,true);
 }
 static bool drain(void *ctx) {
     struct pro112_rx *p=ctx;
@@ -218,7 +247,7 @@ static bool publish(void *ctx,const struct dma_request *r) {
     unsigned n;
     if (!p->ring_ticket || p->data_ticket || r->iova!=DATA || r->bytes!=BYTES ||
         r->direction!=DMA_FROM_DEVICE || !dma_domain_pending(&p->domain,&n) || n!=2 ||
-        !dma_domain_seal(&p->domain) || !guard(p,SOURCE) || !idle(p)) return false;
+        !dma_domain_seal(&p->domain) || !guard(p,SOURCE) || !grant_ready(p)) return false;
     p->data_ticket=r->ticket;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (!recovery_ready(p) || !supervised(p)) return false;
@@ -246,6 +275,7 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
         r->requested!=r->initial_base+PAGE || r->initial_index!=(r->initial_base&0xffff) ||
         p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
         !guard(p,SOURCE)) return retain(p);
+    if (p->session && (p->base!=r->initial_base || !grant_ready(p))) return retain(p);
     p->base=r->initial_base;
     p->result=r;
     const struct dma_provider io={p,guard,attach,map,sync_buffer,start,drain,unmap,detach,NULL};

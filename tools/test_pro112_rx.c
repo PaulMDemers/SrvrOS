@@ -72,6 +72,7 @@ static bool arm(struct pro112_supervisor *s,struct watch_target t) {
     assert(!pro112_watch_start(s,bad,10,5,12));
     if (CASE("live-watch-stale")) ++t.generation;
     assert(pro112_watch_start(s,t,10,5,12));
+    if (CASE("live-watch-sta-grant-clock")) regs[0x1e0/4]=0;
     if (CASE("live-watch-sta-budget")) bsp_time=watch.deadline;
     if (CASE("live-watch-early")) __atomic_store_n(&fault,1,__ATOMIC_RELEASE);
     return true;
@@ -116,7 +117,10 @@ static bool delay(uint64_t us) {
     }
     return false;
 }
-static bool guard(void *ctx,uint16_t id) { return ctx==&layout && id==0x200; }
+static bool guard(void *ctx,uint16_t id) {
+    if (rx.master && !rx.posted && CASE("live-watch-sta-publish-clock")) regs[0x1e0/4]=0;
+    return ctx==&layout && id==0x200;
+}
 static bool map(void *ctx,const struct dma_mapping *m) {
     assert(ctx==&layout && mapped<2 && !starts);
     assert(pmm_frames_have_tag(m->physical,m->bytes/4096,PMM_FRAME_DMA_PINNED));

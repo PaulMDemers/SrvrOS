@@ -7,12 +7,31 @@ from pro112_query import verified_inputs
 from pro112_sta_trace import archive
 
 
-# SHA-256 over little-endian startup events through the held producer.
+# SHA-256 over little-endian startup events at each stopping point.
 # These bind the local model's replies and requests, not physical timing.
-EXPECTED = {
-    0: b"d3a5e7a15ccf744ff859d14e3e67f8063e09f35451d65dcff5b67ede232e25f6\n",
-    1: b"e849c2268808082a88965e65d93c72c17f999e7869a1f6d441d64043416baf97\n",
+HELD = {
+    0: {"d3a5e7a15ccf744ff859d14e3e67f8063e09f35451d65dcff5b67ede232e25f6"},
+    1: {"e849c2268808082a88965e65d93c72c17f999e7869a1f6d441d64043416baf97"},
 }
+
+# Five observed full transcripts at each return. Only the 16-bit write
+# at request 21230 differs. Never mask that word or accept new digests.
+INIT = {
+    "12c003b6db1ecda3b8ad45e158edd4658f6fd8cc4a5c7084315ae7ee8ee98882",
+    "741ed1b67d9477f0bc182e790ef3d310f4dd5e47fd5bbf872039ab6bc6b42451",
+    "76459d3200420d5118d92ed906129bc4eff832cc210dff51158e31c86bfd049b",
+    "95619edfcaf71220023ef4f2ea72b82103e3e72eff11b076b18bfd0631bd3b30",
+    "e39e110c980378bdb5bfa441eb6464eb22d38d3c3fd9c63b33d34520e31201c2",
+}
+UP = {
+    "25788999405998fbe01b5499f63f023cda4c2537e31e745d4cd3cf1646200829",
+    "27e720e8335d4423ecde33d39228e70e11ff711abcf3379fec5c47de8fd222b5",
+    "c042049d50c2ffb196cc85e918acbf6ecfc9cb0571549c6cad89f353c1dc5267",
+    "d45ed0c1030e5984f5741ec5c10259a3eecf6a58fcbef8b690d14cb919038194",
+    "f4205122dd6c64f053bbfbb95e31617cb6d01b4e50e8933d503c258f0a0d5321",
+}
+# Continuation controls in the order used by test_pro112_sta_start.inc.
+RETURNS = (UP, HELD[1], None, INIT, INIT, UP, UP, UP, None)
 
 
 def main():
@@ -24,19 +43,22 @@ def main():
     (count, rows), = archive(args.trace, words)
     command = [args.program.resolve(), "live-watch-sta-vendor"]
 
-    def run(ready, fault=0, cut=0):
+    def run(ready, fault=0, cut=0, expected=None):
         header = f"{ready} {fault} {cut}\n{count} 0\n".encode("ascii")
         trial = subprocess.run(command, input=header + rows, stdout=subprocess.PIPE, timeout=10)
-        if trial.returncode or trial.stdout != (b"" if cut else EXPECTED[ready]):
+        receipts = {f"{digest}\n".encode("ascii") for digest in expected} if expected else {b""}
+        if trial.returncode or trial.stdout not in receipts:
             raise SystemExit(f"STA startup mismatch, ready={ready} fault={fault} cut={cut}")
 
-    for ready in EXPECTED:
+    for ready in HELD:
         for fault in range(4):
-            run(ready, fault)
+            run(ready, fault, expected=HELD[ready])
         for cut in range(1, 81):
             run(ready, cut=cut)
-    print("PASS vendor STA through held producer, two clock models, 256 RX mappings, "
-          "six controls and 160 PCI/queue interruptions, no publication")
+    for fault, expected in enumerate(RETURNS, 4):
+        run(1, fault, expected=expected)
+    print("PASS vendor STA through wlc_init and wlc_up, 256 RX mappings held, "
+          "clock and queue checks, 160 PCI/queue interruptions, no publication")
 
 
 if __name__ == "__main__":
