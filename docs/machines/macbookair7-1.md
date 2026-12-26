@@ -3,6 +3,17 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native GLib for GTK
+
+2026-12-26. OS base `360c561a4`, ports `a319b10`. Built the
+[static GLib 2.90.1 prefix](../browser-glib-prereq.md#gtk-development-prefix)
+from pinned sources. Verified all 313 staged files by hash. The platform,
+child watch, GObject, GIO document and mount probes each passed twice
+on Q35 with disposable exFAT. The diskless platform control passed twice
+as well. The Linux GTK bridge passed with both the original SDK header
+probe and the target GLib headers. The GTK sample remains unlinked on
+SrvrOS. No physical boot or DisplayPort work.
+
 ## GTK 3 bring-up
 
 2026-12-26. OS base `9dfd36033`, ports `a319b10`. Linux GTK 3.24.52

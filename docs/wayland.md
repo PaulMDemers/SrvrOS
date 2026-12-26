@@ -276,10 +276,25 @@ input regions and client-side decoration margins remain unsupported.
 
 The script also compiles `hello-srvros.o` with the SrvrOS SDK and the
 host toolkit's API headers. The object is unlinked. Host-generated
-configuration headers cannot establish the target ABI. A native GTK
-application still needs target-built GLib/GObject/GIO, Cairo and Pixman,
-Pango, ATK, GdkPixbuf, GDK and GTK with the Wayland backend, plus theme
-resources. The QEMU tests below exercise the bridge with other clients.
+configuration headers cannot establish the target ABI.
+
+### Native GLib, GObject and GIO
+
+Build [the static GLib prefix](browser-glib-prereq.md#gtk-development-prefix)
+and test the libraries inside SrvrOS before using them with the GTK sample.
+The first command needs Meson, Ninja and pkg-config. The second uses the
+target's GLib headers and generated `glibconfig.h` only for the SDK object.
+It keeps the host headers and libraries for the Linux executable.
+
+```sh
+tools/host-env.sh python3 tools/gtk_glib.py --fetch --test
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-glib build/glib/prefix
+```
+
+The remaining toolkit headers still come from the host. A native GTK
+window needs the graphics stack (Pixman and Cairo), Pango, ATK, GdkPixbuf,
+GDK and GTK with the Wayland backend, plus theme resources. The QEMU
+tests below exercise the bridge with other clients.
 
 ## Qt Widgets bring-up
 
