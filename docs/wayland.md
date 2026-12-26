@@ -291,10 +291,40 @@ tools/host-env.sh python3 tools/gtk_glib.py --fetch --test
 tools/host-env.sh python3 tools/gtk3_smoke.py --target-glib build/glib/prefix
 ```
 
-The remaining toolkit headers still come from the host. A native GTK
-window needs the graphics stack (Pixman and Cairo), Pango, ATK, GdkPixbuf,
-GDK and GTK with the Wayland backend, plus theme resources. The QEMU
-tests below exercise the bridge with other clients.
+### Native Pixman and Cairo
+
+After building the Wayland, font and GLib ports above, stage the
+[graphics port](../ports/srvros/cairo/PORT.md) and exercise the
+Cairo renderer in a disposable guest. This is an optional build of the
+same Alpine Lake application. The regular Wayland test continues to use
+its original pixel and FreeType renderer.
+
+```sh
+tools/host-env.sh python3 ports/srvros/cairo/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --cairo
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-cairo build/cairo/prefix
+```
+
+The [scene](../userspace/wayland/cairo_scene.c) wraps the padded
+Wayland buffer as an RGB24 Cairo image. It passes that surface through
+a GObject boxed value, renders paths and translucent shapes, then paints
+HarfBuzz glyph runs with Cairo's FreeType backend. The guest uses the
+same bundled fonts and native desktop input as the original client.
+The host checks the reported versions and samples the sailboat, sun,
+crescent and halo before and after resizing, alongside the existing
+keyboard and text assertions. Inspect `build/review/wayland/day.png`,
+`night.png` and `resized.png` before another Wayland run replaces them.
+For the VirtIO hotplug checks use the current kernel explicitly. The
+default ISO staging tree can still contain a kernel from an older build.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --cairo --extend --kernel build/kernel/srvros.elf
+```
+
+The GTK compatibility command uses the combined target Cairo and GLib
+headers for the unlinked SDK object. The remaining toolkit headers
+still come from the host. A native GTK window needs Pango, ATK, GdkPixbuf,
+GDK and GTK with the Wayland backend, plus theme resources.
 
 ## Qt Widgets bring-up
 

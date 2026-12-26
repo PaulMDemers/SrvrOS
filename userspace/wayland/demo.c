@@ -48,6 +48,9 @@ static void presented(void *data, struct wl_callback *callback, uint32_t time) {
     fprintf(stderr, "wldemo: frame %dx%d night=%d released=%d\n", width, height, night, !busy);
 }
 
+#ifdef SRVROS_WAYLAND_CAIRO
+#include "cairo_scene.h"
+#else
 static uint32_t landscape(int x, int y) {
     int dx = x - 318, dy = y - 109;
     int far = 104 + abs(x - 138) * 2 / 3;
@@ -64,6 +67,7 @@ static uint32_t landscape(int x, int y) {
     if (night && (x * 37 + y * 79) % 977 < 2) return 0xaedddd;
     return night ? 0x12203d : 0xf58d65;
 }
+#endif
 
 static void draw(void) {
     /* Exercise a nonzero offset and padding beyond the last visible pixel. */
@@ -77,11 +81,15 @@ static void draw(void) {
     if (unlink(path) || ftruncate(fd, length)) fail("prepare pool");
     mapping = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mapping == MAP_FAILED) fail("mmap");
+#ifdef SRVROS_WAYLAND_CAIRO
+    if (!cairo_scene(mapping + 64, width, height, stride, night)) fail("draw Cairo scene");
+#else
     for (int y = 0; y < height; y++) {
         uint32_t *row = (uint32_t *)(mapping + 64 + y * stride);
         for (int x = 0; x < width; x++)
             row[x] = landscape(x * 480 / width, y * 320 / height);
     }
+#endif
     if (!text_draw(mapping + 64, width, height, stride, night, title)) fail("draw text");
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, length);
     close(fd);

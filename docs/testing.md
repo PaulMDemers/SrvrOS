@@ -314,6 +314,7 @@ test and writes Q35 receipts under `build/browser-glib-prereq/`.
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
 | [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
+| [Cairo and Pixman on native Wayland](wayland.md#native-pixman-and-cairo) after the graphics port build | `tools/host-env.sh python3 tools/wayland_smoke.py --cairo` | `wayland` |
 | [GTK 3 on the Linux host](wayland.md#gtk-3-bring-up) with GTK 3 headers and the Wayland port | `tools/host-env.sh python3 tools/gtk3_smoke.py` | `gtk3` |
 | [Qt Widgets on the Linux host](wayland.md#qt-widgets-bring-up) with Qt 6 and the Wayland port | `tools/host-env.sh python3 tools/qt_widgets_smoke.py` | `qt-widgets` |
 | Arrangement and input/save across resizes | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1440x900` | `desktop-arrange-1440x900` |

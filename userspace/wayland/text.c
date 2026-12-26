@@ -1,5 +1,8 @@
 /* Single-threaded, bundle-local TrueType rendering for the Wayland client. */
 #include "text.h"
+#ifdef SRVROS_WAYLAND_CAIRO
+#include "cairo_scene.h"
+#endif
 #include <fcntl.h>
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
@@ -30,6 +33,10 @@ static void close_font(struct font *font) {
 }
 
 void text_finish(void) {
+#ifdef SRVROS_WAYLAND_CAIRO
+    /* Retire cached scaled fonts before the underlying FT_Face objects. */
+    cairo_debug_reset_static_data();
+#endif
     close_font(&mono);
     close_font(&sans);
     if (library) FT_Done_FreeType(library);
@@ -144,6 +151,7 @@ struct canvas {
     int width, height, stride;
 };
 
+#ifndef SRVROS_WAYLAND_CAIRO
 static uint32_t blend(uint32_t bg, uint32_t fg, unsigned alpha) {
     uint32_t out = 0;
     for (int shift = 0; shift < 24; shift += 8) {
@@ -152,6 +160,7 @@ static uint32_t blend(uint32_t bg, uint32_t fg, unsigned alpha) {
     }
     return out;
 }
+#endif
 
 static int line(struct canvas *c, struct font *font, const char *text,
                 int x, int baseline, int px, uint32_t ink) {
@@ -171,6 +180,10 @@ static int line(struct canvas *c, struct font *font, const char *text,
         if (!run) return 0;
         pos = hb_buffer_get_glyph_positions(run, &count);
     }
+#ifdef SRVROS_WAYLAND_CAIRO
+    if (!cairo_line(c->pixels, c->width, c->height, c->stride, font->face,
+                    run, x, baseline, px, ink)) goto fail;
+#else
     if (FT_Set_Pixel_Sizes(font->face, 0, px)) goto fail;
     hb_glyph_info_t *glyph = hb_buffer_get_glyph_infos(run, NULL);
     int pen = x * 64;
@@ -196,6 +209,7 @@ static int line(struct canvas *c, struct font *font, const char *text,
             }
         }
     }
+#endif
     hb_buffer_destroy(run);
     return 1;
 fail:
