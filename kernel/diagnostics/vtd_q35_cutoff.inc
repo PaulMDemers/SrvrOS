@@ -21,7 +21,7 @@ static bool image_ok(void *ctx,const struct vtd_job *j,const struct vtd_batch *b
         j->root!=root || j->tail!=64 || j->token!=TOKEN) return false;
     for (unsigned i=0;i<8;i++) if (b->words[i]!=before[2*PAGE/8+8+i]) return false;
     return after[3*PAGE/8+8]==(done?TOKEN:0) &&
-        equal(denial.state==VTD_CHECKING ? before : after);
+        equal((denial.state==VTD_UNUSED || denial.state==VTD_CHECKING) ? before : after);
 }
 static bool visible(void *ctx,uint64_t address) {
     __asm__ volatile("mfence":::"memory");

@@ -1,0 +1,120 @@
+"""Observe a dedicated AP deny a pending EDU write in a disposable VM."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from desktop_foundation_smoke import QMP
+from test_vtd_kernel_q35 import prepare
+from vtd_q35_supervisor import ordered, require
+from vtd_q35_trace import addresses, descriptors, enable, msi, pci, reg
+
+
+CASES = ("silent", "late", "lost", "clean", "missing", "fault")
+
+
+def observe_stall(process, folder, kernel):
+    # CPU0 never sends a message from the test site. Inspect its state
+    # externally after CPU1 has seen the denied DMA and checked memory.
+    ap = folder/"ap"
+    end = time.monotonic()+40
+    while not ap.exists() or not ap.read_bytes().endswith(b"CPU1 terminal\n"):
+        require(process.poll() is None and time.monotonic() < end, "no CPU1 result")
+        time.sleep(.02)
+    symbols = subprocess.check_output(["nm", kernel], text=True)
+    site, = re.findall(r"^([0-9a-f]+) T watched_cpu0_halted$", symbols, re.M)
+    qmp = QMP(folder/"qmp")
+    try:
+        for _ in range(2):
+            regs = qmp.call("human-monitor-command", {"command-line": "info registers", "cpu-index": 0})
+            flags = re.search(r"RFL=([0-9a-f]+)", regs)
+            require("HLT=1" in regs and "RIP="+site in regs and flags and not int(flags[1], 16)&512,
+                    "CPU0 not halted with IRQs off at the submission site: "+regs[:650])
+            time.sleep(.01)
+        qmp.call("quit")
+    finally:
+        qmp.stream.close()
+        qmp.sock.close()
+
+
+def verify(case, log, ap, trace):
+    require(case in CASES, "unknown watch test")
+    refused = case in ("missing", "fault")
+    markers = ["cold remapper verified twice", "four-level translation"]
+    replies = []
+    root, *buffers = addresses(log, "root in0 out0 in1 out1")
+    require(all(0 < p < 0x20000000 and not p%4096 for p in [root, *buffers]) and
+            len(set(buffers)) == 4 and all(p < root or p >= root+21*4096 for p in buffers), "overlap")
+    events = [reg(0x20, root), reg(0x18, 0x40000000), reg(0xb8, root+4096+7), reg(0x18, 0x1000000),
+              reg(0x90, root+8192), reg(0x18, 0x4000000), reg(0x88, 64), *descriptors(root, False),
+              reg(0x18, 0x6000000), "vtd_ir_enable enable 1", reg(0x18, 0x86000000), "vtd_dmar_enable enable 1"]
+    if refused:
+        markers.append("supervisor unavailable, both masters off")
+    else:
+        markers += ["CPU1 online before DMA grant", "primed both domains"]
+        replies.append("CPU1 ready")
+        events += [pci(3, 4, 0x406), pci(4, 0x42, 0x81), pci(4, 4, 0x406)]
+
+        def dma(i):
+            return (f"vtd_dmar_translate dev 00:0{6+i//2}.00 iova {0x400000+4096*(i%2):#x} "
+                    f"-> gpa {buffers[i]:#x} mask 0xfff")
+
+        events += [dma(0), dma(2), dma(1), dma(3), *msi(1), dma(0)]
+        if case == "clean":
+            replies.append("CPU1 closed without revocation")
+            markers.append("closure acknowledged, no tail advance")
+        else:
+            replies += ["CPU1 uncertain, no retry" if case == "lost" else "CPU1 invalidation confirmed",
+                        "CPU1 saw fault for 00:06.0, destination unchanged"]
+            # A polled requester has no interrupt entry to invalidate.
+            batch = descriptors(root, True)
+            events += [reg(0x88, 112), batch[0], batch[1], batch[3],
+                       "vtd_dmar_fault sid 0x30 fault 2 addr 0x401008 write 1",
+                       "vtd_dmar_fault sid 0x30 fault 2 addr 0x40100c write 1"]
+            if case == "silent":
+                replies.append("CPU1 terminal")
+                require("vtd-guest: result=" not in log, "unexpected BSP result")
+            else:
+                markers.append("late CPU0 quarantined, both pages pinned, peer DMA and MSI verified")
+                events += [dma(2), dma(3), *msi(1)]
+    if case != "silent":
+        markers.append("result=pass")
+    ordered(log, markers)
+    require(ap.splitlines() == replies, "wrong AP receipt")
+    lines = trace.splitlines()
+    require(lines.count(events[0]) == 1 and lines[lines.index(events[0]):] == events,
+            "unexpected remapper, requester, fault or peer activity")
+
+
+def trial(qemu, kernel, case):
+    with TemporaryDirectory(prefix="vtd-watch-") as tmp:
+        folder = Path(tmp)
+        args = prepare(folder, qemu, kernel, Path(os.getenv("OVMF_DIR", "/usr/share/OVMF")), "watch-"+case)
+        args[args.index("-smp")+1] = "1" if case == "missing" else "2"
+        args += ["-debugcon", "file:"+str(folder/"ap"), "-qmp", f"unix:{folder}/qmp,server=on,wait=off"]
+        enable(args, folder)
+        with (folder/"console").open("wb") as output:
+            p = subprocess.Popen(args, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                if case == "silent":
+                    observe_stall(p, folder, kernel)
+                rc = p.wait(timeout=45)
+                log = (folder/"console").read_text(errors="replace")
+                require(rc == (0 if case == "silent" else 33), f"exit {rc}")
+                verify(case, log, (folder/"ap").read_text(), (folder/"trace").read_text())
+            except BaseException:
+                print((folder/"console").read_text(errors="replace")[-950:])
+                raise
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+    print("PASS Q35 device watch", case, flush=True)
+
+
+if __name__ == "__main__":
+    for name in sys.argv[3:] or CASES:
+        trial(sys.argv[1], sys.argv[2], name)

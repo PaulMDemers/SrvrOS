@@ -1,0 +1,189 @@
+/* Dedicated AP, Q35 only. CPU0 owns all broker/PCI metadata. CPU1 owns
+ * the prebuilt revocation job. Never walk device registers or take a BSP
+ * lock on the timeout path. No pages, tokens or AP stacks are reused. */
+#include <srvros/device_watch.h>
+#include "../src/arch/x86_64/supervisor.h"
+
+__attribute__((used,section(".limine_requests")))
+static volatile struct limine_mp_request request_mp={.id=LIMINE_MP_REQUEST_ID};
+
+static struct device_watch watch;
+static struct vtd_queue_io ap_io;
+static struct vtd_block ap_arena;
+static struct vtd_job ap_job;
+static const volatile uint64_t *payload;
+static bool silent,lost_reply,clean,inject_fault;
+static unsigned online,begin,finished,submissions;
+
+/* Q35 virtual TSC units, read solely on CPU1. Never touches CPU0's
+ * accumulated ACPI clock. No physical rate or synchronized TSC assumed. */
+static uint64_t ticks(void) {
+    unsigned a,d;
+    __asm__ volatile("lfence; rdtsc; lfence":"=a"(a),"=d"(d)::"memory");
+    return ((uint64_t)d<<32)|a;
+}
+static void report_ap(const char *s) {
+    while (*s) outb(0xe9,*s++);
+    outb(0xe9,'\n');
+}
+static _Noreturn void ap_fail(void) {
+    report_ap("AP refused");
+    outl(0xf4,0x11);
+    for (;;) __asm__ volatile("cli; hlt");
+}
+static uint64_t ap_guard(void *ctx) {
+    return ctx==&stop_key && !supervisor_faulted() && stable() ? ticks() : 0;
+}
+static bool advance_tail(void *ctx,uint32_t tail) {
+    if (ctx!=&stop_key || submissions || tail!=112 || rd(0x88)!=64 || !equal(after)) return false;
+    ++submissions;
+    __asm__ volatile("mfence":::"memory");
+    unit[0x88/4]=tail;
+    after[3*PAGE/8+8]=TOKEN;
+    return !lost_reply;
+}
+static bool ap_block(void *ctx) {
+    if (ctx!=&watch || device_watch_state(&watch)!=WATCH_TRIPPING) return false;
+    return vtd_queue_block(&denial,&ap_job,&ap_io,&ap_arena);
+}
+
+static void watch_cpu(void *ctx) {
+    if (ctx!=&watch) ap_fail();
+    if (inject_fault) __asm__ volatile("ud2");
+    ap_job.deadline=ticks()+12000000000ull;
+    if (!vtd_queue_block_ready(&denial,&ap_job,&ap_io,&ap_arena)) ap_fail();
+    report_ap("CPU1 ready");
+    __atomic_store_n(&online,1,__ATOMIC_RELEASE);
+    /* The ordinary guest first primes both mappings. The watched
+     * operation is only the last write to an already translated IOVA. */
+    while (!__atomic_load_n(&begin,__ATOMIC_ACQUIRE)) {
+        if (ticks()>=ap_job.deadline) ap_fail();
+        __asm__ volatile("pause");
+    }
+    if (!device_watch_start(&watch,ticks(),30000000,300000000,ap_block,ctx)) ap_fail();
+    enum watch_state state=WATCH_LIVE;
+    for (unsigned i=0;i<10000000 && state==WATCH_LIVE;i++) {
+        state=device_watch_poll(&watch,ticks());
+        __asm__ volatile("pause");
+    }
+    if (clean) {
+        if (state!=WATCH_DONE || submissions || denial.state!=VTD_UNUSED || !equal(before)) ap_fail();
+        report_ap("CPU1 closed without revocation");
+    } else {
+        if (state!=(lost_reply ? WATCH_UNCERTAIN : WATCH_BLOCKED) || submissions!=1 ||
+            denial.attempts!=1 || denial.state!=(lost_reply ? VTD_RETAINED : VTD_CONFIRMED)) ap_fail();
+        report_ap(lost_reply ? "CPU1 uncertain, no retry" : "CPU1 invalidation confirmed");
+        /* Q35 test oracle only. A lost completion remains unconfirmed
+         * even if the simulator subsequently exposes a matching fault. */
+        for (unsigned i=0;i<10000000 && !expected_fault();i++) {
+            if (ticks()>=ap_job.deadline) ap_fail();
+            __asm__ volatile("pause");
+        }
+        if (!expected_fault() || !equal(after) || payload[0]!=0x636f707900ull) ap_fail();
+        for (unsigned i=1;i<PAGE/8;i++) if (payload[i]) ap_fail();
+        report_ap("CPU1 saw fault for 00:06.0, destination unchanged");
+    }
+    __atomic_store_n(&finished,1,__ATOMIC_RELEASE);
+    if (silent) report_ap("CPU1 terminal");
+    for (;;) __asm__ volatile("cli; hlt");
+}
+
+static void wait_ap(unsigned *flag) {
+    uint64_t until=timer_monotonic_us()+2000000;
+    for (unsigned i=0;i<5000000;i++) {
+        if (__atomic_load_n(flag,__ATOMIC_ACQUIRE)) return;
+        CHECK(!supervisor_faulted() && timer_monotonic_us()<until);
+        __asm__ volatile("pause");
+    }
+    CHECK(false);
+}
+
+static void prepare_watch(void) {
+    struct limine_mp_response *r=request_mp.response;
+    CHECK(r && !r->bsp_lapic_id && r->cpu_count==(scenario("srvros.vtd-test=watch-missing") ? 1u : 2u));
+    silent=scenario("srvros.vtd-test=watch-silent");
+    clean=scenario("srvros.vtd-test=watch-clean");
+    lost_reply=scenario("srvros.vtd-test=watch-lost");
+    inject_fault=scenario("srvros.vtd-test=watch-fault");
+    CHECK(silent || clean || lost_reply || inject_fault || r->cpu_count==1 ||
+          scenario("srvros.vtd-test=watch-late"));
+    CHECK(pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED) && equal(before));
+    payload=pmm_phys_to_virt(ranges[1].mapping.physical);
+    CHECK(payload && !((uintptr_t)payload&(PAGE-1)));
+    console_printf("vtd-guest: root=%x in0=%x out0=%x in1=%x out1=%x\n",root,
+                   ranges[0].mapping.physical,ranges[1].mapping.physical,
+                   ranges[2].mapping.physical,ranges[3].mapping.physical);
+    ap_job=stop_job();
+    ap_io=(struct vtd_queue_io){&stop_key,ap_guard,inspect,image_ok,advance_tail,reply};
+    ap_arena=(struct vtd_block){actual,PAGES,visible};
+    bool sent=supervisor_launch(r,1,watch_cpu,&watch);
+    if (r->cpu_count==1 || inject_fault) {
+        CHECK(sent==inject_fault);
+        if (inject_fault) {
+            for (unsigned i=0;i<5000000 && !supervisor_faulted();i++) __asm__ volatile("pause");
+            CHECK(supervisor_faulted());
+        }
+        CHECK(!__atomic_load_n(&online,__ATOMIC_ACQUIRE) && equal(before));
+        for (unsigned i=0;i<2;i++) CHECK(pci_read_config16(edu[i],4)==0x402);
+        console_write("vtd-guest: supervisor unavailable, both masters off\n");
+        finish(true);
+    }
+    CHECK(sent && !supervisor_launch(r,1,watch_cpu,&watch));
+    wait_ap(&online);
+    console_write("vtd-guest: CPU1 online before DMA grant\n");
+}
+
+static void test_watch(void) {
+    verify_copy(dev,1);
+    verify_copy(dev+1,1);
+    issue(dev,8,false);
+    wait_complete(dev,0);
+    CHECK(equal(before) && stable() && !supervisor_faulted());
+    console_write("vtd-guest: primed both domains, watching final operation\n");
+    __atomic_store_n(&begin,1,__ATOMIC_RELEASE);
+    for (unsigned i=0;i<5000000 && device_watch_state(&watch)==WATCH_OFF;i++)
+        __asm__ volatile("pause");
+    CHECK(device_watch_state(&watch)==WATCH_LIVE && device_watch_progress(&watch));
+    if (clean) {
+        /* No outstanding work. Close before issuing another doorbell. */
+        unsigned pending;
+        CHECK(dma_domain_pending(&dev->domain,&pending) && !pending && idle(dev));
+        CHECK(device_watch_close(&watch));
+        wait_ap(&finished);
+        CHECK(device_watch_state(&watch)==WATCH_DONE && equal(before) && rd(0x88)==64);
+        console_write("vtd-guest: closure acknowledged, no tail advance\n");
+        finish(true);
+    }
+    CHECK(!dma_submit(&dev->domain,&dev->output,8,8,DMA_FROM_DEVICE,ring_doorbell,dev));
+    CHECK(!silent && __atomic_load_n(&finished,__ATOMIC_ACQUIRE) && !supervisor_faulted());
+    CHECK(!device_watch_progress(&watch) && !device_watch_close(&watch));
+    CHECK(dma_domain_state(&dev->domain)==DMA_QUARANTINED && pci_claim_state(&dev->claim)==PCI_QUARANTINED);
+    CHECK(!dma_complete(&dev->domain,dev->in_flight) && !dma_domain_drain(&dev->domain) &&
+          !dma_unmap_buffer(&dev->domain,&dev->output) && !pci_claim_release(&dev->claim) &&
+          !dma_submit(&dev->domain,&dev->output,8,8,DMA_FROM_DEVICE,ring_doorbell,dev));
+    CHECK(expected_fault() && pci_read_config16(edu[0],4)==0x406);
+    observed_fault=true;
+    issue(dev+1,8,false);
+    wait_complete(dev+1,1);
+    issue(dev+1,8,true);
+    wait_complete(dev+1,2);
+    verify_copy(dev+1,2);
+    for (unsigned i=0;i<2;i++) CHECK(pmm_frame_has_tag(ranges[i].mapping.physical,PMM_FRAME_DMA_PINNED));
+    CHECK(equal(after) && stable());
+    console_write("vtd-guest: late CPU0 quarantined, both pages pinned, peer DMA and MSI verified\n");
+    finish(true);
+}
+
+static bool watched_write(volatile uint64_t *bar) {
+    /* Already inside the broker, after publishing the ticket, IRQs off.
+     * No late register read, self-report or CPU0 lock needed by CPU1. */
+    if (device_watch_state(&watch)!=WATCH_LIVE || supervisor_faulted()) return false;
+    __asm__ volatile("cli; mfence":::"memory");
+    bar[0x98/8]=3;
+    if (silent) {
+        __asm__ volatile("1: hlt; .global watched_cpu0_halted; watched_cpu0_halted: jmp 1b":::"memory");
+        __builtin_unreachable();
+    }
+    wait_ap(&finished);
+    return false;
+}

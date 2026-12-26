@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Independent CPU supervision · 26 December 2026
+
+Start at `e093df286` on draft #681, main `df3c86d9c` reviewed.
+Matched UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`.
+First question for the SMP work is whether a second CPU can revoke
+one requester's DMA while CPU0 halts inside a submission. Use an
+atomic, single-use device watch, a dedicated AP and a disposable
+two-CPU Q35 guest. Keep CPU0's allocator, scheduler, IRQ and PCI
+registries private. Require an actual remapping fault, unchanged
+destination, retained pages and a live peer on the returning path.
+Keep the ordinary kernel's boot protocol and the installed Mac pair
+unchanged. Stop on a missing AP, invalid clock, uncertain invalidation
+or an incomplete receipt.
+
+Follow with PCI, DMA and interrupt ownership, generic timeout and
+recovery, then the Pro-specific port of the Air's STA driver. Separate
+attachment, scan, association and traffic trials. Keep independent
+hardware watchdog validation on a parallel track. This work grants
+no BCM4360 DMA and makes no native scheduling claim.
+
 ### SMC cause and timer correlation · 26 December 2026
 
 Starting at `914f1d53a`, with main `df3c86d9c` reviewed, check whether

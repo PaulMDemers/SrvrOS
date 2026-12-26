@@ -4011,7 +4011,24 @@ build/vtd-q35/srvros.elf: build/vtd-q35/guest.o build/vtd-q35/drain.o $(VTD_STOR
 build/vtd-q35/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
--include build/vtd-q35/guest.d
+-include build/vtd-q35/guest.d build/vtd-watch/guest.d
+
+.PHONY: test-device-watch test-vtd-watch-q35
+test-device-watch: build/tests/device-watch$(HOST_EXE)
+	$<
+build/tests/device-watch$(HOST_EXE): tools/test_device_watch.c kernel/src/device_watch.c kernel/include/srvros/device_watch.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pthread -I kernel/include $(filter %.c,$^) -o $@
+
+# Only this image requests extra CPUs. The existing single-CPU guest
+# and ordinary kernels do not publish a Limine MP request.
+build/vtd-watch/guest.o: kernel/diagnostics/vtd_q35.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_VTD_WATCH -DPRO112_DRAIN_TEST -DPRO112_DRAIN_GUEST -c $< -o $@
+build/vtd-watch/srvros.elf: build/vtd-watch/guest.o build/vtd-q35/drain.o $(VTD_STORAGE) $(filter-out build/kernel/src/drivers/ahci.c.o build/kernel/src/drivers/xhci.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=pci_init $(filter %.o,$^) -o $@
+test-vtd-watch-q35: build/vtd-watch/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI test-device-watch
+	$(PYTHON) -B tools/test_vtd_watch_q35.py $(QEMU) $<
 
 .PHONY: test-msi
 test-core: test-msi

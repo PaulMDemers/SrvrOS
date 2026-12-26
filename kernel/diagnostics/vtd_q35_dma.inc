@@ -337,6 +337,9 @@ static void setup_endpoint(unsigned n) {
     CHECK(dma_sync_for_device(&p->domain,&p->input) && dma_sync_for_device(&p->domain,&p->output));
 }
 
+#ifdef SRVROS_VTD_WATCH
+static bool watched_write(volatile uint64_t *);
+#endif
 static bool ring_doorbell(void *ctx,const struct dma_request *request) {
     struct endpoint *p=ctx;
     bool write=request->direction==DMA_FROM_DEVICE;
@@ -349,6 +352,9 @@ static bool ring_doorbell(void *ctx,const struct dma_request *request) {
     r[0x80/8]=write ? DATA : request->iova;
     r[0x88/8]=write ? request->iova : DATA;
     r[0x90/8]=request->bytes;
+#ifdef SRVROS_VTD_WATCH
+    if (write && p==dev && request->iova==OUTPUT+8) return watched_write(r);
+#endif
     if (write && p==dev && request->iova==OUTPUT+8 && (scenario("srvros.vtd-test=storage-halt-silent") ||
             scenario("srvros.vtd-test=storage-tco-silent") || scenario("srvros.vtd-test=storage-smc-silent"))) {
         /* Last accepted request. Stop before even reading the reply or
@@ -406,6 +412,9 @@ static void quarantine_transfer(void) {
 }
 
 #include "vtd_q35_cutoff.inc"
+#ifdef SRVROS_VTD_WATCH
+#include "vtd_q35_watch.inc"
+#endif
 #include "vtd_q35_tco.inc"
 #include "vtd_q35_smc.inc"
 
@@ -443,6 +452,9 @@ static void run_domains(void) {
     if (tco) check_timer_live();
     if (smc_model) model_check(4);
     if (storage) start_storage();
+#ifdef SRVROS_VTD_WATCH
+    prepare_watch();
+#endif
     if (cutoff || lost_barriers) {
         struct dma_cutoff_ops io={&stop_key,block_dma,config_owned};
         CHECK(dma_cutoff_arm(&dev[0].domain,&stop_key,edu[0],&io));
@@ -453,6 +465,9 @@ static void run_domains(void) {
     for (unsigned i=0;i<2;i++) wait_complete(&dev[i],0);
     for (unsigned i=0;i<2;i++) issue(&dev[i],0,true);
     for (unsigned i=0;i<2;i++) wait_complete(&dev[i],polled(&dev[i])?0:1);
+#ifdef SRVROS_VTD_WATCH
+    test_watch();
+#endif
     if (cutoff) test_cutoff();
     if (scenario("srvros.vtd-test=missing-receipt")) {
         struct endpoint *p=dev;

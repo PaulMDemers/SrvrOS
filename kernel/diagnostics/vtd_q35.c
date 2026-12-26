@@ -120,6 +120,10 @@ void __wrap_pci_init(void) {
     bool retire=storage || dropped || hidden || scenario("srvros.vtd-test=retire");
     pci_only=scenario("srvros.vtd-test=cutoff-pci");
     cutoff=pci_only || scenario("srvros.vtd-test=cutoff-vtd");
+#ifdef SRVROS_VTD_WATCH
+    CHECK(!storage && !retire && !pci_only);
+    cutoff=true;
+#endif
     if (cutoff) targets[0].vector=0;
     bool run=retire || cutoff || scenario("srvros.vtd-test=domains") || scenario("srvros.vtd-test=missing-receipt") ||
         scenario("srvros.vtd-test=loaded") || scenario("srvros.vtd-test=inactive-queue");
