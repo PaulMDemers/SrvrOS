@@ -8805,3 +8805,25 @@ table builder as a host fixture. Reject missing pages, unsupported
 formats, permission loss, aliasing and stale reservations. Archive
 evidence locally. No physical table reads, boot, kernel or loader
 changes, device access or new authority.
+
+### SSD translation and allocator replay · 2026-12-26 · host only
+
+At `3ce2d7491` the [SSD context model](macbookpro12-1-early-ownership.md)
+replayed the sealed paired archive and rejected changes to the receipt
+and each snapshot. The observed 1,280 bytes on two pinned pages supply
+the input addresses. Every table, permission and lifetime is simulated.
+
+The narrow layouts used seven and twelve total table pages and covered
+only one or two of 25 inventory candidates. The identity control used ten
+pages and exposed the buffers to the other 24 candidates. All 240 table
+lifetime faults were rejected. Twelve host PMM boots showed that putting
+a root or interrupt table in the allocator's first usable range can
+overwrite it while leaving reserved tags and intact SSD pins. This is a
+counterexample in RAM. The Mac's physical tables remain unidentified.
+
+Normal and sanitizer fixture results agreed. The early ownership suite
+passed for both queue states. Private evidence in `ssd-context-cf5136a85`.
+No installation, hardware changes, new authority or pending boot. Next
+test an EFI reservation list against loader allocations and early memory
+map changes before PMM initialization, in simulation. Keep the shared
+unit unchanged, Wi-Fi fenced, SSD running and native GPU takeover blocked.
