@@ -1373,6 +1373,55 @@ extents before and after each boot. Serial logs are under
 `build/review/air72-ssd-*.log`. The [physical Air7,2 run](machines/macbookair7-2-current.md#december-24-read-only-internal-ssd)
 separately verified the Samsung controller, file reads and shutdown.
 
+### Air7,2 Ubuntu writes in QEMU
+
+Run `make smoke-air72-ssd-write` with the read-only prerequisites plus
+`debugfs` and `e2fsck`. The synthetic Ubuntu partition includes 1,862
+groups, over 4,096 entries, a private directory, a FIFO, a hard link and a
+5 GiB sparse file. The test edits existing and new files in different
+directories, reboots and overwrites a file. Check QMP counters against
+verified writes, require flushes and zero discards, run `e2fsck -fn`,
+inspect bytes with `debugfs` and compare everything outside the partition.
+A dirty journal flag and an inconsistent link count must each cause zero
+writes or flushes. `make test-storage` injects short DMA, failed flush
+and readback errors. `make smoke-air72-ssd-data-home` uses the Home
+prerequisites below to open Files at `/internal` and exit without changing
+the image.
+
+### Air7,2 Files write trial
+
+Run `make smoke-air72-ssd-files` with the write and Home prerequisites.
+The desktop drives Files via menu and key events in a private directory.
+It accepts the default duplicate name, renames the duplicate to
+`verified.txt` and opens the selected result in Text. Before accepting
+each dialog, wait until Files disables the next menu action. Require a
+newer menu revision with that action enabled after the folder refresh.
+Require both files
+to contain the original 36 bytes after reboot, clean offline ext4 and
+USB checks and no changes outside the partition. A second VM with a
+pre-existing destination must refuse the trial without SSD writes.
+
+For the matched Air7,2 only, build `make air72-home-wifi` and use
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-bcm4360-desktop-ssd-files`.
+Rehearse the exact EFI release as below and run
+`python3 tools/air72_ssd_home_smoke.py --release RELEASE` to repeat the
+disposable tests with its token. The RAM archive carries both the writable
+mount request and a fresh 16-character lowercase hex token in
+`Home-ssd-files`. This enables general write access to the existing Ubuntu
+partition. Back up important data and use AC power. From Ubuntu create
+a new private `/home/paul/srvros-files-TOKEN` containing only `source.txt`
+with `SrvrOS Files trial TOKEN` and one LF, substituting the exact token.
+Record both inode numbers. Never reuse a directory or trial release.
+Leave the desktop alone through the ownership scan and automatic return.
+Require matching USB session and EFI receipts, successful Files operations,
+a 36-byte Text read, a clean Home exit, verified writes, flushes and no
+SSD errors. In Ubuntu check both files byte for byte, the original inodes,
+the absence of temporary files and the consumed one-shot selection.
+Use the SSD hardware ID and partition UUID to identify the Ubuntu mount
+again after reboot. Linux disk letters can change. Keep the combined
+Home result separate from the storage evidence. A clean desktop exit
+can precede completion of the Wi-Fi scan.
+
 ### Air7,2 Home browsing
 
 Run `make smoke-air72-ssd-home` with `OVMF_CODE`, exFAT utilities and
@@ -1413,6 +1462,32 @@ before probing SATA. It writes only the report
 `srvros-work/air72-ssd-RELEASE.log` on that USB. A safe failure also
 returns to Ubuntu. A missing report is inconclusive. An unsafe stop
 requires a photograph and manual power-off. Keep the USB attached.
+
+### Unattended Air7,2 Ubuntu write check
+
+On the reference Air the separate `--air72-ssd-write-volume` stage option
+selects the write check. Its argument is the prepared exFAT **report USB**
+UUID. The target is the existing internal Ubuntu partition. Rehearse the
+exact staged release with `tools/hardware_boot_smoke.py` and separately run
+`python3 tools/air72_ssd_auto_smoke.py --write --release RELEASE` with
+the Q35 test kernel. The latter uses only temporary disk images.
+
+Before the one-shot boot, the local launcher creates a fresh private
+`/home/paul/srvros-ssd-RELEASE` directory containing `allow.txt` with the
+16 ASCII release digits and no newline. The guest requires that exact
+marker, the reference GPL-3 hash and an unused USB receipt path. It
+exclusively creates `proof.txt`, writes the release, checks it, replaces
+the contents with `SrvrOS verified RELEASE` followed by a newline, flushes
+and verifies both files. It then stops AHCI and saves the USB report
+using the read-only profile's naming convention. A missing USB or existing
+report must skip SSD admission. A missing marker or existing destination
+must produce a failure report without SSD writes.
+
+After Ubuntu returns, compare both files with the expected bytes, check
+the saved inode identities for the directory and marker, verify the report
+and controller counters, and confirm the one-shot selection was consumed.
+Do not reuse the folder or rearm a completed trial. A missing receipt or
+a manual recovery needs investigation.
 
 ## Ordinary Home desktop lifetime (disposable VM)
 

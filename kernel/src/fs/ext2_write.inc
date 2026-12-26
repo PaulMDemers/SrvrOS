@@ -12,7 +12,7 @@ static unsigned group_size(struct volume *v,unsigned index) {
 }
 static bool validate_ownership(struct volume *v) {
     if(v->writable && !transport(v)) return false;
-    unsigned free=0,used=9+(v->orphan!=0); /* reserved inodes 1..10 excluding root */
+    unsigned free=0,used=9+(v->orphan!=0)+v->audited_inodes; /* reserved inodes 1..10 excluding root */
     for(unsigned i=0;i<v->orphan_count;i++) {
         struct inode *f=v->orphans[i];
         if(f->links!=f->refs) return false;
@@ -696,7 +696,8 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
         if(reader_busy(path,true) || (to && reader_busy(to,true))) break;
         v->active=true;
         uint8_t *buf=kmalloc(2*v->unit);
-        if(buf) ok=op==HARDLINK?add_name(v,path,to,buf):
+        if(buf && large_prepare(v,path,op==RMDIR) && (!to || large_prepare(v,to,true)))
+            ok=op==HARDLINK?add_name(v,path,to,buf):
                     op==RENAME?move_entry(v,path,to,published,buf):
                               mutate(v,op,path,data,size,mode,uid,gid,retryable,buf);
         if(ok) refresh_metadata(v);
@@ -728,6 +729,7 @@ static bool replace_ext2(const char *path,const char *to,bool *published) {
 
 static int64_t stream_new(struct volume *v,char *path,unsigned mode,uint64_t uid,uint64_t gid) {
     if(uid>UINT32_MAX || gid>UINT32_MAX || mode>0777) return SRV_ERR_INVAL;
+    if(!large_prepare(v,path,false)) return SRV_ERR_IO;
     if(lookup(v,path) || vfs_lookup(path)) return SRV_ERR_EXIST;
     uint8_t *buf=kmalloc(2*v->unit);
     if(!buf) return SRV_ERR_NOMEM;

@@ -17,6 +17,7 @@
 /* Both captured Air6 units use the same SD0128F. */
 #define AIR6_SSD_SECTORS UINT64_C(236978176)
 #define AIR72_SECTORS UINT64_C(490234752)
+#define AIR72_DATA_PAGES (AIR72_ROOT_SECTORS/8)
 #define AIR72_ROOT UINT64_C(2203648)
 #define AIR72_ROOT_SECTORS UINT64_C(488028160)
 #define PCI_COMMAND 0x04
@@ -151,10 +152,15 @@ struct ata_health {
     struct { uint64_t raw; uint8_t id, current, worst; } attributes[30];
 };
 
-enum air72_phase { AIR72_OFF, AIR72_IDENTIFY, AIR72_SMART, AIR72_GPT, AIR72_ROOT_READ, AIR72_CLOSED };
+enum air72_phase {
+    AIR72_OFF, AIR72_IDENTIFY, AIR72_SMART, AIR72_GPT, AIR72_ROOT_READ,
+    AIR72_WRITE, AIR72_FLUSH, AIR72_VERIFY, AIR72_CLOSED
+};
 
 struct ahci_disk {
     enum air72_phase air72;
+    bool air72_writable;
+    uint32_t air72_page;
     struct ahci_read_window window;
     struct ahci_read_stats stats;
     struct ata_health health;
@@ -559,7 +565,21 @@ static bool browse_view(enum air62_view view) {
  * After admission the only addressable media is the validated Linux partition. */
 static bool air72_allowed(const struct ahci_disk *d, uint8_t command, uint64_t lba,
                           uint16_t sectors, bool write) {
-    if (write || !d->air62_read_only || !d->probe_partition || d->scratch_armed) return false;
+    if (!d->air62_read_only || !d->probe_partition || d->scratch_armed || d->failed) return false;
+    if (d->air72 == AIR72_WRITE || d->air72 == AIR72_FLUSH || d->air72 == AIR72_VERIFY) {
+        if (!d->air72_writable || !d->air62_live || !d->busy ||
+            (d->flush_command != ATA_CMD_FLUSH_CACHE_EXT && d->flush_command != ATA_CMD_FLUSH_CACHE))
+            return false;
+        if (d->air72 == AIR72_FLUSH)
+            return !write && command == d->flush_command && !lba && !sectors;
+        if (d->air72_page>=AIR72_DATA_PAGES ||
+            lba != AIR72_ROOT+(uint64_t)d->air72_page*8 || sectors != 8 ||
+            lba > AIR72_ROOT + AIR72_ROOT_SECTORS - 8 || !read_window_allows(d->window,lba,sectors))
+            return false;
+        return d->air72 == AIR72_WRITE ? write && command == ATA_CMD_WRITE_DMA_EXT :
+                                        !write && command == ATA_CMD_READ_DMA_EXT;
+    }
+    if (write) return false;
     switch (d->air72) {
     case AIR72_IDENTIFY:
         return command == ATA_CMD_IDENTIFY && !lba && !sectors;
@@ -632,7 +652,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
                 lba < 4096 || lba >= 618496 || sectors > 618496 - lba) return false;
         } else if (write || !(identify || (command == ATA_CMD_READ_DMA_EXT && (raw || efi)))) return false;
     }
-    bool scratch_operation = !smart && disk->probe_partition &&
+    bool scratch_operation = !smart && !disk->air72 && disk->probe_partition &&
         (write || (command != ATA_CMD_IDENTIFY && command != ATA_CMD_READ_DMA_EXT));
     if (scratch_operation) {
         if (!disk->scratch_armed || (disk->scratch_lba != AIR61_SCRATCH_LBA &&

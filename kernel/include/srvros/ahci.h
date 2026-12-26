@@ -16,6 +16,8 @@ enum air62_view { AIR62_EFI, AIR62_EXT4_SUPER, AIR62_EXT4_WALK, AIR62_EXT4_FILES
 /* A successful browse admission keeps the read-only port until unmount. */
 bool ahci_air72_platform(void);
 enum ahci_probe_result ahci_air72_open(struct block_device **out);
+/* Only an explicit RAM console or Home request can acquire the private data view. */
+bool ahci_air72_mount_rw(struct block_device *root,const char *path);
 enum ahci_probe_result ahci_air72_stop(void);
 bool ahci_air62_browsing(void);
 bool ahci_air62_enable_partition_reads(void);

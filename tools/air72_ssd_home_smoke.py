@@ -1,5 +1,8 @@
 """Exercise Air7,2 Home with a disposable SSD and an independent USB workspace."""
+import argparse
 import os
+import re
+import tarfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +10,7 @@ import tempfile
 
 import hardware_boot as boot
 from air72_ssd_smoke import BUILD, ROOT, digest, fixture
+from air72_ssd_write_smoke import debug, partition, protected
 from desktop_foundation_smoke import QMP
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture, check_clean_image
@@ -14,7 +18,7 @@ from hardware_boot_smoke import wait_for
 from test_intel_gt_early_q35 import workspace
 
 
-def trial(root, disk, browse):
+def trial(root, disk, browse, *, data=False, token=None, conflict=False):
     release = "7211223344556677"
     config = boot.limine_config(release, boot.AIR_HOME + "v22-desktop-72ab1234")
     recipe = next(line.split("cmdline: ", 1)[1] for line in config.splitlines() if "cmdline: " in line)
@@ -22,16 +26,24 @@ def trial(root, disk, browse):
     ram = BUILD / "initramfs.tar"
     if browse:
         ram = Path(shutil.copyfile(ram, root / "trial.tar"))
-        boot.add_home_guide(ram, b"Files\n", "Home-ssd-check")
+        if data:
+            boot.add_home_guide(ram, b"Ubuntu ext4 rw\n", "Home-ssd-rw")
+            if token:
+                boot.add_home_guide(ram, token.encode(), "Home-ssd-files")
+        else:
+            boot.add_home_guide(ram, b"Files\n", "Home-ssd-check")
     iso = build_iso(str(ROOT), str(root), 1280, 800, os.environ.copy(),
                     BUILD / "air72-ssd-vm/home.elf", ram, recipe, immediate=True)
     model = "APPLE SSD SM0256G" if browse else "OTHER SSD"
-    case = "browse" if browse else "refuse"
+    case = "data" if data else "browse" if browse else "refuse"
+    if token:
+        case = "collision" if conflict else "files"
+    write = token and not conflict
     review = BUILD / "review"
     review.mkdir(exist_ok=True)
     log = review / f"air72-ssd-home-{case}.log"
     log.unlink(missing_ok=True)
-    before = digest(disk)
+    before = protected(disk) if write else digest(disk)
     cmd = ["qemu-system-x86_64", "-M", "q35", "-m", "2048", "-cdrom", iso,
            "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
            "-boot", "d", "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
@@ -45,12 +57,17 @@ def trial(root, disk, browse):
             wait_for(log, lambda s: "deskd: ready;" in s, vm, 90)
             ui = QMP(root / "qmp")
             try:
-                if not browse:
+                if data and not token:
+                    wait_for(log, lambda s: "files-location path=/internal " in s, vm, 45)
+                if (data and not token) or not browse:
                     ui.call("human-monitor-command", {"command-line": "sendkey ctrl-alt-esc"})
                 wait_for(log, lambda s: "workspace-log: final=saved" in s, vm, 165)
                 stats = next(d["stats"] for d in ui.call("query-blockstats") if d["device"] == "ssd")
                 for key in ("wr_operations", "wr_bytes", "flush_operations", "unmap_operations"):
-                    if stats[key]:
+                    if write and key != "unmap_operations":
+                        if not stats[key]:
+                            raise RuntimeError(f"Missing {key}")
+                    elif stats[key]:
                         raise RuntimeError(f"Unexpected {key}: {stats[key]}")
                 for key in "reboot":
                     ui.key(key)
@@ -63,7 +80,19 @@ def trial(root, disk, browse):
         finally:
             if vm.poll() is None:
                 vm.terminate()
-    if digest(disk) != before:
+    if write:
+        if protected(disk) != before:
+            raise RuntimeError("Write outside Ubuntu partition")
+        ubuntu = root / "ubuntu"
+        partition(disk, ubuntu)
+        subprocess.run(["e2fsck", "-fn", ubuntu], check=True)
+        folder = f"/home/paul/srvros-files-{token}"
+        for name in ("source.txt", "verified.txt"):
+            if debug(ubuntu, f"cat {folder}/{name}") != f"SrvrOS Files trial {token}\n":
+                raise RuntimeError(f"Wrong {name} content")
+        if "source copy.txt" in debug(ubuntu, f"ls -l {folder}"):
+            raise RuntimeError("Temporary duplicate remains")
+    elif digest(disk) != before:
         raise RuntimeError("SSD changed")
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
@@ -76,7 +105,29 @@ def trial(root, disk, browse):
     record = fs.read(f"{base}/{session}/exit.log")
     (review / f"air72-ssd-home-{case}-exit.log").write_bytes(record)
     markers = [release.encode(), b"desktop-home: returned complete=yes"]
-    if browse:
+    if token:
+        markers = [release.encode(), b"air72-ssd: mounted /internal type=ext4 mode=rw", b"air72-ssd: stopped"]
+        if conflict:
+            markers += [b"desktop-ssd: Files fixture refused", b"desktop-ssd: result=FAIL"]
+        else:
+            # A modal window may be visible before the new parent menu arrives.
+            # Require a new revision for each prompt and subsequent action.
+            steps = re.findall(rb"desktop-ssd: Files input step=(\d+) [^\n]*? menu=(\d+)", record)
+            if [int(step) for step, _ in steps] != list(range(1, 7)):
+                raise RuntimeError(f"Missing or repeated Files input: {steps}")
+            revisions = [int(revision) for _, revision in steps[1:]]
+            if revisions != sorted(set(revisions)):
+                raise RuntimeError(f"Stale Files menu: {steps}")
+            markers += [b"desktop-home: returned complete=yes", f"files-location path=/internal/home/paul/srvros-files-{token} ".encode(),
+                        b"files-prompt operation=7 name=source.txt", b"file-result role=files op=7 status=0 ",
+                        b"files-prompt operation=5 name=source copy.txt", b"file-result role=files op=5 status=0 ",
+                        f"desktop-ssd: Files opened /internal/home/paul/srvros-files-{token}/verified.txt".encode(),
+                        b"file-result role=text op=1 status=0 bytes=36",
+                        b"desktop-ssd: result=PASS reaped=2 errors=0"]
+    elif data:
+        markers += [b"air72-ssd: mounted /internal type=ext4 mode=rw",
+                    b"files-location path=/internal ", b"air72-ssd: stopped"]
+    elif browse:
         markers += [b"air72-ssd: mounted /ssd type=ext4 mode=ro", b"files-navigation: step=5",
                     b"step=2 offset=256", b"path=/ssd/usr/share/common-licenses",
                     b"file-result role=text op=1 status=0 bytes=7652",
@@ -88,10 +139,32 @@ def trial(root, disk, browse):
     for marker in markers:
         if marker not in record:
             raise RuntimeError(f"Missing {marker!r} in {case} USB log")
-    print(f"PASS Home {case}, unchanged SSD, zero writes and flushes, clean USB log", flush=True)
+    status = "verified both files, clean ext4" if write else "unchanged SSD, zero writes and flushes"
+    print(f"PASS Home {case}, {status}, clean USB log", flush=True)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--files-write", action="store_true")
+    parser.add_argument("--release")
+    args = parser.parse_args()
+    if args.files_write or args.release:
+        token = "7211223344556677"
+        if args.release:
+            if not boot.RELEASE_RE.fullmatch(args.release):
+                parser.error("Invalid release")
+            stage = boot.STAGE / args.release
+            boot.verify(stage, args.release)
+            with tarfile.open(stage / "initramfs.tar") as image:
+                token = image.extractfile("Home-ssd-files").read().decode()
+            if not re.fullmatch("[0-9a-f]{16}", token):
+                parser.error("Invalid trial token")
+        for conflict in (False, True):
+            with tempfile.TemporaryDirectory(prefix="air72-files-") as folder:
+                tmp = Path(folder)
+                ssd = fixture(tmp, data=True, files_token=token, conflict=conflict)
+                trial(tmp, ssd, True, data=True, token=token, conflict=conflict)
+        raise SystemExit
     with tempfile.TemporaryDirectory(prefix="air72-home-") as folder:
         tmp = Path(folder)
         ssd = fixture(tmp, reference=True)

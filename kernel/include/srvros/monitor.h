@@ -8,7 +8,7 @@ void monitor_air62_home(const char *cmdline, const char release[16], bool trial)
 bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general, bool desktop, enum air62_desktop_mode mode);
 
 /* False blocks all subsequent USB I/O and automatic reboot. */
-bool monitor_air72_check(bool *passed);
+bool monitor_air72_check(bool *passed,const char *write_release);
 bool monitor_air72_console(const char *cmdline);
 bool monitor_air72_home_open(void);
 bool monitor_air72_home_close(void);

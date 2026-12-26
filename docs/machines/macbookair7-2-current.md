@@ -1,7 +1,106 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-25 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-26 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 26 Files write trial
+
+**Files and SSD passed on retry.** Release `bceeac1c41e2ccc1` used the
+uncommitted SSD write branch at `d9b8b9907` and the companion pins below.
+The [Files trial](../testing.md#air72-files-write-trial) waited for the
+parent menu to disable the next action before accepting each dialog.
+The six inputs used menu revisions 2, 3, 4, 6, 7 and 9. After auditing
+469,294 inodes across 1,862 groups, Home mounted the Samsung SM0256G's
+Ubuntu partition at `/internal` read-write. Files duplicated `source.txt`,
+renamed the copy to `verified.txt` and opened it in Text. Text read all
+36 bytes. Both clients and the desktop exited successfully. All 39 page
+writes verified with 55 flushes, zero SSD read errors and a clean port stop.
+
+Ubuntu verified the original directory and source inodes, a distinct copy,
+identical expected contents, no temporary file and zero ext4 errors. The
+same Ubuntu partition moved from `/dev/sdd2` to `/dev/sda2`. Both the EFI
+trace and workspace logs matched the run. Recovery `ae7b5048c0683033`
+remained installed with no pending boot. Ordinary Home remains read-only.
+
+**Combined check incomplete.** Home exited with the BCM4360 scan incomplete
+and no connection. The Wi-Fi result was `phase=receive retired=1 ready=0`,
+so the collector's required `home-complete` marker was absent. The original
+`return.json` and separate `storage-result.json` are in the Ubuntu workspace
+under `evidence/ssd-air72/20261226/files-retry/`. This trial does not
+establish connected Wi-Fi operation during desktop writes.
+
+**First attempt.** Release `89083c7b7dbf3afc` on the uncommitted SSD write
+branch at `d9b8b9907` audited 469,230 inodes and mounted Ubuntu read-write.
+Files duplicated the private 36-byte document. The desktop began shutting
+down before the worker reported success and refreshed the folder. Files
+exited with status 143. Rename and Open did not run. All 23 page writes
+verified, with 31 flushes, zero SSD read errors and a clean port stop.
+Ubuntu confirmed identical contents, the original file's inode and zero
+ext4 errors. The USB exit snapshot matches the archive in
+`evidence/ssd-air72/20261225/files-write/`. Recovery `ae7b5048c0683033`
+remains installed and the one-shot was consumed.
+
+## December 25 physical SSD write test
+
+**Passed on the reference Samsung SM0256G.** Release `8dcf9c8256c50f7d`
+ran the [unattended Ubuntu write check](../testing.md#unattended-air72-ubuntu-write-check)
+from RAM. This build used the uncommitted write branch on `d9b8b9907` and
+the companion pins below. Main's later display change at `6c34c8236`
+was outside this run.
+
+SrvrOS verified the controller, both GPT copies and the filesystem
+identity. It audited 468,938 inodes across 1,862 block groups and mounted
+the existing Ubuntu ext4 partition at `/internal` read-write. After checking
+a reference file and the trial marker, it exclusively created `proof.txt`,
+read it back, replaced its contents and checked both files. SMART reported
+OK. All 60 page writes matched on readback, with 83 cache flushes and
+a clean controller stop.
+
+The driver recorded 341,130 reads (1,397,268,480 bytes) with zero errors.
+Read commands took 148.27 seconds in aggregate across the session. The
+report has no separate timer for the ownership scan. Profile the scan
+before considering automatic write admission during ordinary Home startup.
+
+On the next Ubuntu boot the USB receipt matched the archived copy. The
+33-byte proof matched exactly. The directory and marker retained their
+inode numbers, the marker was unchanged and both reference hashes matched.
+Ubuntu mounted its root read-write and reported zero ext4 errors. The
+one-shot selection was consumed and recovery `ae7b5048c0683033` remained
+intact. Local evidence is under
+`evidence/ssd-air72/20261225/physical-write/` in the Ubuntu workspace.
+
+This covers a controlled write and a clean reboot. Long sessions and
+power loss remain untested on the physical Air. The
+offline filesystem checks ran on the QEMU replicas only.
+
+## December 25 internal SSD writes
+
+Branch `device/macbookair7-2/ssd-write` starts at `d9b8b9907` with
+Ports `d2be59c13`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+The [write profile](../disk-installation.md#macbookair72-ubuntu-write-access)
+mounts the existing Ubuntu ext4 partition at `/internal` on explicit
+request. Ordinary Home and `ssd mount` retain read-only `/ssd`. There is
+no new partition, container file or provisioning step. The driver holds
+an exclusive lease, checks disk identity and SMART, and enables writes
+only after a clean full ownership walk. File maps load on demand.
+It flushes and reads back each aligned 4 KiB write.
+
+The [QEMU write regression](../testing.md#air72-ubuntu-writes-in-qemu)
+audited 4,613 synthetic inodes in 1,862 block groups on the first boot.
+The console edited an existing mode 0600 file in a private home directory,
+created files there and under `/usr/share`, rebooted, read them and
+overwrote one. All 65 first-boot and 19 second-boot page writes matched
+on readback. Both `e2fsck -fn` checks passed. EFI and GPT stayed unchanged.
+The dirty and inconsistent-link fixtures each had zero writes, flushes
+and discards. A fifth boot opened Files in the opt-in Home profile and
+closed without writing. This was a navigation check. The console performed
+the writes.
+
+All 18 Air SSD QEMU cases passed, including the 13 existing read-only
+cases. The shared AHCI persistence tests passed in both modes, along
+with nine installed ext4 cases, three legacy exFAT cases and the single,
+mirrored and extended displays. Host checks passed for storage, leases,
+fault injection, desktop, display and 447 hardware-boot tests.
 
 ## December 25 read-only SSD integration
 

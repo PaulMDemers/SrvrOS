@@ -1,3 +1,4 @@
+#include <srvros/ext4_inspect.h>
 /* The reference Air's Samsung controller has no Marvell shutdown quirks.
  * Publish only Ubuntu's partition, never a raw disk or an EFI device. */
 static const struct block_gpt_expected air72_layout[] = {
@@ -100,6 +101,7 @@ enum ahci_probe_result ahci_air72_open(struct block_device **out) {
     const char *phase="identify";
     if (!air61_read_sector(d,ATA_CMD_IDENTIFY,0) || !air72_identify(d->io_buffer)) goto refuse;
     d->sectors=AIR72_SECTORS;
+    d->flush_command=identify_flush_command(d->io_buffer);
     d->air72=AIR72_SMART;
     phase="smart";
     if (!ata_health_snapshot(d)) goto refuse;
@@ -123,10 +125,105 @@ refuse:
     return air61_retire(d,&air72_trace,AHCI_PROBE_REFUSED);
 }
 
+/* The registry remains read-only. The sole private writer leases the entire
+ * partition. Arm DMA writes only after the clean ownership audit succeeds. */
+static struct {
+    struct block_device view;
+    uint64_t lease, writes, flushes, verified;
+} air72_data;
+
+static bool air72_active(struct block_device *v) {
+    struct ahci_disk *d=&disks[0];
+    return v==&air72_data.view && air72_data.lease &&
+        v->backing==d->block && d->air72==AIR72_ROOT_READ && !d->failed &&
+        !d->busy && block_device_online(v);
+}
+
+static bool air72_data_read(struct block_device *v,uint64_t offset,void *buf,uint64_t len) {
+    if (!buf || len!=4096 || offset%4096 || offset/4096>=AIR72_DATA_PAGES ||
+        !air72_active(v)) return false;
+    return air72_partition_read(v->backing,offset,buf,len);
+}
+
+static bool air72_commit(struct block_device *v,uint32_t page,const uint8_t *buf) {
+    struct ahci_disk *d=&disks[0];
+    struct ahci_request request;
+    if (!d->air72_writable || !air72_active(v) || !begin_request(d,&request)) return false;
+    bool ok=true;
+    uint64_t lba=AIR72_ROOT+(uint64_t)page*8;
+    if (buf) {
+        d->air72_page=page;
+        d->air72=AIR72_WRITE;
+        for (unsigned i=0;i<4096;i++) d->io_buffer[i]=buf[i];
+        ok=issue_command_locked(d,ATA_CMD_WRITE_DMA_EXT,lba,8,true,&request);
+        if (ok) air72_data.writes++;
+    }
+    if (ok) {
+        d->air72=AIR72_FLUSH;
+        ok=issue_command_locked(d,d->flush_command,0,0,false,&request);
+        if (ok) air72_data.flushes++;
+    }
+    if (ok && buf) {
+        d->air72=AIR72_VERIFY;
+        for (unsigned i=0;i<4096;i++) d->io_buffer[i]=~buf[i];
+        ok=issue_command_locked(d,ATA_CMD_READ_DMA_EXT,lba,8,false,&request);
+        for (unsigned i=0;ok && i<4096;i++) ok=d->io_buffer[i]==buf[i];
+        if (ok) air72_data.verified++;
+    }
+    d->air72=AIR72_ROOT_READ;
+    d->air72_page=0;
+    if (!ok) {
+        d->failed=true;
+        block_invalidate(d->block);
+        block_invalidate(v);
+        console_write("air72-ssd: data commit failed, offline\n");
+    }
+    end_request(d,&request);
+    return ok;
+}
+
+static bool air72_data_write(struct block_device *v,uint64_t offset,const void *buf,uint64_t len) {
+    return buf && len==4096 && !(offset%4096) && offset/4096<AIR72_DATA_PAGES &&
+        air72_commit(v,offset/4096,buf);
+}
+
+static bool air72_data_flush(struct block_device *v) {
+    return air72_active(v) && (!air72_data.writes || air72_commit(v,0,NULL));
+}
+
+bool ahci_air72_mount_rw(struct block_device *root,const char *path) {
+    struct ahci_disk *d=&disks[0];
+    const char *s=d->health.status;
+    if (!root || root!=d->block || root->write || root->flush || root->sync_view ||
+        d->air72!=AIR72_ROOT_READ || !d->air62_live || d->busy || d->failed ||
+        air72_data.lease || !d->flush_command || !s || s[0]!='o' || s[1]!='k' || s[2]) return false;
+    struct block_device *v=&air72_data.view;
+    *v=(struct block_device){.used=true,.name="airdata",.backing=root,
+        .block_size=4096,.block_count=AIR72_DATA_PAGES,.read=air72_data_read,
+        .write=air72_data_write,.flush=air72_data_flush};
+    air72_data.lease=block_claim_raw(root,v);
+    if (!air72_data.lease) return false;
+    block_forget(root);
+    if (!ext4_mount_large(path,v)) return false;
+    d->air72_writable=true;
+    root->sync_view=v;
+    return true;
+}
+
 enum ahci_probe_result ahci_air72_stop(void) {
     struct ahci_disk *d=&disks[0];
-    if (d->air72!=AIR72_ROOT_READ || !d->air62_live || d->busy ||
-        !block_claim_available(d->block,NULL)) return AHCI_PROBE_UNSAFE;
+    if (d->air72!=AIR72_ROOT_READ || !d->air62_live || d->busy) return AHCI_PROBE_UNSAFE;
+    if (air72_data.lease) {
+        if (!block_claim_release(air72_data.lease)) return AHCI_PROBE_UNSAFE;
+        air72_data.lease=0;
+        d->air72_writable=false;
+        d->block->sync_view=NULL;
+        block_forget(&air72_data.view);
+        air72_data.view.used=false;
+        console_printf("air72-ssd: writes=%u flushes=%u verified=%u\n",
+            air72_data.writes,air72_data.flushes,air72_data.verified);
+    }
+    if (!block_claims_retired(d->block)) return AHCI_PROBE_UNSAFE;
     d->air72=AIR72_CLOSED;
     d->air62_live=false;
     enum ahci_probe_result result=air61_retire(d,&air72_trace,d->failed ? AHCI_PROBE_FAILED : AHCI_PROBE_PASS);

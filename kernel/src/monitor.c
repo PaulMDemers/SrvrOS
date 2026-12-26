@@ -1,3 +1,4 @@
+#include <srvros/initramfs.h>
 #ifdef SRVROS_AIR62_PRESENT
 #include "air62_scanout.h"
 #endif
@@ -81,6 +82,7 @@ static struct {
     bool trial, attempted;
 } home62;
 
+static const char *air72_path = "/ssd";
 static bool air72_console, air72_mounted, air72_unsafe, air72_fault;
 static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
 static uint64_t ssd_doc_entries;
@@ -958,7 +960,7 @@ static void command_unmount(const char *mountpoint) {
         return;
     }
 
-    if (air72_mounted && streq(mountpoint,"/ssd")) {
+    if (air72_mounted && streq(mountpoint,air72_path)) {
         console_write("Use ssd close to unmount and stop the controller.\n");
         return;
     }
@@ -1745,7 +1747,7 @@ static bool air72_close(void) {
         return false;
     }
     if (!air72_mounted) return true;
-    if (process_has_open_vfs_prefix("/ssd") || !fs_unmount("/ssd")) {
+    if (process_has_open_vfs_prefix(air72_path) || !fs_unmount(air72_path)) {
         console_write("air72-ssd: busy, close applications first\n");
         return false;
     }
@@ -1759,9 +1761,16 @@ static bool air72_close(void) {
     return !air72_unsafe;
 }
 
-static bool air72_mount(void) {
-    if (air72_mounted) return vfs_lookup("/ssd") && !fs_is_writable("/ssd");
-    if (air72_unsafe || vfs_lookup("/ssd")) return false;
+static bool air72_mount(bool data) {
+    const char *path=data ? "/internal" : "/ssd";
+    if (air72_mounted) {
+        if (!streq(air72_path,path)) {
+            console_write("air72-ssd: restart before changing mount mode\n");
+            return false;
+        }
+        return vfs_lookup(path) && fs_is_writable(path)==data;
+    }
+    if (air72_unsafe || vfs_lookup("/ssd") || vfs_lookup("/internal")) return false;
     struct block_device *root = NULL;
     enum ahci_probe_result result = ahci_air72_open(&root);
     if (result != AHCI_PROBE_PASS) {
@@ -1770,20 +1779,32 @@ static bool air72_mount(void) {
                       "air72-ssd: unavailable, one session per RAM boot\n");
         return false;
     }
-    air72_mounted = ext4_mount_root("/ssd",root);
-    if (!air72_mounted || !ext4_enable_desktop("/ssd") || !vfs_lookup("/ssd") || fs_is_writable("/ssd")) {
+    air72_path=path;
+    if (data) {
+        console_write("air72-ssd: checking Ubuntu ownership before enabling writes\n");
+        air72_mounted=ahci_air72_mount_rw(root,path);
+    } else air72_mounted=ext4_mount_root(path,root);
+    if (!air72_mounted || (!data && !ext4_enable_desktop(path)) || !vfs_lookup(path) ||
+        fs_is_writable(path)!=data) {
         console_write("air72-ssd: ext4 refused\n");
         if (air72_mounted) air72_close();
         else air72_unsafe = ahci_air72_stop() == AHCI_PROBE_UNSAFE;
         return false;
     }
-    console_write("air72-ssd: mounted /ssd type=ext4 mode=ro\n");
+    console_write(data ? "air72-ssd: mounted /internal type=ext4 mode=rw\n" :
+                  "air72-ssd: mounted /ssd type=ext4 mode=ro\n");
     return true;
 }
 
 /* Optional storage. A clean refusal must not strand the USB desktop. */
 bool monitor_air72_home_open(void) {
-    if (air72_mount()) return true;
+    const struct initramfs_file *request=initramfs_find("/Home-ssd-rw");
+    if (request) {
+        static const char expected[]="Ubuntu ext4 rw\n";
+        if (request->size!=sizeof(expected)-1) return false;
+        for (unsigned i=0;i<request->size;i++) if (request->data[i]!=expected[i]) return false;
+    }
+    if (air72_mount(request!=NULL)) return true;
     if (air72_unsafe || air72_mounted) return false;
     console_write("air72-ssd: continuing Home without internal storage\n");
     return true;
@@ -1791,14 +1812,13 @@ bool monitor_air72_home_open(void) {
 
 bool monitor_air72_home_close(void) {
     if (air72_mounted) {
-        console_printf("air72-ssd: Home selected_bytes=%u\n",ext4_selected_bytes("/ssd"));
+        if (streq(air72_path,"/ssd")) console_printf("air72-ssd: Home selected_bytes=%u\n",ext4_selected_bytes("/ssd"));
         ahci_ssd_health();
     }
     return air72_close();
 }
 
-/* The unattended check uses the same mount and close as the console. No
- * filesystem mutation, even as a negative test, is submitted on hardware. */
+/* Both unattended checks use the console mount and close paths. */
 static bool air72_check_file(const char *path, uint64_t bytes, const char *expected) {
     const struct vfs_node *node = vfs_lookup(path);
     const uint8_t *data = NULL;
@@ -1821,9 +1841,63 @@ static bool air72_check_file(const char *path, uint64_t bytes, const char *expec
     return size == bytes && streq(hash,expected);
 }
 
-bool monitor_air72_check(bool *passed) {
+static bool air72_matches(const char *path,const char *expected,uint64_t bytes) {
+    const struct vfs_node *node=vfs_lookup(path);
+    const uint8_t *data=NULL;
+    uint64_t size=0;
+    if (!node || node->type!=VFS_NODE_FILE || !streq(node->path,path) ||
+        node->size!=bytes || !vfs_read_all(node,&data,&size)) return false;
+    bool ok=size==bytes;
+    for (unsigned i=0;ok && i<bytes;i++) ok=data[i]==(uint8_t)expected[i];
+    vfs_release_data(node,data);
+    return ok;
+}
+
+/* No path comes from the boot arguments. The only variable portion is
+ * the parser's 16 hex digits. Exclusive creation must succeed before any
+ * replacement, even when a conflicting name is hidden from the VFS. */
+static bool air72_write_proof(const char *release) {
+    char marker[]="/internal/home/paul/srvros-ssd-0000000000000000/allow.txt";
+    char proof[]="/internal/home/paul/srvros-ssd-0000000000000000/proof.txt";
+    char result[]="SrvrOS verified 0000000000000000\n";
+    for (unsigned i=0;i<16;i++) {
+        unsigned pos=sizeof("/internal/home/paul/srvros-ssd-")-1+i;
+        marker[pos]=proof[pos]=result[sizeof("SrvrOS verified ")-1+i]=release[i];
+    }
+    if (!fs_is_writable("/internal") || !air72_matches(marker,release,16) || vfs_lookup(proof)) {
+        console_write("air72-check: missing marker or existing target, no write requested\n");
+        return false;
+    }
+    const struct fs_stream_ops *ops=fs_stream_for(proof);
+    if (!ops || !ops->create || !ops->append || !ops->close) return false;
+    console_printf("air72-check: creating %s\n",proof);
+    int64_t token=ops->create(proof,0644,0,0);
+    if (token<0) return false;
+    bool ok=ops->append(token,release,16)==16;
+    if (ops->close(token) || !ok || !block_flush_all() || !air72_matches(proof,release,16))
+        return false;
+    console_write("air72-check: created and read back, replacing proof\n");
+    if (!fs_write_file(proof,(const uint8_t *)result,sizeof(result)-1) || !block_flush_all() ||
+        !air72_matches(proof,result,sizeof(result)-1) || !air72_matches(marker,release,16)) return false;
+    console_write("air72-check: replacement and marker verified\n");
+    return true;
+}
+
+bool monitor_air72_check(bool *passed,const char *write_release) {
     *passed = false;
-    if (!air72_mount()) return !air72_unsafe && !air72_mounted;
+    if (write_release) {
+        if (!air72_mount(true)) return !air72_unsafe && !air72_mounted;
+        struct block_device *root=block_find("airssd");
+        bool ok=root && !root->write && !root->flush && !block_find("ahci0") &&
+            air72_check_file("/internal/usr/share/common-licenses/GPL-3",35149,
+                "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986") &&
+            air72_write_proof(write_release);
+        ahci_ssd_health();
+        if (!air72_close()) return false;
+        *passed=ok && !air72_fault && !vfs_lookup("/internal") && !block_device_online(root);
+        return true;
+    }
+    if (!air72_mount(false)) return !air72_unsafe && !air72_mounted;
     struct block_device *view = block_find("airssd");
     bool ro = view && block_device_online(view) && !view->write && !view->flush &&
               !fs_is_writable("/ssd") && !block_find("ahci0");
@@ -1840,13 +1914,14 @@ bool monitor_air72_check(bool *passed) {
 
 static void air72_command(const char *args) {
     if (streq(args,"close")) air72_close();
-    else if (streq(args,"mount")) air72_mount();
+    else if (streq(args,"mount")) air72_mount(false);
+    else if (streq(args,"mount rw")) air72_mount(true);
     else if (air72_mounted && streq(args,"health")) ahci_ssd_health();
     else if (streq(args,"desktop")) {
         unsigned status = 1;
-        if (air72_mount() && (!process_run_elf_args_status("/fat/bin/deskd","--apps",&status) || status))
+        if ((air72_mounted || air72_mount(false)) && (!process_run_elf_args_status("/fat/bin/deskd","--apps",&status) || status))
             console_write("air72-ssd: desktop failed\n");
-    } else console_write("Use ssd mount, ssd health, desktop ssd or ssd close.\n");
+    } else console_write("Use ssd mount, ssd mount rw, ssd health, desktop ssd or ssd close.\n");
 }
 
 static bool prepare_power_transition(const char *action) {
@@ -2153,7 +2228,7 @@ void monitor_run(void) {
     else if (ssd_session && ssd_auto) ssd_automatic_run();
     else if (ssd_session && ssd_regular) ssd_command("desktop");
     else if (ssd_session) ssd_checklist();
-    else if (air72_console) console_write("Read-only Ubuntu SSD available on request. Type ssd for commands.\n");
+    else if (air72_console) console_write("Ubuntu SSD available on request. Type ssd for commands.\n");
     for (;;) {
         console_write("srv> ");
         read_line("srv> ", line, sizeof(line));

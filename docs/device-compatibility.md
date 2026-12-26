@@ -102,6 +102,13 @@ does not qualify a physical device.
   verified automatic mounting in Home, directory paging in Files and
   opening a linked document in Text. [QEMU](testing.md#air72-home-browsing)
   also verified Home startup with a mismatched drive.
+- The experimental [Ubuntu write mode](disk-installation.md#macbookair72-ubuntu-write-access)
+  passed a [physical create and replace test](machines/macbookair7-2-current.md#december-25-physical-ssd-write-test)
+  on this Air’s existing ext4 partition. In a separate
+  [Files trial](machines/macbookair7-2-current.md#december-26-files-write-trial),
+  Files duplicated and renamed a document and opened it in Text. Ubuntu
+  verified both files after reboot. The Wi-Fi check was incomplete.
+  Ordinary Home still mounts the SSD read-only.
 - The [December 24 external ext4 trial](machines/macbookair7-2-current.md#december-24-installed-ext4-system-on-external-usb)
   verified two EFI boots and console file persistence on one 29.3 GiB USB drive
   with AHCI disabled. A 480 MiB stick stopped in recovery before init.

@@ -84,18 +84,56 @@ Installed systems keep their own storage policy.
 | Console command | Effect |
 | --- | --- |
 | `ssd mount` | Check the controller, identify the disk, verify both GPT copies and mount the matched clean ext4 partition at `/ssd`. |
+| `ssd mount rw` | Mount [Ubuntu read-write](#macbookair72-ubuntu-write-access) at `/internal` in place of the read-only browser. |
 | `ssd health` | Show the mount-time SMART snapshot and current read counters. |
 | `ls /ssd` | List supported public entries on the mounted volume. |
 | `desktop ssd` | Mount if needed and open the desktop with the SSD in Files. Exit to return to the console. |
 | `ssd close` | Unmount and stop the port. Another session requires a new RAM boot. |
 
-The driver exposes only the Linux partition. It has no write or flush
+The registered block device exposes only the Linux partition. It has no write or flush
 callback and cannot replay a journal. A change of disk, partition layout or
 filesystem identity can prevent access. The Files view excludes private
 entries, unsupported inode types and files over 512 MiB. It resolves
 supported links inside the volume. Reboot and poweroff also close the SSD.
 If a file is busy, close its application and retry. Uncertain DMA ownership
 blocks the power transition. Record any such message for investigation.
+
+## MacBookAir7,2 Ubuntu write access
+
+The experimental write mode edits the **existing Ubuntu ext4 partition**
+directly. It can change Ubuntu system files and private user data. Use only
+with a current backup and a clean shutdown of Ubuntu. Do not use with a
+hibernated system. The [QEMU checks](testing.md#air72-ubuntu-writes-in-qemu)
+use disposable disks. A [physical write test](machines/macbookair7-2-current.md#december-25-physical-ssd-write-test)
+verified creation, replacement and persistence across a clean reboot on
+the reference Air. A [desktop trial](machines/macbookair7-2-current.md#december-26-files-write-trial)
+verified Duplicate, Rename and Open in Files and the resulting contents
+after reboot. Editing and saving from Text and power-loss recovery remain
+untested on this SSD.
+
+Choose one mode per RAM boot. In the console, use `ssd mount rw` and
+wait for the ownership scan and `mounted /internal type=ext4 mode=rw`.
+The Ubuntu root is now `/internal`. For example, `/home/paul` in Ubuntu
+is `/internal/home/paul` in SrvrOS. Use `desktop ssd` to open Files there.
+Save changes and close applications before `sync` and `ssd close`.
+For Home, stage the Air7,2 profile with `--air-bcm4360-desktop-ssd-rw`.
+Files opens at `/internal`. Home and its logs still use USB. Without
+this option, normal Home continues to browse Ubuntu read-only.
+
+Write admission requires the reference SSD and GPT, healthy SMART, cache
+flush support, a clean journaled ext4 volume and exclusive access. SrvrOS
+checks the whole tree, allocation maps and link counts before enabling
+writes. It refuses a volume needing recovery. No automatic journal replay
+or repair occurs. The driver confines each write to an aligned 4 KiB page
+of the Linux partition, flushes it and compares a fresh readback. A failed
+commit takes the volume offline. EFI and GPT stay outside the write window.
+
+The desktop loads supported names and block maps on demand. The existing
+file size, directory and open-session limits still apply. In particular,
+special files, files over 512 MiB and external attribute blocks are excluded
+from editing. Existing multiply linked files, protected attributes and
+set-ID files have extra write restrictions. If admission or verification
+fails, stop and inspect the filesystem offline before another write trial.
 
 ## MacBookAir6,2 read-only desktop
 
