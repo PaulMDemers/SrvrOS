@@ -9034,3 +9034,12 @@ Next, replay EFI type 0 through the pinned Limine memory map conversion
 and early SrvrOS allocator using synthetic pages. Check both ranges
 through reclamation. This observation leaves subordinate table coverage,
 post-exit protection and DMA completion unresolved. Keep all gates closed.
+
+### EFI type 0 reservation replay scope · 2026-12-26
+
+From `4dc6ccedb`, main inspected at `4812caf8e`. Extend only the
+Pro host and disposable Q35 fixtures under `tools/pro121_early`.
+Check whether the pinned loader and production PMM preserve both
+reserved pages and how an unreserved child affects the handoff.
+Compare synthetic bytes independently of allocation tags. Stop
+on any unexplained map or content change. No native work or grants.
