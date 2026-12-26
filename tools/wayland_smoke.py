@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/review/wayland'
 BUILD = ROOT / 'build/wayland'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
+QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 
 
 def check_retirements(output, expected=3):
@@ -42,15 +43,16 @@ def compile_guests(tmp, qt=False):
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
     fonts = ROOT / 'build/fonts'
-    for unit in ('outputs', 'runtime'):
+    trace = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt else []
+    for unit in ('outputs', 'runtime', 'clipboard'):
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
-                        '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
+                        *trace, '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', tmp / f'{unit}.o'], check=True)
     for name, src, side in [('bridge', 'userspace/wayland/bridge.c', 'server'),
                             ('demo', 'userspace/wayland/demo.c', 'client'),
                             ('wlkeys', 'tools/test_wayland_keyboard.c', None),
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
-        flags = ['-DSRVROS_WAYLAND_TEST_TITLES'] if qt and name == 'bridge' else []
+        flags = trace if name == 'bridge' else []
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *flags, '-c', ROOT / src, '-o', obj], check=True)
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
@@ -66,7 +68,7 @@ def compile_guests(tmp, qt=False):
             libs.extend(fonts / 'lib' / f'lib{dep}.a'
                         for dep in ('fontconfig', 'expat', 'freetype', 'harfbuzz'))
         if side == 'server':
-            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o'])
+            libs.extend([tmp / 'outputs.o', tmp / 'runtime.o', tmp / 'clipboard.o'])
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
         subprocess.run([cc, obj, *libs, '-o', BUILD / name], check=True)
 
@@ -106,7 +108,7 @@ def bundle(tmp, name, program):
     binary.parent.mkdir(parents=True)
     binary.write_bytes(runtime_elf((BUILD / 'bridge').read_bytes()))
     binary.with_name('client').write_bytes(runtime_elf((BUILD / program).read_bytes()))
-    if program in ('demo', QT_CLIENT):
+    if program in ('demo', QT_CLIENT, QT_EDITOR):
         resources = app / 'Contents/resources'
         resources.mkdir()
         for font in ('DejaVuSans.ttf', 'DejaVuSansMono.ttf', 'LICENSE-DejaVu.txt'):
@@ -140,11 +142,16 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False):
+def disk(tmp, qt=False, editor=False):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
+    # Static Qt and its bundled fonts require the larger desktop image.
+    extras = []
+    if qt:
+        extras.append(bundle(tmp, 'HelloQt', QT_CLIENT))
+    if editor:
+        extras.append(bundle(tmp, 'QtEditor', QT_EDITOR))
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
-                    # Both clients and the Qt runtime exceed the compact disk size.
-                    *([bundle(tmp, 'HelloQt', QT_CLIENT)] if qt else ['--compact-desktop']),
+                    *(extras or ['--compact-desktop']),
                     bundle(tmp, 'Wayland', 'demo'), bundle(tmp, 'Weston', 'weston-simple-shm'),
                     '--bundle=build/app-bundles/Text.app',
                     f'wlkeys={BUILD / "wlkeys"}',
@@ -157,21 +164,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
+    parser.add_argument('--editor', action='store_true', help='exercise the static Qt text editor')
     parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
     parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
-    if args.qt and not QT_CLIENT.is_file():
+    if (args.qt and not QT_CLIENT.is_file()) or (args.editor and not QT_EDITOR.is_file()):
         parser.error('first run ports/srvros/qtbase/configure.py --build widgets')
     if args.save_demo and args.save_demo.exists():
         parser.error(f'{args.save_demo} already exists')
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt)
-        disk(tmp, args.qt)
+        compile_guests(tmp, args.qt or args.editor)
+        disk(tmp, args.qt, args.editor)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -308,8 +316,13 @@ def main():
                 check_image('together', (18, 32, 61), (22, 66, 88))
                 key('ctrl-q')
                 wait(b'deskd: child-exit')
-                if b'wldemo: keyboard leave' not in output:
+                # Native startup logs can interrupt the demo's serial prefix.
+                # The client rejects duplicate enter events. Require both
+                # the leave suffix and the subsequent validated re-entry.
+                if b'keyboard leave' not in output:
                     raise RuntimeError('No keyboard focus loss when Text opened')
+                if output.rfind(b'wldemo: keyboard enter') < output.rfind(b'keyboard leave'):
+                    wait(b'wldemo: keyboard enter')
                 shortcut('d', 0, 0, 0)
                 shortcut('n', 0, 0, 1)
                 key('meta_l-alt-down')
@@ -426,6 +439,76 @@ def main():
                     wait(b'deskd: child-exit')
                     exit_desktop()
                     check_retirements(output, expected=5 if args.qt else 4)
+                if args.editor:
+                    start = len(output)
+                    serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/QtEditor.app\n')
+                    wait(b'wayland-test: title=[Untitled ')
+                    wait(b'deskd: opened pid=')
+                    wait(b'wayland-test: clipboard read 0 bytes')
+                    key('q')
+                    wait(b'wayland-test: title=[*Untitled')
+                    for code in ('t', 'ret', 'o', 's', 'ctrl-a', 'ctrl-c'):
+                        key(code)
+                    wait(b'wayland-test: clipboard wrote 5 bytes')
+                    # Leave the editor and return. Pasting now requires the
+                    # native snapshot, even if Qt cached its original text.
+                    key('ctrl-f')
+                    wait(b'wayland-test: title=[Find]')
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    shot('editor-find')
+                    key('esc')
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    for code in ('ctrl-end', 'ret', 'ctrl-v'):
+                        key(code)
+                    shot('editor-text')
+                    qmp.mouse(27, 62)
+                    qmp.mouse(0, 0, 1)
+                    qmp.mouse(0, 0, 0)
+                    wait(b'wayland-test: popup mapped')
+                    shot('editor-menu')
+                    key('esc')
+                    key('ctrl-s')
+                    wait(b'wayland-test: title=[Save As]')
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    path = ('slash', 'f', 'a', 't', 'slash', 't', 'm', 'p', 'slash', 'd', 'o', 'c', 'ret')
+                    for code in path:
+                        key(code)
+                    wait(b'wayland-test: title=[doc ')
+                    # Replace the same file, reopen it in a clean document
+                    # and verify the resulting selection through deskd.
+                    key('x')
+                    wait(b'wayland-test: title=[*doc ')
+                    key('ctrl-s')
+                    wait(b'wayland-test: title=[doc ')
+                    key('ctrl-n')
+                    wait(b'wayland-test: title=[Untitled ')
+                    key('ctrl-o')
+                    wait(b'wayland-test: title=[Open]')
+                    wait(b'parent=1')
+                    wait(b'wayland-test: clipboard read 5 bytes')
+                    for code in path:
+                        key(code)
+                    wait(b'wayland-test: title=[doc ')
+                    key('ctrl-a')
+                    key('ctrl-c')
+                    wait(b'wayland-test: clipboard wrote 12 bytes')
+                    shot('editor-reopened')
+                    key('meta_l-w')
+                    wait(b'wayland: child reaped status=0')
+                    wait(b'deskd: child-exit')
+                    wait(b'status=0 ')
+                    exit_desktop()
+                    # Three modal children share their parent's bridge PID.
+                    records = output[start:]
+                    exits = re.findall(rb'deskd: child-exit pid=(\d+) status=0 ', records)
+                    retired = re.findall(rb'deskd: retired pid=(\d+)\r?\n', records)
+                    if len(exits) != 1 or retired != exits * 4:
+                        raise RuntimeError('Missing Qt editor retirement')
+                    for name in ('editor-find', 'editor-text', 'editor-menu', 'editor-reopened'):
+                        with Image.open(OUT / f'{name}.ppm') as frame:
+                            frame.save(OUT / f'{name}.png')
             except Exception:
                 if qmp and process.poll() is None:
                     shot('failure')
@@ -438,6 +521,8 @@ def main():
                     qmp.sock.close()
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
+        if args.editor and volume.read('tmp/doc') != b'qt\nos\nqt\nosx':
+            raise RuntimeError('Incorrect Qt editor file on the disposable disk')
         if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):
             raise RuntimeError('Leaked runtime directory or pool file')
         if args.save_demo:

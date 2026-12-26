@@ -54,11 +54,20 @@ struct output {
     struct wl_global *global;
     struct outputs *owner;
     int64_t removed_until;
+    int member[MAX_SURFACES];
 };
 
-static void membership(struct output *output, int enter) {
-    struct wl_resource *surface = output->owner->mapped;
-    if (!surface || !output->info.intersects || output->removed_until) return;
+static void membership(struct output *output, int slot, int mapped) {
+    struct wl_resource *surface = output->owner->mapped[slot];
+    const struct desk_output_view *view = output->owner->windows[slot];
+    const struct monitor *m = &output->info;
+    int intersects = m->intersects;
+    if (view && view->width > 0 && view->height > 0)
+        intersects = view->x < m->x + m->width && view->y < m->y + m->height &&
+            (int64_t)view->x + view->width > m->x && (int64_t)view->y + view->height > m->y;
+    int enter = mapped && surface && intersects && !output->removed_until;
+    if (output->member[slot] == enter) return;
+    output->member[slot] = enter;
     struct wl_resource *r;
     wl_resource_for_each(r, &output->bindings) {
         if (enter) wl_surface_send_enter(surface, r);
@@ -66,12 +75,18 @@ static void membership(struct output *output, int enter) {
     }
 }
 
-void outputs_map(struct outputs *outputs, struct wl_resource *surface) {
-    if (outputs->mapped == surface) return;
+static void update_membership(struct output *output, int mapped) {
+    for (int i = 0; i < MAX_SURFACES; i++) membership(output, i, mapped);
+}
+
+void outputs_map(struct outputs *outputs, int slot, struct wl_resource *surface,
+                 const struct desk_output_view *view) {
+    if (outputs->mapped[slot] == surface) return;
     struct output *output;
-    wl_list_for_each(output, &outputs->monitors, link) membership(output, 0);
-    outputs->mapped = surface;
-    wl_list_for_each(output, &outputs->monitors, link) membership(output, 1);
+    wl_list_for_each(output, &outputs->monitors, link) membership(output, slot, 0);
+    outputs->mapped[slot] = surface;
+    outputs->windows[slot] = view;
+    wl_list_for_each(output, &outputs->monitors, link) membership(output, slot, 1);
 }
 
 static void report(struct wl_resource *r, const struct monitor *m, const struct monitor *previous) {
@@ -118,8 +133,8 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
     wl_list_insert(&output->bindings, wl_resource_get_link(r));
     if (output->removed_until) return;
     report(r, &output->info, NULL);
-    if (output->owner->mapped && output->info.intersects)
-        wl_surface_send_enter(output->owner->mapped, r);
+    for (int i = 0; i < MAX_SURFACES; i++)
+        if (output->member[i]) wl_surface_send_enter(output->owner->mapped[i], r);
 }
 
 static void dispose(struct output *output) {
@@ -171,19 +186,17 @@ int outputs_refresh(struct outputs *outputs, struct wl_display *display, uint32_
         int i = 0;
         while (i < count && layout[i].id != output->info.id) i++;
         if (i == count) {
-            membership(output, 0);
+            update_membership(output, 0);
             wl_global_remove(output->global);
             /* Allow registry binds already in flight to complete. */
             output->removed_until = now + 5000000;
             continue;
         }
         present[i] = 1;
-        int changed = output->info.intersects != layout[i].intersects;
-        if (changed) membership(output, 0);
         struct wl_resource *r;
         wl_resource_for_each(r, &output->bindings) report(r, &layout[i], &output->info);
         output->info = layout[i];
-        if (changed) membership(output, 1);
+        update_membership(output, 1);
     }
     for (int i = 0; i < count; i++) {
         if (present[i]) continue;
@@ -192,6 +205,7 @@ int outputs_refresh(struct outputs *outputs, struct wl_display *display, uint32_
         output->owner = outputs;
         output->info = layout[i];
         wl_list_init(&output->bindings);
+        update_membership(output, 1);
         output->global = wl_global_create(display, &wl_output_interface, 4, output, bind_output);
         if (!output->global) {
             free(output);

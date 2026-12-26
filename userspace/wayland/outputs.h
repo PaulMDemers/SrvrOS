@@ -23,14 +23,17 @@ int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
 int framebuffer_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
                         const struct desk_output_view *view);
 
+#define MAX_SURFACES 12
 struct outputs {
     struct wl_list monitors;
-    struct wl_resource *mapped;
+    struct wl_resource *mapped[MAX_SURFACES];
+    const struct desk_output_view *windows[MAX_SURFACES];
     int64_t next_poll;
     struct desk_output_view view;
 };
 
-void outputs_map(struct outputs *outputs, struct wl_resource *surface);
+void outputs_map(struct outputs *outputs, int slot, struct wl_resource *surface,
+                 const struct desk_output_view *view);
 int outputs_refresh(struct outputs *outputs, struct wl_display *display, uint32_t scale, int force);
 void outputs_finish(struct outputs *outputs);
 

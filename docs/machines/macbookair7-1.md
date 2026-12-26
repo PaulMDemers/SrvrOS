@@ -3,6 +3,21 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland and Qt applications
+
+2026-12-26. Rechecked the Wayland and Qt editor changes on OS base
+`1be3c6092` with ports `33223e4` (identical tree at merge `a319b10`),
+SrvrApps `4ffe2abfd` and SrvrUI `7ddcbd3e6`. Rebuilt the kernel and
+C sysroot and reused the static Qt clients built on `df3c86d9c`. Linux Qt passed the clipboard socket and size tests,
+wheel and popup pixel checks, modal dialogs, file editing and close
+cancellation. Q35 passed `wayland_smoke.py --qt --editor --extend` with
+the rebuilt kernel, including VirtIO hotplug, Weston and Hello Qt.
+The native editor copied and pasted via deskd across a focus change,
+opened Find, Save As and Open as modal windows, replaced and reopened
+a file, and retired all four windows. The test verified the exact bytes
+on the disposable disk. Preview under `build/wayland/editor-preview/`.
+No physical boot or DisplayPort trial.
+
 ## Native display outputs
 
 2026-12-25. OS baseline `df6c2c44d`, ports `d2be59c1`. Host and Q35
