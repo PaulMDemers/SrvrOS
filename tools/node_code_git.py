@@ -34,8 +34,15 @@ def build_git(output):
                 # Divergent merges invoke git stash create to protect local edits.
                 sys.path.insert(0, str(ports / 'git'))
                 import stage
-                stage.COMMANDS = [*stage.COMMANDS, 'stash']
+                stage.COMMANDS = [*stage.COMMANDS, 'stash', 'revert', 'rebase']
                 stage.stage(dest, https=True)
+                # Limit create-only publication to the editor's generated client.
+                run('patch', '-p0', '-i', Path('userspace/code/publish.patch').resolve(), cwd=dest)
+                # cherry-pick shares its translation unit with revert.
+                from modern import replace
+                replace(dest / 'git.c', '{ "revert", cmd_revert,',
+                        '{ "cherry-pick", cmd_cherry_pick, RUN_SETUP | NEED_WORK_TREE },\n'
+                        '\t{ "revert", cmd_revert,')
             else:
                 run(sys.executable, ports / name / 'stage.py', dest)
             for line in (dest / 'build.sh').read_text().splitlines():

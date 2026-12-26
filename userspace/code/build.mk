@@ -30,7 +30,7 @@ $(NODE_RUNTIME_BUILD)/code-pty: userspace/code/pty.c $(DESK_WIDGETS_A) $(USER_LI
 
 # Reuse the self-hosted Git port and its matched SDK for the editor disk.
 CODE_GIT := $(NODE_RUNTIME_BUILD)/code-git
-$(CODE_GIT) $(CODE_GIT).licenses &: tools/node_code_git.py build/ports/tinycc/.sdk \
+$(CODE_GIT) $(CODE_GIT).licenses &: tools/node_code_git.py userspace/code/publish.patch build/ports/tinycc/.sdk \
     ports/srvros/tinycc/cc.c ports/srvros/ar/stage.py \
     $(wildcard ports/srvros/git/* ports/srvros/curl/* ports/srvros/mbedtls/* ports/upstream/zlib/*.[ch]) \
     ports/upstream/git/git-2.56.1.tar.xz ports/upstream/curl/curl-8.24.0.tar.xz \
@@ -38,3 +38,10 @@ $(CODE_GIT) $(CODE_GIT).licenses &: tools/node_code_git.py build/ports/tinycc/.s
 	$(PYTHON) tools/node_code_git.py $(CODE_GIT)
 
 test-node-silver test-node-code: $(CODE_GIT) $(CODE_GIT).licenses
+
+$(NODE_RUNTIME_BUILD)/code-sequence: userspace/code/sequence.c $(USER_LIB_A) $(USER_CRT0_OBJ) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o $@.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
+
+test-node-silver test-node-code: $(NODE_RUNTIME_BUILD)/code-sequence

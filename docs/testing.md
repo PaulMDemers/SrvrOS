@@ -785,7 +785,13 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   [M55](node-port.md#stashes-commit-history-and-file-history-m55) exercises
   stash management, restoration of partially staged files, commit history
   and file history in the same guest run.
-  Run `node --test tools/test_node_code_git.mjs` for host Git coverage.
+  [M56–M58](node-port.md#branch-graph-and-commit-editing-m56) add graph
+  navigation, cherry-pick conflict resolution, revert, amend, squash and
+  authenticated HTTPS branch publication. The guest needs the current
+  VirtIO block driver for a third, read-only credential disk.
+  Run `node --test tools/test_node_code_git.mjs` for host Git coverage,
+  including rebase conflict recovery. The tests compile the sequence helper
+  with the host C compiler.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

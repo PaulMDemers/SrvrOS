@@ -50,7 +50,7 @@ export function view (ui) {
   if (ui.git && !ui.review) {
     const { branch, items, index, busy, error, message, merge } = ui.git
     const rows = Math.max(1, Math.floor((h - 246) / 30))
-    const start = Math.max(0, index - rows + 1)
+    const start = Math.max(0, index - rows + 2)
     rect(0, 0, w, h, 0x0e1625)
     rect(0, 0, w, 56, 0x1c2940)
     label(22, 17, 'SOURCE CONTROL     /     ' + (branch || 'Git'), ink)
@@ -60,10 +60,29 @@ export function view (ui) {
       const { names, current, plan, target, action, index: selected } = menu
       const cols = Math.floor((w - 54) / 10)
       let hint
-      if (menu.entries) {
+      if (menu.rebase) {
+        const plan = menu.rebase
+        label(22, 75, 'INTERACTIVE REBASE     /     ' + plan.review.branch + '     onto   ' + plan.onto.slice(0, 10), gold)
+        const first = Math.max(0, plan.index - rows + 1)
+        plan.rows.slice(first, first + rows).forEach((row, i) => {
+          const y = 108 + i * 30
+          if (plan.index === first + i) rect(12, y, w - 24, 30, 0x284665)
+          text(22, y + 4, row.action, row.action === 'drop' ? red : row.action === 'squash' ? gold : teal)
+          text(132, y + 4, row.id.slice(0, 9), dim)
+          text(252, y + 4, row.subject.slice(0, cols - 24))
+        })
+        hint = plan.confirm ? 'Rewrite this branch with the displayed plan? Dropped commits will be omitted.' :
+          'Arrows  Select    K / J  Move up / down    P  Pick    S  Squash    D  Drop    Enter  Review'
+      } else if (menu.step) {
+        label(22, 82, menu.review.operation.toUpperCase() + '     /     ' + menu.step, gold)
+        text(22, 129, 'HEAD   ' + menu.review.head)
+        hint = menu.step === 'continue' ? 'Continue with the staged resolution?' :
+          'Discard current conflict resolutions and ' + menu.step + '?'
+      } else if (menu.entries) {
         const { kind, file, entries, lines, pending, page, more } = menu
         const stash = kind === 'stash'
-        const title = stash ? 'STASHES' : file ? 'FILE HISTORY     /     ' + file : 'COMMIT HISTORY'
+        const graph = kind === 'graph'
+        const title = graph ? 'BRANCH GRAPH     /     Local and origin' : stash ? 'STASHES' : file ? 'FILE HISTORY     /     ' + file : 'COMMIT HISTORY'
         const entry = entries[selected]
         label(22, 75, title.slice(0, cols - 20), gold)
         text(w - 198, 75, lines ? 'READ ONLY' : 'Page ' + (page + 1) + (more ? '   PgDn >' : ''), dim)
@@ -81,6 +100,28 @@ export function view (ui) {
           entries.slice(first, first + rows).forEach((row, i) => {
             const y = 108 + i * 30
             if (selected === first + i) rect(12, y, w - 24, 30, 0x284665)
+            if (graph) {
+              const palette = [teal, violet, gold, blue, red]
+              const x = lane => 31 + lane * 16
+              const edge = (from, to) => {
+                if (to < 0 || to > 9 || from > 9) return
+                const color = palette[to % palette.length]
+                rect(x(from), y + 15, 2, 8, color)
+                rect(x(Math.min(from, to)), y + 22, 2 + 16 * Math.abs(from - to), 2, color)
+                rect(x(to), y + 22, 2, 8, color)
+              }
+              row.before.slice(0, 10).forEach((id, lane) => {
+                rect(x(lane), y, 2, 16, palette[lane % palette.length])
+                if (id !== row.id) edge(lane, row.after.indexOf(id))
+              })
+              for (const parent of row.parents) edge(row.lane, row.after.indexOf(parent))
+              if (row.lane < 10) rect(x(row.lane) - 4, y + 10, 10, 10, palette[row.lane % palette.length])
+              text(204, y + 4, row.id.slice(0, 8), dim)
+              const refs = row.refs.slice(0, Math.min(34, cols - 46))
+              text(308, y + 4, refs, gold)
+              text(308 + (refs ? refs.length + 2 : 0) * 10, y + 4, row.subject.slice(0, cols - 31 - refs.length))
+              return
+            }
             text(22, y + 4, stash ? row.ref : row.id.slice(0, 9), teal)
             text(161, y + 4, row.date, dim)
             text(286, y + 4, row.author.slice(0, 16), violet)
@@ -88,7 +129,10 @@ export function view (ui) {
           })
           hint = stash ? 'N   Save    Enter   Preview    A   Apply    P   Pop    Delete   Drop    PgUp / PgDn   Page'
             : 'Up / Down   Select      Enter   Show patch      PgUp / PgDn   Page'
-          if (pending === 'save') hint = 'Save tracked changes   ' + menu.note.slice(-(cols - 28)) + '|'
+          if (graph) hint = 'Enter  Patch    C  Cherry-pick    R  Revert    A  Amend HEAD    I  Rebase onto selection'
+          if (pending === 'amend') hint = 'Amend HEAD with index (blank keeps message)   ' + menu.note.slice(-(cols - 50)) + '|'
+          else if (graph && pending) hint = pending + '   ' + entry.id.slice(0, 10) + '   ' + entry.subject
+          else if (pending === 'save') hint = 'Save tracked changes   ' + menu.note.slice(-(cols - 28)) + '|'
           else if (pending) hint = pending === 'drop' ? 'Permanently drop ' + entry.ref + '  ' + entry.id.slice(0, 12) + '?' :
             (pending === 'pop' ? 'Restore and remove on success' : 'Restore and keep stash') + '     ' + entry.ref + ' including staged changes?'
         }
@@ -124,21 +168,26 @@ export function view (ui) {
         label(22, 81, action.toUpperCase() + '     /     origin/' + target.branch, gold)
         text(22, 118, 'Local HEAD   ' + target.head, ink)
         for (let i = 0; i < target.url.length; i += cols) text(22, 155 + 23 * (i / cols), target.url.slice(i, i + cols), teal)
-        hint = action === 'push' ? 'Publish this commit and its history to the existing remote branch?' :
+        text(22, h - 166, target.authenticated ? 'Credential enabled for this URL' : 'Anonymous HTTPS', dim)
+        hint = action === 'authenticate' ? target.authenticated ? 'Disable credentials?' : 'Use the mounted credential for this exact URL until the panel closes?' :
+          action === 'publish' ? 'Create this remote branch and send its history? Existing branches are refused.' :
+          action === 'push' ? 'Publish this commit and its history to the existing remote branch?' :
           action === 'pull' ? 'Fast-forward the current branch and update files?' : 'Update the remote tracking branch?'
       }
       rect(0, h - 123, w, 123, panel)
       label(22, h - 111, busy ? 'Working...' : error || status, error ? red : teal)
       text(22, h - 75, hint)
-      label(22, h - 38, (target || menu.pending || menu.merge || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
+      label(22, h - 38, (target || menu.step || menu.rebase?.confirm || menu.pending || menu.merge || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
       return commands.join('\n') + '\nP\n'
     }
-    label(22, 75, 'INDEX', dim)
-    label(122, 75, 'WORKTREE', dim)
-    label(256, 75, 'PATH', dim)
-    if (!items.length && !busy && !error) label(22, 123, 'Working tree clean', teal)
-    items.slice(start, start + rows).forEach(({ path, code, conflict }, i) => {
-      const y = 108 + i * 30
+    label(22, 69, ui.git.operation ? ui.git.operation.toUpperCase() + '     X  Continue     Z  Skip     A  Abort' :
+      'G  Branch graph      K  Credentials ' + (ui.git.client.authUrl ? '(on)' : '(off)') + '      O  Publish new branch', teal)
+    label(22, 100, 'INDEX', dim)
+    label(122, 100, 'WORKTREE', dim)
+    label(256, 100, 'PATH', dim)
+    if (!items.length && !busy && !error) label(22, 145, 'Working tree clean', teal)
+    items.slice(start, start + rows - 1).forEach(({ path, code, conflict }, i) => {
+      const y = 135 + i * 30
       if (index === i + start) rect(12, y, w - 24, 30, 0x284665)
       if (conflict) label(22, y + 5, 'CONFLICT    Enter', red)
       else {

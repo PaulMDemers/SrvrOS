@@ -265,3 +265,118 @@ test('history pages stay on the original tip when a new commit arrives', async t
     assert(!second.more)
   }
 })
+
+test('graph shows both sides, cherry-pick resolves, revert and amend preserve working edits', async t => {
+  const { root, git, run, write } = fixture(t)
+  write('price', 'base\n')
+  write('notes', 'original\n')
+  run('add', '.')
+  run('commit', '-m', 'base')
+  await git.branch('create', 'topic')
+  write('price', 'incoming\n')
+  run('commit', '-am', 'incoming')
+  await git.branch('switch', 'main')
+  write('price', 'local\n')
+  run('commit', '-am', 'local')
+  const graph = await git.graph()
+  const incoming = graph.entries.find(row => row.refs === 'topic')
+  assert.equal(incoming.subject, 'incoming')
+  assert(graph.entries.some(row => row.refs.includes('HEAD -> main')))
+  const review = await git.reviewState()
+  assert.equal(await git.replay(review, 'cherry-pick', incoming), 'cherry-pick conflicted')
+  assert.equal(git.operation(), 'cherry-pick')
+  await assert.rejects(git.replay(await git.reviewState(), 'continue'), /Stage/)
+  write('price', 'incoming\n')
+  run('add', 'price')
+  await git.replay(await git.reviewState(), 'continue')
+  const tip = (await git.graph()).entries.find(row => row.refs.includes('HEAD'))
+  await git.replay(await git.reviewState(), 'revert', tip)
+  const revert = (await git.graph()).entries.find(row => row.refs.includes('HEAD'))
+  write('notes', 'unsaved on disk')
+  await git.replay(await git.reviewState(), 'amend', revert, 'restore')
+  assert.equal(run('show', '-s', '--format=%s'), 'restore')
+  assert.equal(run('show', 'HEAD:notes'), 'original')
+  assert.equal(run('show', 'HEAD:price'), 'local')
+  assert.equal(readFileSync(join(root, 'notes'), 'utf8'), 'unsaved on disk')
+  await assert.rejects(git.replay(review, 'amend', revert), /changed/)
+})
+
+function rebaseFixture (t) {
+  const fixtureData = fixture(t)
+  const { root, run, write } = fixtureData
+  const bin = join(root, '.git')
+  execFileSync('cc', ['userspace/code/sequence.c', '-o', join(bin, 'sequence')])
+  const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  execFileSync('ln', ['-s', gitPath, join(bin, 'git')])
+  write('a', 'base')
+  run('add', 'a')
+  run('commit', '-m', 'start')
+  return { ...fixtureData, git: new Git(root, join(bin, 'git')), base: run('rev-parse', 'HEAD') }
+}
+
+test('interactive rebase reorders, squashes and drops only the selected revisions', async t => {
+  const { git, run, write, base } = rebaseFixture(t)
+  for (const file of ['one', 'two', 'three']) {
+    write(file, file)
+    run('add', file)
+    run('commit', '-m', file)
+  }
+  const plan = await git.rebasePlan(base)
+  plan.rows[0].action = 'squash'
+  await assert.rejects(git.rebase(plan), /pick/)
+  plan.rows.reverse()
+  plan.rows[0].action = 'pick'
+  plan.rows[1].action = 'squash'
+  plan.rows[2].action = 'drop'
+  assert.equal(await git.rebase(plan), 'rebase complete')
+  assert.equal(run('rev-list', '--count', 'HEAD'), '2')
+  assert.equal(run('ls-files'), 'a\nthree\ntwo')
+  assert.match(run('show', '-s', '--format=%B'), /three[\s\S]+two/)
+  await assert.rejects(git.rebase(plan), /changed/)
+})
+
+test('interactive rebase can abort and continue a real conflict', async t => {
+  const { git, run, write } = rebaseFixture(t)
+  run('checkout', '-b', 'upstream')
+  write('a', 'upstream')
+  run('commit', '-am', 'upstream')
+  const onto = run('rev-parse', 'HEAD')
+  run('checkout', 'main')
+  write('a', 'local')
+  run('commit', '-am', 'local')
+  const plan = await git.rebasePlan(onto)
+  assert.equal(await git.rebase(plan), 'rebase conflicted')
+  await git.replay(await git.reviewState(), 'abort')
+  assert.equal(run('rev-parse', 'HEAD'), plan.review.head)
+  assert.equal(await git.rebase(plan), 'rebase conflicted')
+  write('a', 'resolved')
+  run('add', 'a')
+  await git.replay(await git.reviewState(), 'continue')
+  assert.equal(run('show', 'HEAD:a'), 'resolved')
+  assert.equal(run('rev-parse', 'HEAD^'), onto)
+  assert.equal(git.operation(), undefined)
+})
+
+test('publication is create-only and credentials stay scoped to the reviewed URL', async t => {
+  const { git, write, run } = fixture(t)
+  write('a', 'a')
+  run('add', '.')
+  run('commit', '-m', 'initial')
+  const url = 'https://example.invalid/shop.git'
+  run('config', 'remote.origin.url', url)
+  const anonymous = await git.destination()
+  git.authUrl = url
+  await assert.rejects(git.remote('publish', anonymous), /changed/)
+  const target = await git.destination()
+  const execute = git.execute.bind(git)
+  git.execute = (env, ...args) => args[0] === 'push' ? { env, args } : execute(env, ...args)
+  assert.deepEqual(await git.remote('publish', target), {
+    env: { SRVR_GIT_CREDENTIAL_FILE: '/auth/sdk/remote' },
+    args: ['push', '--create-only', 'origin', 'main']
+  })
+  run('config', 'remote.origin.url', 'https://example.invalid/other.git')
+  await assert.rejects(git.remote('push', target), /changed/)
+  assert.deepEqual((await git.remote('push', await git.destination())).env, {})
+  run('config', 'remote.origin.url', 'https://user@example.invalid/shop.git')
+  await assert.rejects(git.destination(), /plain HTTPS/)
+})

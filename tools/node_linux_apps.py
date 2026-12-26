@@ -129,6 +129,7 @@ def guest(args, disk, *, entropy=True, memory="768M", crash=False, virtio_disk=F
         if workspace is not None:
             cmd += ["-drive", f"if=none,id=work,file={workspace},format=raw",
                     "-device", "virtio-blk-pci,drive=work,disable-legacy=on"]
+        cmd += getattr(args, "credential_devices", [])
         if args.kvm:
             cmd += ["-accel", "kvm", "-cpu", "host,-rdrand"]
         else:

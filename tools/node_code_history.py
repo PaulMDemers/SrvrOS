@@ -1,5 +1,7 @@
 """Create a disposable conflicted repository, drive Silver and verify guest commits with Linux Git."""
+from contextlib import nullcontext
 from http.client import HTTPConnection
+from devkit.git_credentials import credential_device, record
 from pathlib import Path
 import json
 import os
@@ -9,7 +11,7 @@ import time
 
 from node_code_server import SHOP, ENTRIES
 from node_linux_apps import App, LOCAL, expose_port
-from node_react import mounted
+from node_react import mounted, monitor
 from node_runtime_smoke import read_for
 
 PRICE = 'packages/pricing/src/price.ts'
@@ -70,7 +72,7 @@ def exercise(app, qmp, captures, port, remote):
             lines = app.data[start:].decode(errors='replace')
             if expected in lines:
                 print(lines.strip(), flush=True)
-                return
+                return lines
             if 'Git error ' in lines.rpartition('\n')[0] or 'Code window closed' in lines:
                 break
         raise RuntimeError(f'expected {expected!r}: {app.data[-1400:]!r}')
@@ -180,6 +182,8 @@ def exercise(app, qmp, captures, port, remote):
     key('down')
     action('delete', 'Git confirm delete topic')
     action('ret', 'Git delete topic')
+    action('k', 'Git confirm authenticate')
+    action('ret', 'Git credential enabled')
     action('p', 'Git confirm push')
     shot('git-push')
     action('ret', 'Git push origin/main')
@@ -191,6 +195,57 @@ def exercise(app, qmp, captures, port, remote):
     action('ret', 'Git fetch origin/main')
     action('l', 'Git confirm pull')
     action('ret', 'Git pull origin/main')
+    def graph(subject=None):
+        output = action('g', ' Git graph ')
+        rows = json.loads(output.split('Git graph rows ')[-1].splitlines()[0])
+        index = next(i for i, (title, refs) in enumerate(rows)
+                     if (title == subject if subject else 'HEAD -> release' in refs))
+        for i in range(index):
+            action('down', 'Git selected ' + rows[i + 1][0][:20])
+
+    action('b', 'Git branches main')
+    action('n', 'Git new branch')
+    for ch in 'release':
+        key(ch)
+    action('ret', 'Git create release')
+    graph('merge discount')
+    shot('git-graph')
+    action('i', 'Git rebase plan 3')
+    action('down', 'Git plan pick adjust shipping')
+    action('s', 'Git plan squash adjust shipping')
+    shot('git-rebase')
+    action('ret', 'Git confirm rebase')
+    action('ret', 'Git rebase complete', 180)
+    graph('pricing')
+    action('c', 'Git confirm cherry-pick pricing')
+    action('ret', 'Git cherry-pick conflicted')
+    action('ret', 'Git conflicts 1')
+    shot('git-pick-conflict')
+    action('2', 'Conflict 1 chose theirs')
+    action('ret', 'Merged price.ts')
+    action('ctrl-s', 'Saved')
+    action('ctrl-shift-g', 'Git status release 1')
+    action('s', 'Git staged ' + PRICE)
+    action('x', 'Git confirm continue')
+    action('ret', 'Git cherry-pick complete')
+    graph()
+    action('r', 'Git confirm revert')
+    action('ret', 'Git revert complete')
+    graph()
+    action('a', 'Git confirm amend')
+    for length, ch in enumerate('restore pricing', 1):
+        action('spc' if ch == ' ' else ch, 'Git message length ' + str(length))
+    action('ret', 'Git commit complete')
+    action('k', 'Git confirm authenticate')
+    action('ret', 'Git credential enabled')
+    action('o', 'Git confirm publish')
+    shot('git-publish')
+    action('ret', 'Git publish origin/release', 180)
+    action('k', 'Git confirm authenticate')
+    action('ret', 'Git credential disabled')
+    action('b', 'Git branches release')
+    key('up')
+    action('ret', 'Git switch main')
     shot('git-clean')
     key('esc')
     action('f6', 'Code order.ts 1 Checked')
@@ -223,7 +278,20 @@ def run(args, tmp, volume, image, captures, finish_editor, remote):
         (tmp / 'node-test').write_text('trace fixture variables')
         disk('write node-test /code/node-test')
     try:
-        with mounted(args, tmp, image, volume, memory='1152M') as (serial, qmp):
+        if remote:
+            remote.private = True
+            device = credential_device(record(remote.url, 'guest', remote.password))
+        elif args.git_credential:
+            with args.git_credential.open('rb') as source:
+                data = source.read(2048)
+            if not 0 < len(data) < 2048:
+                raise ValueError('invalid credential record size')
+            device = credential_device(data)
+        else:
+            device = nullcontext([])
+        with device as args.credential_devices, mounted(args, tmp, image, volume, memory='1152M') as (serial, qmp):
+            if args.credential_devices:
+                monitor(serial, 'mount exfat virtio2 /auth', b'type=exfat mode=ro')
             if not args.reopen:
                 App(serial, '-C /vol/shop install --offline --no-audit --no-fund --ignore-scripts',
                     program='npm').finish(0, timeout=300)
@@ -268,4 +336,14 @@ def run(args, tmp, volume, image, captures, finish_editor, remote):
             git(root, 'show', 'HEAD^:' + SHIP).stdout != (tmp / 'shop' / SHIP).read_bytes() or
             (root / SHIP).read_bytes() != (tmp / 'shop' / SHIP).read_bytes().replace(b'weight * 3', b'weight * 4')):
         raise RuntimeError('incorrect staged contents')
+    release = remote.git('rev-parse', 'release')
+    if git(root, 'rev-parse', 'release', 'origin/release').stdout.decode().splitlines() != [release, release]:
+        raise RuntimeError('published branch mismatch')
+    if (remote.git('rev-parse', 'release^{tree}') != remote.git('rev-parse', 'main^{tree}') or
+            remote.git('rev-parse', 'release~4') != remote.git('rev-parse', 'main~3') or
+            remote.git('log', '-1', '--format=%s', 'release') != 'restore pricing' or
+            remote.git('show', 'release^:' + PRICE) != (tmp / 'shop' / PRICE).read_text().strip() or
+            remote.git('rev-parse', 'release~3^{tree}') != remote.git('rev-parse', 'main~1^{tree}')):
+        raise RuntimeError('wrong rebase, cherry-pick or amended revert')
+    print('Verified private branch, squash, resolved cherry-pick and amended revert')
     print('Linux Git fsck, merge parents, partial commits, branch cleanup, HTTPS refs and clean worktree passed')

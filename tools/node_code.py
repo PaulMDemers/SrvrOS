@@ -53,6 +53,7 @@ def stage(args, tmp, volume, image, remote=None):
         bundle = tmp / 'roots.pem'
         bundle.write_text(pem)
         files['git-ca.pem'] = bundle
+    files['sequence'] = args.build / 'code-sequence'
     files['git'] = args.build / 'code-git'
     files['git.licenses'] = args.build / 'code-git.licenses'
     for name in ['code.mjs', 'view.mjs', 'language.mjs', 'dev.mjs', 'project.mjs', 'tools.mjs', 'debug.mjs', 'node-session.mjs', 'external.mjs', 'merge.mjs', 'git.mjs']:
@@ -80,6 +81,7 @@ def stage(args, tmp, volume, image, remote=None):
         shutil.copyfile(source, tmp / name)
         commands.append(f'write {name} /code/{name}')
     commands.append('set_inode_field /code/pty mode 0100755')
+    commands.append('set_inode_field /code/sequence mode 0100755')
     commands.append('set_inode_field /code/git mode 0100755')
     commands.append('set_inode_field /code/screen mode 0100755')
     subprocess.run(['debugfs', '-w', '-f', '-', volume.resolve()], cwd=tmp,
@@ -405,6 +407,7 @@ if __name__ == '__main__':
     parser.add_argument('--node-inspector', help='explicit WebSocket URL for interactive Ctrl H attach')
     parser.add_argument('--remote-map-base', help='trusted HTTP(S) base mirroring sourcemaps under remote-root')
     parser.add_argument('--remote-root', help='absolute package directory on the remote Node host')
+    parser.add_argument('--git-credential', type=Path, help='private exact-origin credential record for an interactive Git session')
     parser.add_argument('--git', action='store_true', help='exercise Git staging and merge commits in Silver')
     parser.add_argument('--node-debug', action='store_true', help='debug Node services, workers and a remote report in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
@@ -427,6 +430,8 @@ if __name__ == '__main__':
         parser.error('use --node-inspector and --remote-root together with --interactive --silver')
     if options.node_inspector and options.debug:
         parser.error('choose either Node or browser attachment for this session')
+    if options.git_credential and not (options.git and options.interactive):
+        parser.error('--git-credential requires --git --interactive')
     if options.git and (not options.silver or options.node_debug or options.debug or options.web or options.compact):
         parser.error('--git requires full --silver and runs separately from other suites')
     if options.node_debug and (not options.silver or options.debug or options.web or options.compact):

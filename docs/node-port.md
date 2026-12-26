@@ -4004,8 +4004,8 @@ M52 works at file granularity. Renames appear as deletion and addition.
 Review supports regular UTF-8 text with both sides present, including add/add,
 within the 2 MiB editor and command output limits. Resolve delete/modify,
 binary and custom merge cases separately. Use a standard repository with a
-`.git` directory. Panel commits disable hooks and signing. Remote operations
-and starting a merge are outside the panel.
+`.git` directory. Panel commits disable hooks and signing. See M53–M58 for remotes,
+branch operations and additional history controls.
 
 Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` on Linux with
 Git installed. Optionally add `--from-workspace PATH` for a private copy of
@@ -4046,7 +4046,8 @@ URL, branch and local commit before pressing Enter. The panel rechecks all
 three and uses the SrvrPorts native Smart HTTPS client. It supports anonymous
 HTTPS access and the same branch name on both sides. Push requires an existing
 remote branch with a compatible history and a server allowing writes.
-The panel does not forward credentials, force updates or retry pushes.
+M58 adds optional authentication and branch publication. The panel never
+forces updates or retries pushes.
 Interactive disks use the pinned Node public roots in `/vol/code/git-ca.pem`.
 For a private CA, install the appropriate trusted PEM bundle there.
 
@@ -4112,6 +4113,78 @@ history walks from the pinned tip to follow renames. The Silver `--git`
 test previews a TypeScript revision and a named stash, applies and drops it,
 then saves and pops a partially staged JavaScript edit. It verifies separate
 commits for both hunks and an empty stash list after the application checks.
+
+## Branch graph and commit editing (M56)
+
+Press **Ctrl Shift G**, then **G** for the graph of local and remote-tracking
+branches. The graph shows up to 200 commits in topological order, draws up to
+ten lanes and labels branch tips and HEAD. Up and Down select a commit.
+Enter opens its read-only patch. Esc returns to the previous view.
+
+| Key in graph | Operation |
+| --- | --- |
+| C | Cherry-pick a non-merge commit onto the current branch |
+| R | Revert a non-merge commit with a new commit |
+| A | Amend HEAD with the current index. Leave the message blank to keep it |
+| I | Plan an interactive rebase onto the selected commit |
+
+Confirm with Enter. Git preserves unstaged edits during amend. Save editor
+buffers first. Cherry-pick, revert and rebase require clean tracked files.
+Srvr Code rechecks HEAD, branch and staged entries before applying the review.
+Amending or rebasing rewrites history. Use a private branch for these actions.
+
+## Interactive rebase and conflict recovery (M57)
+
+Select the target in the graph and press **I**. To rewrite recent history
+on the same branch, select the parent of the oldest commit to change.
+The plan starts at the merge base and lists commits oldest first. It supports
+one to 50 linear commits. Choose a shorter range if it spans a merge.
+
+- Up and Down select a row. K and J move it earlier or later.
+- P picks, S squashes into the previous retained commit and D drops.
+  The first retained commit must be a pick. Squashes combine messages.
+- Enter reviews the plan and Enter again runs the native interactive rebase.
+  Esc backs out. The compiled sequence editor supplies only the reviewed
+  action names and full commit IDs to Git.
+
+When a replay stops, open each conflicted path, review the Git stages,
+save and stage the resolution. During rebase, ours is the destination
+with already replayed changes and theirs is the commit being replayed.
+In Source Control press **X** to continue, **Z** to skip the current commit
+or **A** to abort. Confirm the action with Enter. Skip and abort can discard
+conflict resolutions. Git keeps operation state in the repository.
+
+## Authenticated HTTPS and branch publication (M58)
+
+**K** in Source Control confirms or disables use of the mounted credential
+for the displayed HTTPS origin. Closing Source Control also disables it.
+**O** publishes the current branch under the same name. Publication sends
+the reachable history and requires a missing remote branch. The server
+must accept creation with a zero old object ID. An existing branch is
+refused, including a concurrent creation. Use **P** for a subsequent
+fast-forward push. The client updates the remote-tracking ref. The transport
+uses SHA-1 repositories and retains the native 16 MiB push request limit.
+There is no force push, automatic retry or automatic upstream configuration.
+
+Use a trusted guest and workspace. For an interactive Linux launch add
+`--git-credential PATH` to `--silver --git --interactive --workspace PATH`
+using separate paths for the credential and disk. The private host file
+uses the [Git HTTPS record](git-https.md) with the exact origin URL,
+username and token on separate newline-terminated lines. Keep it outside
+the project. Supply only its path to the launcher. The launcher mounts a
+read-only memory-backed volume at `/auth` for the VM lifetime. Other guest
+processes can read that mount. The panel toggle controls Git's use of the
+record and does not unmount it. The native client checks the exact URL
+before authenticating. No token is stored in project configuration.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` with the updated
+kernel. The app, project and optional credential use three VirtIO disks.
+The suite uses a private loopback Git server, a disposable CA and a generated
+credential. It squashes two shipping commits on release, resolves a conflicting
+cherry-pick, reverts and amends, then publishes release. Linux Git verifies
+the remote trees and parent chains. The order and dispatch applications run
+on main after returning from release. Screenshots are in
+`build/node-linux/silver-captures/git-*.png`.
 
 ## Historical runtime notes
 

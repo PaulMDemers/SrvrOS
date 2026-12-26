@@ -647,21 +647,35 @@ async function historyKey (panel, usage, char) {
     if (usage === 79 || usage === 80) menu.offset = Math.max(0, menu.offset + (usage === 79 ? 8 : -8))
     return
   }
-  if (menu.pending) {
-    if (usage !== 40) {
-      if (menu.pending === 'save') {
-        if (usage === 42) menu.note = menu.note.slice(0, -1)
-        else if (char && menu.note.length < 120) menu.note += char
-      }
-      return
+  if (menu.kind === 'graph' && !menu.pending && usage !== 40 && entry) {
+    if (usage === 12) {
+      panel.menu = { rebase: await client.rebasePlan(entry.id) }
+      return 'Git rebase plan ' + panel.menu.rebase.rows.length
     }
+    const action = { 6: 'cherry-pick', 21: 'revert', 4: 'amend' }[usage]
+    if (action) {
+      menu.review = await client.reviewState()
+      if (menu.review.operation) throw new Error('Complete or abort the current operation first')
+      if (action === 'amend' && menu.review.head !== entry.id) throw new Error('Select HEAD to amend')
+      menu.pending = action
+      menu.note = ''
+      return 'Git confirm ' + action + ' ' + entry.subject
+    }
+  }
+  if (menu.pending) {
+    if (usage !== 40) return
     if (menu.pending !== 'drop') checkGitBuffers(client)
     panel.menu = null
+    if (menu.kind === 'graph') {
+      const result = await client.replay(menu.review, menu.pending, entry, menu.note)
+      return 'Git ' + result
+    }
     const result = await client.stash(menu.pending, entry, menu.note)
     return 'Git stash ' + result
   }
   if (usage === 81 || usage === 82) {
     menu.index = Math.max(0, Math.min(menu.entries.length - 1, menu.index + (usage === 81 ? 1 : -1)))
+    if (menu.kind === 'graph') return 'Git selected ' + menu.entries[menu.index].subject
   } else if ((usage === 75 && menu.page) || (usage === 78 && menu.more)) {
     panel.menu = await client.history(menu.kind, menu.file, menu.page + (usage === 78 ? 1 : -1), menu.anchor)
   } else if (usage === 40 && entry) {
@@ -678,10 +692,41 @@ async function historyKey (panel, usage, char) {
   }
 }
 
+function editRebase (plan, usage) {
+  const { rows, index } = plan
+  const direction = [82, 14].includes(usage) ? -1 : 1
+  const next = Math.max(0, Math.min(rows.length - 1, index + direction))
+  if (usage === 13 || usage === 14) {
+    const row = rows[index]
+    rows[index] = rows[next]
+    rows[next] = row
+    plan.index = next
+  } else if (usage === 81 || usage === 82) plan.index = next
+  else if (usage === 40) plan.confirm = true
+  else {
+    const action = { 19: 'pick', 22: 'squash', 7: 'drop' }[usage]
+    if (action) rows[index].action = action
+  }
+  return plan.confirm ? 'Git confirm rebase' : 'Git plan ' + rows[plan.index].action + ' ' + rows[plan.index].subject
+}
+
 async function gitOperation (panel, usage, item, path, char) {
   const { client, menu } = panel
-  const action = { 9: 'fetch', 15: 'pull', 19: 'push' }[usage]
+  const action = { 9: 'fetch', 15: 'pull', 19: 'push', 18: 'publish', 14: 'authenticate' }[usage]
   if (!menu) {
+    if (usage === 10) {
+      panel.menu = await client.graph()
+      if (trace && existsSync(join(import.meta.dirname, 'node-test'))) console.error('Git graph rows', JSON.stringify(panel.menu.entries.map(row => [row.subject, row.refs])))
+      return 'Git graph ' + panel.menu.entries.length
+    }
+    if (panel.operation && [4, 27, 29].includes(usage)) {
+      const step = { 4: 'abort', 27: 'continue', 29: 'skip' }[usage]
+      const review = await client.reviewState()
+      if (review.operation !== panel.operation) throw new Error('Operation changed. Refresh first')
+      panel.menu = { step, review }
+      return 'Git confirm ' + step
+    }
+    if (usage === 27 || usage === 29) return
     const kind = { 23: 'stash', 25: 'commits', 28: 'file' }[usage]
     if (kind) {
       panel.menu = await client.history(kind, kind === 'file' ? relative(client.root, ui.active.path) : undefined)
@@ -711,7 +756,11 @@ async function gitOperation (panel, usage, item, path, char) {
     return 'Git confirm ' + action
   }
   let result
-  if (menu.entries) {
+  if (menu.step || menu.rebase) {
+    checkGitBuffers(client)
+    panel.menu = null
+    result = 'Git ' + (menu.step ? await client.replay(menu.review, menu.step) : await client.rebase(menu.rebase))
+  } else if (menu.entries) {
     result = await historyKey(panel, usage, char)
     if (panel.menu) return result
   } else if (menu.merge) {
@@ -730,7 +779,8 @@ async function gitOperation (panel, usage, item, path, char) {
     if (menu.action === 'pull') checkGitBuffers(client)
     panel.menu = null
     await client.remote(menu.action, menu.target)
-    result = 'Git ' + menu.action + ' origin/' + menu.target.branch
+    result = menu.action === 'authenticate' ? 'Git credential ' + (client.authUrl ? 'enabled' : 'disabled')
+      : 'Git ' + menu.action + ' origin/' + menu.target.branch
   } else {
     if (usage === 17) {
       menu.name = ''
@@ -769,7 +819,8 @@ async function gitKey (usage, char) {
     usage = 21
   } else if (usage === 41 || usage === 10 && !char) {
     panel.error = ''
-    if (panel.menu?.lines) delete panel.menu.lines
+    if (panel.menu?.rebase?.confirm) panel.menu.rebase.confirm = false
+    else if (panel.menu?.lines) delete panel.menu.lines
     else if (panel.menu?.pending) delete panel.menu.pending
     else if (panel.menu) panel.menu = null
     else if (panel.message !== undefined) delete panel.message
@@ -786,12 +837,18 @@ async function gitKey (usage, char) {
     return paint()
   }
   const menu = panel.menu
+  if ((menu?.pending === 'amend' || menu?.pending === 'save') && usage !== 40) {
+    if (usage === 42) menu.note = menu.note.slice(0, -1)
+    else if (char && menu.note.length < 120) menu.note += char
+    return paint('Git message length ' + menu.note.length)
+  }
   if (menu?.name !== undefined && usage !== 40) {
     if (usage === 42) menu.name = menu.name.slice(0, -1)
     else if (char && menu.name.length < 120) menu.name += char
     return paint()
   }
-  if (menu && (menu.target || menu.remove || menu.merge) && usage !== 40) return
+  if (menu?.rebase && !menu.rebase.confirm) return paint(editRebase(menu.rebase, usage))
+  if (menu && (menu.step || menu.rebase || menu.target || menu.remove || menu.merge) && usage !== 40) return
   if (menu && !menu.entries && [81, 82].includes(usage)) {
     const count = menu.names?.length ?? menu.plan.hunks.length
     if (count) menu.index = (menu.index + count + (usage === 81 ? 1 : -1)) % count
@@ -817,10 +874,11 @@ async function gitKey (usage, char) {
       const id = await client.commit(panel.message, panel.snapshot)
       delete panel.message
       status = 'Git committed ' + id
-    } else if (menu || [4, 5, 9, 11, 13, 15, 19, 23, 25, 28].includes(usage)) {
+    } else if (menu || [4, 5, 9, 10, 11, 13, 14, 15, 18, 19, 23, 25, 27, 28, 29].includes(usage)) {
       status = await gitOperation(panel, usage, item, path, char)
       if (panel.menu) return
     } else if (usage === 6) {
+      if (panel.operation) throw new Error('Use X to continue the active Git operation')
       if (items.some(row => row.conflict)) throw new Error('Resolve and stage conflicts before committing')
       if (!panel.merge && !items.some(row => row.staged)) throw new Error('Stage changes first')
       if (!panel.snapshot) throw new Error('Refresh Git status before committing')
@@ -871,7 +929,7 @@ async function gitKey (usage, char) {
     const state = await client.status()
     if (state.merge || state.items.some(row => row.staged)) panel.snapshot = await client.snapshot()
     Object.assign(panel, state)
-    const focus = menu?.merge && state.items.some(row => row.conflict)
+    const focus = (menu?.merge || state.operation) && state.items.some(row => row.conflict)
       ? state.items.findIndex(row => row.conflict)
       : state.items.findIndex(row => join(client.root, row.path) === (path || ui.active.path))
     panel.index = focus >= 0 ? focus : Math.max(0, Math.min(index, state.items.length - 1))
