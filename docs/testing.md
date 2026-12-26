@@ -341,6 +341,39 @@ lifecycle harness uses compositor PID registration/retirement and post-session
 process snapshots rather than requiring every client's log line to be intact.
 All these tests use disposable filesystem copies and do not deploy to hardware.
 
+## Supervised shared interrupts
+
+Run `make test-vtd-watch-q35` for the disposable VT-d watch suite.
+To repeat only the shared INTx cases with its diagnostic kernel, run
+
+```sh
+python3 -B tools/test_vtd_watch_q35.py qemu-system-x86_64 build/vtd-watch/srvros.elf \
+    level level-service level-held level-clean level-lost level-silent level-no-eoi
+```
+
+Q35 routes INTA from slots 6, 10 and 14 to GSI 22. Slot 6 is the
+watched DMA requester with INTx disabled. Slots 10 and 14 can raise
+interrupts independently with bus mastering disabled. The harness checks
+the PCI fence, I/O APIC route, local APIC vector 43, VT-d trace and CPU1
+receipt. Run these cases serially.
+
+| Case | Required observation |
+| --- | --- |
+| `level` | Both sources coalesce into one pending interrupt across DMA denial. |
+| `level-service` | CPU1 denies the write while CPU0 is in the handler, before either device acknowledges. |
+| `level-held` | One source stays asserted through EOI and triggers a second delivery. |
+| `level-clean` | A clean DMA shutdown leaves both interrupt owners pinned through EOI and completion. |
+| `level-lost` | A lost invalidation reply retains the quarantine without retry. CPU0 can still service the peers. |
+| `level-silent` | CPU0 halts before dispatch with the line asserted and the vector pending. |
+| `level-no-eoi` | CPU0 halts after clearing both devices. The line is low but the vector is still in service. |
+
+In both halt cases QMP must confirm the CPU0 halt site, disabled interrupts,
+local APIC state and I/O APIC remote IRR twice after CPU1 reports the DMA
+fault and unchanged destination. The host then ends the VM. In returning
+cases both sources must work individually after the shared delivery.
+These are emulated routes. Physical GSI 18 on the Mac requires separate
+evidence of the active owner and its handler.
+
 ## Console and kernel regression checks
 
 The new desktop foundation has an opt-in native study and separate regression

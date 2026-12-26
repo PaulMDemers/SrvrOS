@@ -10,6 +10,51 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Shared level delivery in Q35 · 26 December 2026
+
+Start at `e5513cce2` on #681 with main `df3c86d9c` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can a shared
+level interrupt remain pending across CPU1's DMA cutoff and complete
+through the CPU0 dispatcher? Exercise the private VT-d watch guest,
+I/O APIC holds and observed IRQ handlers. Use two real emulated INTx
+sources on the same input. Require remote IRR, source acknowledgements,
+EOI and later peer service. Stop on unexpected delivery, any route change
+or incomplete evidence. Keep the installed Mac pair unchanged.
+
+The [shared interrupt cases](../testing.md#supervised-shared-interrupts)
+use Q35 GSI 22 and vector 43. Adding two EDU peers moved the original
+BAR pair. The first run stopped at the address check. The guest now
+checks both pairs against the four-device layout and retains the old
+addresses for the other fixtures. Only the two new peers enable INTx.
+They cannot bus master. The supervised requester stays polled.
+
+With CPU0 interrupts disabled, simultaneous requests produced one
+pending vector. CPU1 revoked the DMA mapping and saw the denied write
+with the destination intact. A separate run requested revocation inside
+the handler before either source cleared. Leaving one device asserted
+through the first EOI caused a second delivery. Each peer then worked
+alone. Normal closure released the joined holds only after both completion
+callbacks. A lost invalidation reply retained the quarantine.
+
+QMP sampled two CPU0 stalls after CPU1 reported denial. Before dispatch
+the line was high and vector 43 was pending. After both device clears
+but before EOI the line was low and the vector remained in service.
+Remote IRR stayed set in both cases. CPU1 did not acknowledge either
+device or release the route. The host ended each stalled guest.
+
+All 19 watch guests passed, including the seven shared cases. The
+verifier rejected 15 altered trace and halt samples in a separate
+replay check. Eight single-CPU Q35 regressions, 73 Pro receive cases
+and 356 Pro Python tests passed. The ordinary kernel and single-CPU
+guest had no supervisor entry, MP request or watch halt sites.
+
+**Native status.** The Mac's shared GSI 18 still needs a verified SMBus
+owner, handler and live route. Keep BCM4360 INTx disabled. Next exercise
+generic timeout and recovery with a pending peer, preserving its service
+through teardown. Firmware release, remapper ownership and independent
+recovery if the supervisor also stalls remain open. No Mac boot, install,
+SMC write or card DMA was performed.
+
 ### Supervised interrupts · 26 December 2026
 
 Start at `3a429e343` on #681, main `df3c86d9c` reviewed. Matched UI

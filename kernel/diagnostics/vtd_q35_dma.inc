@@ -323,7 +323,7 @@ static void setup_endpoint(unsigned n) {
     p->n=n;
     const uint64_t va=0xffffc00522100000ull+n*PAGE;
     uint64_t frame;
-    CHECK((d->bar[0]&0xffefffff)==0x81000000 && edu[0]->bar[0]!=edu[1]->bar[0]);
+    CHECK((d->bar[0]&0xffefffff)==(level_test?0x81200000:0x81000000) && edu[0]->bar[0]!=edu[1]->bar[0]);
     CHECK(!vmm_virt_to_phys(va,&frame) && vmm_map_page(va,d->bar[0],
           VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE));
     p->bar=(volatile uint32_t *)va;
@@ -432,6 +432,7 @@ static void run_domains(void) {
     for (unsigned i=0;i<pci_device_count();i++) {
         const struct pci_device *d=pci_device_at(i);
         uint16_t cmd=d==edu[0] || d==edu[1] || (storage && (d==controller[0] || d==controller[1])) ? 0x402 : 0x403;
+        if (level_test && (d==level_pci[0] || d==level_pci[1])) cmd=0x402;
         pci_write_config16(d,4,cmd);
         CHECK(pci_read_config16(d,4)==cmd);
     }

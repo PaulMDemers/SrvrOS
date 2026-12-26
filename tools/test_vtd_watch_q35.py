@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+import vtd_q35_level as level
 from desktop_foundation_smoke import QMP
 from test_vtd_kernel_q35 import prepare
 from vtd_q35_supervisor import ordered, require
@@ -14,10 +15,11 @@ from vtd_q35_trace import addresses, descriptors, enable, msi, pci, reg
 
 
 CASES = ("silent", "late", "lost", "clean", "missing", "fault", "trap-live", "trap-tail",
-         "msi", "msi-stop", "msi-lost", "msi-silent")
+         "msi", "msi-stop", "msi-lost", "msi-silent") + level.CASES
+HALTED = ("silent", "msi-silent") + level.HALTED
 
 
-def observe_stall(process, folder, kernel):
+def observe_stall(process, folder, kernel, case):
     # CPU0 never sends a message from the test site. Inspect its state
     # externally after CPU1 has seen the denied DMA and checked memory.
     ap = folder/"ap"
@@ -26,14 +28,19 @@ def observe_stall(process, folder, kernel):
         require(process.poll() is None and time.monotonic() < end, "no CPU1 result")
         time.sleep(.02)
     symbols = subprocess.check_output(["nm", kernel], text=True)
-    site, = re.findall(r"^([0-9a-f]+) T watched_cpu0_halted$", symbols, re.M)
+    label = "watched_irq_halted" if case == "level-no-eoi" else "watched_cpu0_halted"
+    site, = re.findall(r"^([0-9a-f]+) T "+label+"$", symbols, re.M)
     qmp = QMP(folder/"qmp")
     try:
         for _ in range(2):
             regs = qmp.call("human-monitor-command", {"command-line": "info registers", "cpu-index": 0})
             flags = re.search(r"RFL=([0-9a-f]+)", regs)
             require("HLT=1" in regs and "RIP="+site in regs and flags and not int(flags[1], 16)&512,
-                    "CPU0 not halted with IRQs off at the submission site: "+regs[:650])
+                    "CPU0 not halted with IRQs off at "+label+": "+regs[:650])
+            if case in level.HALTED:
+                lapic = qmp.call("human-monitor-command", {"command-line": "info lapic", "cpu-index": 0})
+                pic = qmp.call("human-monitor-command", {"command-line": "info pic"})
+                level.check_halt(case, lapic, pic)
             time.sleep(.01)
         qmp.call("quit")
     finally:
@@ -52,11 +59,16 @@ def verify(case, log, ap, trace):
     # Include the cold PCI fence and both masked MSI messages, so a
     # transient bus-master grant before translation also fails the case.
     events = [pci(i, 4, 0x402 if i in (3, 4) else 0x403) for i in (0, 1, 2, 3, 4, 6, 7, 8)]
+    if case in level.CASES:
+        events = level.fence(events)
     for i in (3, 4):
         events += [pci(i, 0x44, 0xfee00010+32*(i-3)), pci(i, 0x48, 0), pci(i, 0x4c, 0)]
     events += [reg(0x20, root), reg(0x18, 0x40000000), reg(0xb8, root+4096+7), reg(0x18, 0x1000000),
               reg(0x90, root+8192), reg(0x18, 0x4000000), reg(0x88, 64), *descriptors(root, False),
               reg(0x18, 0x6000000), "vtd_ir_enable enable 1", reg(0x18, 0x86000000), "vtd_dmar_enable enable 1"]
+    if case in level.CASES:
+        events += level.setup()
+        markers.append("two INTx owners pinned on GSI 22, no peer bus mastering")
     if refused:
         markers.append("supervisor unavailable, both masters off")
     else:
@@ -75,8 +87,12 @@ def verify(case, log, ap, trace):
         if watched_msi:
             events += msi(0)
         events += [dma(3), *msi(1), dma(0)]
-        if case == "clean":
+        if case in level.CASES:
+            events += level.pending(case)
+        if case in ("clean", "level-clean"):
             events.append(pci(3, 4, 0x402))
+            if case == "level-clean":
+                events += level.finish(case, markers)
             replies.append("CPU1 closed without revocation")
             markers.append("closure acknowledged, no tail advance")
         elif case in ("trap-live", "trap-tail"):
@@ -88,7 +104,7 @@ def verify(case, log, ap, trace):
                         "late CPU0 quarantined, both pages pinned, peer DMA and MSI verified"]
             events += [pci(3, 4, 0x402), dma(2), dma(3), *msi(1)]
         else:
-            replies += ["CPU1 uncertain, no retry" if case in ("lost", "msi-lost") else "CPU1 invalidation confirmed",
+            replies += ["CPU1 uncertain, no retry" if case in ("lost", "msi-lost", "level-lost") else "CPU1 invalidation confirmed",
                         "CPU1 saw fault for 00:06.0, destination unchanged"]
             # A polled requester has no interrupt entry to invalidate.
             batch = descriptors(root, True)
@@ -98,23 +114,31 @@ def verify(case, log, ap, trace):
                 events += [reg(0x88, 112), batch[0], batch[1], batch[3]]
             events += ["vtd_dmar_fault sid 0x30 fault 2 addr 0x401008 write 1",
                        "vtd_dmar_fault sid 0x30 fault 2 addr 0x40100c write 1"]
-            if case in ("silent", "msi-silent"):
+            if case in HALTED:
                 replies.append("CPU1 terminal")
                 require("vtd-guest: result=" not in log, "unexpected BSP result")
             else:
+                if case in level.CASES:
+                    events += level.finish(case, markers)
                 if case == "msi-stop":
                     markers.append("CPU0 requested stop during pending write")
                 if watched_msi:
                     markers.append("pending MSI acknowledged without target callback, vector retained")
                 markers.append("late CPU0 quarantined, both pages pinned, peer DMA and MSI verified")
                 events += [dma(2), dma(3), *msi(1)]
-    if case not in ("silent", "msi-silent"):
+    if case not in HALTED:
         markers.append("result=pass")
     ordered(log, markers)
     require(ap.splitlines() == replies, "wrong AP receipt")
     lines = trace.splitlines()
-    require(lines.count(events[0]) == 1 and lines[lines.index(events[0]):] == events,
-            "unexpected remapper, requester, fault or peer activity")
+    require(lines.count(events[0]) == 1, "missing or duplicate fence")
+    lines = lines[lines.index(events[0]):]
+    if case in level.CASES:
+        lines = list(level.relevant(lines))
+    if lines != events:
+        pos = next((i for i, pair in enumerate(zip(lines, events)) if pair[0] != pair[1]),
+                   min(len(lines), len(events)))
+        raise RuntimeError(f"trace diverged at {pos}, expected {events[pos:pos+2]}, observed {lines[pos:pos+2]}")
 
 
 def trial(qemu, kernel, case):
@@ -125,14 +149,16 @@ def trial(qemu, kernel, case):
         args[args.index("-smp")+1] = "1" if case == "missing" else "2"
         args += ["-debugcon", "file:"+str(folder/"ap"), "-qmp", f"unix:{folder}/qmp,server=on,wait=off"]
         enable(args, folder)
+        if case in level.CASES:
+            level.configure(args, folder)
         with (folder/"console").open("wb") as output:
             p = subprocess.Popen(args, stdout=output, stderr=subprocess.STDOUT)
             try:
-                if case in ("silent", "msi-silent"):
-                    observe_stall(p, folder, kernel)
+                if case in HALTED:
+                    observe_stall(p, folder, kernel, case)
                 rc = p.wait(timeout=45)
                 log = (folder/"console").read_text(errors="replace")
-                require(rc == (0 if case in ("silent", "msi-silent") else 33), f"exit {rc}")
+                require(rc == (0 if case in HALTED else 33), f"exit {rc}")
                 verify(case, log, (folder/"ap").read_text(), (folder/"trace").read_text())
             except BaseException:
                 print((folder/"console").read_text(errors="replace")[-950:])

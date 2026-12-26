@@ -83,6 +83,13 @@ remote IRR, active dispatch and unfinished completion prevent release.
 The [Pro receive transport](../kernel/diagnostics/pro112_rx.c) uses
 this for GSI 18 while Wi-Fi's own INTx and MSI stay disabled.
 
+The [Q35 shared interrupt tests](testing.md#supervised-shared-interrupts)
+exercise that distinction with two INTx sources and a passive DMA
+requester on GSI 22. CPU1 can revoke the requester while CPU0 has a
+pending vector or is inside the shared handler. Only CPU0 clears device
+requests and sends EOI. If CPU0 remains halted, the supervisor leaves
+the shared route and its owners intact.
+
 The `int 0x80` ABI and common structures live in `shared/include/`. Version/size
 headers permit bounded copy-back for structured results. Changes to those
 structures must update both kernel and userspace and preserve truncation tests.

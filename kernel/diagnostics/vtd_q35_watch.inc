@@ -130,17 +130,20 @@ static bool watch_visible(void *ctx,uint64_t address) {
     return visible(ctx,address);
 }
 
+#include "vtd_q35_level.inc"
+
 static void prepare_watch(void) {
     struct limine_mp_response *r=request_mp.response;
     CHECK(r && !r->bsp_lapic_id && r->cpu_count==(scenario("srvros.vtd-test=watch-missing") ? 1u : 2u));
-    silent=scenario("srvros.vtd-test=watch-silent") || scenario("srvros.vtd-test=watch-msi-silent");
-    clean=scenario("srvros.vtd-test=watch-clean");
-    lost_reply=scenario("srvros.vtd-test=watch-lost") || scenario("srvros.vtd-test=watch-msi-lost");
+    silent=level_test==LEVEL_SILENT || level_test==LEVEL_NO_EOI ||
+        scenario("srvros.vtd-test=watch-silent") || scenario("srvros.vtd-test=watch-msi-silent");
+    clean=level_test==LEVEL_CLEAN || scenario("srvros.vtd-test=watch-clean");
+    lost_reply=level_test==LEVEL_LOST || scenario("srvros.vtd-test=watch-lost") || scenario("srvros.vtd-test=watch-msi-lost");
     inject_fault=scenario("srvros.vtd-test=watch-fault");
-    explicit_stop=scenario("srvros.vtd-test=watch-msi-stop");
+    explicit_stop=level_test==LEVEL_SERVICE || scenario("srvros.vtd-test=watch-msi-stop");
     trap_live=scenario("srvros.vtd-test=watch-trap-live");
     trap_tail=scenario("srvros.vtd-test=watch-trap-tail");
-    CHECK(explicit_stop || silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
+    CHECK(level_test || explicit_stop || silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
           scenario("srvros.vtd-test=watch-late") || scenario("srvros.vtd-test=watch-msi"));
     CHECK(pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED) && equal(before));
     payload=pmm_phys_to_virt(ranges[1].mapping.physical);
@@ -148,6 +151,7 @@ static void prepare_watch(void) {
     console_printf("vtd-guest: root=%x in0=%x out0=%x in1=%x out1=%x\n",root,
                    ranges[0].mapping.physical,ranges[1].mapping.physical,
                    ranges[2].mapping.physical,ranges[3].mapping.physical);
+    if (level_test) level_setup();
     ap_job=stop_job();
     ap_generation=dev->domain.generation;
     ap_io=(struct vtd_queue_io){&stop_key,ap_guard,inspect,image_ok,advance_tail,reply};
@@ -206,10 +210,12 @@ static void test_watch(void) {
         /* No outstanding work. Close before issuing another doorbell. */
         unsigned pending;
         CHECK(dma_domain_pending(&dev->domain,&pending) && !pending && idle(dev));
+        if (level_test) level_raise();
         CHECK(!dma_watch_close(&dev->domain) && dma_domain_seal(&dev->domain) &&
               dma_domain_drain(&dev->domain) && dma_watch_close(&dev->domain));
         wait_ap(&finished);
         CHECK(device_watch_state(&watch)==WATCH_DONE && equal(before) && rd(0x88)==64);
+        if (level_test) level_finish();
         console_write("vtd-guest: closure acknowledged, no tail advance\n");
         finish(true);
     }
@@ -268,10 +274,12 @@ static bool watched_write(volatile uint64_t *bar) {
      * No late register read, self-report or CPU0 lock needed by CPU1. */
     if (device_watch_state(&watch)!=WATCH_LIVE || supervisor_faulted()) return false;
     __asm__ volatile("cli; mfence":::"memory");
+    if (level_test) level_raise();
     if (!polled(dev)) pending_msi(false);
     CHECK(device_watch_state(&watch)==WATCH_LIVE);
     bar[0x98/8]=3;
-    if (explicit_stop) {
+    if (level_test==LEVEL_SERVICE || level_test==LEVEL_NO_EOI) level_deliver(1);
+    if (explicit_stop && !level_test) {
         CHECK(dma_domain_quarantine(&dev->domain));
         CHECK(device_watch_state(&watch)!=WATCH_LIVE);
         console_write("vtd-guest: CPU0 requested stop during pending write\n");
@@ -286,6 +294,7 @@ static bool watched_write(volatile uint64_t *bar) {
         CHECK(supervisor_faulted());
     } else wait_ap(&finished);
     owner_lost=true; /* Any further target guard call fails the test. */
+    if (level_test) level_finish();
     if (!polled(dev)) pending_msi(true);
     /* Deliberately report success to the broker after revocation. Its
      * own check must quarantine before calling the device guard again. */

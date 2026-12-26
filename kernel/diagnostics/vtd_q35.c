@@ -14,6 +14,9 @@ extern volatile struct limine_executable_cmdline_request executable_cmdline_requ
 static const struct pci_device *edu[2],*controller[2];
 static bool cutoff,pci_only,tco,smc_model,lost_barriers;
 static bool storage,extra_port,paired,exclusive,recovery;
+static enum { NO_LEVEL, LEVEL_PENDING, LEVEL_SERVICE, LEVEL_HELD, LEVEL_LOST,
+              LEVEL_CLEAN, LEVEL_SILENT, LEVEL_NO_EOI } level_test;
+static const struct pci_device *level_pci[2];
 static void finish(bool ok) {
     console_printf("vtd-guest: result=%s\n",ok?"pass":"fail");
     outl(0xf4,ok?0x10:0x11);
@@ -39,7 +42,7 @@ static void inventory(bool run) {
     static const uint16_t ids[]={0,8,0x28,0x30,0x38,0xa0,0xf8,0xfa,0xfb};
     static const uint32_t devices[]={0x29c08086,0x11111234,0x10011af4,0x11e81234,
                                      0x11e81234,0x000d1b36,0x29188086,0x29228086,0x29308086};
-    CHECK(pci_device_count()==(storage?9:8));
+    CHECK(pci_device_count()==(level_test?10:storage?9:8));
     for (unsigned i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
         CHECK(p && !p->bus);
@@ -47,7 +50,14 @@ static void inventory(bool run) {
         uint32_t v=pci_read_config32(p,0);
         console_printf("vtd-guest: source=%x id=%x command=%x BAR0=%x\n",
             (uint64_t)id,(uint64_t)v,(uint64_t)pci_read_config16(p,4),(uint64_t)p->bar[0]);
-        unsigned j=i+(!storage && i>=5);
+        if (level_test && (i==5 || i==6)) {
+            CHECK(id==(i==5?0x50:0x70) && v==0x11e81234 && pci_read_config16(p,4)==7);
+            level_pci[i-5]=p;
+            continue;
+        }
+        /* The level fixture replaces the storage xHCI slot with two EDU functions. */
+        unsigned j=i;
+        if (!storage && i>=5) j=level_test ? i-1 : i+1;
         CHECK(id==ids[j] && v==devices[j] && pci_read_config16(p,4)==7);
         if (id==0xfa) controller[0]=p;
         if (id==0xa0) controller[1]=p;
@@ -72,6 +82,8 @@ static void inventory(bool run) {
         CHECK(info.units==1 && !info.include_all && info.interrupt_remapping && !info.reserved_count);
         CHECK(info.physical_bits==48 && info.scope_count==pci_device_count()+1 &&
               vtd_dmar_unit(&info,VTD_IOAPIC,0xff00,0)==0xfed90000);
+        if (level_test) CHECK(vtd_dmar_unit(&info,VTD_PCI,0x50,0)==0xfed90000 &&
+                              vtd_dmar_unit(&info,VTD_PCI,0x70,0)==0xfed90000);
         for (unsigned j=0;j<9;j++)
             CHECK(vtd_dmar_unit(&info,VTD_PCI,ids[j],0)==(!storage && j==5 ? 0 : 0xfed90000));
     }
@@ -122,6 +134,13 @@ void __wrap_pci_init(void) {
     cutoff=pci_only || scenario("srvros.vtd-test=cutoff-vtd");
 #ifdef SRVROS_VTD_WATCH
     CHECK(!storage && !retire && !pci_only);
+    if (scenario("srvros.vtd-test=watch-level")) level_test=LEVEL_PENDING;
+    if (scenario("srvros.vtd-test=watch-level-service")) level_test=LEVEL_SERVICE;
+    if (scenario("srvros.vtd-test=watch-level-held")) level_test=LEVEL_HELD;
+    if (scenario("srvros.vtd-test=watch-level-lost")) level_test=LEVEL_LOST;
+    if (scenario("srvros.vtd-test=watch-level-clean")) level_test=LEVEL_CLEAN;
+    if (scenario("srvros.vtd-test=watch-level-silent")) level_test=LEVEL_SILENT;
+    if (scenario("srvros.vtd-test=watch-level-no-eoi")) level_test=LEVEL_NO_EOI;
     cutoff=true;
 #endif
     if (cutoff) {
