@@ -3,6 +3,25 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native ATK and GdkPixbuf for GTK
+
+2026-12-26. OS base `a7c42cb01`, ports `880e2a8` (tested tree `0d0706c`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built ATK 2.58.9, GdkPixbuf
+2.44.8 and libpng 1.6.59 on the native Pango prefix. Verified 619
+staged files and 27 relocated pkg-config entries. The larger client
+initially failed text setup with ENOMEM. The ELF loader now selects
+the existing high stack when the low stack would leave less than
+8 MiB of brk space. The stack size and guard are unchanged.
+
+Q35 `wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf`
+passed ATK image, title, description and focus changes, hotplug and PNG
+round trips at 480×320 and 1262×623. Both files matched the client area
+pixel for pixel. The GTK bridge and unlinked SDK object passed in all
+five header configurations. The libc and process smokes passed on a
+disposable ISO with the same kernel. ATK is local to the client and
+the only enabled image codec is PNG. Native GDK and GTK remain pending.
+No physical boot or DisplayPort work.
+
 ## Native Pango for GTK
 
 2026-12-26. OS base `5a55babc6`, ports `8dcb4ac` (tested tree `813890d`), SrvrApps
