@@ -44,6 +44,39 @@ pub const Report = extern struct {
     split_drivers: u16 = 0,
     split_anonymous: u16 = 0,
 };
+// Capture only the failing record. A path in the enumeration phase
+// might belong to unrelated media and has not yet been attributed.
+pub const Site = struct { h: Handle, id: efi.Guid, pass: u8, role: enum { controller, path, matched }, index: usize = 0 };
+pub var site: Site = undefined;
+fn name(g: efi.Guid) []const u8 {
+    if (g.eql(efi.protocol.DevicePath.guid)) return "DevicePath";
+    if (g.eql(Block.guid)) return "BlockIO";
+    if (g.eql(Fs.guid)) return "SimpleFS";
+    if (g.eql(disk)) return "DiskIO";
+    if (g.eql(info)) return "DiskInfo";
+    if (g.eql(extra_a)) return "Extra";
+    if (g.eql(split_io)) return "SplitIO";
+    return "Other";
+}
+pub fn describe(buf: []u8, s: Site, list: []const Entry, me: Handle, boot: ?Handle, prior: ?[]const Entry) []const u8 {
+    var hits: usize = 0;
+    var first_bad: ?usize = null;
+    var unchanged = if (prior == null) false else prior.?.len == list.len;
+    for (list, 0..) |e, i| {
+        if (e.agent_handle == me) hits += 1;
+        if (first_bad == null and (e.agent_handle == me or e.open_count == 0)) first_bad = i;
+        if (unchanged and !std.meta.eql(e, prior.?[i])) unchanged = false;
+    }
+    const i = first_bad orelse return "";
+    const e = list[i];
+    const controller: []const u8 = if (e.controller_handle == null) "none" else if (e.controller_handle == s.h) "same" else "other";
+    const origin: []const u8 = if (boot == null) "?" else if (boot == s.h) "yes" else "no";
+    const baseline: []const u8 = if (prior == null) "n/a" else if (unchanged) "same" else "changed";
+    return std.fmt.bufPrint(buf, "pass={d} {s}#{d} boot={s} {s} id={x:0>8}\r\n" ++
+        "row={d}/{d} self={d} selfRows={d} mode={d} opens={d}\r\n" ++
+        "controller={s} baseline={s}", .{ s.pass, @tagName(s.role), s.index, origin, name(s.id), s.id.time_low, i + 1, list.len, @intFromBool(e.agent_handle == me), hits, @intFromEnum(e.attributes), e.open_count, controller, baseline }) catch "media detail unavailable";
+}
+
 const Record = struct { handle: Handle, guid: efi.Guid, end: usize };
 const Snapshot = struct {
     root: panel.Path,
@@ -113,6 +146,8 @@ const Snapshot = struct {
         self.used = 0;
         self.report = .{};
         self.root = .{};
+        const pass: u8 = if (self == &first) 1 else 2;
+        site = .{ .h = h, .id = efi.protocol.DevicePath.guid, .pass = pass, .role = .controller };
         try panel.devicePath(bs, h, &self.root, get, compare);
         const list = (try bs.locateHandleBuffer(.{ .by_protocol = &Block.guid })) orelse return error.NoBlock;
         defer bs.freePool(@ptrCast(list.ptr)) catch {};
@@ -122,6 +157,7 @@ const Snapshot = struct {
             for (list[0..i]) |old| if (old == child) return error.Duplicate;
             self.handles[i] = child;
             self.paths[i] = .{};
+            site = .{ .h = child, .id = efi.protocol.DevicePath.guid, .pass = pass, .role = .path, .index = i + 1 };
             try panel.devicePath(bs, child, &self.paths[i], get, compare);
         }
         try self.classify();
@@ -132,6 +168,7 @@ const Snapshot = struct {
             var flags: u8 = 0;
             for (scratch.ids[0..scratch.count], scratch.ends[0..scratch.count]) |g, end| {
                 const clients = scratch.entries[start..end];
+                site = .{ .h = child, .id = g, .pass = pass, .role = .matched, .index = i + 1 };
                 _ = try compare(clients, clients, efi.handle);
                 if (g.eql(Block.guid)) flags |= 1;
                 if (g.eql(extra_a)) flags |= 2;

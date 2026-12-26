@@ -111,6 +111,43 @@ const ChildSnapshot = struct {
 var child_before: ChildSnapshot = .{};
 var child_after: ChildSnapshot = .{};
 
+// A pre-PCI snapshot for diagnostics only. Its contents never grant an
+// exception to summarize(), even if a passive record was already present.
+pub var boot_device: ?Handle = null;
+var initial_boot: ChildSnapshot = .{};
+var boot_read = false;
+var detail_buffer: [200]u8 = undefined;
+pub var media_detail: []const u8 = "";
+const media = @import("storage_clients.zig");
+
+pub fn beginMedia(bs: *Services) void {
+    media_detail = "";
+    boot_read = false;
+    const h = boot_device orelse return;
+    initial_boot.read(bs, h) catch return;
+    boot_read = true;
+}
+
+fn initialList(h: Handle, g: efi.Guid) ?[]const Entry {
+    if (!boot_read or boot_device != h) return null;
+    var start: usize = 0;
+    for (initial_boot.ids[0..initial_boot.count], initial_boot.ends[0..initial_boot.count]) |id, end| {
+        if (g.eql(id)) return initial_boot.entries[start..end];
+        start = end;
+    }
+    return null;
+}
+
+pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
+    return compare(before, after, self) catch |err| {
+        if (err == error.UnexpectedClient) {
+            const s = media.site;
+            media_detail = media.describe(&detail_buffer, s, after, self, boot_device, initialList(s.h, s.id));
+        }
+        return err;
+    };
+}
+
 pub const routes = @import("routes.zig");
 const Pci = @import("observer.zig").Pci;
 const selected = [_]u16{ 0x10, 0x18, 0xd8 };
@@ -315,6 +352,7 @@ const GopAudit = struct {
 pub fn capture(bs: *Services, synthetic: bool) !void {
     report = .{};
     routes.reset();
+    if (@hasDecl(@import("root"), "wake_survey")) beginMedia(bs);
     if (relay) {
         try GopAudit.begin(bs);
         @import("provider_progress.zig").show("01  Observer entered - PCI inventory");
@@ -356,7 +394,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
                 @import("provider_progress.zig").show("SKIP  Provider lookup declined - PCI only");
             };
         }
-        if (@hasDecl(@import("root"), "wake_survey")) try routes.storageSurvey(bs, devices, clients, get, compare, &child_before);
+        if (@hasDecl(@import("root"), "wake_survey")) try routes.storageSurvey(bs, devices, clients, get, compare, &child_before, mediaCompare);
         @import("provider_progress.zig").show("06  Rechecking outputs and PCI clients");
         try routes.confirm(bs, list);
         if (relay) try GopAudit.verify(bs, list, "final");
@@ -464,4 +502,40 @@ test "relay preserves only a single pre-existing passive GOP client and counts i
         try reject(error.UnexpectedClient, GopAudit.passive(&.{v}, me));
         try reject(error.Drift, GopAudit.checkedCounts(&a, &.{v}, me));
     }
+}
+
+test "SSD refusal distinguishes self, zero opens and changed baseline without admitting them" {
+    const me: Handle = @ptrFromInt(0x12345000);
+    const h: Handle = @ptrFromInt(0x4000);
+    boot_device = h;
+    boot_read = true;
+    defer {
+        boot_read = false;
+        boot_device = null;
+        media_detail = "";
+    }
+    const guid = efi.protocol.SimpleFileSystem.guid;
+    media.site = .{ .h = h, .id = guid, .pass = 2, .role = .matched, .index = 3 };
+    const passive = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    initial_boot.count = 0;
+    initial_boot.entries[0] = passive;
+    try initial_boot.add(guid, 1);
+    const list = [_]Entry{passive};
+    try std.testing.expectError(error.UnexpectedClient, mediaCompare(&list, &list, me));
+    for ([_][]const u8{ "pass=2 matched#3 boot=yes SimpleFS", "self=1 selfRows=1 mode=2 opens=1", "controller=none baseline=same" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "12345000") == null);
+    var zero = passive;
+    zero.agent_handle = h;
+    zero.controller_handle = h;
+    zero.open_count = 0;
+    const other = [_]Entry{ zero, passive };
+    try std.testing.expectError(error.UnexpectedClient, mediaCompare(&other, &other, me));
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "row=1/2 self=0 selfRows=1 mode=2 opens=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "controller=same baseline=changed") != null);
+    media_detail = "";
+    try std.testing.expectError(error.Drift, mediaCompare(&list, &other, me));
+    try std.testing.expectEqual(@as(usize, 0), media_detail.len);
+    boot_read = false;
+    try std.testing.expectError(error.UnexpectedClient, mediaCompare(&list, &list, me));
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "baseline=n/a") != null);
 }

@@ -7961,3 +7961,45 @@ records and compared the kernel and Python rules on 1,800 private
 interface subsets (440 valid). The prior path and connector matrices
 also passed. Device-specific files, static checks, model and stage
 evidence stay in `efi-submit-9d8eff5ee`. Physical confirmation pending.
+
+### 2026-12-25 · Diagnose the SSD client refusal
+
+Release `60b6cb9f141af48a` from `1ad84f400` reached TRACE A through D,
+then held at 05e with `SSD media clients / UnexpectedClient`. The
+photo confirms the expected release and GRUB stop. The preceding
+binding checks returned, but the EFI survey never published a result.
+There is no USB session. All 586 files matched the baseline, the
+one-shot cleared and all 26 Ubuntu PCI identities matched. The
+installed payload, current Home, recovery image and Ubuntu loaders
+verified. The photo and incomplete return are in `efi-submit-9d8eff5ee`.
+
+On this device branch with main at `df3c86d9c`, distinguish a self
+entry from zero opens. Identify the affected protocol, path role and
+record shape, with a pre-survey baseline for the boot device. Retain
+the existing client refusals, bounded metadata access, no storage
+calls, unchanged kernel and strict failure hold. Use disposable VM
+fixtures to check success, refusal and recovery before a retry.
+
+The wake survey now takes a bounded snapshot of protocol open lists on
+the loaded image's boot device before PCI enumeration. On a client
+refusal, GRUB reports the pass and distinguishes the controller path,
+an enumerated block path and a protocol on an SSD-matched handle.
+An enumerated path can belong to unrelated media. The first rejected
+row shows the protocol name and GUID prefix, observer identity match,
+total observer rows, open mode and count, and controller relationship.
+No handle values are printed. The baseline compares the full ordered
+list for that protocol on the boot device only. Missing evidence or a
+different handle gives `n/a`. Even an identical list grants nothing.
+The observer calls no storage methods. Neither the successful report
+format nor the running controller's ownership changes.
+
+Host tests exercised observer matches, zero opens, changed and missing
+baselines and list drift. OVMF distinguished SATA disk and partition
+from USB and boot media, saved the same decoded v10 report as the
+preceding VM run and refused a missing handoff. The kernel image was
+byte-identical to the previous trial. The C/Python comparisons and
+replays passed, including rejection of 69 conflicting v10 records.
+The separate VM fixture opens a device path, exercises the refusal
+and checks restoration of the entire list before returning to GRUB.
+Local evidence goes in `efi-clients-1ad84f400`. Native client identity,
+indirect submission exclusion and SSD DMA completion remain unresolved.

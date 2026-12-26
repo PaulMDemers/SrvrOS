@@ -464,7 +464,7 @@ fn storageObservation(bs: *Services, h: Handle, comptime get: anytype, comptime 
     return .{ .image = image, .owner = binding.image, .controller = h, .methods = methods };
 }
 
-pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype, comptime get: anytype, comptime compare: anytype, scratch: anytype) !void {
+pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype, comptime get: anytype, comptime compare: anytype, scratch: anytype, comptime mediaCompare: anytype) !void {
     @import("provider_progress.zig").show("05d  Checking SSD driver identity");
     step = "SSD PCI driver";
     const vm = @hasDecl(@import("root"), "panel_fixture");
@@ -489,7 +489,7 @@ pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype,
             data.edges += 1;
             step = "SSD media clients";
             @import("provider_progress.zig").show("05e  Checking SSD client paths");
-            data.clients = try media.capture(bs, s.handle, scratch, get, compare);
+            data.clients = try media.capture(bs, s.handle, scratch, get, mediaCompare);
             storage_scanned = true;
             return;
         }
