@@ -44,12 +44,27 @@ in each. The native probe stayed dormant. The 23 controller cases,
 348 Python tests and synthetic SuperSpeed session replay passed.
 The unprivileged launcher accepted the observed 5000 Mb/s path.
 The installed and recovery payloads matched their archives.
-No installation or native result yet.
 
-**Next checkpoint.** Collect a supervised return with the same
-connector and drive. Compare the starting Ubuntu path with entry and
-scan, check both raw SMC records and verify the session-matched USB
-shutdown photograph. Keep watchdog arming and WLAN DMA disabled.
+**Native return.** Release `7c501a937d844cee` ran once and returned
+automatically to Ubuntu. Both Ubuntu boots saw the workspace at
+5000 Mb/s on `2-2`. Root 17 was connected at all five SrvrOS samples.
+PORTSC was `1203` at entry and ownership, `12b1` at controller reset
+completion and start, then `201203` at scan. Root 5 stayed at `02a0`.
+The disk reported 1024-byte packets, burst field 3 in both directions
+and zero storage errors. This run did not reproduce the speed switch.
+
+Live collection and archive replay matched one session, all four logs
+and 38 markers. The exit snapshot verified. All 544 prior files were
+unchanged. The [SMC readings](macbookpro11-2-bcm4360-reset-trial.md#native-timer-inventory-before-usb)
+matched Ubuntu. The return service verified clean exFAT, Ubuntu as
+default, unchanged GRUB and restored PCI state. A second launch attempt
+stopped at the existing run record.
+
+**Open evidence.** The USB logs end with a shutdown plan. No matching
+screen capture is available for the halt, Command readback, 28 stable
+pages or sixth SMI sample. Preserve this partial result. An attended
+repeat with a camera would be needed to verify those final steps.
+Keep watchdog arming and WLAN DMA disabled.
 
 ### Native SMC timer inventory · 25 December 2026
 
@@ -68,10 +83,7 @@ synthetic pair on a copy of the prior session and rejected a missing
 counterpart. The original and recovery archives matched the installed
 images. No installation, boot selection or physical timer action here.
 
-**Next checkpoint.** Collect the paired native observation and SMI
-difference, then verify the terminal USB screen and Ubuntu return.
-A nonzero job, duration or unexpected flags need review. The owner
-confirmed there is no external recorder or capture. The
+The owner confirmed there is no external recorder or capture. The
 [independent timing checks](macbookpro11-2-bcm4360-rails.md#timing-an-smc-action)
 have synthetic coverage only. Arming, expiry and card reset remain open.
 

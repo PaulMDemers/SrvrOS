@@ -2380,6 +2380,14 @@ Preserve any nonzero job or duration as evidence of possible existing
 use. Never select, clear or refresh a job from this observation.
 Readable metadata alone supplies no write authorization.
 
+On 26 December 2026 the native return for `7c501a937d844cee` matched
+in boot and exit logs. NATJ read `00` on either side of NATi `0000`.
+Both descriptor flags were `c0`. The observation ran from 392321 to
+407299 µs (14978 µs) with zero key writes. All five logged CPU0 SMI
+counts were 13, including both sides of the observation. This confirms
+the native idle reading seen in Ubuntu. Exclusive ownership, arming,
+expiry and BCM4360 power removal or reset remain unverified.
+
 The proposed [legacy Linux driver](https://www.mail-archive.com/linux-integrity%40vger.kernel.org/msg06270.html)
 and [QEMU model](https://www.mail-archive.com/qemu-devel%40nongnu.org/msg1217520.html)
 cannot establish the clock origin, zero handling or terminal action on
