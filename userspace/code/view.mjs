@@ -60,7 +60,39 @@ export function view (ui) {
       const { names, current, plan, target, action, index: selected } = menu
       const cols = Math.floor((w - 54) / 10)
       let hint
-      if (menu.merge) {
+      if (menu.entries) {
+        const { kind, file, entries, lines, pending, page, more } = menu
+        const stash = kind === 'stash'
+        const title = stash ? 'STASHES' : file ? 'FILE HISTORY     /     ' + file : 'COMMIT HISTORY'
+        const entry = entries[selected]
+        label(22, 75, title.slice(0, cols - 20), gold)
+        text(w - 198, 75, lines ? 'READ ONLY' : 'Page ' + (page + 1) + (more ? '   PgDn >' : ''), dim)
+        if (lines) {
+          const count = Math.max(1, Math.floor((h - 242) / 23))
+          lines.slice(menu.top, menu.top + count).forEach((line, i) => {
+            const y = 113 + i * 23
+            if (/^[+-]/.test(line)) rect(12, y, w - 24, 23, line[0] === '+' ? 0x133c3b : 0x492937)
+            text(22, y, line.replace(/\t/g, '    ').slice(menu.offset, menu.offset + cols), line[0] === '@' ? violet : ink)
+          })
+          hint = 'Arrows   Scroll      PgUp / PgDn   Page      Home / End   Jump'
+        } else {
+          const first = Math.max(0, selected - rows + 1)
+          if (!entries.length) label(22, 119, stash ? 'No stashes yet. Press N to save tracked changes.' : 'No commits for this file', dim)
+          entries.slice(first, first + rows).forEach((row, i) => {
+            const y = 108 + i * 30
+            if (selected === first + i) rect(12, y, w - 24, 30, 0x284665)
+            text(22, y + 4, stash ? row.ref : row.id.slice(0, 9), teal)
+            text(161, y + 4, row.date, dim)
+            text(286, y + 4, row.author.slice(0, 16), violet)
+            text(469, y + 4, row.subject.slice(0, cols - 45))
+          })
+          hint = stash ? 'N   Save    Enter   Preview    A   Apply    P   Pop    Delete   Drop    PgUp / PgDn   Page'
+            : 'Up / Down   Select      Enter   Show patch      PgUp / PgDn   Page'
+          if (pending === 'save') hint = 'Save tracked changes   ' + menu.note.slice(-(cols - 28)) + '|'
+          else if (pending) hint = pending === 'drop' ? 'Permanently drop ' + entry.ref + '  ' + entry.id.slice(0, 12) + '?' :
+            (pending === 'pop' ? 'Restore and remove on success' : 'Restore and keep stash') + '     ' + entry.ref + ' including staged changes?'
+        }
+      } else if (menu.merge) {
         const { abort, source, current, head, tip } = menu.merge
         label(22, 81, abort ? 'ABORT MERGE' : 'MERGE INTO   /   ' + current, abort ? red : gold)
         text(22, 127, 'Current    ' + head)
@@ -98,7 +130,7 @@ export function view (ui) {
       rect(0, h - 123, w, 123, panel)
       label(22, h - 111, busy ? 'Working...' : error || status, error ? red : teal)
       text(22, h - 75, hint)
-      label(22, h - 38, (target || menu.merge || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
+      label(22, h - 38, (target || menu.pending || menu.merge || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
       return commands.join('\n') + '\nP\n'
     }
     label(22, 75, 'INDEX', dim)
@@ -122,7 +154,7 @@ export function view (ui) {
     label(22, h - 85, message !== undefined ? 'Enter   Commit staged changes     Esc   Cancel' :
       'S   Stage      U   Unstage      C   Commit      R   Refresh      Enter   Open / resolve', ink)
     label(22, h - 58, 'D   Working diff      I   Staged diff      H   Stage hunk      J   Unstage hunk      Up / Down   Select', dim)
-    label(22, h - 31, 'B   Branches      F   Fetch      L   Pull      P   Push      ' + (merge ? 'A   Abort merge      ' : '') + 'Esc   Close', dim)
+    label(22, h - 31, 'B  Branches    F  Fetch    L  Pull    P  Push    T  Stashes    V  History    Y  File history    ' + (merge ? 'A  Abort merge' : 'Esc  Close'), dim)
     return commands.join('\n') + '\nP\n'
   }
   if (ui.review) {

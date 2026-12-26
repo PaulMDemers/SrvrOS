@@ -4087,6 +4087,32 @@ JavaScript edit remains, repeats the merge and resolves it before continuing
 the M53 workflow. Host tests also cover clean merges, moving branch tips and
 a changed index during abort confirmation.
 
+## Stashes, commit history and file history (M55)
+
+From **Ctrl Shift G** press **T** for stashes, **V** for commits reachable
+from HEAD or **Y** for the active editor file's history. Up and Down select
+an entry. Page Up and Page Down browse 50 entries at a time. Enter opens a
+read-only patch. Scroll with the arrows or page keys, use Home and End to
+jump and Esc to return. No checkout is needed. Commit lists keep the tip
+from when the list opened. Reopen to refresh. File history uses Git's
+single-file rename detection and shows the paths from that revision.
+Merge patches compare against the first parent.
+
+In the stash list, use **N** to save tracked edits with an optional message,
+**A** to apply and keep a stash, **P** to pop or **Delete** to drop. Enter
+confirms and Esc cancels. Save editor buffers first. New untracked files
+stay on disk. Applying or popping requests restoration of the saved index
+so partially staged changes can be recovered. Git can refuse if the index
+cannot be restored. If a pop conflicts, Git retains the stash. Resolve the
+unmerged files in Source Control before continuing. Drop permanently removes
+the selected stash from the list. Srvr Code checks its object ID before acting.
+
+History and patches share the 2 MiB UTF-8 command output limit. Deep file
+history walks from the pinned tip to follow renames. The Silver `--git`
+test previews a TypeScript revision and a named stash, applies and drops it,
+then saves and pops a partially staged JavaScript edit. It verifies separate
+commits for both hunks and an empty stash list after the application checks.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

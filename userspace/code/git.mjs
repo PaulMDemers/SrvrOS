@@ -88,6 +88,68 @@ export class Git {
     return { base, ours, theirs, listing }
   }
 
+  async history (kind, file, page = 0, anchor) {
+    const stash = kind === 'stash'
+    if (!stash && !anchor) anchor = (await this.command('rev-parse', '--verify', 'HEAD')).trim()
+    const args = stash ? ['stash', 'list'] : ['log']
+    const tail = stash ? [] : file ? ['--follow', '--name-status', anchor, '--', file] : [anchor, '--']
+    const output = await this.command(...args, '--no-color', '-z', '--format=%H%x00%an%x00%as%x00%s',
+      '--max-count=' + (file ? page * 50 + 51 : 51), '--skip=' + (file ? 0 : page * 50), ...tail)
+    const fields = output.split('\0')
+    if (fields.pop() !== '') throw new Error('Incomplete history')
+    const entries = []
+    // --follow needs to walk the rename chain even on later pages.
+    for (let i = 0; i < fields.length;) {
+      const [id, author, date, subject] = fields.slice(i, i + 4)
+      i += 4
+      if (!/^[a-f0-9]{40,64}$/.test(id) || subject === undefined) throw new Error('Invalid history record')
+      const paths = []
+      while (file && fields[i]?.startsWith('\n')) {
+        const change = fields[i++].trim()
+        paths.push(fields[i++])
+        if (/^[RC]/.test(change)) paths.push(fields[i++])
+      }
+      const position = (file ? 0 : page * 50) + entries.length
+      entries.push({ id, author, date, subject, paths, position, ref: stash ? 'stash@{' + position + '}' : id })
+    }
+    const start = file ? page * 50 : 0
+    return { kind, file, page, anchor, entries: entries.slice(start, start + 50), more: entries.length > start + 50, index: 0 }
+  }
+
+  async historyPatch (list, entry) {
+    const flags = ['--no-color', '--no-ext-diff', '--no-textconv', '--patch']
+    if (list.kind === 'stash') return this.command('stash', 'show', '--include-untracked', ...flags, entry.id)
+    return this.command('show', '--diff-merges=first-parent', ...flags, '--format=%H%n%an  %as%n%B',
+      entry.id, '--', ...(list.file ? entry.paths.length ? entry.paths : [list.file] : []))
+  }
+
+  async stash (action, entry, message = '') {
+    if (action === 'save') {
+      const state = await this.status()
+      if (state.merge || state.items.some(item => item.conflict)) throw new Error('Finish resolving conflicts first')
+      if (!state.items.some(item => item.code !== '??')) throw new Error('No tracked changes to stash')
+      await this.command('stash', 'push', ...(message.trim() ? ['-m', message.trim()] : []))
+      return 'saved'
+    }
+    if (!['apply', 'pop', 'drop'].includes(action)) throw new Error('Unknown stash action')
+    if ((await this.command('rev-parse', '--verify', entry.ref)).trim() !== entry.id) {
+      throw new Error('Stash list changed. Reopen it before continuing')
+    }
+    if (action === 'drop') {
+      await this.command('stash', 'drop', entry.ref)
+      return 'dropped'
+    }
+    const state = await this.status()
+    if (state.merge || state.items.some(row => row.conflict)) throw new Error('Finish resolving conflicts first')
+    try {
+      await this.command('stash', action, '--index', entry.ref)
+    } catch (error) {
+      if ((await this.status()).items.some(row => row.conflict)) return 'conflicted (stash kept)'
+      throw error
+    }
+    return action === 'pop' ? 'popped' : 'applied'
+  }
+
   async branches () {
     const names = (await this.command('branch', '--list', '--format=%(refname)')).split('\n')
     const current = (await this.command('branch', '--show-current')).trim()
