@@ -9075,3 +9075,12 @@ changes. Next investigate firmware allocation records for independent
 evidence of the shared unit's complete child page set and lifetime.
 No native table reads, VT-d activation, GPU reset or retirement.
 Keep the SSD running, USB timing unchanged and Wi-Fi fenced.
+
+### Firmware allocation provenance scope · 2026-12-26
+
+From `081a1afab`, main inspected at `5a55babc6`. Trace table lifetime
+in archived firmware modules and compare the allocation pattern with
+pinned Limine and the production allocator using only disposable
+guest memory. Limit changes to Pro fixtures and records. Stop short
+of native table access, activation or changes to the boot path. Keep
+firmware images and disassembly in private evidence storage.
