@@ -1117,3 +1117,90 @@ The current receipt has no table extents. Retaining translation on
 hardware would also require verifying effective mappings for all
 requesters, delivery of interrupts, in-flight work, later submissions
 and exclusion of competing writers. No native Keep IOMMU request.
+
+### Protecting table pages before allocation (2026-12-26, simulation only)
+
+A reservation made by the simulated EFI owner **before loading Limine**
+survived the pinned loader and the kernel allocator. Merely discovering
+a table address in the kernel would be too late. Release
+`54ffefa42a092837` never established ownership of those physical pages.
+
+#### Host model
+
+The [reservation checks](../../tools/pro121_early/reserve/hold.py)
+require a cooperating producer to identify all table pages and their
+reservation generations independently of the table contents. The model
+checks the proposed read set against the memory map before walking the
+synthetic tree. A pointer cannot authorize another page. The set must
+equal the reachable root, context, translation and interrupt pages,
+including tables used only by a peer. Shared pages are counted once.
+
+| Boundary | Required evidence in the model |
+| --- | --- |
+| Before loading Limine and before starting it | Complete EFI NVS coverage under the same owner |
+| EFI exit | Matching map key. One stale-key retry with a fresh check is allowed by the fixture. |
+| Loader after exit | Allocation frozen until the loader carries every exclusion into its own map |
+| Kernel before PMM initialization and at simulated reclaim | Complete NVS coverage in the delivered map, matching content, role, generation, boot and hold |
+
+An unrelated allocation or descriptor split can change the map without
+changing the reservation. Every protected page must remain wholly
+covered. The model rejects a temporary loss even if a later map
+restores coverage. Its allocator admits ordinary holes between spans.
+After a failure the simulated hold remains in place and further use is
+refused. These are modeled obligations. The actual Limine binary was
+not modified to implement this protocol.
+
+[Tests](../../tools/pro121_early/reserve/test_hold.py) inject eight
+coverage or owner failures on each of twelve pages at all six boundaries
+(576 cases). Additional controls cover duplicate claims, unaligned or
+overlapping descriptors, stale keys, disjoint allocations and changes
+in generation or boot. Reservation checks are separate from DMA policy.
+The broad identity layout can retain its tables and still expose both
+SSD buffers to peers.
+
+#### Disposable Q35 test
+
+The [EFI fixture](../../tools/pro121_early/reserve/preloader.zig)
+creates the eleven translation pages of the SSD plus peer example
+and a separate interrupt page above 4 GiB. It owns these synthetic
+pages from creation. It checks the EFI memory types and bytes before
+loading the same Limine binary as the Pro trial. After loading, it
+attempts three competing exact-address allocations and verifies
+the pages again before starting the loader.
+
+The [test kernel](../../tools/pro121_early/reserve/guest.c) has its own
+fixed copy of the expected layout and bytes. It checks the delivered
+map before reading the backing and compares all 49,152 bytes before
+calling the actual SrvrOS PMM. This fixed test list substitutes for
+a future authenticated owner handoff. No active remapper is attached.
+
+| Case | KVM and TCG result |
+| --- | --- |
+| All twelve pages NVS | All three EFI conflicts refused. The PMM used the 244 pages in the hole, skipped the interrupt page and returned another page beyond it. All table bytes and reserved tags survived. |
+| Interrupt page deliberately allocated as EFI loader data | Kernel refused the map before PMM initialization. |
+| Peer leaf deliberately changed after the final EFI check | Kernel refused the bytes before PMM initialization. |
+
+The two negative controls deliberately reach the kernel to exercise
+its independent checks. This fixture verifies endpoints. It cannot
+observe transient writes within the loader, bind a physical firmware
+owner or prove table cache coherence. It never allocates over a live
+table. A real owner must already exclude reuse. An EFI descriptor by
+itself cannot establish this.
+
+Run the [guest harness](../../tools/pro121_early/reserve/run.py)
+sequentially from the repository root, using fresh output directories.
+The host checks run with `make test-pro121-early-owner`.
+
+~~~sh
+rs=tools/pro121_early/reserve
+make -f Makefile -f "$rs/fixture.mk" pro121-reserve-guest
+python3 -IB "$rs/run.py" build/pro121-reserve-tcg
+python3 -IB "$rs/run.py" build/pro121-reserve-kvm --accel kvm
+~~~
+
+The next question is whether the Pro's EFI map already excludes the
+root and the entire interrupt table from allocation. First simulate
+a check using only the existing read-only register values and map
+descriptors, without following the pointers. Even favorable types for
+those two extents would leave the subordinate pages and their owner
+unknown. The existing loader policy and device fences remain in place.

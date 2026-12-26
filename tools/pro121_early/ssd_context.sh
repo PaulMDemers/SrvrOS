@@ -21,4 +21,5 @@ for shape in ssd peer identity; do
 done
 echo "PASS 12 simulated PMM boots, root and interrupt metadata collisions detected" >&2
 python3 -IB "$dir/test_ssd_context.py" "$tmp"
+python3 -IB "$dir/reserve/test_hold.py" "$tmp"
 python3 -IB "$dir/ssd_context.py" "$tmp" "$@"
