@@ -10,6 +10,43 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA initialization and up returns · 26 December 2026
+
+Start at `1ff05204d` on #681 with main `a7c42cb01` reviewed. Matched
+branch UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the local
+Pro STA driver return from `wlc_init` and `wlc_up` with its first RX
+producer still held? Require independent clock and queue ownership
+checks. Stop on stale evidence, lost ownership or unexpected submissions.
+Use the host fixture only. Keep the private inputs and binaries outside
+the checkout and the installed Mac pair unchanged.
+
+At `a6ed8531c` the [extended host model](macbookpro11-2-bcm4360-reset-trial.md#checking-the-vendor-initialization-and-up-returns)
+recorded the vendor's `wlc_init` return after 30,163 startup requests
+and a zero `wlc_up` return after 30,226. The owner checked the clock
+and idle queues at the held producer and both returns. All 256 receive
+mappings stayed in order. A lost clock, changed GSI 18 route or swapped
+descriptors overruled a successful vendor return. The private fixture
+stopped before the power query with bus mastering off.
+
+**Evidence limits.** The continuation depends on two modeled PLL
+replies, indexed radio and PHY data, and a changed synthetic PHY
++0x00b reply. At request 21,230 a PHY write varied between runs.
+The runner checks all five observed transcript digests and separately
+tests refusal at that write. Its cause and physical effect are unresolved.
+
+Both input archives passed all 177 cases each. The private host harness
+and 116 public receive tests passed normally and with ASan and UBSan.
+The eight archive sessions, 2,889 mutations, 356 Pro Python tests,
+private query and related PCI, DMA, IRQ, Air and Pro regressions passed.
+The vendor object was unmodified. No Mac boot, native DMA or radio
+operation occurred.
+
+**Next question.** Can the host model complete the power and channel
+queries and reach the final receive gate with the same queue ownership?
+Keep the producer held. Independently establish the PHY and PLL inputs,
+resolve the varying PHY write and review PCI +0x94 and +0xb4 before
+proposing native stores.
+
 ### STA radio startup · 26 December 2026
 
 Start at `5fd1c5a89` on #681 with main `4812caf8e` reviewed. Matched UI

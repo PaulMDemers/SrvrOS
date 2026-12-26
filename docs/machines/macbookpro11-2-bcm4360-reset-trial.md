@@ -3738,6 +3738,62 @@ fails the pre-DMA gate. All private cases ended in quarantine, including
 the intended stop inside `wlc_init`. The tests establish no completed
 `wlc_up`, teardown, physical DMA, RF activity, association or transfer.
 
+### Checking the vendor initialization and up returns
+
+26 December 2026. The [private host runner](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+now has a separate continuation model. The original producer-only
+cases still use the unmodified archive. In the continuation the object
+returned from `wlc_init` at startup request 30,163 and `wlc_up` returned
+zero at 30,226. STA had requested the first producer advance at 13,287.
+No additional queue access or PCI transaction followed that request.
+The harness deliberately interrupted the session before `GET_RADIO`.
+It checked quarantine, retained ownership and refusal of a second attempt.
+The host result covers neither successful detach nor physical radio power.
+
+**Additional model assumptions.** Returning zero for fixed PLL data
++0x3664 caused an arithmetic fault in the exploratory process. The
+continuation uses the earlier ChipCommon policy's hypothetical PLL
+words 0xc31 and 0x100e for selectors 2 and 3. With data unavailable
+the negative case stops at request 13,306 before supplying a word.
+
+The flat PHY model subsequently faulted inside vendor initialization.
+The fixture now separates the radio and PHY indirect registers after
+the producer hold. The old artificial reply for PHY +0x00b was
+0x1234 XOR 0x00b. The 0x123f reply led to seven groups of register
+requests and a host fault even with indexed storage. Only the extended
+fixture changes this one reply to 0x123b. The archived bytes are
+unchanged. This experiment provides no measurement of PHY +0x00b
+or the two PLL words on this card.
+
+**Unresolved PHY write.** The first sanitizer comparison disagreed with
+the normal transcript. Comparing requests exposed one variable 16-bit
+write at startup request 21,230, D11 +0x3fe with PHY selector 0x11.
+Five complete transcript variants were observed. The runner pins
+each digest including the actual data word. The indexed model checks
+that the next access to this location is a write at 21,501. A separate
+test denies the earlier write and verifies an immediate stop. The
+physical effect of the variable word remains unknown. Keep that write
+out of native operation.
+
+**Independent owner checks.** The Pro adapter records both vendor returns
+separately from accepting startup. The first held producer and both
+returns must preserve all 256 packet addresses in order, the live RX
+allocation, four distinct empty TX heads and the initial queue pointers.
+The adapter blocks additional queue stores, ring changes and mapping
+changes while held. The receive owner checks the pinned PCI pair, D11
+selectors, GSI 18 claims and all idle banks. It reads D11 +0x1e0
+directly before and after observing the queues. The two clock words
+must agree with bit 17 set. The vendor cleared request bit 1 at 30,190.
+A vendor-visible success with bit 17 absent from the owner aperture
+was refused. The simulated owner status is an independent fixture
+input. The physical clock transition remains unverified.
+
+The integrated receive path rechecks these hardware conditions before
+opening the DMA domain, enabling bus mastering and publishing. Losing
+the clock at either of the last two gates in the public fixture left the
+producer unchanged, invoked supervised containment and retained all 129
+DMA pages. The private continuation never reached either grant.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)

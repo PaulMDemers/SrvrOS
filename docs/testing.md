@@ -465,14 +465,31 @@ make test-pro112-sta-start-local BCM4360_DIR="$external_dir" \
     PRO112_CLOCK_SESSION="$clock_session" PRO112_STA_TRACE="$reply_trace"
 ```
 
-Each invocation starts 168 fresh processes. For each of two modeled D11
+Each invocation starts 177 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
 retain the interrupted session, reject reuse and leave bus mastering
-off. A valid GSI 18 peer must still complete an interrupt. Compare the
-startup transcript digest only on runs reaching the producer request.
-See the [host results and limitations](machines/macbookpro11-2-bcm4360-reset-trial.md#vendor-radio-startup-in-host-memory).
+off. A valid GSI 18 peer must still complete an interrupt.
+
+Nine additional cases use the [extended host model](machines/macbookpro11-2-bcm4360-reset-trial.md#checking-the-vendor-initialization-and-up-returns).
+Require both vendor returns, a zero up result and three successful
+ownership checks before stopping at the power query. Negative cases
+withhold the owner's clock indication, refuse a PLL read or PHY write,
+disturb the clock or TX base during initialization, and change the clock,
+GSI 18 route or descriptor order after the up call. A refused operation
+must stop at its expected index. Complete transcripts must match a pinned
+digest, including the variable PHY data word.
+
+The portable suite also checks late clock loss immediately before bus
+mastering and publication. To exercise these gates separately, run
+
+```sh
+build/tests/pro112-rx live-watch-sta-init-swap
+build/tests/pro112-rx live-watch-sta-up-secondary
+build/tests/pro112-rx live-watch-sta-grant-clock
+build/tests/pro112-rx live-watch-sta-publish-clock
+```
 
 ## Console and kernel regression checks
 
