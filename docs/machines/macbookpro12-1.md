@@ -8369,3 +8369,29 @@ GET results are reported as present. Two consistent not-found results
 per pass count as absent. Failures, ambiguity and inconsistent pointers
 are unclear or changed. The alias flag only compares returned interface
 addresses. No method is sampled or authorized.
+
+### EFI CPU I/O discovery return · 2026-12-26
+
+The photograph matches release `07c3e321f3730ed4` from `f3990df09`.
+The Pro completed the two discovery passes before the intentional
+GRUB photo stop. Each triplet records LocateProtocol, handle enumeration
+and GET_PROTOCOL in order.
+
+| Protocol | First pass | Second pass | Result |
+| --- | --- | --- | --- |
+| Legacy Framework CPU I/O | ok/one/ok | ok/one/ok | Present, stable handle and interface |
+| PI CPU I/O 2 | none/none/skip | none/none/skip | Absent, no open attempted |
+
+The OVMF control observed the opposite pairing. PI2 absence here
+explains why a PI2-only reader can stop with `NoCpuIo`. The earlier
+boot's lookup phase remains unknown. The probe called no CPU I/O
+methods and took no VT-d samples. This establishes discovery only.
+Limine never started. No grant, kernel acceptance or USB session.
+
+After the manual restart the installed files, Ubuntu loaders, current
+and recovery payloads, cleared one-shot and all 589 USB files verified.
+The photo and receipt are in local `efi-cpuio-7d624b34b`. Replay with
+`python3 -IB verify-return.py` there while installed. No boot pending.
+Next qualify the legacy memory-read ABI and provider in isolation with
+mocked calls before considering hardware access. Keep register access
+blocked and preserve the running SSD and existing DMA safeguards.
