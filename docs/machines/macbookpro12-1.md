@@ -8287,3 +8287,32 @@ evidence is in `post-loader-3a763168a`. No native trial, boot changes,
 device access or new hardware permissions. Next investigate the
 addressing state on each side of the loader and which agents can still
 issue work after exit. Preserve the running port and current fences.
+
+### 2026-12-26 · Loader translation continuity and remaining issuers
+
+At `e5f5cfd23` with main `df3c86d9c`, use the collected `f6651b9b0e8fac62`
+boot, the archived Pro DMAR and the pinned loader to determine which
+earlier translation states could produce the kernel observations.
+Trace potential post-exit command paths in the staged kernel and review
+the EFI boundary. Scope is offline tests in `tools/pro121_early` and
+the Pro records. Preserve all physical safeguards. Stop before any
+device access, changes to boot policy, live VT-d operation or new boot.
+
+The [loader experiment](macbookpro12-1-early-ownership.md#translation-continuity-across-limine)
+reproduced identical shared-unit status, root and table digest after
+two different Q35 histories. Default Limine preserved disabled
+translation or disabled previously active translation. Keep IOMMU
+preserved the active test mapping. The three cases repeated with
+identical traces and summaries. These are synthetic DMA checks with
+the pinned loader. The Pro's earlier state remains unknown.
+
+The regenerated wake kernel matched the trial byte for byte and its
+link report discarded every AHCI driver code section. The corresponding
+captured Apple manager is an EFI boot service driver. No ordinary
+post-exit storage issuer was identified on this path. Earlier work,
+SMM, indirect writers, FIS traffic and interrupt routing remain
+unresolved. The private replay rejected five changed inputs and 40
+storage, exclusion and inventory tests passed. Traces, link evidence
+and replay results are local in `continuity-e5f5cfd23`. No native
+changes. Next qualify read-only pre-loader evidence for the shared
+unit without changing the translation policy or the running port.

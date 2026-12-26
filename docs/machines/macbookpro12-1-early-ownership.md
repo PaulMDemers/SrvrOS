@@ -723,3 +723,111 @@ reports zero grants. The next missing evidence is continuity of DMA
 addressing across the loader and a continuous bound on later issuers.
 A second pre-loader client count or a delay after entry cannot supply
 either guarantee.
+
+### Translation continuity across Limine
+
+**The two kernel samples cannot identify the loader history.** This
+unit's captured DMAR places 00:02.0 under the graphics DRHD at
+`0xfed90000`. The segment-zero include-all unit at `0xfed91000` covers
+the Samsung SSD at 04:00.0, also used by the BCM43602. The
+[shared-unit observer](../../kernel/src/drivers/bcm43602_isolation.inc)
+matches the Pro DMAR and device capabilities, compares the two root
+register values and status words and requires translation off for the
+engine audit. Both reads happen after entry. The persistent log carries
+root presence, not a root address or table contents.
+
+The [Q35 test](../../tools/pro121_early/loader_continuity.py) uses the
+same hash-verified Limine binary as the native trial with the existing
+Air test kernels, an emulated IOMMU and the QEMU EDU endpoint. It
+recreates the Pro's status bits for the latched root and interrupt
+table. Each experiment checks a reserved target and a separate allowed
+control using guest RAM. The disabled case starts with a populated
+root. The three experiments have equal root addresses and table
+digests. This is a test of the loader policy, not the Pro SSD.
+
+| Initial GSTS | Kernel request | Kernel GSTS | Test write before → after |
+| --- | --- | --- | --- |
+| `0x41000000` | Default | `0x41000000` | Reached → reached |
+| `0xc1000000` | Default | `0x41000000` | Blocked → reached |
+| `0xc1000000` | Keep IOMMU | `0xc1000000` | Blocked → blocked |
+
+The trace recorded one root installation in each case. Only the
+second case showed a subsequent disable command. The control target
+remained accessible. Thus even comparing a stable table digest across
+the loader would miss the difference between installed and active
+mappings. These cases keep interrupt remapping and queued invalidation
+off. Neither their physical history nor that of the graphics unit is
+inferred. This experiment leaves all real controller settings alone.
+
+[Intel VT-d §11.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=231)
+describes transaction boundaries for a translation change. Even if
+applicable hardware drains DMA already queued in the root complex,
+a subsequent device request can use the new address interpretation.
+There is no evidence that every outstanding command, descriptor and
+receive buffer would resolve to the same destination across a change.
+Keeping an unidentified root also leaves its page lifetime and
+mappings unverified. Do not opt this machine into Keep IOMMU on that
+basis.
+
+#### SSD submissions after successful EFI exit
+
+* **Diagnostic kernel.** Re-linking the exact wake image with a map and
+  section discard report reproduced the stripped trial ELF byte for
+  byte. All 60 text sections from `drivers/ahci.c.o` were discarded,
+  including initialization, both command-issue functions, read and
+  write. Only debug sections from that object remained in the unstripped
+  link map. The independent observer samples registers without using
+  that driver. The saved workspace was on usb0p1. The normal Home image
+  and other kernel configurations are outside this finding.
+* **Boot firmware.** The matching captured Apple AHCI PE32+ image has
+  subsystem 11, an EFI boot service driver. Live association checked
+  the firmware file ID, binding version and three method offsets.
+  It did not hash the running image. Under the [UEFI driver
+  lifecycle](https://uefi.org/specs/UEFI/2.10/02_Overview.html)
+  and [exit events](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html),
+  ordinary boot service calls and the conditional timer are no longer
+  scheduling paths after successful exit. This says nothing about a
+  command issued earlier, including work from an exit callback. It
+  does not imply that Driver Binding Stop ran.
+* **Other software.** A direct branch and call review from
+  `pro121_efi_native_start` reached the ACPI table parser and USB
+  workspace path. It found no direct path to AML evaluation or a
+  runtime storage method. Indirect dispatch, other CPUs, management
+  firmware and SMM are not excluded by that review. The same-boot
+  binding observed CPU 0 with SMI count 12 across the graphics checks.
+  It is a sampled interval on one CPU, ending before the USB save.
+* **Device traffic.** Running FIS reception, interrupt messages and
+  pending transfers need separate bounds even without another command.
+  A previously issued request may outlive the submitting driver.
+  Nothing in this run authorizes command-list inspection or a port stop.
+
+#### Next useful observation
+
+Compare the shared unit **before** the loader policy branch and at the
+existing early kernel check. First establish safe access under the
+firmware memory map, a matching DMAR and a read-only register allowlist.
+Keep raw pointer values private and report equality and change flags.
+Pin the handoff to the same release and exit record. Compare translation,
+interrupt remapping, queued invalidation, root and interrupt-table
+identity separately. Missing observations, an active unknown mapping
+or any change should terminate the experiment without attempting repair.
+Identical endpoints still cannot rule out an intervening change. A
+change would require investigation of the handoff itself. No sampling
+result alone satisfies the live writer or completion requirement.
+
+Run the disposable tests from the repository root with a new output
+directory. QEMU uses emulation and disposable files only.
+
+```sh
+make build/tests/air-loader-iommu/preloader.efi build/tests/air-loader-iommu/keep.elf \
+    build/tests/air-loader-iommu/default.elf build/intel-air-peer-preflight/AIRPEER.EFI \
+    build/limine-binary/BOOTX64.EFI
+python3 -IB tools/pro121_early/loader_continuity.py build/pro121-continuity-results
+```
+
+The [private archive check](../../tools/pro121_early/post_exit_paths.py)
+takes the completed trial directory, captured DMAR, captured AHCI driver
+and matching link evidence directory. The last directory contains
+`trial.elf` stripped of debug information, `wake.map` from the same
+link with `-Map`, and the `--print-gc-sections` output in `sections`.
+These records remain local to the machine.
