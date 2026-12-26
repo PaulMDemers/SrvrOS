@@ -8902,3 +8902,31 @@ terminal diagnostic under `boot/pro121-handoff` and `tools/pro121_early`.
 Test the bracketed maps, redacted output and stop path in disposable
 guests. Keep the fixed read budget, existing boot profiles and hardware
 fences. No table dereferences, native staging or reboot.
+
+### Terminal descriptor integration · 2026-12-26 · VM only
+
+At `a0aee6afc`, the [separate observer](macbookpro12-1-early-ownership.md)
+passed all 19 host tests, including 26 cases for the new path.
+The original legacy and descriptor suites also passed independently
+on host and KVM (18 and nine tests respectively).
+
+Initial KVM reports passed. The first TCG run timed out at 90 seconds
+in the first modeled graphics survey. A separate CPU-model probe
+was stopped after reproducing the slow survey. The final harness
+uses ReleaseFast for the VM observer, the existing 360-second TCG
+test allowance and two full graphics walks. The native image was
+compiled in ReleaseSmall only. No installed profile was replaced.
+
+Both KVM and TCG ran the same two final vectors through GRUB.
+Each verified real guest EFI maps before the synthetic Pro checks.
+Four RAM controls, 30 register words and three platform checks
+produced the expected 1/1 root and 256/256 interrupt coverage.
+Changing one descriptor flag produced `DescriptorDrift`. Both
+messages stayed visible on the serial terminal for 12 seconds.
+The loader from `54ffefa42a092837` was loaded but never started.
+
+Private evidence in `vtd-observer-98544f446`. No pending reboot or
+hardware grant. Neither table was dereferenced. Actual Pro descriptor
+types, size and subordinate page ownership remain unknown. Next
+prepare an attended read-only photo trial with exact-stage rehearsal
+and the existing independent fallback. Keep native safeguards.
