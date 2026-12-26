@@ -8654,3 +8654,15 @@ replay and return receipt are in `efi-legacy-vtd-f9b29d2ad`.
 No new hardware permissions. Preserve the running SSD, USB timing,
 scheduling and PSR. Keep VT-d changes, GPU reset and retirement,
 private framebuffer mapping and Wi-Fi DMA blocked.
+
+### Same-boot remapper comparison scope · 2026-12-26
+
+Device branch at `2abae3b5b`, main `df3c86d9c`. Can the pinned
+Limine path reproduce the two native status values during one
+emulated boot starting with translation and interrupt remapping on?
+Extend the Pro Q35 fixture under tools/pro121_early and reuse the
+EFI reader in boot/pro121-handoff. Carry an observation through NVS
+and compare fresh kernel reads against QTest and the command trace.
+Reject missing, stale or inconsistent evidence. Exercise default
+and Keep IOMMU only in disposable guests. Leave installed releases,
+hardware settings and production loader and kernel policy unchanged.
