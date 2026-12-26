@@ -19,6 +19,7 @@
 #include "cursor-server.h"
 #include "keyboard.h"
 #include "clipboard.h"
+#include "buffer.h"
 
 typedef struct wl_resource Resource;
 typedef struct wl_client Client;
@@ -28,11 +29,13 @@ struct view {
     struct desk_app app;
     struct desk_output_view output;
     struct view *parent, *child, *root;
-    int opened, queued, configured, resize, unmap, dismissed, grab;
+    int opened, queued, configured, reconfigure, unmap, dismissed, grab;
     int x, y, alpha;
     int64_t close_requested;
     uint32_t serial, width, height;
     uint32_t *image;
+    uint32_t raw_width, raw_height;
+    struct buffer_state current, pending;
     char title[sizeof(((struct desk_packet *)0)->text)];
 };
 
@@ -181,11 +184,16 @@ static void frame(Client *c, Resource *r, uint32_t id) {
 
 static void configure(struct view *v) {
     if (!v->top || !v->xdg || !v->app.width || v->serial) return;
+    uint32_t active = XDG_TOPLEVEL_STATE_ACTIVATED;
     struct wl_array states = {0};
+    if (v->app.focused) {
+        states.data = &active;
+        states.size = sizeof(active);
+    }
     v->serial = wl_display_next_serial(host.display);
     xdg_toplevel_send_configure(v->top, v->app.width, v->app.height, &states);
     xdg_surface_send_configure(v->xdg, v->serial);
-    v->resize = 0;
+    v->reconfigure = 0;
 }
 
 static void ack(Client *c, Resource *r, uint32_t serial) {
@@ -196,7 +204,38 @@ static void ack(Client *c, Resource *r, uint32_t serial) {
     }
     v->configured = 1;
     v->serial = 0;
-    if (v->resize) configure(v);
+    if (v->reconfigure) configure(v);
+}
+
+static void buffer_scale(Client *c, Resource *r, int32_t scale) {
+    if (scale <= 0) {
+        wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_SCALE, "nonpositive buffer scale");
+        return;
+    }
+    lookup(r)->pending.scale = scale;
+}
+
+static void buffer_transform(Client *c, Resource *r, int32_t transform) {
+    if (transform < 0 || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270) {
+        wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid buffer transform");
+        return;
+    }
+    lookup(r)->pending.transform = transform;
+}
+
+/* Keep the original snapshot, since scale or transform may change on a
+ * later commit without another buffer attachment. */
+static int apply_mapping(struct view *v, uint32_t w, uint32_t h) {
+    if (buffer_size(v->pending, w, h, &v->width, &v->height)) {
+        wl_resource_post_error(v->surface, WL_SURFACE_ERROR_INVALID_SIZE,
+                               "buffer dimensions must be multiples of scale");
+        return -1;
+    }
+    v->current = v->pending;
+    v->raw_width = w;
+    v->raw_height = h;
+    v->root->app.dirty = 1;
+    return 0;
 }
 
 static void commit(Client *c, Resource *r) {
@@ -222,6 +261,7 @@ static void commit(Client *c, Resource *r) {
             wl_client_post_implementation_error(c, "invalid buffer geometry");
             return;
         }
+        if (apply_mapping(v, w, h)) return;
         /* Keep a private snapshot across native surface release and resize.
          * The client may overwrite every byte immediately after release. */
         uint32_t *pixels = realloc(v->image, w * h * 4);
@@ -231,8 +271,6 @@ static void commit(Client *c, Resource *r) {
         }
         v->image = pixels;
         v->alpha = wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888;
-        v->width = w;
-        v->height = h;
         wl_shm_buffer_begin_access(b);
         const uint8_t *data = wl_shm_buffer_get_data(b);
         for (uint32_t y = 0; y < h; y++)
@@ -244,8 +282,10 @@ static void commit(Client *c, Resource *r) {
         outputs_map(&host.outputs, v - host.views, v->surface, &v->root->output);
         wl_buffer_send_release(v->attachment);
         detach(&v->destroyed, NULL);
-        v->root->app.dirty = 1;
         if (v->top && v->app.focused) keyboard_focus(v);
+    } else if (v->image && (v->current.scale != v->pending.scale ||
+                            v->current.transform != v->pending.transform)) {
+        if (apply_mapping(v, v->raw_width, v->raw_height)) return;
     }
     if (v->frame) {
         if (v->submitted) {
@@ -259,10 +299,15 @@ static void commit(Client *c, Resource *r) {
     }
 }
 
-/* Opaque regions are an optimization. We always copy the whole surface.
- * Do not accept input regions, which would change hit testing. */
+/* Opaque regions are an optimization. We always copy the whole surface. */
 static void region_rect(Client *c, Resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
 static void opaque(Client *c, Resource *r, Resource *region) {}
+
+/* GDK resets the default input region on the first commit. A null
+ * region accepts the full surface. Nonrectangular hit testing is pending. */
+static void input_region(Client *c, Resource *r, Resource *region) {
+    if (region) wl_client_post_implementation_error(c, "custom input regions unsupported");
+}
 
 static void region(Client *c, Resource *r, uint32_t id) {
     static const struct wl_region_interface impl = {
@@ -272,15 +317,16 @@ static void region(Client *c, Resource *r, uint32_t id) {
 }
 
 static const struct wl_surface_interface surface_impl = {
-    .set_opaque_region = opaque,
+    .set_buffer_scale = buffer_scale, .set_buffer_transform = buffer_transform,
+    .set_opaque_region = opaque, .set_input_region = input_region,
     .destroy = destroy, .attach = attach, .commit = commit, .damage = damage, .frame = frame
 };
 
 static void surface(Client *c, Resource *r, uint32_t id) {
     FOR_VIEWS(v) {
         if (v->surface || v->xdg || v->top || v->popup || v->opened) continue;
-        *v = (struct view){.root = v};
-        create(c, id, &wl_surface_interface, &surface_impl, &v->surface);
+        *v = (struct view){.root = v, .pending.scale = 1};
+        create_version(c, id, wl_resource_get_version(r), &wl_surface_interface, &surface_impl, &v->surface);
         return;
     }
     wl_client_post_implementation_error(c, "surface limit reached");
@@ -511,7 +557,7 @@ static void bind_global(Client *c, void *data, uint32_t version, uint32_t id) {
     if (data == &wp_cursor_shape_manager_v1_interface)
         create(c, id, data, &shapes, NULL);
     else if (data == &wl_compositor_interface)
-        create(c, id, data, &compositor, NULL);
+        create_version(c, id, version, data, &compositor, NULL);
     else if (data == &xdg_wm_base_interface)
         create(c, id, data, &wm, NULL);
     else {
@@ -625,7 +671,8 @@ static int present(struct view *v) {
             for (int x = layer->x; x < right; x++) {
                 unsigned u = x - layer->x, t = y - layer->y;
                 uint32_t pixel = (u < layer->width && t < layer->height)
-                    ? layer->image[t * layer->width + u] : 0;
+                    ? layer->image[buffer_offset(layer->current, layer->raw_width,
+                                                 layer->raw_height, u, t)] : 0;
                 uint32_t *cell = canvas.pixels + y * scale * canvas.stride + x * scale;
                 uint32_t rgb = (layer != v && layer->alpha && (pixel >> 24) != 255)
                     ? over(pixel, *cell) : pixel & 0xffffff;
@@ -706,12 +753,16 @@ static int desktop(void) {
             host.scale = window->scale;
             if (outputs_refresh(&host.outputs, host.display, host.scale, 1)) return -1;
             if (p.type == DESK_CONFIGURE) {
-                v->resize = 1;
+                v->reconfigure = 1;
                 configure(v);
             }
         } else if (p.type == DESK_POINTER || p.type == DESK_SCROLL || p.type == DESK_CONTEXT) {
             input(v, &p);
         } else if (p.type == DESK_FOCUS) {
+            if (v->configured || v->serial) {
+                v->reconfigure = 1;
+                configure(v);
+            }
             if (window->focused) keyboard_focus(v);
             else if (host.focus == v) keyboard_focus(NULL);
         } else if (p.type == DESK_KEY && host.focus == v) keyboard_input(&p);
@@ -784,7 +835,8 @@ static int run(const char *path) {
         &wl_compositor_interface, &xdg_wm_base_interface, &wl_seat_interface, &wp_cursor_shape_manager_v1_interface
     };
     for (unsigned i = 0; i < sizeof(globals)/sizeof(*globals); i++) {
-        int version = globals[i] == &wl_seat_interface ? 2 : 1;
+        int version = globals[i] == &wl_compositor_interface ? 3 :
+                      globals[i] == &wl_seat_interface ? 2 : 1;
         if (!wl_global_create(host.display, globals[i], version, (void *)globals[i], bind_global)) return -1;
     }
     if (!wl_global_create(host.display, &wl_data_device_manager_interface, 1, NULL, clipboard_bind)) return -1;

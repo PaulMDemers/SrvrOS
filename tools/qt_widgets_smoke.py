@@ -12,8 +12,8 @@ import tempfile
 
 from PIL import Image, ImageChops
 
-ROOT = Path(__file__).resolve().parents[1]
-WAYLAND = ROOT / 'build/wayland'
+from wayland_host import ROOT, build_bridge
+
 OUT = ROOT / 'build/review/qt-widgets'
 
 
@@ -28,23 +28,7 @@ def build(work, prefix):
                         f'-I{include}', *(f'-I{include}/{m}' for m in ('QtWidgets', 'QtGui', 'QtCore')),
                         ROOT / f'userspace/qt/{app}.cpp', f'-L{lib}', f'-Wl,-rpath-link,{lib}',
                         '-lQt6Widgets', '-lQt6Gui', '-lQt6Core', '-o', work / app], check=True)
-    server = ['gcc', '-D_GNU_SOURCE', '-Wall', '-Werror', f'-I{WAYLAND}/include',
-              '-idirafter', ROOT / 'shared/include', '-idirafter', ROOT / 'userspace/lib/include',
-              '-idirafter', ROOT / 'build/sysroot/srvros/include']
-    outputs = ROOT / 'userspace/wayland/outputs.c'
-    subprocess.run([*server, outputs, ROOT / 'tools/test_wayland_outputs.c', '-l:libwayland-server.so.0',
-                    '-l:libwayland-client.so.0', '-o', work / 'outputs'], check=True)
-    subprocess.run([work / 'outputs'], check=True, timeout=5)
-    clipboard = [ROOT / 'userspace/wayland/clipboard.c', ROOT / 'userspace/lib/src/desk_clipboard.c',
-                 ROOT / 'userspace/deskd/clipboard.c']
-    subprocess.run([*server, *clipboard, ROOT / 'tools/test_wayland_clipboard.c',
-                    '-l:libwayland-server.so.0', '-l:libwayland-client.so.0',
-                    '-o', work / 'clipboard'], check=True)
-    subprocess.run([work / 'clipboard'], check=True, timeout=5)
-    subprocess.run([*server, outputs, ROOT / 'userspace/wayland/bridge.c', ROOT / 'userspace/wayland/runtime.c',
-                    ROOT / 'tools/test_qt_desktop.c', *clipboard,
-                    *(WAYLAND / 'protocol' / f'{ext}.c' for ext in ('xdg', 'cursor', 'tablet')),
-                    '-l:libwayland-server.so.0', '-o', work / 'bridge'], check=True)
+    build_bridge(work)
     # The bridge passes an explicit environment. Keep Linux library paths
     # and Wayland tracing confined to this fixture's child process.
     for app in ('hello', 'editor'):

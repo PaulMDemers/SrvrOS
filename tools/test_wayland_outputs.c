@@ -8,6 +8,7 @@
 #include <srvros/gfx.h>
 #include <srvros/sys.h>
 #include "../userspace/wayland/outputs.h"
+#include "../userspace/wayland/buffer.h"
 
 static long clock_us;
 static int count;
@@ -77,7 +78,34 @@ static void native_geometry(void) {
     live = (struct gfx_info){0};
 }
 
+static void buffer_geometry(void) {
+    /* Six labelled squares in a 3 by 2 client buffer. Read the displayed
+     * image in row order, including nonsquare quarter turns and flips. */
+    static const unsigned order[8][6] = {
+        {0,1,2,3,4,5}, {3,0,4,1,5,2}, {5,4,3,2,1,0}, {2,5,1,4,0,3},
+        {2,1,0,5,4,3}, {0,3,1,4,2,5}, {3,4,5,0,1,2}, {5,2,4,1,3,0}
+    };
+    unsigned width, height;
+    for (unsigned scale = 1; scale <= 3; scale++) {
+        for (unsigned t = 0; t < 8; t++) {
+            struct buffer_state state = {.scale = scale, .transform = t};
+            unsigned w = 3 * scale, h = 2 * scale;
+            assert(!buffer_size(state, w, h, &width, &height));
+            assert(width == (t & 1 ? 2 : 3) && width * height == 6);
+            for (unsigned i = 0; i < 6; i++) {
+                unsigned n = buffer_offset(state, w, h, i % width, i / width);
+                assert(n < w * h);
+                assert((n / w / scale) * 3 + n % w / scale == order[t][i]);
+            }
+        }
+    }
+    assert(buffer_size((struct buffer_state){.scale = 0}, 6, 4, &width, &height));
+    assert(buffer_size((struct buffer_state){.scale = 2}, 5, 4, &width, &height));
+    assert(buffer_size((struct buffer_state){.scale = 2}, 6, 3, &width, &height));
+}
+
 int main(void) {
+    buffer_geometry();
     native_geometry();
     int pair[2];
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));

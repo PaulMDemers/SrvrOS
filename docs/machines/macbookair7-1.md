@@ -3,6 +3,16 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## GTK 3 bring-up
+
+2026-12-26. OS base `9dfd36033`, ports `a319b10`. Linux GTK 3.24.52
+passed the Wayland bridge test with keyboard entry, UTF-8 clipboard
+transfers, pointer activation, resize and close. All eight buffer transforms
+passed at scales 1–3. The sample compiled to an unlinked SrvrOS object
+against host toolkit headers. Native GTK libraries remain outstanding.
+Linux Qt and Q35 `wayland_smoke.py --qt --editor --extend` passed
+with the revised bridge. No physical boot or DisplayPort work.
+
 ## Wayland and Qt applications
 
 2026-12-26. Rechecked the Wayland and Qt editor changes on OS base

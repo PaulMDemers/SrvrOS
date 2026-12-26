@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Exercise Linux GTK 3 on the SrvrOS bridge and compile the same client for the SDK."""
+import argparse
+import os
+from pathlib import Path
+import shlex
+import signal
+import subprocess
+import tempfile
+
+from PIL import Image, ImageChops
+
+from wayland_host import ROOT, WAYLAND, build_bridge
+
+OUT = ROOT / 'build/review/gtk3'
+SOURCE = ROOT / 'userspace/gtk/hello.c'
+
+
+def build(work, prefix):
+    # Only use the toolkit include directories. Never add /usr/include to
+    # the freestanding SDK search path or pass Linux libraries to its linker.
+    include = prefix / 'include'
+    modules = ('gtk-3.0', 'glib-2.0', 'cairo', 'pango-1.0', 'atk-1.0', 'harfbuzz',
+               'gdk-pixbuf-2.0', 'freetype2', 'fribidi')
+    if not (include / 'gtk-3.0/gtk/gtk.h').is_file():
+        raise SystemExit(f'Expected GTK 3 development headers under {prefix}')
+    flags = ['-std=gnu11', '-Wall', '-Werror', *(f'-I{include / m}' for m in modules),
+             f'-I{prefix}/lib/x86_64-linux-gnu/glib-2.0/include', f'-I{WAYLAND}/include']
+    subprocess.run([ROOT / 'ports/srvros/webkit/cc', *flags, '-c', SOURCE,
+                    '-o', OUT / 'hello-srvros.o'], check=True)
+    # Link against the host runtime even with privately extracted headers.
+    subprocess.run(['gcc', *flags, SOURCE, '-l:libgtk-3.so.0', '-l:libgdk-3.so.0',
+                    '-l:libpango-1.0.so.0', '-l:libglib-2.0.so.0', '-l:libgobject-2.0.so.0',
+                    '-o', work / 'hello'], check=True)
+    build_bridge(work)
+
+
+def run(work):
+    wrapper = work / 'start'
+    wrapper.write_text('#!/bin/sh\nexec ' + shlex.join([
+        '/usr/bin/env', 'LANG=C.UTF-8', f'HOME={work}', 'PATH=/usr/bin',
+        'GSETTINGS_BACKEND=memory', 'GTK_IM_MODULE=gtk-im-context-simple',
+        'GTK_THEME=Adwaita', 'NO_AT_BRIDGE=1', 'GDK_BACKEND=wayland',
+        'WAYLAND_DEBUG=client', str(work / 'hello')]) + '\n')
+    wrapper.chmod(0o700)
+    log = OUT / 'protocol.log'
+    with log.open('wb') as out:
+        process = subprocess.Popen([work / 'bridge', wrapper], cwd=work,
+                                   env={'TMPDIR': str(work), 'TEST_GTK': '1', 'PATH': os.defpath},
+                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            status = process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise RuntimeError(f'GTK did not finish, see {log}') from None
+    trace = log.read_text(errors='replace')
+    required = ('"wl_compositor", 3, new id', '.set_input_region(nil)', '.set_buffer_scale(1)',
+                '.configure(480, 320,', '.receive("text/plain', 'gtk: title Hello, SrvrOS • clipboard',
+                '.set_selection(', '.send("text/plain', '.button(', 'gtk: title Hello, gtk',
+                '.configure(640, 400,', '.close()', 'wayland: child reaped status=0')
+    missing = [marker for marker in required if marker not in trace]
+    if (status or missing or '.error(' in trace or 'CRITICAL' in trace or any(work.glob('wl-run-*'))):
+        raise RuntimeError(f'GTK bridge failed, status {status}, missing {missing}, see {log}')
+    if (work / 'clipboard.txt').read_bytes() != b'gtk':
+        raise RuntimeError('GTK copy did not reach the desktop clipboard')
+
+    def picture(name, size):
+        data = (work / f'{name}.rgb').read_bytes()
+        image = Image.frombytes('RGB', size, data, 'raw', 'BGRX')
+        if image.getcolors(32) is not None or image.getbbox() != (0, 0, *size):
+            raise RuntimeError(f'Incomplete GTK frame in {name}')
+        image.save(OUT / f'{name}.png')
+        return image
+
+    initial = picture('initial', (480, 320))
+    resized = picture('resized', (640, 400))
+    # The vertically centered form moves down 40 px on resize. Compare
+    # the title independently from focus, selection and caret animation.
+    change = ImageChops.difference(initial.crop((40, 82, 380, 122)), resized.crop((40, 122, 380, 162)))
+    if sum(change.convert('L').histogram()[1:]) < 100:
+        raise RuntimeError('GTK did not repaint the greeting')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--gtk-prefix', type=Path, default=Path('/usr'),
+                        help='Ubuntu x86-64 GTK 3 development header prefix')
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='gtk3-') as directory:
+        work = Path(directory)
+        build(work, args.gtk_prefix.resolve())
+        run(work)
+    print(f'Linux GTK 3 bridge smoke and unlinked SrvrOS object passed. Evidence in {OUT}')
+
+
+if __name__ == '__main__':
+    main()
