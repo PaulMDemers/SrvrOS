@@ -8870,3 +8870,26 @@ Use only synthetic register values, host fixtures and disposable
 guest maps under `tools/pro121_early`. Check ambiguity, descriptor
 attributes, address width, split coverage, size and repeatability.
 No table access, native code path, hardware changes or boot selection.
+
+### Descriptor-only VT-d simulation · 2026-12-26
+
+At `247bfd7b8`, all nine [metadata tests](macbookpro12-1-early-ownership.md)
+passed in Debug and ReleaseSafe. They cover 32 size and EIME combinations
+and sweep one-page gaps, mixed types and attribute changes across all
+256 interrupt page positions. An extra fixture replay initially hit a
+Zig test formatter error. Field comparison fixed the test build.
+
+KVM and TCG each compared two Q35 OVMF maps. Both classified the
+synthetic root as NVS and all 256 interrupt pages as conventional,
+detected a one-page hole above guest RAM and refused a changed
+descriptor boundary. No target pages were read or allocated.
+
+The previous layout replay also showed identical summaries when ten
+subordinate translation pages lost NVS coverage in a separate pair.
+This diagnostic cannot establish ownership or safe reuse. The real
+Mac's descriptor types and interrupt table size remain unknown.
+
+Private evidence in `vtd-map-17747c1ff`. No physical trial, installed
+changes or pending one-shot. Next test pairing the descriptor report
+with the existing pre-Limine observer in a VM, retaining redaction,
+an attended stop on failure and all native safeguards.
