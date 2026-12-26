@@ -8057,3 +8057,54 @@ three-open row. The rebuilt native EFI image matched the first build.
 The agent and importer suites, documentation, three comparison matrices
 and archived replays passed. Local evidence is in `efi-paths-8f51bd2ac`.
 Physical confirmation remains pending.
+
+### 2026-12-25 · Stable DevicePath opens on the boot volume
+
+Release `b005224ce9c8a141` from `b77aff442` passed the first path
+and stopped at 05e on path 2 of pass one. This was the boot volume.
+The last of nine DevicePath rows matched the image, GET_PROTOCOL,
+eight opens, no controller. The complete list matched the pre-PCI
+baseline. Path 1's client count on this boot is unknown. No USB
+session was created. All 586 files and 26 Ubuntu PCI identities
+matched. The one-shot cleared and the installed image, Home, recovery
+and Ubuntu verified. Photo and receipt are in `efi-paths-8f51bd2ac`.
+
+Scope with main at `df3c86d9c` is the Pro observer and disposable
+tests. Check whether the same passive DevicePath rule can cover boot
+and non-boot handles without selecting a particular open count. Require
+agreement with the independent boot protocol snapshot for the boot
+record. Retain strict rejection for storage protocols, list changes,
+ambiguous records and controller opens. Rehearse count changes and
+the photo hold before a native retry. No changes to hardware access,
+production code, kernel, boot defaults, USB timing or permissions.
+
+[UEFI OpenProtocolInformation](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_9_2021_03_18.pdf#page=276)
+reports a count for an agent, controller and attribute combination.
+The photographs show two different counts on different handles in
+different boots. Neither count identifies a driver or pending DMA.
+
+The observer now accepts a single pre-existing image-matching
+GET_PROTOCOL row on a block handle's DevicePath only when the count
+is positive, the controller is null and the full ordered lists match
+the pre-PCI snapshot. A boot path additionally requires the same list
+in the separate boot-handle protocol inventory. The comparison still
+includes exact counts, agent and controller handles, modes, order,
+arithmetic overflow checks and both passes. The existing lookup uses
+a null agent. The observer neither creates nor closes a tracked path
+record. During path comparisons a change can now show the first
+differing row and its before and after counts on the stopped screen.
+Other protocols continue to reject image-matching records.
+
+The v10 receipt still reports totals. It cannot establish a particular
+opening history or prove uninterrupted exclusion. No new permissions,
+SSD DMA completion evidence or GPU takeover follow from this change.
+
+Host tests covered both photographed counts, count changes, conflicting
+or missing boot evidence, other clients and storage protocol refusal.
+The importer, comparison matrices, archived replays and OVMF relay
+passed. The VM preserved the non-boot record and detected its removal.
+Its ordinary decoded report matched the previous run. The kernel image
+was identical. The separate boot-volume fixture creates eight opens
+on a disposable volume, checks two reads, adds a ninth open and checks
+restoration before reporting the refusal. Evidence stays in
+`efi-passive-b77aff442`. Physical confirmation is pending.

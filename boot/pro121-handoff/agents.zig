@@ -117,8 +117,8 @@ const ChildSnapshot = struct {
 var child_before: ChildSnapshot = .{};
 var child_after: ChildSnapshot = .{};
 
-// A pre-PCI snapshot for diagnostics only. Its contents never grant an
-// exception to summarize(), even if a passive record was already present.
+// Independent pre-PCI evidence for the image's boot handle. A passive
+// boot path must agree with both snapshots. Never infer ownership.
 pub var boot_device: ?Handle = null;
 var initial_boot: ChildSnapshot = .{};
 var boot_read = false;
@@ -156,13 +156,30 @@ fn checkedMedia(s: media.Site, prior: ?[]const Entry, before: []const Entry, aft
     var passive: ?usize = null;
     for (after, 0..) |e, i| {
         if (e.agent_handle != self) continue;
-        // Only the non-boot DevicePath shape observed at 05e. Agreement
-        // says nothing about who opened it. Never close or claim it.
-        if (boot_device == null or boot_device == s.h or passive != null or
-            e.attributes != .get_protocol or e.controller_handle != null or e.open_count != 3) return error.UnexpectedClient;
+        // OpenCount is a tally, not a permission. The exact positive
+        // value and every other field must survive all comparisons.
+        if (boot_device == null or passive != null or e.attributes != .get_protocol or
+            e.controller_handle != null or e.open_count == 0) return error.UnexpectedClient;
+        if (s.h == boot_device) {
+            const boot_path = initialList(s.h, s.id) orelse return error.BootPathMissing;
+            if (!same(boot_path, saved)) return error.BootPathDrift;
+        }
         passive = i;
     }
     return countEntries(after, self, passive);
+}
+
+// Only report counts and relationships. No handles or path bytes.
+fn pathChange(s: media.Site, saved: []const Entry, now: []const Entry, self: Handle) []const u8 {
+    var i: usize = 0;
+    while (i < @min(saved.len, now.len) and std.meta.eql(saved[i], now[i])) : (i += 1) {}
+    const boot: []const u8 = if (boot_device == null) "?" else if (s.h == boot_device) "yes" else "no";
+    const first = std.fmt.bufPrint(&detail_buffer, "pass={d} {s}#{d} boot={s} DevicePath\r\nrows={d}->{d} first={d}", .{ s.pass, @tagName(s.role), s.index, boot, saved.len, now.len, i + 1 }) catch return "";
+    if (i == saved.len or i == now.len) return first;
+    const a = saved[i];
+    const b = now[i];
+    const rest = std.fmt.bufPrint(detail_buffer[first.len..], "\r\nself={d}->{d} opens={d}->{d} mode={d}->{d}\r\nagentChanged={d} controllerChanged={d}", .{ @intFromBool(a.agent_handle == self), @intFromBool(b.agent_handle == self), a.open_count, b.open_count, @intFromEnum(a.attributes), @intFromEnum(b.attributes), @intFromBool(a.agent_handle != b.agent_handle), @intFromBool(a.controller_handle != b.controller_handle) }) catch return first;
+    return detail_buffer[0 .. first.len + rest.len];
 }
 
 pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
@@ -171,6 +188,10 @@ pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !
     return checkedMedia(s, prior, before, after, self) catch |err| {
         if (err == error.UnexpectedClient) {
             media_detail = media.describe(&detail_buffer, s, after, self, boot_device, prior);
+        } else if (err == error.PathDrift and prior != null) {
+            media_detail = if (!same(prior.?, before)) pathChange(s, prior.?, before, self) else pathChange(s, before, after, self);
+        } else if (err == error.BootPathDrift) {
+            if (initialList(s.h, s.id)) |initial| media_detail = pathChange(s, initial, after, self);
         }
         return err;
     };
@@ -604,11 +625,14 @@ test "three inherited path opens stay counted and cannot authorize a storage cli
     try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
     changed[0].open_count = 0xffffffff;
     try std.testing.expectError(error.Overflow, checkedMedia(s, &changed, &changed, &changed, me));
-    for (0..5) |i| {
-        if (i == 3) continue;
-        changed = rows;
-        changed[9].open_count = @intCast(i);
-        try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    changed = rows;
+    changed[9].open_count = 0;
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &changed, &changed, &changed, me));
+    for ([_]u32{ 1, 2, 3, 4, 8, 23 }) |opens| {
+        changed[9].open_count = opens;
+        const result = try checkedMedia(s, &changed, &changed, &changed, me);
+        try std.testing.expectEqual(9 + opens, result.opens);
+        if (opens != 3) try std.testing.expectError(error.PathDrift, checkedMedia(s, &rows, &changed, &changed, me));
     }
     changed = rows;
     changed[9].controller_handle = h;
@@ -625,7 +649,51 @@ test "three inherited path opens stay counted and cannot authorize a storage cli
     try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
     s.id = efi.protocol.DevicePath.guid;
     boot_device = h;
-    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+    try std.testing.expectError(error.BootPathMissing, checkedMedia(s, &rows, &rows, &rows, me));
     boot_device = null;
     try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+}
+
+test "boot path requires two ordered baselines, preserves eight opens and rejects a ninth" {
+    const me: Handle = @ptrFromInt(0x1200);
+    const h: Handle = @ptrFromInt(0x3000);
+    boot_device = h;
+    boot_read = false;
+    defer {
+        boot_device = null;
+        boot_read = false;
+        initial_boot.count = 0;
+    }
+    const passive = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 8 };
+    const other = Entry{ .agent_handle = h, .controller_handle = null, .attributes = .get_protocol, .open_count = 1 };
+    var rows = [_]Entry{other} ** 9;
+    rows[8] = passive;
+    var s = media.Site{ .h = h, .index = 2, .role = .path, .pass = 1, .id = efi.protocol.DevicePath.guid };
+    try std.testing.expectError(error.BootPathMissing, checkedMedia(s, &rows, &rows, &rows, me));
+    initial_boot.count = 0;
+    initial_boot.entries[0] = other;
+    try initial_boot.add(efi.protocol.BlockIo.guid, 1);
+    boot_read = true;
+    try std.testing.expectError(error.BootPathMissing, checkedMedia(s, &rows, &rows, &rows, me));
+    @memcpy(initial_boot.entries[1..10], &rows);
+    try initial_boot.add(s.id, 10);
+    const counts = try checkedMedia(s, &rows, &rows, &rows, me);
+    try std.testing.expect(counts.entries == 9 and counts.opens == 16);
+    initial_boot.entries[1].agent_handle = null;
+    try std.testing.expectError(error.BootPathDrift, checkedMedia(s, &rows, &rows, &rows, me));
+    initial_boot.entries[1] = other;
+    var changed = rows;
+    changed[8].open_count = 9;
+    try std.testing.expectError(error.PathDrift, checkedMedia(s, &rows, &rows, &changed, me));
+    try std.testing.expectError(error.BootPathDrift, checkedMedia(s, &changed, &changed, &changed, me));
+    const detail = pathChange(s, &rows, &changed, me);
+    try std.testing.expect(std.mem.indexOf(u8, detail, "self=1->1 opens=8->9 mode=2->2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, pathChange(s, &rows, rows[0..8], me), "rows=9->8 first=9") != null);
+    s.role = .matched;
+    s.pass = 2;
+    _ = try checkedMedia(s, &rows, &rows, &rows, me);
+    for ([_]efi.Guid{ efi.protocol.BlockIo.guid, efi.protocol.SimpleFileSystem.guid }) |g| {
+        s.id = g;
+        try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
+    }
 }
