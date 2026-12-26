@@ -322,9 +322,33 @@ tools/host-env.sh python3 tools/wayland_smoke.py --cairo --extend --kernel build
 ```
 
 The GTK compatibility command uses the combined target Cairo and GLib
-headers for the unlinked SDK object. The remaining toolkit headers
-still come from the host. A native GTK window needs Pango, ATK, GdkPixbuf,
-GDK and GTK with the Wayland backend, plus theme resources.
+headers for the unlinked SDK object.
+
+### Native Pango layout
+
+Build [the Pango port](../ports/srvros/pango/PORT.md) after the Cairo
+prefix and the Wayland dependencies above. The new prefix has its own
+HarfBuzz build with FreeType and pthread support.
+
+```sh
+tools/host-env.sh python3 ports/srvros/pango/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --pango --kernel build/kernel/srvros.elf
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-pango build/pango/prefix
+```
+
+The `--pango` option selects the Cairo scene and replaces the manual glyph
+runs with a [Pango layout](../userspace/wayland/pango_text.c). Fontconfig
+uses the two DejaVu faces in the bundle. The client checks both writing
+directions in one paragraph, the signed widths of English and Arabic
+characters, and wrapping at a narrow width followed by a return to one
+line. The day and night greetings mix English and Arabic. The host checks
+antialiased pixels in each part of the greeting and verifies the editable
+title through keyboard input and resize.
+
+The GTK test uses native Pango, FriBidi, HarfBuzz, FreeType, Cairo and
+GLib headers for SDK compilation. It still links the Linux executable
+with the host libraries. A native GTK window needs ATK, GdkPixbuf, GDK
+and GTK with the Wayland backend, plus theme resources.
 
 ## Qt Widgets bring-up
 
