@@ -89,12 +89,14 @@ static void budget(void) {
 }
 #ifdef SRVROS_PRO112_RX
 static struct pro112_rx *rx_session;
+static _Noreturn void rx_refuse(unsigned code,unsigned detail) {
+    if((starting || servicing) && bus->watch_stop)bus->watch_stop();
+    refuse(code,detail);
+    __builtin_longjmp(escape,1);
+}
 static void check_session(void) {
     if(rx_session && (rx_session->bus!=bus || rx_session->result!=result ||
-       !pro112_rx_session_check(rx_session))) {
-        refuse(BAD_QUEUE,result->step);
-        __builtin_longjmp(escape,1);
-    }
+       !pro112_rx_session_check(rx_session)))rx_refuse(BAD_QUEUE,result->step);
 }
 #endif
 static void step(unsigned id,const char *name) {
@@ -280,7 +282,35 @@ static bool model_register(uintptr_t p,unsigned n,bool write);
 static bool model_authorized(const struct sta_bus *ops);
 static bool model_revision(const struct sta_revision *r);
 #endif
-#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_OWNER)
+/* The receive owner pins the real PCI selectors to D11. Vendor config
+ * calls and attach/query/detach probes have no pass-through authority.
+ * Only a hosted fixture can answer these requests from a transcript. */
+#ifdef SRVROS_PRO112_STA_REPLAY
+#if !__STDC_HOSTED__ || !defined(SRVROS_PRO112_RX)
+#error STA replay requires the hosted Pro receive fixture
+#endif
+static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value);
+#endif
+static inline bool rx_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
+#ifdef SRVROS_PRO112_RX
+    if(!pci && result->step!=2 && result->step!=3 && result->step!=13)return false;
+    check_session();
+#ifdef SRVROS_PRO112_STA_REPLAY
+    if(rx_session && replay_access(pci,off,n,write,value)) {
+        check_session();
+        return true;
+    }
+#else
+    (void)n;(void)write;(void)value;
+#endif
+    rx_refuse(pci?BAD_CFG:BAD_REG,(unsigned)off);
+#else
+    (void)pci;(void)off;(void)n;(void)write;(void)value;
+    return false;
+#endif
+}
+
+#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_OWNER) || defined(SRVROS_PRO112_RX)
 unsigned osl_pci_bus(void *os) { (void)os;return 2; }
 #else
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
@@ -289,6 +319,8 @@ unsigned osl_pci_slot(void *os) { (void)os;return 0; }
 unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
     (void)os;
     budget();
+    unsigned reply=0;
+    if(rx_access(true,off,n,false,&reply))return reply;
 #ifdef SRVROS_PRO112_OWNER
     if(n!=4 || off>252 || (off&3))owner_stop(BAD_CFG,off);
     unsigned value=bus->read(off);
@@ -302,6 +334,10 @@ unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
 void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
+    if(rx_access(true,off,n,true,&value)) {
+        if(off==0x80)window=value;
+        return;
+    }
 #ifdef SRVROS_PRO112_OWNER
     /* The owner models both selectors in RAM. A legacy wrapper request
      * must leave the primary register window selected. */
@@ -365,10 +401,18 @@ static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value);
 #define ACCESS(suffix,type) \
 type osl_read##suffix(volatile type *p) { \
     if(!reg_ok((uintptr_t)p,sizeof(type),false,0))return (type)-1; \
-    result->reads++;return *p; \
+    result->reads++; \
+    unsigned reply=0; \
+    if(rx_access(false,(uintptr_t)p-(uintptr_t)bus->regs,sizeof(type),false,&reply))return (type)reply; \
+    return *p; \
 } \
 void osl_write##suffix(type v,volatile type *p) { \
-    if(reg_ok((uintptr_t)p,sizeof(type),true,v) && !handle_queue_write((uintptr_t)p,sizeof(type),v)) { \
+    if(!reg_ok((uintptr_t)p,sizeof(type),true,v))return; \
+    unsigned value=v; \
+    if(rx_access(false,(uintptr_t)p-(uintptr_t)bus->regs,sizeof(type),true,&value)) { \
+        result->writes++;return; \
+    } \
+    if(!handle_queue_write((uintptr_t)p,sizeof(type),v)) { \
         result->writes++;*p=v; \
     } \
 }

@@ -17,7 +17,9 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,voi
                  void *bar,unsigned type,void *ctx,unsigned *error) {
     assert(wlc_chipmatch(vendor,id) && !unit && !pio && type==PCI && !*error);
     assert(ctx==bus && bar==bus->regs && os==session_os);
+    assert(osl_pci_bus(os)==2 && osl_pci_slot(os)==0);
     fixture_visit(2);
+    replay_stage(2,os);
     fixture_wl=wl;
     fixture_os=os;
     for(unsigned i=0;i<5;i++) {
@@ -38,6 +40,7 @@ int wlc_ioctl(void *core,int op,void *data,int bytes,void *iface) {
     switch(op) {
     case GET_REVINFO:
         fixture_visit(3);
+        replay_stage(3,fixture_os);
         assert(bytes==sizeof fixture_board);
         *(struct sta_revision *)data=fixture_board;
         if(FAULT("revision"))((struct sta_revision *)data)->board=0x112;
@@ -59,6 +62,10 @@ void wlc_intrsrestore(void *core,unsigned mask) { assert(core==&fixture_core && 
 void wlc_reset(void *core) { assert(core==&fixture_core); }
 void wlc_init(void *core) {
     assert(core==&fixture_core && starting && result->step==9);
+    if(FAULT("startup-selector")) {
+        osl_pci_write_config(fixture_os,0x80,4,0x18000000);
+        assert(0);
+    }
     volatile uint32_t *d=(void *)bus->regs;
     for(unsigned i=0;i<5;i++) {
         unsigned low=fixture_base[i];
@@ -103,6 +110,7 @@ unsigned wlc_down(void *core) {
 unsigned wlc_detach(void *core) {
     assert(core==&fixture_core);
     fixture_visit(13);
+    replay_stage(13,fixture_os);
     if(FAULT("detach"))osl_delay(50);
     for(unsigned i=0;i<(FAULT("leak")?4u:5u);i++)
         osl_dma_free_consistent(fixture_os,fixture_ring[i],4096,fixture_base[i]);

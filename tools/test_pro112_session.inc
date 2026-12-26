@@ -72,8 +72,13 @@ static bool fixture_delay(uint64_t us) {
     return true;
 }
 
+const char *fixture_trace_init(const char *);
+unsigned fixture_trace_end(const void *,const struct sta_result *);
+void fixture_lose_route(void) { lines[0x35]=1u<<24; }
+
 static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     fixture_board=captured;
+    fixture_stage=fixture_trace_init(fixture_stage);
     ops->ram=ram;
     ops->now=fixture_now;
     ops->write=fixture_write;
@@ -89,6 +94,25 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
     assert(ok==STAGE("ok"));
     assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
+    unsigned failed=fixture_trace_end(regs,&result);
+    if (failed) {
+        assert(!ok && !rx.detached && !result.detach_returned && !result.timed_out);
+        assert(!pro112_rx_release_input(&rx) && !ioapic_hold_release(&owner));
+        assert(pci_claim_state(&claim)==PCI_QUARANTINED && !irq_handler_remove(peer_token));
+        assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
+        if (failed==13) {
+            assert(visits==(VISIT(2)|VISIT(3)|VISIT(7)|VISIT(12)|VISIT(13)));
+            assert(result.detach_started && !result.ring_frees && rx.retired && unmaps==2);
+        } else {
+            assert(visits==(failed==2?VISIT(2):VISIT(2)|VISIT(3)));
+            assert(!starts && !mapped && !rx.attempted && !result.published && !result.rx_maps);
+        }
+        if (STAGE("trace-drift") || STAGE("trace-before")) {
+            lines[0x35]=0;
+            assert(!ioapic_hold_check(&owner) && !ioapic_hold_check(&rx.input));
+        } else serve_peer();
+        return;
+    }
     unsigned expected=VISIT(2);
     if (!STAGE("attach")) expected|=VISIT(3);
     if (!STAGE("attach") && !STAGE("revision")) expected|=VISIT(7);
@@ -103,7 +127,9 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     assert(result.pending==(unsigned)STAGE("detach-pending"));
     assert(result.down_pending==(unsigned)STAGE("down-pending"));
     if (STAGE("leak")) assert(result.ring_frees==4 && result.allocated==4096);
-    assert(visits==expected && stops==(unsigned)STAGE("startup"));
+    assert(visits==expected && stops==(unsigned)(STAGE("startup") || STAGE("startup-selector")));
+    if (STAGE("startup-selector"))
+        assert(result.refused && result.detail==0x80 && !result.writes && !result.rx_maps);
     assert(result.timed_out==(STAGE("attach") || STAGE("startup") || STAGE("interrupt") || STAGE("detach")));
     assert(!result.tx_maps && !result.refilled && !irq_handler_remove(peer_token));
     if (ok) {

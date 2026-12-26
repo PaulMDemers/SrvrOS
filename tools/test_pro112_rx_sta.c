@@ -1,4 +1,5 @@
 /* Invoke the production STA posting and shutdown paths. No vendor object. */
+#define SRVROS_PRO112_STA_REPLAY
 #include "../kernel/diagnostics/bcm4360_sta.c"
 
 void test_sta_post(const struct sta_bus *ops,struct sta_result *r,const unsigned *addresses) {
@@ -18,4 +19,5 @@ bool test_sta_close(uint8_t *first,uint8_t *last,uint8_t *unused) {
     return ok;
 }
 
+#include "test_pro112_sta_trace.inc"
 #include "test_pro112_sta_vendor.inc"

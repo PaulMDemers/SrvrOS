@@ -8345,6 +8345,9 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
 PRO112_RX_CASES := live-watch-sta-ok live-watch-sta-revision live-watch-sta-attach live-watch-sta-startup \
+                   live-watch-sta-startup-selector live-watch-sta-trace-before \
+                   live-watch-sta-trace live-watch-sta-trace-alias live-watch-sta-trace-width \
+                   live-watch-sta-trace-drift live-watch-sta-trace-query live-watch-sta-trace-detach \
                    live-watch-sta-tx-busy live-watch-sta-drift live-watch-sta-expire live-watch-sta-deadline \
                    live-watch-sta-late-drift live-watch-sta-policy live-watch-sta-leak live-watch-sta-budget \
                    live-watch-sta-empty live-watch-sta-interrupt live-watch-sta-detach live-watch-sta-detach-pending live-watch-sta-down-pending \
@@ -8362,7 +8365,7 @@ build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
 -include build/pro112-rx/pro112_rx.d build/pro112-rx/bcm4360_sta.d
-build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
+build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_sta_trace.inc tools/pro112_query.h tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) -Wno-unused-parameter -DSRVROS_IRQ_HANDLERS_HOST_TEST -DSRVROS_PRO112_RX $(PRO112_RX_SRC) -Wl,--gc-sections -o $@
 build/pro112-rx/transport.o: build/pro112-rx/pro112_rx.o build/pro112-rx/bcm4360_sta.o
