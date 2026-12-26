@@ -31,6 +31,16 @@ the target driver. The peer completes DMA and MSI again. This is a
 synthetic dedicated vector. A positive emergency receipt permits
 neither route retirement nor page reuse.
 
+In the Pro host fixture the Wi-Fi input hold now pins both the original
+GSI 18 owner and, on a live route, its observed handler through generic
+EOI and completion. The route derives the logical line from the vector.
+IRQ 9 and vector 41 are fixture values. Wi-Fi never enables INTx, masks
+the input or acknowledges the peer. An independent stop during the
+peer's handler retained both receive tickets and all 129 pages while
+the peer completed again. Normal retirement waited for the peer and
+left it able to handle a third delivery. All 64 receive cases passed.
+The physical SMBus handler and live GSI assignment remain unverified.
+
 ### Independent CPU supervision · 26 December 2026
 
 Start at `e093df286` on draft #681, main `df3c86d9c` reviewed.

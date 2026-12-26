@@ -4380,9 +4380,9 @@ build/tests/irq-handlers-host$(HOST_EXE): tools/test_irq_handlers.c kernel/src/i
 test-core: test-ioapic
 test-ioapic: build/tests/ioapic-host$(HOST_EXE)
 	$<
-build/tests/ioapic-host$(HOST_EXE): tools/test_ioapic.c kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h $(KERNEL_HEADERS)
+build/tests/ioapic-host$(HOST_EXE): tools/test_ioapic.c kernel/src/arch/x86_64/ioapic.c kernel/src/irq_handlers.c kernel/src/arch/x86_64/ioapic.h $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -DSRVROS_IRQ_HANDLERS_HOST_TEST $< kernel/src/irq_handlers.c -o $@
 
 .PHONY: test-acpi-worker
 test-core: test-acpi-worker
@@ -8329,19 +8329,20 @@ build/tests/pro112-isolation.o: kernel/diagnostics/pro112_isolation.c kernel/dia
 	$(CC) $(CFLAGS) -c $< -o $@
 build/tests/pro112-isolation$(HOST_EXE): tools/test_pro112_isolation.c build/tests/pro112-isolation.o
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -no-pie $^ -o $@
-build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
+build/tests/pro112-peerhold$(HOST_EXE): tools/test_pro112_peer_hold.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gfx.c kernel/diagnostics/pro112_census.c kernel/diagnostics/pro112_peer_hold.inc kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c kernel/src/irq_handlers.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -DSRVROS_IRQ_HANDLERS_HOST_TEST $< kernel/src/irq_handlers.c -o $@
 test-pro112-peerhold: build/tests/pro112-peerhold$(HOST_EXE) build/tests/pro112-fence$(HOST_EXE)
 	$<
 	$(PYTHON) -B -m unittest discover -s tools -p test_pro112_peer_hold.py
-build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c $(KERNEL_HEADERS)
+build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/diagnostics/pro112_route_hold.c kernel/diagnostics/pro112_route_hold.h kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/ioapic.c kernel/src/irq_handlers.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -DSRVROS_IRQ_HANDLERS_HOST_TEST $< kernel/src/irq_handlers.c -o $@
 # Private receive transport. Compile the freestanding object, but never
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
-PRO112_RX_CASES := masked live shifted-heap stale-hold poll-loss wrong-revision wrong-gsi wrong-board wrong-bar wrong-port \
+PRO112_RX_CASES := masked live live-trip live-drift live-stale live-line live-context live-unobserved live-missing \
+                   live-pending live-edge live-high live-vector masked-token shifted-heap stale-hold poll-loss wrong-revision wrong-gsi wrong-board wrong-bar wrong-port \
                    msi intx rebind address high length drift-start lost-start wrong-source drift drift-drain lost-drain lost-unmap stuck bad-count \
                    supervisor pci-only vtd-only both-lost no-reply lost-confirm lost-publish stale-line changed-card changed-command \
                    no-pci-start no-unit-start busy-start token-start queue-drift-start domain-start \

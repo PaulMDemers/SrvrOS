@@ -15,6 +15,12 @@ uint64_t irq_handler_register_observed(uint8_t line,irq_handler_fn,irq_completio
  * excludes any later callback, so caller-owned context may then be freed.
  * Mutation from inside dispatch is rejected, including self-removal. */
 bool irq_handler_remove(uint64_t token);
+/* A passive sharer pins an existing observed handler. No additional
+ * callback or EOI. A token stays pinned until completion and exit. */
+struct irq_peer { uint64_t token; };
+bool irq_peer_pin(struct irq_peer *,uint8_t line,uint64_t token,const void *context);
+bool irq_peer_check(const struct irq_peer *);
+bool irq_peer_unpin(struct irq_peer *);
 /* Dispatcher keeps IRQs masked across dispatch, EOI and completion. An observed
  * delivery excludes registry mutation/reentrant dispatch until completion. */
 bool irq_handlers_dispatch(uint8_t line);

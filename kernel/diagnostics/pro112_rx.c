@@ -238,7 +238,7 @@ bool pro112_rx_admit(const struct sta_bus *bus) {
     p->regs=(volatile uint32_t *)bus->regs;
     p->admitted=true;
     if (p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
-        !ioapic_hold_join(&p->input,p->owner,INPUT) || !guard(p,SOURCE)) return retain(p);
+        !ioapic_hold_join(&p->input,p->owner,INPUT,p->supervisor->peer_token) || !guard(p,SOURCE)) return retain(p);
     return true;
 }
 
@@ -253,7 +253,7 @@ bool pro112_rx_check(const struct sta_bus *bus) {
 }
 
 bool pro112_rx_release_input(struct pro112_rx *p) {
-    return p && p->retired && ioapic_hold_release(&p->input);
+    return p && p->retired && ioapic_hold_leave(&p->input,p->owner);
 }
 
 bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci_device *card,

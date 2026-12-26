@@ -25,6 +25,9 @@ static unsigned mapped,starts,drains,unmaps;
 static const char *test;
 static unsigned peer_calls,peer_completions;
 static uint64_t peer_token;
+static bool live;
+static bool stop_at_irq;
+static void stop_wifi(void);
 
 /* Fixture only. GSI 18 is active-low level on vector 41, handled by
  * logical IRQ 9. The peer owns device acknowledgement and the generic
@@ -33,15 +36,21 @@ static bool peer_irq(void *context) {
     assert(context==&owner && ioapic_hold_check(&owner) && (lines[0x34]&REMOTE_IRR));
     assert(!irq_handler_remove(peer_token));
     ++peer_calls;
+    if (stop_at_irq && peer_calls==1) stop_wifi();
     return true;
 }
 static void peer_done(void *context) {
     assert(context==&owner && !(lines[0x34]&REMOTE_IRR));
     assert(++peer_completions==peer_calls);
+    if (rx.retired && rx.input.generation) assert(!pro112_rx_release_input(&rx));
 }
 static void deliver_peer(void) {
     assert(irq_handlers_dispatch(9));
     lines[0x34]&=~REMOTE_IRR; /* Simulate the LAPIC EOI broadcast. */
+    if (rx.retired && rx.input.generation) {
+        /* Remote IRR cleared by EOI, observed completion still pending. */
+        assert(!pro112_rx_release_input(&rx));
+    }
     irq_handlers_complete(9);
     irq_handlers_finish(9);
 }
@@ -51,6 +60,11 @@ uint32_t ioapic_test_read(uint8_t reg) { return lines[reg]; }
 void ioapic_test_write(uint8_t reg,uint32_t value) { (void)reg;(void)value;assert(0); }
 static unsigned read_card(unsigned off) { return pci_read_config32(devices,off); }
 #include "test_pro112_cutoff.inc"
+static void stop_wifi(void) {
+    assert(dma_cutoff_trip(&supervisor.key));
+    assert(supervisor.key.fenced && supervisor.key.blocked);
+    assert(lines[0x34]==(0xa029|REMOTE_IRR));
+}
 static bool listen(void) { return true; }
 static bool delay(uint64_t us) {
     assert(us==10);
@@ -141,13 +155,30 @@ static void config(void) {
     const struct pci_device *pair[]={devices,devices+1};
     assert(pci_claim_open(&claim,pair,2));
     ioapic=lines;max_redirection_entry=23;
-    lines[0x34]=CASE("live") ? 0xa029 : 0x10000;
+    live=!strncmp(test,"live",4);
+    stop_at_irq=CASE("live-trip");
+    lines[0x34]=live ? 0xa029 : 0x10000;
+    if (CASE("live-edge")) lines[0x34]&=~IOAPIC_REDIR_TRIGGER_LEVEL;
+    if (CASE("live-high")) lines[0x35]=1u<<24;
+    if (CASE("live-vector")) lines[0x34]=0xa061;
     lines[0x36]=0x10000;
-    assert(ioapic_hold_gsi(&owner,CASE("wrong-gsi")?19:18,lines[0x34],0));
+    assert(ioapic_hold_gsi(&owner,CASE("wrong-gsi")?19:18,lines[0x34],lines[0x35]));
     struct ioapic_hold copy=owner,second={0};
-    assert(!ioapic_hold_join(&second,&copy,18));
+    assert(!ioapic_hold_join(&second,&copy,18,0));
     struct dma_provider io={&layout,guard,guard,map,sync_mapping,start,drain,unmap,detach,NULL};
     setup_supervisor();
+    if ((live && !CASE("live-missing")) || CASE("masked-token")) {
+        peer_token=irq_handler_register_observed(CASE("live-line")?10:9,peer_irq,
+            CASE("live-unobserved")?NULL:peer_done,CASE("live-context")?(void *)&rx:&owner);
+        assert(peer_token);
+        supervisor.peer_token=peer_token;
+        if (CASE("live-stale")) {
+            assert(irq_handler_remove(peer_token));
+            peer_token=irq_handler_register_observed(9,peer_irq,peer_done,&owner);
+            assert(peer_token && supervisor.peer_token!=peer_token);
+        }
+        if (CASE("live-pending")) lines[0x34]|=REMOTE_IRR;
+    }
     assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,NULL));
     supervisor.job.target.source++;
     assert(!pro112_rx_bind(&rx,&claim,devices,devices+1,&owner,&io,&supervisor));
@@ -192,8 +223,17 @@ int main(int argc,char **argv) {
     ops.single_batch=false;
     assert(!pro112_rx_admit(&ops));
     ops.single_batch=true;
+    if (CASE("stale-hold"))
+        assert(ioapic_hold_release(&owner) && ioapic_hold_gsi(&owner,18,0x10000,0));
     bool admitted=pro112_rx_admit(&ops);
     assert(!pro112_rx_admit(&ops));
+    if ((live && !CASE("live") && !stop_at_irq && !CASE("live-drift")) ||
+        CASE("masked-token") || CASE("stale-hold")) {
+        assert(!admitted && !mapped && !starts && !rx.attempted && !rx.input.generation);
+        assert(pci_claim_state(&claim)==PCI_QUARANTINED && !(read_card(4)&4));
+        if (peer_token) assert(irq_handler_remove(peer_token));
+        return 0;
+    }
     if (CASE("wrong-gsi") || CASE("wrong-bar") || CASE("wrong-port") ||
         CASE("wrong-board") || CASE("msi") || CASE("intx") || CASE("rebind")) {
         assert(!admitted && !mapped && !starts && !rx.attempted);
@@ -202,14 +242,13 @@ int main(int argc,char **argv) {
     }
     assert(admitted && pro112_rx_check(&ops));
     if (CASE("shifted-heap")) ops.pool+=4096;
-    if (CASE("stale-hold")) {
-        assert(ioapic_hold_release(&owner) && ioapic_hold_gsi(&owner,18,0x10000,0));
-    }
+    assert(!ioapic_hold_release(&owner) && !ioapic_hold_release(&rx.input));
+    if (live) assert(!irq_handler_remove(peer_token));
     test_sta_post(&ops,&result,addresses);
     if (CASE("wrong-revision") || CASE("address") || CASE("high") || CASE("length") || CASE("drift-start") || CASE("lost-start") ||
         CASE("no-pci-start") || CASE("no-unit-start") || CASE("busy-start") ||
         CASE("token-start") || CASE("queue-drift-start") || CASE("domain-start") ||
-        CASE("wrong-source") || CASE("shifted-heap") || CASE("stale-hold")) {
+        CASE("wrong-source") || CASE("shifted-heap")) {
         assert(!result.mastered && !result.published && regs[0x224/4]==0x8000 && !(read_card(4)&4));
         assert(pci_claim_state(&claim)==PCI_QUARANTINED);
         assert(!unmaps && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==(mapped?129:0));
@@ -231,13 +270,26 @@ int main(int argc,char **argv) {
     bytes[0]=31; bytes[2*SIZE-1]=19; bytes[2*SIZE]=37;
     result.completed=2; result.rx_after=0x20008020;
     regs[0x230/4]=(CASE("stuck") || CASE("stop-drift") || CASE("stop-trip"))?0x10008020:0x8020;
-    if (CASE("live")) {
-        peer_token=irq_handler_register_observed(9,peer_irq,peer_done,&owner);
-        assert(peer_token);
+    if (live) {
+        assert(!ioapic_hold_release(&owner) && !irq_handler_remove(peer_token));
         lines[0x34]|=REMOTE_IRR;
         deliver_peer();
         assert(peer_completions==1 && ioapic_hold_check(&rx.input));
-        lines[0x34]|=REMOTE_IRR;
+        if (stop_at_irq) {
+            assert(!pro112_rx_check(&ops) && !pro112_rx_release_input(&rx));
+            assert(!irq_handler_remove(peer_token) && !ioapic_hold_release(&owner));
+            assert(bells==1 && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+            lines[0x34]|=REMOTE_IRR;
+            deliver_peer();
+            assert(peer_completions==2 && lines[0x34]==0xa029 && !ioapic_mask_gsi(18,true));
+            return 0;
+        }
+        if (CASE("live-drift")) {
+            lines[0x35]^=1u<<24;
+            assert(!pro112_rx_check(&ops));
+            lines[0x35]=0;
+            assert(!ioapic_hold_check(&owner) && !irq_handler_remove(peer_token));
+        } else lines[0x34]|=REMOTE_IRR;
     }
     if (CASE("drift")) {
         lines[0x34]^=1; assert(!ioapic_hold_check(&owner)); lines[0x34]^=1;
@@ -263,9 +315,14 @@ int main(int argc,char **argv) {
         if (CASE("live")) {
             assert(!pro112_rx_release_input(&rx));
             deliver_peer();
-            assert(peer_completions==2 && irq_handler_remove(peer_token));
+            assert(peer_completions==2 && !irq_handler_remove(peer_token));
         }
         assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
+        if (live) {
+            lines[0x34]|=REMOTE_IRR;
+            deliver_peer();
+            assert(peer_completions==3 && irq_handler_remove(peer_token));
+        }
         assert(!ioapic_mask_gsi(18,true) && ioapic_hold_release(&owner));
         assert(pci_claim_release(&claim));
         assert(!dma_cutoff_trip(&supervisor.key) && !supervisor.key.attempted);
@@ -277,7 +334,7 @@ int main(int argc,char **argv) {
         if (CASE("stop-drift") || CASE("stop-trip"))
             assert(supervisor.key.blocked && !result.stopped && !result.rx_error &&
                    result.stopped_reader==0x10008020 && bells==1 && !drains);
-        if (CASE("drift") || CASE("poll-loss"))
+        if (CASE("drift") || CASE("live-drift") || CASE("poll-loss"))
             assert(supervisor.key.blocked && bells==1 && !drains && regs[0x220/4]==0x036c0851);
         assert(!ioapic_mask_gsi(18,true));
     }

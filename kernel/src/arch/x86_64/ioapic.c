@@ -1,5 +1,6 @@
 #include <srvros/acpi.h>
 #include <srvros/console.h>
+#include <srvros/irq_handlers.h>
 #include <srvros/vmm.h>
 
 #include "ioapic.h"
@@ -30,6 +31,9 @@ struct held_route {
     uint64_t generation;
     uint32_t gsi, low, high;
     bool changed;
+    const struct ioapic_hold *parent;
+    uint64_t parent_generation;
+    struct irq_peer peer;
 };
 static struct held_route held_routes[HOLD_LIMIT];
 static uint64_t hold_generation;
@@ -255,7 +259,7 @@ bool ioapic_hold_gsi(struct ioapic_hold *key,uint32_t gsi,uint32_t low,uint32_t 
     }
     if (!slot) goto out;
     key->generation=++hold_generation;
-    *slot=(struct held_route){key,key->generation,gsi,low,high,false};
+    *slot=(struct held_route){.owner=key,.generation=key->generation,.gsi=gsi,.low=low,.high=high};
     ++held_count;
     ok=true;
 out:
@@ -263,23 +267,45 @@ out:
     return ok;
 }
 
-bool ioapic_hold_join(struct ioapic_hold *key,const struct ioapic_hold *owner,uint32_t gsi) {
+bool ioapic_hold_join(struct ioapic_hold *key,const struct ioapic_hold *owner,uint32_t gsi,uint64_t token) {
     if (!owner || !key || owner==key) return false;
     uint64_t flags=lock();
     bool ok=false;
     for (unsigned i=0;i<HOLD_LIMIT;i++) {
         const struct held_route *h=&held_routes[i];
         if (h->owner!=owner || h->generation!=owner->generation || h->gsi!=gsi || h->changed) continue;
-        /* Reuse the original stable image. Acquisition also checks both
-         * pending bits and all other observers under the same IRQ mask. */
-        ok=ioapic_hold_gsi(key,gsi,h->low,h->high);
+        if (h->parent) break;
+        bool masked=(h->low&IOAPIC_REDIR_MASKED)!=0;
+        unsigned vector=h->low&255;
+        /* Only fixed, active-low level PCI delivery to CPU0 has a
+         * matching shared handler here. Never infer line from GSI. */
+        if (masked ? token!=0 : (!token || h->high || vector<IRQ_VECTOR_BASE ||
+            vector>=IRQ_VECTOR_BASE+IRQ_COUNT ||
+            (h->low&~255u)!=(IOAPIC_REDIR_TRIGGER_LEVEL|IOAPIC_REDIR_ACTIVE_LOW))) break;
+        if (!ioapic_hold_gsi(key,gsi,h->low,h->high)) break;
+        for (unsigned j=0;j<HOLD_LIMIT;j++) {
+            struct held_route *child=&held_routes[j];
+            if (child->owner!=key) continue;
+            if (!masked && !irq_peer_pin(&child->peer,vector-IRQ_VECTOR_BASE,token,owner)) {
+                /* Nothing published outside this critical section. */
+                *child=(struct held_route){0};
+                --held_count;
+                key->generation=0;
+                break;
+            }
+            child->parent=owner;
+            child->parent_generation=owner->generation;
+            ok=true;
+            break;
+        }
         break;
     }
     unlock(flags);
     return ok;
 }
 
-static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *release) {
+static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *release,
+                        const struct ioapic_hold *parent) {
     if (!key) return false;
     uint64_t flags=lock();
     bool ok=false;
@@ -292,8 +318,17 @@ static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *releas
         uint32_t low=read_reg(reg), high=read_reg(reg+1);
         observe_route(h->gsi,low,high);
         if (h->changed) break;
+        if (h->parent && (h->parent_generation!=h->parent->generation ||
+            (!(h->low&IOAPIC_REDIR_MASKED) && !irq_peer_check(&h->peer)))) {
+            h->changed=true;
+            break;
+        }
         if (release) {
-            if (low&(DELIVERY|REMOTE_IRR)) break;
+            if (h->parent!=parent || (low&(DELIVERY|REMOTE_IRR))) break;
+            bool pinned=false;
+            for (unsigned j=0;j<HOLD_LIMIT;j++)
+                if (held_routes[j].parent==key) pinned=true;
+            if (pinned || (h->peer.token && !irq_peer_unpin(&h->peer))) break;
             *h=(struct held_route){0};
             release->generation=0;
             --held_count;
@@ -305,8 +340,11 @@ static bool verify_hold(const struct ioapic_hold *key,struct ioapic_hold *releas
     return ok;
 }
 
-bool ioapic_hold_check(const struct ioapic_hold *key) { return verify_hold(key,0); }
-bool ioapic_hold_release(struct ioapic_hold *key) { return verify_hold(key,key); }
+bool ioapic_hold_check(const struct ioapic_hold *key) { return verify_hold(key,0,0); }
+bool ioapic_hold_release(struct ioapic_hold *key) { return verify_hold(key,key,0); }
+bool ioapic_hold_leave(struct ioapic_hold *key,const struct ioapic_hold *owner) {
+    return owner && verify_hold(key,key,owner);
+}
 
 bool ioapic_read_gsi(uint32_t gsi,uint32_t *low,uint32_t *high) {
     uint8_t reg;if(!low || !high || !gsi_register(gsi,&reg))return false;

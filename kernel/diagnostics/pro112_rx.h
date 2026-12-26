@@ -7,6 +7,9 @@
  * Pre-reserve a fresh queue job and a separately guarded PCI route.
  * The supervisor can trip key directly, without consulting STA. */
 struct pro112_supervisor {
+    /* Zero on the masked path. Live delivery belongs to the observed
+     * SMBus peer. Its handler context is the original GSI 18 hold. */
+    uint64_t peer_token;
     struct dma_cutoff key;
     const struct pci_device *card,*port;
     struct vtd_ticket ticket;

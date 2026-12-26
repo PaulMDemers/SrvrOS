@@ -3,6 +3,10 @@
 #define IRQ_HANDLER_SLOTS 16
 struct registration { uint64_t token;uint8_t line;irq_handler_fn fn;void *context;irq_completion_fn complete;bool pending; };
 static struct registration handlers[IRQ_HANDLER_SLOTS];
+static struct {
+    const struct irq_peer *key;
+    const struct registration *handler;
+} peers[IRQ_HANDLER_SLOTS];
 static uint64_t next_token=1;
 static unsigned dispatch_depth,completion_pending;
 static uint64_t active_token;
@@ -40,9 +44,57 @@ uint64_t irq_handler_register_observed(uint8_t line,irq_handler_fn fn,irq_comple
 out:
     unlock(f);return token;
 }
+/* Preserve an existing peer through the entire shared delivery. A
+ * registration cannot be recycled while any sharer has it pinned. */
+bool irq_peer_pin(struct irq_peer *key,uint8_t line,uint64_t token,const void *context) {
+    if (!key || !token || !context) return false;
+    uint64_t f=lock();
+    unsigned slot=IRQ_HANDLER_SLOTS;
+    const struct registration *r=NULL;
+    bool ok=false;
+    if (key->token || dispatch_depth || completion_pending || deferred_exit.token) goto out;
+    for (unsigned i=0;i<IRQ_HANDLER_SLOTS;i++) {
+        if (peers[i].key==key) goto out;
+        if (!peers[i].key) slot=i;
+        const struct registration *h=&handlers[i];
+        if (h->token==token && h->line==line && h->context==context && h->complete) r=h;
+    }
+    if (r && slot<IRQ_HANDLER_SLOTS) {
+        peers[slot].key=key;
+        peers[slot].handler=r;
+        key->token=token;
+        ok=true;
+    }
+out:
+    unlock(f);
+    return ok;
+}
+static bool peer_valid(const struct irq_peer *key,struct irq_peer *release) {
+    if (!key) return false;
+    uint64_t f=lock();
+    bool ok=false;
+    for (unsigned i=0;i<IRQ_HANDLER_SLOTS;i++) {
+        if (peers[i].key!=key || key->token!=peers[i].handler->token) continue;
+        if (release) {
+            if (dispatch_depth || completion_pending || deferred_exit.token) break;
+            peers[i].key=NULL;
+            peers[i].handler=NULL;
+            release->token=0;
+        }
+        ok=true;
+        break;
+    }
+    unlock(f);
+    return ok;
+}
+bool irq_peer_check(const struct irq_peer *key) { return peer_valid(key,NULL); }
+bool irq_peer_unpin(struct irq_peer *key) { return peer_valid(key,key); }
+
 bool irq_handler_remove(uint64_t token) {
     uint64_t f=lock();bool found=false;
     if(token && !dispatch_depth && !completion_pending && !deferred_exit.token)for(unsigned i=0;i<IRQ_HANDLER_SLOTS;i++)if(handlers[i].token==token) {
+        for (unsigned j=0;j<IRQ_HANDLER_SLOTS;j++)
+            if (peers[j].handler==&handlers[i]) { unlock(f);return false; }
         handlers[i]=(struct registration){0};found=true;break;
     }
     unlock(f);return found;
