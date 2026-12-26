@@ -86,3 +86,37 @@ class DirectWorkspaceTests(unittest.TestCase):
                     self.replay(self.boot, self.final.replace(before, after), self.screen)
         with self.assertRaises(ValueError):
             self.replay(self.boot, self.final, self.screen.replace("stable=28", "stable=63"))
+
+    def test_two_links_one_disk(self):
+        def adapt(log, fast):
+            # Entry can differ from the eventual disk route. The reset sample
+            # cannot read either port when USBSTS.CNR is set.
+            hs, ss = (0x2a0, 0x1203) if fast else (0xe03, 0x2a0)
+            rows = []
+            for phase in range(5):
+                a, b = (0xe63, 0x2a0) if phase < 2 else (hs, ss)
+                if phase == 2:
+                    a = b = 0xffffffff
+                rows.append(f"pro112-link: phase={phase} us={100+phase} cmd=0x{1:016x} "
+                            f"sts=0x{2048 if phase == 2 else 0:016x} p5=0x{a:016x} p17=0x{b:016x}")
+            if fast:
+                log = log.replace("port=5 parent=", "port=17 parent=").replace(
+                    "512/512 burst=0/0", "1024/1024 burst=3/3")
+            return log.replace(plan.READY, "\n".join(rows+[plan.FAST if fast else plan.READY]))
+
+        for fast in (False, True):
+            boot, final = adapt(self.boot, fast), adapt(self.final, fast)
+            info = plan.receipts(boot, final)["link"]
+            self.assertEqual(info["port"], 17 if fast else 5)
+            self.assertIsNone(info["samples"][2]["connected"])
+            self.assertEqual(info["samples"][0]["connected"], [5])
+            self.assertFalse(info["continuous_link_proven"])
+            self.assertEqual(self.replay(boot, final, self.screen)["usb_dma"]["stable_pages"], 28)
+            with self.assertRaises(ValueError):
+                plan.receipts(boot, final.replace("us=102 cmd=", "us=101 cmd="))
+        for old, new in (("port=17 parent=", "port=5 parent="), ("1024/1024", "512/512"),
+                         ("burst=3/3", "burst=0/0"), ("phase=2 us=102", "phase=1 us=102"),
+                         ("phase=3 us=103", "phase=3 us=100"), ("ffffffff", "fffffff0"),
+                         ("00001203", "00001201"), ("00001203", "00000e03"), ("000002a0", "00000e03")):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                plan.receipts(boot.replace(old, new), final.replace(old, new))

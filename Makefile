@@ -8133,11 +8133,15 @@ build/tests/pro112-usbdma$(HOST_EXE): tools/test_pro112_usb_retained.c tools/tes
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -MMD -MP -MT $@ -c $< -o $@.o
 	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
-build/tests/pro112-logdisk$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
+build/tests/pro112-link$(HOST_EXE): private LINK_FLAGS := -DSRVROS_PRO112_TIMER_LINK
+build/tests/pro112-link$(HOST_EXE) build/tests/pro112-logdisk$(HOST_EXE): tools/test_pro112_usb_retained.c tools/test_pro112_usb_stop.inc kernel/diagnostics/pro112_usb_dma.inc kernel/diagnostics/pro112_usb_plan.c $(VTD_LEGACY) $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
-	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK -MMD -MP -MT $@ -c $< -o $@.o
-	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) -DSRVROS_PRO112_LOGDISK $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
--include build/tests/pro112-logdisk$(HOST_EXE).d
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $(LINK_FLAGS) -DSRVROS_PRO112_LOGDISK -MMD -MP -MT $@ -c $< -o $@.o
+	$(HOST_CC) $(DMA_TEST_FLAGS) $(PRO112_DMA_FLAGS) $(LINK_FLAGS) -DSRVROS_PRO112_LOGDISK $@.o kernel/diagnostics/pro112_usb_plan.c kernel/src/arch/x86_64/vtd_legacy.c -Wl,--gc-sections -o $@
+-include build/tests/pro112-logdisk$(HOST_EXE).d build/tests/pro112-link$(HOST_EXE).d
+.PHONY: test-pro112-link
+test-pro112-link: build/tests/pro112-link$(HOST_EXE)
+	@set -e; for t in normal superspeed bad-port bad-id bad-hub bad-speed extra-pages pending ie timeout late ip lost dma-refuse dma-readback dma-peer dma-clock dma-reenable dma-event dma-interrupt dma-bell dma-first dma-last; do $< $$t; done
 build/tests/pro112-dma-guard$(HOST_EXE): tools/test_pro112_peer_hold.c $(PCI_CLAIM_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_DRAINCHECK -DSRVROS_PRO112_USBDMA -DSRVROS_PRO112_USBSTOP -DSRVROS_PRO112_IRQQUIET -DSRVROS_PRO112_IRQ_HOST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include -MMD -MP -MT $@ $< -o $@
@@ -8267,7 +8271,9 @@ $(PRO112_CHECK)/srvros.elf: $(PRO112_CHECK_OBJ) $(PRO112_CHECK_COMMON)
 # Same EFI observer and terminal USB checks, separate read-only SMC inventory.
 .PHONY: pro112-timer
 PRO112_TIMER := build/pro112-timer
-PRO112_TIMER_OBJ := $(addprefix $(PRO112_TIMER)/,window.o smc.o)
+PRO112_TIMER_OBJ := $(addprefix $(PRO112_TIMER)/,window.o smc.o xhci.o)
+$(PRO112_TIMER)/xhci.o: kernel/src/drivers/xhci.c
+$(PRO112_TIMER)/xhci.o: private CFLAGS += -DSRVROS_PRO112_TIMER_LINK -DSRVROS_PRO112_LOGDISK -DSRVROS_PRO112_FWMAP -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_EFICLIENTS
 $(PRO112_TIMER)/window.o: kernel/diagnostics/pro112_drain_window.c
 $(PRO112_TIMER)/smc.o: kernel/src/drivers/smc.c
 $(PRO112_TIMER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -8277,7 +8283,7 @@ $(PRO112_TIMER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 pro112-timer: $(PRO112_TIMER)/srvros.elf $(PRO112_CLIENTS)/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 PRO112_CLIENT_KERNEL = $(PRO112_CLIENT_OBJ) $(PRO112_FWMAP)/fwmap.o $(filter-out $(PRO112_CHECK)/main.o,$(PRO112_CHECK_OBJ)) $(filter-out $(PRO112_DMA)/xhci.o $(PRO112_STOP)/plan.o,$(PRO112_CHECK_COMMON))
 $(PRO112_CLIENTS)/srvros.elf: $(PRO112_CLIENT_KERNEL)
-$(PRO112_TIMER)/srvros.elf: $(PRO112_TIMER_OBJ) $(filter-out $(PRO112_CHECK)/window.o build/kernel/src/drivers/smc.c.o,$(PRO112_CLIENT_KERNEL))
+$(PRO112_TIMER)/srvros.elf: $(PRO112_TIMER_OBJ) $(filter-out $(PRO112_CHECK)/window.o $(PRO112_CLIENTS)/xhci.o build/kernel/src/drivers/smc.c.o,$(PRO112_CLIENT_KERNEL))
 $(PRO112_CHECK)/srvros.elf $(PRO112_FWMAP)/srvros.elf $(PRO112_CLIENTS)/srvros.elf $(PRO112_TIMER)/srvros.elf:
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch --wrap=irq1_legacy_dispatch --wrap=process_page_fault $(filter %.o,$^) -o $@
 

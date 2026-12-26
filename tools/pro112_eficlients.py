@@ -6,7 +6,7 @@ import re
 
 from pro112_binding import require
 from pro112_smc_timer import MARKER as TIMER
-from pro112_usb_plan import DISK
+from pro112_usb_plan import DISK, LINK
 import pro112_efipci
 import pro112_fwmap as fw
 from pro112_peer_routes import CARD, PORT, SMBUS, USB, SATA
@@ -37,11 +37,12 @@ REFS = "pro112-efirefs:"
 REF = "pro112-efiref:"
 REFS_MARKERS = (*TREE_MARKERS, REFS)
 TIMER_MARKERS = (*REFS_MARKERS, TIMER)
+LINK_MARKERS = (*TIMER_MARKERS, LINK)
 REFS_ROW = re.compile(REFS + r" entries=(0|[1-9][0-9]?) additional_agents=(0|[1-9][0-9]?)")
 REF_ROW = re.compile(REF + "".join(f" {k}=(0|[1-9][0-9]{{0,9}})" for k in
                                   "index mode agent node controller parent targets peers path opens".split()))
 PROFILES = (LEGACY_MARKERS, MARKERS, DISK_MARKERS, CHILD_MARKERS, TRACE_MARKERS, ORIGIN_MARKERS,
-            TREE_MARKERS, REFS_MARKERS, TIMER_MARKERS)
+            TREE_MARKERS, REFS_MARKERS, TIMER_MARKERS, LINK_MARKERS)
 FAULT = "pro112-efifault:"
 STAGES = ("", "inventory", "PCI clients before", "open and locate PCI", "agent relationships",
           "child protocols before", "child clients before", "PCI observation", "close PCI",
@@ -307,7 +308,7 @@ def vm(log, release, *, legacy=False):
     report = inventory(extract(log))
     require(("relationships" in report) != legacy, "wrong EFI agent profile")
     require(report["release"] == release and not all(report["devices"][k]["present"] for k in (PORT, CARD))
-            and TIMER not in log and DISK not in log and fw.PREFIX not in log and "pro112-fence:" not in log, "unexpected Mac route on VM")
+            and LINK not in log and TIMER not in log and DISK not in log and fw.PREFIX not in log and "pro112-fence:" not in log, "unexpected Mac route on VM")
     return report
 
 
@@ -428,6 +429,8 @@ def verify_return(root, archive):
     require(result["observation"].get("usb_plan", {}).get("direct_workspace", False) == (DISK in markers),
             "wrong workspace profile")
     require(("smc_timer" in result["observation"]) == (TIMER in markers), "wrong SMC timer profile")
+    require(("link" in result["observation"].get("usb_plan", {})) == (LINK in markers),
+            "wrong USB link profile")
     clients = result["observation"]["efi_clients"]
     require(("relationships" in clients) != legacy, "wrong EFI agent profile")
     require(("child" in clients) == (CHILD in markers), "wrong EFI child profile")

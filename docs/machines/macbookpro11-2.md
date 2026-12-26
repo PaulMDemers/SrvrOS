@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-25. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-26. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,19 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Workspace link on restart · 26 December 2026
+
+From `0a936fe60`, main `df3c86d9c` and the
+[11,3 comparison](https://github.com/PaulMDemers/SrvrOS/blob/59452dd18/docs/machines/macbookpro11-3.md#usb-warm-reboot-comparison-for-macbookpro112)
+reviewed. The owner reports unchanged drive and socket. The new Ubuntu
+boot shows the same 13fe:6700 at 5000 Mb/s on SSP2. The old launch
+required 480 Mb/s on USB 2 port 5. It stopped before installation.
+Instrument the private timer diagnostic at controller entry, ownership,
+reset, start and scan. Select only one observed direct path under the
+existing holds. Refuse ambiguity, a different disk or altered endpoints.
+Preserve the 11,2 recovery image and terminal checks. No change to
+ordinary xHCI policy or to the other machine's diagnostics.
 
 ### Native SMC timer inventory · 25 December 2026
 

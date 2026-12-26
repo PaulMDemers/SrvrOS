@@ -20,12 +20,18 @@ static bool idle_refuse(unsigned cause) {
 /* Only the board-specific allocator can establish usb_trace.base. A VM
  * or a failed native preflight keeps ordinary recovery behaviour. */
 #ifdef SRVROS_PRO112_LOGDISK
+#ifdef SRVROS_PRO112_TIMER_LINK
+static unsigned logger_port;
+#else
+enum { logger_port=PRO112_PORT };
+#endif
 static bool allow_boot_port(uint64_t index) {
-    return !usb_trace.base || (index==PRO112_PORT-1 && owner_device());
+    return !usb_trace.base || (logger_port && index==logger_port-1 && owner_device());
 }
 
 static bool direct_workspace(const struct xhci_device *d) {
-    return d && d->slot_id==PRO112_LOGGER && d->port_id==PRO112_PORT && d->speed==3 &&
+    return d && d->slot_id==PRO112_LOGGER && logger_port && d->port_id==logger_port &&
+        d->speed==(logger_port==PRO112_PORT ? 3 : 4) &&
         !d->parent_slot_id && !d->hub_port_id && !d->route_string &&
         d->vendor_id==0x13fe && d->product_id==0x6700;
 }

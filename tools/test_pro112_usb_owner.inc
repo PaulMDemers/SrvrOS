@@ -6,6 +6,9 @@ static unsigned reads,writes,fail_read,flip_read;
 
 static uint32_t xhci_test_read32(uint64_t at) {
     assert(!(at&3) && at<sizeof regs);
+#ifdef SRVROS_PRO112_TIMER_LINK
+    if (at==INTR-XHCI_INTR0) regs[at/4]+=80;
+#endif
     if (++reads==fail_read) return UINT32_MAX;
     return regs[at/4] ^ (reads==flip_read);
 }
@@ -20,7 +23,11 @@ static void xhci_test_write32(uint64_t at,uint32_t value) {
 #endif
     assert(!(at&3) && at<sizeof regs);
     if (at==4*PRO112_LOGGER) {
+#ifdef SRVROS_PRO112_TIMER_LINK
+        assert(value==4 || value==3);
+#else
         assert(value==2 || value==3);
+#endif
         bell_writes++;
         return;
     }

@@ -16,6 +16,10 @@ RECEIPT = re.compile(r"pro112-usbplan: phase=0 rid=160 pinned=128 pages=([1-9][0
 STORAGE = "xhci: storage slot=2 vendor=0x00000000000013fe product=0x0000000000006700 stage=storage-ready"
 DISK = "pro112-logdisk:"
 READY = DISK + " port=5 slot=1 ready=1"
+FAST = DISK + " port=17 slot=1 ready=1"
+LINK = "pro112-link:"
+LINK_ROW = re.compile(LINK+r" phase=([0-4]) us=([1-9][0-9]{0,19})" +
+                      "".join(f" {k}=0x00000000([0-9a-f]{{8}})" for k in ("cmd","sts","p5","p17")))
 DIRECT_STORAGE = STORAGE.replace("slot=2", "slot=1")
 
 
@@ -31,14 +35,54 @@ DEVICE_STATUS = re.compile(
     r"keyboard=0 mouse=0 absolute=0 dci=0 control=[1-9][0-9]{0,9} intr=0 reports=0 mouse_reports=0")
 
 
+FAST_STATUS = re.compile(DISK_STATUS.pattern.replace("512/512 burst=0/0", "1024/1024 burst=3/3"))
+FAST_DEVICE = re.compile(DEVICE_STATUS.pattern.replace("port=5 ", "port=17 "))
+
+
+def link_samples(boot, final, ready):
+    def extract(log):
+        lines = log.splitlines()
+        rows = [s for s in lines if LINK in s]
+        start = lines.index(ready)
+        require(len(rows) == 5 and start >= 6 and lines[start-6:start] == [DIRECT_STORAGE, *rows],
+                "missing or misplaced link samples")
+        return rows
+
+    rows = extract(boot)
+    require(rows == extract(final), "changed link samples")
+    samples = []
+    for phase, row in enumerate(rows):
+        match = LINK_ROW.fullmatch(row)
+        require(match and int(match[1]) == phase, "invalid link sample")
+        us = int(match[2])
+        cmd, sts, hs, ss = (int(word, 16) for word in match.groups()[2:])
+        require(us < 1 << 64 and (not samples or us >= samples[-1]["us"]), "link clock")
+        if cmd == 0xffffffff or cmd & 2 or sts & 0x800:
+            require(hs == ss == 0xffffffff, "port reads while controller unavailable")
+        active = None if 0xffffffff in (hs, ss) else [p for p,v in ((5, hs), (17, ss)) if v & 1]
+        samples.append(dict(us=us, command=cmd, status=sts, p5=hs, p17=ss, connected=active))
+    port = 17 if ready == FAST else 5
+    selected = ss if port == 17 else hs
+    require(active == [port] and cmd & 1 and not sts & 0x801 and not (hs|ss) & 0x80000010 and
+            selected & 0x203 == 0x203 and (selected >> 10) & 15 == (4 if port == 17 else 3)
+            and (port == 5 or not selected & 0x1e0), "workspace link not ready")
+    return dict(port=port, samples=samples, continuous_link_proven=False)
+
+
 def direct_workspace(boot, final):
     if DISK not in boot and DISK not in final:
+        require(LINK not in boot and LINK not in final, "orphan link samples")
         return False
     previous = None
     for log in (boot, final):
         rows = [s for s in log.splitlines() if DISK in s or "xhci: storage " in s or "xhci: device " in s]
-        require(len(rows) == 4 and rows[:2] == [DIRECT_STORAGE, READY] and
-                DISK_STATUS.fullmatch(rows[2]) and DEVICE_STATUS.fullmatch(rows[3]),
+        fast = FAST in rows
+        status, device = DISK_STATUS, DEVICE_STATUS
+        if fast:
+            require(LINK in log, "missing SuperSpeed evidence")
+            status, device = FAST_STATUS, FAST_DEVICE
+        require(len(rows) == 4 and rows[:2] == [DIRECT_STORAGE, FAST if fast else READY] and
+                status.fullmatch(rows[2]) and device.fullmatch(rows[3]),
                 "wrong workspace disk or unexpected device dump")
         require(previous is None or previous == rows, "workspace disk dump changed")
         previous = rows
@@ -55,7 +99,8 @@ def receipts(boot, final):
     match = RECEIPT.fullmatch(first[0])
     require(match and 28 <= int(match[1]) <= 128, "invalid USB plan")
     require(not direct or int(match[1]) == 28, "wrong direct workspace extent")
-    discovery = [DIRECT_STORAGE, READY] if direct else [STORAGE]
+    ready = FAST if FAST in boot.splitlines() else READY
+    discovery = [DIRECT_STORAGE, ready] if direct else [STORAGE]
     last = first[0].replace("phase=0", "phase=1")
     require([line for line in final.splitlines() if PREFIX in line] == [*first, last],
             "changed, refused or missing USB plan")
@@ -78,6 +123,8 @@ def receipts(boot, final):
                   dma_granted=False, hardware_isolation_proven=False)
     if direct:
         result["direct_workspace"] = True
+        if LINK in boot or LINK in final:
+            result["link"] = link_samples(boot, final, ready)
     return result
 
 

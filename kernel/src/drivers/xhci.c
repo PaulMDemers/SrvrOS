@@ -1405,7 +1405,13 @@ static bool reset_port_mode(uint64_t index,bool replacement) {
 
 static bool reset_port(uint64_t index) {return reset_port_mode(index,false);}
 
+#ifdef SRVROS_PRO112_TIMER_LINK
+#include "../../diagnostics/pro112_usb_link.inc"
+#endif
 static void reset_connected_ports(void) {
+#ifdef SRVROS_PRO112_TIMER_LINK
+    if (usb_trace.base && !logger_select()) return;
+#endif
     uint64_t count = xhci.port_count < XHCI_MAX_PORTS ? xhci.port_count : XHCI_MAX_PORTS;
     uint8_t stable[XHCI_MAX_PORTS] = {0};
     bool handled[XHCI_MAX_PORTS] = {false};
@@ -1456,6 +1462,11 @@ static void reset_connected_ports(void) {
             handled[i] = true;
             /* USB2 needs a fresh default address even if firmware enabled it.
              * USB3 ports can already be enabled by link training. */
+#ifdef SRVROS_PRO112_TIMER_LINK
+            if (usb_trace.base && (logger_candidate(logger_read())!=logger_port ||
+                (logger_port==LOGGER_SS && (port_speed(state)!=4 || !(state&XHCI_PORTSC_PED)))))
+                continue;
+#endif
             if (port_speed(state) <= 3 || (state & XHCI_PORTSC_PED) == 0) {
                 reset_port(i);
             } else {
@@ -5055,6 +5066,9 @@ static bool enumerate_device(struct xhci_device *device) {
 #ifdef SRVROS_PRO112_LOGDISK
     if (usb_trace.base)
         return direct_workspace(device) && parse_storage_config(device,total_length) &&
+#ifdef SRVROS_PRO112_TIMER_LINK
+            logger_endpoints(device) &&
+#endif
             enumerate_storage(device);
 #endif
     if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
@@ -5350,9 +5364,20 @@ static void enumerate_connected_ports(void) {
 #ifdef SRVROS_PRO112_LOGDISK
     if (usb_trace.base) {
         /* No tree walk, HID worker or hotplug fallback, even on failure. */
-        bool ready=allow_boot_port(PRO112_PORT-1) && enumerate_port(PRO112_PORT-1) && idle_reserve();
-        console_printf("pro112-logdisk: port=" PRO112_STRING(PRO112_PORT)
-                       " slot=" PRO112_STRING(PRO112_LOGGER) " ready=%u\n",(uint64_t)ready);
+        bool ready=logger_port && allow_boot_port(logger_port-1);
+#ifdef SRVROS_PRO112_TIMER_LINK
+        ready=ready && logger_candidate(logger_read())==logger_port &&
+            port_speed(xhci.ports[logger_port-1].portsc)==(logger_port==LOGGER_SS ? 4 : 3);
+#endif
+        ready=ready && enumerate_port(logger_port-1);
+#ifdef SRVROS_PRO112_TIMER_LINK
+        logger_record(LINK_SCAN);
+        ready=ready && logger_candidate(link_rows[LINK_SCAN])==logger_port;
+        logger_report();
+#endif
+        ready=ready && idle_reserve();
+        console_printf("pro112-logdisk: port=%u slot=" PRO112_STRING(PRO112_LOGGER) " ready=%u\n",
+                       (uint64_t)logger_port,(uint64_t)ready);
         return;
     }
 #endif
@@ -5369,11 +5394,17 @@ static void enumerate_connected_ports(void) {
 }
 
 static bool bringup_command_path(void) {
+#ifdef SRVROS_PRO112_TIMER_LINK
+    logger_record(LINK_ENTRY);
+#endif
     xhci.stage = "firmware-handoff";
     if (!claim_firmware_ownership()) {
         return false;
     }
     xhci.controller_owned=true;
+#ifdef SRVROS_PRO112_TIMER_LINK
+    logger_record(LINK_OWNED);
+#endif
     xhci.stage = "controller-ready";
     if (!wait_status_set(XHCI_USBSTS_CNR, false, XHCI_RESET_TIMEOUT)) {
         return false;
@@ -5382,6 +5413,9 @@ static bool bringup_command_path(void) {
     if (!reset_controller()) {
         return false;
     }
+#ifdef SRVROS_PRO112_TIMER_LINK
+    logger_record(LINK_RESET);
+#endif
     xhci.stage = "dma-allocation";
     if (!allocate_runtime_structures()) {
         console_write("xhci: DMA allocation failed\n");
@@ -5403,6 +5437,9 @@ static bool bringup_command_path(void) {
         return false;
     }
 
+#ifdef SRVROS_PRO112_TIMER_LINK
+    logger_record(LINK_RUNNING);
+#endif
     xhci.stage = "command-test";
     if (submit_command(XHCI_TRB_TYPE_NOOP, 0, 0)) {
         xhci.noop_completions++;

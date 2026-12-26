@@ -51,6 +51,9 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
     require(not vtd_state or sample, "extended state requires a sample")
     boot, final = [(folder / name).read_text() for name in ("boot.log", "exit.log")]
     from pro112_smc_timer import MARKER, native_receipt
+    from pro112_usb_plan import LINK
+    if LINK in boot or LINK in final:
+        require(MARKER in boot and MARKER in final, "unexpected link profile")
     if MARKER in boot or MARKER in final:
         require(eficlients or rejected_clients, "unexpected timer profile")
     if rejected_clients:
@@ -170,6 +173,12 @@ def verify(folder, *, sample=False, vtd_state=False, census=False, peerhold=Fals
         report["firmware_map"] = firmware_receipts(boot, final, report)
         if MARKER in boot or MARKER in final:
             report["smc_timer"] = native_receipt(boot, final, report)
+            if "link" in report["usb_plan"]:
+                times = [s["us"] for s in report["usb_plan"]["link"]["samples"]]
+                owner = report["usb_owner"]["samples"]
+                require(report["firmware_map"]["samples"][2]["us"] <= times[0] <= times[1]
+                        <= owner[0]["us"] <= owner[1]["us"] <= times[2] <= times[3] <= times[4]
+                        <= owner[2]["us"], "link outside controller checkpoints")
     if rejected_clients:
         report["efi_refusal"] = failure
     if eficlients:

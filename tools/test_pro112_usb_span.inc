@@ -89,6 +89,9 @@ static void hub_input(struct xhci_device *d) {
 }
 #endif
 
+#ifdef SRVROS_PRO112_TIMER_LINK
+#include "test_pro112_usb_link.inc"
+#endif
 static void populate(void) {
     xhci.port_count=21;
 #ifdef SRVROS_PRO112_USBEVENTS
@@ -101,10 +104,11 @@ static void populate(void) {
         d->speed=3;
         d->port_id=slot;
 #ifdef SRVROS_PRO112_LOGDISK
-        d->port_id=PRO112_PORT;
+        d->port_id=logger_port;
+        if (logger_port==17) d->speed=4;
 #endif
         d->slot_id=slot;
-        d->ep0_max_packet=64;
+        d->ep0_max_packet=default_ep0_packet_for_speed(d->speed);
         assert(allocate_device_runtime(d));
         command(XHCI_TRB_TYPE_ENABLE_SLOT,NULL);
         xhci.dcbaa[slot]=d->output_context_phys;
@@ -136,8 +140,13 @@ static void populate(void) {
             d->product_id=slot==PRO112_LOGGER ? 0x6700 : 0x8406;
             d->configured=true;
             if (slot==PRO112_LOGGER) d->storage.block=(void *)&ram;
+#ifdef SRVROS_PRO112_TIMER_LINK
+            link_descriptors(d);
+#endif
             for (unsigned j=0;j<2;j++) {
+#ifndef SRVROS_PRO112_TIMER_LINK
                 d->bulk_ep[j].dci=2+j;
+#endif
                 d->bulk_ep[j].ring=new_ring(&d->bulk_ep[j].ring_phys);
             }
             d->bulk_buffer=new_page(&d->bulk_buffer_phys);
@@ -210,6 +219,10 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO112_USBIDLE
 #ifdef SRVROS_PRO112_USBSTOP
     stop_case=fixture ? "normal" : argv[1];
+#ifdef SRVROS_PRO112_TIMER_LINK
+    bool fast=!strcmp(stop_case,"superspeed");
+    if (fast) stop_case="normal";
+#endif
 #ifdef SRVROS_PRO112_USBDMA
     if (!strcmp(stop_case,"hub-mouse")) hub_inputs=1u<<5;
     if (!strcmp(stop_case,"hub-both")) hub_inputs=(1u<<5)|(1u<<4);
@@ -249,7 +262,10 @@ int main(int argc,char **argv) {
 #endif
     assert(!usb_trace.failure);
 #ifdef SRVROS_PRO112_LOGDISK
-    for (unsigned i=0;i<21;i++) assert(allow_boot_port(i)==(i==4));
+#ifdef SRVROS_PRO112_TIMER_LINK
+    link_fixture(fast);
+#endif
+    for (unsigned i=0;i<21;i++) assert(allow_boot_port(i)==(i+1==logger_port));
     pci.device_id++;
     for (unsigned i=0;i<21;i++) assert(!allow_boot_port(i));
     pci.device_id--;
