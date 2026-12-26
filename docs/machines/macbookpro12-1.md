@@ -8699,3 +8699,15 @@ and the existing early kernel observer. Validate refusal and the
 attended halt in the VM before any physical run. Preserve default
 loader policy, the SSD, PSR, USB timing and scheduling. Keep VT-d
 changes, GPU reset and retirement and Wi-Fi DMA blocked.
+
+### Native adapter scope · 2026-12-26
+
+At `31f66353c` on the device branch, main `df3c86d9c`, adapt the
+same-boot comparison to the legacy reader and early EFI observer.
+Use an opt-in slot inside the two existing reserved, alias-checked
+NVS pages. Sample through the early inventory window in the separate
+diagnostic kernel. Require matching boot evidence, checked teardown,
+a complete USB report and refusal tests with synthetic VM inputs.
+Touch only Pro observers, the diagnostic inventory hook and fixtures.
+Keep default Limine policy, normal kernel behavior and all physical
+settings unchanged. No installation, one-shot selection or reboot.
