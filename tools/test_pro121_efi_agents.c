@@ -131,6 +131,22 @@ int main(void) {
     PANEL_BAD(magic,PRO121_WAKE_PROFILE); PANEL_BAD(platform.matched,0);
     PANEL_BAD(platform.marker,10); PANEL_BAD(platform.guarded,2); PANEL_BAD(platform.gate,2);
     PANEL_BAD(platform.bar,3); PANEL_BAD(platform.slot,2); PANEL_BAD(platform.passes,1);
+    panel.magic=PRO121_STORAGE;
+    assert(!valid_routes(&panel,&two));
+    two.checked=two.released=3;
+    panel.dev[2]=(struct route_device){0x400,0xa801144d,0x01060101,1};
+    panel.images=3;
+    panel.image[2]=(struct route_image){.flags=0x0c4403,.version=0xfffffff0,
+        .file={0x95af7e4d,0x47ffc45d,0xbcd9b2ae,0x3f6b4613}};
+    panel.link[panel.edges++]=(struct route_link){0,1,0x401,3,16};
+    assert(providers_complete(&panel,&two));
+    PANEL_BAD(dev[2].rid,0xfa); PANEL_BAD(dev[2].drivers,0); PANEL_BAD(dev[2].drivers,2);
+    PANEL_BAD(dev[2].id,0x29228086); PANEL_BAD(dev[2].cr,0x01060102);
+    PANEL_BAD(image[2].version,1); PANEL_BAD(image[2].flags,0x0c4401);
+    PANEL_BAD(link[3].image,1); PANEL_BAD(link[3].mode,8); PANEL_BAD(link[3].rid,25);
+    PANEL_BAD(connector.child_image,3); PANEL_BAD(connector.driver_image,3);
+    PANEL_BAD(link[2].image,3); PANEL_BAD(edges,3); PANEL_BAD(out[1].methods[0],3);
+    two.checked=two.released=2;
 #undef PANEL_BAD
     both.magic=PRO121_PROVIDER_PATHS;
     assert(!providers_complete(&both,&two));

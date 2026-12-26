@@ -7847,3 +7847,50 @@ boot selection. Local records are in `first-route-46e5fc469`.
 `make test-pro121-early-owner` and its `SANITIZE=1` variant passed,
 including the existing two-image and handback suites. The archive
 replays and `python3 -IB tools/pro121_early/test_protection.py` passed.
+
+### 2026-12-25 · EFI storage driver identity
+
+Starting at `0a54cd88b` with main `df3c86d9c`, identify the EFI
+PCI I/O driver managing 04:00.0 and look for storage activity during
+boot services exit. Limit changes to Pro observation, validation and
+replay. Check image and binding identity twice, retain the current
+graphics checks and stop on conflicting evidence. Keep the SSD
+running, the original display and all hardware safeguards intact.
+No storage protocol invocation or takeover.
+
+The local Apple 186.0.0.0.0 capture had two storage candidates among
+262 inspected sections. The PCI AHCI image is firmware file
+`95af7e4d-c45d-47ff-aeb2-d9bc13466b3f`. Its binding at RVA 0x5dc0
+has version 0xfffffff0 and Supported, Start and Stop at 0xaa8, 0xbd3
+and 0x1613. A conditional path at 0x14f6–0x1558 can arrange a 500 ms
+periodic callback at 0x23fd. Stop can cancel the timer, clear PxCMD.ST
+and conditionally clear PxCMD.FRE. No direct exit event registration
+was identified in this image. An indirect or external caller remains
+possible. The captured binaries stay local.
+
+[UEFI boot services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
+deactivate timer events during exit. This does not establish that the
+[driver binding Stop routine](https://uefi.org/specs/UEFI/2.10/11_Protocols_UEFI_Driver_Model.html#efi-driver-binding-protocol-stop)
+ran or that the command and receive engines stopped. Earlier running
+snapshots also cannot exclude a stop and restart.
+
+Version 9 of the wake diagnostic follows the single managing PCI I/O
+open to the binding and loaded image twice, checks all three methods
+against a unique image range and compares the candidate offsets and
+version on a file match. A different identified driver is reported
+separately. The kernel checks the SSD identity against its independent
+PCI inventory. The observer never calls the methods, accesses AHCI
+registers or follows SSD buffers. A match would identify the live
+manager only. It grants no DMA exclusion or graphics authority.
+
+`make test-pro121-agents test-pro121-efi-import check-docs` and
+`make build/pro121-agents/wake.elf vm-pro121-relay` passed. The VM
+identified its actual Q35 SATA manager at 00:1f.2, saved a consistent
+report and refused a missing record. An initial VM check ran before
+PCI enumeration. The VM now checks the inventory at save, while the
+Pro checks before the kernel wake sample and again at save. The
+connector matrix exposed a possible alias with the added storage
+image. Both validators now reject that alias and agree across 1,600
+connector cases. Replay covered the candidate and an alternate file
+and rejected 27 corrupted records. Hardware confirmation is pending.
+Local staging and evidence are under `efi-storage-0a54cd88b`.

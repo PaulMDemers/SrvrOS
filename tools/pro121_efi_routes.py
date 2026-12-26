@@ -105,7 +105,7 @@ def decode(log, agents, vm):
             device['id_read_failed'] = failed
         version = marker.pop('version')
         panel_mode = int(version >= 4)
-        check(version in (1, 2, 3, 4, 5, 6, 7, 8) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9) and marker == dict(device_paths=panel_mode, eg2=panel_mode, grants=0), 'invalid provider profile')
         if version >= 2:
             profile['image_paths'] = True
         if version >= 4:
@@ -249,7 +249,7 @@ def decode(log, agents, vm):
                   and w['efi_passes'] == w['kernel_passes'] == 2 and not w['grants']
                   and max(w.values()) < 0xffffffff, 'invalid wake readback')
             profile['wake_pair'] = w
-        if version == 8:
+        if version >= 8:
             p = row('platform', 'matched marker guarded gate bar slot passes grants')
             if p['matched']:
                 check(p['matched'] == 1 and p['passes'] == 2 and p['bar'] <= 2 and not p['grants']
@@ -258,6 +258,23 @@ def decode(log, agents, vm):
             else:
                 check(not any(p.values()), 'unmatched platform with stale fields')
             profile['platform_driver'] = p
+        if version == 9:
+            name, ident, cr = ('00:1f.2', 0x29228086, 0x01060102) if vm else ('04:00.0', 0xa801144d, 0x01060101)
+            check(all(name in table and (table[name]['id'], table[name]['cr']) == (ident, cr)
+                      for table in (efi, kernel)) and efi[name]['drivers'] == 1, 'SSD identity changed')
+            check(links and links[-1]['parent'] == name and links[-1]['kind'] == 1
+                  and links[-1]['mode'] in (16, 48) and links[-1]['image'] == len(images)
+                  and all(l['parent'] != name and l['image'] != len(images) for l in links[:-1])
+                  and len(images) not in (c['driver_image'], c['child_image'])
+                  and all(len(images) not in (o['query'], o['set'], o['blt']) for o in outputs),
+                  'SSD driver association missing or shared')
+            driver = images[len(images)]
+            matched = driver['file'] == '95af7e4d-c45d-47ff-aeb2-d9bc13466b3f'
+            check(driver['loaded'] and driver['binding'] and driver['file']
+                  and not driver['differing_versions'] and
+                  (not matched or (not vm and driver['version'] == 0xfffffff0)), 'SSD binding mismatch')
+            profile['storage_driver'] = dict(controller=name, image=len(images), file=driver['file'],
+                                             version=driver['version'], candidate=matched, grants=0)
     check(not lines, 'unexpected route records')
     for name, a in agents['functions'].items():
         check(a['pci']['drivers'] == sum(l['kind'] == 1 and l['parent'] == name and bool(l['mode'] & 16)

@@ -27,7 +27,7 @@ static void print_routes(void) {
     }
     if(provider_profile(routes.magic))
         console_printf("pro121-providers: version=%u device_paths=%u eg2=%u grants=0 errors0=%u errors1=%u errors2=%u errors3=%u\n",
-            (uint64_t)(routes.magic==PRO121_PLATFORM ? 8 : routes.magic==PRO121_WAKE_PROFILE ? 7 : routes.magic==PRO121_EXIT_PROFILE ? 6 : routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
+            (uint64_t)(routes.magic==PRO121_STORAGE ? 9 : routes.magic==PRO121_PLATFORM ? 8 : routes.magic==PRO121_WAKE_PROFILE ? 7 : routes.magic==PRO121_EXIT_PROFILE ? 6 : routes.magic==PRO121_CONNECTOR ? 5 : routes.magic==PRO121_PANEL ? 4 : routes.magic==PRO121_MARKED_PATHS ? 3 : routes.magic==PRO121_PROVIDER_PATHS ? 2 : 1),
             (uint64_t)(panel_profile(routes.magic)),(uint64_t)(panel_profile(routes.magic)),
             (uint64_t)routes.id_errors[0],(uint64_t)routes.id_errors[1],
             (uint64_t)routes.id_errors[2],(uint64_t)routes.id_errors[3]);
@@ -82,7 +82,7 @@ static void print_routes(void) {
             (uint64_t)e->command,(uint64_t)e->request,(uint64_t)e->ack,(uint64_t)e->passes,
             (uint64_t)k->command,(uint64_t)k->request,(uint64_t)k->ack,(uint64_t)k->passes);
     }
-    if(routes.magic==PRO121_PLATFORM) {
+    if(platform_profile(routes.magic)) {
         const struct platform_report *p=&routes.platform;
         console_printf("pro121-platform: matched=%u marker=%u guarded=%u gate=%u bar=%u slot=%u passes=%u grants=0\n",
             (uint64_t)p->matched,(uint64_t)p->marker,(uint64_t)p->guarded,(uint64_t)p->gate,

@@ -67,6 +67,7 @@ comptime {
 }
 var data: Routes = undefined;
 var platform_scanned = false;
+var storage_scanned = false;
 
 // Called only by the relay after both full surveys and before the
 // bootloader starts. The exit notification only copies the saved words.
@@ -92,7 +93,8 @@ pub fn captureWake(device: anytype) !void {
     if (data.magic != 0x36564f50 or data.stage != 0 or data.exit_profile.passes != 2) return error.MissingProfile;
     data.wake = try stableWake(device);
     if (!platform_scanned) return error.MissingPlatformSurvey;
-    data.magic = 0x38564f50;
+    if (!storage_scanned) return error.StorageMissing;
+    data.magic = 0x39564f50;
 }
 
 test "passive wake samples reject failed, unstable and disabled reads" {
@@ -164,6 +166,7 @@ pub fn decline(err: anyerror) bool {
 }
 pub fn reset() void {
     platform_scanned = false;
+    storage_scanned = false;
     difference = "";
     mark(0, 0, "PCI inventory");
     data = std.mem.zeroes(Routes);
@@ -413,6 +416,94 @@ fn imageRange(i: u32) !Range {
     const h = refs[i - 1] orelse return error.NoImage;
     for (ranges[0..data.loaded]) |r| if (r.h == h) return r;
     return error.UnloadedAgent;
+}
+
+// Only the diagnostic wake relay inspects the AHCI driver's association.
+// Never call binding methods, read controller MMIO, or follow DMA pointers.
+const StorageObservation = struct {
+    image: Image,
+    owner: Handle,
+    controller: Handle,
+    methods: [3]usize,
+};
+const ahci_file = guid(0x95af7e4d, 0xc45d, 0x47ff, .{ 0xae, 0xb2, 0xd9, 0xbc, 0x13, 0x46, 0x6b, 0x3f });
+
+fn checkStorageImage(image: Image, offsets: [3]usize) !void {
+    if (std.meta.eql(image.file, [_]u32{0} ** 4)) return error.StorageFile;
+    if (std.mem.eql(u8, std.mem.asBytes(&image.file), std.mem.asBytes(&ahci_file))) {
+        if (image.version != 0xfffffff0 or !std.meta.eql(offsets, [3]usize{ 0xaa8, 0xbd3, 0x1613 }))
+            return error.StorageMismatch;
+    }
+}
+
+fn storageObservation(bs: *Services, h: Handle, comptime get: anytype, comptime compare: anytype) !StorageObservation {
+    const ptr = (try bs.openProtocol(DriverBinding, h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.StorageBinding;
+    const binding = ptr.*;
+    bs.closeProtocol(h, DriverBinding, efi.handle, null) catch return error.ReleaseFailed;
+    if (binding.binding != h) return error.StorageBinding;
+    const idx = try identify(binding.image);
+    const r = try imageRange(idx);
+    const methods = [3]usize{ binding.supported, binding.start, binding.stop };
+    var offsets: [3]usize = undefined;
+    for (methods, 0..) |address, i| {
+        if (address == 0 or try method(address) != idx) return error.StorageMethod;
+        offsets[i] = address - r.base;
+    }
+    const p = (try bs.openProtocol(Loaded, r.h, .{ .get_protocol = .{ .agent = efi.handle } })) orelse return error.StorageImage;
+    const same = @intFromPtr(p.image_base) == r.base and p.image_size == r.size;
+    const relative = if (same) files.relative(p) else null;
+    bs.closeProtocol(r.h, Loaded, efi.handle, null) catch return error.ReleaseFailed;
+    if (!same) return error.StorageImage;
+    const full = try files.full(bs, r.h, get, compare, &entries, &post);
+    var image = Image{ .flags = 3, .version = binding.version };
+    try files.merge(&image, relative.?, full);
+    try checkStorageImage(image, offsets);
+    return .{ .image = image, .owner = binding.image, .controller = h, .methods = methods };
+}
+
+pub fn storageSurvey(bs: *Services, devices: anytype, comptime clients: anytype, comptime get: anytype, comptime compare: anytype) !void {
+    @import("provider_progress.zig").show("05d  Checking SSD driver identity");
+    step = "SSD PCI driver";
+    const vm = @hasDecl(@import("root"), "panel_fixture");
+    const rid = if (vm) 0xfa else 0x400;
+    for (devices, 0..) |s, i| {
+        if (s.rid != rid) continue;
+        const d = data.devices[i];
+        if (d.id != (if (vm) @as(u32, 0x29228086) else @as(u32, 0xa801144d)) or
+            d.class_rev != (if (vm) @as(u32, 0x01060102) else @as(u32, 0x01060101)) or d.drivers != 1)
+            return error.StorageController;
+        for (clients(s)) |e| {
+            if (e.attributes != .by_driver and e.attributes != .by_driver_exclusive) continue;
+            if (e.controller_handle != s.handle or data.edges >= data.links.len) return error.StorageOwner;
+            const h = e.agent_handle orelse return error.NoAgent;
+            const previous = data.images;
+            const first = try storageObservation(bs, h, get, compare);
+            const second = try storageObservation(bs, h, get, compare);
+            if (!std.meta.eql(first, second) or data.images != previous + 1 or refs[previous] != first.owner)
+                return error.StorageDrift;
+            data.image[previous] = first.image;
+            data.links[data.edges] = .{ .out = 0, .kind = 1, .rid = rid + 1, .image = data.images, .mode = @intFromEnum(e.attributes) };
+            data.edges += 1;
+            storage_scanned = true;
+            return;
+        }
+    }
+    return error.StorageMissing;
+}
+
+test "AHCI file requires exact binding version and three method offsets" {
+    var image = Image{ .flags = 3, .version = 0xfffffff0, .file = @bitCast(ahci_file) };
+    const offsets = [3]usize{ 0xaa8, 0xbd3, 0x1613 };
+    try checkStorageImage(image, offsets);
+    for (0..3) |i| {
+        var other = offsets;
+        other[i] += 1;
+        try std.testing.expectError(error.StorageMismatch, checkStorageImage(image, other));
+    }
+    image.version -= 1;
+    try std.testing.expectError(error.StorageMismatch, checkStorageImage(image, offsets));
+    image.file = @splat(0);
+    try std.testing.expectError(error.StorageFile, checkStorageImage(image, offsets));
 }
 
 fn panelSurvey(bs: *Services, devices: anytype, outputs: []const Handle, comptime get: anytype, comptime compare: anytype) !void {

@@ -13,6 +13,7 @@
 #define PRO121_EXIT_PROFILE 0x36564f50u
 #define PRO121_WAKE_PROFILE 0x37564f50u
 #define PRO121_PLATFORM 0x38564f50u
+#define PRO121_STORAGE 0x39564f50u
 #define PRO121_PCI_ONLY 0x31494350u
 struct route_device {uint32_t rid,id,cr,drivers;};
 struct route_output {
@@ -62,8 +63,11 @@ static inline bool route_present(const struct route_report *r,unsigned n,uint32_
     for(unsigned i=0;i<n;i++)if(r->dev[i].rid+1==ref)return true;
     return false;
 }
+static inline bool platform_profile(uint32_t magic) {
+    return magic==PRO121_PLATFORM || magic==PRO121_STORAGE;
+}
 static inline bool wake_profile(uint32_t magic) {
-    return magic==PRO121_WAKE_PROFILE || magic==PRO121_PLATFORM;
+    return magic==PRO121_WAKE_PROFILE || platform_profile(magic);
 }
 static inline bool connector_profile(uint32_t magic) {
     return magic==PRO121_CONNECTOR || magic==PRO121_EXIT_PROFILE || wake_profile(magic);
@@ -157,6 +161,34 @@ static inline bool valid_exit_profile(const struct route_report *r) {
     default: return false;
     }
 }
+/* V9 appends a distinct image and a single PCI I/O manager. OVMF uses
+ * its real ICH9 driver. Never accept that controller on the Pro. */
+static inline bool valid_storage(const struct route_report *r,unsigned checked) {
+    const bool vm=r->panel.synthetic;
+    const uint32_t rid=vm?0xfa:0x400;
+    bool found=false;
+    for(unsigned i=0;i<checked;i++)if(r->dev[i].rid==rid) {
+        const struct route_device *d=&r->dev[i];
+        if(d->drivers!=1 || d->id!=(vm?0x29228086u:0xa801144du) ||
+           d->cr!=(vm?0x01060102u:0x01060101u))return false;
+        found=true;
+    }
+    if(!found || !r->edges || !r->images)return false;
+    if(r->connector.driver_image==r->images || r->connector.child_image==r->images)return false;
+    const struct route_link *link=&r->link[r->edges-1];
+    if(link->kind!=1 || link->rid!=rid+1 || link->output || !(link->mode&16) ||
+       link->image!=r->images)return false;
+    for(unsigned i=0;i+1<r->edges;i++)
+        if(r->link[i].image==r->images || r->link[i].rid==rid+1)return false;
+    for(unsigned i=0;i<2;i++)for(unsigned m=0;m<3;m++)
+        if(r->out[i].methods[m]==r->images)return false;
+    const struct route_image *v=&r->image[r->images-1];
+    if((v->flags&7)!=3 || vacant(v->file,sizeof v->file))return false;
+    const uint32_t apple[]={0x95af7e4d,0x47ffc45d,0xbcd9b2ae,0x3f6b4613};
+    bool match=true;
+    for(unsigned i=0;i<4;i++)if(v->file[i]!=apple[i])match=false;
+    return !match || (!vm && v->version==0xfffffff0u);
+}
 static inline bool valid_routes(const struct route_report *r,const struct agent_report *a) {
     static const unsigned target[]={16,24,216};
     const bool providers=provider_profile(r->magic);
@@ -182,7 +214,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
         if(!valid_connector(r))return false;
     } else if(!vacant(&r->connector,sizeof(r->connector)))return false;
     const struct platform_report *p=&r->platform;
-    if(r->magic==PRO121_PLATFORM && p->matched) {
+    if(platform_profile(r->magic) && p->matched) {
         if(p->matched!=1 || p->marker>1 || p->guarded>1 || p->gate>1 ||
            p->bar>2 || p->slot>1 || p->passes!=2)return false;
     } else if(!vacant(p,sizeof(*p)))return false;
@@ -217,6 +249,7 @@ static inline bool valid_routes(const struct route_report *r,const struct agent_
         if((!(v->flags&1) && !vacant(v->file,sizeof(v->file))) ||
            (!(v->flags&2) && (v->version || (v->flags&4))))return false;
     }
+    if(r->magic==PRO121_STORAGE && !valid_storage(r,a->checked))return false;
     unsigned managers[4]={0},drivers[3]={0};
     for(unsigned i=0;i<r->edges;i++) {
         const struct route_link *l=r->link+i;

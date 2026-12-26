@@ -356,6 +356,7 @@ pub fn capture(bs: *Services, synthetic: bool) !void {
                 @import("provider_progress.zig").show("SKIP  Provider lookup declined - PCI only");
             };
         }
+        if (@hasDecl(@import("root"), "wake_survey")) try routes.storageSurvey(bs, devices, clients, get, compare);
         @import("provider_progress.zig").show("06  Rechecking outputs and PCI clients");
         try routes.confirm(bs, list);
         if (relay) try GopAudit.verify(bs, list, "final");

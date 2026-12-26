@@ -21,11 +21,27 @@ static volatile struct limine_executable_file_request file_request = {
 static struct agent_report original;
 #include "pro121_efi_routes.inc"
 #include "pro121_efi_wake.h"
+static bool storage_present(bool synthetic) {
+    unsigned matches=0;
+    for(unsigned i=0;i<pci_device_count();i++) {
+        const struct pci_device *d=pci_device_at(i);
+        if(!d)return false;
+        const unsigned rid=((unsigned)d->bus<<8)|(d->device<<3)|d->function;
+        if(rid!=(synthetic?0xfa:0x400))continue;
+        if(d->vendor_id!=(synthetic?0x8086:0x144d) ||
+           d->device_id!=(synthetic?0x2922:0xa801) || d->class_code!=1 ||
+           d->subclass!=6 || d->prog_if!=1 || d->revision!=(synthetic?2:1))return false;
+        matches++;
+    }
+    return matches==1;
+}
 bool pro121_kernel_wake(const struct pro121_reader *reader) {
-    if(routes.magic!=PRO121_PLATFORM)return false;
+    /* The VM enumerates PCI during save. Native enumeration precedes wake. */
+    if(routes.magic!=PRO121_STORAGE || (!reader->synthetic && !storage_present(false)))return false;
     return reader->synthetic==routes.panel.synthetic && pro121_read_wake(reader,&kernel_wake);
 }
 bool pro121_providers_complete(void) {
+    if(routes.magic==PRO121_STORAGE && !storage_present(routes.panel.synthetic))return false;
     if(wake_profile(routes.magic) && !valid_wake(&kernel_wake))return false;
     return providers_complete(&routes,&original);
 }
