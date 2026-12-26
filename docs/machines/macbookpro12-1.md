@@ -7894,3 +7894,26 @@ image. Both validators now reject that alias and agree across 1,600
 connector cases. Replay covered the candidate and an alternate file
 and rejected 27 corrupted records. Hardware confirmation is pending.
 Local staging and evidence are under `efi-storage-0a54cd88b`.
+
+#### Native storage identity return
+
+Release `dceccf0ab9aa5912` at `23c1a8132` returned to Ubuntu with
+session `0006637ee85ef016-00` on workspace `8adf57e0`. The three
+growing snapshots agreed. The one-shot was clear, and verification
+covered the Ubuntu loaders, current and recovery releases and prior
+workspace data. The 26 kernel PCI identities matched Ubuntu. The
+EFI-only 00:16.1 entry was unchanged. The graphics provider graph,
+display and GGTT digests matched the prior survey. Wake request and
+acknowledgement were unchanged at the sampled endpoints. No grants.
+
+The [storage association](macbookpro12-1-early-ownership.md#native-ssd-manager-association)
+matched the captured PCI AHCI file, binding version and three method
+offsets. The two post-exit samples showed the command and receive
+engines running, no active commands and stable buffer bases. The page
+reservation was installed. This run had no late pin check or trace of
+Stop execution. Shared translation stayed off in both samples and
+Wi-Fi remained fenced. The local `efi-storage-0a54cd88b` archive
+includes `return.json`, `storage-return.json` and `audit-return.py`.
+Keep native graphics ownership blocked. Next investigate indirect
+firmware submission paths and the evidence needed to bound SSD DMA
+across exit without stopping the controller.

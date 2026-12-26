@@ -490,11 +490,25 @@ python3 -IB tools/pro121_early/storage_history.py "$HOME_CONTROL" \
     "$PCI" "$BORROW" "$PATH_SURVEY" "$MARKERS" "$PANEL" "$CONNECTOR" "$EXIT_SURVEY" "$PLATFORM"
 ```
 
-**Next evidence.** Extend the diagnostic's existing PCI I/O record
-collection to associate the 04:00.0 managing agent with its loaded
-image and driver binding. Check the identity twice in the same boot
-and keep the graphics report independent. Inspect the identified
-driver's exit behavior before considering any new source guarantees.
-Keep storage running. No protocol disconnect, controller handoff,
-command submission, MSI change or live graphics action follows from
-this result. No source for continuous SMM exclusion has been established.
+### Native SSD manager association
+
+The separate [version 9 trial](macbookpro12-1.md#native-storage-identity-return)
+identified one PCI I/O manager for 04:00.0. Both EFI checks attributed
+it to the PCI AHCI file `95af7e4d-c45d-47ff-aeb2-d9bc13466b3f`,
+version `0xfffffff0`. The three binding methods matched the offsets
+in the local firmware capture. The image was separate from the
+graphics providers. The eight historical surveys above remain a
+control without an image link.
+
+The kernel saw both engines running twice with no issued or active
+commands. Its initial reservation covered the pages at `0x74d03000`
+and `0x74d04000` for this boot. All three log snapshots contain the
+same two samples. They cannot exclude a transient stop and restart,
+late receive traffic, outstanding writes or subsequent submissions.
+
+**Next evidence.** Check whether any other firmware component can
+submit work or change the buffer bases across exit. Identify how to
+verify prior work completion and bound interrupt destinations while
+both engines continue running. No driver disconnect, storage command,
+MSI change or live graphics action follows from this identity match.
+Continuous SMM exclusion remains unproved.
