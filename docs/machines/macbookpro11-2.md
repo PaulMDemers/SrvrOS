@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA power, channel and receive admission · 26 December 2026
+
+Start at `c4a68baab` on #681 with main `7bc67a9c2` reviewed. Matched
+branch UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the
+local vendor object report radio power and a valid channel through the
+last receive check? Require fresh queue and clock evidence. Stop on
+invalid replies, changed ownership or the first opportunity to post.
+Host memory only. Keep private inputs and binaries outside the checkout.
+No physical DMA, installation or boot.
+
+At `891a611e0` the [vendor fixture reached the final receive gate](macbookpro11-2-bcm4360-reset-trial.md#checking-radio-power-and-channel-before-receive).
+Radio disable flags were zero. Hardware and target channels were both
+161 with no scan in progress. Each query added one D11 MAC control
+read. The owner checked the clock, MAC, GSI 18 and all held queues.
+The fixture verified and restored the beacon filter and stopped without
+requesting DMA. The producer stayed at 0x9000 with all 256 buffers held.
+
+The Pro path previously ignored the target and scan fields and could
+continue after a failed channel query. It now requires a complete,
+consistent reply on a listed non-DFS channel and refuses any drift
+through the DMA grant and publication checks. The radio results depend
+on the existing synthetic PHY and PLL inputs and a modeled owner MAC.
+There was no native radio operation, association or Mac boot.
+
+Both input archives passed 186 cases each. The private harness and
+136 public receive cases passed normally and with ASan and UBSan.
+Eight archived STA sessions passed and all 2,889 mutations were
+rejected. The 356 Pro Python tests, private query, kernel build and
+related PCI, DMA, IRQ, Air and Pro checks passed.
+
+**Next question.** Can the host fixture take the vendor's held ring
+through the supervised translated DMA path, stop the modeled queue
+and account for all buffers through vendor shutdown and detach?
+Keep native stores blocked pending independent PHY, PLL and PCI mask
+evidence and an explanation for the varying PHY write at 21,230.
+
 ### STA initialization and up returns · 26 December 2026
 
 Start at `1ff05204d` on #681 with main `a7c42cb01` reviewed. Matched

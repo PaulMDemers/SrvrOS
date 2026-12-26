@@ -3794,6 +3794,51 @@ the clock at either of the last two gates in the public fixture left the
 producer unchanged, invoked supervised containment and retained all 129
 DMA pages. The private continuation never reached either grant.
 
+### Checking radio power and channel before receive
+
+26 December 2026. The [private runner](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+continues from the same 30,226-request startup transcript. The local
+vendor object reported two bands and 20 valid channels. The adapter
+selected listed channel 161 and disabled minimum power consumption.
+After the up return the only additional vendor bus operations were two
+32-bit reads of D11 MAC control at +0x120 with the original D11 window
+and wrapper. Both read 0x40020403. The fixture checks each operation,
+its position and the reply separately from the pinned startup digest.
+
+| Request | Vendor result in the host model | Required before continuing |
+| --- | --- | --- |
+| 30,227, `GET_RADIO` (37) | Success, disable flags 0 | Complete word, no flags, stable MAC and held queues |
+| 30,228, `GET_CHANNEL` (29) | Success, hardware 161, target 161, scan 0 | Listed non-DFS hardware channel, matching target and requested channel, no scan |
+
+The Pro adapter initializes every reply word to all ones to catch a
+missing field, including an unwritten scan channel. A failed band,
+channel list, tune or power-policy call also prevents startup. When
+161 is absent the adapter leaves tuning alone and still requires the
+reported default to pass the board list and local channel policy.
+
+The owner model supplies its own MAC control input of 0x40020403.
+The adapter checks the clock, queue identities, ordered RX buffers
+and PCI and GSI ownership across both queries and the listen callback.
+Only the beacon filter bit changes, to 0x40120403. Gate 4 requires
+readback and another ownership check. The private runner restored
+0x40020403 and interrupted the session before `post_receive`. The
+producer remained 0x9000 with 256 mappings held, no TX mappings,
+bus mastering off and no translated DMA pages. The interrupted PCI
+pair remained quarantined. A valid SMBus peer could still use GSI 18.
+
+The public fixture exercises the later DMA path with synthetic replies.
+The owner requires the accepted radio and channel state, stable filtered
+MAC and idle queues before opening the domain, enabling bus mastering
+and publishing. A changed radio result at grant or changed MAC before
+publication left the producer untouched and retained 129 pinned pages
+for supervised containment.
+
+**Evidence limits.** The continuation still uses the modeled PHY and
+PLL inputs described above. Neither the MAC words nor the vendor's
+channel and radio replies establish physical RF state. This run did
+not exercise vendor teardown, physical DMA, beacon reception or
+association.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)
