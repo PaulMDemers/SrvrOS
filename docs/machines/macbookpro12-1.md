@@ -8254,3 +8254,36 @@ bound submissions after the final loader access and establish completion
 while the SSD stays running. Local evidence in `efi-origin-b3f802e8b`
 includes `return.json`, `audit-return.py`, `storage-return.json` and
 `order-return.json`.
+
+### 2026-12-25 · Post-loader SSD boundary investigation
+
+At `3a763168a` with main `df3c86d9c`, investigate whether the existing
+post-exit AHCI samples and later reads could bound outstanding DMA
+without interrupting the SSD. Scope is this record, the Pro ownership
+notes and host-only replay under `tools/pro121_early`. Use the archived
+`f6651b9b0e8fac62` handoff and the pinned Limine release. Separate
+outstanding requests, data writes, ongoing receive traffic and new
+submissions. Require a counterexample when a necessary guarantee is
+missing. Stop before any controller access, firmware call, native test
+or change to the kernel, GPU, VT-d, USB timing or Wi-Fi.
+
+### 2026-12-26 · Post-loader replay result
+
+The [post-loader candidate](macbookpro12-1-early-ownership.md#post-loader-completion-candidate)
+is the existing final PxFBU read after the second empty mask pair,
+subject to independent ordering and ownership guarantees. No native
+completion source is established. The tested kernel lacks the Limine
+Keep IOMMU request. The two post-exit samples cannot determine whether
+Limine changed inherited translation before entry.
+
+The archived kernel, observer, bootloader, configuration and three USB
+logs matched. Truncating each of these seven files separately or marking
+the return pending caused rejection in local copies. The host model
+covered 16 combinations of ordinary or queued work, submission closure,
+issue delivery and write ordering. Each missing condition admitted
+conflicts. The existing owner suite passed with both blitter states,
+including ongoing receive bounds and interrupted ownership. Local
+evidence is in `post-loader-3a763168a`. No native trial, boot changes,
+device access or new hardware permissions. Next investigate the
+addressing state on each side of the loader and which agents can still
+issue work after exit. Preserve the running port and current fences.

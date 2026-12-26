@@ -44,6 +44,7 @@ for src in tools/pro121_early/display.c kernel/src/drivers/intel_ggtt_window.c "
 done
 "${HOST_CC:-cc}" "${flags[@]}" "$tmp"/*.o -Wl,--gc-sections -o "$tmp/early"
 python3 -IB tools/pro121_early/test_protection.py
+python3 -IB tools/pro121_early/test_loader_boundary.py
 python3 -IB tools/pro121_early/replay.py > "$tmp/input"
 "$tmp/early" --handback < "$tmp/input"
 "$tmp/early" < "$tmp/input"

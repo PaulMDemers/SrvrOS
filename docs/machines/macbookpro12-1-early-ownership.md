@@ -626,3 +626,100 @@ image load would still leave the kernel load outside its scope. A
 useful completion test needs a boundary after the last possible
 submission and a way to exclude later work throughout graphics use.
 Do not call the private status method or stop the running port.
+
+### Post-loader completion candidate
+
+**Decision.** Keep the SSD running. The earliest useful candidate in
+the existing two-pass audit is the final receive-base read after the
+second pair of empty command masks, conditional on the guarantees below.
+Only consider that sample after validating the entire audit and page
+reservation. It supplies no completion ticket today.
+
+#### What the archived release establishes
+
+1. The staged Limine binary matches the pinned v11.4.1 release. The
+   [Limine path](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/protos/limine.c#L475)
+   reads the configured kernel before
+   [EFI exit](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/protos/limine.c#L1643).
+   [Exit retries](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/lib/misc.c#L250)
+   matter. An EFI notification can precede a successful return.
+   [UEFI boot services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
+   end on success. This closes the ordinary loader path, without
+   certifying device completion or excluding runtime firmware and SMM.
+2. The Pro trial ELF contains no [Keep IOMMU request](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/protos/limine.c#L954).
+   After EFI exit the [default loader path](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/protos/limine.c#L1887)
+   can [disable active translation, interrupt remapping and queued
+   invalidation](https://github.com/Limine-Bootloader/Limine/blob/v11.4.1/common/sys/iommu.c#L31).
+   Both kernel observations found shared translation off. Its earlier
+   state and any transition remain unknown. A request to preserve
+   unknown firmware mappings would also lack an authenticated owner.
+   Neither policy proves that an old device address still refers to
+   the same memory. No loader policy change follows from this replay.
+3. On the successful [kernel diagnostic path](../../kernel/diagnostics/pro121_efi_native.c),
+   the [importer](../../kernel/diagnostics/pro121_efi_import.c) checked
+   the post-exit system table including its CRC, null boot services and
+   console fields, and correlated the receipt before the engine audit.
+   The receipt was printed later. The PMM initially releases only usable
+   RAM. Both SSD pages were in bootloader-reclaimable memory and their
+   reservation was checked after sampling. A reservation controls CPU
+   allocation. It does not constrain the SSD's address translation.
+4. The [AHCI audit](../../kernel/src/drivers/bcm43602_engines.inc) reads
+   PxCMD, PxCI and PxSACT in that order on port zero, then the command
+   list and FIS receive bases. For this 64-bit controller each base is
+   read high, low, high. The final 32-bit read is PxFBU at BAR5 + 0x10c.
+   The code requests a 1 ms delay between passes. Both samples found
+   running engines, clear masks and matching bases. The earlier PCI
+   pending status precedes both passes. Waiting longer or repeating
+   these samples cannot by itself establish a last submission.
+
+#### Test the conditional boundary
+
+The [host-only model](../../tools/pro121_early/loader_boundary.py)
+separates the producer handing off work, its arrival at the HBA,
+posting the last data write, and command completion. In the queued
+case the active tag is set before issue and can outlive acceptance.
+See [AHCI 1.3.1 sections 3.3.13 and 3.3.14](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=40).
+The model discards histories inconsistent with either observed mask.
+It tests the following assumptions independently.
+
+| Assumption under test | Counterexample when omitted |
+| --- | --- |
+| No new producer after kernel entry, maintained through use | Work can start after both passes, even after the final read. |
+| All earlier issues have reached the HBA before the second PxCI read | An old ordinary issue can arrive between the last PxCI and PxSACT reads. It does not set an NCQ tag. |
+| The final device read orders earlier DMA writes to memory | The command can complete with its last write still posted. |
+
+The [Linux device I/O guide](https://docs.kernel.org/driver-api/device-io.html)
+describes the PCI ordering property behind the last assumption. The
+model grants ideal ordering as a control. A volatile load alone cannot
+verify the mapping attributes, path, ordering domain and applicable
+PCIe attributes or guarantee that a write has already been issued.
+
+All three assumptions together eliminated the modeled counterexamples
+in 32 ordinary and 86 queued histories consistent with the samples.
+These are counts of interleavings, not probabilities. The model uses
+one successful command, stable addressing, no hidden work after
+completion, and no reset, recovery or abort. It assumes the worst case
+for a posted write with no ordering witness. A clear result is limited
+to that command at first use. It does not cover further submissions,
+a new generation of the same address, independent FIS writes or MSI.
+
+The separate [SSD source tests](../../tools/pro121_early/ssd_test.h)
+exercise continued bounded receive writes, stale completion tickets,
+address and generation loss, extra commands and interrupt messages.
+Those protections are simulated inputs. The physical receipt supplies
+none of the missing enforcement. Preserve both reserved pages and
+reject any attempt to use a status method that can stop the port.
+
+Run `make test-pro121-early-owner` for the synthetic tests. To replay
+the matching local archive, run the following from the checkout.
+
+```sh
+python3 -IB tools/pro121_early/loader_boundary.py ../hardware-macbookpro12-1/efi-origin-b3f802e8b
+```
+
+The replay verifies the staged files, saved session and storage
+observations separately from the hypothetical histories. It always
+reports zero grants. The next missing evidence is continuity of DMA
+addressing across the loader and a continuous bound on later issuers.
+A second pre-loader client count or a delay after entry cannot supply
+either guarantee.
