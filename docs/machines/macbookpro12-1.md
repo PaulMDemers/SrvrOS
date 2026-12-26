@@ -8622,3 +8622,35 @@ No new release was installed or queued. Next rehearse the exact
 terminal boot and recovery path before a separately authorized
 physical observation. Keep GPU retirement and reset, VT-d activation
 and Wi-Fi DMA blocked. Preserve SSD operation and USB timing.
+
+### Shared VT-d active before Limine · 2026-12-26
+
+Attended release `790c63d70af66efd` at `f9b29d2ad` reached the full
+`PRO STOP LEGACY` report. The legacy CPU I/O RAM control matched
+4/4 and the pages were freed. Two 15-word passes agreed on the
+shared remapper. Translation and interrupt remapping were enabled.
+The observer loaded the sibling image but stopped before StartImage.
+EFI status 21 returned the completed report to the GRUB photo hold.
+There was no EFI exit, kernel session or automatic restart in this path.
+
+| Physical observation | GSTS | Translation | Interrupt remapping | Queued invalidation | Root present | IRTA base present |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pre-Limine, this trial | `0xc3000000` | On | On | Off | Yes | Yes |
+| Kernel, earlier boot `f6651b9b0e8fac62` | `0x41000000` | Off | Off | Off | Yes | Unrecorded |
+
+The archived kernel replay reproduced both samples. Only bits 31
+and 25 differ across boots. Neither sample identifies the tables
+or establishes SSD DMA permissions or completion. This comparison
+cannot locate a transition or attribute one to Limine or firmware.
+The prior active Q35 case began with interrupt remapping off. Next
+model the observed combination with both bits enabled and validate
+a same-boot read-only EFI to kernel comparison before another trial.
+
+Ubuntu boot ID changed and the one-shot selector cleared. The installed
+observation image, Ubuntu loaders, current `67797f99737744c2` and
+recovery `f9cbab44a38847a8` matched their archives. All 589 files
+on workspace `8ADF-57E0` retained their hashes. Photo, transcription,
+replay and return receipt are in `efi-legacy-vtd-f9b29d2ad`.
+No new hardware permissions. Preserve the running SSD, USB timing,
+scheduling and PSR. Keep VT-d changes, GPU reset and retirement,
+private framebuffer mapping and Wi-Fi DMA blocked.
