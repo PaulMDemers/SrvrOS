@@ -1031,3 +1031,89 @@ unobserved. Neither idle AHCI samples nor matching pointers establish
 an SSD completion boundary. Keep the current loader policy while
 investigating how to validate the inherited mappings and table memory
 lifetime without disturbing the shared unit.
+
+### SSD context and table lifetime in host memory (2026-12-26)
+
+**The two buffer pins do not retain the remapping tables.** The
+[paired native entry](../../kernel/diagnostics/pro121_efi_native.c)
+calls `pmm_init` before it imports the observation. The
+[physical memory manager](../../kernel/src/memory/pmm.c) writes its
+bitmap and frame tags into the first suitable usable range and marks
+the metadata reserved. A table that was accidentally included in this
+range can already have been overwritten by the time a tag is checked.
+
+The [host PMM test](../../tools/pro121_early/ssd_context_pmm.c) runs
+the kernel allocator against ordinary arrays in a separate process
+per case. Each of three constructed layouts exercised four maps.
+
+| Synthetic type of table memory | Initial allocator behavior |
+| --- | --- |
+| ACPI NVS | Preserved |
+| Bootloader reclaimable | Preserved at initialization. Future reclaim still requires protection. |
+| Usable, first fitting range | Metadata overwrote the root and interrupt table |
+| NVS except the final interrupt page at the start of usable memory | Root survived, interrupt table overwritten |
+
+All twelve simulations still reported reserved tags and held SSD
+buffer pins. The fixtures deliberately align the first usable range
+with the tested pages. No physical overlap has been observed.
+
+#### Which pages need protection?
+
+The [host decoder](../../tools/pro121_early/ssd_context.py) takes
+unpublished bytes from the [existing Intel peer builder](../../kernel/diagnostics/intel_peer_dma_tables.c).
+The paired return provides the two SSD addresses and the PCI inventory
+only. The root, domains, context pages, interrupt table, allocations,
+other mappings and all lifetime witnesses are synthetic.
+
+The supported subset follows the [Intel VT-d legacy context format](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=187)
+and [second-stage permissions](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=45).
+The model accepts four levels, 39-bit addresses, 4 KiB, 2 MiB and
+1 GiB leaves, and ordinary TT=00 contexts. It rejects unfamiliar
+encodings, including pass-through, without inferring a blocked device.
+The 256-page arena and walk budget are fixture bounds. Every table
+reference must resolve to supplied reserved RAM. The interrupt table
+size determines how many pages to retain. Its entries remain opaque.
+
+The decoder intersects permissions across all levels, requires the
+1,024-byte command list and 256-byte receive area to resolve to the
+same physical pages as the untranslated addresses, and checks aliases
+by physical destination. Require read and write for the list to cover
+possible [command header byte count updates](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev095.pdf#page=37)
+and write for the receive area. Permission checks operate at page
+granularity. They cannot confine the controller to those exact bytes.
+
+| Constructed policy | Pages including one interrupt page | Inventory candidates with contexts | Other candidates able to access SSD pages |
+| --- | ---: | ---: | ---: |
+| SSD only | 7 | 1 | 0 |
+| SSD and independent xHCI test page | 12 | 2 | 0 |
+| Broad identity | 10 | 25 | 24 |
+
+Candidate counts use the 26 recorded kernel functions excluding the
+separately routed GPU. They describe potential requester IDs, not active
+DMA. The narrow cases omit other requesters. The broad case keeps the
+SSD addresses usable but exposes both pages to peers. None qualifies
+the shared unit. Firmware could use a different policy entirely.
+
+The [fault suite](../../tools/pro121_early/test_ssd_context.py) drops,
+unreserves, truncates and replaces each of twelve frames at five
+handoff stages. It also checks aliasing, drift, permission loss,
+unavailable cache evidence, stale buffer pins and interrupted holds.
+Generation counters, continuous exclusion and current remapper caches
+are external assumptions. Snapshots cannot establish them. No case
+grants ownership or permits release of a page.
+
+Run the synthetic tests with `make test-pro121-early-owner`. For
+optional replay of release `54ffefa42a092837` use the sealed return
+directory from the local machine.
+
+~~~sh
+SANITIZE=1 bash tools/pro121_early/ssd_context.sh "$PAIRED_ARCHIVE"
+~~~
+
+Next model an EFI reservation list checked against both memory maps
+before the loader or kernel can allocate from it. Include partial
+coverage, loader allocations, map changes and conflicting owners.
+The current receipt has no table extents. Retaining translation on
+hardware would also require verifying effective mappings for all
+requesters, delivery of interrupts, in-flight work, later submissions
+and exclusion of competing writers. No native Keep IOMMU request.

@@ -45,6 +45,7 @@ done
 "${HOST_CC:-cc}" "${flags[@]}" "$tmp"/*.o -Wl,--gc-sections -o "$tmp/early"
 python3 -IB tools/pro121_early/test_protection.py
 python3 -IB tools/pro121_early/test_loader_boundary.py
+bash tools/pro121_early/ssd_context.sh
 python3 -IB tools/pro121_early/replay.py > "$tmp/input"
 "$tmp/early" --handback < "$tmp/input"
 "$tmp/early" < "$tmp/input"
