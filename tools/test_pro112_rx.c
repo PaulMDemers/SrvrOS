@@ -11,7 +11,7 @@ void test_sta_post(const struct sta_bus *,struct sta_result *,const unsigned *);
 bool test_sta_close(uint8_t *,uint8_t *,uint8_t *);
 
 enum { BASE=0x1008000, DATA=0x4000000, TABLE=0x8000000, PAGES=16, SIZE=2048 };
-static uint32_t lines[256],regs[1024],addresses[256];
+static uint32_t lines[256],regs[8192],addresses[256];
 static uint8_t heap[1024*1024] __attribute__((aligned(4096)));
 static uint64_t arena[PAGES*512] __attribute__((aligned(4096)));
 static struct vtd_requester target={0x200,1,0,0};
@@ -63,6 +63,7 @@ static unsigned read_card(unsigned off) { return pci_read_config32(devices,off);
 /* Deterministic AP steps. The separate Q35 test exercises actual CPUs. */
 static struct pro112_cpu_watch watch;
 static unsigned fault;
+static uint64_t bsp_time=10;
 static bool arm(struct pro112_supervisor *s,struct watch_target t) {
     assert(s==&supervisor && !s->key.generation && !(read_card(4)&4));
     assert(t.generation==rx.domain.generation && t.domain==1 && t.requester==0x200);
@@ -71,16 +72,17 @@ static bool arm(struct pro112_supervisor *s,struct watch_target t) {
     assert(!pro112_watch_start(s,bad,10,5,12));
     if (CASE("live-watch-stale")) ++t.generation;
     assert(pro112_watch_start(s,t,10,5,12));
+    if (CASE("live-watch-sta-budget")) bsp_time=watch.deadline;
     if (CASE("live-watch-early")) __atomic_store_n(&fault,1,__ATOMIC_RELEASE);
     return true;
 }
 static unsigned waits;
-static uint64_t bsp_time=10;
 static uint64_t bsp_now(void) { return bsp_time; }
 static bool wait_step(struct pro112_supervisor *s) {
     assert(s==&supervisor && drains==1 && !unmaps && !(read_card(4)&4));
     assert(device_watch_state(&watch.state)==WATCH_CLOSING);
     assert(++waits<watch.polls && !pro112_rx_release_input(&rx));
+    if (CASE("live-watch-sta-deadline")) { bsp_time=watch.deadline; return true; }
     if (CASE("live-watch-wait") || CASE("live-watch-deadline")) {
         deliver_peer();
         lines[0x34]|=REMOTE_IRR;
@@ -181,6 +183,8 @@ static bool unmap(void *ctx,const struct dma_mapping *m) {
     return !CASE("lost-unmap");
 }
 static bool detach(void *ctx) { return ctx==&layout && unmaps==2; }
+#include "test_pro112_session.inc"
+
 static void config(void) {
     memory_setup();
     volatile uint32_t *card=pci_ecam_config32(2,0,0,0),*port=pci_ecam_config32(0,28,2,0);
@@ -242,6 +246,10 @@ static void config(void) {
     if (CASE("wrong-board")) card[0x2c/4]^=1;
     if (CASE("msi")) card[0x58/4]|=1u<<16;
     if (CASE("intx")) card[1]&=~0x400;
+    if (!strncmp(test,"live-watch-sta-",15)) {
+        fixture_stage=test+15;
+        return;
+    }
     uint32_t *ring=(void *)(heap+0x8000);
     for (unsigned i=0;i<256;i++) {
         ring[4*i+1]=SIZE;
@@ -264,6 +272,7 @@ int main(int argc,char **argv) {
     struct sta_revision captured={.vendor=0x14e4,.device=0x43a0,.board=0x134,.board_vendor=0x106b,
         .boardrev=0x2420,.chip=0x4360,.chiprev=3,.core=42,.phy=11,.phyrev=1,.radio=0x42069000,.bus=1};
     assert(pro112_rx_revision(&captured));
+    if (fixture_stage) { run_session(&ops,captured); return 0; }
     result.rev=captured;
     if (CASE("wrong-revision")) result.rev.boardrev=0x2205;
     ops.single_batch=false;

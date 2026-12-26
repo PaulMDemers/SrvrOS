@@ -1,0 +1,145 @@
+/* Hosted Pro STA lifetime, with the same PCI, GSI and DMA providers
+ * used by the direct queue tests. One fresh process per attempt. */
+const char *fixture_stage;
+struct sta_revision fixture_board;
+static unsigned visits,stops,waited;
+static uint8_t ram[2097152];
+#define STAGE(name) (!strcmp(fixture_stage,name))
+#define VISIT(id) (1u<<(id))
+
+static void serve_peer(void) {
+    unsigned before=peer_completions;
+    lines[0x34]|=REMOTE_IRR;
+    deliver_peer();
+    assert(peer_completions==before+1 && lines[0x34]==0xa029);
+}
+
+void fixture_visit(unsigned id) {
+    assert(result.step==id && !(visits&VISIT(id)) && rx.session && !rx.detached);
+    visits|=VISIT(id);
+    assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
+    assert(!pro112_rx_release_input(&rx) && !irq_handler_remove(peer_token));
+    if (id==2 || id==13) serve_peer();
+    if (id==12 && STAGE("late-drift")) lines[0x35]=1u<<24;
+    if (id==12 && rx.attempted)
+        assert(rx.retired && rx.watch_closed && result.fenced && unmaps==2);
+}
+static bool fixture_write(unsigned offset,unsigned value) { assert(0);return false; }
+static uint64_t fixture_now(void) { return 1+waited*100; }
+static bool fixture_watch(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
+    assert(r==&result && !stops && !rx.attempted && !starts);
+    *rc=fn(ctx);
+    return true;
+}
+static void fixture_stop(void) { assert(!stops++); }
+static bool fixture_listen(void) {
+    assert(!rx.attempted && !starts && result.held==1 && result.ring_heads==15);
+    assert(result.initial_base==BASE && result.active==256 && result.rx_maps==256 && !result.tx_maps);
+    const uint32_t *ring=(const void *)(heap+0x8000);
+    for (unsigned i=0;i<256;i++) addresses[i]=ring[i*4+2];
+    if (STAGE("policy")) rx.batch.finish=NULL;
+    if (STAGE("drift")) lines[0x35]=1u<<24;
+    return true;
+}
+static bool fixture_delay(uint64_t us) {
+    if (us==50) return false;
+    assert(us==100 && !waited++ && rx.posted && !drains && !unmaps);
+    assert(read_card(4)==0x08100406 && dma_domain_state(&rx.domain)==DMA_SEALED);
+    unsigned count;
+    assert(dma_domain_pending(&rx.domain,&count) && count==2);
+    serve_peer();
+    if (STAGE("interrupt")) {
+        extern void osl_delay(unsigned);
+        osl_delay(3000001); /* Abandon an active adapter call. */
+        assert(0);
+    }
+    if (STAGE("expire")) {
+        assert(device_watch_poll(&watch.state,15)==WATCH_BLOCKED && bells==1);
+        return true;
+    }
+    if (STAGE("empty")) {
+        regs[0x230/4]=0x8000;
+        return false;
+    }
+    /* Fill only the translated buffers. The STA staging pool stays empty. */
+    uint8_t *data=pmm_phys_to_virt(maps[1].mapping.physical);
+    for (unsigned i=0;i<8;i++) {
+        assert(!heap[addresses[i]-0x1000000]);
+        data[i*SIZE]=8;
+    }
+    regs[0x230/4]=0x8080;
+    lines[0x34]|=REMOTE_IRR;
+    return true;
+}
+
+static void run_session(struct sta_bus *ops,struct sta_revision captured) {
+    fixture_board=captured;
+    ops->ram=ram;
+    ops->now=fixture_now;
+    ops->write=fixture_write;
+    ops->delay=fixture_delay;
+    ops->before_listen=fixture_listen;
+    ops->watch=fixture_watch;
+    ops->watch_stop=fixture_stop;
+    assert(!sta_attach(ops,&result) && !visits && !rx.admitted);
+    ops->watch_stop=NULL;
+    assert(!sta_prepare(ops,&result) && !visits && !rx.admitted);
+    ops->watch_stop=fixture_stop;
+    bool ok=sta_prepare(ops,&result);
+    assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
+    assert(ok==STAGE("ok"));
+    assert(read_card(4)==0x08100402 && !pci_claim_release(&claim));
+    unsigned expected=VISIT(2);
+    if (!STAGE("attach")) expected|=VISIT(3);
+    if (!STAGE("attach") && !STAGE("revision")) expected|=VISIT(7);
+    bool clean=ok || STAGE("revision") || STAGE("tx-busy") || STAGE("empty");
+    if (clean || STAGE("detach") || STAGE("detach-pending") || STAGE("down-pending") ||
+        STAGE("late-drift") || STAGE("leak")) {
+        if (!STAGE("revision")) expected|=VISIT(12);
+        if (!STAGE("down-pending") && !STAGE("late-drift")) expected|=VISIT(13);
+    }
+    assert(result.detach_started==!!(expected&VISIT(13)));
+    assert(result.detach_returned==(result.detach_started && !STAGE("detach")));
+    assert(result.pending==(unsigned)STAGE("detach-pending"));
+    assert(result.down_pending==(unsigned)STAGE("down-pending"));
+    if (STAGE("leak")) assert(result.ring_frees==4 && result.allocated==4096);
+    assert(visits==expected && stops==(unsigned)STAGE("startup"));
+    assert(result.timed_out==(STAGE("attach") || STAGE("startup") || STAGE("interrupt") || STAGE("detach")));
+    assert(!result.tx_maps && !result.refilled && !irq_handler_remove(peer_token));
+    if (ok) {
+        assert(result.received && result.checked_frames==8 && result.completed==8 && result.filter_restored);
+        assert(result.ring_count==5 && result.rx_maps==256 && result.unmaps==256 && waits==1);
+    }
+    if (STAGE("empty")) assert(!result.received && result.fenced && !result.completed);
+    if (STAGE("budget"))
+        assert(!rx.master && !result.mastered && !rx.posted && !rx.ring_ticket && !rx.data_ticket);
+    if (STAGE("interrupt") || STAGE("budget")) {
+        assert(device_watch_state(&watch.state)==WATCH_STOPPING && !bells);
+        assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED && bells==1);
+    }
+    if (STAGE("expire") || STAGE("deadline") || STAGE("interrupt") || STAGE("budget")) {
+        assert(supervisor.key.attempted && supervisor.key.fenced && !rx.retired && !unmaps);
+        assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+        assert(drains==(unsigned)STAGE("deadline") && bells==(unsigned)!STAGE("deadline"));
+    } else {
+        assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
+        if (expected&VISIT(12) && !STAGE("tx-busy")) assert(rx.retired && unmaps==2);
+        else assert(!starts && !mapped && !rx.attempted);
+    }
+    if (STAGE("drift") || STAGE("late-drift")) lines[0x35]=0;
+    if (clean) {
+        assert(rx.detached && !result.allocated && !result.packets && !result.active);
+        assert(result.ring_count==result.ring_frees && pci_claim_state(&claim)==PCI_CLAIMED);
+        lines[0x34]|=REMOTE_IRR;
+        assert(!pro112_rx_release_input(&rx) && !pci_claim_release(&claim));
+        deliver_peer();
+        assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
+        assert(pci_claim_release(&claim));
+        serve_peer();
+        assert(irq_handler_remove(peer_token) && ioapic_hold_release(&owner));
+    } else {
+        assert(!rx.detached && !pro112_rx_release_input(&rx) && !ioapic_hold_release(&owner));
+        assert(pci_claim_state(&claim)==PCI_QUARANTINED && !pci_claim_release(&claim));
+        if (!STAGE("drift") && !STAGE("late-drift")) serve_peer();
+    }
+}

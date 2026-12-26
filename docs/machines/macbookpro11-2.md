@@ -10,6 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA session recovery · 26 December 2026
+
+Start at `aa589426b` on #681 with main `360c561a4` reviewed. Matched UI
+`7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the Pro STA adapter
+enter through `sta_prepare`, stage a single receive batch and keep the
+PCI pair and GSI 18 owner through supervised shutdown and driver detach?
+Exercise the PCI registry, Pro receive transport and STA session in host
+memory. Require balanced resources or retained exclusion, including on
+interrupted attachment. Stop on unexpected access or a lost owner. Keep
+the attach-only policy and installed Mac pair unchanged.
+
+The [STA session fixture](macbookpro11-2-bcm4360-reset-trial.md#supervised-sta-attachment-in-host-memory)
+now enters the adapter through `sta_prepare`. The simulated vendor driver
+uses the adapter's OSL calls to allocate five rings, stage 256 packet
+mappings and request one producer update. The positive case checked
+eight synthetic frames from the translated pages. A wrong revision,
+busy TX ring or empty receive window returned no receive success.
+
+The PCI pair remains reserved from admission through vendor detach and
+the final GSI 18 completion. A timeout during attachment, startup or
+detach prevents further calls into the interrupted driver. Expiry with
+an active batch retains all 129 pages. A late loss of ownership, pending
+shutdown work or an unfreed ring keeps the PCI and interrupt reservations
+even after DMA retirement. The fixture also verified that CPU0 cannot
+grant bus mastering after its own recovery deadline has elapsed.
+
+All 93 receive cases, including 17 full sessions, passed normally and
+under ASan and UBSan. The Air Wi-Fi, attach-only, Pro owner, PCI, DMA,
+interrupt, isolation and VT-d host suites and 356 Pro Python tests passed.
+Five supervised Q35 shared-level checks and the single-CPU domains,
+retirement and lost-acknowledgment guests passed with the updated PCI
+registry. The freestanding transport linked separately. The ordinary
+kernel had no Pro STA session entry.
+
+**Native status.** Vendor calls and hardware responses were simulated.
+No private driver ran in this fixture. No Mac boot, install, card DMA
+or radio operation occurred. Next exercise the STA session against
+recorded PCI selector and D11 access sequences and enforce ownership at
+each transition. Keep the native stop-before-store policy, firmware
+release, remapper and GSI 18 checks in place.
+
 ### Bounded DMA recovery · 26 December 2026
 
 Start at `6ebab3689` on #681, main `1be3c6092` reviewed. Matched UI

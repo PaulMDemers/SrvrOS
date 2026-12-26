@@ -66,10 +66,16 @@ struct pro112_rx {
     uint64_t claim_epoch,input_epoch,ring_ticket,data_ticket;
     uint32_t base;
     bool admitted,attempted,master,switching,posted,retired;
+    bool session,detached;
 };
 /* Supervisor CPU only, after the platform publishes the mappings. */
 bool pro112_watch_start(struct pro112_supervisor *,struct watch_target,uint64_t now,
                         uint64_t gap,uint64_t limit);
+/* The full STA session outlives its DMA domain. The original receipt
+ * and PCI group stay pinned until the driver has actually detached. */
+struct pro112_rx *pro112_rx_session_begin(const struct sta_bus *,struct sta_result *);
+bool pro112_rx_session_check(struct pro112_rx *);
+bool pro112_rx_session_end(struct pro112_rx *,bool detached);
 bool pro112_rx_admit(const struct sta_bus *);
 bool pro112_rx_check(const struct sta_bus *);
 bool pro112_rx_revision(const struct sta_revision *);

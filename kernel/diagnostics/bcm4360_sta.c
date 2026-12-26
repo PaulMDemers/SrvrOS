@@ -87,9 +87,22 @@ static void budget(void) {
     if(n<4000000 && ((n&255) || bus->now()-began<3000000))return;
     timeout(POLL_TIMEOUT,result->step);
 }
+#ifdef SRVROS_PRO112_RX
+static struct pro112_rx *rx_session;
+static void check_session(void) {
+    if(rx_session && (rx_session->bus!=bus || rx_session->result!=result ||
+       !pro112_rx_session_check(rx_session))) {
+        refuse(BAD_QUEUE,result->step);
+        __builtin_longjmp(escape,1);
+    }
+}
+#endif
 static void step(unsigned id,const char *name) {
     result->step=id;
     if(bus->progress)bus->progress(id,name);
+#ifdef SRVROS_PRO112_RX
+    check_session();
+#endif
 }
 
 /* Record only the first occurrence of each operation. Never log device
@@ -1570,6 +1583,9 @@ static bool close_receive(void) {
     }
     r->fenced=bus->batch ? bus->batch->finish(bus->batch->ctx,r,saved_rx) : bus->master(false);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#ifdef SRVROS_PRO112_RX
+    if(r->fenced)check_session();
+#endif
     return r->fenced && (!r->mastered || r->stopped) && restore_filter(d);
 }
 
@@ -1866,6 +1882,9 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     }
     step(12,"Stopping the radio");
     wl_intrsoff(wl);
+#ifdef SRVROS_PRO112_RX
+    check_session();
+#endif
     wl_down(wl);
     controller=NULL;
 }
@@ -1881,22 +1900,27 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
        ((ops->physical|(uintptr_t)ops->pool)&4095) || !ops->read || !ops->write ||
        !ops->now || !ops->delay || !sta_matches(0x14e4,0x43a0))return false;
 #ifdef SRVROS_PRO112_RX
-    if(!prepare || !pro112_rx_admit(ops))return false;
+    if(!prepare || !(rx_session=pro112_rx_session_begin(ops,out)))return false;
 #endif
     *out=(struct sta_result){0};
     bus=ops;result=out;packets=used=0;held_buffer=NULL;
     data_buffer=returned_data=NULL;
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
-    window=bus->read(0x80);
-    began=bus->now();
     if(__builtin_setjmp(escape)) {
         /* No calls back into an interrupted core, including detach. Leave
          * counts intact for the failure receipt and drop all references. */
+#ifdef SRVROS_PRO112_RX
+        servicing=firing=false;
+        /* An interrupted STA cannot attest to detach. Never retry it. */
+        pro112_rx_session_end(rx_session,false);
+        rx_session=NULL;
+#else
         if(servicing) {
             servicing=firing=false;
             (void)close_receive();
         }
+#endif
         clear_sample();
         data_buffer=returned_data=NULL;
         cached=0;osl_memset(cache,0,sizeof cache);
@@ -1907,6 +1931,8 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
         return false;
     }
+    window=bus->read(0x80);
+    began=bus->now();
     struct sta_os os={.tags=true,.mmio=true};
     session_os=&os;
     unsigned unit=0;
@@ -1925,13 +1951,27 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         out->queried=iface && !wlc_ioctl(core,GET_REVINFO,&out->rev,sizeof(out->rev),iface);
         if(prepare && out->queried && !out->error && !out->refused && matched_board(&out->rev))
             prepare_radio(&unit,core,iface);
+#ifdef SRVROS_PRO112_RX
+        /* A pending shutdown cannot authorize another vendor call. */
+        if(out->down_pending) {
+            refuse(UNEXPECTED_IO,12);
+            __builtin_longjmp(escape,1);
+        }
+#endif
         step(13,"Detaching the driver");
-#ifdef SRVROS_PRO112_ATTACH_MODEL
+#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_RX)
         out->detach_started=true;
 #endif
         out->pending=wlc_detach(core);
-#ifdef SRVROS_PRO112_ATTACH_MODEL
+#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_RX)
         out->detach_returned=true;
+#endif
+#ifdef SRVROS_PRO112_RX
+        if(out->pending) {
+            refuse(UNEXPECTED_IO,13);
+            __builtin_longjmp(escape,1);
+        }
+        check_session();
 #endif
     }
     while(timers) {
@@ -1940,7 +1980,14 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     }
     out->packets=packets;
     data_buffer=returned_data=NULL;
+#ifdef SRVROS_PRO112_RX
+    bool detached=pro112_rx_session_end(rx_session,out->detach_returned);
+    rx_session=NULL;
+#endif
     session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
+#ifdef SRVROS_PRO112_RX
+    if(!detached)return false;
+#endif
     return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending &&
 #ifdef SRVROS_PRO112_ATTACH_MODEL

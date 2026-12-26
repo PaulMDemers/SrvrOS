@@ -17,3 +17,5 @@ bool test_sta_close(uint8_t *first,uint8_t *last,uint8_t *unused) {
     clear_sample();
     return ok;
 }
+
+#include "test_pro112_sta_vendor.inc"

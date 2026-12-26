@@ -206,6 +206,8 @@ struct sta_result {
 #ifdef SRVROS_PRO112_ATTACH_MODEL
     unsigned refusals;
     bool detach_started, detach_returned, transaction_clean;
+#elif defined(SRVROS_PRO112_RX)
+    bool detach_started, detach_returned;
 #endif
     struct sta_revision rev;
 };

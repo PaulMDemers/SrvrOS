@@ -3620,6 +3620,36 @@ No radio, vendor attachment, physical table installation or over-the-air
 receive has been tested by these cases. The existing stop-before-store
 diagnostic remains unchanged.
 
+### Supervised STA attachment in host memory
+
+26 December 2026. The [host session tests](../testing.md#pro-bcm4360-sta-session-recovery)
+enter the separate Pro receive build through `sta_prepare`. The vendor
+functions and the D11 hardware are simulated. The STA adapter allocates
+and validates its own rings and packets through the normal OSL hooks.
+The test fills only the translated packet buffers. The original STA
+buffers stay empty. The receive adapter must return both broker tickets
+and verify closure before copying any samples.
+
+The outer PCI reservation covers the card and RP03 before entry to
+`wlc_attach` and after DMA detach. A single DMA domain can attach once
+under this reservation. While the pin is active, another domain cannot
+attach, the original cannot reopen and the group cannot be released.
+CPU0 checks its recovery deadline before granting bus mastering and
+again before publishing the receive queue.
+
+The adapter records entry to and return from driver detach separately.
+Clean refusal before a DMA grant can finish normally. A timed-out call,
+outstanding shutdown work, missing detach return or resource imbalance
+retains the PCI pair and shared input hold. On an active interruption
+the independent stop paths handle the outstanding batch without calling
+the interrupted driver again. After a clean detach the owner calls
+`pro112_rx_release_input`. Pending delivery still delays release until
+the peer has finished service and its completion callback.
+
+The physical stop-before-store owner and attach-only replay remain
+separate. The fixture establishes no real vendor startup, calibration,
+radio operation, scan, association or traffic result.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)

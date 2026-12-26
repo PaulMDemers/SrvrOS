@@ -1,0 +1,120 @@
+/* Synthetic vendor calls for sta_prepare. Use the actual OSL allocation,
+ * mapping and producer hooks. No private object or hardware access. */
+#include <assert.h>
+#include <string.h>
+extern const char *fixture_stage;
+extern struct sta_revision fixture_board;
+void fixture_visit(unsigned stage);
+#define FAULT(s) (!strcmp(fixture_stage,s))
+static int fixture_core;
+static void *fixture_wl,*fixture_os;
+static struct packet *fixture_packet[POSTED];
+static uint32_t *fixture_ring[5];
+static unsigned long fixture_base[5];
+
+bool wlc_chipmatch(uint16_t vendor,uint16_t id) { return vendor==0x14e4 && id==0x43a0; }
+void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,void *os,
+                 void *bar,unsigned type,void *ctx,unsigned *error) {
+    assert(wlc_chipmatch(vendor,id) && !unit && !pio && type==PCI && !*error);
+    assert(ctx==bus && bar==bus->regs && os==session_os);
+    fixture_visit(2);
+    fixture_wl=wl;
+    fixture_os=os;
+    for(unsigned i=0;i<5;i++) {
+        unsigned size=0;
+        fixture_ring[i]=osl_dma_alloc_consistent(os,4096,i?12:15,&size,fixture_base+i);
+        assert(fixture_ring[i] && size==4096);
+        if(!i && FAULT("attach"))osl_delay(50);
+    }
+    return &fixture_core;
+}
+void *wlc_wlcif_get_by_index(void *core,unsigned index) {
+    assert(core==&fixture_core && !index);
+    return fixture_wl;
+}
+int wlc_ioctl(void *core,int op,void *data,int bytes,void *iface) {
+    assert(core==&fixture_core && iface==fixture_wl);
+    unsigned *v=data;
+    switch(op) {
+    case GET_REVINFO:
+        fixture_visit(3);
+        assert(bytes==sizeof fixture_board);
+        *(struct sta_revision *)data=fixture_board;
+        if(FAULT("revision"))((struct sta_revision *)data)->board=0x112;
+        return 0;
+    case 140: v[0]=1;return 0;
+    case 217: v[0]=1;v[1]=161;return 0;
+    case 30: assert(*v==161);return 0;
+    case 37: *v=0;return 0;
+    case 29: *v=161;return 0;
+    default: assert(0);return -1;
+    }
+}
+int wlc_iovar_setint(void *core,const char *name,int value) {
+    assert(core==&fixture_core && !strcmp(name,"mpc") && !value);
+    return 0;
+}
+unsigned wlc_intrsoff(void *core) { assert(core==&fixture_core);return 0; }
+void wlc_intrsrestore(void *core,unsigned mask) { assert(core==&fixture_core && !mask); }
+void wlc_reset(void *core) { assert(core==&fixture_core); }
+void wlc_init(void *core) {
+    assert(core==&fixture_core && starting && result->step==9);
+    volatile uint32_t *d=(void *)bus->regs;
+    for(unsigned i=0;i<5;i++) {
+        unsigned low=fixture_base[i];
+        volatile uint32_t *q=d+(i?0x200+64*(i-1):0x220)/4;
+        osl_writel(i?1:0x036c0851,q);
+        osl_writel(low&0xffff,q+1);
+        osl_writel(low,q+2);
+        osl_writel(0x80000000,q+3);
+        q[4]=0x20000000|(low&0xffff); /* Synthetic hardware reader. */
+    }
+    if(FAULT("startup"))osl_delay(50);
+    for(unsigned i=0;i<POSTED;i++) {
+        struct packet *p=fixture_packet[i]=osl_pktget(fixture_os,2048);
+        assert(p);
+        uint32_t *desc=fixture_ring[0]+4*i;
+        desc[1]=2048;
+        desc[2]=osl_dma_map(fixture_os,p->data+p->start,2048,2,p,NULL);
+        desc[3]=0x80000000;
+        assert(desc[2]);
+    }
+    if(FAULT("tx-busy"))fixture_ring[1][0]=1;
+    osl_writel(3,d+MAC_CTL);
+    osl_writel(fixture_base[0]+4096,d+0x224/4);
+    assert(result->held==1 && result->verified==POSTED && !result->published);
+    assert(d[0x224/4]==(fixture_base[0]&0xffff));
+}
+int wlc_up(void *core) {
+    assert(core==&fixture_core);
+    fixture_visit(7);
+    wl_init(fixture_wl);
+    return 0;
+}
+unsigned wlc_down(void *core) {
+    assert(core==&fixture_core);
+    fixture_visit(12);
+    for(unsigned i=0;i<POSTED;i++) {
+        osl_dma_unmap(fixture_os,fixture_ring[0][4*i+2],2048,2);
+        osl_pktfree(fixture_os,fixture_packet[i],false);
+    }
+    return FAULT("down-pending");
+}
+unsigned wlc_detach(void *core) {
+    assert(core==&fixture_core);
+    fixture_visit(13);
+    if(FAULT("detach"))osl_delay(50);
+    for(unsigned i=0;i<(FAULT("leak")?4u:5u);i++)
+        osl_dma_free_consistent(fixture_os,fixture_ring[i],4096,fixture_base[i]);
+    return FAULT("detach-pending");
+}
+
+/* Single-batch operations cannot enter scan, DPC or transmit service. */
+bool wlc_isr(void *core,bool *want) { assert(0);return false; }
+bool wlc_intrsupd(void *core) { assert(0);return false; }
+bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) { assert(0);return false; }
+bool wlc_sendpkt(void *core,void *packet,void *iface) { assert(0);return false; }
+void wlc_intrson(void *core) { assert(0); }
+void *wlc_pub(void *core) { assert(0);return NULL; }
+int wlc_set(void *core,int op,int value) { assert(0);return -1; }
+int wlc_iovar_getint(void *core,const char *name,int *value) { assert(0);return -1; }

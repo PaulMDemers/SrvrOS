@@ -386,6 +386,33 @@ cases both sources must work individually after the shared delivery.
 These are emulated routes. Physical GSI 18 on the Mac requires separate
 evidence of the active owner and its handler.
 
+## Pro BCM4360 STA session recovery
+
+Run `make test-pro112-rx` for the host suite and freestanding transport
+link check. The `live-watch-sta-*` cases call `sta_prepare` with a
+[simulated vendor driver](../tools/test_pro112_sta_vendor.inc) and the
+[Pro host platform](../tools/test_pro112_session.inc). The adapter,
+buffer accounting, PCI registry, shared interrupt holds, DMA broker and
+watch are the production code under test. Each case gets a new process.
+No private driver object, firmware image or physical card is required.
+
+To repeat individual cases after building, run
+
+```sh
+build/tests/pro112-rx live-watch-sta-ok
+build/tests/pro112-rx live-watch-sta-interrupt
+build/tests/pro112-rx live-watch-sta-detach-pending
+```
+
+Successful cases exit silently. The positive case checks five coherent
+rings, 256 staged packet mappings, eight synthetic frame lengths and
+balanced teardown. A wrong board revision, busy transmit head or empty
+batch must report no receive. Interrupting an active session must deny
+further submissions, retain the DMA pages and leave the peer able to
+handle another interrupt. An incomplete shutdown must prevent detach.
+A leaked ring or interrupted detach must preserve exclusion even when
+the DMA pages have already been retired.
+
 ## Console and kernel regression checks
 
 The new desktop foundation has an opt-in native study and separate regression

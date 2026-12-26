@@ -58,9 +58,21 @@ static bool retain(struct pro112_rx *p) {
     return false;
 }
 
+static bool post(void *,const struct sta_bus *,const struct sta_result *,const unsigned *);
+static bool finish(void *,const struct sta_result *,uint8_t [8][2048]);
+static bool single_batch(const struct sta_bus *bus) {
+    return bus && bus->batch && bus->batch->ctx && bus->batch->post==post &&
+        bus->batch->finish==finish && bus->single_batch && bus->before_listen &&
+        !bus->master && !bus->scan && !bus->focused && !bus->hold && !bus->probe && !bus->link &&
+        !bus->proof && !bus->personal && !bus->discovery_only && !bus->beacon && !bus->target &&
+        !bus->scan_turn && !bus->connect_turn && !bus->prepare_peer && !bus->join &&
+        bus->base==0xa0600000 && bus->ram_base==0xa0400000;
+}
+
 static bool profile(const struct pro112_rx *p) {
     const struct pci_device *c=p->card,*b=p->port;
-    if (p->bus->batch!=&p->batch || p->bus->pool!=p->pool || p->bus->capacity!=p->capacity ||
+    if (p->bus->batch!=&p->batch || p->batch.ctx!=p || !single_batch(p->bus) ||
+        p->bus->pool!=p->pool || p->bus->capacity!=p->capacity ||
         p->bus->physical!=p->pool_base || (volatile uint32_t *)p->bus->regs!=p->regs ||
         p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
         !pci_claim_pair(p->claim,c,b) || !config_path(c,b)) return false;
@@ -119,6 +131,14 @@ static bool idle(const struct pro112_rx *p) {
     return q[0]==0x036c0851 && q[1]==(p->base&0xffff) && q[2]==p->base &&
            q[3]==HIGH && q[4]==(0x20000000|(p->base&0xffff)) && !(q[5]&0xf0000000);
 }
+/* Attachment can consume the entire CPU0 shutdown budget even if
+ * CPU1 has just started its independent watch. Check both gates. */
+static bool recovery_ready(const struct pro112_rx *p) {
+    if (!p->watch) return true;
+    if (!p->watch->clock || !p->watch->polls) return false;
+    uint64_t now=p->watch->clock();
+    return now && now<p->watch->deadline;
+}
 static bool start(void *ctx) {
     struct pro112_rx *p=ctx;
     struct pro112_supervisor *s=p->supervisor;
@@ -128,7 +148,7 @@ static bool start(void *ctx) {
     return guard(p,SOURCE) && s->job.target.source==SOURCE && !s->job.target.vector &&
         config_owned(s,SOURCE) && (p->watch ||
             vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block)) &&
-        guard(p,SOURCE) && idle(p) && change_master(p,true);
+        guard(p,SOURCE) && idle(p) && recovery_ready(p) && change_master(p,true);
 }
 static bool drain(void *ctx) {
     struct pro112_rx *p=ctx;
@@ -201,7 +221,7 @@ static bool publish(void *ctx,const struct dma_request *r) {
         !dma_domain_seal(&p->domain) || !guard(p,SOURCE) || !idle(p)) return false;
     p->data_ticket=r->ticket;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (!supervised(p)) return false;
+    if (!recovery_ready(p) || !supervised(p)) return false;
     p->regs[0x224/4]=p->base+PAGE;
     if (!supervised(p)) return false;
     unsigned tail=p->regs[0x224/4];
@@ -213,7 +233,7 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
     struct pro112_rx *p=ctx;
     if (p->attempted) return false;
     p->attempted=true;
-    if (!p->admitted || bus!=p->bus || !r || !pro112_rx_revision(&r->rev) || !addresses ||
+    if (!p->admitted || bus!=p->bus || !r || (p->session && p->result!=r) || !pro112_rx_revision(&r->rev) || !addresses ||
         bus->batch!=&p->batch || !bus->single_batch || bus->master ||
         !bus->regs || (((uintptr_t)bus->regs|(uintptr_t)bus->pool|bus->physical)&3) ||
         bus->base!=0xa0600000 || bus->ram_base!=0xa0400000 ||
@@ -283,12 +303,7 @@ bool pro112_rx_revision(const struct sta_revision *r) {
 }
 
 bool pro112_rx_admit(const struct sta_bus *bus) {
-    if (!bus || !bus->batch || !bus->batch->ctx || bus->batch->post!=post ||
-        bus->batch->finish!=finish || !bus->single_batch || !bus->before_listen ||
-        bus->master || bus->scan || bus->focused || bus->hold || bus->probe || bus->link ||
-        bus->proof || bus->personal || bus->discovery_only || bus->beacon || bus->target ||
-        bus->scan_turn || bus->connect_turn || bus->prepare_peer || bus->join ||
-        bus->base!=0xa0600000 || bus->ram_base!=0xa0400000) return false;
+    if (!single_batch(bus)) return false;
     struct pro112_rx *p=bus->batch->ctx;
     if (bus->batch!=&p->batch || p->admitted || p->attempted) return false;
     p->bus=bus;
@@ -298,6 +313,7 @@ bool pro112_rx_admit(const struct sta_bus *bus) {
     p->regs=(volatile uint32_t *)bus->regs;
     p->admitted=true;
     if (p->claim->generation!=p->claim_epoch || p->owner->generation!=p->input_epoch ||
+        !pci_claim_pin_domain(p->claim,&p->domain) ||
         !ioapic_hold_join(&p->input,p->owner,INPUT,p->supervisor->peer_token) || !guard(p,SOURCE)) return retain(p);
     return true;
 }
@@ -312,8 +328,46 @@ bool pro112_rx_check(const struct sta_bus *bus) {
     return true;
 }
 
+struct pro112_rx *pro112_rx_session_begin(const struct sta_bus *bus,struct sta_result *r) {
+    if (!r || !single_batch(bus) || !bus->watch || !bus->watch_stop) return NULL;
+    struct pro112_rx *p=bus->batch->ctx;
+    if (!p->watch || !pro112_rx_admit(bus)) return NULL;
+    p->session=true;
+    p->result=r;
+    return p;
+}
+
+bool pro112_rx_session_check(struct pro112_rx *p) {
+    if (!p || !p->session || p->detached || !p->admitted || p->supervisor->key.attempted)
+        return false;
+    /* After DMA detach its generation is gone. Never call back into the
+     * retired provider. Check the outer ownership directly instead. */
+    if (p->retired)
+        return p->watch_closed && supervised(p) && !p->master && !p->domain.generation &&
+            pci_claim_state(p->claim)==PCI_CLAIMED && ioapic_hold_check(p->owner) &&
+            ioapic_hold_check(&p->input) && profile(p);
+    return guard(p,SOURCE);
+}
+
+bool pro112_rx_session_end(struct pro112_rx *p,bool detached) {
+    if (!p || !p->session || p->detached) return false;
+    const struct sta_result *r=p->result;
+    if (!detached || !r || !r->attached || !r->detach_started || !r->detach_returned ||
+        r->pending || r->down_pending || r->timed_out ||
+        r->refused || r->active || r->allocated || r->packets || r->timers ||
+        r->ring_count!=r->ring_frees || r->map_count!=r->unmaps ||
+        p->attempted!=r->attempted || p->attempted!=p->retired ||
+        (p->attempted && (!r->stopped || !r->fenced || !r->filter_restored)) ||
+        !pro112_rx_session_check(p)) return retain(p);
+    p->detached=true;
+    return true;
+}
+
 bool pro112_rx_release_input(struct pro112_rx *p) {
-    return p && p->retired && ioapic_hold_leave(&p->input,p->owner);
+    if (!p || !(p->session ? p->detached : p->retired) || !p->input.generation ||
+        p->claim->generation!=p->claim_epoch || pci_claim_state(p->claim)!=PCI_CLAIMED ||
+        !ioapic_hold_leave(&p->input,p->owner)) return false;
+    return pci_claim_unpin_domain(p->claim,&p->domain) || retain(p);
 }
 
 bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci_device *card,
