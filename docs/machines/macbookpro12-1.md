@@ -8449,3 +8449,41 @@ The two rebuilt native observer images compared byte for byte with
 the archived discovery release 07c3e321f3730ed4 and the earlier
 PI2-only release acaafd20dc108334. Local simulation evidence is in
 `legacy-sim-3d8bd2753`. No native retry was staged or armed.
+
+### Legacy CPU I/O provider identification scope · 2026-12-26
+
+Device branch device/macbookpro12-1/home-acceptance at 2c57b3b1d,
+main df3c86d9c. Identify the firmware provider and bound the interface
+and Mem.Read method within the EFI map and loaded image census.
+Compare offline image evidence with a dedicated terminal survey under
+boot/pro121-handoff. Test invalid extents, drift and the photo stop with
+host and OVMF fixtures. Do not invoke an interface method, access VT-d,
+change DMA policy or start Limine. Preserve the preceding release's
+evidence and use manual restart after the terminal observation.
+
+### Provider profile and offline checks · 2026-12-26
+
+The private read-only BIOS capture on Apple 186.0.0.0.0 found the
+Framework GUID in 22 of 262 image sections. Only the runtime driver
+`bae7599f-3c6b-43b7-bdf0-9ce07aa91aa6` also references it in an
+InstallProtocolInterface tail call. Its entry at RVA b4d passes the GUID
+at e80 and the table at eb0. The four DIR64 relocations at eb0 through
+ec8 point to 628, 6de, 798 and 8bf. Mem.Read is the first slot. The
+captured image SHA-256 is
+`8e72dc6ad06305873aaa3aea46d387ba93fd941ca407dd464a847c2f4898fc63`.
+Keep modules private in `efi-cpu-provider-2c57b3b1d`.
+
+The separate cpu_provider observer requires the Apple runtime code map,
+FV identity, unique containing image, text digest, four relocated slots
+and matching protocol identities on both passes. Only relative offsets
+are shown. The cpu_provider_vector control uses OVMF's distinct PI2
+boot-services driver. Ten host tests passed. Offline replays of both
+images rejected unrelocated slots and altered code. An initial VM run
+stopped at NoSpaceLeft formatting the GUID. A compact fixed-size GUID
+format passed the next run. A one-byte mismatch in the expected first
+slot stopped at MethodOffset. The previous discovery binary rebuilt
+byte-identically. The attended Pro check must show the matching release,
+x2 Legacy, file ID, eb0, 628 and four matching slots before crediting
+provider identity. Photograph the held result and restart manually.
+No physical acceptance, permission to call a method or translation
+continuity follows from these tests.

@@ -86,6 +86,20 @@ pub fn verifyLegacyIdentity(bs: *Services, handle: efi.Handle, interface: *const
         return error.LegacyIdentity;
 }
 
+// Only provider inspection may use this opaque identity. Require the
+// two-pass pairing observed on the Pro (reversed in the OVMF control).
+pub const Binding = struct { handle: efi.Handle, address: usize };
+pub fn binding(bs: *Services, comptime fixture: bool) !Binding {
+    const selected = if (fixture) &pi else &legacy;
+    const other = if (fixture) &legacy else &pi;
+    const a = try sample(bs, selected);
+    const b = try sample(bs, other);
+    const c = try sample(bs, selected);
+    const d = try sample(bs, other);
+    if (state(a, c) != .present or state(b, d) != .absent) return error.ProviderIdentity;
+    return .{ .handle = a.handle.?, .address = @intFromPtr(a.direct.?) };
+}
+
 const Pair = struct {
     first: Sample,
     second: Sample,
@@ -158,7 +172,7 @@ const Fake = struct {
         frees += 1;
         return if (modes[calls - 1] == .bad_free) .invalid_parameter else .success;
     }
-    fn run(buf: *[220]u8, input: [4]Mode) ![]const u8 {
+    fn services(input: [4]Mode) Services {
         modes = input;
         calls = 0;
         opens = 0;
@@ -168,6 +182,10 @@ const Fake = struct {
         bs._locateHandleBuffer = handles;
         bs._openProtocol = get;
         bs._freePool = free;
+        return bs;
+    }
+    fn run(buf: *[220]u8, input: [4]Mode) ![]const u8 {
+        var bs = services(input);
         return report(&bs, 0x1234, buf);
     }
 };
@@ -204,4 +222,21 @@ test "interface change, disappearance, handle change and cleanup failure" {
     try std.testing.expect(state(one, two) == .changed);
     try std.testing.expectError(error.CleanupFailed, Fake.run(&buf, @splat(.bad_free)));
     try std.testing.expect(Fake.calls == 1 and Fake.frees == 1);
+}
+
+test "legacy inspection requires exactly the stable Pro pairing" {
+    var bs = Fake.services(.{ .ok, .absent, .ok, .absent });
+    const result = try binding(&bs, false);
+    try std.testing.expect(result.handle == Fake.rows[0] and result.address == 24);
+    try std.testing.expect(Fake.calls == 4 and Fake.opens == 2 and Fake.frees == 2);
+    for ([_][4]Fake.Mode{
+        .{ .ok, .ok, .ok, .ok },
+        .{ .absent, .ok, .absent, .ok },
+        .{ .ok, .absent, .moved, .absent },
+        .{ .ok, .absent, .ok, .bad_list },
+        .{ .ok, .absent, .wrong, .absent },
+    }) |modes| {
+        bs = Fake.services(modes);
+        try std.testing.expectError(error.ProviderIdentity, binding(&bs, false));
+    }
 }
