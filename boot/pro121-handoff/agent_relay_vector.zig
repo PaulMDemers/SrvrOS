@@ -98,7 +98,7 @@ fn exercisePath(bs: *efi.tables.BootServices) !void {
     return error.NoNonBootPath;
 }
 
-fn survey() efi.Status {
+pub fn survey() efi.Status {
     exercise(efi.system_table.boot_services orelse return .aborted) catch |err| reportRefusal(err);
     @import("child.zig").trace("GOP passive lookup preserved and fixture released\n");
     exercisePath(efi.system_table.boot_services orelse return .aborted) catch |err| reportRefusal(err);

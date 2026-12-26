@@ -6154,7 +6154,13 @@ $(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/sn
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
-.PHONY: vm-pro121-hold vm-pro121-relay
+.PHONY: vm-pro121-origin vm-pro121-hold vm-pro121-relay
+$(P121_AG)/origin.efi: $(P121_AG)/inner.efi
+$(P121_AG)/origin_vector.efi: $(P121_AG)/inner_vector.efi
+$(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi: boot/pro121-handoff/agent_origin.zig $(ZIG)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep payload -Mroot=boot/pro121-handoff/agent_origin.zig -Mpayload=$(filter %.efi,$^) -femit-bin=$@
+vm-pro121-origin: $(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/wake-vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	PRO121_SEPARATE_OBSERVER=1 ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
 vm-pro121-relay: $(P121_AG)/drift_vector.efi $(P121_AG)/wake-vm.elf $(P121_AG)/relay.efi $(P121_AG)/relay_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
 vm-pro121-hold: $(P121_AG)/hold-vm.elf $(P121_AG)/hold.efi $(P121_AG)/providers.efi $(P121_AG)/providers_vector.efi $(LIMINE_DIR)/BOOTX64.EFI
@@ -6168,6 +6174,7 @@ test-pro121-agents: $(ZIG) $(P121_EFI)/snapshot-wake-test$(HOST_EXE)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/panel_services_test.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agents.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/agent_relay.zig
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/origin.zig
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/routes.zig
 	@mkdir -p $(P121_AG)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro121_efi_agents.c -o $(P121_AG)/test

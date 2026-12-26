@@ -154,7 +154,7 @@ pub fn survey(p: anytype, ram: u64) !Snapshot {
     return .{ .device = config[0][1], .subsystem = config[2][1], .stolen = base, .aliases = aliases, .registers = registers, .ggtt = h.finalResult() };
 }
 
-const Native = struct {
+pub const Native = struct {
     fn nonce() u64 {
         var lo: u32 = undefined;
         var hi: u32 = undefined;
@@ -226,8 +226,19 @@ fn sibling(node: *const DevicePath) ![path_len]u16 {
     return path;
 }
 
+pub fn releaseOf(file: *const DevicePath) !u64 {
+    const path = try sibling(file);
+    var value: u64 = 0;
+    for (path[loader_prefix.len..][0..16]) |c| value = (value << 4) | (if (c <= '9') c - '0' else c - 'a' + 10);
+    if (value == 0) return error.BadBinding;
+    return value;
+}
+
 fn childImage(bs: *Services, release: *u64) !Handle {
-    const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
+    const image = if (@hasDecl(@import("root"), "separate_observer"))
+        try @import("origin.zig").launcherImage(bs)
+    else
+        (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
     const device = image.device_handle orelse return error.NoDevice;
     const dp = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoDevice;
     const path = try sibling(image.file_path);

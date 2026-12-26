@@ -205,6 +205,15 @@ pub fn beginInventory(bs: *efi.tables.BootServices, scratch: anytype) !void {
     for (baseline_paths.handles[0..baseline_paths.count]) |h| try early.read(bs, h, scratch);
 }
 
+pub fn recheckInventory(bs: *efi.tables.BootServices, scratch: anytype) !void {
+    matched.reset();
+    for (baseline_paths.handles[0..baseline_paths.count]) |h| {
+        try matched.read(bs, h, scratch);
+        if (!early.sameHandle(&matched, h)) return error.LoadDrift;
+    }
+    matched.reset();
+}
+
 // Counts below are rows, not sums of OpenCount. A matching handle
 // does not establish the origin of a record or imply command activity.
 const Summary = struct {

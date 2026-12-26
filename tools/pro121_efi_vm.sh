@@ -58,6 +58,7 @@ if [[ ${1:-} == --agents ]]; then
     # non-returning native EFI image independently under the GRUB monitor.
     if [[ ${2:-} == providers || ${2:-} == hold ]]; then native=providers; vector=providers_vector; fi
     if [[ ${2:-} == relay ]]; then native=relay; vector=relay_vector; fi
+    if [[ ${2:-} == relay && ${PRO121_SEPARATE_OBSERVER:-} == 1 ]]; then native=origin; vector=origin_vector; fi
     if [[ ${2:-} == hold ]]; then payload=build/pro121-agents/hold-vm.elf; fi
     if [[ ${2:-} == relay ]]; then payload=build/pro121-agents/wake-vm.elf; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
@@ -192,6 +193,7 @@ run_guest() {
 run_guest 33
 {
     if [[ ${2:-} != relay ]]; then printf 'started\nforeign refused\n'; fi
+    if [[ ${2:-} == relay && ${PRO121_SEPARATE_OBSERVER:-} == 1 ]]; then printf 'Distinct firmware observer verified\n'; fi
     if [[ ${2:-} == relay ]]; then printf 'GOP passive lookup preserved and fixture released\nDevicePath triple open preserved, released and removal detected\n'; fi
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
@@ -214,8 +216,8 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --agents ]]; then
         dest=build/pro121-agents
         requirement=--require-routes
-        if [[ $vector == relay_vector ]]; then
-            dest=$dest/relay
+        if [[ $vector == relay_vector || $vector == origin_vector ]]; then
+            if [[ $vector == origin_vector ]]; then dest=$dest/origin; else dest=$dest/relay; fi
             requirement=--require-providers
             test "$(grep -aFc 'GOP TRACE C - EFI entry confirmed' "$tmp/serial")" = 1
             if grep -aq 'PRO STEP' "$tmp/serial"; then exit 1; fi
@@ -250,7 +252,7 @@ STEPS
             python3 tools/pro121_efi_agents.py "$tmp/$snapshot.log" --vm "$requirement" >"$tmp/$snapshot.json"
             cmp "$tmp/boot.json" "$tmp/$snapshot.json"
         done
-        if [[ $vector == relay_vector ]]; then
+        if [[ $vector == relay_vector || $vector == origin_vector ]]; then
             python3 - "$tmp/exit.json" <<'MEDIA'
 import json, sys
 with open(sys.argv[1]) as f:

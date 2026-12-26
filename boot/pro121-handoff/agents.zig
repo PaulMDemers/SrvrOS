@@ -136,6 +136,10 @@ pub fn beginMedia(bs: *Services) !void {
     boot_read = true;
 }
 
+pub fn recheckInventory(bs: *Services) !void {
+    try media.recheckInventory(bs, &child_before);
+}
+
 fn initialList(h: Handle, g: efi.Guid) ?[]const Entry {
     if (!boot_read or boot_device != h) return null;
     var start: usize = 0;
@@ -150,7 +154,23 @@ fn blockPath(s: media.Site) bool {
     return (s.role == .path or s.role == .matched) and s.id.eql(efi.protocol.DevicePath.guid);
 }
 
+// A distinct observer must not turn previously refused launcher records
+// into arbitrary authorized clients. Only passive path and BlockIO rows
+// are explained by the observed GRUB pattern. Retain them in all totals.
+fn checkLauncher(s: media.Site, rows: []const Entry, parent: ?Handle) !void {
+    if (s.role != .matched) return;
+    const caller = parent orelse return error.NoParent;
+    var seen = false;
+    for (rows) |e| {
+        if (e.agent_handle != caller) continue;
+        if (seen or (!blockPath(s) and !s.id.eql(efi.protocol.BlockIo.guid)) or
+            e.attributes != .get_protocol or e.controller_handle != null or e.open_count == 0) return error.LauncherClient;
+        seen = true;
+    }
+}
+
 fn checkedMedia(s: media.Site, prior: ?[]const Entry, before: []const Entry, after: []const Entry, self: Handle) !Counts {
+    if (@hasDecl(@import("root"), "separate_observer")) try checkLauncher(s, after, media.parent);
     if (!blockPath(s)) return compare(before, after, self);
     const saved = prior orelse return error.PathIdentity;
     if (!same(before, after) or !same(saved, before)) return error.PathDrift;
@@ -727,4 +747,26 @@ test "unchanged BlockIO matching this image still stops and reports the baseline
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&entries, &entries, me));
     try std.testing.expect(std.mem.indexOf(u8, media_detail, "base=changed") != null);
     try std.testing.expect(std.mem.indexOf(u8, media_detail, "stable=0/1") != null);
+}
+
+test "distinct observer cannot reclassify an active launcher or its own BlockIO open" {
+    const me: Handle = @ptrFromInt(0x1000);
+    const parent: Handle = @ptrFromInt(0x2000);
+    const h: Handle = @ptrFromInt(0x3000);
+    var s = media.Site{ .h = h, .index = 1, .role = .matched, .pass = 1, .id = efi.protocol.BlockIo.guid };
+    var e = Entry{ .agent_handle = parent, .controller_handle = null, .attributes = .get_protocol, .open_count = 3 };
+    try checkLauncher(s, &.{e}, parent);
+    const c = try checkedMedia(s, null, &.{e}, &.{e}, me);
+    try std.testing.expect(c.entries == 1 and c.opens == 3);
+    try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, null, &.{e}, &.{e}, parent));
+    try std.testing.expectError(error.LauncherClient, checkLauncher(s, &.{ e, e }, parent));
+    try std.testing.expectError(error.NoParent, checkLauncher(s, &.{e}, null));
+    e.controller_handle = h;
+    try std.testing.expectError(error.LauncherClient, checkLauncher(s, &.{e}, parent));
+    e.controller_handle = null;
+    e.attributes = .by_driver;
+    try std.testing.expectError(error.LauncherClient, checkLauncher(s, &.{e}, parent));
+    e.attributes = .get_protocol;
+    s.id = efi.protocol.SimpleFileSystem.guid;
+    try std.testing.expectError(error.LauncherClient, checkLauncher(s, &.{e}, parent));
 }

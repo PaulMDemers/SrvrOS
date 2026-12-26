@@ -8168,3 +8168,59 @@ the previous trial. A disposable GRUB fixture uses a synthetic nine-row
 BlockIO list with three opens and an additional filesystem row on a
 second handle. No BlockIO method is used in that fixture. Local evidence
 is in `efi-block-334df100b`. The physical inventory remains pending.
+
+### 2026-12-25 · Separate the EFI observer from the GRUB image handle
+
+Release `7384baa7def845b1` from `b3f802e8b` stopped at 05e on the
+first matched handle, a non-boot BlockIO row with three GET_PROTOCOL
+opens and no controller. The pre-PCI snapshot agreed on all three SSD
+handles. Three BlockIO rows and three DevicePath rows matched the
+current handle. None had an unusual mode, controller or zero count.
+The reported parent was distinct and had no matched rows. The
+invocation code fell within the reported image. The first pass halted
+before publication. No USB session was created. The one-shot cleared,
+all 586 files and 26 Ubuntu PCI identities matched, and the installed
+image, Home, recovery and Ubuntu verified. Local photo and receipt
+are in `efi-block-334df100b`.
+
+[GRUB 2.14 peimage](https://sources.debian.org/src/grub2/2.14-3/grub-core/loader/efi/peimage.c/#L1827)
+can reuse GRUB's own image handle. Its EFI exit reporting matches
+the screen. This explains how an observer could inherit a handle
+already present in multiple open lists. It does not prove which code
+opened a protocol or whether it issued any command.
+
+On this device branch with main at `df3c86d9c`, test a Pro diagnostic
+launcher which asks firmware to load the observer from embedded bytes
+under a distinct child handle. Preserve the original boot volume,
+release, inventory, storage self-open refusal, zero grants and GRUB
+failure hold. Exercise parent/child identity, refusal forwarding and
+USB return in disposable VMs. No storage interface calls, controller
+changes, GPU writes, remapper activation, Wi-Fi, production scheduling
+or USB timing changes.
+
+In a disposable Q35 guest with copies of this Mac's Ubuntu shim and
+GRUB, the direct probe reported one BlockIO and one DevicePath row on
+its own handle. Repeating with an embedded probe reported zero such
+rows on the probe and both rows on its distinct parent. Both refusal
+screens held with the one-shot cleared. This reproduces the attribution
+problem on a virtual disk. The physical three-handle case still needs
+verification.
+
+Passing a filesystem path to LoadImage changed the DevicePath list in
+OVMF and stopped the first experiment. The launcher now supplies only
+the embedded image bytes, with no path. It verifies all ordered client
+records across the load, then the child checks the parent, boot device,
+release and bounded reply area and takes independent snapshots. The
+original launcher path is rechecked for the sibling Limine lookup.
+Matched launcher rows stay counted and must be unique controllerless
+GET_PROTOCOL records with positive counts on BlockIO or DevicePath.
+An observer BlockIO record still stops the survey. Even stable opens
+do not establish firmware exclusion or SSD DMA completion.
+
+The synthetic `make vm-pro121-origin` survey saved and unmounted its
+USB receipt before returning to the default boot. Boot, session and
+exit reports agree. Compared with the last VM run the only decoded
+change was 111 loaded images instead of 110, accounting for the new
+child. The missing-record control refused the save. The native kernel
+matches the previous trial byte for byte. Local validation artifacts
+are under `efi-origin-b3f802e8b`.
