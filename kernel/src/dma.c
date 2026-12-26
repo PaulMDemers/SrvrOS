@@ -143,11 +143,12 @@ static bool watch_released(const struct domain *d) {
 
 bool dma_cutoff_arm(struct dma_domain *key,struct dma_cutoff *stop,const struct pci_device *device,
                     const struct dma_cutoff_ops *ops) {
-    if (!stop || !device || !ops || !ops->ctx || !ops->block || !ops->config_owned) return false;
+    if (!stop || !device || !ops || !ops->ctx || !ops->config_owned) return false;
     uint64_t flags=save_irqs();
     struct domain *d=lookup(key);
     bool ok=false,exact=false;
-    if (!d || d->state!=DMA_SETUP || d->cutoff || d->watch || !bound(d) || d->io.ctx==ops->ctx ||
+    if (!d || d->state!=DMA_SETUP || d->cutoff || !bound(d) || d->io.ctx==ops->ctx ||
+        (d->watch ? ops->block!=0 : !ops->block) ||
         stop->generation || stop->attempted || stop->blocked || stop->fenced) goto done;
     for (unsigned i=0;i<DOMAIN_COUNT;i++) if (domains[i].cutoff==stop) goto done;
     for (unsigned i=0;i<pci_device_count();i++) if (device==pci_device_at(i)) exact=true;
@@ -179,7 +180,9 @@ bool dma_cutoff_trip(struct dma_cutoff *stop) {
         /* Cut translations first. Even an inaccessible endpoint cannot
          * prevent the remapper attempt. Never infer one lease from the other. */
         const struct dma_cutoff_ops *io=&d->supervisor;
-        stop->blocked=io->block(io->ctx,d->requester);
+        /* A watched domain reserves the queue for the AP, even if it
+         * died between publishing the tail and reading completion. */
+        stop->blocked=io->block && io->block(io->ctx,d->requester);
         stop->fenced=io->config_owned(io->ctx,d->requester) &&
             pci_claim_cutoff(d->claim,d->key,d->device,d->claim_epoch,d->requester,d->identity) &&
             io->config_owned(io->ctx,d->requester);

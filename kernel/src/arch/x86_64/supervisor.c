@@ -30,6 +30,8 @@ extern void supervisor_entry(struct limine_mp_info *);
 extern void supervisor_trap(void);
 unsigned supervisor_failure;
 
+const unsigned *supervisor_fault_latch(void) { return &supervisor_failure; }
+
 bool supervisor_faulted(void) {
     return __atomic_load_n(&supervisor_failure,__ATOMIC_ACQUIRE)!=0;
 }

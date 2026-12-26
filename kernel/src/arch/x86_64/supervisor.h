@@ -11,3 +11,5 @@ struct limine_mp_response;
 bool supervisor_launch(struct limine_mp_response *, unsigned apic_id,
                        void (*entry)(void *),void *ctx);
 bool supervisor_faulted(void);
+/* Permanent, initially clear. Only the AP trap stub writes it. */
+const unsigned *supervisor_fault_latch(void);

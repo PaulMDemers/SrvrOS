@@ -33,7 +33,24 @@ static void *race(void *ctx) {
     return 0;
 }
 
+static void fault_latch(void) {
+    for (unsigned i=0;i<4;i++) {
+        unsigned failed=0;
+        struct fixture f={.watch.failure=&failed};
+        struct device_watch *w=&f.watch;
+        if (i) start(&f);
+        if (i>=2) assert(device_watch_close(w));
+        if (i==3) assert(device_watch_poll(w,12)==WATCH_DONE);
+        __atomic_store_n(&failed,1,__ATOMIC_RELEASE);
+        assert(!device_watch_start(w,target,10,5,12,trip,&f));
+        enum watch_state expected=!i ? WATCH_OFF : i==3 ? WATCH_DONE : WATCH_UNCERTAIN;
+        assert(device_watch_state(w)==expected && !device_watch_progress(w) && !device_watch_close(w));
+        assert(device_watch_poll(w,15)==expected && !f.calls);
+    }
+}
+
 int main(void) {
+    fault_latch();
     struct fixture f={0};
     struct device_watch *w=&f.watch;
     assert(!device_watch_start(w,target,0,1,2,trip,&f) && !device_watch_start(w,target,1,0,2,trip,&f));

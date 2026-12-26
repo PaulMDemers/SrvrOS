@@ -13,7 +13,7 @@ from vtd_q35_supervisor import ordered, require
 from vtd_q35_trace import addresses, descriptors, enable, msi, pci, reg
 
 
-CASES = ("silent", "late", "lost", "clean", "missing", "fault")
+CASES = ("silent", "late", "lost", "clean", "missing", "fault", "trap-live", "trap-tail")
 
 
 def observe_stall(process, folder, kernel):
@@ -72,6 +72,14 @@ def verify(case, log, ap, trace):
             events.append(pci(3, 4, 0x402))
             replies.append("CPU1 closed without revocation")
             markers.append("closure acknowledged, no tail advance")
+        elif case in ("trap-live", "trap-tail"):
+            if case == "trap-tail":
+                batch = descriptors(root, True)
+                events += [reg(0x88, 112), batch[0], batch[1], batch[3]]
+            when = "while live" if case == "trap-live" else "after tail"
+            markers += [f"CPU1 trapped {when}, PCI stopped pending write without replay",
+                        "late CPU0 quarantined, both pages pinned, peer DMA and MSI verified"]
+            events += [pci(3, 4, 0x402), dma(2), dma(3), *msi(1)]
         else:
             replies += ["CPU1 uncertain, no retry" if case == "lost" else "CPU1 invalidation confirmed",
                         "CPU1 saw fault for 00:06.0, destination unchanged"]

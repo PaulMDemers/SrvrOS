@@ -59,6 +59,13 @@ claim and retain pages. Normal teardown requires a drained domain with
 bus mastering off, no outstanding tickets and the interrupt route released.
 The supervising CPU must acknowledge closure before pages can be unmapped.
 
+An AP exception sets a permanent flag using its emergency stack. The
+broker treats a live or closing watch as uncertain when that flag is set.
+CPU0 may then use an independently reserved PCI cutoff to disable bus
+mastering. A watched domain rejects a second invalidation callback, even
+when the AP stopped halfway through a batch. An unresponsive CPU that
+does not enter its trap handler cannot report failure through this flag.
+
 The `int 0x80` ABI and common structures live in `shared/include/`. Version/size
 headers permit bounded copy-back for structured results. Changes to those
 structures must update both kernel and userspace and preserve truncation tests.

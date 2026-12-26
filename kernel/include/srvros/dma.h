@@ -64,7 +64,9 @@ bool dma_domain_quarantine(struct dma_domain *);
  * client, trip from the supervisor or the failure path. Neither callback
  * can call the client. Both must be bounded with IRQs masked. block must
  * revoke this requester in the independently owned remapper and confirm
- * invalidation. config_owned proves a separate, continuous PCI lease,
+ * invalidation. When a watch is already bound, block MUST be null.
+ * The AP alone owns the remapper. CPU0 retains a PCI-only stop, even
+ * after an AP trap. config_owned proves a separate, continuous PCI lease,
  * including topology, identity, access bounds and recovery. Denial means
  * no config access. A trip never drains, releases or re-enables anything. */
 struct dma_cutoff_ops {

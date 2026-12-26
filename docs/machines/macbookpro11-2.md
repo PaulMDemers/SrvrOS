@@ -31,12 +31,28 @@ even when QEMU subsequently records the fault. Clean shutdown disabled
 mastering and obtained CPU1's acknowledgement without advancing the
 queue. Absent and faulting startup CPUs prevented both DMA grants.
 
-These are VM results for a responsive remapper and supervisor. The
-halt models loss of CPU0 execution, without wedging the interconnect.
-No installed image, Mac PCI state or SMC timer changed.
+Two more cases trap CPU1 with a pending write, first with a live
+mailbox, then immediately after the queue tail store. Its exception
+handler sets a permanent fault flag. The broker rejects the returning
+submission. CPU0 uses a separate PCI lease to clear bus mastering and
+leaves the AP queue alone. QEMU traced no selective invalidation in the
+first case and exactly one batch in the second.
+Both cases checked the full page, pinned buffers and live peer. These
+eight cases assume a responsive interconnect and at least one working
+CPU. A silent supervisor hang, loss of both paths or an already accepted
+bus transaction needs separate coverage. No installed image, Mac PCI
+state or SMC timer changed.
 
-Follow with PCI, DMA and interrupt ownership, generic timeout and
-recovery, then the Pro-specific port of the Air's STA driver. Separate
+All eight watch cases and seven selected single-CPU Q35 regressions
+passed, including disk recovery after the TCO watchdog fired. The watch
+and DMA request tests passed under ASan and UBSan. The Air BCM4360,
+Pro attach, owner, isolation, peer, IRQ, PCI, DMA, VT-d and SMC timer
+checks passed along with 356 Pro Python tests.
+
+Next cover interrupt ownership for the watched requester. The EDU
+target here is polled and only its peer has a live remapped MSI. Keep
+the Pro's GSI 18 shared with SMBus intact. Follow with generic timeout
+and recovery, then the Pro-specific port of the Air's STA driver. Separate
 attachment, scan, association and traffic trials. Keep independent
 hardware watchdog validation on a parallel track. This work grants
 no BCM4360 DMA and makes no native scheduling claim.

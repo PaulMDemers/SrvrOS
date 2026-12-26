@@ -22,6 +22,9 @@ struct device_watch {
     _Alignas(64) uint64_t mailbox;
     const struct device_watch *self;
     struct watch_target target;
+    /* Optional permanent fault latch. Set its address before start.
+     * A trapped supervisor cannot update its own live mailbox. */
+    const unsigned *failure;
     uint64_t seen, start, last, advanced, gap, limit;
     bool (*block)(void *);
     void *ctx;
@@ -38,8 +41,16 @@ enum watch_state device_watch_poll(struct device_watch *, uint64_t now);
  * mutual exclusion against ongoing revocation. */
 bool device_watch_progress(struct device_watch *);
 bool device_watch_close(struct device_watch *);
+static inline bool device_watch_failed(const struct device_watch *w) {
+    return w->failure && __atomic_load_n(w->failure,__ATOMIC_ACQUIRE);
+}
+
 static inline enum watch_state device_watch_state(const struct device_watch *w) {
     if (!w) return WATCH_OFF;
     uint64_t mail=__atomic_load_n(&w->mailbox,__ATOMIC_ACQUIRE);
-    return mail && w->self==w ? mail&7u : WATCH_OFF;
+    if (!mail || w->self!=w) return WATCH_OFF;
+    enum watch_state state=mail&7u;
+    if ((state==WATCH_LIVE || state==WATCH_CLOSING || state==WATCH_TRIPPING) && device_watch_failed(w))
+        return WATCH_UNCERTAIN;
+    return state;
 }

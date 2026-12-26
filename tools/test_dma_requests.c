@@ -197,15 +197,25 @@ static void watch_lifecycle(void) {
     close_engine(&b);
     assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
 }
+static bool refuse_config(void *ctx,uint16_t source) {
+    unsigned *attempts=ctx;
+    assert(source==0xa0 && !(*attempts)++);
+    return false;
+}
 static void watch_failures(void) {
     struct engine a[4]={0};
     struct device_watch watches[4]={0};
+    unsigned attempts=0;
+    struct dma_cutoff stop={0};
+    struct dma_cutoff_ops io={&attempts,NULL,refuse_config};
     for (unsigned i=0;i<4;i++) {
         setup_engine(a+i,i,false);
         struct watch_target target={.generation=a[i].domain.generation};
         assert(pci_claim_requester(&a[i].claim,&target.requester));
         assert(device_watch_start(watches+i,target,10,5,12,block,a+i));
+        assert(!dma_cutoff_arm(&a[i].domain,&stop,devices+i,&io));
         assert(dma_watch_bind(&a[i].domain,watches+i));
+        if (i==2) assert(dma_cutoff_arm(&a[i].domain,&stop,devices+i,&io));
         if (i) assert(dma_domain_start(&a[i].domain));
     }
     assert(device_watch_poll(watches,15)==WATCH_BLOCKED && !dma_domain_start(&a->domain));
@@ -215,6 +225,8 @@ static void watch_failures(void) {
     a[2].guard_lost=true;
     assert(device_watch_poll(watches+2,15)==WATCH_UNCERTAIN);
     assert(!dma_complete(&a[2].domain,a[2].last.ticket));
+    assert(!dma_cutoff_trip(&stop) && stop.attempted && !stop.fenced && !stop.blocked);
+    assert(!dma_cutoff_trip(&stop) && attempts==1);
     assert(dma_domain_drain(&a[3].domain) && dma_sync_for_cpu(&a[3].domain,&a[3].data));
     assert(dma_watch_close(&a[3].domain) && device_watch_poll(watches+3,15)==WATCH_BLOCKED);
     for (unsigned i=0;i<4;i++) {
