@@ -382,12 +382,13 @@ export function view (ui) {
       const y = top + 42 + 22 * i
       if (paused.selected === first + i) rect(split + 1, y, w - split - 1, 22, 0x223652)
       text(split + 12, y, (item.id ? (item.children ? '- ' : '> ') : '  ') + item.name.slice(0, 18), item.watch ? gold : blue)
-      text(split + 230, y, item.value, item.id ? dim : teal)
+      text(split + 230, y, item.value.slice(0, Math.max(4, Math.floor((w - split - 343) / 10))), item.id ? dim : teal)
+      if (item.scope) text(w - 100, y, item.scope + (item.scopeNumber !== undefined ? ' V' : ''), dim)
     })
     rect(0, h - 34, w, 34, 0x654e24)
-    label(16, h - 28, /^(Evaluation failed|Result |Debugger\.)/.test(status) ? status :
-      paused.exception ? 'Exception   ' + paused.exception :
-      'Ctrl E   Evaluate    Ctrl Shift E   Watch    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
+    label(16, h - 28, /^(Variable |Edit failed|Read only|Inspect failed|Evaluation failed|Result |Debugger\.)/.test(status) ? status :
+      paused.exception ? 'X   Inspect     S   Stack     Ctrl R   Continue      ' + paused.exception :
+      'V   Edit    S   Stack    Ctrl E   Evaluate    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
   } else {
     const pane = ui.panel
     const { columns, rows, top } = geometry(w, h)
@@ -443,8 +444,8 @@ export function view (ui) {
     label(14, h - 28, doc.external, ink)
   }
   if (ui.breakpoints) {
-    const { index, digits } = ui.breakpoints
-    const items = (debug.parent || debug).entries()
+    const { index, digits, file: only, confirm } = ui.breakpoints
+    const items = (debug.parent || debug).entries(only)
     const rows = Math.min(Math.max(4, items.length), 12, Math.floor((h - 206) / 34))
     const start = Math.max(0, index - rows + 1)
     const px = 36
@@ -454,9 +455,9 @@ export function view (ui) {
     rect(px, py, width, height, 0x425b78)
     rect(px + 1, py + 1, width - 2, height - 2, panel)
     rect(px + 1, py + 1, width - 2, 44, 0x223652)
-    label(px + 18, py + 12, 'BREAKPOINTS     ' + items.length, teal)
+    label(px + 18, py + 12, 'BREAKPOINTS     ' + items.length + '    /    ' + (only ? doc.base : 'All files'), teal)
     label(px + width - 230, py + 12, 'Ctrl M    Close', dim)
-    if (!items.length) label(px + 20, py + 62, 'No breakpoints. Close this panel and press F9 on an executable line.', dim)
+    if (!items.length) label(px + 20, py + 62, 'No breakpoints in this view. F switches the file filter.', dim)
     items.slice(start, start + rows).forEach(({ file, line, point }, i) => {
       const y = py + 48 + 34 * i
       const log = point.kind === 'Logpoint'
@@ -471,17 +472,49 @@ export function view (ui) {
       text(px + 164 + location.length * 10, y + 5, (point.expression || '').slice(0, Math.max(0, size - location.length - 2)), dim)
       label(px + width - 175, y + 7, 'Hits  ' + debug.count(point) + (point.from > 1 ? '    From  ' + point.from : ''), gold)
     })
-    label(px + 18, py + height - 56, digits === undefined
-      ? 'Enter   Go to line      Space   Enable / disable      Del   Remove'
+    label(px + 18, py + height - 56, confirm ? 'Clear ' + items.length + ' listed breakpoints?     Enter   Confirm    Esc   Cancel' : digits === undefined
+      ? 'Enter   Go to line    Space   Toggle    Del   Remove    I   Edit    H   First hit    R   Reset hits'
       : 'Break from hit   ' + digits + '|     Enter   Apply     Esc   Cancel', teal)
-    label(px + 18, py + height - 31, 'H   Set first hit      R   Reset count      Up / Down   Select      Esc   Close', dim)
+    label(px + 18, py + height - 31, 'F   Current file / all      D   Disable list      E   Enable list      T   Reset counts      C   Clear list', dim)
+  }
+  if (paused?.details) {
+    const { rows, lines, index, offset, full } = paused.details
+    const items = lines || rows
+    const count = Math.max(1, Math.floor((h - 200) / 25))
+    const start = Math.max(0, index - count + 1)
+    const width = Math.floor((w - 144) / 10)
+    rect(32, 62, w - 64, h - 124, 0x466185)
+    rect(33, 63, w - 66, h - 126, panel)
+    rect(33, 63, w - 66, 43, 0x233149)
+    label(54, 73, lines ? 'EXCEPTION DETAILS' : full ? 'RUNTIME STACK' : 'PROJECT STACK', lines ? red : gold)
+    label(w - 242, 73, (debug.label || 'Main') + '    ' + (items.length ? index + 1 : 0) + ' / ' + items.length, dim)
+    items.slice(start, start + count).forEach((item, i) => {
+      const y = 110 + i * 25
+      const n = i + start
+      if (n === index) rect(34, y, w - 68, 25, 0x284665)
+      if (lines) {
+        text(54, y + 2, item.slice(offset, offset + width), n === 1 ? red : n === 0 || item === 'PROJECT FRAMES' || item === 'RUNTIME STACK' ? gold : ink)
+      } else {
+        const mapped = item.index !== undefined
+        const path = item.file.startsWith(process.cwd() + '/') ? relative(process.cwd(), item.file) : item.file
+        const location = path + ':' + (item.pos.line + 1) + ':' + (item.pos.character + 1)
+        const size = Math.min(30, Math.floor(width / 3))
+        text(48, y + 2, (mapped && item.index === paused.index ? '> ' : '  ') + String(n + 1), gold)
+        text(106, y + 2, item.name.slice(0, size), mapped ? teal : dim)
+        text(125 + size * 10, y + 2, location.slice(offset, offset + width - size - 2), mapped ? ink : dim)
+      }
+    })
+    label(52, h - 93, !lines && items[index]?.index === undefined
+      ? 'Runtime frame without project source     Tab   Project stack     Arrows   Navigate     Esc   Close'
+      : lines ? 'Arrows   Scroll      PgUp / PgDn   Page      Home / End   Jump      Esc   Close'
+      : 'Tab   Project / runtime     Enter   Open project frame     Arrows   Navigate     Esc   Close', teal)
   }
   if (ui.expression) {
     const { kind, doc, line, text: input } = ui.expression
     const color = kind === 'Condition' ? gold : teal
-    const hint = kind === 'Evaluate' ? 'Tab   Watch' : kind === 'Watch' ? 'Up / Down   Browse     Del   Remove' : 'Tab   Condition / Logpoint'
-    const title = kind === 'Watch' ? 'Watch   ' + (ui.expression.index === debug.settings.watches.length ? 'New' : ui.expression.index + 1)
-      : kind + '   ' + doc.base.slice(-22) + ':' + (line + 1)
+    const hint = kind === 'Variable' ? 'JSON or JS primitive' : kind === 'Evaluate' ? 'Tab   Watch' : kind === 'Watch' ? 'Up / Down   Browse     Del   Remove' : 'Tab   Condition / Logpoint'
+    const title = kind === 'Variable' ? 'Set   ' + ui.expression.item.name + '    Current   ' + ui.expression.item.value.slice(0, 24) : kind === 'Watch' ? 'Watch   ' + (ui.expression.index === debug.settings.watches.length ? 'New' : ui.expression.index + 1)
+      : kind + '   ' + (ui.expression.file?.split('/').at(-1) || doc.base).slice(-22) + ':' + (line + 1)
     rect(0, h - 82, w, 82, 0x18273e)
     rect(0, h - 82, w, 2, color)
     label(16, h - 72, title, color)

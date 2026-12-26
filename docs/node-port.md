@@ -4186,6 +4186,42 @@ the remote trees and parent chains. The order and dispatch applications run
 on main after returning from release. Screenshots are in
 `build/node-linux/silver-captures/git-*.png`.
 
+## Editing paused programs in Srvr Code (M59)
+
+Launch a Node entry with Ctrl G. At a pause, the following controls act on
+the selected thread and frame.
+
+- Up and Down select variables. Press V on a marked local, closure or catch
+  binding, enter a JSON value and press Enter. Quote strings. The editor
+  also accepts `undefined`, `NaN`, `Infinity`, `-Infinity`, `-0` and decimal
+  BigInt literals. Esc cancels. V8 writes the binding in the paused program
+  and the editor reads it back and refreshes watches. This can change
+  application behavior beyond the pause. It leaves source files alone.
+  Watches, expanded properties, block and module scopes are read-only.
+  The inspector can reject optimized or unavailable bindings.
+- S opens the project stack. Tab includes runtime frames. Select a mapped
+  frame and press Enter to open its source and load its variables. Unmapped
+  frames show their script locations for context. Left and Right scroll
+  long paths in the list. Outside the list they switch project frames.
+- Ctrl X cycles exception stops through none, uncaught and all. At an
+  exception or promise rejection, X opens the message, caught status when
+  available, own data properties and project and runtime locations. The
+  inspector skips accessors. Use arrows, Page Up/Down and Home/End to
+  navigate either view. Esc returns to the pause.
+
+Ctrl M opens breakpoint management. F switches between the current file
+and all files. I edits the selected condition or logpoint. D and E disable
+and enable the listed points, T resets their hit counts and C followed by
+Enter clears them. Esc cancels. These operations include worker bindings.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-edit"` for the
+focused QEMU test. Use `--node-debug --interactive --workspace <new-disk>`
+instead of `--debug-edit` for a manual session. The automated test runs the
+orders and pricing npm workspaces, changes a TypeScript argument, inspects
+a caught credit limit error, then replaces the JavaScript shipping items
+and checks the HTTP response. After shutdown it compares the fixture files
+and checks the saved breakpoint and exception settings.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

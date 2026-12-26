@@ -792,6 +792,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   Run `node --test tools/test_node_code_git.mjs` for host Git coverage,
   including rebase conflict recovery. The tests compile the sequence helper
   with the host C compiler.
+  Use `--debug-edit` for the separate [M59 debugger test](node-port.md#editing-paused-programs-in-srvr-code-m59).
+  It checks stack navigation, variable edits, exception inspection and
+  breakpoint groups in a TypeScript order calculation and a Node HTTP service.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

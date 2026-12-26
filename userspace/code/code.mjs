@@ -159,7 +159,7 @@ if (trace) console.error('Debug settings', settings.points.size, settings.watche
 const debug = ui.debug = new Debugger(status => {
   ui.debug = debug.current
   if (ui.expression && (ui.expression.doc !== ui.active ||
-      (ui.expression.kind === 'Evaluate' && ui.expression.frame !== debug.current.pause?.frame))) ui.expression = null
+      (['Evaluate', 'Variable'].includes(ui.expression.kind) && ui.expression.frame !== debug.current.pause?.frame))) ui.expression = null
   if (!debug.ws) {
     for (const doc of docs.filter(d => d.remote)) docs.splice(docs.indexOf(doc), 1)
     if (ui.active.remote) ui.active = docs[0]
@@ -557,16 +557,20 @@ function expressionKey (input, usage, char, ctrl) {
     const expression = input.text.trim()
     if (!expression) return
     ui.expression = null
+    if (input.kind === 'Variable') {
+      return debug.current.editVariable(input.frame, input.item, expression).catch(error => paint('Edit failed ' + error.message))
+    }
     if (input.kind === 'Watch') return debug.setWatch(input.index, expression).catch(report)
     if (input.kind === 'Evaluate') {
       if (input.frame !== debug.current.pause?.frame) return paint('Frame changed')
       return debug.current.evaluate(expression).catch(report)
     }
-    const prior = debug.point(input.doc.path, input.line)
+    const file = input.file || input.doc.path
+    const prior = debug.point(file, input.line)
     const point = { kind: input.kind, expression }
     if (prior?.disabled) point.disabled = true
     if (prior?.from && input.kind !== 'Logpoint') point.from = prior.from
-    return debug.setPoint(input.doc.path, input.line, point)
+    return debug.setPoint(file, input.line, point)
   }
   if (input.kind === 'Watch' && (usage === 81 || usage === 82)) {
     const size = settings.watches.length + 1
@@ -575,7 +579,7 @@ function expressionKey (input, usage, char, ctrl) {
   } else if (input.kind === 'Watch' && usage === 76 && input.index < settings.watches.length) {
     ui.expression = null
     return debug.setWatch(input.index, '').catch(report)
-  } else if (usage === 43) {
+  } else if (usage === 43 && input.kind !== 'Variable') {
     if (input.kind === 'Evaluate') input.kind = 'Watch'
     else if (input.kind === 'Watch') {
       if (input.frame) input.kind = 'Evaluate'
@@ -587,13 +591,61 @@ function expressionKey (input, usage, char, ctrl) {
   paint()
 }
 
+function inspectKey (state, usage) {
+  const menu = state.details
+  if (usage === 41) {
+    delete state.details
+    return paint('Inspection closed')
+  }
+  if (usage === 43 && !menu.lines) {
+    const prior = menu.rows[menu.index]?.index ?? state.index
+    menu.full = !menu.full
+    menu.rows = menu.full ? state.stack : state.frames
+    menu.index = Math.max(0, menu.rows.findIndex(row => row.index === prior))
+    return paint((menu.full ? 'Runtime stack ' : 'Project stack ') + menu.rows.length)
+  }
+  const rows = menu.lines || menu.rows
+  const step = Math.max(1, Math.floor((ui.height - 200) / 25))
+  const delta = { 82: -1, 81: 1, 75: -step, 78: step, 74: -Infinity, 77: Infinity }[usage]
+  if (delta) menu.index = Math.max(0, Math.min(rows.length - 1, menu.index + delta))
+  if (usage === 80 || usage === 79) menu.offset = Math.max(0, menu.offset + (usage === 79 ? 8 : -8))
+  if (usage === 40 && !menu.lines) {
+    const index = rows[menu.index]?.index
+    if (index === undefined) return paint('Runtime frame has no project source')
+    delete state.details
+    return debug.current.frame(index).catch(report)
+  }
+  paint()
+}
+
+async function showException (thread) {
+  const state = thread.pause
+  const lines = await thread.exceptionRows()
+  if (thread !== debug.current || state !== thread.pause) return
+  state.details = { lines, index: 0, offset: 0 }
+  paint('Inspect ' + lines[0] + ' ' + lines[1])
+}
+
 function managePoints (usage, char, ctrl) {
   const menu = ui.breakpoints
-  const items = debug.entries()
+  const items = debug.entries(menu.file)
   const item = items[menu.index]
   if (usage === 41 || (ctrl && usage === 16)) {
     ui.breakpoints = null
     return paint('Ready')
+  }
+  if (menu.confirm) {
+    if (usage === 40) {
+      menu.index = 0
+      menu.confirm = false
+      debug.updatePoints(menu.file, 'clear')
+    }
+    return
+  }
+  if (usage === 9 && menu.digits === undefined) {
+    menu.file = menu.file ? undefined : ui.active.path
+    menu.index = 0
+    return paint('Breakpoints ' + (menu.file ? 'file ' : 'all ') + debug.entries(menu.file).length)
   }
   if (!item) return
   const { file, line, point } = item
@@ -607,6 +659,16 @@ function managePoints (usage, char, ctrl) {
       return paint('Break from hit ' + from)
     }
     return paint()
+  }
+  if (usage === 6) {
+    menu.confirm = true
+    return paint('Confirm clear ' + items.length)
+  }
+  if ([7, 8, 23].includes(usage)) return debug.updatePoints(menu.file, { 7: 'disable', 8: 'enable', 23: 'reset' }[usage])
+  if (usage === 12) {
+    ui.breakpoints = null
+    ui.expression = { doc: ui.active, file, line, kind: point.expression ? point.kind : 'Condition', text: point.expression || '' }
+    return paint('Edit breakpoint ' + basename(file) + ':' + (line + 1))
   }
   if (usage === 81 || usage === 82) menu.index = (menu.index + items.length + (usage === 81 ? 1 : -1)) % items.length
   else if (usage === 40) {
@@ -1045,6 +1107,7 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (debug.current.pause?.details) return inspectKey(debug.current.pause, usage)
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
   if (ui.breakpoints) return managePoints(usage, char, ctrl)
@@ -1118,6 +1181,18 @@ function key (usage, code, modifiers) {
   if (usage === 66) return debug.toggle(doc.path, doc.position().line)
   if (debug.current.pause) {
     const state = debug.current.pause
+    if (!ctrl && usage === 25) {
+      const item = state.vars[state.selected]
+      if (item?.scopeNumber === undefined) return paint('Read only. Select a local, closure or catch variable')
+      ui.expression = { doc, frame: state.frame, item, kind: 'Variable', text: '' }
+      return paint('Edit variable ' + item.name)
+    }
+    if (!ctrl && usage === 22) {
+      const full = !state.frames.length
+      state.details = { rows: full ? state.stack : state.frames, full, index: state.index, offset: 0 }
+      return paint((full ? 'Runtime stack ' : 'Project stack ') + state.details.rows.length)
+    }
+    if (!ctrl && usage === 27) return showException(debug.current).catch(error => paint('Inspect failed ' + error.message))
     const action = ctrl ? ({ 21: 'resume', 13: 'stepOver', 24: 'stepOut' })[usage]
       : usage === 68 ? (modifiers & 0x22 ? 'stepOut' : 'stepInto') : undefined
     if (action) return debug.current.call('Debugger.' + action).catch(report)
@@ -1246,7 +1321,7 @@ for await (const line of events) {
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
+  if (type === 'M' && !debug.current.pause?.details && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++

@@ -409,6 +409,7 @@ if __name__ == '__main__':
     parser.add_argument('--remote-root', help='absolute package directory on the remote Node host')
     parser.add_argument('--git-credential', type=Path, help='private exact-origin credential record for an interactive Git session')
     parser.add_argument('--git', action='store_true', help='exercise Git staging and merge commits in Silver')
+    parser.add_argument('--debug-edit', action='store_true', help='test paused variable and stack workflows in Silver')
     parser.add_argument('--node-debug', action='store_true', help='debug Node services, workers and a remote report in Silver')
     parser.add_argument('--debug', action='store_true', help='debug a private Chromium page in Silver')
     parser.add_argument('--silver', action='store_true')
@@ -430,6 +431,10 @@ if __name__ == '__main__':
         parser.error('use --node-inspector and --remote-root together with --interactive --silver')
     if options.node_inspector and options.debug:
         parser.error('choose either Node or browser attachment for this session')
+    if options.debug_edit:
+        if options.interactive:
+            parser.error('use --node-debug for interactive debugging')
+        options.node_debug = True
     if options.git_credential and not (options.git and options.interactive):
         parser.error('--git-credential requires --git --interactive')
     if options.git and (not options.silver or options.node_debug or options.debug or options.web or options.compact):

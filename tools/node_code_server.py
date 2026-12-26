@@ -1,5 +1,5 @@
 """Exercise local and remote Node debugging through Silver."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import base64
 import re
 import threading
@@ -531,6 +531,111 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     return app
 
 
+def edit_workflow(app, qmp, captures, port):
+    def key(name):
+        if '-' in name:
+            qmp.call('human-monitor-command', {'command-line': 'sendkey ' + name})
+            time.sleep(.3)
+        else:
+            qmp.key(name)
+
+    def action(name, *markers, timeout=100):
+        start = len(app.data)
+        key(name)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            app.data += read_for(app.serial, .4)
+            lines = app.data[start:].decode(errors='replace').splitlines(keepends=True)
+            for line in lines:
+                if not line.endswith('\n'):
+                    continue
+                if all(marker in line for marker in markers):
+                    print(line.strip(), flush=True)
+                    return
+                if any(word in line for word in ('Edit failed', 'Read only.', 'Code window closed', 'Inspect failed')):
+                    raise RuntimeError(line)
+        raise RuntimeError(f'expected {markers}: {app.data[-1500:]!r}')
+
+    def shot(name):
+        time.sleep(.5)
+        qmp.call('screendump', {'filename': str((captures / (name + '.png')).resolve()), 'format': 'png'})
+
+    app.wait(b'Code price.ts 1 Checked', 300)
+    key('down')
+    action('f9', 'Breakpoint price.ts:2')
+    action('ctrl-m', 'Breakpoints 1')
+    action('f', 'Breakpoints file 1')
+    action('d', 'Breakpoints disable 1')
+    action('e', 'Breakpoints enable 1')
+    shot('debug-point-group')
+    action('i', 'Edit breakpoint price.ts:2')
+    for ch in 'units':
+        key(ch)
+    action('ret', 'Condition price.ts:2')
+    action('f6', 'Code order.ts 1 Checked')
+    action('ctrl-g', 'Paused order.ts:1', timeout=300)
+    action('ctrl-r', 'Paused price.ts:2', 'units=2')
+    action('ctrl-r', 'Paused price.ts:2', 'units=12')
+    action('s', 'Project stack 2')
+    shot('debug-project-stack')
+    action('tab', 'Runtime stack ')
+    shot('debug-runtime-stack')
+    action('tab', 'Project stack 2')
+    key('down')
+    action('ret', 'Paused order.ts:4')
+    action('left', 'Paused price.ts:2', 'units=12')
+    action('v', 'Edit variable units')
+    key('1')
+    key('5')
+    shot('debug-variable-edit')
+    action('ret', 'Variable units = 15')
+    action('ctrl-j', 'Paused price.ts:3', 'quantity=15')
+    action('ctrl-x', 'Exceptions uncaught')
+    action('ctrl-x', 'Exceptions all')
+    action('ctrl-r', 'Paused order.ts:8', 'RangeError', 'total=300')
+    action('x', 'Inspect Exception', 'Caught', 'RangeError: Order exceeds credit limit')
+    shot('debug-exception')
+    key('esc')
+    action('ctrl-x', 'Exceptions none')
+    key('ctrl-r')
+    app.wait(b'Node output Order total 300')
+    app.wait(b'Node order.ts exit 0')
+    key('esc')
+    action('f6', 'Code shipping.js 1 Checked')
+    key('down')
+    action('f9', 'Breakpoint shipping.js:2')
+    action('ctrl-m', 'Breakpoints 2')
+    action('f', 'Breakpoints file 1')
+    action('f', 'Breakpoints all 2')
+    action('t', 'Breakpoints reset 2')
+    key('esc')
+    action('f6', 'Code dispatch.js 1 Checked')
+    action('ctrl-g', 'Paused dispatch.js:1')
+    action('ctrl-r', 'Paused shipping.js:2')
+    action('ctrl-r', 'Paused shipping.js:2')
+    action('v', 'Edit variable items')
+    key('bracket_left')
+    key('bracket_right')
+    action('ret', 'Variable items = Array(0)')
+    action('ctrl-r', 'Node output Dispatch ready 5')
+    http = HTTPConnection(LOCAL, port, timeout=30)
+    try:
+        http.request('GET', '/', headers={'Connection': 'close'})
+        response = http.getresponse()
+        if response.status != 200 or json.load(response) != {'cost': 5}:
+            raise RuntimeError('incorrect edited dispatch result')
+        print('Dispatch HTTP 200 cost 5 after replacing items', flush=True)
+    finally:
+        http.close()
+    action('ctrl-g', 'Node dispatch.js Stopped')
+    key('esc')
+    action('ctrl-m', 'Breakpoints 2')
+    action('c', 'Confirm clear 2')
+    action('ret', 'Breakpoints clear 2')
+    key('esc')
+    key('ctrl-q')
+
+
 def run(args, tmp, volume, image, captures, finish_editor):
     def disk(command):
         subprocess.run(['debugfs', '-w', '-R', command, volume.resolve()], cwd=tmp, check=True)
@@ -545,7 +650,8 @@ def run(args, tmp, volume, image, captures, finish_editor):
         if read(volume, '/code/node-test') != marker.read_bytes():
             raise RuntimeError('failed to enable fixture tracing')
     try:
-        with attachment(args, tmp, volume) as remote, mounted(
+        target = nullcontext() if args.debug_edit else attachment(args, tmp, volume)
+        with target as remote, mounted(
                 args, tmp, image, volume, memory='1152M') as (serial, qmp):
             if not args.reopen:
                 App(serial, '-C /vol/shop install --offline --no-audit --no-fund --ignore-scripts',
@@ -555,12 +661,23 @@ def run(args, tmp, volume, image, captures, finish_editor):
             if args.interactive:
                 for name, port in zip((*FILES[:2], 'dispatch.js'), ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
+            elif args.debug_edit:
+                edit_workflow(app, qmp, captures, ports[2])
             else:
                 app = exercise(app, qmp, captures, ports, remote, finish_editor)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)
     finally:
         if not args.interactive:
             disk('rm /code/node-test')
+    if args.debug_edit:
+        for name, data in original.items():
+            if read(volume, '/' + name) != data:
+                raise RuntimeError('variable editing changed source ' + name)
+        settings = json.loads(read(volume, '/code/debug-state.json'))
+        if settings['points'] or settings['exceptions'] != 'none':
+            raise RuntimeError('unexpected persisted points or exception filter')
+        print('Verified unchanged sources and cleared breakpoint settings')
+        return
     if not args.interactive:
         original[ENTRIES[0]] = original[ENTRIES[0]].replace(b'gross / 5', b'gross / 3').replace(b'quantity * rate', b'quantity * rate + 3')
         original[ENTRIES[2]] = original[ENTRIES[2]].replace(b'weight * 2', b'weight * 6').replace(b'  const postage', b'  // zone six\n  const postage')

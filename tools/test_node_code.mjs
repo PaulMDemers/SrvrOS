@@ -779,3 +779,83 @@ test('relocation retains named declarations when both initializer and nearby lin
   assert.equal(relocate(marks, hints, changed).get(2), point)
   assert.equal(relocate(marks, hints, changed + '\nconst cost = 0').get(1).disabled, true)
 })
+
+test('variable input uses inspector values without executing expressions', async () => {
+  const { variableValue } = await import('../userspace/code/debug.mjs')
+  assert.deepEqual(variableValue(' {"items":[null,true,"x"]} '), { value: { items: [null, true, 'x'] } })
+  assert.deepEqual(variableValue('undefined'), {})
+  for (const text of ['NaN', '-Infinity', 'Infinity', '-0', '10000000000000001n']) {
+    assert.deepEqual(variableValue(text), { unserializableValue: text })
+  }
+  for (const text of ['1e400', '01n', 'x++', 'run()', '']) assert.throws(() => variableValue(text))
+})
+
+test('variable edits retain inspector scope indices, refresh stale locals and watches and expire on resume', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  debug.settings.watches = ['units * 2']
+  debug.scripts.set('/src/price.ts', { scriptId: 'a', map: () => ({ line: 1, character: 0 }) })
+  let units = 12
+  debug.properties = async id => [{ name: id, value: '12' }]
+  debug.inspect = async (_, name) => ({ value: String(name === 'units' ? units : units * 2) })
+  debug.call = async (method, params) => {
+    assert.equal(method, 'Debugger.setVariableValue')
+    assert.deepEqual(params, { callFrameId: 'price', variableName: 'units', scopeNumber: 2, newValue: { value: 15 } })
+    units = params.newValue.value
+  }
+  const scopeChain = ['with', 'block', 'local'].map(type => ({ type, object: { objectId: type === 'local' ? 'units' : type } }))
+  await debug.message({ method: 'Debugger.paused', params: { callFrames: [
+    { location: { scriptId: 'a' }, callFrameId: 'price', scopeChain }
+  ] } })
+  const { frame, vars } = debug.pause
+  for (const item of vars.slice(0, 2)) await assert.rejects(debug.editVariable(frame, item, '15'), /editable/)
+  await debug.editVariable(frame, vars[2], '15')
+  assert.deepEqual(debug.pause.vars.map(v => v.value), ['30', '12', '15'])
+  assert.equal(debug.pause.selected, 2)
+  const current = debug.pause.vars[2]
+  await debug.message({ method: 'Debugger.resumed' })
+  await assert.rejects(debug.editVariable(frame, current, '15'), /editable/)
+})
+
+test('exception details include mapped locations and safe fields alongside runtime frames', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  debug.urls.set('r', 'node:events')
+  debug.scripts.set('/src/order.ts', { scriptId: 'a', map: () => ({ line: 7, character: 2 }) })
+  debug.call = async (method, params) => {
+    assert.equal(method, 'Runtime.getProperties')
+    assert.equal(params.objectId, 'error')
+    return { result: [{ name: 'code', value: { type: 'string', value: 'E_LIMIT' } }, { name: 'hidden', get: {} }] }
+  }
+  await debug.message({ method: 'Debugger.paused', params: { reason: 'promiseRejection',
+    data: { objectId: 'error', description: 'Error: limit\n    at order', uncaught: true },
+    callFrames: [{ location: { scriptId: 'r', lineNumber: 5 } },
+      { functionName: 'order', location: { scriptId: 'a' }, scopeChain: [] }] } })
+  assert.deepEqual(debug.pause.stack.map(row => [row.file, row.index]), [['node:events', undefined], ['/src/order.ts', 0]])
+  assert.deepEqual(await debug.exceptionRows(), ['Promise rejection   /   Uncaught', 'Error: limit', 'code   E_LIMIT',
+    '', 'PROJECT FRAMES', 'order   /src/order.ts:8:3', '', 'RUNTIME STACK', '    at order'])
+})
+
+test('bulk point operations synchronize each affected file once and scope count resets', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const log = { kind: 'Logpoint', expression: 'units', from: 3 }
+  debug.points.set('a', new Map([[1, log], [2, { kind: 'Breakpoint' }]]))
+  debug.points.set('b', new Map([[3, { kind: 'Breakpoint' }]]))
+  debug.hits.set(log, 4)
+  let saves = 0
+  debug.settings.save = () => saves++
+  const synced = []
+  debug.workers.set('worker', { sync: file => synced.push(file) })
+  debug.updatePoints('a', 'disable')
+  assert.deepEqual(debug.point('a', 1), { ...log, disabled: true })
+  assert.equal(debug.point('b', 3).disabled, undefined)
+  debug.updatePoints(undefined, 'enable')
+  assert.equal(debug.count(debug.point('a', 1)), 4)
+  debug.updatePoints('a', 'reset')
+  assert.equal(debug.count(debug.point('a', 1)), 0)
+  debug.updatePoints('a', 'clear')
+  assert.deepEqual(debug.entries().map(row => row.file), ['b'])
+  assert.deepEqual(synced, ['a', 'a', 'b', 'a'])
+  assert.equal(saves, 3)
+})

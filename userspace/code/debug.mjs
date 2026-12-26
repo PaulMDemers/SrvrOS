@@ -121,6 +121,21 @@ export function variables (descriptors) {
   }))
 }
 
+export function variableValue (input) {
+  const text = input.trim()
+  if (text === 'undefined') return {}
+  if (['NaN', 'Infinity', '-Infinity', '-0'].includes(text) || /^-?(0|[1-9]\d*)n$/.test(text)) {
+    return { unserializableValue: text }
+  }
+  try {
+    const value = JSON.parse(text, (_, v) => {
+      if (typeof v === 'number' && !Number.isFinite(v)) throw new Error()
+      return v
+    })
+    return { value }
+  } catch { throw new Error('Use JSON, undefined, NaN, Infinity or a BigInt literal') }
+}
+
 const exceptionModes = ['none', 'uncaught', 'all']
 const validExpression = text => typeof text === 'string' && text.trim() && text.length <= 512 && !/[\x00-\x1f]/.test(text)
 
@@ -239,6 +254,7 @@ export class Debugger {
     this.settings = settings
     this.points = settings.points
     this.scripts = new Map()
+    this.urls = new Map()
     this.pending = new Map()
     this.next = 0
     this.logSerial = 0
@@ -275,12 +291,38 @@ export class Debugger {
     for (const worker of this.workers.values()) worker.sync(file)
   }
 
-  entries () {
+  entries (only) {
     const rows = []
     for (const [file, points] of this.points) {
+      if (only && file !== only) continue
       for (const [line, point] of points) rows.push({ file, line, point })
     }
     return rows.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+  }
+
+  updatePoints (only, action) {
+    const rows = this.entries(only)
+    const affected = new Map()
+    for (const { file, line, point } of rows) {
+      if (!affected.has(file)) affected.set(file, new Map(this.points.get(file)))
+      const next = affected.get(file)
+      if (action === 'clear') next.delete(line)
+      else if (action === 'reset') this.hits.delete(point)
+      else {
+        const updated = { ...point, disabled: action === 'disable' }
+        this.hits.set(updated, this.count(point))
+        next.set(line, updated)
+      }
+    }
+    if (action !== 'reset') {
+      for (const [file, points] of affected) {
+        this.points.set(file, points)
+        this.syncAll(file)
+      }
+      this.persist()
+      this.onPoints?.()
+    }
+    this.change('Breakpoints ' + action + ' ' + rows.length)
   }
 
   count (point) { return (this.parent || this).hits.get(point) || 0 }
@@ -575,6 +617,7 @@ export class Debugger {
     this.epoch++
     this.pause = null
     this.scripts.clear()
+    this.urls.clear()
     this.loading.clear()
     for (const { reject, timer } of this.pending.values()) {
       clearTimeout(timer)
@@ -683,6 +726,7 @@ export class Debugger {
       return this.disconnect('Node finished')
     }
     if (method === 'Debugger.scriptParsed') {
+      if (params.url) this.urls.set(params.scriptId, params.url)
       const loading = this.parseScript(params)
       this.loading.add(loading)
       try { await loading } finally { this.loading.delete(loading) }
@@ -707,17 +751,25 @@ export class Debugger {
       }
       if (this.skipHit(params)) return this.call('Debugger.resume')
       const frames = []
+      const stack = []
       for (const frame of params.callFrames) {
+        const row = { name: frame.functionName || '(anonymous)', file: frame.url || this.urls.get(frame.location.scriptId) || '(runtime)',
+          pos: { line: frame.location.lineNumber, character: frame.location.columnNumber ?? 0 } }
+        stack.push(row)
         for (const [file, script] of this.scripts) {
           if (!script.map || frame.location.scriptId !== script.scriptId) continue
           const pos = script.map(frame.location)
-          if (pos) frames.push({ file, pos, callFrameId: frame.callFrameId, name: frame.functionName || '(anonymous)', scopes: frame.scopeChain })
+          if (pos) {
+            Object.assign(row, { file, pos, index: frames.length })
+            frames.push({ ...row, callFrameId: frame.callFrameId, scopes: frame.scopeChain })
+            break
+          }
         }
       }
       // TypeScript may emit an unmapped CommonJS prologue before the
       // first import. Step through it, stopping at the first real mapping.
       const exception = ['exception', 'promiseRejection'].includes(params.reason)
-        ? String(params.data?.description ?? params.data?.value ?? params.reason).split('\n')[0].slice(0, 160) : undefined
+        ? String(params.data?.description ?? params.data?.unserializableValue ?? params.data?.value ?? params.data?.subtype ?? params.reason).split('\n')[0].slice(0, 160) || params.reason : undefined
       if (!exception && !frames.length && this.entrySteps && params.callFrames.length) {
         const entry = this.scripts.get(this.target.doc.path)
         if (entry && entry.scriptId === params.callFrames[0].location.scriptId) {
@@ -726,13 +778,12 @@ export class Debugger {
         }
       }
       this.entrySteps = 0
+      this.pause = { frames, stack, vars: [], index: 0, selected: 0, exception, data: params.data, reason: params.reason }
       if (!frames.length) {
         const root = this.parent || this
         root.current = this
-        this.pause = { frames, vars: [], index: 0, exception }
         return this.change('Paused outside project. Ctrl R to resume')
       }
-      this.pause = { frames, vars: [], index: 0, exception }
       await this.frame(0)
     }
   }
@@ -751,7 +802,7 @@ export class Debugger {
       if (!this.parent) this.current = this
       this.locate(frame)
     }
-    const scopes = frame.scopes.filter(s => ['local', 'block', 'catch', 'closure', 'module'].includes(s.type)).slice(0, 5)
+    const scopes = frame.scopes.map((scope, number) => ({ ...scope, number })).filter(s => ['local', 'block', 'catch', 'closure', 'module'].includes(s.type)).slice(0, 5)
     const [lists, watches] = await Promise.all([
       Promise.all(scopes.map(s => this.properties(s.object.objectId))),
       Promise.all(this.settings.watches.map(async name => {
@@ -764,15 +815,69 @@ export class Debugger {
     if (epoch !== this.epoch) return
     pause.vars.push(...watches)
     const seen = new Set()
-    for (const list of lists) for (const item of list) {
+    for (const [i, list] of lists.entries()) for (const item of list) {
       if (seen.has(item.name)) continue
       seen.add(item.name)
+      item.scope = scopes[i].type
+      if (['local', 'closure', 'catch'].includes(item.scope) && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(item.name) && !['this', 'arguments'].includes(item.name)) {
+        item.scopeNumber = scopes[i].number
+        Object.assign(item, frame.edits?.get(item.name))
+      }
       pause.vars.push(item)
     }
     if (pause.vars.length > watches.length) pause.selected = watches.length
     if (!focus && (this.parent || this).current !== this) return
     this.change('Paused ' + basename(frame.file) + ':' + (frame.pos.line + 1) +
       (pause.exception ? ' Exception ' + pause.exception : ''))
+  }
+
+  async editVariable (frame, item, text) {
+    const { pause, epoch } = this
+    if (!pause || frame !== pause.frame || !pause.vars.includes(item) || item.scopeNumber === undefined) {
+      throw new Error('Select an editable variable in the current frame')
+    }
+    const newValue = variableValue(text)
+    await this.call('Debugger.setVariableValue', {
+      callFrameId: frame.callFrameId, scopeNumber: item.scopeNumber, variableName: item.name, newValue
+    })
+    if (epoch !== this.epoch || pause !== this.pause) return
+    // V8 can keep the original snapshot for a scope object after a write.
+    // Read the binding in its actual frame and refresh dependent watches.
+    const fresh = await this.inspect(frame.callFrameId, item.name)
+    if (epoch !== this.epoch || pause !== this.pause) return
+    if (fresh.error) throw new Error('Cannot verify change: ' + fresh.error)
+    frame.edits ??= new Map()
+    frame.edits.set(item.name, fresh)
+    await this.frame(pause.index, false)
+    if (this.pause !== pause || pause.frame !== frame || this.epoch !== epoch + 1) return
+    const index = pause.vars.findIndex(row => row.name === item.name && row.scopeNumber === item.scopeNumber)
+    if (index >= 0) pause.selected = index
+    this.change('Variable ' + item.name + ' = ' + fresh.value)
+  }
+
+  async exceptionRows () {
+    const { pause } = this
+    if (!pause?.exception) throw new Error('No exception at this stop')
+    const { data, reason } = pause
+    const lines = [reason === 'promiseRejection' ? 'Promise rejection' : 'Exception']
+    if (typeof data?.uncaught === 'boolean') lines.push(data.uncaught ? 'Uncaught' : 'Caught')
+    const description = String(data?.description ?? data?.unserializableValue ?? data?.value ?? pause.exception)
+    const [message, ...stack] = description.split('\n')
+    const rows = [lines.join('   /   '), message]
+    if (data?.objectId) {
+      try {
+        const fields = await this.properties(data.objectId)
+        for (const field of fields.slice(0, 50)) {
+          if (!['stack', 'message'].includes(field.name)) rows.push(field.name + '   ' + field.value)
+        }
+      } catch (error) { rows.push('Properties unavailable   ' + error.message) }
+    }
+    if (pause.frames.length) {
+      rows.push('', 'PROJECT FRAMES')
+      for (const frame of pause.frames) rows.push(frame.name + '   ' + frame.file + ':' + (frame.pos.line + 1) + ':' + (frame.pos.character + 1))
+    }
+    if (stack.length) rows.push('', 'RUNTIME STACK', ...stack.slice(0, 100))
+    return rows
   }
 
   async expand () {
