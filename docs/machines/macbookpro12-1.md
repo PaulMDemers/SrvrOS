@@ -8346,3 +8346,26 @@ calls use port I/O. This does not establish live protocol availability
 or memory access. Next distinguish discovery, open and recheck for
 both protocol GUIDs, without invoking either interface's I/O methods.
 Retain all guards and the photo stop. Avoid a repeat of the same image.
+
+### EFI CPU I/O discovery scope · 2026-12-26
+
+On device/macbookpro12-1/home-acceptance at 7d624b34b, main df3c86d9c,
+add a separate Pro terminal observer in boot/pro121-handoff. Compare
+Framework CPU I/O and PI CPU I/O 2 discovery, unique-handle GET and
+repeat identity. Reuse the guarded photo relay and test the new code in
+host fixtures and OVMF. No calls through the returned interfaces, VT-d
+register access, table inspection, loader start or production changes.
+Stop in GRUB for a photograph, then return manually to Ubuntu. The next
+checkpoint is an exact-stage rehearsal and a verified one-shot dry run.
+
+Build with `make build/pro121-agents/cpuio.efi build/pro121-agents/cpuio_vector.efi`.
+The vector uses the Pro device model and real EFI protocol services in
+OVMF. Only cpuio.efi is a candidate for the Pro. Run
+`build/tooling/zig/zig test boot/pro121-handoff/cpu_io_discovery.zig`
+for the host controls. Both GUIDs are present in each observer and
+neither DRHD base literal is present. The previous terminal image
+rebuilt byte-for-byte. Stable matching LocateProtocol and unique handle
+GET results are reported as present. Two consistent not-found results
+per pass count as absent. Failures, ambiguity and inconsistent pointers
+are unclear or changed. The alias flag only compares returned interface
+addresses. No method is sampled or authorized.

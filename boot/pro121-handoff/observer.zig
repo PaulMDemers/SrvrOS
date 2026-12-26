@@ -394,7 +394,7 @@ pub fn launch(comptime Source: type) !Status {
     var owner = try prepare(Source, p, b, release, Native.nonce(), device);
     if (@hasDecl(@import("root"), "wake_survey")) try @import("root").agents.routes.captureWake(device);
     if (@hasDecl(@import("root"), "beforeLimine")) {
-        progress.show("09v  Pre-Limine shared VT-d");
+        progress.show(if (@hasDecl(@import("root"), "terminal_label")) @import("root").terminal_label else "09v  Pre-Limine shared VT-d");
         try @import("root").beforeLimine(bs, release);
         if (!equal(owner.record.cpu, Source.cpu() orelse return error.BadCpu)) return error.Smi;
         return error.MeasurementOnly;

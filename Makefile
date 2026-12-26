@@ -6155,10 +6155,12 @@ $(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/sn
 $(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 .PHONY: vm-pro121-origin vm-pro121-hold vm-pro121-relay
+$(P121_AG)/cpuio.efi: $(P121_AG)/cpuio_inner.efi
+$(P121_AG)/cpuio_vector.efi: $(P121_AG)/cpuio_vector_inner.efi
 $(P121_AG)/prelimine.efi: $(P121_AG)/prelimine-inner.efi
 $(P121_AG)/origin.efi: $(P121_AG)/inner.efi
 $(P121_AG)/origin_vector.efi: $(P121_AG)/inner_vector.efi
-$(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/prelimine.efi: boot/pro121-handoff/agent_origin.zig $(ZIG)
+$(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/prelimine.efi $(P121_AG)/cpuio.efi $(P121_AG)/cpuio_vector.efi: boot/pro121-handoff/agent_origin.zig $(ZIG)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep payload -Mroot=boot/pro121-handoff/agent_origin.zig -Mpayload=$(filter %.efi,$^) -femit-bin=$@
 vm-pro121-origin: $(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/wake-vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	PRO121_SEPARATE_OBSERVER=1 ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
