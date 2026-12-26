@@ -112,7 +112,8 @@ bool dma_watch_bind(struct dma_domain *key,struct device_watch *watch) {
     bool ok=false;
     if (!d || d->state!=DMA_SETUP || d->cutoff || d->watch || !bound(d) ||
         device_watch_state(watch)!=WATCH_LIVE || watch->target.requester!=d->requester ||
-        watch->target.generation!=d->generation) goto done;
+        watch->target.generation!=d->generation ||
+        !pci_claim_matches_watch(d->claim,&watch->target)) goto done;
     for (unsigned i=0;i<DOMAIN_COUNT;i++) if (domains[i].watch==watch) goto done;
     d->watch=watch;
     ok=bound(d);
@@ -292,7 +293,9 @@ bool dma_msi_ready(const struct pci_claim *claim,enum dma_msi_step step) {
         struct domain *d=&domains[i];
         if (!d->key || d->claim!=claim) continue;
         if (!bound(d)) return false;
-        if (step==DMA_MSI_ENABLE)
+        if (step==DMA_MSI_SERVICE) return d->state!=DMA_QUARANTINED;
+        if (step==DMA_MSI_RESERVE && d->watch) return false;
+        if (step==DMA_MSI_ENABLE || step==DMA_MSI_RESERVE)
             return d->state==DMA_SETUP || d->state==DMA_RUNNING ||
                    (d->state==DMA_BUSY && d->command==ALLOW_START);
         return !d->master && !d->pending && (d->state==DMA_DRAINED ||

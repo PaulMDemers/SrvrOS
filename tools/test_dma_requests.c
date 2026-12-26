@@ -173,9 +173,9 @@ static void watch_lifecycle(void) {
     setup_engine(&b,1,false);
     assert(!dma_watch_bind(&a.domain,&watch));
     struct device_watch wrong={0},stale={0};
-    struct watch_target target={a.domain.generation,0x200};
-    assert(device_watch_start(&wrong,(struct watch_target){a.domain.generation,0xa0},10,5,12,block,&a));
-    assert(device_watch_start(&stale,(struct watch_target){b.domain.generation,0x200},10,5,12,block,&a));
+    struct watch_target target={.generation=a.domain.generation,.requester=0x200};
+    assert(device_watch_start(&wrong,(struct watch_target){.generation=a.domain.generation,.requester=0xa0},10,5,12,block,&a));
+    assert(device_watch_start(&stale,(struct watch_target){.generation=b.domain.generation,.requester=0x200},10,5,12,block,&a));
     assert(!dma_watch_bind(&a.domain,&wrong) && !dma_watch_bind(&a.domain,&stale));
     assert(device_watch_start(&watch,target,10,5,12,block,&a));
     struct device_watch copy=watch;

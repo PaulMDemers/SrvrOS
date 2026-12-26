@@ -124,7 +124,13 @@ void __wrap_pci_init(void) {
     CHECK(!storage && !retire && !pci_only);
     cutoff=true;
 #endif
-    if (cutoff) targets[0].vector=0;
+    if (cutoff) {
+#ifdef SRVROS_VTD_WATCH
+        if (!scenario("srvros.vtd-test=watch-msi") && !scenario("srvros.vtd-test=watch-msi-lost") &&
+            !scenario("srvros.vtd-test=watch-msi-silent"))
+#endif
+            targets[0].vector=0;
+    }
     bool run=retire || cutoff || scenario("srvros.vtd-test=domains") || scenario("srvros.vtd-test=missing-receipt") ||
         scenario("srvros.vtd-test=loaded") || scenario("srvros.vtd-test=inactive-queue");
     inventory(run);

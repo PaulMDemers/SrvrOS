@@ -1,5 +1,6 @@
 #include "dma_fixture.h"
 #include <srvros/msi.h>
+#include <srvros/device_watch.h>
 #include "../kernel/src/arch/x86_64/lapic.h"
 
 bool msi_test_masked=true;
@@ -14,6 +15,7 @@ struct endpoint {
     struct vtd_ticket ticket;
     unsigned calls;
     bool deny, stuck;
+    struct device_watch *during;
 };
 
 bool lapic_vector_snapshot(uint8_t vector,struct lapic_vector_state *out) {
@@ -28,6 +30,7 @@ static bool serve(void *ctx) {
     assert(bits==1 && current==e->request.target.vector);
     assert(!msi_quiesce(&e->route) && !msi_retire(&e->route));
     ++e->calls;
+    if (e->during) assert(device_watch_poll(e->during,15)==WATCH_BLOCKED);
     return !e->deny;
 }
 static bool stopped(void *ctx) {
@@ -110,8 +113,58 @@ static void deliver(struct endpoint *e,bool serviced) {
     assert(!bits && eois==done+1 && e->calls==before+serviced);
 }
 
-int main(void) {
+static bool deny_msi(void *ctx) {
+    struct endpoint *e=ctx;
+    assert(!msi_live(&e->route));
+    return !e->deny;
+}
+
+static void watched(void) {
+    struct endpoint e[4]={0};
+    struct device_watch watches[4]={0};
+    for (unsigned i=0;i<4;i++) {
+        struct endpoint *p=e+i;
+        setup(p,i);
+        const struct vtd_requester *r=&p->request.target;
+        struct watch_target target={p->domain.generation,r->source,r->domain,r->vector,r->interrupt_index};
+        struct device_watch wrong[4]={0};
+        for (unsigned j=0;j<4;j++) {
+            struct watch_target bad=target;
+            if (j==0) bad.domain++;
+            if (j==1) bad.vector++;
+            if (j==2) bad.interrupt_index++;
+            if (j==3) bad.vector=bad.interrupt_index=0;
+            assert(device_watch_start(wrong+j,bad,10,5,12,deny_msi,p));
+            assert(!dma_watch_bind(&p->domain,wrong+j));
+        }
+        assert(device_watch_start(watches+i,target,10,5,12,deny_msi,p));
+        assert(dma_watch_bind(&p->domain,watches+i));
+        assert(!dma_msi_ready(&p->claim,DMA_MSI_RESERVE));
+        assert(msi_switch(&p->route,devices+i,true));
+        deliver(p,true);
+    }
+    for (unsigned i=1;i<4;i++) {
+        struct endpoint *p=e+i;
+        if (i==3) p->during=watches+i;
+        else {
+            p->deny=i==2;
+            assert(device_watch_poll(watches+i,15)==(p->deny?WATCH_UNCERTAIN:WATCH_BLOCKED));
+            assert(!msi_live(&p->route) && pci_claim_state(&p->claim)==PCI_ATTACHED);
+        }
+        deliver(p,i==3);
+        assert(pci_claim_state(&p->claim)==PCI_QUARANTINED);
+        assert(!msi_live(&p->route) && !msi_quiesce(&p->route) && !msi_retire(&p->route));
+        deliver(p,false);
+        deliver(e,true);
+    }
+    assert(e->calls==4);
+    puts("PASS watched MSI identity, expiry before and during service, EOI and peer continuity");
+}
+
+int main(int argc,char **argv) {
     memory_setup();
+    if (argc==2 && !strcmp(argv[1],"watch")) { watched(); return 0; }
+    assert(argc==1);
     static struct endpoint all[MSI_COUNT];
     while (device_count<MSI_COUNT) {
         devices[device_count]=(struct pci_device){.bus=1,.device=device_count,.vendor_id=0x1234};

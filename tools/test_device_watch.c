@@ -3,7 +3,7 @@
 #include <pthread.h>
 #include <stdio.h>
 
-static const struct watch_target target={1,0x30};
+static const struct watch_target target={.generation=1,.requester=0x30};
 
 struct fixture {
     struct device_watch watch;

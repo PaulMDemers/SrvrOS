@@ -84,10 +84,23 @@ static bool check_context(struct submission *s,bool revoke) {
     uint64_t low=context[0],high=((uint64_t)j->target.domain<<8)|2;
     if (!page_in_arena(s,low) || low==root || context[1]!=high || !held(s) ||
         b->arena[slot]!=root || b->arena[slot+1] || context[1]!=high) return false;
+    /* This legacy format supports one fixed, edge-triggered vector to
+     * CPU0 with full source validation. Check both entries before either
+     * store. A partial change retains the ticket without a second tail. */
+    uint64_t irq_addr=j->interrupts+16*j->target.interrupt_index;
+    volatile uint64_t *irq=b->arena+(irq_addr-j->root)/8;
+    uint64_t vector=((uint64_t)j->target.vector<<16)|1;
+    uint64_t source=(1u<<18)|j->target.source;
+    bool msi=j->target.vector!=0;
+    if (msi && (irq[0]!=vector || irq[1]!=source)) return false;
     if (!revoke) return context[0]==low;
     s->ticket->state=VTD_BLOCKING;
-    if (!__atomic_compare_exchange_n(context,&low,low-1,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST) ||
-        !b->publish(s->io.ctx,address) || !held(s)) return false;
+    if (!__atomic_compare_exchange_n(context,&low,low-1,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)) return false;
+    if (msi && (irq[1]!=source ||
+        !__atomic_compare_exchange_n(irq,&vector,vector-1,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST))) return false;
+    if (!b->publish(s->io.ctx,address) || !held(s)) return false;
+    if (msi && (!b->publish(s->io.ctx,irq_addr) || !held(s) ||
+                irq[0]!=vector-1 || irq[1]!=source)) return false;
     return context[0]==low-1 && context[1]==high && verify(s,false) && held(s);
 }
 
@@ -110,7 +123,7 @@ bool vtd_queue_block_ready(const struct vtd_ticket *ticket,const struct vtd_job 
                            const struct vtd_queue_io *io,const struct vtd_block *block) {
     if (!fresh(ticket) || !job || !io || !block) return false;
     struct vtd_ticket probe={.self=&probe,.state=VTD_CHECKING};
-    struct submission s={.ticket=&probe,.job=*job,.io=*io,.block=*block,.length=48};
+    struct submission s={.ticket=&probe,.job=*job,.io=*io,.block=*block,.length=job->target.vector?64:48};
     return prepared(&s) && check_context(&s,false) && fresh(ticket);
 }
 
@@ -119,7 +132,7 @@ static bool submit(struct submission *s) {
     struct vtd_ticket *t=s->ticket;
     uint32_t value;
     if (!prepared(s)) return false;
-    if (s->length==48 && (!check_context(s,true) || !read_completion(s,&value) || value || !held(s))) return false;
+    if (s->block.arena && (!check_context(s,true) || !read_completion(s,&value) || value || !held(s))) return false;
     t->state=VTD_SUBMITTED;
     t->attempts=1;
     uint32_t end=j->tail+s->length;
@@ -146,14 +159,15 @@ static bool submit(struct submission *s) {
 
 static bool execute(struct vtd_ticket *ticket,const struct vtd_job *job,const struct vtd_queue_io *io,
                     const struct vtd_block *block) {
-    if (!fresh(ticket) || !job || !io) return false;
+    if (!fresh(ticket) || !job || !io || (block && !block->arena)) return false;
     ticket->self=ticket;
     ticket->state=VTD_CHECKING;
-    struct submission s={.ticket=ticket,.job=*job,.io=*io,.length=block?48:64};
+    struct submission s={.ticket=ticket,.job=*job,.io=*io,.length=block && !job->target.vector?48:64};
     if (block) s.block=*block;
     bool ok=submit(&s);
     if (ok) ticket->target=s.job.target;
-    ticket->state=ok ? VTD_CONFIRMED : VTD_RETAINED;
+    ticket->state=!ok ? VTD_RETAINED :
+        block && job->target.vector ? VTD_MSI_BLOCKED : VTD_CONFIRMED;
     return ok;
 }
 

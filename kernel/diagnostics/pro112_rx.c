@@ -11,7 +11,7 @@ _Static_assert(PACKETS*16==PAGE,"one descriptor page");
 
 static bool block_source(void *ctx,uint16_t id) {
     struct pro112_supervisor *s=ctx;
-    return id==SOURCE && s->job.target.source==id &&
+    return id==SOURCE && s->job.target.source==id && !s->job.target.vector &&
         vtd_queue_block(&s->ticket,&s->job,&s->io,&s->block);
 }
 /* The independent PCI lease covers both ends of RP03. Check the route
@@ -102,7 +102,7 @@ static bool start(void *ctx) {
     struct pro112_rx *p=ctx;
     struct pro112_supervisor *s=p->supervisor;
     return p->platform.start(p->platform.ctx) && guard(p,SOURCE) &&
-        s->job.target.source==SOURCE && config_owned(s,SOURCE) &&
+        s->job.target.source==SOURCE && !s->job.target.vector && config_owned(s,SOURCE) &&
         vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block) &&
         guard(p,SOURCE) && idle(p) && change_master(p,true);
 }

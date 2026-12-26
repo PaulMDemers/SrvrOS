@@ -13,7 +13,8 @@ struct fake {
     struct vtd_queue_io io;
     unsigned guards, reads, calls, writes, samples, pages, hit;
     enum fault fault;
-    bool triggered;
+    bool triggered,blocking;
+    unsigned publications;
 };
 
 static uint64_t guard(void *ctx) {
@@ -63,7 +64,7 @@ static bool read32(void *ctx,uint32_t reg,uint32_t *value) {
 static bool verify(void *ctx,const struct vtd_job *job,const struct vtd_batch *batch,bool done) {
     struct fake *f=ctx;
     if (!proceed(f)) return false;
-    assert(done==(f->pages++==1) && job->token==plan.token);
+    assert(done==(f->pages++==(f->blocking?2u:1u)) && job->token==plan.token);
     const uint64_t expected[]={0x20000010031,0,0x100e2,0,0x14,0,0x5149445200000065,0x1003040};
     assert(!memcmp(batch->words,expected,sizeof expected));
     return !(f->fault==BAD_PAGE && done);
@@ -99,7 +100,60 @@ static void run(struct fake *f, enum fault fault, unsigned hit) {
     if (fault==FROZEN || fault==LATE) assert(f->ticket.polls==256);
 }
 
+/* Nonzero bus, fixed source-validated MSI, adjacent live peer. */
+static uint64_t arena[10*512] __attribute__((aligned(4096)));
+static bool publish(void *ctx,uint64_t address) {
+    struct fake *f=ctx;
+    assert(f->ticket.state==VTD_BLOCKING && f->publications<2);
+    assert(address==(f->publications++?plan.interrupts:plan.root+4*4096));
+    assert(arena[4*512]==plan.root+5*4096 && arena[512]==(97u<<16));
+    return proceed(f);
+}
+static void prime(struct fake *f) {
+    *f=(struct fake){.blocking=true,.io={f,guard,read32,verify,write_tail,sample}};
+    memset(arena,0,sizeof arena);
+    arena[4]=plan.root+4*4096+1;
+    arena[4*512]=plan.root+5*4096+1;
+    arena[4*512+1]=0x102;
+    arena[512]=(97u<<16)|1;
+    arena[513]=0x40200;
+    arena[514]=(98u<<16)|1;
+    arena[515]=0x40201;
+}
+static void emergency(void) {
+    struct vtd_block block={arena,10,publish};
+    struct fake f;
+    unsigned words[]={512,513,4*512+1};
+    for (unsigned i=0;i<3;i++) for (unsigned bit=0;bit<64;bit++) {
+        prime(&f);
+        arena[words[i]]^=1ull<<bit;
+        assert(!vtd_queue_block_ready(&f.ticket,&plan,&f.io,&block));
+        prime(&f);
+        arena[words[i]]^=1ull<<bit;
+        assert(!vtd_queue_block(&f.ticket,&plan,&f.io,&block));
+        assert(!f.publications && !f.writes && f.ticket.state==VTD_RETAINED);
+    }
+    prime(&f);
+    assert(vtd_queue_block_ready(&f.ticket,&plan,&f.io,&block));
+    assert(!f.publications && !f.writes && f.ticket.state==VTD_UNUSED);
+    prime(&f);
+    assert(vtd_queue_block(&f.ticket,&plan,&f.io,&block));
+    assert(f.ticket.state==VTD_MSI_BLOCKED && f.writes==1 && f.publications==2);
+    unsigned total=f.calls;
+    for (unsigned i=1;i<=total;i++) {
+        prime(&f);
+        f.fault=LOST;
+        f.hit=i;
+        assert(!vtd_queue_block(&f.ticket,&plan,&f.io,&block));
+        assert(f.ticket.state==VTD_RETAINED && f.writes<=1 && f.triggered);
+        assert(!vtd_queue_block(&f.ticket,&plan,&f.io,&block));
+        assert(!vtd_queue_submit(&f.ticket,&plan,&f.io));
+        assert(arena[514]==((98u<<16)|1) && arena[515]==0x40201);
+    }
+    printf("PASS watched VT-d MSI denial, 192 identity changes, %u callback losses, peer retained\n",total);
+}
 int main(void) {
+    emergency();
     struct fake good,f;
     run(&good,NONE,0);
     for (unsigned i=1;i<=good.guards;++i) {

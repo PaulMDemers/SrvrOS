@@ -131,8 +131,12 @@ static void make_image(uint64_t *image,bool remove) {
         struct vtd_batch b;
         if (cutoff && i) {
             struct vtd_job j=stop_job();
-            CHECK(vtd_block_batch(&b,&j));
-            if (remove) image[4*PAGE/8+2*0x30]&=~1ull;
+            if (j.target.vector) CHECK(vtd_legacy_batch(&b,&j.target,j.completion,j.token));
+            else CHECK(vtd_block_batch(&b,&j));
+            if (remove) {
+                image[4*PAGE/8+2*0x30]&=~1ull;
+                if (j.target.vector) image[PAGE/8+2*j.target.interrupt_index]&=~1ull;
+            }
         } else CHECK(vtd_legacy_batch(&b,i ? targets : NULL,root+3*PAGE+i*64,i ? TOKEN : 0x5149444e));
         for (unsigned j=0;j<8;j++) image[2*PAGE/8+i*8+j]=b.words[j];
     }
@@ -199,7 +203,7 @@ static void install(void) {
     console_write("vtd-guest: four-level translation, queued invalidation and interrupt remapping active\n");
 }
 
-static bool polled(struct endpoint *p) { return cutoff && p==dev; }
+static bool polled(struct endpoint *p) { return !targets[p->n].vector; }
 static bool owner_lost;
 static bool idle(struct endpoint *p) {
     return !p->bar[0x24/4] && !(p->bar[0x98/4]&1);
@@ -300,6 +304,7 @@ static bool detach(void *ctx) { return retired && stopped(ctx) && equal(after); 
 
 static bool serve(void *ctx) {
     struct endpoint *p=ctx;
+    CHECK(p!=dev || !owner_lost);
     if (!p->master || !p->interrupt_completion || !p->in_flight ||
         p->bar[0x24/4]!=0x100 || (p->bar[0x98/4]&1)) return false;
     p->bar[0x64/4]=0x100;

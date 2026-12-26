@@ -33,6 +33,7 @@ static bool attached(const struct slot *s) {
     uint16_t id;
     return s->key && s->key->generation==s->generation &&
         pci_claim_state(s->request.claim)==PCI_ATTACHED &&
+        dma_msi_ready(s->request.claim,DMA_MSI_SERVICE) &&
         pci_claim_requester(s->request.claim,&id) && id==s->request.target.source;
 }
 
@@ -64,7 +65,7 @@ bool msi_reserve(struct msi_route *key,const struct msi_request *r) {
         if (s->key && (s->key==key || r->ticket==s->request.ticket ||
             r->target.interrupt_index==s->request.target.interrupt_index)) return false;
     }
-    if (!dma_msi_ready(r->claim,DMA_MSI_ENABLE) || !pci_claim_pin_msi(r->claim,key)) return false;
+    if (!dma_msi_ready(r->claim,DMA_MSI_RESERVE) || !pci_claim_pin_msi(r->claim,key,&r->target)) return false;
     struct slot *s=&slots[v-MSI_FIRST];
     key->generation=v-MSI_FIRST+1;
     *s=(struct slot){key,*r,key->generation,ACTIVE,false};
@@ -99,14 +100,14 @@ void msi_dispatch(uint8_t vector) {
     struct slot *s=&slots[vector-MSI_FIRST];
     bool owner=!busy;
     busy=true;
-    if (!owner || !masked() || s->state!=ACTIVE || !attached(s) || !apic(vector,1)) {
+    if (!owner || !masked() || s->state!=ACTIVE || !apic(vector,1) || !attached(s)) {
         retain(s);
         lapic_send_eoi();
     } else {
         s->state=SERVICING;
         bool served=s->request.serve(s->request.ctx);
         lapic_send_eoi();
-        if (!served || s->state!=SERVICING || !masked() || !attached(s) || !apic(vector,0))
+        if (!served || s->state!=SERVICING || !masked() || !apic(vector,0) || !attached(s))
             retain(s);
         else s->state=ACTIVE;
     }

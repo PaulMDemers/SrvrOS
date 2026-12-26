@@ -4034,9 +4034,10 @@ test-vtd-watch-q35: build/vtd-watch/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI test-de
 test-core: test-msi
 test-msi: build/tests/msi$(HOST_EXE)
 	$<
-build/tests/msi$(HOST_EXE): tools/test_msi.c kernel/src/arch/x86_64/msi.c kernel/src/arch/x86_64/msi_pci.h $(DMA_TEST_DEPS)
+	$< watch
+build/tests/msi$(HOST_EXE): tools/test_msi.c kernel/src/device_watch.c kernel/src/arch/x86_64/msi.c kernel/src/arch/x86_64/msi_pci.h $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
-	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_MSI_HOST_TEST $< kernel/src/arch/x86_64/msi.c kernel/src/dma.c -Wl,--gc-sections -o $@
+	$(HOST_CC) $(DMA_TEST_FLAGS) -DSRVROS_MSI_HOST_TEST $< kernel/src/arch/x86_64/msi.c kernel/src/dma.c kernel/src/device_watch.c -Wl,--gc-sections -o $@
 
 .PHONY: test-vtd-dmar
 test-core: test-vtd-dmar

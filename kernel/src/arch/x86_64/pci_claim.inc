@@ -2,11 +2,14 @@
  * No MMIO, callbacks or delays under the registry lock. Acquisition refuses
  * an in-flight writer, including a reentrant claim from its transport. */
 #include "../../pci_claim_internal.h"
+#include <srvros/device_watch.h>
+#include <srvros/vtd_legacy.h>
 
 struct pci_reservation {
     const struct pci_claim *owner;
     const struct dma_domain *binding;
     const struct msi_route *route;
+    struct vtd_requester irq;
     uint64_t generation;
     uint16_t ids[PCI_CLAIM_MEMBERS];
     unsigned count;
@@ -172,13 +175,23 @@ bool pci_claim_irq_released(const struct pci_claim *key,const struct dma_domain 
     return ok;
 }
 
-bool pci_claim_pin_msi(struct pci_claim *key, const struct msi_route *route) {
+bool pci_claim_matches_watch(const struct pci_claim *key,const struct watch_target *w) {
     uint64_t flags=registry_lock();
     struct pci_reservation *r=reservation(key);
-    bool ok=route && r && !r->route && r->state==PCI_ATTACHED;
+    bool ok=r && r->state==PCI_ATTACHED && r->ids[0]==w->requester &&
+        (r->route ? w->vector && r->irq.vector==w->vector && r->irq.domain==w->domain &&
+                    r->irq.interrupt_index==w->interrupt_index : !w->vector && !w->interrupt_index);
+    registry_unlock(flags);
+    return ok;
+}
+
+bool pci_claim_pin_msi(struct pci_claim *key,const struct msi_route *route,const struct vtd_requester *irq) {
+    uint64_t flags=registry_lock();
+    struct pci_reservation *r=reservation(key);
+    bool ok=route && r && !r->route && r->state==PCI_ATTACHED && irq && irq->source==r->ids[0];
     for (unsigned i=0;ok && i<PCI_MAX_DEVICES;i++)
         if (pci_reservations[i].route==route) ok=false;
-    if (ok) r->route=route;
+    if (ok) { r->route=route; r->irq=*irq; }
     registry_unlock(flags);
     return ok;
 }

@@ -6,7 +6,7 @@
  * Requires the original ticket in stable storage, a 4 KiB legacy queue,
  * a fresh 64-byte wait line and a prepared batch that does not wrap.
  * No root/IRTA replacement, queue reset or retry. */
-enum vtd_submission { VTD_UNUSED, VTD_CHECKING, VTD_SUBMITTED, VTD_CONFIRMED, VTD_RETAINED, VTD_BLOCKING };
+enum vtd_submission { VTD_UNUSED, VTD_CHECKING, VTD_SUBMITTED, VTD_CONFIRMED, VTD_RETAINED, VTD_BLOCKING, VTD_MSI_BLOCKED };
 struct vtd_ticket {
     const struct vtd_ticket *self;
     enum vtd_submission state;
@@ -35,13 +35,16 @@ struct vtd_queue_io {
 
 bool vtd_queue_submit(struct vtd_ticket *, const struct vtd_job *, const struct vtd_queue_io *);
 
-/* Emergency translation denial for a single non-MSI, non-ATS requester.
+/* Emergency translation denial for a single non-ATS requester.
  * The supervisor owns this live legacy arena, validates its physical
  * binding, unique domain and lack of aliases, and keeps all pages pinned.
  * guard now attests to that independent lease, never to device stop.
  * verify checks the full original image during VTD_CHECKING, then the
- * image with only context Present cleared. publish makes that change
- * visible to the remapper. This ticket cannot retire an MSI or free RAM. */
+ * image with context Present cleared. A remapped MSI additionally
+ * requires its matching source-validated IRTE Present cleared and a
+ * selective IEC invalidation. publish runs once per changed entry.
+ * VTD_MSI_BLOCKED cannot retire a route or release memory. A polled
+ * source uses vtd_block_batch, an MSI uses vtd_legacy_batch. */
 struct vtd_block {
     volatile uint64_t *arena;
     size_t pages;

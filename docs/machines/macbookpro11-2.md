@@ -10,6 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Supervised interrupts · 26 December 2026
+
+Start at `3a429e343` on #681, main `df3c86d9c` reviewed. Matched UI
+`7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the supervisor
+contain a requester with pending MSI while preserving another device's
+service? Exercise VT-d, DMA, PCI and MSI in the private Q35 guest.
+Separately bind the Pro receive transport to the original GSI 18 owner
+and verify peer delivery in the host model. Refuse stale bindings and
+unconfirmed stop, retain pages and routes, and make no Mac boot changes.
+
+The three MSI cases of `make test-vtd-watch-q35` prime the watched
+requester and the peer, then queue another target MSI with CPU0
+interrupts disabled. CPU1 clears the matching context and IRTE Present
+bits. QEMU traces a single context, IOTLB, interrupt cache and wait
+batch, then faults the pending write. With CPU0 halted QMP confirms
+the halt site. With CPU0 returning, both confirmed and lost replies
+leave the interrupt pending until CPU0 acknowledges it without calling
+the target driver. The peer completes DMA and MSI again. This is a
+synthetic dedicated vector. A positive emergency receipt permits
+neither route retirement nor page reuse.
+
 ### Independent CPU supervision · 26 December 2026
 
 Start at `e093df286` on draft #681, main `df3c86d9c` reviewed.

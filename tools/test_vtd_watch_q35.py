@@ -13,7 +13,8 @@ from vtd_q35_supervisor import ordered, require
 from vtd_q35_trace import addresses, descriptors, enable, msi, pci, reg
 
 
-CASES = ("silent", "late", "lost", "clean", "missing", "fault", "trap-live", "trap-tail")
+CASES = ("silent", "late", "lost", "clean", "missing", "fault", "trap-live", "trap-tail",
+         "msi", "msi-lost", "msi-silent")
 
 
 def observe_stall(process, folder, kernel):
@@ -61,13 +62,19 @@ def verify(case, log, ap, trace):
     else:
         markers += ["CPU1 online before DMA grant", "primed both domains"]
         replies.append("CPU1 ready")
+        watched_msi = case.startswith("msi")
+        if watched_msi:
+            events.append(pci(3, 0x42, 0x81))
         events += [pci(3, 4, 0x406), pci(4, 0x42, 0x81), pci(4, 4, 0x406)]
 
         def dma(i):
             return (f"vtd_dmar_translate dev 00:0{6+i//2}.00 iova {0x400000+4096*(i%2):#x} "
                     f"-> gpa {buffers[i]:#x} mask 0xfff")
 
-        events += [dma(0), dma(2), dma(1), dma(3), *msi(1), dma(0)]
+        events += [dma(0), dma(2), dma(1)]
+        if watched_msi:
+            events += msi(0)
+        events += [dma(3), *msi(1), dma(0)]
         if case == "clean":
             events.append(pci(3, 4, 0x402))
             replies.append("CPU1 closed without revocation")
@@ -81,20 +88,25 @@ def verify(case, log, ap, trace):
                         "late CPU0 quarantined, both pages pinned, peer DMA and MSI verified"]
             events += [pci(3, 4, 0x402), dma(2), dma(3), *msi(1)]
         else:
-            replies += ["CPU1 uncertain, no retry" if case == "lost" else "CPU1 invalidation confirmed",
+            replies += ["CPU1 uncertain, no retry" if case in ("lost", "msi-lost") else "CPU1 invalidation confirmed",
                         "CPU1 saw fault for 00:06.0, destination unchanged"]
             # A polled requester has no interrupt entry to invalidate.
             batch = descriptors(root, True)
-            events += [reg(0x88, 112), batch[0], batch[1], batch[3],
-                       "vtd_dmar_fault sid 0x30 fault 2 addr 0x401008 write 1",
+            if watched_msi:
+                events += [*msi(0), reg(0x88, 128), *batch]
+            else:
+                events += [reg(0x88, 112), batch[0], batch[1], batch[3]]
+            events += ["vtd_dmar_fault sid 0x30 fault 2 addr 0x401008 write 1",
                        "vtd_dmar_fault sid 0x30 fault 2 addr 0x40100c write 1"]
-            if case == "silent":
+            if case in ("silent", "msi-silent"):
                 replies.append("CPU1 terminal")
                 require("vtd-guest: result=" not in log, "unexpected BSP result")
             else:
+                if watched_msi:
+                    markers.append("pending MSI acknowledged without target callback, vector retained")
                 markers.append("late CPU0 quarantined, both pages pinned, peer DMA and MSI verified")
                 events += [dma(2), dma(3), *msi(1)]
-    if case != "silent":
+    if case not in ("silent", "msi-silent"):
         markers.append("result=pass")
     ordered(log, markers)
     require(ap.splitlines() == replies, "wrong AP receipt")
@@ -114,11 +126,11 @@ def trial(qemu, kernel, case):
         with (folder/"console").open("wb") as output:
             p = subprocess.Popen(args, stdout=output, stderr=subprocess.STDOUT)
             try:
-                if case == "silent":
+                if case in ("silent", "msi-silent"):
                     observe_stall(p, folder, kernel)
                 rc = p.wait(timeout=45)
                 log = (folder/"console").read_text(errors="replace")
-                require(rc == (0 if case == "silent" else 33), f"exit {rc}")
+                require(rc == (0 if case in ("silent", "msi-silent") else 33), f"exit {rc}")
                 verify(case, log, (folder/"ap").read_text(), (folder/"trace").read_text())
             except BaseException:
                 print((folder/"console").read_text(errors="replace")[-950:])

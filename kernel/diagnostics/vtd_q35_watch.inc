@@ -38,7 +38,7 @@ static uint64_t ap_guard(void *ctx) {
     return ctx==&stop_key && !supervisor_faulted() && stable() ? ticks() : 0;
 }
 static bool advance_tail(void *ctx,uint32_t tail) {
-    if (ctx!=&stop_key || submissions || tail!=112 || rd(0x88)!=64 || !equal(after)) return false;
+    if (ctx!=&stop_key || submissions || tail!=(ap_job.target.vector?128:112) || rd(0x88)!=64 || !equal(after)) return false;
     ++submissions;
     __asm__ volatile("mfence":::"memory");
     unit[0x88/4]=tail;
@@ -56,7 +56,8 @@ static void watch_cpu(void *ctx) {
     if (inject_fault) __asm__ volatile("ud2":::"memory");
     ap_job.deadline=ticks()+12000000000ull;
     if (!vtd_queue_block_ready(&denial,&ap_job,&ap_io,&ap_arena)) ap_fail();
-    struct watch_target target={ap_generation,ap_job.target.source};
+    const struct vtd_requester *r=&ap_job.target;
+    struct watch_target target={ap_generation,r->source,r->domain,r->vector,r->interrupt_index};
     if (!device_watch_start(&watch,target,ticks(),2000000000,8000000000ull,ap_block,ctx)) ap_fail();
     report_ap("CPU1 ready");
     __atomic_store_n(&online,1,__ATOMIC_RELEASE);
@@ -83,7 +84,7 @@ static void watch_cpu(void *ctx) {
         report_ap("CPU1 closed without revocation");
     } else {
         if (state!=(lost_reply ? WATCH_UNCERTAIN : WATCH_BLOCKED) || submissions!=1 ||
-            denial.attempts!=1 || denial.state!=(lost_reply ? VTD_RETAINED : VTD_CONFIRMED)) ap_fail();
+            denial.attempts!=1 || denial.state!=(lost_reply ? VTD_RETAINED : r->vector ? VTD_MSI_BLOCKED : VTD_CONFIRMED)) ap_fail();
         report_ap(lost_reply ? "CPU1 uncertain, no retry" : "CPU1 invalidation confirmed");
         /* Q35 test oracle only. A lost completion remains unconfirmed
          * even if the simulator subsequently exposes a matching fault. */
@@ -119,17 +120,25 @@ static bool watch_config(void *ctx,uint16_t source) {
         pci_claim_state(&dev->claim)==PCI_QUARANTINED;
 }
 
+static bool watch_visible(void *ctx,uint64_t address) {
+    if (address==root+PAGE && ap_job.target.vector && !ap_job.target.interrupt_index) {
+        __asm__ volatile("mfence":::"memory");
+        return ctx==&stop_key && equal(after);
+    }
+    return visible(ctx,address);
+}
+
 static void prepare_watch(void) {
     struct limine_mp_response *r=request_mp.response;
     CHECK(r && !r->bsp_lapic_id && r->cpu_count==(scenario("srvros.vtd-test=watch-missing") ? 1u : 2u));
-    silent=scenario("srvros.vtd-test=watch-silent");
+    silent=scenario("srvros.vtd-test=watch-silent") || scenario("srvros.vtd-test=watch-msi-silent");
     clean=scenario("srvros.vtd-test=watch-clean");
-    lost_reply=scenario("srvros.vtd-test=watch-lost");
+    lost_reply=scenario("srvros.vtd-test=watch-lost") || scenario("srvros.vtd-test=watch-msi-lost");
     inject_fault=scenario("srvros.vtd-test=watch-fault");
     trap_live=scenario("srvros.vtd-test=watch-trap-live");
     trap_tail=scenario("srvros.vtd-test=watch-trap-tail");
     CHECK(silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
-          scenario("srvros.vtd-test=watch-late"));
+          scenario("srvros.vtd-test=watch-late") || scenario("srvros.vtd-test=watch-msi"));
     CHECK(pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED) && equal(before));
     payload=pmm_phys_to_virt(ranges[1].mapping.physical);
     CHECK(payload && !((uintptr_t)payload&(PAGE-1)));
@@ -139,7 +148,7 @@ static void prepare_watch(void) {
     ap_job=stop_job();
     ap_generation=dev->domain.generation;
     ap_io=(struct vtd_queue_io){&stop_key,ap_guard,inspect,image_ok,advance_tail,reply};
-    ap_arena=(struct vtd_block){actual,PAGES,visible};
+    ap_arena=(struct vtd_block){actual,PAGES,watch_visible};
     watch.failure=supervisor_fault_latch();
     bool sent=supervisor_launch(r,1,watch_cpu,&watch);
     if (r->cpu_count==1 || inject_fault) {
@@ -183,7 +192,7 @@ static void test_watch(void) {
     verify_copy(dev,1);
     verify_copy(dev+1,1);
     issue(dev,8,false);
-    wait_complete(dev,0);
+    wait_complete(dev,polled(dev)?0:1);
     CHECK(equal(before) && stable() && !supervisor_faulted());
     console_write("vtd-guest: primed both domains, watching final operation\n");
     CHECK(device_watch_progress(&watch));
@@ -224,11 +233,40 @@ static void test_watch(void) {
     finish(true);
 }
 
+/* A vector already accepted into the LAPIC survives IEC invalidation.
+ * Deliver it before returning to dma_submit, while the PCI claim is
+ * still attached. The IRQ path must consult the watch on its own. */
+static void pending_msi(bool deliver) {
+    struct lapic_vector_state irq;
+    if (!deliver) {
+        CHECK(msi_live(&dev->route) && dev->served==1);
+        dev->bar[0x60/4]=1;
+    } else {
+        CHECK(pci_claim_state(&dev->claim)==PCI_ATTACHED && !msi_live(&dev->route));
+        CHECK(lapic_vector_snapshot(targets[0].vector,&irq) && irq.bits==2);
+    }
+    for (unsigned i=0;i<1000000;i++) {
+        if (deliver) __asm__ volatile("sti; nop; nop; cli":::"memory");
+        CHECK(lapic_vector_snapshot(targets[0].vector,&irq));
+        if (irq.bits==(deliver?0:2)) {
+            if (deliver) {
+                CHECK(dev->served==1 && dev->in_flight && pci_claim_state(&dev->claim)==PCI_QUARANTINED);
+                CHECK(!msi_quiesce(&dev->route) && !msi_retire(&dev->route));
+                console_write("vtd-guest: pending MSI acknowledged without target callback, vector retained\n");
+            }
+            return;
+        }
+    }
+    CHECK(false);
+}
+
 static bool watched_write(volatile uint64_t *bar) {
     /* Already inside the broker, after publishing the ticket, IRQs off.
      * No late register read, self-report or CPU0 lock needed by CPU1. */
     if (device_watch_state(&watch)!=WATCH_LIVE || supervisor_faulted()) return false;
     __asm__ volatile("cli; mfence":::"memory");
+    if (!polled(dev)) pending_msi(false);
+    CHECK(device_watch_state(&watch)==WATCH_LIVE);
     bar[0x98/8]=3;
     if (silent) {
         __asm__ volatile("1: hlt; .global watched_cpu0_halted; watched_cpu0_halted: jmp 1b":::"memory");
@@ -240,6 +278,7 @@ static bool watched_write(volatile uint64_t *bar) {
         CHECK(supervisor_faulted());
     } else wait_ap(&finished);
     owner_lost=true; /* Any further target guard call fails the test. */
+    if (!polled(dev)) pending_msi(true);
     /* Deliberately report success to the broker after revocation. Its
      * own check must quarantine before calling the device guard again. */
     return true;

@@ -16,6 +16,9 @@ enum watch_state {
 struct watch_target {
     uint64_t generation;
     uint16_t requester;
+    /* A nonzero vector names the already reserved remapped MSI. */
+    uint16_t domain;
+    uint8_t vector,interrupt_index;
 };
 
 struct device_watch {
