@@ -1008,3 +1008,26 @@ USB volume. Raw guest addresses never enter the paired report. Verify
 a future native session with `python3 tools/pro121_efi_report.py --vtd
 SESSION_DIRECTORY RELEASE` alongside the existing provider and return
 checks. A VM pass confers no physical authority.
+
+### Paired native observation (2026-12-26)
+
+Release `54ffefa42a092837` supplied both physical endpoints in a single
+boot with the default loader. This resolves the earlier cross-boot
+ambiguity for the shared remapper at `0xfed91000`.
+
+| Observation | GSTS | DMA translation | Interrupt remapping | Queued invalidation |
+| --- | --- | --- | --- | --- |
+| Legacy CPU I/O before starting Limine | `0xc3000000` | On | On | Off |
+| Early kernel inventory and paired reads | `0x41000000` | Off | Off | Off |
+
+The digest covering both full RTADDR and IRTA values, release and boot
+nonce matched. The diagnostic did not walk the tables. The pointer
+comparison only covers the endpoints. Translation protection did not
+persist through handoff. The observed status change agrees with the
+default Q35 trace of the same loader. Only the VM traced the commands.
+The native exit callback published the earlier sample and timestamp,
+so the physical sequence, writer and timing relative to EFI exit remain
+unobserved. Neither idle AHCI samples nor matching pointers establish
+an SSD completion boundary. Keep the current loader policy while
+investigating how to validate the inherited mappings and table memory
+lifetime without disturbing the shared unit.

@@ -8769,3 +8769,28 @@ Ubuntu. On a stop photograph the full screen before manual restart.
 After return verify the new boot, release and USB with the staged
 `verify-return.py`. Require both status endpoints and table pointer
 equality before recording a match. No new hardware authority.
+
+### Physical VT-d pair verified · 2026-12-26
+
+Source `7534b4cd6`, release `54ffefa42a092837`, private archive
+`efi-pair-7534b4cd6`, session `session-0006638e7f32d298-00`.
+The [same-boot comparison](macbookpro12-1-early-ownership.md)
+verified GSTS `0xc3000000` before Limine and `0x41000000` in the
+early kernel. Both full pointer values matched by digest. DMA
+translation and interrupt remapping were off at kernel observation.
+All seven archived VM cases replayed. The physical endpoints matched
+the default case with the same loader binary.
+
+All 27 EFI handles were released. The graphics fingerprints matched,
+all 4,127 observation windows closed and the remapper window was
+unmapped. Both AHCI samples showed running command and receive engines
+with no issued or active command. The inherited buffers remained
+reserved. Wi-Fi remained fenced. No peer writes or grants recorded.
+
+All three USB snapshots passed validation and archived replay. Only
+the workspace index changed among 589 prior files. Ubuntu boot ID
+changed, the one-shot cleared and Ubuntu loaders, current and recovery
+verified. Automatic return assumed per operator instruction. No boot
+pending. Next qualify read-only inspection of the SSD translation
+context and table lifetime in simulation. Leave Keep IOMMU confined
+to the VM. No SSD completion, GPU ownership or new permissions inferred.
