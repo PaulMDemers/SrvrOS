@@ -1278,3 +1278,82 @@ hole and then changes a boundary. The guest has no VT-d device,
 performs no target allocation and never starts Limine. These cases
 exercise descriptor interpretation only. The Mac's actual types
 remain unknown.
+
+### Bracketing the legacy observer with EFI maps (2026-12-26)
+
+The separate [terminal observer](../../boot/pro121-handoff/agent_descriptors.zig)
+uses the existing post-load, pre-StartImage hook. It loads the child,
+runs the existing platform surveys and enters the guarded legacy
+reader. It never starts Limine or publishes a kernel handoff. The
+original attended and paired observers still use their own profiles.
+
+The [map adapter](../../boot/pro121-handoff/legacy_descriptors.zig)
+supplies fixed image storage for the three platform admissions. Each
+checks the host, panel, DMAR topology and mapping of the remapper.
+The first map qualifies the four RAM controls. The second replaces
+it just before the fixed register reads. The third follows the two
+15-word samples. Check byte count, version, stride and capacity before
+typed iteration. Reject any failed call without resizing or retrying.
+
+The sampler already requires both register blocks to match. Its one
+common value supplies the two classifier inputs. There are no extra
+CPU I/O calls. Release the control pages before generating any report.
+The classifier only reads descriptor copies. Discard the maps and
+scratch space on return, including on failure. Unload the child
+before delivering the result. The existing hold path handles a failed
+release or unload.
+
+#### Reading a terminal result
+
+The release, interrupt table size in bytes and extended interrupt
+mode flag appear above two rows. R denotes the root, I the interrupt
+table. All counts are decimal and masks are hexadecimal.
+
+| Field | Meaning |
+| --- | --- |
+| covered/required | Count of whole EFI pages represented in the map |
+| n | Intersecting descriptors |
+| T | Bit set for each EFI type 0 through 15 present, plus sign if other types occur |
+| A | Attributes common to every covered page |
+| D | Attribute bits that differ between covered pages |
+
+For example, T=0400 denotes NVS and T=0480 indicates both NVS and
+conventional memory. Check the page counts first. A stable gap or
+mixed span is a reportable observation. An ambiguous or changing map
+produces a refusal. Both outcomes stop for inspection. No raw address
+or table contents are included. The maps cannot show a transient
+change between calls or establish protection after EFI exit.
+
+#### Disposable VM recipe
+
+With the pinned loader in `build/limine-binary`, run the
+[observer harness](../../tools/pro121_early/descriptor_vm.py) from
+the repository root. The default accelerator is TCG.
+
+~~~sh
+python3 -IB tools/pro121_early/descriptor_vm.py --accel kvm tcg
+~~~
+
+The harness checks the loader digest from `54ffefa42a092837` and
+builds the hardware profile for compilation coverage only. It places
+only synthetic Pro observers on temporary boot media. GRUB invokes
+the entry probe and survey through the normal separate-image relay.
+The two graphics walks use the existing GPU model. A synthetic SATA
+disk exercises the media-client survey.
+
+The VM first feeds real OVMF maps to the adapter. It selects numeric
+test locations using an independent typed iterator, checks one NVS
+page and 256 conventional pages, then clears the adapter. A separate
+modeled Pro transaction supplies the legacy CPU I/O callbacks and
+three admission maps. The fixture checks the precise read sequence,
+control page guards, map order and release. It refuses an extra read
+or a map call at the wrong point.
+
+The normal case reports a one-page root and a 256-page interrupt
+table split across two NVS descriptors. The negative case changes
+only the read-protect flag on the second descriptor in the last map.
+The expected response is `DescriptorDrift`. Each VM must reach the
+photo stop with exactly one expected message and remain there for
+12 seconds until the harness terminates it. No firmware callbacks
+are replaced on the guest system table. The synthetic reader uses
+its own service object.

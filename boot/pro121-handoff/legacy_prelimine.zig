@@ -33,7 +33,7 @@ fn select(bs: *Bs, handles: []const efi.Handle) !Platform {
     return found orelse error.NoBridge;
 }
 
-fn admit(bs: *Bs, comptime Source: type, step: *[]const u8) !Platform {
+fn admit(bs: *Bs, comptime Source: type, step: *[]const u8, maps: anytype) !Platform {
     step.* = "host and panel";
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Bridge.guid })) orelse return error.NoBridge;
     const selected = select(bs, handles);
@@ -43,6 +43,12 @@ fn admit(bs: *Bs, comptime Source: type, step: *[]const u8) !Platform {
     step.* = "DMAR topology";
     try Source.verifyTopology(bs);
     step.* = "remapper map";
+    if (@TypeOf(maps) != void) {
+        // The terminal profile retains the two maps bracketing repeat().
+        // Its fixed storage avoids changing the map for a pool request.
+        try inspect(try maps.fetch(bs), &p);
+        return p;
+    }
     const info = try bs.getMemoryMapInfo();
     if (info.len == 0 or info.len > 4088 or info.descriptor_version != 1 or info.descriptor_size < @sizeOf(Descriptor) or
         info.descriptor_size > 256 or info.descriptor_size % @alignOf(Descriptor) != 0) return error.BadMap;
@@ -56,6 +62,10 @@ fn admit(bs: *Bs, comptime Source: type, step: *[]const u8) !Platform {
 fn describeMap(bs: *Bs, scratch: []align(8) u8, size: usize, p: *Platform) !void {
     const map = try bs.getMemoryMap(scratch);
     if (map.info.descriptor_size != size or map.info.len > scratch.len / size) return error.BadMap;
+    try inspect(map, p);
+}
+
+fn inspect(map: efi.tables.MemoryMapSlice, p: *Platform) !void {
     try sampler.checkMap(map);
     var it = map.iterator();
     while (it.next()) |d| {
@@ -118,17 +128,17 @@ fn Reader(comptime Source: type) type {
     };
 }
 
-fn measure(bs: *Bs, comptime Source: type, pages: *align(4096) ram.Pages, step: *[]const u8) !sampler.Sample {
-    const platform = try admit(bs, Source, step);
+fn measure(bs: *Bs, comptime Source: type, pages: *align(4096) ram.Pages, step: *[]const u8, maps: anytype) !sampler.Sample {
+    const platform = try admit(bs, Source, step, maps);
     const id = try Source.identify(bs, step, @intFromPtr(pages));
     var reader = Reader(Source){ .bs = bs, .step = step, .pages = pages, .id = id };
     // The same binding and allocation must survive the RAM test and both
     // samples. Recheck platform after the control, before the first word.
     try ram.exercise(&reader, pages, step);
-    if (!std.meta.eql(platform, try admit(bs, Source, step))) return error.PlatformChanged;
+    if (!std.meta.eql(platform, try admit(bs, Source, step, maps))) return error.PlatformChanged;
     const snapshot = try sampler.repeat(&reader, false);
     if (reader.reads != 30) return error.ShortSample;
-    if (!std.meta.eql(platform, try admit(bs, Source, step))) return error.PlatformChanged;
+    if (!std.meta.eql(platform, try admit(bs, Source, step, maps))) return error.PlatformChanged;
     _ = try reader.verify();
     try ram.check(pages, snapshot.gsts);
     return snapshot;
@@ -138,14 +148,22 @@ pub fn run(bs: *Bs, comptime Source: type, step: *[]const u8) !sampler.Result {
     return sampler.Result.redact(try capture(bs, Source, step));
 }
 
+pub fn nativeMapped(bs: *Bs, step: *[]const u8, maps: anytype) !sampler.Sample {
+    return captureWithMaps(bs, Native, step, maps);
+}
+
 pub fn nativeSample(bs: *Bs, step: *[]const u8) !sampler.Sample {
     return capture(bs, Native, step);
 }
 
 pub fn capture(bs: *Bs, comptime Source: type, step: *[]const u8) !sampler.Sample {
+    return captureWithMaps(bs, Source, step, {});
+}
+
+pub fn captureWithMaps(bs: *Bs, comptime Source: type, step: *[]const u8, maps: anytype) !sampler.Sample {
     step.* = "legacy RAM allocation";
     const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(0x7ffff000) }, .loader_data, 2);
-    const result = measure(bs, Source, @ptrCast(pages.ptr), step);
+    const result = measure(bs, Source, @ptrCast(pages.ptr), step, maps);
     bs.freePages(pages) catch {
         step.* = "legacy RAM release";
         return error.ReleaseFailed;

@@ -43,7 +43,22 @@ const Fault = enum {
     late_provider,
     late_output,
     mutate,
+    map_gap,
+    map_mixed,
+    map_change,
+    map_resize,
+    map_overlap,
+    map_stride,
+    map_length,
+    map_error,
+    map_reorder,
+    map_early,
+    map_last,
+    map_unit,
+    map_register,
 };
+var mapped = false;
+var map_calls: usize = 0;
 var mode: Fault = .none;
 var at: usize = 0;
 var gsts: u32 = 0;
@@ -102,6 +117,44 @@ fn region(start: u64, n: u64) D {
     return d;
 }
 fn memory(size: *usize, buf: ?[*]align(8) u8, key: *efi.tables.MemoryMapKey, stride: *usize, version: *u32) callconv(efi.cc) efi.Status {
+    if (mapped) {
+        // Noncontiguous high synthetic addresses. This source accepts only
+        // the three existing admission calls, with no outstanding pool.
+        if (pending != 0 or buf == null or !live or map_calls >= 3 or
+            topologies != map_calls + 1 or samples != (if (map_calls == 2) @as(usize, 30) else 0) or
+            controls != (if (map_calls == 0) @as(usize, 0) else 4)) return bad();
+        map_calls += 1;
+        const root = 0x100123000;
+        const ir = 0x200456000;
+        var regions = [_]D{ region(sampler.unit, 1), region(root, 1), region(ir, 128), region(ir + 128 * 4096, 128) };
+        for (regions[1..]) |*d| {
+            d.type = .acpi_memory_nvs;
+            d.attribute = @bitCast(@as(u64, 8));
+        }
+        if (mode == .map_early and map_calls == 1) regions[1].type = .loader_data;
+        if (mode == .map_gap) regions[2].number_of_pages -= 1;
+        if (mode == .map_mixed) {
+            regions[3].type = .conventional_memory;
+            regions[3].attribute.memory_runtime = true;
+        }
+        if (mode == .map_overlap) regions[2].number_of_pages += 1;
+        if (map_calls == 3) switch (mode) {
+            .map_change => regions[3].attribute.rp = true,
+            .map_resize => regions[1].number_of_pages += 1,
+            .map_reorder => std.mem.reverse(D, &regions),
+            .map_last => regions[3].number_of_pages -= 1,
+            .map_unit => regions[0].type = .reserved_memory_type,
+            else => {},
+        };
+        if (mode == .map_error and at == map_calls) return .buffer_too_small;
+        stride.* = if (mode == .map_stride and at == map_calls) 0 else 48;
+        version.* = 1;
+        key.* = @enumFromInt(map_calls);
+        if (size.* < 48 * regions.len) return bad();
+        size.* = 48 * regions.len - @as(usize, @intFromBool(mode == .map_length and at == map_calls));
+        for (&regions, 0..) |*d, i| @memcpy(buf.?[i * 48 ..][0..@sizeOf(D)], std.mem.asBytes(d));
+        return .success;
+    }
     var rows = [_]D{ region(0xfed91000, 1), region(0x100000, 1) };
     if (mode == .gap) rows = .{ region(0xfed1c000, 4), region(0xffd70000, 48) };
     if (mode == .retyped and topologies == at) rows[0].type = .reserved_memory_type;
@@ -203,7 +256,7 @@ fn read(self: *anyopaque, width: u32, address: u64, count: usize, dst: *anyopaqu
         36 => if (mode == .absent_root) 0 else 1,
         32 => if (mode == .absent_root) 0 else 0x123000,
         188 => 2,
-        184 => 0x456007,
+        184 => if (mapped) (if (mode == .map_register and samples > 15) @as(u32, 0x45600e) else 0x45600f) else 0x456007,
         else => return bad(),
     };
     if (samples == at) switch (mode) {
@@ -231,6 +284,18 @@ pub fn pairedSample() !sampler.Sample {
 }
 
 fn simulated(f: Fault, index: usize, status: u32) !sampler.Sample {
+    var step: []const u8 = "";
+    return execute(f, index, status, &step, {});
+}
+
+pub fn mappedSample(comptime scenario: []const u8, step: *[]const u8, maps: anytype) !sampler.Sample {
+    const fault = comptime std.meta.stringToEnum(Fault, scenario) orelse @compileError("bad scenario");
+    return execute(fault, 0, 0xc3000000, step, maps);
+}
+
+fn execute(f: Fault, index: usize, status: u32, step: *[]const u8, maps: anytype) !sampler.Sample {
+    mapped = @TypeOf(maps) != void;
+    map_calls = 0;
     mode = f;
     at = index;
     gsts = status;
@@ -254,8 +319,10 @@ fn simulated(f: Fault, index: usize, status: u32) !sampler.Sample {
     bs._openProtocol = get;
     bs._locateHandleBuffer = list;
     bs._locateProtocol = lookup;
-    var step: []const u8 = "";
-    const result = probe.capture(&bs, Source, &step);
+    const result = probe.captureWithMaps(&bs, Source, step, maps);
+    if (result) |_| {
+        if (mapped) try require(controls == 4 and samples == 30 and identities == 72 and topologies == 3 and map_calls == 3);
+    } else |_| {}
     if (invalid or pending != 0 or live or freed != @as(usize, @intFromBool(f != .allocation))) return error.BadFixture;
     return result;
 }
@@ -344,4 +411,47 @@ pub fn main() efi.Status {
           [port] "{dx}" (@as(u16, 0xf4)),
     );
     return .success;
+}
+
+// The descriptor profile is a separate module dependency. Keep ordinary
+// legacy simulations and the same-boot vector independent of it.
+pub fn exerciseMaps() !void {
+    const terminal = @import("legacy_descriptors.zig");
+    const Static = struct {
+        var storage: terminal.Bracket = .{};
+    };
+    const maps = &Static.storage;
+    var step: []const u8 = "";
+    var line: [220]u8 = undefined;
+    defer maps.clear();
+    for ([_]Fault{ .none, .map_early, .map_reorder, .map_gap, .map_mixed }) |f| {
+        maps.count = 0;
+        const sample = try execute(f, 0, 0xc3000000, &step, maps);
+        const r = try maps.classify(sample);
+        try require(r.root.complete() and r.root.kind == .acpi_memory_nvs and r.interrupt.pages == 256);
+        try require(r.interrupt.covered == (if (f == .map_gap) @as(u16, 255) else 256));
+        try require(r.interrupt.types == (if (f == .map_mixed) @as(u16, 0x480) else 0x400));
+        const text = try terminal.describe(r, 1, &line);
+        try require(std.mem.indexOf(u8, text, "123000") == null and std.mem.indexOf(u8, text, "45600") == null);
+        try require(std.mem.endsWith(u8, text, "No grant. Loader stopped."));
+        if (f == .map_mixed) try require(std.mem.indexOf(u8, text, "D=8000000000000000") != null);
+        if (f == .map_gap) try require(std.mem.indexOf(u8, text, "I 255/256") != null);
+    }
+    for ([_]Fault{ .map_change, .map_resize, .map_last, .map_overlap, .absent_root, .none }, [_]anyerror{ error.DescriptorDrift, error.DescriptorDrift, error.DescriptorDrift, error.AmbiguousMap, error.InvalidAddress, error.UnexpectedProfile }) |f, expected| {
+        maps.count = 0;
+        const sample = try execute(f, 0, if (f == .none) 0x41000000 else 0xc3000000, &step, maps);
+        if (maps.classify(sample)) |_| return error.MissedFault else |err| if (err != expected) return err;
+    }
+    for (1..4) |i| {
+        for ([_]Fault{ .map_error, .map_stride, .map_length }) |f| {
+            maps.count = 0;
+            const expected: anyerror = if (f == .map_error) error.MapUnavailable else error.BadMap;
+            if (execute(f, i, 0xc3000000, &step, maps)) |_| return error.MissedFault else |err| if (err != expected) return err;
+            try require(map_calls == i and samples == (if (i == 3) @as(usize, 30) else 0));
+        }
+    }
+    for ([_]Fault{ .map_unit, .map_register, .release, .image, .control, .allocation }, [_]anyerror{ error.PlatformChanged, error.UnitChanged, error.ReleaseFailed, error.ProviderDrift, error.WrongValue, error.OutOfResources }, [_]usize{ 0, 0, 0, 72, 1, 0 }) |f, expected, index| {
+        maps.count = 0;
+        if (execute(f, index, 0xc3000000, &step, maps)) |_| return error.MissedFault else |err| if (err != expected) return err;
+    }
 }
