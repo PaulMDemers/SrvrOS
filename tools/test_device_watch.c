@@ -51,6 +51,13 @@ static void fault_latch(void) {
 
 int main(void) {
     fault_latch();
+    struct fixture stop={.confirm=true};
+    start(&stop);
+    assert(device_watch_progress(&stop.watch) && device_watch_stop(&stop.watch));
+    assert(device_watch_state(&stop.watch)==WATCH_STOPPING && !stop.calls);
+    assert(!device_watch_stop(&stop.watch) && !device_watch_progress(&stop.watch));
+    assert(!device_watch_close(&stop.watch) && device_watch_poll(&stop.watch,11)==WATCH_BLOCKED);
+    assert(stop.calls==1 && !device_watch_stop(&stop.watch));
     struct fixture f={0};
     struct device_watch *w=&f.watch;
     assert(!device_watch_start(w,target,0,1,2,trip,&f) && !device_watch_start(w,target,1,0,2,trip,&f));

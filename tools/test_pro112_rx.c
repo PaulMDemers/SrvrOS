@@ -60,9 +60,34 @@ uint32_t ioapic_test_read(uint8_t reg) { return lines[reg]; }
 void ioapic_test_write(uint8_t reg,uint32_t value) { (void)reg;(void)value;assert(0); }
 static unsigned read_card(unsigned off) { return pci_read_config32(devices,off); }
 #include "test_pro112_cutoff.inc"
+/* Deterministic AP steps. The separate Q35 test exercises actual CPUs. */
+static struct pro112_cpu_watch watch;
+static unsigned fault;
+static bool arm(struct pro112_supervisor *s,struct watch_target t) {
+    assert(s==&supervisor && !s->key.generation && !(read_card(4)&4));
+    assert(t.generation==rx.domain.generation && t.domain==1 && t.requester==0x200);
+    struct watch_target bad=t;
+    bad.vector=97;
+    assert(!pro112_watch_start(s,bad,10,5,12));
+    if (CASE("live-watch-stale")) ++t.generation;
+    assert(pro112_watch_start(s,t,10,5,12));
+    if (CASE("live-watch-early")) __atomic_store_n(&fault,1,__ATOMIC_RELEASE);
+    return true;
+}
+static bool finish_watch(struct pro112_supervisor *s) {
+    assert(s==&supervisor && drains==1 && !unmaps && !(read_card(4)&4));
+    assert(device_watch_state(&watch.state)==WATCH_CLOSING);
+    if (!CASE("live-watch-lost")) assert(device_watch_poll(&watch.state,12)==WATCH_DONE);
+    return true; /* No invented success if the acknowledgement never came. */
+}
 static void stop_wifi(void) {
-    assert(dma_cutoff_trip(&supervisor.key));
-    assert(supervisor.key.fenced && supervisor.key.blocked);
+    assert(dma_cutoff_trip(&supervisor.key)==!CASE("live-watch-nopci"));
+    if (supervisor.watch) {
+        assert(!bells && !supervisor.key.blocked && device_watch_state(&watch.state)==WATCH_STOPPING);
+        assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED);
+        assert(supervisor.key.fenced==!CASE("live-watch-nopci"));
+        assert(!!(read_card(4)&4)==CASE("live-watch-nopci"));
+    } else assert(supervisor.key.fenced && supervisor.key.blocked);
     assert(lines[0x34]==(0xa029|REMOTE_IRR));
 }
 static bool listen(void) { return true; }
@@ -156,7 +181,7 @@ static void config(void) {
     assert(pci_claim_open(&claim,pair,2));
     ioapic=lines;max_redirection_entry=23;
     live=!strncmp(test,"live",4);
-    stop_at_irq=CASE("live-trip");
+    stop_at_irq=CASE("live-trip") || CASE("live-watch-trip") || CASE("live-watch-nopci");
     lines[0x34]=live ? 0xa029 : 0x10000;
     if (CASE("live-edge")) lines[0x34]&=~IOAPIC_REDIR_TRIGGER_LEVEL;
     if (CASE("live-high")) lines[0x35]=1u<<24;
@@ -167,6 +192,12 @@ static void config(void) {
     assert(!ioapic_hold_join(&second,&copy,18,0));
     struct dma_provider io={&layout,guard,guard,map,sync_mapping,start,drain,unmap,detach,NULL};
     setup_supervisor();
+    if (!strncmp(test,"live-watch",10)) {
+        watch.arm=arm;
+        watch.finish=finish_watch;
+        watch.state.failure=&fault;
+        supervisor.watch=&watch;
+    }
     if ((live && !CASE("live-missing")) || CASE("masked-token")) {
         peer_token=irq_handler_register_observed(CASE("live-line")?10:9,peer_irq,
             CASE("live-unobserved")?NULL:peer_done,CASE("live-context")?(void *)&rx:&owner);
@@ -227,7 +258,7 @@ int main(int argc,char **argv) {
         assert(ioapic_hold_release(&owner) && ioapic_hold_gsi(&owner,18,0x10000,0));
     bool admitted=pro112_rx_admit(&ops);
     assert(!pro112_rx_admit(&ops));
-    if ((live && !CASE("live") && !stop_at_irq && !CASE("live-drift")) ||
+    if ((live && !supervisor.watch && !CASE("live") && !stop_at_irq && !CASE("live-drift")) ||
         CASE("masked-token") || CASE("stale-hold")) {
         assert(!admitted && !mapped && !starts && !rx.attempted && !rx.input.generation);
         assert(pci_claim_state(&claim)==PCI_QUARANTINED && !(read_card(4)&4));
@@ -248,7 +279,7 @@ int main(int argc,char **argv) {
     if (CASE("wrong-revision") || CASE("address") || CASE("high") || CASE("length") || CASE("drift-start") || CASE("lost-start") ||
         CASE("no-pci-start") || CASE("no-unit-start") || CASE("busy-start") ||
         CASE("token-start") || CASE("queue-drift-start") || CASE("domain-start") ||
-        CASE("wrong-source") || CASE("shifted-heap")) {
+        CASE("live-watch-early") || CASE("live-watch-stale") || CASE("wrong-source") || CASE("shifted-heap")) {
         assert(!result.mastered && !result.published && regs[0x224/4]==0x8000 && !(read_card(4)&4));
         assert(pci_claim_state(&claim)==PCI_QUARANTINED);
         assert(!unmaps && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==(mapped?129:0));
@@ -284,9 +315,24 @@ int main(int argc,char **argv) {
             assert(peer_completions==2 && lines[0x34]==0xa029 && !ioapic_mask_gsi(18,true));
             return 0;
         }
-        if (CASE("live-drift")) {
+        if (CASE("live-watch-timeout") || CASE("live-watch-trap")) {
+            if (CASE("live-watch-trap")) __atomic_store_n(&fault,1,__ATOMIC_RELEASE);
+            else assert(device_watch_poll(&watch.state,15)==WATCH_BLOCKED);
+            assert(!pro112_rx_check(&ops) && supervisor.key.fenced && !supervisor.key.blocked);
+            assert(bells==(unsigned)CASE("live-watch-timeout") && !irq_handler_remove(peer_token));
+            assert(!pro112_rx_release_input(&rx) && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
+            lines[0x34]|=REMOTE_IRR;
+            deliver_peer();
+            assert(peer_completions==2);
+            return 0;
+        }
+        if (CASE("live-drift") || CASE("live-watch-drift")) {
             lines[0x35]^=1u<<24;
             assert(!pro112_rx_check(&ops));
+            if (supervisor.watch) {
+                assert(!bells && device_watch_state(&watch.state)==WATCH_STOPPING);
+                assert(device_watch_poll(&watch.state,11)==WATCH_BLOCKED && bells==1);
+            }
             lines[0x35]=0;
             assert(!ioapic_hold_check(&owner) && !irq_handler_remove(peer_token));
         } else lines[0x34]|=REMOTE_IRR;
@@ -309,10 +355,11 @@ int main(int argc,char **argv) {
     uint8_t first,last,unused;
     bool ok=test_sta_close(&first,&last,&unused);
     assert(!(heap[0x10000] || heap[0x10fff]));
-    if (CASE("masked") || CASE("live")) {
+    if (CASE("masked") || CASE("live") || CASE("live-watch")) {
+        if (supervisor.watch) assert(rx.watch_closed && !bells && device_watch_state(&watch.state)==WATCH_DONE);
         assert(ok && first==31 && last==19 && !unused && result.fenced && result.filter_restored);
         assert(rx.retired && unmaps==2 && !pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
-        if (CASE("live")) {
+        if (live) {
             assert(!pro112_rx_release_input(&rx));
             deliver_peer();
             assert(peer_completions==2 && !irq_handler_remove(peer_token));
@@ -331,6 +378,10 @@ int main(int argc,char **argv) {
         assert(pci_claim_state(&claim)==PCI_QUARANTINED && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         assert(!first && !last && !unused && unmaps==(unsigned)CASE("lost-unmap"));
         assert(read_card(4)==0x08100402 && supervisor.key.attempted && supervisor.key.fenced);
+        if (CASE("live-watch-lost")) {
+            assert(!bells && !unmaps && !irq_handler_remove(peer_token) && !rx.retired);
+            assert(device_watch_state(&watch.state)==WATCH_CLOSING);
+        }
         if (CASE("stop-drift") || CASE("stop-trip"))
             assert(supervisor.key.blocked && !result.stopped && !result.rx_error &&
                    result.stopped_reader==0x10008020 && bells==1 && !drains);

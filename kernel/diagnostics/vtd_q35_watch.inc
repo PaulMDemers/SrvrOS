@@ -15,7 +15,7 @@ static uint64_t ap_generation;
 static const volatile uint64_t *payload;
 static bool silent,lost_reply,clean,inject_fault;
 static unsigned online,begin,tightened,finished,submissions;
-static bool trap_live,trap_tail;
+static bool trap_live,trap_tail,explicit_stop;
 static unsigned write_pending;
 
 /* Q35 virtual TSC units, read solely on CPU1. Never touches CPU0's
@@ -72,7 +72,9 @@ static void watch_cpu(void *ctx) {
         bool transition=!fast && __atomic_load_n(&begin,__ATOMIC_ACQUIRE);
         state=device_watch_poll(&watch,ticks());
         if (transition && state==WATCH_LIVE) {
-            watch.gap=30000000;
+            /* For the explicit stop the normal deadline falls after
+             * EDU completes, so a timeout cannot pass the write test. */
+            if (!explicit_stop) watch.gap=30000000;
             fast=true;
             __atomic_store_n(&tightened,1,__ATOMIC_RELEASE);
         }
@@ -135,9 +137,10 @@ static void prepare_watch(void) {
     clean=scenario("srvros.vtd-test=watch-clean");
     lost_reply=scenario("srvros.vtd-test=watch-lost") || scenario("srvros.vtd-test=watch-msi-lost");
     inject_fault=scenario("srvros.vtd-test=watch-fault");
+    explicit_stop=scenario("srvros.vtd-test=watch-msi-stop");
     trap_live=scenario("srvros.vtd-test=watch-trap-live");
     trap_tail=scenario("srvros.vtd-test=watch-trap-tail");
-    CHECK(silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
+    CHECK(explicit_stop || silent || clean || lost_reply || inject_fault || trap_live || trap_tail || r->cpu_count==1 ||
           scenario("srvros.vtd-test=watch-late") || scenario("srvros.vtd-test=watch-msi"));
     CHECK(pmm_frames_have_tag(root,PAGES,PMM_FRAME_DMA_PINNED) && equal(before));
     payload=pmm_phys_to_virt(ranges[1].mapping.physical);
@@ -242,7 +245,7 @@ static void pending_msi(bool deliver) {
         CHECK(msi_live(&dev->route) && dev->served==1);
         dev->bar[0x60/4]=1;
     } else {
-        CHECK(pci_claim_state(&dev->claim)==PCI_ATTACHED && !msi_live(&dev->route));
+        CHECK(pci_claim_state(&dev->claim)==(explicit_stop?PCI_QUARANTINED:PCI_ATTACHED) && !msi_live(&dev->route));
         CHECK(lapic_vector_snapshot(targets[0].vector,&irq) && irq.bits==2);
     }
     for (unsigned i=0;i<1000000;i++) {
@@ -268,6 +271,11 @@ static bool watched_write(volatile uint64_t *bar) {
     if (!polled(dev)) pending_msi(false);
     CHECK(device_watch_state(&watch)==WATCH_LIVE);
     bar[0x98/8]=3;
+    if (explicit_stop) {
+        CHECK(dma_domain_quarantine(&dev->domain));
+        CHECK(device_watch_state(&watch)!=WATCH_LIVE);
+        console_write("vtd-guest: CPU0 requested stop during pending write\n");
+    }
     if (silent) {
         __asm__ volatile("1: hlt; .global watched_cpu0_halted; watched_cpu0_halted: jmp 1b":::"memory");
         __builtin_unreachable();

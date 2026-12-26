@@ -1,7 +1,20 @@
 #pragma once
 #include <srvros/vtd_queue.h>
+#include <srvros/device_watch.h>
 #include "bcm4360_sta.h"
 #include "../src/arch/x86_64/ioapic.h"
+
+struct pro112_supervisor;
+/* Optional reserved AP. arm publishes the target to the AP and waits
+ * for its preflight. finish waits for the AP's closure acknowledgement.
+ * Both waits must be bounded with IRQs masked. No STA pointers on CPU1.
+ * All queue callbacks and their clock belong exclusively to CPU1 from
+ * handoff onward, including after an incomplete acknowledgement. */
+struct pro112_cpu_watch {
+    struct device_watch state;
+    bool (*arm)(struct pro112_supervisor *,struct watch_target);
+    bool (*finish)(struct pro112_supervisor *);
+};
 
 /* Kept by the platform, never in STA memory or device-visible pages.
  * Pre-reserve a fresh queue job and a separately guarded PCI route.
@@ -10,6 +23,7 @@ struct pro112_supervisor {
     /* Zero on the masked path. Live delivery belongs to the observed
      * SMBus peer. Its handler context is the original GSI 18 hold. */
     uint64_t peer_token;
+    struct pro112_cpu_watch *watch;
     struct dma_cutoff key;
     const struct pci_device *card,*port;
     struct vtd_ticket ticket;
@@ -30,6 +44,8 @@ struct pro112_supervisor {
 struct pro112_rx {
     struct sta_batch batch;
     struct pro112_supervisor *supervisor;
+    struct pro112_cpu_watch *watch;
+    bool watching,watch_closed;
     struct dma_provider platform;
     struct dma_domain domain;
     struct dma_buffer ring,data;
@@ -46,6 +62,9 @@ struct pro112_rx {
     uint32_t base;
     bool admitted,attempted,master,switching,posted,retired;
 };
+/* Supervisor CPU only, after the platform publishes the mappings. */
+bool pro112_watch_start(struct pro112_supervisor *,struct watch_target,uint64_t now,
+                        uint64_t gap,uint64_t limit);
 bool pro112_rx_admit(const struct sta_bus *);
 bool pro112_rx_check(const struct sta_bus *);
 bool pro112_rx_revision(const struct sta_revision *);

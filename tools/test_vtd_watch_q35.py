@@ -14,7 +14,7 @@ from vtd_q35_trace import addresses, descriptors, enable, msi, pci, reg
 
 
 CASES = ("silent", "late", "lost", "clean", "missing", "fault", "trap-live", "trap-tail",
-         "msi", "msi-lost", "msi-silent")
+         "msi", "msi-stop", "msi-lost", "msi-silent")
 
 
 def observe_stall(process, folder, kernel):
@@ -102,6 +102,8 @@ def verify(case, log, ap, trace):
                 replies.append("CPU1 terminal")
                 require("vtd-guest: result=" not in log, "unexpected BSP result")
             else:
+                if case == "msi-stop":
+                    markers.append("CPU0 requested stop during pending write")
                 if watched_msi:
                     markers.append("pending MSI acknowledged without target callback, vector retained")
                 markers.append("late CPU0 quarantined, both pages pinned, peer DMA and MSI verified")

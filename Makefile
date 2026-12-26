@@ -8341,14 +8341,15 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # Private receive transport. Compile the freestanding object, but never
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
-PRO112_RX_CASES := masked live live-trip live-drift live-stale live-line live-context live-unobserved live-missing \
+PRO112_RX_CASES := masked live live-watch live-watch-trip live-watch-drift live-watch-lost live-watch-stale \
+                   live-watch-early live-watch-timeout live-watch-trap live-watch-nopci live-trip live-drift live-stale live-line live-context live-unobserved live-missing \
                    live-pending live-edge live-high live-vector masked-token shifted-heap stale-hold poll-loss wrong-revision wrong-gsi wrong-board wrong-bar wrong-port \
                    msi intx rebind address high length drift-start lost-start wrong-source drift drift-drain lost-drain lost-unmap stuck bad-count \
                    supervisor pci-only vtd-only both-lost no-reply lost-confirm lost-publish stale-line changed-card changed-command \
                    no-pci-start no-unit-start busy-start token-start queue-drift-start domain-start \
                    changed-bridge changed-board lost-lease table-drift wrong-context wrong-domain queue-busy \
                    stop-drift stop-trip stale-claim stale-domain
-PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c $(VTD_LEGACY)
+PRO112_RX_SRC := tools/test_pro112_rx.c tools/test_pro112_rx_sta.c kernel/src/irq_handlers.c kernel/src/device_watch.c kernel/diagnostics/pro112_rx.c kernel/src/dma.c $(VTD_LEGACY)
 build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@

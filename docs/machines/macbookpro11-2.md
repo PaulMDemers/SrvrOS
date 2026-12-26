@@ -20,7 +20,7 @@ Separately bind the Pro receive transport to the original GSI 18 owner
 and verify peer delivery in the host model. Refuse stale bindings and
 unconfirmed stop, retain pages and routes, and make no Mac boot changes.
 
-The three MSI cases of `make test-vtd-watch-q35` prime the watched
+The four MSI cases of `make test-vtd-watch-q35` prime the watched
 requester and the peer, then queue another target MSI with CPU0
 interrupts disabled. CPU1 clears the matching context and IRTE Present
 bits. QEMU traces a single context, IOTLB, interrupt cache and wait
@@ -38,8 +38,28 @@ IRQ 9 and vector 41 are fixture values. Wi-Fi never enables INTx, masks
 the input or acknowledges the peer. An independent stop during the
 peer's handler retained both receive tickets and all 129 pages while
 the peer completed again. Normal retirement waited for the peer and
-left it able to handle a third delivery. All 64 receive cases passed.
-The physical SMBus handler and live GSI assignment remain unverified.
+left it able to handle a third delivery.
+
+The optional Pro CPU watch hands a fenced, translated RX batch to the
+supervisor before granting bus mastering. CPU0 retains PCI authority.
+A detected route change or local quarantine requests a stop through
+the watch. CPU1 remains the only invalidation writer. In Q35 the
+explicit request stopped the pending write with the normal timeout
+set beyond EDU's transfer delay. In the host model, separate supervisor
+steps covered a stale domain, a trap, expiry, route drift, missing
+closure and a stop from inside peer service with PCI access denied.
+All 73 receive cases and all 12 watch guest cases passed. ASan and
+UBSan also passed for the receive, watched MSI and VT-d queue tests.
+The Air BCM4360 suite, 356 Pro Python tests and eight single-CPU Q35
+regressions passed, including both disk checks after TCO shutdown.
+
+**Native status.** The AP handoff is a platform interface exercised
+by the host model. The MSI guests use two CPUs and emulated EDU devices. Neither
+test assigns the Mac's card. The physical SMBus handler, live vector,
+firmware release and remapper ownership still need evidence. No install,
+boot, SMC write or BCM4360 DMA occurred. Next validate an actual
+shared level interrupt across a supervised stop in a disposable guest,
+including pending delivery and EOI. Keep Wi-Fi INTx disabled on the Pro.
 
 ### Independent CPU supervision · 26 December 2026
 

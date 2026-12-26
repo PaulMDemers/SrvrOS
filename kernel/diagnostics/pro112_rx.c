@@ -14,6 +14,22 @@ static bool block_source(void *ctx,uint16_t id) {
     return id==SOURCE && s->job.target.source==id && !s->job.target.vector &&
         vtd_queue_block(&s->ticket,&s->job,&s->io,&s->block);
 }
+static bool block_from_watch(void *ctx) {
+    struct pro112_supervisor *s=ctx;
+    return s->watch && device_watch_state(&s->watch->state)==WATCH_TRIPPING &&
+        s->watch->state.target.domain==s->job.target.domain && block_source(s,SOURCE);
+}
+
+bool pro112_watch_start(struct pro112_supervisor *s,struct watch_target t,uint64_t now,
+                        uint64_t gap,uint64_t limit) {
+    return s && s->watch && t.generation && t.requester==SOURCE && !t.vector &&
+        !t.interrupt_index && s->job.target.source==SOURCE && s->job.target.domain==t.domain &&
+        !s->job.target.vector && !s->job.target.interrupt_index &&
+        device_watch_state(&s->watch->state)==WATCH_OFF &&
+        vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block) &&
+        device_watch_start(&s->watch->state,t,now,gap,limit,block_from_watch,s);
+}
+
 /* The independent PCI lease covers both ends of RP03. Check the route
  * and card without relying on the STA heap, window selectors or IRQ owner. */
 static bool config_path(const struct pci_device *c,const struct pci_device *b) {
@@ -54,13 +70,18 @@ static bool profile(const struct pro112_rx *p) {
         pci_read_config32(c,0x80)==0x18001000 && pci_read_config32(b,0x80)==0x9005;
 }
 
+static bool supervised(const struct pro112_rx *p) {
+    return p->watch==p->supervisor->watch &&
+        (!p->watching || device_watch_state(&p->watch->state)==(p->watch_closed?WATCH_DONE:WATCH_LIVE));
+}
+
 static bool guard(void *ctx,uint16_t id) {
     struct pro112_rx *p=ctx;
     const struct dma_cutoff *key=&p->supervisor->key;
-    return id==SOURCE && !key->attempted && (!key->generation || key->generation==p->domain.generation) &&
+    return id==SOURCE && supervised(p) && !key->attempted && (!key->generation || key->generation==p->domain.generation) &&
         ioapic_hold_check(p->owner) && ioapic_hold_check(&p->input) &&
         profile(p) && p->platform.guard(p->platform.ctx,id) &&
-        !key->attempted && profile(p) &&
+        supervised(p) && !key->attempted && profile(p) &&
         ioapic_hold_check(&p->input) && ioapic_hold_check(p->owner);
 }
 
@@ -101,9 +122,12 @@ static bool idle(const struct pro112_rx *p) {
 static bool start(void *ctx) {
     struct pro112_rx *p=ctx;
     struct pro112_supervisor *s=p->supervisor;
-    return p->platform.start(p->platform.ctx) && guard(p,SOURCE) &&
-        s->job.target.source==SOURCE && !s->job.target.vector && config_owned(s,SOURCE) &&
-        vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block) &&
+    if (p->watch) {
+        if (!p->watching) return false;
+    } else if (!p->platform.start(p->platform.ctx)) return false;
+    return guard(p,SOURCE) && s->job.target.source==SOURCE && !s->job.target.vector &&
+        config_owned(s,SOURCE) && (p->watch ||
+            vtd_queue_block_ready(&s->ticket,&s->job,&s->io,&s->block)) &&
         guard(p,SOURCE) && idle(p) && change_master(p,true);
 }
 static bool drain(void *ctx) {
@@ -116,12 +140,33 @@ static bool drain(void *ctx) {
     return dma_complete(&p->domain,p->data_ticket) && dma_complete(&p->domain,p->ring_ticket);
 }
 
+/* Prepare the live, fenced translation before handing it to CPU1.
+ * Never fall back to CPU0 queue writes if the handshake fails. */
+static bool handoff(struct pro112_rx *p) {
+    struct pro112_supervisor *s=p->supervisor;
+    if (!guard(p,SOURCE) || !p->platform.start(p->platform.ctx) || !guard(p,SOURCE)) return false;
+    struct watch_target t={p->domain.generation,SOURCE,s->job.target.domain,0,0};
+    if (!p->watch->arm || !p->watch->arm(s,t)) return false;
+    p->watching=true;
+    struct device_watch *w=&p->watch->state;
+    const struct dma_cutoff_ops emergency={s,NULL,config_owned};
+    return device_watch_state(w)==WATCH_LIVE && w->target.domain==t.domain &&
+        w->ctx==s && w->block==block_from_watch && dma_watch_bind(&p->domain,w) &&
+        dma_cutoff_arm(&p->domain,&s->key,p->card,&emergency);
+}
+
 static bool transition(struct pro112_rx *p,bool enable) {
 #ifndef SRVROS_DMA_HOST_TEST
     uint64_t flags;
     __asm__ volatile("pushfq;popq %0;cli":"=r"(flags)::"memory");
 #endif
-    bool ok=enable ? dma_domain_start(&p->domain) : dma_domain_drain(&p->domain);
+    bool ok=enable ? ((!p->watch || handoff(p)) && dma_domain_start(&p->domain)) :
+                     dma_domain_drain(&p->domain);
+    if (ok && !enable && p->watch) {
+        ok=dma_watch_close(&p->domain) && p->watch->finish && p->watch->finish(p->supervisor) &&
+           device_watch_state(&p->watch->state)==WATCH_DONE;
+        p->watch_closed=ok;
+    }
 #ifndef SRVROS_DMA_HOST_TEST
     if (flags&(1u<<9)) __asm__ volatile("sti":::"memory");
 #endif
@@ -143,7 +188,9 @@ static bool publish(void *ctx,const struct dma_request *r) {
         !dma_domain_seal(&p->domain) || !guard(p,SOURCE) || !idle(p)) return false;
     p->data_ticket=r->ticket;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (!supervised(p)) return false;
     p->regs[0x224/4]=p->base+PAGE;
+    if (!supervised(p)) return false;
     unsigned tail=p->regs[0x224/4];
     p->posted=tail==p->base+PAGE || tail==((p->base+PAGE)&0xffff);
     return p->posted;
@@ -181,7 +228,7 @@ static bool post(void *ctx,const struct sta_bus *bus,const struct sta_result *r,
         out[0]=0; out[1]=SLOT; out[2]=DATA+i*SLOT; out[3]=HIGH;
     }
     const struct dma_cutoff_ops emergency={p->supervisor,block_source,config_owned};
-    if (!dma_cutoff_arm(&p->domain,&p->supervisor->key,p->card,&emergency) ||
+    if ((!p->watch && !dma_cutoff_arm(&p->domain,&p->supervisor->key,p->card,&emergency)) ||
         !dma_sync_for_device(&p->domain,&p->ring) || !dma_sync_for_device(&p->domain,&p->data) ||
         !transition(p,true) ||
         !dma_submit(&p->domain,&p->ring,0,PAGE,DMA_TO_DEVICE,reserve_ring,p) ||
@@ -260,6 +307,8 @@ bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci
                     const struct pci_device *port,const struct ioapic_hold *owner,const struct dma_provider *io,
                     struct pro112_supervisor *s) {
     struct vtd_batch batch;
+    if (s && s->watch && (!s->watch->arm || !s->watch->finish ||
+        device_watch_state(&s->watch->state)!=WATCH_OFF)) return false;
     if (!s || s->card || s->port || s->ticket.attempts || s->ticket.polls || s->ticket.last ||
         s->key.generation || s->key.attempted || s->ticket.self || s->ticket.state!=VTD_UNUSED ||
         !s->config_ctx || !s->config_owned || !s->block.arena || !s->block.publish ||
@@ -271,6 +320,7 @@ bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci
         !pci_claim_pair(claim,card,port) || pci_claim_state(claim)!=PCI_CLAIMED) return false;
     s->card=card; s->port=port;
     p->supervisor=s;
+    p->watch=s->watch;
     p->claim_epoch=claim->generation;
     p->input_epoch=owner->generation;
     p->claim=claim; p->card=card; p->port=port; p->owner=owner; p->platform=*io;

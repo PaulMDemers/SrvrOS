@@ -40,10 +40,10 @@ enum watch_state device_watch_poll(struct device_watch *w,uint64_t now) {
     enum watch_state state=mail&STATE_MASK;
     if (mail && w->self!=w) return WATCH_OFF;
     if (mail && device_watch_failed(w)) return device_watch_state(w);
-    if (state!=WATCH_LIVE && state!=WATCH_CLOSING) return state;
+    if (state!=WATCH_LIVE && state!=WATCH_CLOSING && state!=WATCH_STOPPING) return state;
     /* A late pulse cannot resurrect the operation. Only this supervisor
      * can write a terminal state. An in-flight producer CAS loses to it. */
-    if (now<w->last || now-w->advanced>=w->gap || now-w->start>=w->limit) {
+    if (state==WATCH_STOPPING || now<w->last || now-w->advanced>=w->gap || now-w->start>=w->limit) {
         __atomic_exchange_n(&w->mailbox,WATCH_TRIPPING,__ATOMIC_ACQ_REL);
         state=w->block(w->ctx) ? WATCH_BLOCKED : WATCH_UNCERTAIN;
         __atomic_store_n(&w->mailbox,state,__ATOMIC_RELEASE);

@@ -66,6 +66,23 @@ mastering. A watched domain rejects a second invalidation callback, even
 when the AP stopped halfway through a batch. An unresponsive CPU that
 does not enter its trap handler cannot report failure through this flag.
 
+CPU0 can also request a terminal stop by quarantining the domain.
+The supervisor alone executes the VT-d job. A watched MSI must match
+the reserved PCI requester, domain, vector and interrupt index. The
+emergency batch clears both Present bits and invalidates the context,
+IOTLB and interrupt entry cache. A vector already in the local APIC can
+still arrive. The dispatcher checks ownership before and after service,
+acknowledges a stale delivery and retains the vector and claim. The
+emergency ticket cannot authorize normal MSI retirement.
+
+For shared PCI inputs, a passive participant can join an existing
+I/O APIC hold. On a live route the CPU0 dispatcher pins the original
+owner's observed handler on the line selected by its vector. The owner
+and handler remain pinned until the participant leaves. Pending delivery,
+remote IRR, active dispatch and unfinished completion prevent release.
+The [Pro receive transport](../kernel/diagnostics/pro112_rx.c) uses
+this for GSI 18 while Wi-Fi's own INTx and MSI stay disabled.
+
 The `int 0x80` ABI and common structures live in `shared/include/`. Version/size
 headers permit bounded copy-back for structured results. Changes to those
 structures must update both kernel and userspace and preserve truncation tests.

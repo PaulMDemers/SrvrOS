@@ -83,6 +83,7 @@ static bool guard(const struct domain *d) {
 
 static bool quarantine(struct domain *d) {
     uint64_t flags=save_irqs();
+    if (d->watch) device_watch_stop(d->watch);
     pci_claim_quarantine(d->claim);
     d->state=DMA_QUARANTINED;
     restore_irqs(flags);

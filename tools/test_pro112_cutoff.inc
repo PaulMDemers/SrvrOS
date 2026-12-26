@@ -14,11 +14,12 @@ static bool permission(void *ctx,uint16_t id) {
     assert(pci_claim_state(&claim)==PCI_QUARANTINED);
     ++leases;
     if (CASE("stale-claim")) ++claim.generation;
-    return !CASE("both-lost") && !CASE("vtd-only") && !CASE("no-reply") &&
+    return !CASE("live-watch-nopci") && !CASE("both-lost") && !CASE("vtd-only") && !CASE("no-reply") &&
            !CASE("lost-confirm") && !(CASE("lost-lease") && leases==2);
 }
 static uint64_t independent(void *ctx) {
     assert(ctx==&supervisor);
+    if (supervisor.watch) return ++clock_tick;
     if (!supervisor.key.attempted) {
         assert(read_card(4)==0x08100402 && !bells && !publications);
         return CASE("no-unit-start") ? 0 : ++clock_tick;

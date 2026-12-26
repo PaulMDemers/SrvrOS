@@ -126,7 +126,8 @@ void __wrap_pci_init(void) {
 #endif
     if (cutoff) {
 #ifdef SRVROS_VTD_WATCH
-        if (!scenario("srvros.vtd-test=watch-msi") && !scenario("srvros.vtd-test=watch-msi-lost") &&
+        if (!scenario("srvros.vtd-test=watch-msi") && !scenario("srvros.vtd-test=watch-msi-stop") &&
+            !scenario("srvros.vtd-test=watch-msi-lost") &&
             !scenario("srvros.vtd-test=watch-msi-silent"))
 #endif
             targets[0].vector=0;
