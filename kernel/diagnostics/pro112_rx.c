@@ -155,18 +155,31 @@ static bool handoff(struct pro112_rx *p) {
         dma_cutoff_arm(&p->domain,&s->key,p->card,&emergency);
 }
 
+static bool close_supervised(struct pro112_rx *p) {
+    struct pro112_cpu_watch *w=p->watch;
+    struct dma_cutoff *stop=&p->supervisor->key;
+    enum dma_recovery_result status=dma_recovery_begin(stop,w->clock,w->deadline,w->polls);
+    while (status==DMA_RECOVERY_WAIT) {
+        /* drain verifies the stopped reader and returns both tickets.
+         * Do not hold the Command transition lock while waiting for CPU1. */
+        status=dma_recovery_poll(stop,true);
+        if (status==DMA_RECOVERY_WAIT) {
+            if (w->wait_step && !w->wait_step(p->supervisor)) return false;
+            __asm__ volatile("pause":::"memory");
+        }
+    }
+    p->watch_closed=status==DMA_RECOVERY_DRAINED && device_watch_state(&w->state)==WATCH_DONE;
+    return p->watch_closed;
+}
+
 static bool transition(struct pro112_rx *p,bool enable) {
+    if (!enable && p->watch) return close_supervised(p);
 #ifndef SRVROS_DMA_HOST_TEST
     uint64_t flags;
     __asm__ volatile("pushfq;popq %0;cli":"=r"(flags)::"memory");
 #endif
     bool ok=enable ? ((!p->watch || handoff(p)) && dma_domain_start(&p->domain)) :
                      dma_domain_drain(&p->domain);
-    if (ok && !enable && p->watch) {
-        ok=dma_watch_close(&p->domain) && p->watch->finish && p->watch->finish(p->supervisor) &&
-           device_watch_state(&p->watch->state)==WATCH_DONE;
-        p->watch_closed=ok;
-    }
 #ifndef SRVROS_DMA_HOST_TEST
     if (flags&(1u<<9)) __asm__ volatile("sti":::"memory");
 #endif
@@ -307,7 +320,7 @@ bool pro112_rx_bind(struct pro112_rx *p,struct pci_claim *claim,const struct pci
                     const struct pci_device *port,const struct ioapic_hold *owner,const struct dma_provider *io,
                     struct pro112_supervisor *s) {
     struct vtd_batch batch;
-    if (s && s->watch && (!s->watch->arm || !s->watch->finish ||
+    if (s && s->watch && (!s->watch->arm || !s->watch->clock || !s->watch->deadline || !s->watch->polls ||
         device_watch_state(&s->watch->state)!=WATCH_OFF)) return false;
     if (!s || s->card || s->port || s->ticket.attempts || s->ticket.polls || s->ticket.last ||
         s->key.generation || s->key.attempted || s->ticket.self || s->ticket.state!=VTD_UNUSED ||

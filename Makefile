@@ -8344,7 +8344,8 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # Private receive transport. Compile the freestanding object, but never
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
-PRO112_RX_CASES := masked live live-watch live-watch-trip live-watch-drift live-watch-lost live-watch-stale \
+PRO112_RX_CASES := masked live live-watch live-watch-wait live-watch-deadline live-watch-late \
+                   live-watch-trip live-watch-drift live-watch-lost live-watch-stale \
                    live-watch-early live-watch-timeout live-watch-trap live-watch-nopci live-trip live-drift live-stale live-line live-context live-unobserved live-missing \
                    live-pending live-edge live-high live-vector masked-token shifted-heap stale-hold poll-loss wrong-revision wrong-gsi wrong-board wrong-bar wrong-port \
                    msi intx rebind address high length drift-start lost-start wrong-source drift drift-drain lost-drain lost-unmap stuck bad-count \

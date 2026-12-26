@@ -6,14 +6,19 @@
 
 struct pro112_supervisor;
 /* Optional reserved AP. arm publishes the target to the AP and waits
- * for its preflight. finish waits for the AP's closure acknowledgement.
- * Both waits must be bounded with IRQs masked. No STA pointers on CPU1.
+ * for its preflight with IRQs masked. CPU0 supplies its own absolute
+ * teardown deadline and poll budget. Each optional wait step runs with
+ * the caller's IRQ state restored and must be bounded independently.
+ * No STA pointers on CPU1.
  * All queue callbacks and their clock belong exclusively to CPU1 from
  * handoff onward, including after an incomplete acknowledgement. */
 struct pro112_cpu_watch {
     struct device_watch state;
     bool (*arm)(struct pro112_supervisor *,struct watch_target);
-    bool (*finish)(struct pro112_supervisor *);
+    uint64_t (*clock)(void);
+    uint64_t deadline;
+    unsigned polls;
+    bool (*wait_step)(struct pro112_supervisor *);
 };
 
 /* Kept by the platform, never in STA memory or device-visible pages.

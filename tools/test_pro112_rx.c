@@ -74,9 +74,20 @@ static bool arm(struct pro112_supervisor *s,struct watch_target t) {
     if (CASE("live-watch-early")) __atomic_store_n(&fault,1,__ATOMIC_RELEASE);
     return true;
 }
-static bool finish_watch(struct pro112_supervisor *s) {
+static unsigned waits;
+static uint64_t bsp_time=10;
+static uint64_t bsp_now(void) { return bsp_time; }
+static bool wait_step(struct pro112_supervisor *s) {
     assert(s==&supervisor && drains==1 && !unmaps && !(read_card(4)&4));
     assert(device_watch_state(&watch.state)==WATCH_CLOSING);
+    assert(++waits<watch.polls && !pro112_rx_release_input(&rx));
+    if (CASE("live-watch-wait") || CASE("live-watch-deadline")) {
+        deliver_peer();
+        lines[0x34]|=REMOTE_IRR;
+        assert(!irq_handler_remove(peer_token) && !dma_sync_for_cpu(&rx.domain,&rx.data));
+        if (CASE("live-watch-deadline")) bsp_time=watch.deadline;
+        if (waits==1) return true;
+    }
     if (!CASE("live-watch-lost")) assert(device_watch_poll(&watch.state,12)==WATCH_DONE);
     return true; /* No invented success if the acknowledgement never came. */
 }
@@ -154,6 +165,7 @@ static bool drain(void *ctx) {
     unsigned pending;
     assert(ctx==&layout && !drains++ && (read_card(4)&0xffff)==0x402);
     assert(dma_domain_pending(&rx.domain,&pending) && pending==2);
+    if (CASE("live-watch-late")) bsp_time=watch.deadline;
     if (CASE("drift-drain")) lines[0x35]^=1u<<24;
     return !CASE("lost-drain");
 }
@@ -194,7 +206,10 @@ static void config(void) {
     setup_supervisor();
     if (!strncmp(test,"live-watch",10)) {
         watch.arm=arm;
-        watch.finish=finish_watch;
+        watch.clock=bsp_now;
+        watch.deadline=20;
+        watch.polls=4;
+        watch.wait_step=wait_step;
         watch.state.failure=&fault;
         supervisor.watch=&watch;
     }
@@ -355,20 +370,20 @@ int main(int argc,char **argv) {
     uint8_t first,last,unused;
     bool ok=test_sta_close(&first,&last,&unused);
     assert(!(heap[0x10000] || heap[0x10fff]));
-    if (CASE("masked") || CASE("live") || CASE("live-watch")) {
+    if (CASE("masked") || CASE("live") || CASE("live-watch") || CASE("live-watch-wait")) {
         if (supervisor.watch) assert(rx.watch_closed && !bells && device_watch_state(&watch.state)==WATCH_DONE);
         assert(ok && first==31 && last==19 && !unused && result.fenced && result.filter_restored);
         assert(rx.retired && unmaps==2 && !pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
         if (live) {
             assert(!pro112_rx_release_input(&rx));
             deliver_peer();
-            assert(peer_completions==2 && !irq_handler_remove(peer_token));
+            assert(peer_completions==(CASE("live-watch-wait")?4u:2u) && !irq_handler_remove(peer_token));
         }
         assert(pro112_rx_release_input(&rx) && !pro112_rx_release_input(&rx));
         if (live) {
             lines[0x34]|=REMOTE_IRR;
             deliver_peer();
-            assert(peer_completions==3 && irq_handler_remove(peer_token));
+            assert(peer_completions==(CASE("live-watch-wait")?5u:3u) && irq_handler_remove(peer_token));
         }
         assert(!ioapic_mask_gsi(18,true) && ioapic_hold_release(&owner));
         assert(pci_claim_release(&claim));
@@ -378,9 +393,20 @@ int main(int argc,char **argv) {
         assert(pci_claim_state(&claim)==PCI_QUARANTINED && pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==129);
         assert(!first && !last && !unused && unmaps==(unsigned)CASE("lost-unmap"));
         assert(read_card(4)==0x08100402 && supervisor.key.attempted && supervisor.key.fenced);
-        if (CASE("live-watch-lost")) {
+        if (CASE("live-watch-lost") || CASE("live-watch-deadline") || CASE("live-watch-late")) {
             assert(!bells && !unmaps && !irq_handler_remove(peer_token) && !rx.retired);
-            assert(device_watch_state(&watch.state)==WATCH_CLOSING);
+            if (CASE("live-watch-late")) {
+                assert(!waits && device_watch_state(&watch.state)==WATCH_STOPPING);
+                assert(device_watch_poll(&watch.state,13)==WATCH_BLOCKED && bells==1);
+            } else {
+                assert(waits==(CASE("live-watch-lost")?3u:1u));
+                assert(device_watch_state(&watch.state)==WATCH_CLOSING);
+                assert(device_watch_poll(&watch.state,13)==WATCH_DONE);
+            }
+            assert(dma_recovery_poll(&supervisor.key,true)==DMA_RECOVERY_RETAINED);
+            deliver_peer();
+            assert(peer_completions==(CASE("live-watch-deadline")?3u:2u));
+            assert(!pro112_rx_release_input(&rx) && !irq_handler_remove(peer_token));
         }
         if (CASE("stop-drift") || CASE("stop-trip"))
             assert(supervisor.key.blocked && !result.stopped && !result.rx_error &&
