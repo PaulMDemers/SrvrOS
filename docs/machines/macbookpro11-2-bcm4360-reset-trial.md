@@ -3690,6 +3690,54 @@ receive-fixture rings, eight frames and shutdown between query and
 detach remain synthetic. These runs cannot establish the vendor's
 startup order, physical clock responses or safe hardware writes.
 
+### Vendor radio startup in host memory
+
+26 December 2026. The [private startup test](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+links the pinned local STA object to the supervised Pro receive fixture.
+The object itself called the OSL functions. The clock and resource reply
+traces each matched all 966 vendor requests up through `GET_REVINFO`.
+The separate verified EROM capture supplied 76 words for the 87 reads
+redacted from each trace. The three archived detach reads were excluded.
+The driver reached the Ubuntu revision, two bands and 20 valid channels.
+
+The [startup model](../../tools/test_pro112_sta_start.inc) starts with
+zeroed RAM banks after the revision query. It echoes stores within the
+selected bank. This choice does not predict physical reset state,
+indirect register behavior or firmware execution. The owner retains its
+D11 selectors and Command 0x0402. All startup PCI requests stay virtual.
+In particular, request 54 read a synthetic zero at PCI +0x94, request 55
+offered 0x200 there, and requests 76–78 read, offered and reread the same
++0xb4 value. None of these writes is authorized on the Mac.
+
+| D11 +0x1e0 after requesting bit 1 | Clock reads | Startup requests through RX0 +0x224 | Modeled delay including attach |
+| --- | ---: | ---: | ---: |
+| Return bit 17 set | 4 | 13,287 | 33,062 µs |
+| Withhold bit 17 | 4,004 | 17,287 | 73,062 µs |
+
+The vendor continued after both unacknowledged clock polls. Both runs
+requested the same first producer update. Consequently, reaching the
+producer does not establish clock readiness. The comparison binds each
+mode's access order, primary and wrapper windows, widths, values, active
+map count and delay counter via SHA-256. No firmware contents or EROM
+words are included in the repository.
+
+Of ten coherent allocations, four had been freed by the query. At the
+first request the adapter checked six live allocations and four distinct
+empty TX heads. During reset STA issued 18 queue operations. During init
+it issued 29 more. TX0 received its base before enable, TX1–3 after
+enable. STA wrote the RX base pair and control, mapped 256 receive
+buffers of 2,048 bytes and requested a 4,096-byte producer advance.
+The guard checked all 256 descriptors and held that write. The initial
+queue pointer and idle status came from the device model. No prior STA
+store initialized that pointer.
+
+The duplicate final mapping failed descriptor validation. Loss of GSI
+18 before the producer stopped the call before the hold. The separate
+public no-idle case verified that a held producer with zero status still
+fails the pre-DMA gate. All private cases ended in quarantine, including
+the intended stop inside `wlc_init`. The tests establish no completed
+`wlc_up`, teardown, physical DMA, RF activity, association or transfer.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)

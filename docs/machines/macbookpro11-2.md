@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA radio startup · 26 December 2026
+
+Start at `5fd1c5a89` on #681 with main `4812caf8e` reviewed. Matched UI
+`7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the Pro's local
+STA object reach the first receive producer request under supervised
+ownership in host memory? Keep private inputs and outputs external.
+Check attachment, radio startup, packet mappings and the producer hold.
+Stop at the first unsupported access or lost owner. No hardware access,
+native policy change, boot or installation.
+
+At `abf680f85` the [local vendor object](macbookpro11-2-bcm4360-reset-trial.md#vendor-radio-startup-in-host-memory)
+reached its first receive producer request inside `wlc_init`. The
+adapter held the request, checked all 256 mapped descriptors and
+confirmed four empty transmit heads. The new public queue model
+matches the same 18 reset and 29 initialization operations. With
+idle replies withheld, the public receive gate refused DMA.
+
+**Clock finding.** The vendor requested the same producer advance
+even after both clock polls expired in the model. D11 +0x1e0 was
+read 4,004 times with bit 17 withheld and four times with it supplied.
+The first request alone cannot establish radio readiness.
+
+Both reply archives passed 168 private cases each, including 160
+interruptions per archive. The 102 public receive cases and the private
+host harness passed normally and under ASan and UBSan. The vendor
+binary itself was unchanged. The eight archived sessions, 2,889
+mutations, 356 Pro Python tests, private query and Air, Pro owner,
+PCI, DMA, interrupt, isolation and VT-d suites passed. The freestanding
+transport linked separately. The normal kernel has no Pro STA entry.
+
+**Next question.** Can the owner independently require clock readiness
+and queue idle evidence as the vendor returns from `wlc_init` through
+`wlc_up`? Keep the producer held in host memory. The PCI +0x94
+and +0xb4 requests still need native ownership review. No queue was
+published to hardware. The Mac and installed recovery are unchanged.
+
 ### STA access replay · 26 December 2026
 
 Start at `16db0d6de` on #681 with main `360c561a4` reviewed. Matched UI

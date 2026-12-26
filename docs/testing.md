@@ -444,6 +444,36 @@ immediate quarantine at that index. The initial PCI window read belongs
 to the adapter and is excluded from those cuts. Keep local records out
 of Git. See [what the replay covers](machines/macbookpro11-2-bcm4360-reset-trial.md#recorded-sta-access-sequences).
 
+### Pro STA startup through the first receive producer
+
+The public `make test-pro112-rx` sessions use the [47 queue operations](../tools/pro112_start_queue.h)
+from vendor startup with fixture-owned ring addresses. In
+`live-watch-sta-no-idle` the simulated device never reports idle queue
+pointers. The producer request must still be held and all descriptors
+checked. The receive gate must then refuse the batch before DMA begins.
+
+On the x86-64 Linux host the optional [private runner](../tools/pro112_sta_start.py)
+calls the pinned local vendor object. Use the same EROM and D11 clock
+sessions as `test-pro112-query-local`. Supply one original
+`measured.trace` from the clock or resource replay. The readiness files
+omit the replies required to run the object. Keep the local object and
+linked executable outside the checkout.
+
+```sh
+make test-pro112-sta-start-local BCM4360_DIR="$external_dir" \
+    BCM4360_STA="$local_sta_object" PRO112_SESSION="$erom_session" \
+    PRO112_CLOCK_SESSION="$clock_session" PRO112_STA_TRACE="$reply_trace"
+```
+
+Each invocation starts 168 fresh processes. For each of two modeled D11
+clock responses, check a held request, withheld idle evidence, a duplicate
+mapping in the last descriptor and a lost interrupt route. Interrupt
+each of 33 PCI and 47 queue operations separately. Every process must
+retain the interrupted session, reject reuse and leave bus mastering
+off. A valid GSI 18 peer must still complete an interrupt. Compare the
+startup transcript digest only on runs reaching the producer request.
+See the [host results and limitations](machines/macbookpro11-2-bcm4360-reset-trial.md#vendor-radio-startup-in-host-memory).
+
 ## Console and kernel regression checks
 
 The new desktop foundation has an opt-in native study and separate regression
