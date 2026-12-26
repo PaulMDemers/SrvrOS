@@ -9084,3 +9084,28 @@ pinned Limine and the production allocator using only disposable
 guest memory. Limit changes to Pro fixtures and records. Stop short
 of native table access, activation or changes to the boot path. Keep
 firmware images and disassembly in private evidence storage.
+
+### Firmware table lifetime findings · 2026-12-26
+
+The [offline review](macbookpro12-1-early-ownership.md) matched
+three archived Apple firmware images, the Pro DMAR and the earlier
+paired return. The PCI driver candidate allocates the root and
+interrupt table as reserved memory, a contiguous 256-page context
+array and on-demand translation pages as boot services data. Its
+exit callback can request translation and interrupt remapping off
+on the shared unit or clear root presence depending on policy.
+The AHCI driver has a conditional pass-through request path. The actual writer, SSD context and full native
+allocation list remain unobserved.
+
+In KVM and TCG the default loader passed two reserved and 299
+bootloader-reclaimable synthetic pages to the guest. The initial
+classification run found no free child pages. Both final replays
+preserved all 301 pages across PMM startup and 301 allocations.
+All six earlier Q35 reservation controls passed again under KVM.
+Private receipt checks, replay binaries and reports are under
+`efi-tree-081a1afab`. No additional BIOS read or reboot needed.
+
+Next qualify a read-only identity check for the PCI provider and
+its policy interface. Keep all native grants closed. No table reads,
+GPU reset or retirement, VT-d changes or storage interruption.
+Preserve USB timing and the Wi-Fi fence.

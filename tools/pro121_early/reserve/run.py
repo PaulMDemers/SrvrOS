@@ -22,6 +22,10 @@ CHECK = 'kernel: check guest RAM\n'
 
 
 def expected(mode):
+    if mode == 'firmware':
+        return ('efi: reserved=2 boot-data=299 checked before StartImage\n'
+                + 'kernel: check firmware RAM\n' * 3
+                + 'kernel: firmware allocation replay complete grants=0\n')
     rows = ['efi: control 11 NVS + 1 loader data' if mode == 'gap' else 'efi: 12 NVS before LoadImage',
             'efi: conflicts refused=3 bytes intact before StartImage']
     if mode == 'reserved':
@@ -42,7 +46,34 @@ def expected(mode):
     return '\n'.join(rows) + '\n'
 
 
-def verify_ram(cmd, log, debug, channel):
+def firmware_ram(q, debug, proc):
+    # Read only synthetic RAM in the low 1 GiB of this particular Q35 VM.
+    mailbox, n, ir = 0x18000000, 301, 296
+    def read(addr):
+        return q.command('read', addr, PAGE).to_bytes(PAGE, 'big')
+    layout = None
+    check = 'kernel: check firmware RAM\n'
+    for stage in range(1, 4):
+        report = wait_for_output(debug, lambda s: s.count(check) >= stage, proc, 60)
+        require(report == expected('firmware').split(check)[0] + check * stage, 'guest order')
+        data = read(mailbox)
+        slots = struct.unpack_from(f'<{n}Q', data)
+        kinds = data[8*n:9*n]
+        require(len(set(slots)) == n and all(0 < a < 1 << 30 and a % PAGE == 0
+                and a != mailbox for a in slots), 'bad test allocation')
+        require(all(slots[i] == slots[1]+(i-1)*PAGE for i in range(1, 257)), 'split context array')
+        if layout is None:
+            layout = data[:9*n]
+        require(layout == data[:9*n] and data[9*n] == stage-1, 'mailbox drift')
+        for i, a in enumerate(slots):
+            # Limine type 1 is reserved, 5 is bootloader-reclaimable.
+            require(kinds[i] == (1 if i in (0, ir) else 5), 'unexpected Limine type')
+            require(read(a) == bytes([1 + i % 251]) * PAGE, f'changed slot {i} at stage {stage}')
+        q.command('writeb', mailbox+9*n, stage)
+    return dict(reserved=2, reclaimable=n-2, checkpoints=3, outside_allocations=n, grants=0)
+
+
+def verify_ram(cmd, log, debug, channel, mode, out):
     # Only the disposable VM exposes these addresses. Read all twelve
     # synthetic pages externally, even if Limine supplied no direct mapping.
     im = image(BINS / 'peer')
@@ -52,8 +83,13 @@ def verify_ram(cmd, log, debug, channel):
         try:
             wait_for(lambda: connect(sock, channel), 'QTest unavailable')
             sock.settimeout(5)
-            with sock.makefile('rwb', buffering=0) as stream:
+            with sock.makefile('rwb') as stream:
                 q = Qtest(stream)
+                if mode == 'firmware':
+                    result = firmware_ram(q, debug, proc)
+                    (out/'lifetime.json').write_text(json.dumps(result, indent=2))
+                    print(result, flush=True)
+                    return proc.wait(timeout=10)
                 for stage in range(1, 4):
                     report = wait_for_output(debug, lambda s: s.count(CHECK) >= stage, proc, 60)
                     require(report == expected('reserved').split(CHECK)[0] + CHECK * stage,
@@ -84,7 +120,7 @@ def boot(mode, out, accel):
         fat('mformat', '::')
         fat('mmd', '::EFI', '::EFI/BOOT', '::EFI/srvros', folder, folder+'/loader')
         fat('mcopy', BINS/(mode+'.efi'), '::EFI/BOOT/BOOTX64.EFI')
-        fat('mcopy', BINS/'guest.elf', folder+'/srvros.elf')
+        fat('mcopy', BINS/('firmware.elf' if mode == 'firmware' else 'guest.elf'), folder+'/srvros.elf')
         fat('mcopy', LIMINE, folder+'/loader/BOOTX64.EFI')
         fat('mcopy', cfg, folder+'/loader/limine.conf')
         fat('mcopy', cfg, '::limine.conf')
@@ -95,8 +131,8 @@ def boot(mode, out, accel):
                '-monitor', 'none', '-display', 'none', '-serial', f'file:{serial}',
                '-debugcon', f'file:{debug}', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4']
         with (out / (mode+'.log')).open('xb') as log:
-            if mode == 'reserved':
-                rc = verify_ram(cmd, log, debug, Path(tmp)/'qtest')
+            if mode in ('reserved', 'firmware'):
+                rc = verify_ram(cmd, log, debug, Path(tmp)/'qtest', mode, out)
             else:
                 rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=90).returncode
         require(rc == 33 and debug.read_text() == expected(mode), f'{mode}: check {out}, status {rc}')
@@ -107,7 +143,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--accel', choices=('tcg', 'kvm'), default='tcg')
+    parser.add_argument('--firmware', action='store_true', help='replay the mixed EFI allocation classes')
     args = parser.parse_args()
+    cases = ('firmware',) if args.firmware else CASES
+    guest = BINS/('firmware.elf' if args.firmware else 'guest.elf')
     args.output.mkdir()
     details = inspect(image(BINS / 'peer'))
     pages = [addr for addr, _, _ in details['tables']]
@@ -115,14 +154,14 @@ if __name__ == '__main__':
             not details['peer_buffer_access'] and not details['other_ssd_destinations'], 'layout drift')
     keep = struct.pack('<QQQQ', 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b,
                        0x8ebaabe51f490179, 0x2aa86a59ffb4ab0f)
-    require(keep not in (BINS/'guest.elf').read_bytes(), 'unexpected Keep IOMMU')
-    files = [LIMINE, BINS/'peer', BINS/'guest.elf', *(BINS/(c+'.efi') for c in CASES)]
+    require(keep not in guest.read_bytes(), 'unexpected Keep IOMMU')
+    files = [LIMINE, BINS/'peer', guest, *(BINS/(c+'.efi') for c in cases)]
     def hashes():
         return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     before = hashes()
     require(before[LIMINE.name] == LOADER, 'wrong loader')
-    for case in CASES:
+    for case in cases:
         boot(case, args.output, args.accel)
     require(hashes() == before, 'binaries changed')
     (args.output/'result.json').write_text(json.dumps(dict(sha256=before, accel=args.accel,
-        pages=len(pages), guest_only=True, grants=0, cases=CASES), indent=2))
+        pages=301 if args.firmware else len(pages), guest_only=True, grants=0, cases=cases), indent=2))

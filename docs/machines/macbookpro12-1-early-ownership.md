@@ -1441,3 +1441,111 @@ look for an independent firmware allocation record that identifies
 the complete set, owner and lifetime. Treat unknown or partial
 coverage as a refusal. The simulation cannot exclude transient
 changes inside Limine or establish native DMA completion.
+
+### Apple firmware allocation and exit paths (2026-12-26)
+
+**Evidence boundary.** The offline review recovered an allocation
+recipe for the shared VT-d unit. The archived material contains no
+complete, generation-bound list of the allocations from a running
+boot. The images below are from the local Apple 186.0.0.0.0 captures.
+File IDs and RVAs identify the reviewed paths. No firmware code was
+executed by this review.
+
+#### PCI driver and page types
+
+The PCI bus driver candidate is firmware file
+`7f480a20-7a19-4764-a5ca-4e9b8aecaf1e`, SHA-256
+`6c8f97d4586a4309f5f7a3dab14139d8aa0c23f3f32ad4610216a0ea6d71f3c5`.
+Its DMAR parser at `0x1e8c` selects the include-all unit at `0x1f64`.
+The archived DMAR puts that unit at `0xfed91000`. Initialization calls
+the root builder, DMAR parser and interrupt table builder in sequence.
+The two allocation helpers use AllocateMaxAddress below 4 GiB and
+zero successful allocations. The distinction is the memory type.
+
+| Backing | Allocation call sites | EFI type |
+| --- | --- | --- |
+| Root | `0x15b3`, one page via `0x17cf` | Reserved (0) |
+| Context array | `0x15d7`, one contiguous 256-page allocation via `0x1774` | Boot services data (4) |
+| Translation paths | `0x197e` and `0x1b1b/0x1b7e/0x1bee`, one page at a time as needed via `0x1774` | Boot services data (4) |
+| Interrupt table | `0x1d4c`, one page via `0x17cf` | Reserved (0) |
+
+The root builder assigns one context page per bus with presence
+initially clear. The translated path can share a top page across the
+eight functions of a slot. Lower levels depend on the ranges mapped.
+Counting just present root entries can miss allocated context storage.
+The code uses separate root and interrupt pointers at image offsets
+`0x10c30` and `0x10c38`. The setup path writes the root and the
+interrupt base with size field 7, matching the two reserved pages
+and 4096-byte interrupt extent in the later photograph. This match
+does not establish that this image owned either observed pointer.
+
+[UEFI memory type usage after ExitBootServices, table 7.6](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#memory-allocation-services)
+permits reuse of boot services data. The child allocations therefore
+lack a firmware reservation extending their lifetime across exit.
+An intact root and interrupt table can outlive their children.
+
+#### Exit behavior and the storage client
+
+The PCI driver requests an [exit event](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-createevent)
+at `0xd5a4` with type `0x201` and callback `0xd649`. The active branch
+looks up `c5c5da95-7d5c-45e6-b2f1-3fd52bb10077`. A matching provider
+in `2eced69b-2793-4388-ba3c-823040ebccd2` installs a version 3 interface.
+It initializes a flags word to zero and exposes a setter and getter.
+The final value on the Pro is unknown.
+
+* If lookup fails, the revision is too old or bit zero is clear,
+  the path through `0x1007` and `0x14fa` requests translation and
+  interrupt remapping off. No replacement root or interrupt pointer
+  is needed. This is consistent with the paired boot's transition
+  from GSTS `0xc3000000` to `0x41000000`.
+* With bit zero set, the path through `0x10f7` and `0x1695` clears
+  all 256 root present bits and conditionally requests interrupt
+  remapping off. This can change effective access without changing
+  either pointer.
+
+The paired archive identifies the AHCI candidate for 04:00.0 as
+`95af7e4d-c45d-47ff-aeb2-d9bc13466b3f`. Its conditional call at
+`0x1f34` uses the first method of protocol
+`f91645a8-2796-11e6-a7dc-b8e8562cbafa`. The PCI driver's matching
+interface at `0x10860` routes that method via `0xd448` to `0x170c`
+when active. The slot loop sets presence and translation type 2
+for eight functions, the legacy [pass-through encoding](https://github.com/torvalds/linux/blob/master/drivers/iommu/intel/iommu.h).
+The synthetic restricted SSD mapping cannot be assumed for this path.
+Neither the live provider identity nor the actual AHCI request,
+exit branch, effective access or DMA completion was recorded.
+Limine can also change remapping state. The paired GSTS samples
+alone cannot attribute the transition to a writer.
+
+#### Mixed allocation replay
+
+The [EFI producer](../../tools/pro121_early/reserve/firmware.zig)
+uses tagged guest RAM, no active IOMMU and no firmware images from
+the Mac. It requests memory below 4 GiB in the observed classes.
+The synthetic example uses 256 context pages, 39 translation pages
+for a four-level 4 KiB mapping of the aligned 72 MiB graphics RMRR
+(36 leaf tables and three upper levels), and four more for an
+independent example mapping. The 43 translation pages are an
+illustration. The actual count and all native addresses are unknown.
+
+~~~sh
+rs=tools/pro121_early/reserve
+make -f Makefile -f "$rs/fixture.mk" pro121-firmware-guest
+python3 -IB "$rs/run.py" build/pro121-fw-kvm --firmware --accel kvm
+python3 -IB "$rs/run.py" build/pro121-fw-tcg --firmware --accel tcg
+~~~
+
+Both Q35 runs used base revision 6 and the pinned default loader.
+The [guest](../../tools/pro121_early/reserve/firmware.c) required two
+reserved and 299 bootloader-reclaimable pages. The real PMM skipped
+them on 301 allocation attempts using each original address as the
+lower bound. QTest independently verified all bytes before and after
+PMM initialization and after the allocations. The current PMM leaves
+reclaimable pages alone. This checks the tested startup interval.
+It cannot establish continuous protection, future reclamation safety
+or the behavior of Apple's callback on hardware.
+
+Next correlate the loaded PCI bus image and installed protocol
+identity with the archived provider, then determine whether a
+read-only observation can distinguish the exit branches. Do not
+invoke provider methods, follow table pointers or infer ownership
+from a type, signature or address match.

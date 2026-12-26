@@ -1,34 +1,11 @@
 /* Disposable Q35 kernel. The fixture binds a fixed list of pages and their
  * expected bytes into both images, independently of the guest memory map. */
-#include <limine.h>
-#include <srvros/pmm.h>
-#include <srvros/latency.h>
-#include <srvros/halt.h>
-
-extern volatile uint64_t limine_base_revision[];
-extern volatile struct limine_hhdm_request hhdm_request;
-extern volatile struct limine_memmap_request memmap_request;
+#include "common.h"
 __asm__(".pushsection .rodata\npeer_bytes:\n.incbin \"build/tests/pro121-reserve/peer\"\n.popsection");
 extern const uint8_t peer_bytes[11 * 4096];
 
 static const uint64_t root = 0x120000000ull;
 static uint64_t page(unsigned i) { return root + (i == 11 ? 255 : i) * 4096; }
-static void say(const char *s)
-{
-    while (*s) __asm__ volatile("outb %0, $0xe9" :: "a"(*s++));
-}
-static _Noreturn void finish(const char *s)
-{
-    say(s);
-    __asm__ volatile("outl %0, $0xf4" :: "a"(16u));
-    for (;;) __asm__ volatile("cli; hlt");
-}
-
-void console_printf(const char *s, ...) { (void)s; }
-void console_write(const char *s) { (void)s; }
-void halt_forever(void) { finish("unexpected allocator halt\n"); }
-void latency_enter(enum latency_site site) { (void)site; }
-void latency_leave(enum latency_site site) { (void)site; }
 
 // Include the separate test mailbox in the coverage check for type 0 boots.
 // Never assume a direct mapping for a reserved page.

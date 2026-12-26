@@ -77,7 +77,25 @@ fn loaderPath(volume: *const efi.protocol.DevicePath, storage: *[512]u8, child: 
     return error.BadDevicePath;
 }
 
+fn load(bs: *efi.tables.BootServices) !efi.Handle {
+    const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
+    const device = image.device_handle orelse return error.NoDevice;
+    const volume = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoPath;
+    var storage: [512]u8 align(8) = undefined;
+    const path = try loaderPath(volume, &storage, std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\0000000000000001\\loader\\BOOTX64.EFI"));
+    return try bs.loadImage(false, efi.handle, .{ .device_path = path });
+}
+
 fn trial(bs: *efi.tables.BootServices) !void {
+    if (comptime std.mem.eql(u8, fault, "firmware")) {
+        const model = @import("firmware.zig");
+        try model.prepare(bs);
+        const child = try load(bs);
+        try model.verify(bs);
+        say("efi: reserved=2 boot-data=299 checked before StartImage\n");
+        _ = try bs.startImage(child);
+        return error.Returned;
+    }
     if (raw.len != 11 * 4096) @compileError("wrong peer layout");
     if (reserved) {
         // Separate NVS handshake page for the external guest RAM checks.
@@ -100,12 +118,7 @@ fn trial(bs: *efi.tables.BootServices) !void {
     } else {
         say(if (gap) "efi: control 11 NVS + 1 loader data\n" else "efi: 12 NVS before LoadImage\n");
     }
-    const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
-    const device = image.device_handle orelse return error.NoDevice;
-    const volume = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoPath;
-    var storage: [512]u8 align(8) = undefined;
-    const path = try loaderPath(volume, &storage, std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\0000000000000001\\loader\\BOOTX64.EFI"));
-    const child = try bs.loadImage(false, efi.handle, .{ .device_path = path });
+    const child = try load(bs);
     // Neither exact-address competing request may acquire even one page.
     for ([_]u64{ root, root + 10 * 4096, interrupt }) |addr| {
         if (bs.allocatePages(.{ .address = @ptrFromInt(addr) }, .loader_data, 1)) |_| {
