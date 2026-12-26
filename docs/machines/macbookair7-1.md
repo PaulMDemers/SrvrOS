@@ -3,6 +3,19 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Pixman and Cairo for GTK
+
+2026-12-26. OS base `4812caf8e`, ports `3b44205` (tested tree `2dc49d4`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built static Pixman 0.46.4, Cairo
+1.18.4 and Cairo-GObject. Verified all 444 staged files and relocated
+pkg-config queries. Q35 exercised both the original Alpine Lake demo and
+the [Cairo renderer](../wayland.md#native-pixman-and-cairo). With the
+current `build/kernel/srvros.elf`, the extended guest passed pixel checks,
+title editing, resize, movement across the output seam and VirtIO monitor
+removal and reconnect. The older staged ISO kernel did not expose the
+second display. The GTK 3 sample compiled to an SDK object with native Cairo and GLib headers and
+passed the Linux bridge test. No physical boot or DisplayPort work.
+
 ## Native GLib for GTK
 
 2026-12-26. OS base `360c561a4`, ports `a319b10`. Built the
