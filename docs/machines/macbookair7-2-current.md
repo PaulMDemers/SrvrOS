@@ -3,6 +3,29 @@
 Updated 2026-12-26 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## December 26 SSD integration
+
+On `device/macbookair7-2/ssd-write`, merge `1af8b5b8d` combines
+`18482e39b` with main `9dfd36033`. The matched pins are Ports
+`a319b1007`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+
+The merged build passed 25 Air7,2 SSD QEMU cases, including read-only
+access, opt-in writes, Files, unattended reboot and refusal paths. Both
+AHCI persistence modes, nine installed ext4 and three legacy exFAT
+checks passed. Host coverage included storage, leases, ext2/3/4,
+desktop, display and 447 hardware-boot tests. The Broadwell DisplayPort
+model passed on the host and in QEMU.
+
+The primary VirtIO display test timed out twice when an entry message
+interrupted the background launch receipt. Test-only commit `5c45cfcf8`
+recognizes a complete intervening deskd record with the same PID. Both
+saved traces replayed correctly. The primary, mirrored and extended
+display checks passed. Logs and the original failures are under
+`evidence/ssd-air72/20261226/integration/` in the Ubuntu workspace.
+
+Physical evidence below predates the merge. No native trial ran
+on the merged build. The earlier Files retry has a separate Wi-Fi result.
+
 ## December 26 Files write trial
 
 **Files and SSD passed on retry.** Release `bceeac1c41e2ccc1` used the
