@@ -63,6 +63,12 @@ pub fn reportRefusal(err: anyerror) noreturn {
 }
 
 pub fn refusalText(err: anyerror, buf: *[240]u8) []const u8 {
+    if (@hasDecl(@import("root"), "beforeLimine") and err == error.MeasurementOnly) {
+        const reply = @import("root").measurement;
+        if (reply.len == 0 or reply.len >= buf.len) hold.reportRefusal(err);
+        @memcpy(buf[0..reply.len], reply);
+        return buf[0..reply.len];
+    }
     return if ((err == error.UnexpectedClient or err == error.PathDrift or err == error.BootPathDrift) and agents.media_detail.len != 0)
         std.fmt.bufPrint(buf, "PRO STOP 05e / {s}\r\n{s}", .{ @errorName(err), agents.media_detail }) catch hold.reportRefusal(err)
     else if (err == error.Drift and agents.routes.difference.len != 0)

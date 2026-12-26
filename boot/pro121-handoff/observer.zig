@@ -379,7 +379,10 @@ pub fn launch(comptime Source: type) !Status {
     var release: u64 = 0;
     progress.show("08  Loading child bootloader");
     const child = try childImage(bs, &release);
-    errdefer _ = bs._unloadImage(child);
+    errdefer {
+        const status = bs._unloadImage(child);
+        if (@hasDecl(@import("root"), "beforeLimine") and status != .success) stop();
+    }
     const base = (try device.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000) return error.BadExtent;
     const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(base - 0x801000) }, .acpi_memory_nvs, 2);
@@ -390,6 +393,12 @@ pub fn launch(comptime Source: type) !Status {
     progress.show("09  Final surveys and loader handoff");
     var owner = try prepare(Source, p, b, release, Native.nonce(), device);
     if (@hasDecl(@import("root"), "wake_survey")) try @import("root").agents.routes.captureWake(device);
+    if (@hasDecl(@import("root"), "beforeLimine")) {
+        progress.show("09v  Pre-Limine shared VT-d");
+        try @import("root").beforeLimine(bs, release);
+        if (!equal(owner.record.cpu, Source.cpu() orelse return error.BadCpu)) return error.Smi;
+        return error.MeasurementOnly;
+    }
     @memset(std.mem.asBytes(b), 0);
     try bs.installConfigurationTable(&boot_tag, b);
     defer bs.uninstallConfigurationTable(&boot_tag) catch stop();

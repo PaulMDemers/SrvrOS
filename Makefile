@@ -6155,9 +6155,10 @@ $(P121_AG)/hold.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/sn
 $(P121_AG)/hold-vm.elf: $(P121_AG)/import.o $(P121_AG)/hold-return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 .PHONY: vm-pro121-origin vm-pro121-hold vm-pro121-relay
+$(P121_AG)/prelimine.efi: $(P121_AG)/prelimine-inner.efi
 $(P121_AG)/origin.efi: $(P121_AG)/inner.efi
 $(P121_AG)/origin_vector.efi: $(P121_AG)/inner_vector.efi
-$(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi: boot/pro121-handoff/agent_origin.zig $(ZIG)
+$(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/prelimine.efi: boot/pro121-handoff/agent_origin.zig $(ZIG)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep payload -Mroot=boot/pro121-handoff/agent_origin.zig -Mpayload=$(filter %.efi,$^) -femit-bin=$@
 vm-pro121-origin: $(P121_AG)/origin.efi $(P121_AG)/origin_vector.efi $(P121_AG)/wake-vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	PRO121_SEPARATE_OBSERVER=1 ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --agents relay
@@ -11944,6 +11945,20 @@ $(AIR_EFI_PEER_TABLES): kernel/diagnostics/intel_peer_dma_tables.c kernel/includ
 $(AIR_LOADER_IOMMU_TEST)/preloader.efi: tools/fixtures/air-efi/iommu_loader.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) --dep peer_root -Mroot=$< -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+# Terminal observation only. No loader start or installed release dependency.
+$(P121_AG)/prelimine-inner.efi: boot/pro121-handoff/prelimine_stop.zig $(wildcard boot/pro121-handoff/*.zig) $(AIR_EFI_PEER_SOURCES) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep peer_root -Mroot=$< -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+# Pro read-only transport test, isolated from both native releases.
+P121_PRE := build/tests/pro121-prelimine
+$(P121_PRE)/preloader.efi: tools/pro121_early/q35_preloader.zig boot/pro121-handoff/prelimine.zig tools/fixtures/air-efi/iommu_loader.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) --dep loader --dep reader -Mroot=$< --dep peer_root -Mloader=tools/fixtures/air-efi/iommu_loader.zig -Mreader=boot/pro121-handoff/prelimine.zig -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+$(P121_PRE)/%.elf: $(AIR_LOADER_IOMMU_TEST)/%.elf
+	@mkdir -p $(@D)
+	cp $< $@
+.PHONY: pro121-prelimine-fixture
+pro121-prelimine-fixture: $(P121_PRE)/preloader.efi $(P121_PRE)/keep.elf $(P121_PRE)/default.elf build/intel-air-peer-preflight/AIRPEER.EFI $(LIMINE_DIR)/BOOTX64.EFI
 build/intel-air-peer-preflight/AIRPEER.EFI: boot/air-handoff/peer_preflight.zig boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) -I kernel/include -Mroot=$< -femit-bin=$@

@@ -112,6 +112,10 @@ fn chainload() !efi.Status {
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];
     while (gate.* == 0) asm volatile ("pause");
     if (gate.* != 1) return error.BadGate;
+    if (@hasDecl(@import("root"), "observeBeforeLoader")) {
+        const gsts = try @import("root").observeBeforeLoader(bs, original);
+        debug(try std.fmt.bufPrint(&line, "pro121-q35-efi stable=2 root=match irta=match gsts={x:0>8}\n", .{gsts}));
+    }
     const result = try bs.startImage(child);
     return result.code;
 }

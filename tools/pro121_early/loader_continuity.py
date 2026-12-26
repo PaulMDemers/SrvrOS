@@ -21,10 +21,11 @@ def status(q, expected_root, active):
     require(q.command("readq", vm.VTD + 0x20) == expected_root, "Root changed")
     digest = vm.verify_root(q, expected_root)
     require(q.command("readl", vm.VTD + 0x1c) == expected, "Status drift")
+    require(q.command("readq", vm.VTD + 0xb8) == (vm.INTERRUPT_ROOT | 7), "IRTA changed")
     return dict(gsts=hex(expected), root=hex(expected_root), digest=hex(digest))
 
 
-def exercise(q, root, active, keep, process, debug):
+def exercise(q, root, active, keep, process, debug, probe):
     edu = q.edu(vm.EDU_SLOT)
     data = root + vm.ARENA_PAGES * vm.PAGE + vm.SCRATCH_OFFSET
     digest = vm.verify_root(q, root)
@@ -42,11 +43,16 @@ def exercise(q, root, active, keep, process, debug):
     vm.check_dma(q, edu, vm.AFTER_GRAPHICS, False)
     q.command("writeb", data + 8, 1)
     marker = f"srvr-iommu-kernel keep={int(keep)}\n"
-    guest = vm.wait_for_output(debug, lambda s: marker in s or "kernel unsupported" in s, process, 60)
+    guest = vm.wait_for_output(debug, lambda s: marker in s or "kernel unsupported" in s or s.count("srvr-iommu-efi entered") > 1, process, 60)
     require(marker in guest and "kernel unsupported" not in guest and
             "srvr-iommu-kernel table lifetime reservation verified\n" in guest and
             f"srvr-iommu-kernel prepared root={root:016x} digest={digest:016x}\n" in guest,
             "No matching kernel handoff")
+    if probe:
+        matches = re.findall(r"^pro121-q35-efi stable=2 root=match irta=match gsts=([0-9a-f]{8})$", guest, re.M)
+        require(matches == [before["gsts"][2:]] and guest.index("pro121-q35-efi") < guest.index(marker),
+                "Missing or inconsistent EFI measurement")
+        before["guest_efi"] = "0x" + matches[0]
     after = status(q, root, active and keep)
     vm.check_dma(q, edu, data, active and keep)
     vm.check_dma(q, edu, vm.AFTER_GRAPHICS, False)
@@ -54,13 +60,16 @@ def exercise(q, root, active, keep, process, debug):
     return dict(before=before, after=after, blocked_before=active, blocked_after=active and keep)
 
 
-def boot(folder, active, keep, loader):
+def boot(folder, active, keep, loader, probe):
     folder.mkdir()
-    disk = vm.fixture_disk(folder, Path("build/tests/air-loader-iommu"), loader,
+    binaries = Path("build/tests/air-loader-iommu")
+    if probe:
+        binaries = Path("build/tests/pro121-prelimine")
+    disk = vm.fixture_disk(folder, binaries, loader,
                            Path("build/intel-air-peer-preflight/AIRPEER.EFI"),
                            "keep" if keep else "default")
     debug, trace, events = (folder / item for item in ("debug", "trace", "events"))
-    events.write_text("vtd_reg_write_gcmd\nvtd_reg_dmar_root\n")
+    events.write_text("vtd_reg_write_gcmd\nvtd_reg_dmar_root\n" + ("vtd_reg_read\n" if probe else ""))
     with tempfile.TemporaryDirectory(prefix="pro121-") as temp, socket.socket(socket.AF_UNIX) as sock:
         channel = Path(temp) / "qtest"
         cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "2560M",
@@ -84,7 +93,7 @@ def boot(folder, active, keep, loader):
                 vm.wait_for(lambda: vm.connect(sock, channel), "QTest unavailable")
                 sock.settimeout(5)
                 with sock.makefile("rwb", buffering=0) as stream:
-                    result = exercise(vm.Qtest(stream), root, active, keep, proc, debug)
+                    result = exercise(vm.Qtest(stream), root, active, keep, proc, debug, probe)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -108,13 +117,15 @@ def main():
         sys.exit("Fixture requires Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for disposable Q35 records")
-    output = parser.parse_args().output
+    parser.add_argument("--probe", action="store_true", help="verify guest EFI CPU I/O reads before StartImage")
+    args = parser.parse_args()
+    output = args.output
     loader = Path("build/limine-binary/BOOTX64.EFI")
     require(hashlib.sha256(loader.read_bytes()).hexdigest() == LOADER, "Wrong Limine release")
     output.mkdir()
     records = {}
     for mode, active, keep in (("off", False, False), ("on", True, False), ("keep", True, True)):
-        records[mode] = boot(output / mode, active, keep, loader)
+        records[mode] = boot(output / mode, active, keep, loader, args.probe)
         print(mode, records[mode], flush=True)
     require(records["off"]["after"] == records["on"]["after"], "Different post-loader observations")
     require(records["on"]["before"] == records["keep"]["before"], "Different initial tables")

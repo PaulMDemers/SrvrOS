@@ -831,3 +831,59 @@ and matching link evidence directory. The last directory contains
 `trial.elf` stripped of debug information, `wake.map` from the same
 link with `-Map`, and the `--print-gc-sections` output in `sections`.
 These records remain local to the machine.
+
+### Pre-Limine VT-d observation qualification (2026-12-26)
+
+Scope on device/macbookpro12-1/home-acceptance at 87cd2e835, against
+main df3c86d9c. Qualify a Pro-only EFI reader of the shared remapper
+using the exact DMAR topology, EFI memory map and root bridge protocol.
+Test refusal and the EFI-to-kernel comparison in host fixtures and
+disposable Q35 guests. Recheck the archived native receipt separately.
+No change to installed boot files, loader policy, DMA configuration,
+graphics, storage, USB, Wi-Fi or production scheduling. No authority
+to start a loader, change mappings or grant ownership from these samples.
+
+The first OVMF experiment stopped with BridgeRead. PCI root bridge
+windows need not cover the remapper. The separate terminal diagnostic
+uses the segment-zero root bridge for PCI identity only, and a unique
+[PI CPU I/O 2 protocol](https://uefi.org/specs/PI/1.8/V5_CPU_I_O_Protocol.html)
+for CPU-addressed reads. No direct MMIO fallback. The selected Pro
+image completes the usual observer checks and loads its sibling image
+without starting it. It checks the same firmware DMAR fingerprint,
+the host and graphics PCI identities, and EFI memory coverage. Only a
+single readable non-runtime UC-capable MMIO or reserved descriptor,
+or the exact gap bounded by the two previously observed ranges, qualifies.
+The firmware map may differ from the archived Limine map. A refusal
+there is useful evidence. No address obtained from a register is read.
+
+Two adjacent passes each make 15 aligned dword reads under
+[Intel VT-d §11.2](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf).
+Each brackets VER, CAP, ECAP, RTADDR and IRTA with GSTS. A split field
+is read high, low, high. The Pro checks the established identity and
+IR capability before reading the two pointer registers. Any read
+failure, all ones, torn pair, sample disagreement, changed binding or
+SMI count change invalidates the result. The counter covers the boot
+CPU only. Every outcome returns to the GRUB photo stop or halts.
+There is no ExitBootServices, kernel start or USB log in this profile.
+The historical match label covers GSTS and root presence only.
+
+Host injection rejected each of 30 failures, all-ones returns and
+single-read changes, plus invalid memory maps. Three disposable Q35
+boots verified the EFI CPU I/O reads against QTest, including both
+table values, and the 30-read trace. The active default case changed
+from c1000000 to 41000000. The inactive control stayed at 41000000
+and the active Keep IOMMU control stayed at c1000000. The fixture
+uses its own emulated DRHD address, host identity and tables. These
+controls exercise the transport and loader policy only. Both default
+outcomes agree with the two archived kernel samples in f6651b9b0e8fac62.
+That receipt contains no pre-loader observation, root address or IRTA.
+The separate terminal profile still needs physical evidence. Even a
+matching photo would be a comparison across boots, with no permission
+to change translation or release the SSD or graphics reservations.
+
+~~~sh
+make pro121-prelimine-fixture build/pro121-agents/prelimine.efi
+build/tooling/zig/zig test -O ReleaseSafe boot/pro121-handoff/prelimine.zig
+python3 -IB tools/pro121_early/loader_continuity.py --probe build/pro121-efi-reads
+python3 -IB tools/pro121_early/prelimine.py "$ARCHIVED_TRIAL" "$PRO_DMAR" build/pro121-efi-reads
+~~~
