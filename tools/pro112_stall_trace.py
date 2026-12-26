@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 
 from pro112_binding import require
+from pro112_smc_decode import correlate
+from pro112_reset_pulse import PoweredReset
 
 HEADER = "time_ns progress trigger restart wlan_uv bt_uv reset_uv".split()
 SMC_EDGES = ["staged", "selected", "decrement"]
@@ -38,7 +40,7 @@ def smc_bounds(edges, progress, action, window):
 
 def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
             max_slew_uv_per_us=None, required_dwell_ns=None, recovery_limits_ns=None,
-            smc_window_ns=None):
+            smc_window_ns=None, smc_decode=None, smc_setting=None, reset_envelope_uv=None):
     require(len(limits_uv) == 3 and all(type(v) is int and v > 0 for v in limits_uv),
             "three positive comparison limits required")
     require(all(type(v) is int and v >= 0 for v in (error_uv, time_error_ns, max_gap_ns))
@@ -49,6 +51,10 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                 all(type(rate) is int and rate > 0 for rate in slew) and
                 type(required_dwell_ns) is int and required_dwell_ns > 0,
                 "provide all three physical slew bounds and the required dwell together")
+    powered = None
+    if reset_envelope_uv is not None:
+        require(recovery_limits_ns is None, "power-off deadlines cannot describe a powered reset")
+        powered = PoweredReset(reset_envelope_uv, limits_uv, slew, required_dwell_ns, error_uv, time_error_ns)
     if recovery_limits_ns is not None:
         require(slew and isinstance(recovery_limits_ns, (list, tuple)) and len(recovery_limits_ns) == 4 and
                 all(type(t) is int and t > 0 for t in recovery_limits_ns),
@@ -59,6 +65,9 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
     header = next(rows, None)
     require(header in (HEADER, HEADER+SMC_EDGES), "unexpected stall trace header")
     smc = header != HEADER
+    require((smc_decode is None and smc_setting is None) or
+            (smc and smc_decode is not None and smc_setting is not None),
+            "supply SMC decode and expected setting together with recorder latches")
     if smc_window_ns is not None:
         require(smc and isinstance(smc_window_ns, (tuple, list)) and len(smc_window_ns) == 2 and
                 all(type(n) is int for n in smc_window_ns) and 0 < smc_window_ns[0] <= smc_window_ns[1],
@@ -78,6 +87,7 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
         low = all(abs(v)+error_uv <= limit for v, limit in zip(volts, limits_uv))
         if previous is None:
             require(not any(markers) and not active and not starting and high, "missing high baseline")
+            first_time = t
             previous = t, progress
             prior_volts = volts
             continue
@@ -114,6 +124,8 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
             require(release and release[1] < edge[0], "premature or ambiguous restart")
             restart = edge
         require(not restart or starting, "restart marker dropped")
+        if powered:
+            powered.pair(prior, t, prior_volts, volts, trigger, restart)
         if not trigger:
             require(high, "pre-trigger voltage changed")
             if progress != level:
@@ -160,7 +172,7 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                      separation_min_ns=max(0, last_low-first_low-2*time_error_ns),
                      from_last_progress_max_ns=first_low+time_error_ns-last_progress[0])
     conditional = None
-    if slew:
+    if slew and not powered:
         span = 0 if bounded_start is None else max(0, last_low-bounded_start-2*time_error_ns)
         conditional = dict(max_slew_uv_per_us=slew, required_dwell_ns=required_dwell_ns,
                            final_bounded_span_ns=span, meets_dwell_if_bounds_valid=span >= required_dwell_ns)
@@ -188,12 +200,17 @@ def analyze(stream, *, limits_uv, error_uv, time_error_ns, max_gap_ns,
                 recovery_timing=deadlines,
                 continuous_off_proven=False,
                 independent_stall_exit_proven=False, full_reset_proven=False)
+    if powered:
+        result["powered_reset"] = powered.result(resumed)
     if smc:
         timing = smc_bounds(edges, last_progress, trigger, smc_window_ns)
         timing["final_low_sample_spans_min_ns"] = {
             name: None if start is None else max(0, last_sample-start-2*time_error_ns)
             for name, start in zip(("wlan", "bt", "reset"), channel_starts)}
         result["smc"] = timing
+        if smc_decode is not None:
+            result["capture_ns"] = [first_time-time_error_ns, previous[0]+time_error_ns]
+            timing["decode"] = correlate(smc_decode, result, smc_setting)
     return result
 
 
@@ -211,8 +228,19 @@ if __name__ == "__main__":
                         help="require bounded external actuation and restart from last progress")
     parser.add_argument("--smc-window-ns", type=int, nargs=2, metavar=("EARLIEST", "LATEST"),
                         help="compare both timer origins to an independently specified action window")
+    parser.add_argument("--reset-envelope-uv", type=int, nargs=5,
+                        metavar=("WLAN_MIN", "WLAN_MAX", "BT_MIN", "BT_MAX", "RESET_HIGH"),
+                        help="use required dwell for a powered reset pulse instead of joint power loss")
+    parser.add_argument("--smc-decode", type=Path,
+                        help="independent transaction CSV on the same timebase")
+    parser.add_argument("--smc-setting", type=int, nargs=2, metavar=("JOB", "INITIAL_COUNT"),
+                        help="expected values from the capture plan, never sent to a device")
     options = vars(parser.parse_args())
-    with options.pop("trace").open(newline="") as stream:
+    from contextlib import ExitStack
+    with ExitStack() as files:
+        stream = files.enter_context(options.pop("trace").open(newline=""))
+        if options["smc_decode"]:
+            options["smc_decode"] = files.enter_context(options["smc_decode"].open(newline=""))
         try:
             print(json.dumps(analyze(stream, **options), indent=2))
         except (ValueError, csv.Error) as error:

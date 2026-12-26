@@ -25,6 +25,14 @@ The SMC returned `MSSD=05` three times, bracketed by `MSPP=00` and
 `MSPS=0004`, with both timer values zero. No evidence dates the cause
 or ties it uniquely to a watchdog. Preserve it as a control.
 
+The [external trace checks](macbookpro11-2-bcm4360-rails.md#cross-checking-the-recorder-against-the-bus)
+now compare captured timer bytes with recorder edges and distinguish
+a bounded reset pulse with valid supply voltages from joint supply
+loss. Combined CLI replay used synthetic bytes and voltages only.
+No independently powered recorder is connected. Physical arming,
+expiry and BCM4360 reset or loss of power during a CPU0 stall are
+unverified. Do not infer any of them from a cause code or a reboot.
+
 ### Workspace link on restart · 26 December 2026
 
 The same USB workspace appeared at 480 Mb/s on Linux `1-5` before

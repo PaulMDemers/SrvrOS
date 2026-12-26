@@ -172,3 +172,123 @@ class SmcStallTrace(unittest.TestCase):
                 self.read(self.rows, window)
         with self.assertRaises(ValueError):
             trace(samples(), smc_window_ns=(1, 2))
+
+
+class Decode(unittest.TestCase):
+    def setUp(self):
+        # The latches rise at -500, -300 and -100. The last CPU progress
+        # edge ends at 200. The trace runs from -600 to 1400.
+        self.rows = [[10*i, 0, 0, 0, 100, 100, 100] for i in range(-6, 0)] + samples()
+        for row in self.rows:
+            row[0] *= 10
+            row.extend(int(row[0] >= t) for t in (-500, -300, -100))
+        self.decode = [
+            "-700 -700 begin - - ok",
+            "-594 -588 read NATJ 00 ok",
+            "-580 -575 read NATi 0000 ok",
+            "-568 -560 read NATJ 00 ok",
+            "-550 -540 write NATi 0009 ok",
+            "-370 -350 write NATJ 01 ok",
+            "-330 -320 read NATJ 01 ok",
+            "-304 -285 read NATi 0009 ok",
+            "-270 -255 read NATJ 01 ok",
+            "-237 -225 read NATJ 01 ok",
+            "-215 -205 read NATi 0008 ok",
+            "-190 -170 read NATJ 01 ok",
+            "1500 1500 end - - ok"]
+
+    def read(self, rows, setting=(1, 9)):
+        stream = io.StringIO(",".join(HEADER+["staged", "selected", "decrement"])+"\n"+
+                             "\n".join(",".join(map(str, r)) for r in self.rows))
+        decode = io.StringIO("start_ns,end_ns,operation,key,raw,status\n"+
+                             "\n".join(r.replace(" ", ",") for r in rows))
+        return analyze(stream, limits_uv=[5, 6, 7], error_uv=1, time_error_ns=2,
+                       max_gap_ns=104, smc_decode=decode, smc_setting=setting)
+
+    def test_decoded_countdown(self):
+        report = self.read(self.decode)["smc"]["decode"]
+        self.assertEqual(report["interpretations"], {"big": dict(remaining=8, decrease=1)})
+        self.assertEqual(report["read_separation_ns"], [66, 103])
+        self.assertFalse(report["expiry_verified"])
+        self.assertFalse(report["independent_card_reset_proven"])
+        little = [r.replace("0009", "0900").replace("0008", "0800") for r in self.decode]
+        self.assertIn("little", self.read(little)["smc"]["decode"]["interpretations"])
+        ambiguous = [r.replace("0009", "0101").replace("0008", "0001") for r in self.decode]
+        self.assertEqual(len(self.read(ambiguous, (1, 257))["smc"]["decode"]["interpretations"]), 2)
+
+    def test_decoder_must_match_both_latches_and_readback(self):
+        for i, old, new in ((0, "-700", "-600"), (1, "00", "01"), (2, "0000", "0001"),
+                            (4, "0009", "0008"), (4, "-540", "-475"), (5, "-350", "-290"),
+                            (6, "01", "02"), (7, "ok", "timeout"), (8, "01", "00"),
+                            (9, "-237", "-255"), (10, "0008", "0000"), (10, "0008", "0009"),
+                            (10, "0008", "000a"), (10, "0008", "08"), (11, "-170", "-90"),
+                            (11, "01", "02"), (12, "1500", "1400")):
+            rows = self.decode.copy()
+            rows[i] = rows[i].replace(old, new)
+            with self.subTest(i=i, new=new), self.assertRaises(ValueError):
+                self.read(rows)
+        for rows in (self.decode[:-1], self.decode[1:], self.decode+[self.decode[-1]],
+                     self.decode[:-1]+["-80 -60 write NATi 0009 ok", self.decode[-1]]):
+            with self.assertRaises(ValueError):
+                self.read(rows)
+        for setting in (None, (1, 8), (2, 9), (1, True), (0, 9)):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                self.read(self.decode, setting)
+
+
+class PoweredModule(unittest.TestCase):
+    def setUp(self):
+        self.rows = samples()
+        # A long powered plateau, with a release before renewed progress.
+        for row in self.rows:
+            row[0] *= 1000
+            row[4:6] = [1000, 1000]
+            row[6] *= 20
+        self.kw = dict(limits_uv=[50, 60, 1401], error_uv=1, time_error_ns=2000,
+                       max_gap_ns=14000, max_slew_uv_per_us=[10, 10, 200],
+                       reset_envelope_uv=[929, 1071, 929, 1071, 1500], required_dwell_ns=46000)
+
+    def test_powered_pulse(self):
+        # A high reset level of 2,000 cannot leave 1,400 of slew margin
+        # above 1,500. A pulse width alone therefore cannot pass.
+        report = trace(self.rows, **self.kw)
+        self.assertEqual(report["powered_reset"]["final_low_min_ns"], 46000)
+        self.assertFalse(report["powered_reset"]["meets_pulse_if_bounds_valid"])
+        self.assertIsNone(report["conditional_dwell"])
+        self.assertIsNone(report["final_joint_samples"])
+
+    def good(self):
+        # Lengthen the transition intervals to distinguish low and high
+        # while keeping the rising and falling transitions slew-consistent.
+        for row in self.rows:
+            row[6] = 4000 if row[6] else 0
+        self.rows[5][0] += 5000
+        self.rows[11][0] += 5000
+        self.kw.update(max_gap_ns=19000, max_slew_uv_per_us=[7, 7, 211],
+                       limits_uv=[50, 60, 1478], reset_envelope_uv=[929, 1071, 929, 1071, 2000],
+                       required_dwell_ns=41000)
+
+    def test_independent_of_supply_loss(self):
+        self.good()
+        report = trace(self.rows, **self.kw)
+        pulse = report["powered_reset"]
+        self.assertTrue(pulse["meets_pulse_if_bounds_valid"])
+        self.assertEqual(pulse["final_low_min_ns"], 41000)
+        self.assertFalse(pulse["full_reset_proven"])
+        self.assertFalse(report["continuous_off_proven"])
+        self.assertFalse(report["independent_stall_exit_proven"])
+        for i, col, value in ((1, 4, 940), (9, 5, 1060), (13, 4, 946), (4, 6, 3300),
+                              (9, 6, 1), (11, 6, 2950)):
+            rows = [r.copy() for r in self.rows]
+            rows[i][col] = value
+            with self.subTest(i=i, col=col):
+                self.assertFalse(trace(rows, **self.kw)["powered_reset"]["meets_pulse_if_bounds_valid"])
+        for opt in (dict(required_dwell_ns=41001), dict(max_slew_uv_per_us=[8, 7, 211])):
+            self.assertFalse(trace(self.rows, **dict(self.kw, **opt))["powered_reset"]["meets_pulse_if_bounds_valid"])
+
+    def test_invalid_ranges_or_mixed_claim(self):
+        for opt in (dict(reset_envelope_uv=[1]*5), dict(reset_envelope_uv=[929, 1071]*2),
+                    dict(reset_envelope_uv=[929, 1071]*2+[1401]), dict(recovery_limits_ns=[100]*4),
+                    dict(max_slew_uv_per_us=None, required_dwell_ns=None)):
+            with self.assertRaises(ValueError):
+                trace(self.rows, **dict(self.kw, **opt))

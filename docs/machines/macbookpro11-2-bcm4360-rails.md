@@ -214,3 +214,63 @@ Low reset voltage while the supplies remain above their limits cannot
 establish valid supply voltage, a functioning reset driver or full-chip
 reset. The [tests](../../tools/test_pro112_stall_trace.py) use synthetic
 signals only.
+
+### Cross-checking the recorder against the bus
+
+26 December 2026. A latched event can have the right timing even when
+the recorded bytes disagree. The [decode check](../../tools/pro112_smc_decode.py)
+optionally compares a complete independent export with the three SMC
+latches. It runs offline. It contains no device access or controller
+backend. Add `--smc-decode "$bus_csv" --smc-setting "$expected_job" "$expected_count"`
+to the extended trace command. The two expectations come from the
+experiment plan. Never infer them from a convenient observed delay.
+
+Use this header on the same clock as the electrical trace.
+
+```text
+start_ns,end_ns,operation,key,raw,status
+```
+
+Use integer timestamps, `read` or `write`, the exact key name, and
+lowercase hex in transfer order. Include `begin` and `end` records
+with `-` in both key and raw fields for decoder coverage. Only `ok`
+denotes a successful decode and completed operation. Record failures
+and gaps explicitly. Include every timer transaction from all writers
+through resumed progress. Preserve raw bus data and acquisition loss
+counters separately. The export alone cannot show that no row was omitted.
+
+The supported trace has an idle observation, one duration and one job
+transaction, a matching initial readback and a lower positive count.
+Each observation requires matching job bytes around the count.
+Completion brackets must match the recorder latches, including the
+closing job read of the lower observation. Reordered, overlapping,
+failed, repeated or additional transactions invalidate this comparison.
+The decoder retains both byte orders if both fit the expected count.
+Units, clock origin, expiry and causal attribution remain open even
+when the readback matches. Inspect both action-delay intervals, the
+actual trigger source, the separately observed stall and a responsive
+control. A later [SMC cause](macbookpro11-2-bcm4360-reset-trial.md#shutdown-cause-on-the-warm-return)
+may corroborate an event but cannot replace that evidence.
+
+### Distinguishing a powered reset from supply loss
+
+An alternate [pulse check](../../tools/pro112_reset_pulse.py) uses
+`--reset-envelope-uv WLAN_MIN WLAN_MAX BT_MIN BT_MAX RESET_HIGH`
+with the three independent slew bounds and `--required-dwell-ns`.
+Use the documented minimum reset pulse width here. The third
+`--limits-uv` value is the maximum reset-low magnitude. Supply
+operating ranges must lie above their respective off limits. This
+mode excludes joint power-off deadlines. Leave it disabled if the
+installed module limits or driver supply behavior are unknown.
+
+Both connector supplies must stay within their operating ranges
+throughout the capture. For each adjacent pair the margins at both
+samples must cover voltage error and the maximum excursion over half
+the worst-case gap. Apply the same test to initial reset high through
+the first trigger sample, the final uninterrupted low before restart
+and the return to high before progress resumes. A rebound discards the
+preceding low span. Subtract twice the timestamp error from its duration.
+A pulse meeting these conditions is conditional evidence at the pin.
+Separately establish the reset driver's power, reference clock,
+the installed module's reset coverage and retirement of outstanding
+transactions. This check cannot authorize a DMA grant or page reuse.
