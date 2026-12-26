@@ -129,6 +129,122 @@ pub fn checkPaths(bs: *efi.tables.BootServices, comptime get: anytype, comptime 
 }
 
 const Record = struct { handle: Handle, guid: efi.Guid, end: usize };
+// Bounded EFI metadata only. The second sample is taken on all matched
+// handles before checking the first client. A refusal can therefore show
+// the other protocols without performing more firmware calls on failure.
+const Inventory = struct {
+    records: [max_protocols]Record = undefined,
+    entries: [max_entries]Entry = undefined,
+    count: usize = 0,
+    used: usize = 0,
+
+    pub fn reset(self: *Inventory) void {
+        self.count = 0;
+        self.used = 0;
+    }
+
+    pub fn add(self: *Inventory, h: Handle, g: efi.Guid, rows: []const Entry) !void {
+        if (self.count >= self.records.len or rows.len > self.entries.len - self.used) return error.InventoryLimit;
+        @memcpy(self.entries[self.used..][0..rows.len], rows);
+        self.used += rows.len;
+        self.records[self.count] = .{ .handle = h, .guid = g, .end = self.used };
+        self.count += 1;
+    }
+
+    fn read(self: *Inventory, bs: *efi.tables.BootServices, h: Handle, scratch: anytype) !void {
+        try scratch.read(bs, h);
+        var start: usize = 0;
+        var block = false;
+        for (scratch.ids[0..scratch.count], scratch.ends[0..scratch.count]) |g, end| {
+            try self.add(h, g, scratch.entries[start..end]);
+            if (g.eql(Block.guid)) block = true;
+            start = end;
+        }
+        if (!block) return error.MediaDrift;
+    }
+
+    fn rowsAt(self: *const Inventory, i: usize) []const Entry {
+        const start = if (i == 0) 0 else self.records[i - 1].end;
+        return self.entries[start..self.records[i].end];
+    }
+
+    pub fn find(self: *const Inventory, h: Handle, g: efi.Guid) ?[]const Entry {
+        for (self.records[0..self.count], 0..) |r, i| {
+            if (r.handle == h and r.guid.eql(g)) return self.rowsAt(i);
+        }
+        return null;
+    }
+
+    fn sameHandle(a: *const Inventory, b: *const Inventory, h: Handle) bool {
+        var j: usize = 0;
+        var found = false;
+        for (a.records[0..a.count], 0..) |x, i| {
+            if (x.handle != h) continue;
+            while (j < b.count and b.records[j].handle != h) j += 1;
+            if (j == b.count or !x.guid.eql(b.records[j].guid)) return false;
+            const u = a.rowsAt(i);
+            const v = b.rowsAt(j);
+            if (u.len != v.len) return false;
+            for (u, v) |m, n| if (!std.meta.eql(m, n)) return false;
+            found = true;
+            j += 1;
+        }
+        for (b.records[j..b.count]) |r| if (r.handle == h) return false;
+        return found;
+    }
+};
+
+pub var early: Inventory = .{};
+pub var matched: Inventory = .{};
+pub var parent: ?Handle = null;
+pub var image_contains_code: bool = false;
+
+pub fn beginInventory(bs: *efi.tables.BootServices, scratch: anytype) !void {
+    early.reset();
+    matched.reset();
+    for (baseline_paths.handles[0..baseline_paths.count]) |h| try early.read(bs, h, scratch);
+}
+
+// Counts below are rows, not sums of OpenCount. A matching handle
+// does not establish the origin of a record or imply command activity.
+const Summary = struct {
+    handles: usize = 0,
+    stable: usize = 0,
+    parent_rows: usize = 0,
+    block: usize = 0,
+    disk_io: usize = 0,
+    fs: usize = 0,
+    split: usize = 0,
+    other: usize = 0,
+    paths: usize = 0,
+    unusual: usize = 0,
+
+    fn scan(me: Handle) Summary {
+        var r = Summary{};
+        for (matched.records[0..matched.count], 0..) |record, i| {
+            if (record.guid.eql(Block.guid)) {
+                r.handles += 1;
+                if (early.sameHandle(&matched, record.handle)) r.stable += 1;
+            }
+            for (matched.rowsAt(i)) |e| {
+                if (parent != null and e.agent_handle == parent) r.parent_rows += 1;
+                if (e.agent_handle != me) continue;
+                if (e.attributes != .get_protocol or e.controller_handle != null or e.open_count == 0) r.unusual += 1;
+                const g = record.guid;
+                if (g.eql(Block.guid)) r.block += 1 else if (g.eql(disk)) r.disk_io += 1 else if (g.eql(Fs.guid)) r.fs += 1 else if (g.eql(split_io)) r.split += 1 else if (g.eql(efi.protocol.DevicePath.guid)) r.paths += 1 else r.other += 1;
+            }
+        }
+        return r;
+    }
+};
+
+pub fn refusalContext(buf: []u8, me: Handle) []const u8 {
+    const r = Summary.scan(me);
+    if (r.handles == 0) return "";
+    const relation: []const u8 = if (parent == null) "unknown" else if (parent == me) "self" else "distinct";
+    return std.fmt.bufPrint(buf, "\r\nmatched={d} stable={d} parent={s} parentRows={d} codeInImage={d}\r\nself block={d} disk={d} fs={d} split={d}\r\nself path={d} other={d} unusual={d}", .{ r.handles, r.stable, relation, r.parent_rows, @intFromBool(image_contains_code), r.block, r.disk_io, r.fs, r.split, r.paths, r.other, r.unusual }) catch "";
+}
+
 const Snapshot = struct {
     root: panel.Path,
     handles: [max_paths]Handle,
@@ -213,24 +329,28 @@ const Snapshot = struct {
             try panel.devicePath(bs, child, &self.paths[i], get, compare);
         }
         try self.classify();
+        matched.reset();
+        for (list, 0..) |child, i| {
+            if (self.root.prefix(&self.paths[i])) try matched.read(bs, child, scratch);
+        }
+        var cursor: usize = 0;
         for (list, 0..) |child, i| {
             if (!self.root.prefix(&self.paths[i])) continue;
-            try scratch.read(bs, child);
-            var start: usize = 0;
             var flags: u8 = 0;
-            for (scratch.ids[0..scratch.count], scratch.ends[0..scratch.count]) |g, end| {
-                const clients = scratch.entries[start..end];
+            while (cursor < matched.count and matched.records[cursor].handle == child) : (cursor += 1) {
+                const g = matched.records[cursor].guid;
+                const clients = matched.rowsAt(cursor);
                 site = .{ .h = child, .id = g, .pass = pass, .role = .matched, .index = i + 1 };
                 _ = try compare(clients, clients, efi.handle);
                 if (g.eql(Block.guid)) flags |= 1;
                 if (g.eql(extra_a)) flags |= 2;
                 if (g.eql(split_io)) flags |= 4;
                 try self.add(child, g, clients);
-                start = end;
             }
-            if (flags & 1 == 0) return error.MediaDrift;
+            if (flags & 1 == 0 or !early.sameHandle(&matched, child)) return error.MediaDrift;
             if (flags == 7) self.report.paired += 1;
         }
+        if (cursor != matched.count) return error.MediaDrift;
     }
 };
 var first: Snapshot = undefined;
@@ -310,4 +430,56 @@ test "block path baselines reject reordered, missing and substituted handles" {
     try std.testing.expectError(error.PathIdentity, saved.list(b, 1));
     try std.testing.expectError(error.PathIdentity, saved.list(a, 0));
     try std.testing.expectError(error.PathIdentity, saved.list(a, 3));
+}
+
+test "SSD inventory compares ordered rows per handle and reports all matched protocols" {
+    const me: Handle = @ptrFromInt(0x9000);
+    const h: Handle = @ptrFromInt(0x2000);
+    const b: Handle = @ptrFromInt(0x3000);
+    const sibling: Handle = @ptrFromInt(0x4000);
+    const agent: Handle = @ptrFromInt(0x5000);
+    parent = agent;
+    early.reset();
+    matched.reset();
+    defer {
+        early.reset();
+        matched.reset();
+        parent = null;
+    }
+    const a = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 3 };
+    const driver = Entry{ .agent_handle = agent, .controller_handle = h, .attributes = .by_driver, .open_count = 1 };
+    var changed = a;
+    changed.controller_handle = b;
+    try early.add(sibling, Block.guid, &.{driver});
+    for ([_]*Inventory{ &early, &matched }) |c| {
+        try c.add(h, Block.guid, &.{ driver, a });
+        try c.add(h, disk, &.{a});
+        try c.add(h, split_io, &.{changed});
+        try c.add(b, Fs.guid, &.{a});
+        try c.add(b, Block.guid, &.{a});
+        try c.add(b, efi.protocol.DevicePath.guid, &.{a});
+        try c.add(b, extra_a, &.{});
+    }
+    const snap = Summary.scan(me);
+    try std.testing.expect(snap.handles == 2 and snap.stable == 2 and snap.parent_rows == 1);
+    try std.testing.expect(snap.block == 2 and snap.disk_io == 1 and snap.split == 1 and snap.fs == 1 and snap.paths == 1 and snap.unusual == 1);
+    try std.testing.expect((early.find(b, extra_a) orelse return error.Absent).len == 0);
+    try std.testing.expect(early.find(h, Fs.guid) == null);
+    matched.entries[1].open_count += 1;
+    try std.testing.expect(Summary.scan(me).stable == 1);
+    matched.entries[1] = a;
+    matched.entries[0].agent_handle = b;
+    try std.testing.expect(!early.sameHandle(&matched, h));
+    matched.entries[0] = driver;
+    std.mem.swap(Entry, &matched.entries[0], &matched.entries[1]);
+    try std.testing.expect(!early.sameHandle(&matched, h));
+    try std.testing.expect(early.sameHandle(&matched, b));
+    try matched.add(b, info, &.{});
+    try std.testing.expect(!early.sameHandle(&matched, b));
+    try std.testing.expect(!matched.sameHandle(&early, b));
+    matched.count = max_protocols;
+    try std.testing.expectError(error.InventoryLimit, matched.add(h, Block.guid, &.{}));
+    matched.count = 0;
+    matched.used = max_entries;
+    try std.testing.expectError(error.InventoryLimit, matched.add(h, Block.guid, &.{a}));
 }

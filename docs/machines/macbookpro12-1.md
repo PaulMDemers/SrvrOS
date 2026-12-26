@@ -8108,3 +8108,57 @@ was identical. The separate boot-volume fixture creates eight opens
 on a disposable volume, checks two reads, adds a ninth open and checks
 restoration before reporting the refusal. Evidence stays in
 `efi-passive-b77aff442`. Physical confirmation is pending.
+
+### 2026-12-25 · Trace storage client identity before PCI enumeration
+
+Release `afddde3c114ab148` from `334df100b` completed the first
+path classification and held at 05e, matched handle 1, a non-boot
+SSD path. Row 9 of 9 on BlockIO was the only image-handle match.
+It showed GET_PROTOCOL, three opens and no controller. No early
+BlockIO list was available on this handle. The observer did not
+request that interface. The matching numeric handle alone cannot
+identify the opener, any command submission or DMA completion.
+The photo and incomplete receipt are in `efi-passive-b77aff442`.
+The one-shot cleared. All 586 USB files and 26 Ubuntu PCI identities
+matched, with no new session. The installed image, Home, recovery and
+Ubuntu loaders verified.
+
+Scope on main baseline `df3c86d9c` is Pro12,1 observer metadata, tests
+and this record. Compare open records on the SSD paths with a pre-PCI
+baseline. On refusal show the distribution of image matches across
+protocols and the relationship to the parent image. Keep every storage
+self-open refusal. Never obtain a storage interface or issue, stop or
+drain commands. Keep the existing kernel, GPU, remapper, Wi-Fi and USB
+timing safeguards. Retain the photo hold and the verified success path.
+
+The observer reads only EFI protocol lists and open-record metadata
+for up to 64 block handles, with a combined limit of 512 protocols
+and 512 rows in each new inventory. The first inventory precedes PCI
+enumeration. Each storage pass gathers the lists on all SSD-matched
+handles before validating the first record. Full per-handle agreement
+is required in addition to the two existing matched passes. A change
+from the early sample can prevent handoff. Agreement can never excuse
+a storage self open. The first refusal still ends the survey.
+
+For a stopped screen, `baseline` refers to the offending protocol.
+`stable` counts matched handles whose complete ordered protocols and
+rows agree with the early snapshot. The `self` buckets count rows on
+these handles, not opens or commands. They distinguish BlockIO, DiskIO,
+SimpleFS, the private split interface, DevicePath and all other protocols.
+`unusual` counts matching rows with a controller, a non-GET mode or
+zero opens. `parent` compares the reported parent handle to this image.
+`parentRows` counts rows attributed to that parent. `codeInImage` tests
+whether the invocation routine falls in the reported image extent.
+These relationships are clues only. Neither the opener's history nor
+continuous submission exclusion can be reconstructed from snapshots.
+No handles, paths or addresses are exported.
+
+Host tests verified that both unchanged and changed BlockIO self
+records stop the survey. Tests covered unrelated devices, reordered
+entries, added protocols, limits, parent rows and mixed self opens.
+The importer, comparison matrices, archived replays and OVMF relay
+passed. The VM's ordinary decoded v10 report and kernel image matched
+the previous trial. A disposable GRUB fixture uses a synthetic nine-row
+BlockIO list with three opens and an additional filesystem row on a
+second handle. No BlockIO method is used in that fixture. Local evidence
+is in `efi-block-334df100b`. The physical inventory remains pending.

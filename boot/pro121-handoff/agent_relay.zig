@@ -29,7 +29,15 @@ fn invocation(bs: *efi.tables.BootServices) !Mode {
             error.BadInvocation
     else
         error.BadInvocation;
-    if (@hasDecl(@import("root"), "wake_survey")) agents.boot_device = image.device_handle;
+    if (@hasDecl(@import("root"), "wake_survey")) {
+        agents.boot_device = image.device_handle;
+        const media = @import("storage_clients.zig");
+        const parent: *const ?efi.Handle = @ptrCast(&image.parent_handle);
+        media.parent = parent.*;
+        const base = @intFromPtr(image.image_base);
+        const pc = @intFromPtr(&invocation);
+        media.image_contains_code = pc >= base and pc - base < image.image_size;
+    }
     bs.closeProtocol(efi.handle, efi.protocol.LoadedImage, efi.handle, null) catch return error.ReleaseFailed;
     return mode;
 }
@@ -51,7 +59,7 @@ pub fn reportRefusal(err: anyerror) noreturn {
     // Never unload with potentially live callbacks or unreleased opens.
     if (err == error.CleanupFailed or err == error.ReleaseFailed) hold.reportRefusal(err);
     const bs = efi.system_table.boot_services orelse hold.reportRefusal(err);
-    var buf: [240]u8 = undefined;
+    var buf: [496]u8 = undefined;
     const text = if ((err == error.UnexpectedClient or err == error.PathDrift or err == error.BootPathDrift) and agents.media_detail.len != 0)
         std.fmt.bufPrint(&buf, "PRO STOP 05e / {s}\r\n{s}", .{ @errorName(err), agents.media_detail }) catch hold.reportRefusal(err)
     else if (err == error.Drift and agents.routes.difference.len != 0)

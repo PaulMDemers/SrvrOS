@@ -122,7 +122,7 @@ var child_after: ChildSnapshot = .{};
 pub var boot_device: ?Handle = null;
 var initial_boot: ChildSnapshot = .{};
 var boot_read = false;
-var detail_buffer: [200]u8 = undefined;
+var detail_buffer: [440]u8 = undefined;
 pub var media_detail: []const u8 = "";
 const media = @import("storage_clients.zig");
 
@@ -130,6 +130,7 @@ pub fn beginMedia(bs: *Services) !void {
     media_detail = "";
     boot_read = false;
     try media.checkPaths(bs, get, true);
+    try media.beginInventory(bs, &child_before);
     const h = boot_device orelse return;
     initial_boot.read(bs, h) catch return;
     boot_read = true;
@@ -184,10 +185,14 @@ fn pathChange(s: media.Site, saved: []const Entry, now: []const Entry, self: Han
 
 pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !Counts {
     const s = media.site;
-    const prior = if (blockPath(s)) try media.initialPath(s) else initialList(s.h, s.id);
+    const prior = if (blockPath(s)) try media.initialPath(s) else if (s.role == .matched and media.early.count != 0) media.early.find(s.h, s.id) else initialList(s.h, s.id);
     return checkedMedia(s, prior, before, after, self) catch |err| {
         if (err == error.UnexpectedClient) {
-            media_detail = media.describe(&detail_buffer, s, after, self, boot_device, prior);
+            media_detail = media.describe(detail_buffer[0..200], s, after, self, boot_device, prior);
+            if (s.role == .matched and media_detail.len != 0) {
+                const extra = media.refusalContext(detail_buffer[media_detail.len..], self);
+                media_detail = detail_buffer[0 .. media_detail.len + extra.len];
+            }
         } else if (err == error.PathDrift and prior != null) {
             media_detail = if (!same(prior.?, before)) pathChange(s, prior.?, before, self) else pathChange(s, before, after, self);
         } else if (err == error.BootPathDrift) {
@@ -696,4 +701,30 @@ test "boot path requires two ordered baselines, preserves eight opens and reject
         s.id = g;
         try std.testing.expectError(error.UnexpectedClient, checkedMedia(s, &rows, &rows, &rows, me));
     }
+}
+
+test "unchanged BlockIO matching this image still stops and reports the baseline" {
+    const me: Handle = @ptrFromInt(0x9000);
+    const h: Handle = @ptrFromInt(0x2000);
+    boot_device = @ptrFromInt(0x3000);
+    media.early.reset();
+    media.matched.reset();
+    defer {
+        media.early.reset();
+        media.matched.reset();
+        boot_device = null;
+        media_detail = "";
+    }
+    const g = efi.protocol.BlockIo.guid;
+    media.site = .{ .role = .matched, .index = 1, .pass = 1, .h = h, .id = g };
+    const a = Entry{ .agent_handle = me, .controller_handle = null, .attributes = .get_protocol, .open_count = 3 };
+    const entries = [_]Entry{a};
+    try media.early.add(h, g, &entries);
+    try media.matched.add(h, g, &entries);
+    try std.testing.expectError(error.UnexpectedClient, mediaCompare(&entries, &entries, me));
+    for ([_][]const u8{ "BlockIO", "baseline=same", "matched=1 stable=1", "self block=1" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
+    media.early.entries[0].open_count = 2;
+    try std.testing.expectError(error.UnexpectedClient, mediaCompare(&entries, &entries, me));
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "baseline=changed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "matched=1 stable=0") != null);
 }
