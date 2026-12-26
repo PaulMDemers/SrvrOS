@@ -8794,3 +8794,14 @@ verified. Automatic return assumed per operator instruction. No boot
 pending. Next qualify read-only inspection of the SSD translation
 context and table lifetime in simulation. Leave Keep IOMMU confined
 to the VM. No SSD completion, GPU ownership or new permissions inferred.
+
+### SSD context simulation scope · 2026-12-26
+
+At `cf5136a85` with main `df3c86d9c`, use the archived paired
+observation and synthetic legacy tables under `tools/pro121_early`
+to check the two SSD buffer mappings, shared table reachability and
+page lifetime across handoff. Compare against the existing peer
+table builder as a host fixture. Reject missing pages, unsupported
+formats, permission loss, aliasing and stale reservations. Archive
+evidence locally. No physical table reads, boot, kernel or loader
+changes, device access or new authority.
