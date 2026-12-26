@@ -8513,3 +8513,37 @@ Next qualify single aligned reads from observer-owned RAM with known
 values, buffer guards and provider revalidation before considering
 any MMIO. GPU reset, retirement and VT-d activation remain blocked.
 Keep USB timing unchanged, the running SSD undisturbed and Wi-Fi fenced.
+
+### Legacy Mem.Read RAM trial scope · 2026-12-26
+
+On device/macbookpro12-1/home-acceptance at 06af80e9c, with origin/main
+df3c86d9c, check whether the identified provider reads known 32-bit
+values into a guarded output word. Limit the separate observer in
+boot/pro121-handoff to two private EFI loader-data pages. Require stable
+provider evidence, intact pages and successful release. Exercise RAM
+and refusal paths on the host and the PI2 control in a VM. Hold the
+release and outcome at GRUB for a photo, then restart manually. No
+VT-d register access, controller changes, kernel run or new grants.
+
+### RAM observer and controls · 2026-12-26
+
+Build `build/pro121-agents/cpu_ram.efi` and `cpu_ram_vector.efi` with
+make. Test `boot/pro121-handoff/cpu_ram.zig` using the repository Zig.
+The observer requires a two-page loader-data allocation below 2 GiB,
+write-back support, unambiguous map coverage and no loaded-image
+overlap. Two initial admissions and a fresh check before and after
+each read compare the provider identified by the previous boot.
+The only callable method is the pinned Mem.Read entry. Each call uses
+width 2 and count 1. Its source is one of four aligned words on page
+one and its destination is one guarded word on page two. Both pages
+are checked and successful FreePages is required before reporting.
+
+Fourteen host tests passed, including 44 single-read fault cases,
+allocation, admission and release failures. The previous provider
+observer rebuilt byte-identically. The OVMF PI2 control matched all
+four words. Changing the adjacent output guard in a disposable VM
+copy on read two stopped at OutputGuard. Both held for a photograph
+and cleared their VM one-shot entries. The native result must show
+the exact release, Legacy, 4/4, stable provider, intact guards and
+freed pages. Evidence directory `efi-cpu-ram-06af80e9c`. These checks
+do not establish device memory access or translation continuity.

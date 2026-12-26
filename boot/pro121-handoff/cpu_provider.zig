@@ -275,3 +275,80 @@ test "Apple runtime page, offsets and file identifier are separate from OVMF" {
     var buf: [220]u8 = undefined;
     try t.expectEqualStrings("PRO STOP CPU PROVIDER 0000000000000001 x2 Legacy\r\nFV=bae7599f-3c6b-43b7-bdf0-9ce07aa91aa6\r\nTable RVA=eb0 Mem.Read RVA=628 text=match slots=4\r\nNo method calls. Loader stopped.", try describe(apple, false, 1, &buf));
 }
+
+// The RAM trial keeps its allocations out of every loaded image. Only
+// accept conventional loader data, below 2 GiB, with write-back support.
+fn ramMap(map: Map, base: usize, images: []const Range) !void {
+    if (base < 0x100000 or base > 0x80000000 - 8192 or base & 4095 != 0) return error.RamExtent;
+    for (images) |r| {
+        if (r.size > std.math.maxInt(usize) - r.base) return error.BadExtent;
+        if (r.size != 0 and r.base < base + 8192 and r.base + r.size > base) return error.RamImage;
+    }
+    if (map.info.descriptor_version != 1 or map.info.descriptor_size < @sizeOf(Descriptor) or
+        map.info.descriptor_size % 8 != 0 or map.info.descriptor_size > 256 or
+        map.info.len > buffer.len / map.info.descriptor_size) return error.BadMap;
+    for (0..2) |index| {
+        const page = base + index * 4096;
+        var seen = false;
+        var it = map.iterator();
+        while (it.next()) |d| {
+            if (d.physical_start & 4095 != 0 or d.number_of_pages == 0 or
+                d.number_of_pages > (std.math.maxInt(u64) - d.physical_start) / 4096) return error.BadMap;
+            if (page < d.physical_start or (page - d.physical_start) / 4096 >= d.number_of_pages) continue;
+            const a = d.attribute;
+            if (seen or d.type != .loader_data or !a.wb or a.memory_runtime or a.wp or a.rp or a.ro or a.nv or a.sp)
+                return error.UnsafeRam;
+            seen = true;
+        }
+        if (!seen) return error.MissingRam;
+    }
+}
+
+pub const RamIdentity = struct { observed: Observation, read: usize };
+pub fn ramIdentity(bs: *Services, comptime fixture: bool, step: *[]const u8, base: usize) !RamIdentity {
+    const profile = if (fixture) ovmf else apple;
+    const observed = try observe(bs, fixture, profile, step);
+    step.* = "RAM ownership";
+    try ramMap(try bs.getMemoryMap(&buffer), base, ranges[0..observed.count]);
+    return .{ .observed = observed, .read = observed.image.base + profile.slots[0] };
+}
+
+test "RAM pages must be distinct from loaded images and fully covered by ordinary loader data" {
+    const t = std.testing;
+    const base = 0x800000;
+    var rows = [_]Descriptor{std.mem.zeroes(Descriptor)} ** 2;
+    for (&rows, 0..) |*d, i| {
+        d.physical_start = base + i * 4096;
+        d.number_of_pages = 1;
+        d.type = .loader_data;
+        d.attribute.wb = true;
+    }
+    var map = Map{ .ptr = @ptrCast(&rows), .info = .{ .descriptor_size = @sizeOf(Descriptor), .descriptor_version = 1, .len = 2, .key = @enumFromInt(0) } };
+    try ramMap(map, base, &.{candidate});
+    for ([_]usize{ 0, base + 4, 0x7ffff000, 0x80000000, std.math.maxInt(usize) }) |bad|
+        try t.expectError(error.RamExtent, ramMap(map, bad, &.{}));
+    for ([_]usize{ base - 1, base, base + 8191 }) |addr| {
+        var overlap = candidate;
+        overlap.base = addr;
+        try t.expectError(error.RamImage, ramMap(map, base, &.{overlap}));
+    }
+    for (&rows) |*row| {
+        inline for (.{ "wp", "rp", "memory_runtime", "ro", "nv", "sp", "wb" }) |name| {
+            @field(row.attribute, name) = !@field(row.attribute, name);
+            try t.expectError(error.UnsafeRam, ramMap(map, base, &.{}));
+            @field(row.attribute, name) = !@field(row.attribute, name);
+        }
+        row.type = .memory_mapped_io;
+        try t.expectError(error.UnsafeRam, ramMap(map, base, &.{}));
+        row.type = .loader_data;
+    }
+    map.info.len = 1;
+    try t.expectError(error.MissingRam, ramMap(map, base, &.{}));
+    map.info.len = 2;
+    rows[0].number_of_pages = 2;
+    try t.expectError(error.UnsafeRam, ramMap(map, base, &.{}));
+    map.info.len = 1;
+    try ramMap(map, base, &.{});
+    rows[0].number_of_pages = 0;
+    try t.expectError(error.BadMap, ramMap(map, base, &.{}));
+}
