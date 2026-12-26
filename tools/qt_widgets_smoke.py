@@ -23,29 +23,38 @@ def build(work, prefix):
     plugins = lib / 'qt6/plugins'
     if not (plugins / 'platforms/libqwayland.so').is_file():
         raise SystemExit(f'Expected the Qt 6 Wayland plugin under {plugins}')
-    subprocess.run(['g++', '-std=c++17', '-fPIC', '-Wall', '-Werror', f'-I{prefix}/include',
-                    f'-I{include}', *(f'-I{include}/{m}' for m in ('QtWidgets', 'QtGui', 'QtCore')),
-                    ROOT / 'userspace/qt/hello.cpp', f'-L{lib}', f'-Wl,-rpath-link,{lib}',
-                    '-lQt6Widgets', '-lQt6Gui', '-lQt6Core', '-o', work / 'hello'], check=True)
+    for app in ('hello', 'editor'):
+        subprocess.run(['g++', '-std=c++17', '-fPIC', '-Wall', '-Werror', f'-I{prefix}/include',
+                        f'-I{include}', *(f'-I{include}/{m}' for m in ('QtWidgets', 'QtGui', 'QtCore')),
+                        ROOT / f'userspace/qt/{app}.cpp', f'-L{lib}', f'-Wl,-rpath-link,{lib}',
+                        '-lQt6Widgets', '-lQt6Gui', '-lQt6Core', '-o', work / app], check=True)
     server = ['gcc', '-D_GNU_SOURCE', '-Wall', '-Werror', f'-I{WAYLAND}/include',
               '-idirafter', ROOT / 'shared/include', '-idirafter', ROOT / 'userspace/lib/include',
-              '-idirafter', ROOT / 'build/sysroot/srvros/include', ROOT / 'userspace/wayland/outputs.c']
-    subprocess.run([*server, ROOT / 'tools/test_wayland_outputs.c', '-l:libwayland-server.so.0',
+              '-idirafter', ROOT / 'build/sysroot/srvros/include']
+    outputs = ROOT / 'userspace/wayland/outputs.c'
+    subprocess.run([*server, outputs, ROOT / 'tools/test_wayland_outputs.c', '-l:libwayland-server.so.0',
                     '-l:libwayland-client.so.0', '-o', work / 'outputs'], check=True)
     subprocess.run([work / 'outputs'], check=True, timeout=5)
-    subprocess.run([*server, ROOT / 'userspace/wayland/bridge.c', ROOT / 'userspace/wayland/runtime.c',
-                    ROOT / 'tools/test_qt_desktop.c',
+    clipboard = [ROOT / 'userspace/wayland/clipboard.c', ROOT / 'userspace/lib/src/desk_clipboard.c',
+                 ROOT / 'userspace/deskd/clipboard.c']
+    subprocess.run([*server, *clipboard, ROOT / 'tools/test_wayland_clipboard.c',
+                    '-l:libwayland-server.so.0', '-l:libwayland-client.so.0',
+                    '-o', work / 'clipboard'], check=True)
+    subprocess.run([work / 'clipboard'], check=True, timeout=5)
+    subprocess.run([*server, outputs, ROOT / 'userspace/wayland/bridge.c', ROOT / 'userspace/wayland/runtime.c',
+                    ROOT / 'tools/test_qt_desktop.c', *clipboard,
                     *(WAYLAND / 'protocol' / f'{ext}.c' for ext in ('xdg', 'cursor', 'tablet')),
                     '-l:libwayland-server.so.0', '-o', work / 'bridge'], check=True)
     # The bridge passes an explicit environment. Keep Linux library paths
     # and Wayland tracing confined to this fixture's child process.
-    wrapper = work / 'start'
-    wrapper.write_text('#!/bin/sh\nexec ' + shlex.join([
-        'env', f'LD_LIBRARY_PATH={lib}', f'QT_PLUGIN_PATH={plugins}',
-        'QT_QPA_PLATFORM=wayland', 'QT_STYLE_OVERRIDE=Fusion',
-        'QT_WAYLAND_DISABLE_WINDOWDECORATION=1', 'QT_WAYLAND_SHELL_INTEGRATION=xdg-shell',
-        'WAYLAND_DEBUG=client', str(work / 'hello')]) + '\n')
-    wrapper.chmod(0o700)
+    for app in ('hello', 'editor'):
+        wrapper = work / f'start-{app}'
+        wrapper.write_text('#!/bin/sh\nexec ' + shlex.join([
+            'env', f'LD_LIBRARY_PATH={lib}', f'QT_PLUGIN_PATH={plugins}',
+            'QT_QPA_PLATFORM=wayland', 'QT_STYLE_OVERRIDE=Fusion',
+            'QT_WAYLAND_DISABLE_WINDOWDECORATION=1', 'QT_WAYLAND_SHELL_INTEGRATION=xdg-shell',
+            'WAYLAND_DEBUG=client', str(work / app)]) + '\n')
+        wrapper.chmod(0o700)
 
 
 def check_runtime(work):
@@ -185,11 +194,14 @@ def check_outputs(trace, log):
                 raise RuntimeError(f'Expected {token} in order, see {log}')
 
 
-def run(work):
-    log = OUT / 'protocol.log'
+def run(work, editor=False):
+    log = OUT / ('editor.log' if editor else 'protocol.log')
+    env = {'TMPDIR': str(work), 'PATH': os.defpath}
+    if editor:
+        env['TEST_EDITOR'] = '1'
     with log.open('wb') as output:
-        process = subprocess.Popen([work / 'bridge', work / 'start'], cwd=work,
-                                   env={'TMPDIR': str(work), 'PATH': os.defpath},
+        process = subprocess.Popen([work / 'bridge', work / ('start-editor' if editor else 'start-hello')],
+                                   cwd=work, env=env,
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             status = process.wait(timeout=15)
@@ -198,6 +210,33 @@ def run(work):
             process.wait()
             raise RuntimeError(f'Qt did not finish, see {log}') from None
     trace = log.read_text(errors='replace')
+    if editor:
+        lines = ''.join(f'\nLine {i}' for i in range(1, 41))
+        expected = f'SrvrOS • clipboard{lines}\nqt'.encode()
+        required = ('.set_title("Untitled ', '.receive("text/plain', '.set_selection(', '.send("text/plain',
+                    '.axis(', '.get_popup(', '.popup_done()', '.set_parent(', 'qt: dialog Save As',
+                    'qt: dialog Open', 'qt: dialog Find', 'qt: dialog Unsaved changes',
+                    'wayland: child reaped status=0')
+        if (status or '.error(' in trace or trace.count('.get_popup(') < 2
+                or trace.count('.axis(') < 2 or any(marker not in trace for marker in required)
+                or any(work.glob('wl-run-*')) or (work / 'doc').read_bytes() != expected
+                or (work / 'clipboard.txt').read_bytes() != expected):
+            raise RuntimeError(f'Qt editor test failed, see {log}')
+
+        def editor_frame(name):
+            image = Image.frombytes('RGB', (480, 320), (work / f'{name}.rgb').read_bytes(), 'raw', 'BGRX')
+            image.save(OUT / f'editor-{name}.png')
+            return image
+
+        bottom, scroll = editor_frame('bottom'), editor_frame('scroll')
+        delta = ImageChops.difference(bottom, scroll).crop((10, 40, 180, 250))
+        if sum(delta.convert('L').histogram()[1:]) < 300:
+            raise RuntimeError('Editor did not scroll')
+        for name in ('context', 'menu'):
+            delta = ImageChops.difference(scroll, editor_frame(name)).crop((10, 40, 350, 250))
+            if sum(delta.convert('L').histogram()[1:]) < 1500:
+                raise RuntimeError(f'Missing editor popup in {name}')
+        return
     required = ('qt: title Hello, qt', 'wayland: child reaped status=0', '.set_shape(',
                 '.set_opaque_region(', '.set_window_geometry(', '.ack_configure(',
                 '.name("SRV-1")', '.description("SrvrOS desktop")', '.scale(1)',
@@ -236,6 +275,7 @@ def main():
         build(work, args.qt_prefix.resolve())
         check_runtime(work)
         run(work)
+        run(work, editor=True)
     print(f'Linux Qt Widgets bridge smoke passed. Frames and protocol log in {OUT}')
 
 
