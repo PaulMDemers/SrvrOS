@@ -7815,3 +7815,35 @@ is justified by the simulated handback alone.
 
 Both `make test-pro121-early-owner` and its `SANITIZE=1` variant passed.
 Local logs are under `handback-aa8a11bb4`.
+
+### 2026-12-25 · Running AHCI during first-image checkout
+
+At `46e5fc469` with main `df3c86d9c`, check whether the SSD's contribution
+to the first-image exclusion can be bounded at the source. Replay the
+two archives independently and replace the assumed SSD bit in the
+single-image host fixture with a conditional model. Test for continuing
+receive traffic, lost authority and old work across both flip directions.
+Stop on missing evidence. Keep the original two-buffer control, #681
+and #672 pins, all hardware and the installed recovery unchanged.
+
+The [source model](macbookpro12-1-early-ownership.md#running-ssd-during-the-first-flip)
+passed with both queue states and allowed simulated receive writes
+at six stages through handback. Each state declined eight missing
+prerequisites and quarantined two invalid drains and 18 subsequent
+losses. An alternate interrupt destination, a new command or a
+reported ownership lapse each stopped the checkout. Other routes
+remain synthetic. No native exclusion or reader completion was earned.
+
+The [archive comparison](macbookpro12-1-early-ownership.md#efi-client-and-independent-home-control)
+found one managing PCI I/O entry for the SSD in all eight matched EFI
+surveys. They do not identify the image. A separate Home control used
+different physical pages for both structures. Eight altered, missing,
+duplicated or mismatched archive cases were refused. The next useful
+read-only question is which EFI image owns that open record and what
+it does during exit. Preserve both running engines, all graphics gates,
+Wi-Fi fencing, USB timing and the shared remapper. No VM, staging or
+boot selection. Local records are in `first-route-46e5fc469`.
+
+`make test-pro121-early-owner` and its `SANITIZE=1` variant passed,
+including the existing two-image and handback suites. The archive
+replays and `python3 -IB tools/pro121_early/test_protection.py` passed.

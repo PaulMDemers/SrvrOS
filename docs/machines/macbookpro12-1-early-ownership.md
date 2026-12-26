@@ -391,3 +391,110 @@ Reproduce the host checks with `make test-pro121-early-owner` and the
 archive comparison with
 `python3 -IB tools/pro121_early/protection.py CACHE_DIRECTORY PLATFORM_DIRECTORY`.
 The archive arguments refer to the original pair and v8 trial directories.
+
+## Running SSD during the first flip
+
+The [single-image model](macbookpro12-1-air-ownership.md#single-image-handback-in-ram)
+now checks a candidate restriction on **what 04:00.0 can issue**. This
+would let AHCI continue receiving traffic while the graphics owner
+checks out one image. It requires a cooperative controller, control
+over every source of submissions and independent completion of old
+work. No such continuous provider has been established on the Mac.
+
+### What the machine actually recorded
+
+The [archive replay](../../tools/pro121_early/protection.py) verifies
+the three successive logs per release against the saved digests. It
+keeps the sessions separate. Neither logged a physical private image
+address or a continuing AHCI lease.
+
+| Release | Command list | Receive area | Pin evidence |
+| --- | --- | --- | --- |
+| `a5fd425aab55b9ec` | `0x74d03000`, 1,024 bytes | `0x74d04000`, 256 bytes | Installed and checked again after USB and audio allocation |
+| `978769398aff11f4` | `0x74d03000`, 1,024 bytes | `0x74d04000`, 256 bytes | Installed, no later pin report in this trial |
+
+The [sampler](../../kernel/src/drivers/bcm43602_engines.inc) reads the
+port registers, including both halves of each 64-bit base. It does
+not inspect the buffers. The reported extents total 1,280 bytes.
+The allocator reserves two complete pages (8,192 bytes). The late
+`match=0` values mean neither page appeared in the audited USB or
+audio lists. The addresses repeat across boots even though the lower
+bound of the enclosing memory map entry changed. Future trials must
+obtain their own addresses and reservations.
+
+### What a source restriction would have to guarantee
+
+* Admit only the single-port, fixed-base profile. The strict model
+  permits command-list reads and receive writes within their exact
+  byte intervals. Exclude command submission, descriptor writers,
+  changes of base or receive mode, and independent firmware issuers.
+  Preserve routing, exclusive backing, the AHCI running state and
+  the bound PCI and display generations. Account for all other traffic
+  or refuse. [AHCI 1.3.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=36)
+  describes FIS receive operation. A new command can introduce command
+  header updates and data destinations outside those two intervals.
+* Account separately for interrupt writes. The fixture assumes message
+  delivery is disabled for this source. A future implementation could
+  instead supply an independently maintained safe route for all messages.
+  The two archives have no such receipt. See [AHCI interrupt modes](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=118)
+  and [PCI message writes](https://docs.kernel.org/PCI/msi-howto.html).
+* After excluding new work require a fresh, ticket-bound completion for
+  earlier activity, including pending writes. An [ordered device read](https://docs.kernel.org/driver-api/device-io.html)
+  may help order prior bus writes. It cannot stop future issues or
+  establish completion of work still inside a controller. The current
+  port samples have no enclosing exclusion interval. The [32-slot
+  replay](macbookpro12-1-vtd.md#offline-evidence-and-next-decision)
+  explains why the two clear masks alone cannot serve as a drain.
+
+The [host adapter](../../tools/pro121_early/ssd_source.h) uses the
+fixture's two synthetic reserved pages. It checks one source in the
+28-route matrix. The other 27 remain independent assumptions. All
+4,160 allocated pages and the holes in the first 24 MiB arena are
+outside the admitted extents. Other protected objects must stay off
+the two reserved pages under stable address decoding. The early owner
+cannot rely on confinement unless every path obeys these bounds
+continuously. Detecting a conflict after a write would be too late.
+
+The [tests](../../tools/pro121_early/ssd_test.h) keep legal simulated
+traffic flowing before bind, after bind, after each latch, after
+restoration and before revocation. A reported lapse is permanent for
+that lease. A missing hold declines before starting. A bad completion
+or a later conflict retains resources and blocks desktop handback.
+The simulated messages and commands are event descriptions only.
+No registers, physical buffers or storage devices are accessed.
+
+### EFI client and independent Home control
+
+[Storage history](../../tools/pro121_early/storage_history.py) checks
+three growing, hash-matched logs for each of eight EFI PCI surveys.
+All eight record Samsung `144d:a801` at `04:00.0` before and after EFI
+exit, with **one EFI driver open record** on PCI I/O before exit. The
+[collector](../../boot/pro121-handoff/agents.zig) counts entries opened
+by driver or by driver exclusively. The count supplies no image identity.
+The graphics-oriented route reports have no driver link for this
+controller. They cannot tell whether its driver registered an exit
+callback, submitted work or continued operating after EFI exit.
+
+All eight show the same two SSD pages as the private-pair observation.
+A separately selected Home session `0006636c60f0c703-00` instead used
+`0x74d06000` and `0x74d07000`. Both pages moved by 12 KiB. Its verified
+desktop release was `67797f99737744c2`. It supplies no EFI evidence for
+the incomplete `7446912d410589f9` trial. Do not hard-code either pair
+into a future driver.
+
+For local reproduction, pass the private archive directories. The
+eight EFI directories may be supplied in any order.
+
+```sh
+python3 -IB tools/pro121_early/storage_history.py "$HOME_CONTROL" \
+    "$PCI" "$BORROW" "$PATH_SURVEY" "$MARKERS" "$PANEL" "$CONNECTOR" "$EXIT_SURVEY" "$PLATFORM"
+```
+
+**Next evidence.** Extend the diagnostic's existing PCI I/O record
+collection to associate the 04:00.0 managing agent with its loaded
+image and driver binding. Check the identity twice in the same boot
+and keep the graphics report independent. Inspect the identified
+driver's exit behavior before considering any new source guarantees.
+Keep storage running. No protocol disconnect, controller handoff,
+command submission, MSI change or live graphics action follows from
+this result. No source for continuous SMM exclusion has been established.

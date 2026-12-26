@@ -138,6 +138,7 @@ static bool seed_step(unsigned step) {
     unsigned receipt=step && seed.fault==HB_READER?1:step+1;
     if(receipt!=seed.retired+1 || !seed_owned() || !seed_table(true) ||
        !seed_pixels() || !seed_scanout(to))return false;
+    if(!checkout_storage(step?ON_ORIGINAL:ON_IMAGE))return false;
     seed.retired=receipt;
     return true;
 }
@@ -162,7 +163,7 @@ bool boot_round_trip(const struct early_pair *p,enum handback_case fault) {
     seed.serial=seed.child.serial;
     memcpy(seed.translation,table[0],sizeof seed.translation);
     if(!seed_owned() || !seed_table(false) || live || programmed || !seed_cache() ||
-       !seed_scanout(DESK_ORIGINAL))return false;
+       !seed_scanout(DESK_ORIGINAL) || !checkout_storage(BEFORE_BIND))return false;
     for(unsigned i=0;i<DESK_PAGES;i++) {
         if(!(i%VIEW_WORDS) && !seed_owned())return false;
         if(fault==HB_PARTIAL && i==1400)return false;
@@ -171,7 +172,7 @@ bool boot_round_trip(const struct early_pair *p,enum handback_case fault) {
     /* Explicitly model translation and writeback completion in RAM. */
     memcpy(seed.translation,table[0],sizeof seed.translation);
     if(fault==HB_BAD_TLB)seed.translation[4159]=NATIVE_DUMMY;
-    if(!seed_table(true) || !seed_owned())return false;
+    if(!seed_table(true) || !seed_owned() || !checkout_storage(BOUND))return false;
     for(unsigned i=0;i<DESK_PAGES;i++) {
         uint32_t *cpu=seed_page(i);
         for(unsigned j=0;j<1024;j++)cpu[j]=seed_word(i,j);
@@ -186,7 +187,7 @@ bool boot_round_trip(const struct early_pair *p,enum handback_case fault) {
         table[0][i]=expected_pte(0,i,false);
     }
     if(fault!=HB_UNRESTORED)memcpy(seed.translation,table[0],sizeof seed.translation);
-    if(!seed_table(false) || !seed_owned())return false;
+    if(!seed_table(false) || !seed_owned() || !checkout_storage(UNBOUND))return false;
     scanout_interval_release(&seed.child);
     scanout_interval_release(&seed.grant);
     if(scanout_interval_held(&seed.child,MODEL_ENDPOINT,span(0)) ||

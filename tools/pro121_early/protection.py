@@ -1,6 +1,7 @@
 """Offline, no register adapter. Page intervals are half-open throughout."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -99,6 +100,34 @@ def ssd(lines):
     return dict(wide=True, running=True, shared_translation=False, pmr="unobserved")
 
 
+def storage_footprint(lines, *, late, first=0x74d03000):
+    """Replay a known snapshot only. No live memory or capability reads."""
+    result = ssd(lines)
+    rows = [line for line in lines if line.startswith(("bcm43602-ssd:", "bcm43602-pin:"))]
+    require(len(rows) == (7 if late else 4), "Unexpected storage audit length")
+    require(rows[0] == "bcm43602-ssd: stable=1 wide=1" and rows[3] == "bcm43602-pin: installed=1",
+            "Missing initial page pin")
+    region = None
+    for i, (base, size) in enumerate(((first, 1024), (first+4096, 256))):
+        match = re.fullmatch(r"bcm43602-ssd: buffer=(\d) base=(0x[0-9a-f]{16}) bytes=(\d+) "
+                             r"type=5 begin=(0x[0-9a-f]{16}) end=(0x[0-9a-f]{16}) tag=1", rows[i+1])
+        require(match is not None, "Malformed SSD extent")
+        slot, address, length, begin, end = [int(n, 0) for n in match.groups()]
+        require((slot, address, length) == (i, base, size) and begin % 4096 == end % 4096 == 0
+                and not base % 4096 and 0 < begin <= base < base+4096 <= end <= 1 << 39, "Unexpected SSD allocation")
+        require(region in (None, (begin, end)), "Inconsistent memory map")
+        region = (begin, end)
+    if late:
+        require(rows[4:] == ["bcm43602-ssd: buffer=0 late_tag=1 match=0",
+                             "bcm43602-ssd: buffer=1 late_tag=1 match=0",
+                             "bcm43602-pin: held=1"], "Changed late SSD pin or DMA overlap")
+    return dict(**result, memory_map=[hex(x) for x in region], pinned_pages=[hex(first), hex(first+4096)],
+                late_pin_checked=late, reported_bytes=1280, reserved_bytes=8192,
+                missing=["continuous submission and base ownership", "prior work drain",
+                         "interrupt message routing", "exclusive page use and stable decode"],
+                authority=False)
+
+
 def cache_replay(run):
     def read(name):
         return json.loads((run / (name + ".json")).read_text())
@@ -119,7 +148,7 @@ def cache_replay(run):
                 "Mismatched pair archive")
         prior = raw
         lines = raw.decode().splitlines()
-        observed = ssd(lines)
+        observed = storage_footprint(lines, late=True)
         require(sum(x.startswith("cmdline:") and "srvros.desktop-release="+release in x.split()
                     for x in lines) == 1, "Wrong boot")
         for row in ("pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 mapped=8320 "
@@ -141,10 +170,11 @@ def cache_replay(run):
 def replay(cache, platform):
     v8 = inspect(platform)
     lines = (platform / "evidence" / v8["session"] / "exit.log").read_text().splitlines()
+    storage = storage_footprint(lines, late=False)
     for name in ("boot.log", "session-a.log"):
-        require(ssd((platform / "evidence" / v8["session"] / name).read_text().splitlines())
-                == ssd(lines), "Different storage state")
-    return dict(pair=cache_replay(cache), platform=dict(release=v8["release"], ssd=ssd(lines)),
+        require(storage_footprint((platform / "evidence" / v8["session"] / name).read_text().splitlines(),
+                                  late=False) == storage, "Different storage state")
+    return dict(pair=cache_replay(cache), platform=dict(release=v8["release"], ssd=storage),
                 simulation=sweep(), native_grants=0)
 
 

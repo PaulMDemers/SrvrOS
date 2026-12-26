@@ -31,6 +31,8 @@ enum handback_case {
     HB_CHANGED_IMAGE, HB_CHANGED_RING, HB_QUEUE_DRIFT, HB_MISSING_OWNER,
     HB_SECOND_FAILED, HB_LOST_LEASE, HB_REUSE, HB_RESTORE_LOSS, HB_FINAL_LOSS, HB_COUNT
 };
+enum checkout_phase { BEFORE_BIND, BOUND, ON_IMAGE, ON_ORIGINAL, UNBOUND, BEFORE_REVOKE, CHECKOUT_PHASES };
+bool checkout_storage(enum checkout_phase);
 void check_seed_stop(enum handback_case);
 bool boot_image_held(const struct early_pair *);
 bool boot_round_trip(const struct early_pair *,enum handback_case);

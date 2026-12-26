@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from protection import HIGH, LIMIT, MIB, PAGES, RUNS, compare, envelope, ssd, sweep
+from protection import HIGH, LIMIT, MIB, PAGES, RUNS, compare, envelope, ssd, storage_footprint, sweep
 
 
 class ProtectionTests(unittest.TestCase):
@@ -58,6 +58,22 @@ class ProtectionTests(unittest.TestCase):
             for altered in (rows[:i]+rows[i+1:], rows+[rows[i]]):
                 with self.assertRaises(ValueError):
                     ssd(altered)
+
+        area = " type=5 begin=0x0000000074814000 end=0x000000008ace9000 tag=1"
+        rows[2:2] = ["bcm43602-ssd: buffer=0 base=0x0000000074d03000 bytes=1024"+area,
+                     "bcm43602-ssd: buffer=1 base=0x0000000074d04000 bytes=256"+area]
+        self.assertFalse(storage_footprint(rows, late=False)["authority"])
+        rows.extend(["bcm43602-ssd: buffer=0 late_tag=1 match=0",
+                     "bcm43602-ssd: buffer=1 late_tag=1 match=0", "bcm43602-pin: held=1"])
+        self.assertTrue(storage_footprint(rows, late=True)["late_pin_checked"])
+        for i in range(len(rows)):
+            with self.assertRaises(ValueError):
+                storage_footprint(rows[:i]+rows[i+1:], late=True)
+        for old, new in (("74d04000", "74d03000"), ("bytes=256", "bytes=4096"),
+                         ("type=5", "type=0"), ("8ace9000", "74d04000"),
+                         ("match=0", "match=1"), ("late_tag=1", "late_tag=0")):
+            with self.assertRaises(ValueError):
+                storage_footprint([r.replace(old, new) for r in rows], late=True)
 
 
 if __name__ == "__main__":

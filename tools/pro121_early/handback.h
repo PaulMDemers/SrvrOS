@@ -93,7 +93,8 @@ static bool home_retired(const struct early_pair *p,unsigned frame,unsigned reti
     return true;
 }
 static bool transfer_owner(void) {
-    if(!boot_image_held(&boot.pair))return false;
+    if(!boot_image_held(&boot.pair) || !checkout_storage(BEFORE_REVOKE))return false;
+    storage.closed=true;
     home.old=boot.pair.token;
     home.queue=provider.current.snapshot;
     home.queue.exclusion=(struct p121_exclusion){0};
@@ -163,6 +164,7 @@ static void check_handback(enum handback_case f) {
     assert(!early_held(&boot.pair) && !boot_image_held(&boot.pair));
     if(f==HB_CLEAN) {
         assert(result==RESTORED && display_access_allowed() && groups_held(false));
+        assert(storage.closed && storage.received==CHECKOUT_PHASES && !storage.lost);
     } else if(f==HB_NO_PROVIDER || f==HB_NO_SSD_ROUTE) {
         assert(result==DECLINED && !boot.count && !sim.writes && display_access_allowed());
     } else {
@@ -176,9 +178,12 @@ static void check_handback(enum handback_case f) {
     if(f==HB_REUSE)assert(home.tickets[0]==1 && home.tickets[1]==2);
     if(f==HB_CLEAN || f>=HB_STALE_BOOT)assert(boot.post.revoked && !provider.post.sequence);
 }
+#include "ssd_test.h"
+
 static int handback_suite(void) {
     for(unsigned q=0;q<2;q++) {
         enabled=q;
+        source_suite();
         for(unsigned f=0;f<HB_COUNT;f++) {
             pid_t child=fork();
             assert(child>=0);

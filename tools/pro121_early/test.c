@@ -54,6 +54,7 @@ static unsigned omit;
 static struct simulation sim;
 static enum fault pipeline_fault;
 static unsigned engine;
+#include "ssd_source.h"
 #include "post_fixture.h"
 
 

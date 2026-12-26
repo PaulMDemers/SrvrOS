@@ -43,6 +43,7 @@ struct kernel_start {
     bool exited;
 };
 struct post_provider {
+    bool (*storage_held)(const struct post_lease *);
     struct post_lease lease;
     uint64_t (*sequence)(void);
     bool (*baseline)(struct post_sample *);
@@ -65,7 +66,8 @@ static bool covered(const uint32_t *routes,bool single) {
 }
 static bool post_live(struct post_state *p,const struct post_provider *src) {
     const struct post_lease *a=&p->held,*b=&src->lease;
-    if(!p->ready || !same_identity(&a->id,&b->id) ||
+    if(p->revoked || !p->ready || (p->single && (!src->storage_held || !src->storage_held(b))) ||
+       !same_identity(&a->id,&b->id) ||
        a->since!=b->since || memcmp(a->generation,b->generation,sizeof a->generation) ||
        !covered(b->denied,p->single) || memcmp(a->start,b->start,sizeof a->start) ||
        memcmp(a->end,b->end,sizeof a->end))p->revoked=true;
