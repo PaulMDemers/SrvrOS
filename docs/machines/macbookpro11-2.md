@@ -10,6 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA access replay · 26 December 2026
+
+Start at `16db0d6de` on #681 with main `360c561a4` reviewed. Matched UI
+`7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Exercise the integrated
+Pro STA host session against archived PCI selector and D11 requests.
+Require exact ordering, isolation from the owned PCI and BAR state and
+containment on divergence. Use local replay records only. No Mac trial,
+private object, live selector changes or additional DMA authority.
+
+At `0d26b726d` the [recorded request replay](macbookpro11-2-bcm4360-reset-trial.md#recorded-sta-access-sequences)
+passed eight host sessions from three distinct streams. All 131 PCI
+write requests and 59 D11 DMA probes agreed across the two clock paths.
+The receive build now reports the Pro's PCI bus 2. The original Air
+bus 3 check passed. Altering one request per run stopped all 2,889
+attempts at the expected operation. Loss of the shared route before
+or after a probe stopped attachment. Restoring the route bits did
+not revive stale ownership.
+
+The 101 receive cases, eight replays and 2,889 altered requests passed
+normally and under ASan and UBSan. The Air, Pro attach and owner, PCI,
+DMA, interrupt, isolation and VT-d host suites and 356 Pro Python tests
+passed. The separate freestanding transport linked. The normal kernel
+has no Pro STA session entry.
+
+**Next question.** Can the host model follow the vendor's actual radio
+startup requests from revision query through the first held producer?
+The archives cover attachment, query and detach only. The intervening
+startup and receive batch are synthetic. No hardware test was run.
+Keep native selector stores, firmware release and DMA admission gated.
+
 ### STA session recovery · 26 December 2026
 
 Start at `aa589426b` on #681 with main `360c561a4` reviewed. Matched UI

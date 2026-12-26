@@ -135,7 +135,7 @@ path. Physical replies could change the path.
   include **five more** clock and reset writes to the ARM CR4 wrapper at
   0x18102000, including two assertions. A zero `wl_reset` callback count
   misses those direct register requests.
-- With the D11 window selected, accesses 677–737 include 17 writes in
+- With the D11 window selected, accesses 677–738 include 17 writes in
   +0x200–0x37f, starting with 0xffffffff at RX base +0x228. They also
   touch four TX base and control pairs. The model allocated and freed ten
   rings, mapped no packets, published no queue and never granted bus
@@ -3649,6 +3649,46 @@ the peer has finished service and its completion callback.
 The physical stop-before-store owner and attach-only replay remain
 separate. The fixture establishes no real vendor startup, calibration,
 radio operation, scan, association or traffic result.
+
+### Recorded STA access sequences
+
+26 December 2026. The [integrated host fixture](../../tools/test_pro112_sta_trace.inc)
+called the STA adapter's PCI and register functions during `wlc_attach`,
+`GET_REVINFO` and `wlc_detach`. The request sources were earlier hosted
+STA runs. The Ubuntu, warm and cold readiness logs are identical, with
+two copies of the same requests in each. They omit PCI reads and carry
+zero placeholders for register reads. The clock and resource traces
+include read replies from their respective models. Their first PCI read
+matches the adapter's own initial window read.
+
+| Source | Attach BAR reads / writes | D11 probe range | Detach reads | Vendor requests per run |
+| --- | ---: | ---: | ---: | ---: |
+| Readiness | 587 / 230 | 677–738 | 3 | 951 |
+| Clock and resource, each | 577 / 225 | 662–723 | 3 | 969 |
+
+All three streams agree on the 131 PCI write requests. The adapter now
+reports PCI bus 2 for the Pro receive build. The Air still reports 3.
+The host models +0x80 and +0x70 separately. The six legacy +0xac
+requests change only the virtual wrapper. The unchanged +0xd4 request
+does nothing. The owner keeps its original D11 windows and Command
+0x0402 throughout these phases. The freestanding Pro receive build
+refuses these vendor PCI calls and attachment, query and detach register
+accesses. Only the host fixture can provide the scripted replies.
+
+After PCI request 127 the [D11 checker](../../tools/pro112_query.h)
+matched 42 reads and 17 writes, with three wrapper reads interleaved.
+The adapter rechecked the owner before and after each request. The
+fixture compared the complete 32 KiB aperture before and after each
+phase. All eight runs completed. In 2,889 additional runs each altered
+request stopped the session at the first mismatch. Early refusal
+prevented DMA. Interrupted detach retained the PCI pair after DMA
+retirement. A valid shared interrupt route continued to serve the peer.
+Restoring a changed route's bits left both hold tokens invalid.
+
+The simulated caller issued the recorded requests. Startup, the five
+receive-fixture rings, eight frames and shutdown between query and
+detach remain synthetic. These runs cannot establish the vendor's
+startup order, physical clock responses or safe hardware writes.
 
 ### Independent DMA containment
 

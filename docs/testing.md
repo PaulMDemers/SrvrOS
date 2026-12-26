@@ -413,6 +413,37 @@ handle another interrupt. An incomplete shutdown must prevent detach.
 A leaked ring or interrupted detach must preserve exclusion even when
 the DMA pages have already been retired.
 
+### Recorded Pro STA requests
+
+`make test-pro112-rx` also runs `live-watch-sta-trace`. This portable
+case exercises the common sequence of 131 PCI write requests, 59 D11
+queue probes and three intervening wrapper reads. It checks the return
+to D11, revision query and three detach reads. Companion cases alter
+the legacy wrapper, probe width, query and final detach access, change
+GSI 18 ownership on either side of a probe and request a selector change
+during startup.
+
+For the complete local replays, pass one or more original readiness logs
+or clock and resource traces to the [archive reader](../tools/pro112_sta_trace.py).
+For example, from the Pro workspace checkout with the local records present,
+
+```sh
+python3 -B tools/pro112_sta_trace.py --cuts \
+    ../native-112/readiness112/Ubuntu.log \
+    ../native-112/readiness112/warm.log \
+    ../native-112/readiness112/cold.log \
+    ../native-112/clock-return-*/measured.trace \
+    ../native-112/resource-*/measured.trace
+```
+
+The reader accepts only the three pinned file digests. It validates the
+original access numbers and windows before sending requests to a new
+fixture process. With `--cuts`, each distinct stream gets one additional
+run per vendor request. Change one write value or read address and require
+immediate quarantine at that index. The initial PCI window read belongs
+to the adapter and is excluded from those cuts. Keep local records out
+of Git. See [what the replay covers](machines/macbookpro11-2-bcm4360-reset-trial.md#recorded-sta-access-sequences).
+
 ## Console and kernel regression checks
 
 The new desktop foundation has an opt-in native study and separate regression
