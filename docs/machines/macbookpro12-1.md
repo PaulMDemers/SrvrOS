@@ -8666,3 +8666,36 @@ and compare fresh kernel reads against QTest and the command trace.
 Reject missing, stale or inconsistent evidence. Exercise default
 and Keep IOMMU only in disposable guests. Leave installed releases,
 hardware settings and production loader and kernel policy unchanged.
+
+### Guest EFI and kernel measurements · 2026-12-26
+
+Tested `f36f40ac3` on device/macbookpro12-1/home-acceptance. The
+[same-boot Q35 fixture](macbookpro12-1-early-ownership.md#same-boot-q35-comparison-with-interrupt-remapping-2026-12-26)
+reproduced both native status values with the exact loader. On
+the default path the emulated shared unit went from `c3000000`
+through `43000000` to `41000000`. The test device could then
+write a previously excluded address. Keep IOMMU retained both
+enabled bits and the denial. Inactive and translation-only controls
+passed. All four runs verified two 15-read passes per endpoint,
+stable table pointers and matching endpoint table digests. Missing,
+stale and damaged handoffs each stopped before kernel register reads.
+
+The first guest stopped during early receipt handling with SIMD
+instructions in the generated copy. Compiling the fixture kernel
+without SSE resolved it. Trace replay initially expected the wrong
+incoming status on the translation-only command. Corrected that
+expectation against the recorded single write and replayed all seven
+cases. Host tests covered 88 receipt byte changes, 60 read faults,
+five identity or pointer changes, stale token and wrong root.
+Six altered replay records were rejected. The earlier three Q35
+controls replayed identically and both prior EFI binaries rebuilt
+byte-for-byte. Private evidence is in `same-boot-2abae3b5b`.
+
+No native boot staged or pending. No production changes. The
+physical table contents, device permissions, continuity and SSD
+completion remain unproven. Next design a Pro-only read-only
+handoff using the verified legacy reader, a dedicated reservation
+and the existing early kernel observer. Validate refusal and the
+attended halt in the VM before any physical run. Preserve default
+loader policy, the SSD, PSR, USB timing and scheduling. Keep VT-d
+changes, GPU reset and retirement and Wi-Fi DMA blocked.
