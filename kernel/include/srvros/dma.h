@@ -83,6 +83,25 @@ bool dma_cutoff_arm(struct dma_domain *,struct dma_cutoff *,const struct pci_dev
 /* True only on the first trip with at least one confirmed barrier. */
 bool dma_cutoff_trip(struct dma_cutoff *);
 
+/* CPU0 cooperative timeout recovery. Begin once on the original armed
+ * cutoff. Seal admission immediately. Use a bounded, independent,
+ * nonzero monotonic clock and an absolute deadline in its units.
+ * Poll from the owner, allowing IRQ service between calls. Pass ready
+ * only when the provider can drain without waiting for an interrupt.
+ * Drain may account for final tickets, but MUST return all of them.
+ * Retire any dedicated MSI after drain. Never touch a shared peer's
+ * route. The poll budget also bounds a frozen clock.
+ *
+ * DRAINED permits the usual sync, verified unmap and detach sequence.
+ * RETAINED is terminal even if a barrier succeeded. INVALID rejects a
+ * stale handle or protocol error. Neither authorizes reclamation. */
+enum dma_recovery_result {
+    DMA_RECOVERY_INVALID, DMA_RECOVERY_WAIT, DMA_RECOVERY_DRAINED, DMA_RECOVERY_RETAINED
+};
+enum dma_recovery_result dma_recovery_begin(struct dma_cutoff *,uint64_t (*clock)(void),
+                                            uint64_t deadline,unsigned polls);
+enum dma_recovery_result dma_recovery_poll(struct dma_cutoff *,bool ready);
+
 /* CPU0 attaches an already active AP watch after setup, before start.
  * Binding freezes the mapping set. The platform must reserve a separate
  * revocation path and continuously pin its mappings. Only the broker may

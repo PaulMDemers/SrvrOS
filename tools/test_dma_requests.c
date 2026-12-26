@@ -13,6 +13,8 @@ struct engine {
     unsigned published,drains;
     struct device_watch *expire;
     unsigned blocks;
+    struct dma_cutoff *recovery;
+    bool begin_in_publish;
     bool seal_at_guard,seal_inside,fail_publish,return_in_drain,lose_on_publish,guard_lost;
 };
 static bool guard(void *ctx,uint16_t id) {
@@ -39,6 +41,7 @@ static unsigned pending(struct engine *e) {
     assert(dma_domain_pending(&e->domain,&count));
     return count;
 }
+static uint64_t recovery_clock(void);
 static bool publish(void *ctx,const struct dma_request *r) {
     struct engine *e=ctx;
     assert(dma_domain_state(&e->domain)==DMA_BUSY && r->ticket && pending(e));
@@ -47,6 +50,10 @@ static bool publish(void *ctx,const struct dma_request *r) {
     e->last=*r;
     e->published++;
     if (e->lose_on_publish) e->guard_lost=true;
+    if (e->begin_in_publish) {
+        assert(dma_recovery_begin(e->recovery,recovery_clock,20,4)==DMA_RECOVERY_WAIT);
+        assert(dma_recovery_poll(e->recovery,true)==DMA_RECOVERY_WAIT && !e->drains);
+    }
     if (e->seal_inside) assert(dma_domain_seal(&e->domain));
     if (e->expire) assert(device_watch_poll(e->expire,15)==WATCH_BLOCKED);
     return !e->fail_publish;
@@ -61,9 +68,11 @@ static bool drain(void *ctx) {
     }
     return true; /* Deliberately overclaims success if a return went missing. */
 }
+static bool recovery_drain(void *ctx);
+static struct dma_cutoff *recovering;
 static void setup_engine(struct engine *e,unsigned i,bool pool) {
     const struct pci_device *d=devices+i;
-    const struct dma_provider io={e,guard,guard,map,sync_range,ready,drain,map,ready,map};
+    const struct dma_provider io={e,guard,guard,map,sync_range,ready,e->recovery ? recovery_drain : drain,map,ready,map};
     assert(pci_claim_open(&e->claim,&d,1));
     assert(dma_domain_open(&e->domain,&e->claim,&io,32));
     assert(!dma_domain_seal(&e->domain) && !pending(e));
@@ -236,8 +245,110 @@ static void watch_failures(void) {
     assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==4);
     puts("PASS DMA watch grant, late publication, uncertain IRQ and missed close deadline");
 }
+static uint64_t now;
+static bool late_drain;
+static uint64_t recovery_clock(void) {
+    assert(dma_recovery_poll(recovering,true)==DMA_RECOVERY_INVALID);
+    return now;
+}
+static bool recovery_drain(void *ctx) {
+    assert(dma_recovery_poll(recovering,true)==DMA_RECOVERY_INVALID);
+    if (late_drain) now=20;
+    return drain(ctx);
+}
+static void reattach(struct engine *e,struct dma_cutoff *old) {
+    assert(!old->attempted && !e->blocks && e->drains==1);
+    assert(dma_sync_for_cpu(&e->domain,&e->data) && dma_unmap_buffer(&e->domain,&e->data));
+    assert(dma_domain_close(&e->domain) && pci_claim_release(&e->claim));
+    *e=(struct engine){0};
+    open_engine(e,2,false);
+    assert(e->domain.generation!=old->generation && !dma_cutoff_trip(old));
+    assert(dma_recovery_poll(old,true)==DMA_RECOVERY_INVALID);
+    assert(send(e,0) && dma_complete(&e->domain,e->last.ticket));
+    close_engine(e);
+}
+static bool local_block(void *ctx,uint16_t id) {
+    assert(id==0xa0 && !*(unsigned *)ctx);
+    assert(!dma_cutoff_trip(recovering));
+    return true;
+}
+static void recover(const char *mode) {
+#define MODE(name) (!strcmp(mode,name))
+    struct engine a={0},peer={0};
+    struct dma_cutoff stop={0};
+    struct device_watch watch={0};
+    unsigned attempts=0;
+    now=10;
+    recovering=&stop;
+    late_drain=MODE("late");
+    a.recovery=&stop;
+    a.begin_in_publish=MODE("busy");
+    setup_engine(&a,2,false);
+    open_engine(&peer,0,false);
+    struct watch_target target={.generation=a.domain.generation,.requester=0xa0};
+    bool local=MODE("local") || MODE("local-stop");
+    if (!local) {
+        assert(device_watch_start(&watch,target,10,10,20,block,&a));
+        assert(dma_watch_bind(&a.domain,&watch));
+    }
+    struct dma_cutoff_ops io={&attempts,local ? local_block : NULL,refuse_config};
+    assert(dma_cutoff_arm(&a.domain,&stop,devices+2,&io));
+    struct dma_cutoff copy=stop;
+    assert(dma_recovery_begin(&copy,recovery_clock,20,3)==DMA_RECOVERY_INVALID);
+    assert(dma_recovery_begin(&stop,recovery_clock,20,3)==DMA_RECOVERY_INVALID);
+    assert(dma_domain_start(&a.domain) && send(&a,0));
+    assert(dma_recovery_begin(&stop,NULL,20,3)==DMA_RECOVERY_INVALID);
+    assert(dma_recovery_begin(&stop,recovery_clock,20,0)==DMA_RECOVERY_INVALID);
+    if (!a.begin_in_publish) {
+        assert(dma_recovery_poll(&stop,true)==DMA_RECOVERY_INVALID);
+        assert(dma_recovery_begin(&stop,recovery_clock,20,3)==DMA_RECOVERY_WAIT);
+    }
+    assert(dma_recovery_begin(&stop,recovery_clock,30,30)==DMA_RECOVERY_INVALID);
+    assert(dma_recovery_poll(&copy,true)==DMA_RECOVERY_INVALID);
+    assert(dma_domain_state(&a.domain)==DMA_SEALED && !send(&a,64) && !dma_domain_drain(&a.domain));
+    assert(pending(&a)==1 && dma_recovery_poll(&stop,false)==DMA_RECOVERY_WAIT);
+    assert(send(&peer,0) && dma_complete(&peer.domain,peer.last.ticket));
+    bool success=MODE("complete") || MODE("inline") || MODE("busy") || MODE("local");
+    if (MODE("frozen")) assert(dma_recovery_poll(&stop,false)==DMA_RECOVERY_WAIT);
+    else if (MODE("backward")) now=9;
+    else if (MODE("deadline") || MODE("local-stop")) now=20;
+    else if (MODE("zero")) now=0;
+    else if (MODE("expired")) assert(device_watch_poll(&watch,20)==WATCH_BLOCKED);
+    else if (!MODE("missing")) {
+        if (MODE("inline")) a.return_in_drain=true;
+        else assert(dma_complete(&a.domain,a.last.ticket));
+        if (!late_drain && !local) {
+            assert(dma_recovery_poll(&stop,true)==DMA_RECOVERY_WAIT && a.drains==1);
+            assert(device_watch_state(&watch)==WATCH_CLOSING && !dma_watch_close(&a.domain));
+            assert(!dma_sync_for_cpu(&a.domain,&a.data) && !dma_domain_close(&a.domain));
+            if (!MODE("no-ack")) {
+                assert(device_watch_poll(&watch,12)==WATCH_DONE);
+                assert(!dma_sync_for_cpu(&a.domain,&a.data));
+                if (MODE("late-ack")) now=20;
+            }
+        }
+    }
+    enum dma_recovery_result result=dma_recovery_poll(&stop,!MODE("frozen"));
+    if (success) {
+        assert(result==DMA_RECOVERY_DRAINED && !attempts);
+        reattach(&a,&stop);
+    } else {
+        assert(result==DMA_RECOVERY_RETAINED && stop.attempted && !stop.fenced);
+        assert(stop.blocked==local && attempts==1);
+        assert(dma_recovery_poll(&stop,true)==DMA_RECOVERY_RETAINED && !dma_cutoff_trip(&stop));
+        assert(!dma_complete(&a.domain,a.last.ticket) && attempts==1);
+        assert(a.drains==(unsigned)(MODE("missing") || late_drain || MODE("no-ack") || MODE("late-ack")));
+        retained(&a);
+        if (!local) assert(device_watch_poll(&watch,20)==(MODE("late-ack")?WATCH_DONE:WATCH_BLOCKED));
+    }
+    close_engine(&peer);
+    assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==(unsigned)!success);
+#undef MODE
+}
+
 int main(int argc,char **argv) {
     memory_setup();
+    if (argc==3 && !strcmp(argv[1],"recover")) { recover(argv[2]); return 0; }
     if (argc==2 && !strcmp(argv[1],"watch")) {
         watch_lifecycle();
         watch_failures();

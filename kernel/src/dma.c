@@ -17,8 +17,15 @@ struct flight {
     uint64_t ticket,first,last;
 };
 
+struct recovery {
+    uint64_t (*clock)(void);
+    uint64_t last,deadline;
+    unsigned remaining;
+    bool polling;
+};
+
 struct domain {
-    const struct dma_domain *key;
+    struct dma_domain *key;
     uint64_t generation, mask;
     struct pci_claim *claim;
     uint16_t requester;
@@ -35,6 +42,7 @@ struct domain {
     uint64_t claim_epoch;
     uint32_t identity;
     bool tripped;
+    struct recovery recovery;
     struct dma_provider io;
     struct allocation buffers[BUFFER_COUNT];
 };
@@ -124,17 +132,22 @@ done:
     return ok;
 }
 
-bool dma_watch_close(struct dma_domain *key) {
-    uint64_t flags=save_irqs();
-    struct domain *d=lookup(key);
+static bool close_watch(struct domain *d) {
     bool ok=false;
-    if (d && d->watch && !d->closing_watch && d->state==DMA_DRAINED &&
-        !d->pending && !d->master && pci_claim_irq_released(d->claim,key)) {
+    if (d->watch && !d->closing_watch && d->state==DMA_DRAINED &&
+        !d->pending && !d->master && pci_claim_irq_released(d->claim,d->key)) {
         if (bound(d) && device_watch_close(d->watch)) {
             d->closing_watch=true;
             ok=true;
         } else quarantine(d);
     }
+    return ok;
+}
+
+bool dma_watch_close(struct dma_domain *key) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    bool ok=d && !d->recovery.clock && close_watch(d);
     restore_irqs(flags);
     return ok;
 }
@@ -169,13 +182,21 @@ done:
     return ok;
 }
 
+static struct domain *cutoff_owner(struct dma_cutoff *stop) {
+    if (!stop) return 0;
+    for (unsigned i=0;i<DOMAIN_COUNT;i++) {
+        struct domain *d=domains+i;
+        if (d->key && d->cutoff==stop && d->generation==stop->generation) return d;
+    }
+    return 0;
+}
+
 bool dma_cutoff_trip(struct dma_cutoff *stop) {
     if (!stop) return false;
     uint64_t flags=save_irqs();
     bool ok=false;
-    for (unsigned i=0;i<DOMAIN_COUNT;i++) {
-        struct domain *d=&domains[i];
-        if (d->cutoff!=stop || !d->key || stop->generation!=d->generation || d->tripped) continue;
+    struct domain *d=cutoff_owner(stop);
+    if (d && !d->tripped) {
         d->tripped=true;
         stop->attempted=true;
         quarantine(d);
@@ -189,7 +210,6 @@ bool dma_cutoff_trip(struct dma_cutoff *stop) {
             pci_claim_cutoff(d->claim,d->key,d->device,d->claim_epoch,d->requester,d->identity) &&
             io->config_owned(io->ctx,d->requester);
         ok=stop->blocked || stop->fenced;
-        break;
     }
     restore_irqs(flags);
     return ok;
@@ -198,7 +218,7 @@ bool dma_cutoff_trip(struct dma_cutoff *stop) {
 static struct domain *enter(struct dma_domain *key, enum dma_state *prior) {
     uint64_t flags=save_irqs();
     struct domain *d=lookup(key);
-    if (d && d->state!=DMA_BUSY && d->state!=DMA_QUARANTINED) {
+    if (d && !d->recovery.clock && d->state!=DMA_BUSY && d->state!=DMA_QUARANTINED) {
         *prior=d->resume=d->state;
         d->state=DMA_BUSY;
     } else d=0;
@@ -469,10 +489,7 @@ bool dma_provider_master(struct dma_domain *key,const struct pci_device *device,
     return ok;
 }
 
-static bool transition(struct dma_domain *key, bool start) {
-    enum dma_state prior;
-    struct domain *d=enter(key,&prior);
-    if (!d) return false;
+static bool run_transition(struct domain *d,enum dma_state prior,bool start) {
     if (start ? prior!=DMA_SETUP : (prior!=DMA_RUNNING && prior!=DMA_SEALED && prior!=DMA_SETUP))
         return leave(d,prior,false);
     bool mapped=false;
@@ -495,8 +512,90 @@ static bool transition(struct dma_domain *key, bool start) {
     return leave(d,start ? DMA_RUNNING : DMA_DRAINED,true);
 }
 
+static bool transition(struct dma_domain *key, bool start) {
+    enum dma_state prior;
+    struct domain *d=enter(key,&prior);
+    if (!d) return false;
+    return run_transition(d,prior,start);
+}
+
 bool dma_domain_start(struct dma_domain *key) { return transition(key,true); }
 bool dma_domain_drain(struct dma_domain *key) { return transition(key,false); }
+
+/* CPU0 owns the deadline and the PCI fallback. Only the original
+ * supervisor handle can advance recovery, even if the client disappears.
+ * A pending AP stop never entitles this CPU to replay its VT-d job. */
+static bool within_budget(struct domain *d) {
+    uint64_t now=d->recovery.clock();
+    if (!now || now<d->recovery.last || now>=d->recovery.deadline) return false;
+    d->recovery.last=now;
+    return !d->tripped && d->state!=DMA_QUARANTINED && bound(d);
+}
+
+static enum dma_recovery_result retain_domain(struct domain *d) {
+    quarantine(d);
+    dma_cutoff_trip(d->cutoff);
+    return DMA_RECOVERY_RETAINED;
+}
+
+enum dma_recovery_result dma_recovery_begin(struct dma_cutoff *stop,uint64_t (*clock)(void),
+                                            uint64_t deadline,unsigned polls) {
+    uint64_t flags=save_irqs();
+    struct domain *d=cutoff_owner(stop);
+    enum dma_recovery_result result=DMA_RECOVERY_INVALID;
+    if (!d || !clock || !deadline || !polls || d->recovery.clock || d->tripped) goto done;
+    enum dma_state state=d->state==DMA_BUSY ? d->resume : d->state;
+    if (state!=DMA_RUNNING && state!=DMA_SEALED && state!=DMA_QUARANTINED) goto done;
+    d->recovery=(struct recovery){.clock=clock,.deadline=deadline,.remaining=polls,.polling=true};
+    result=dma_domain_seal(d->key) && within_budget(d) ? DMA_RECOVERY_WAIT : retain_domain(d);
+    d->recovery.polling=false;
+done:
+    restore_irqs(flags);
+    return result;
+}
+
+enum dma_recovery_result dma_recovery_poll(struct dma_cutoff *stop,bool ready) {
+    uint64_t flags=save_irqs();
+    struct domain *d=cutoff_owner(stop);
+    enum dma_recovery_result result=DMA_RECOVERY_INVALID;
+    if (!d || !d->recovery.clock || d->recovery.polling) goto done;
+    if (d->tripped) { result=DMA_RECOVERY_RETAINED; goto done; }
+    d->recovery.polling=true;
+    if (!within_budget(d)) goto failed;
+    if (d->state==DMA_BUSY) goto wait;
+    if (d->state==DMA_SEALED) {
+        if (!ready) goto wait;
+        /* Same provider transition as dma_domain_drain, without opening
+         * the gate to competing driver operations between polls. */
+        d->resume=DMA_SEALED;
+        d->state=DMA_BUSY;
+        if (!guard(d) || !within_budget(d) || !run_transition(d,DMA_SEALED,false) ||
+            !within_budget(d)) goto failed;
+    }
+    if (d->state!=DMA_DRAINED || d->pending || d->master) goto failed;
+    if (!pci_claim_irq_released(d->claim,d->key)) goto wait;
+    if (d->watch && !d->closing_watch && !close_watch(d)) goto failed;
+    if (!watch_released(d)) {
+        if (!bound(d)) goto failed;
+        goto wait;
+    }
+    if (!within_budget(d)) goto failed;
+    d->recovery=(struct recovery){0};
+    result=DMA_RECOVERY_DRAINED;
+    goto out;
+wait:
+    if (--d->recovery.remaining) {
+        result=DMA_RECOVERY_WAIT;
+        goto out;
+    }
+failed:
+    result=retain_domain(d);
+out:
+    d->recovery.polling=false;
+done:
+    restore_irqs(flags);
+    return result;
+}
 
 static bool unmap(struct dma_domain *key, struct dma_buffer *buffer, bool shared) {
     enum dma_state prior;

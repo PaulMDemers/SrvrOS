@@ -59,6 +59,29 @@ claim and retain pages. Normal teardown requires a drained domain with
 bus mastering off, no outstanding tickets and the interrupt route released.
 The supervising CPU must acknowledge closure before pages can be unmapped.
 
+### Bounded DMA recovery
+
+When a driver times out, CPU0 can start recovery with the original
+[armed cutoff](../kernel/include/srvros/dma.h). `dma_recovery_begin`
+seals admission, including when a publication is already on the stack.
+The broker accepts verified completions and prevents another caller from
+draining or unmapping the domain. CPU0 calls `dma_recovery_poll` between
+interrupt service opportunities. Each call restores the caller's IRQ
+state. The owner signals readiness once the provider can drain without
+waiting for an interrupt. The broker invokes that drain at most once.
+
+CPU0 checks the absolute deadline and a separate poll budget through
+drain, dedicated MSI retirement and supervisor closure. The provider
+must bound its own hardware accesses. If the clock moves backward, the
+budget expires or the domain loses ownership, the broker trips the
+reserved cutoff and keeps the claim and mappings. A late reply cannot
+reverse this decision. On success the caller must still synchronize the
+buffers, verify translation invalidation, unmap and detach. A new
+attachment needs a fresh generation. Shared interrupt owners continue
+to service their devices throughout.
+
+### Supervisor faults and interrupt ownership
+
 An AP exception sets a permanent flag using its emergency stack. The
 broker treats a live or closing watch as uncertain when that flag is set.
 CPU0 may then use an independently reserved PCI cutoff to disable bus
@@ -89,6 +112,8 @@ requester on GSI 22. CPU1 can revoke the requester while CPU0 has a
 pending vector or is inside the shared handler. Only CPU0 clears device
 requests and sends EOI. If CPU0 remains halted, the supervisor leaves
 the shared route and its owners intact.
+
+### Process ABI
 
 The `int 0x80` ABI and common structures live in `shared/include/`. Version/size
 headers permit bounded copy-back for structured results. Changes to those

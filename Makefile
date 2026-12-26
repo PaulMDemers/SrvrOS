@@ -4068,6 +4068,9 @@ test-dma-domain: build/tests/dma-domain$(HOST_EXE) build/tests/dma-requests$(HOS
 	build/tests/dma-domain$(HOST_EXE)
 	build/tests/dma-requests$(HOST_EXE)
 	build/tests/dma-requests$(HOST_EXE) watch
+	@set -e; for mode in complete inline busy local local-stop frozen backward deadline zero missing expired late no-ack late-ack; do \
+		build/tests/dma-requests$(HOST_EXE) recover $$mode || { echo "failed $$mode"; exit 1; }; done
+	@echo "PASS DMA timeout, bounded drain, lost closure, retained failures and fresh attachment"
 build/tests/dma-requests$(HOST_EXE): tools/test_dma_requests.c kernel/src/device_watch.c $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c kernel/src/device_watch.c -Wl,--gc-sections -o $@
