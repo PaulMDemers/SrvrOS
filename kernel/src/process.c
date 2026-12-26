@@ -60,11 +60,8 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define USER_STACK_PAGES 512
 #define USER_STACK_GUARD_PAGES 1
 #define USER_PREFERRED_HEAP_SIZE (8ull << 20)
-#define USER_MMAP_BASE 0x10000000ull
-#define USER_MMAP_LIMIT 0x70000000ull
+#include "memory/user_layout.h"
 #define USER_DYNAMIC_STACK_TOP (USER_MMAP_BASE - PAGE_SIZE)
-#define USER_TLS_BASE 0x70000000ull
-#define USER_TLS_LIMIT 0x74000000ull
 #define USER_TLS_TCB_SIZE 16
 #define PROCESS_TLS_TEMPLATE_MAX 4096
 /* Keep the existing initial tracking allocation. Further records grow

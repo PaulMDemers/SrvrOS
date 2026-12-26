@@ -1,5 +1,13 @@
 # MacBookAir6,1 — local bring-up
 
+## Active work — native GCC system builds
+
+Integrate GCC 14.4 and current GNU assembler and linker tools with the
+persistent SDK, expand address and file limits, and exercise GCC system
+and application builds across two Q35 boots. Scope includes process and
+VFS limits, SDK staging, native build recipes and paired SrvrPorts changes.
+No physical trial is planned.
+
 ## GCC 14 self-rebuild and hosted C++
 
 On December 25, 2026, one offline Q35/KVM session with 4 GiB of RAM

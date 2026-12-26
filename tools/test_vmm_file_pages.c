@@ -85,21 +85,22 @@ int main(void) {
     assert(vmm_virt_to_phys_in_space((uintptr_t)second,va+513*PAGE_SIZE,&other) && other!=pa);
     uint8_t *peer=vmm_file_extend(1,NULL,0,PAGE_SIZE);
     assert(peer && peer!=data);
-    /* Sweep the entire 1.5 GiB mmap arena, retaining a neighbouring
+    /* Sweep the entire 4 GiB mmap arena, retaining a neighbouring
      * translation in each table until the last alias goes away. */
     uint64_t space=(uintptr_t)first;
     struct address_space_record *record=find_address_space_record(space);
-    for (uint64_t at=0x10000000;at<0x70000000;at+=0x200000) {
+    for (uint64_t at=USER_MMAP_BASE;at<USER_MMAP_LIMIT;at+=0x200000) {
         assert(vmm_map_page_in_space(space,at,pa,VMM_PAGE_USER));
         assert(vmm_map_page_in_space(space,at+PAGE_SIZE,pa,VMM_PAGE_USER));
         assert(vmm_unmap_file_page(space,at,&other) && other==pa);
         assert(vmm_virt_to_phys_in_space(space,at+PAGE_SIZE,&other) && other==pa);
         assert(vmm_unmap_file_page(space,at+PAGE_SIZE,&other) && other==pa);
-        assert(record->table_count<=3);
+        /* One PDPT and at most one retained directory per GiB. */
+        assert(record->table_count<=2+(at>>30));
     }
     while (record->table_count) pmm_free_frame(record->tables[--record->table_count]);
     first[0]=0;
-    puts("vmm-file-pages PASS: 768 leaf tables reclaimed during a 1.5 GiB scan");
+    puts("vmm-file-pages PASS: 2048 leaf tables reclaimed during a 4 GiB scan");
     vmm_file_release(data,514*PAGE_SIZE);
     assert(!vmm_virt_to_phys_in_space((uintptr_t)first,va,&other));
     assert(vmm_virt_to_phys_in_space((uintptr_t)second,(uintptr_t)peer,&other));

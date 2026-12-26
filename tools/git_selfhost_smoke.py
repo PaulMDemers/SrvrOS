@@ -1,6 +1,7 @@
 """Clone the published SrvrOS tree in the guest and build and boot a USB image."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -176,7 +177,7 @@ def check_onboard_clone(args, image, logs, revision):
     print("Rebuilt USB cloned cJSON and checked curl TLS with no data disks", flush=True)
 
 
-def verify_refresh_image(image, output, reference=None):
+def verify_refresh_image(image, output, reference=None, gcc=False):
     with tempfile.TemporaryDirectory() as tmp:
         files = Path(tmp)/"usb"
         selfhost_usb.extract(image, files)
@@ -190,6 +191,28 @@ def verify_refresh_image(image, output, reference=None):
                 raise RuntimeError("system CA files differ from the checkout")
             live = ExfatFixture(archive.extractfile("./srvros.exfat").read())
             tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
+    if gcc:
+        installed = {}
+        for record in tree.read("sdk/system/files").decode().splitlines():
+            src, dest = record.split()
+            if not dest.startswith("apps/"):
+                continue
+            data = live.read(dest)
+            expected = live.read(src) if src.startswith("bin/") else tree.read("sdk/system/" + src)
+            if not data or data != expected or dest in installed:
+                raise RuntimeError("wrong bundle payload: " + dest)
+            installed[dest] = data
+        apps = set()
+        for path, data in installed.items():
+            if path.endswith("/Contents/manifest.json"):
+                app = json.loads(data)
+                entry = path.removesuffix("manifest.json") + app["entry"]
+                if not installed.get(entry, b"").startswith(b"\x7fELF") or app["id"] in apps:
+                    raise RuntimeError("invalid application entry: " + entry)
+                apps.add(app["id"])
+        if not {"srvros.sketch", "srvros.terminal"} <= apps:
+            raise RuntimeError("missing development bundles")
+        print("Verified", len(apps), "application bundles", flush=True)
     for service in ("ca-refresh", "system-update"):
         if live.read(f"etc/services/{service}.svc") != tree.read(f"sdk/system/{service}.svc"):
             raise RuntimeError(f"wrong {service} service policy")
@@ -223,7 +246,7 @@ def verify_refresh_image(image, output, reference=None):
                  "system/curl/lib/vtls/mbedtls.c", "system/inputs"):
         if "sdk/"+path not in seen:
             raise RuntimeError("missing source "+path)
-    verify_compilation(output, {p: tree.read("sdk/"+p) for p in ("kernel/sources","system/commands")})
+    verify_compilation(output, {p: tree.read("sdk/"+p) for p in ("kernel/sources","system/commands")}, gcc=gcc)
     if reference and tree.read("sdk/system/inputs") != (reference/"system/inputs").read_bytes():
         raise RuntimeError("reference source list differs")
     print("Verified system trust, refresh binaries and", len(inputs), "onboard inputs", flush=True)

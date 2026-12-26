@@ -57,6 +57,10 @@ tools on PATH and provides the following commands.
 | Command | Effect |
 | --- | --- |
 | `srvr build app Sketch` | Compile and inspect the bundle in the persistent SrvrApps checkout. |
+| `srvr build app Sketch gcc` | Use GCC 14.4 with the persistent SDK to rebuild and inspect Sketch. |
+| `srvr check gcc` | Build and run C17, C++17, hosted C++ and C++23 checks with the installed GCC. |
+| `srvr prepare gcc` | In a fresh session, stage the current checkout for a GCC system build. |
+| `srvr build gcc` | Compile the kernel, system, UEFI loader, applications and bundles with GCC and produce the USB image. |
 | `srvr prepare` | In a fresh session, stage the current matched checkouts into the RAM SDK. |
 | `srvr build` | Rebuild the complete self-hosting image from the staged SDK. |
 | `srvr build kernel` | Compile changed SDK kernel units with the live compiler and relink. |
@@ -71,6 +75,53 @@ to keep under `/out` before restarting.
 To finish without installing, leave the shell with `exit`, run
 `workspace sync` and `workspace unmount`, and wait for
 `USB writes disabled` before shutting down.
+
+## Persistent GCC 14.4 profile
+
+Use the output directory of a verified
+[GCC rebuild](../ports/srvros/gcc14/PORT.md), including its receipt and
+unmounted disk. Use a separate, trusted disk with installed port receipts
+for the existing developer commands. The first command below uses the
+[GNU Binutils release](../ports/srvros/binutils245/PORT.md) to build
+the new assembler and linker. The second creates a fresh work volume
+with the verified GCC front ends, static C++ runtime, development
+headers and receipt-checked tools. Use fresh output directories.
+
+```sh
+tools/host-env.sh python3 -B tools/binutils245_smoke.py --kvm \
+    live.img path/to/rebuild binutils-2.45.1.tar.xz .local/bfd245
+tools/host-env.sh python3 -Bu tools/gcc_system_smoke.py --kvm \
+    --tools path/to/ports/work.exfat live.img path/to/rebuild \
+    .local/bfd245/work.exfat .local/gcc-system
+```
+
+Use a published SrvrOS checkout with its matched gitlinks. The guest
+fetches that revision from GitHub. Each build starts by staging source
+from the checkouts. The second boot uses the saved development disk
+offline to rebuild the system. The third boot checks the resulting
+kernel and desktop. The host supplies QEMU and copies the exported
+images for the next boot. The toolchain remains on the development
+disk. The generated UEFI live images do not embed GCC.
+
+For manual replay add `--stage-only` to the second command. Boot the
+live image, mount the new disk at `/out`, run
+`sh /out/sdk/port/gcc-install.sh`, then follow the
+[single-disk fetch procedure](selfhost.md). After the dependency fetch
+use the following commands in a fresh session with the disk mounted.
+
+```sh
+sh /out/os/tools/selfhost/native/prepare.sh single gcc
+sh /build/sdk/gcc.sh
+/build/sdk/system/mkiso export-usb
+```
+
+The export writes `/out/srvros.img`. Preserve earlier images elsewhere.
+Use `work.exfat` and one of the generated images with the initial
+assembly steps above to create a workstation. Its shell selects
+`/out/sdk/stage2/gcc` and `g++` via PATH, CC and CXX. The original
+tool versions remain in `/out/local/bin`. The GCC system build uses the
+freshly built libraries under `/build/sdk/lib`. The incremental TinyCC
+kernel cache and BIOS CD recipes are separate from this UEFI profile.
 
 ## Reuse a kernel build after reboot
 

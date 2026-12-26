@@ -92,8 +92,9 @@ def rebuild(wait, serial, output, manifests=None, usb=False, guest_manifests=Fal
     command(serial, wait, "fsck /fat", b"leaks=0 fat=0 errors=0 ok", 120)
 
 
-def verify_compilation(output, manifests):
-    for label, name in ((b"CC ", "kernel/sources"), (b"USERCC ", "system/commands")):
+def verify_compilation(output, manifests, gcc=False):
+    kernel = b"KERNELCC " if gcc else b"CC "
+    for label, name in ((kernel, "kernel/sources"), (b"USERCC ", "system/commands")):
         actual = [line[len(label):] for line in output.splitlines() if line.startswith(label)]
         expected = manifests[name] if manifests else (SDK/name).read_bytes()
         if actual != expected.splitlines():

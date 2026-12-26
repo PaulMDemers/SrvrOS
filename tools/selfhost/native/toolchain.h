@@ -166,7 +166,9 @@ static void loader(int efi)
         step++;
         add(&objs,"%s.o\n",stem);
         if (ends(p,".c")) {
-            if (efi) add(&mk,"\t$(CC) -mno-sse -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1 -c -o %s.o %s\n",stem,p);
+            if (efi && system_gcc) add(&mk,"\t$(CC) -mno-red-zone -mno-sse -fPIC -fno-jump-tables "
+                "-I/out/sdk/work/include -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1 -c -o %s.o %s\n",stem,p);
+            else if (efi) add(&mk,"\t$(CC) -mno-sse -I. -Iinc -Ilibc-compat -DUEFI -DCOM_OUTPUT=1 -DE9_OUTPUT=1 -c -o %s.o %s\n",stem,p);
             else add(&mk,"\t../i386/cc32 %s %s.o\n",p,stem);
         } else add(&mk,"\t../nasm/nasm -f %s -o %s.o %s\n",
                    efi ? "elf64 -DX86_64_TARGET -DUEFI" : "elf32 -DIA32_TARGET -DBIOS",stem,p);

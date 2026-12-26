@@ -23,6 +23,11 @@
 #define FILE_LIMIT (3*MB)
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
 static const char *os, *out, *deps;
+#ifdef SRVROS_SYSTEM_GCC
+#define system_gcc 1
+#else
+#define system_gcc 0
+#endif
 static char *buf, *scratch;
 static char *names[4500];
 static int total;
@@ -256,7 +261,21 @@ int main(int argc, char **argv)
     prepare_runtime();
     prepare_system();
     prepare_network();
-    apply_patch(NATIVE "tinycc.patch","");
+    if (system_gcc) {
+        edit("uefi/limits.h","#include <stdint.h>","#include <stdint.h>\n#define ULONG_MAX UINT64_MAX");
+        edit("kernel/kernel/src/main.c","console_write(\"srvros: boot complete",
+             "console_write(\"srvros: native GCC 14 kernel\\n\");\n        console_write(\"srvros: boot complete");
+        edit("system/userspace/init/init.c","static int system_main(void) {",
+             "static int system_main(void) {\n    write_text(\"init: guest-built GCC system\\n\");");
+        copy(PORT "gcc/driver.c","bootstrap/driver.c");
+        copy("userspace/app.ld","lib/app.ld");
+        edit("lib/app.ld","0x500000","0x1000000");
+        copy(NATIVE "gcc.sh","gcc.sh");
+        copy(NATIVE "gcc-tools.sh","gcc-tools.sh");
+    } else {
+        apply_patch(NATIVE "tinycc.patch","");
+    }
+    apply_patch(NATIVE "image.patch","");
     directory("kernel/obj");
     directory("system/obj");
     directory("system/bin");
