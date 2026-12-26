@@ -8993,3 +8993,23 @@ The screen result is outstanding. Clearance alone cannot establish
 which observer step ran. Preserve the photo and check the release
 and both rows with `python3 -IB decoder.py` on a complete `photo.txt`
 or record the exact refusal. No native grants or further boot pending.
+
+### Descriptor photo repeat prepared · 2026-12-26
+
+The first screen was unavailable. The later USB session was Home
+`67797f99737744c2` with a boot and exit log, separate from the
+terminal trial. It reported `desktop_ok=0 cleanup_ok=1`. Preserve
+it as an incomplete desktop run. The only prior file changed was
+the workspace index. The repeat baseline has 594 files.
+
+At `9a170e41b`, main inspected at `4812caf8e`, verified the installed
+`68b5ec7cc315e53b` observer and menu against the original exact-stage
+VM evidence. Private repeat handoff in `efi-map-repeat-68b5ec7c`.
+The dry run and six mock selection and rollback checks passed. Ubuntu
+blocked privilege elevation from this session. The operator command
+`sudo python3 -I rearm.py --run` selects the installed entry once
+without replacing the payload or menu. No pending selection at handoff.
+
+On return use `python3 -IB verify-return.py` in the repeat directory,
+then review the photo of the full result or refusal. Keep both
+attempts separate. No new USB log expected and no hardware grants.
