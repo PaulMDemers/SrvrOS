@@ -887,3 +887,65 @@ build/tooling/zig/zig test -O ReleaseSafe boot/pro121-handoff/prelimine.zig
 python3 -IB tools/pro121_early/loader_continuity.py --probe build/pro121-efi-reads
 python3 -IB tools/pro121_early/prelimine.py "$ARCHIVED_TRIAL" "$PRO_DMAR" build/pro121-efi-reads
 ~~~
+
+### Same-boot Q35 comparison with interrupt remapping (2026-12-26)
+
+The later attended **legacy** CPU I/O observer in release
+`790c63d70af66efd` returned two stable pre-Limine samples of
+`0xc3000000`. The [same-boot fixture](../../tools/pro121_early/same_boot/run.py)
+reproduces the enabled bits, observed root and IRTA **presence** and
+disabled queued invalidation. OVMF supplies CPU I/O 2. Q35 supplies
+the remapper at its own address, a synthetic translation tree and an
+empty interrupt table. The emulator tests the enable bit only for
+interrupt remapping. No delivery through a populated IRTE is claimed.
+
+1. QTest latches the test tables, sets the requested state, tests
+   a DMA target and an allowed control, and supplies a fresh boot token.
+   Just before StartImage the EFI reader measures the actual guest
+   registers twice. It writes an 88-byte observation into the reserved
+   tail of the fixture's NVS page. The Air receipt's synthetic previous
+   status is excluded from this comparison.
+2. The [fixture kernel](../../tools/pro121_early/same_boot/kernel.c)
+   validates the NVS reservation and checks token, layout, checksum,
+   unit and table pointers. It maps only the emulated register page
+   read-only and uncached in an unused guest address range. It repeats
+   the same two bracketed 15-word passes, drops that mapping, checks
+   the receipt again and reports both statuses. Normal cases run
+   without waiting for the host at kernel entry. Refusal tests pause
+   for a bounded injection window. The token and checksum detect
+   accidental mixing and corruption. They confer no ownership.
+3. QTest independently checks both endpoints, table contents and DMA.
+   [Trace replay](../../tools/pro121_early/same_boot/replay.py) checks
+   every logged VT-d access, width and command against the expected
+   sequence. It pairs the guest results with their boot tokens.
+
+| Q35 case | EFI GSTS | Status during disable | Kernel GSTS | Reserved target write |
+| --- | --- | --- | --- | --- |
+| Pro bits, default | `c3000000` | `43000000` | `41000000` | Blocked → reached |
+| Pro bits, Keep IOMMU | `c3000000` | No command | `c3000000` | Blocked → blocked |
+| Translation only, default | `c1000000` | Single command | `41000000` | Blocked → reached |
+| Inactive, default | `41000000` | No command | `41000000` | Reached → reached |
+
+In the first case Limine wrote GCMD `0x02000000` and then zero.
+The second command's incoming GSTS confirms that translation was
+already off while interrupt remapping remained on. The allowed
+control remained accessible. Table pointers and endpoint digests
+matched throughout the four comparisons. Missing, damaged and
+stale records (including a stale token with a recomputed checksum)
+were refused before any kernel VT-d reads.
+
+This explains how both physical statuses can arise in a single
+emulated boot. The two physical measurements still come from
+different boots. The Pro's table contents, SSD domain and in-flight
+DMA remain unknown. Keeping an inherited translation policy would
+also affect the other requesters on the shared unit. Keep IOMMU
+remains a disposable guest control only. No native change follows.
+
+Run sequentially from the repository root with a fresh output path.
+
+~~~sh
+sb=tools/pro121_early/same_boot
+make -f Makefile -f "$sb/fixture.mk" test-pro121-same-boot
+python3 -IB "$sb/run.py" build/pro121-same-boot-results
+python3 -IB "$sb/replay.py" build/pro121-same-boot-results
+~~~

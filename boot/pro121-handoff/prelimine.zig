@@ -195,13 +195,17 @@ pub fn observe(bs: *Bs) !Result {
 
 // Only referenced by the disposable Q35 preloader. Check the exact
 // pointers internally against the emulated prepared arenas.
-pub fn fixture(bs: *Bs, root: u64) !u32 {
+pub fn fixtureSnapshot(bs: *Bs, root: u64) !Sample {
     const b = try locate(bs);
     try b.identity(true);
     const s = try repeat(Reader(true){ .cpu = try CpuIo.get(bs) }, true);
     try b.identity(true);
     if (s.root != root or s.irta != 0x8afa7007) return error.UnexpectedTables;
-    return s.gsts;
+    return s;
+}
+
+pub fn fixture(bs: *Bs, root: u64) !u32 {
+    return (try fixtureSnapshot(bs, root)).gsts;
 }
 
 const Fake = struct {

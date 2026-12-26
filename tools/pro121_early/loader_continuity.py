@@ -65,11 +65,18 @@ def boot(folder, active, keep, loader, probe):
     binaries = Path("build/tests/air-loader-iommu")
     if probe:
         binaries = Path("build/tests/pro121-prelimine")
+    expected = [vm.DISABLED] + ([vm.ENABLE] if active else []) + ([0] if active and not keep else [])
+    return run_guest(folder, binaries, keep, loader, probe, expected,
+                     lambda q, root, proc, debug: exercise(q, root, active, keep, proc, debug, probe))
+
+
+def run_guest(folder, binaries, keep, loader, probe, expected, run, *, trace_writes=False):
     disk = vm.fixture_disk(folder, binaries, loader,
                            Path("build/intel-air-peer-preflight/AIRPEER.EFI"),
                            "keep" if keep else "default")
     debug, trace, events = (folder / item for item in ("debug", "trace", "events"))
-    events.write_text("vtd_reg_write_gcmd\nvtd_reg_dmar_root\n" + ("vtd_reg_read\n" if probe else ""))
+    events.write_text("vtd_reg_write_gcmd\nvtd_reg_dmar_root\n" + ("vtd_reg_read\n" if probe else "") +
+                      ("vtd_reg_write\n" if trace_writes else ""))
     with tempfile.TemporaryDirectory(prefix="pro121-") as temp, socket.socket(socket.AF_UNIX) as sock:
         channel = Path(temp) / "qtest"
         cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-m", "2560M",
@@ -93,7 +100,7 @@ def boot(folder, active, keep, loader, probe):
                 vm.wait_for(lambda: vm.connect(sock, channel), "QTest unavailable")
                 sock.settimeout(5)
                 with sock.makefile("rwb", buffering=0) as stream:
-                    result = exercise(vm.Qtest(stream), root, active, keep, proc, debug, probe)
+                    result = run(vm.Qtest(stream), root, proc, debug)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -104,7 +111,6 @@ def boot(folder, active, keep, loader, probe):
                         proc.wait()
     events = trace.read_text()
     writes = [int(v, 16) for v in re.findall(r"vtd_reg_write_gcmd status 0x[0-9a-f]+ value 0x([0-9a-f]+)", events)]
-    expected = [vm.DISABLED] + ([vm.ENABLE] if active else []) + ([0] if active and not keep else [])
     require(writes == expected and events.count("vtd_reg_dmar_root") == 1, "Unexpected VT-d trace")
     # Keep the trace, test payload and serial evidence without the disposable ESP.
     disk.unlink()
