@@ -1779,7 +1779,25 @@ static void ssd_automatic_run(void) {
 }
 
 void monitor_restart(void) {
-    if (prepare_power_transition("reboot")) arch_reboot();
+    if (!prepare_power_transition("reboot")) return;
+#ifdef SRVROS_PRO113_TRIAL
+    /* Terminal operation. USB input disappears here. No registry or DMA
+     * resources are freed before firmware reset. */
+    if(pro113_keys_selected()) {
+        if(pro113_range_selected())xhci_pro113_handoff();
+        if(!xhci_is_present() || !xhci_stop()) {
+            if(pro113_range_selected())xhci_pro113_trace_stop(false);
+            console_write("pro113-usb: stop unverified. Storage flushed. Photograph and restart manually.\n");
+            console_sync();
+            return;
+        }
+        console_write("pro113-usb: storage flushed, xHCI stopped. Returning to Ubuntu.\n");
+        console_sync();
+        if(pro113_range_selected())xhci_pro113_trace_stop(true);
+        else timer_delay_us(1500000);
+    }
+#endif
+    arch_reboot();
 }
 
 void monitor_poweroff(void) {

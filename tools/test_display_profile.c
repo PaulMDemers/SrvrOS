@@ -61,6 +61,24 @@ int main(void) {
     assert(display_profile_scale(2880, 1599) == 1);
 
     assert(!display_profile_is_pro112_board());
+#ifdef SRVROS_PRO113_TRIAL
+    assert(!pro113_board());
+    size_t pro113=write_table("Apple Inc.", "MacBookPro11,3");
+    static const char board113[]={2,6,0,0,1,2};
+    static const char fields113[]="Apple Inc.\0Mac-2BD1B31983FE1663\0";
+    memcpy(firmware+TABLE+pro113,board113,sizeof board113);
+    memcpy(firmware+TABLE+pro113+sizeof board113,fields113,sizeof fields113);
+    entry32(pro113+sizeof board113+sizeof fields113);
+    display_profile_init(&smbios,&map,hhdm);
+    assert(pro113_board() && !display_profile_is_pro112_board());
+    smbios.entry_64=firmware+ENTRY;
+    display_profile_init(&smbios,&map,hhdm);
+    assert(!pro113_board());
+    smbios.entry_64=NULL;
+    firmware[TABLE+pro113+sizeof board113+sizeof fields113-3]^=1;
+    display_profile_init(&smbios,&map,hhdm);
+    assert(!pro113_board());
+#endif
     size_t pro112 = write_table("Apple Inc.", "MacBookPro11,2");
     static const char board112[] = {2, 6, 0, 0, 1, 2};
     static const char fields112[] = "Apple Inc.\0Mac-3CBD00234E554E41\0";

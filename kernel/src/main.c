@@ -3897,6 +3897,11 @@ void kmain(void) {
     xhci_set_wifi_firmware_enabled(air_wifi || cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
+#ifdef SRVROS_PRO113_TRIAL
+    if(cmdline_has_token(cmdline,"srvros.smc=pro113-range") &&
+       cmdline_has_token(cmdline,"srvros.desktop=trial") &&
+       cmdline_has_token(cmdline,"srvros.storage=ram"))xhci_pro113_trace_request();
+#endif
     xhci_init();
     if(air_wifi) {
         air_wifi=xhci_wifi_home_ready();
@@ -4794,7 +4799,23 @@ void kmain(void) {
     }
 #endif
 #ifndef SRVROS_AIR71_SERVICES
+#ifdef SRVROS_PRO113_TRIAL
+    if(cmdline_has_token(cmdline,"srvros.desktop=trial") &&
+       cmdline_has_token(cmdline,"srvros.storage=ram") &&
+       cmdline_has_token(cmdline,"srvros.laptop-services=brightness") &&
+       cmdline_has_token(cmdline,"srvros.desktop-scale=2")) {
+        bool read_only=cmdline_has_token(cmdline,"srvros.smc=read-only");
+        bool keys=cmdline_has_token(cmdline,"srvros.smc=pro113-keys");
+        bool extended=cmdline_has_token(cmdline,"srvros.smc=pro113-range");
+        if(keys+read_only+extended==1) {
+            if(keys)pro113_keys_select();
+            if(extended)pro113_range_select();
+            pro113_identify();
+        }
+    }
+#else
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
+#endif
 #endif
     if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
         audio_init_pro121();
@@ -4821,6 +4842,9 @@ void kmain(void) {
         pro121_controls=smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"),pro121_keys);
         if(pro121_controls) gui_light_pro121();
     }
+#ifdef SRVROS_PRO113_TRIAL
+    else if(pro113_keys_selected()) smc_init();
+#endif
     else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
 #ifdef SRVROS_AIR71_SERVICES
     else if((cmdline_has_token(cmdline,"srvros.smc=air71-keys") ||
@@ -5843,6 +5867,9 @@ void kmain(void) {
         retina_desktop_trial(cmdline);
     } else if (cmdline_has_token(cmdline, "srvros.desktop=trial")) {
         if (!workspace_active()) {
+#ifdef SRVROS_PRO113_TRIAL
+            xhci_pro113_trace_boot();
+#endif
             console_write("desktop-trial: USB workspace unavailable; trial not started. Photograph this screen.\n");
         } else {
 #ifdef SRVROS_PRO121_AUTO
@@ -5858,6 +5885,9 @@ void kmain(void) {
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start_capture())) {
 #else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
+#endif
+#ifdef SRVROS_PRO113_TRIAL
+                xhci_pro113_trace_boot();
 #endif
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
@@ -5884,6 +5914,12 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
+#ifdef SRVROS_PRO113_TRIAL
+                if(pro113_admitted()) {
+                    pro113_panel_open();
+                    gui_light_pro113();
+                }
+#endif
                 if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
@@ -5892,6 +5928,28 @@ void kmain(void) {
 #endif
                 audio_print_status();
                 thermal_print_status();
+#ifdef SRVROS_PRO113_TRIAL
+                if(pro113_admitted()) {
+                    struct gui_light_stats hot=gui_light_stop();
+                    pro113_panel_close();
+                    bool stopped=smc_quiesce();
+                    if(pro113_keys_selected()) {
+                        struct smc_power_trace t;
+                        smc_power_trace_read(&t);
+                        if(pro113_range_selected())
+                            console_printf("pro113-range: slider=%u merged=%u limits=%u\n",
+                                (uint64_t)t.light_slider,(uint64_t)t.light_merged,(uint64_t)t.light_limits);
+                        console_printf("pro113-lksb-end: checked=%u match=%u attributes=%x baseline=%u up=%u down=%u peak=%u final=%u off=%u auto_off=%u errors=%u refused=%u\n",
+                            (uint64_t)t.keyboard_checked,(uint64_t)t.keyboard_match,(uint64_t)t.keyboard_attributes,
+                            (uint64_t)t.light_baseline,(uint64_t)t.light_up,(uint64_t)t.light_down,(uint64_t)t.light_peak,
+                            (uint64_t)t.light_level,(uint64_t)t.light_off,(uint64_t)t.light_auto_off,
+                            (uint64_t)t.light_errors,(uint64_t)t.light_refused);
+                    }
+                    console_printf("pro113-end: dim=%u up=%u lowered=%u raised=%u drained=%u\n",
+                        (uint64_t)hot.dim,(uint64_t)hot.raise,(uint64_t)hot.lowered,
+                        (uint64_t)hot.raised,(uint64_t)stopped);
+                }
+#endif
                 if(pro121_brightness) {
                     struct backlight_trial light=backlight_pro121_finish();
                     console_printf("pro121-backlight: initial_duty=%u last_duty=%u writes=%u low=%u high=%u restored=%u\n",
@@ -5916,6 +5974,9 @@ void kmain(void) {
                     xhci_pro121_poll_audit(false);
                 }
                 smc_print_status();
+#ifdef SRVROS_PRO113_TRIAL
+                if(pro113_range_selected())xhci_pro113_snapshot();
+#endif
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
 #ifdef SRVROS_PRO121_AUTO
                 console_printf("pro121-cycle: saving diagnostics desktop_ok=%u cleanup_ok=%u\n",

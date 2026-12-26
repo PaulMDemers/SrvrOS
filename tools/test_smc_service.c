@@ -680,4 +680,5 @@ int main(void) {
     fault(SMC_DEADLINE);smc_battery_status(&power);
     assert(!working && snapshot.state==SRV_SMC_FAULT && !snapshot.flags && power.state==BATTERY_SERVICE_FAULTED);
     puts("smc-service: PASS exact-target gate, worker failure, metadata/count checks, cached fan samples, zero RPM and fault invalidation without control writes");
+    return 0;
 }

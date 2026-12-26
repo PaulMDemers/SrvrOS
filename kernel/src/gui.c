@@ -227,6 +227,13 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
 static unsigned light_active;
 static bool broker_light;
 static struct gui_light_stats light_stats;
+#ifdef SRVROS_PRO113_TRIAL
+void gui_light_pro113(void) {
+    light_stats=(struct gui_light_stats){0};
+    broker_light=false;
+    light_active=pro113_admitted()?SRVROS_PRO113_TRIAL:0;
+}
+#endif
 void gui_light_air71(bool keyboard,bool range) {
     light_stats=(struct gui_light_stats){0};
     broker_light=true;
@@ -287,6 +294,9 @@ struct gui_light_stats gui_light_stop(void) {
     return light_stats;
 }
 static int gui_panel_percent(unsigned percent) {
+#ifdef SRVROS_PRO113_TRIAL
+    if(light_active==SRVROS_PRO113_TRIAL)return pro113_percent(percent);
+#endif
     return broker_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
@@ -295,10 +305,24 @@ int64_t gui_brightness(uint64_t percent) {
         if(percent==0 || (percent>=5 && percent<=100)) result=gui_panel_percent((unsigned)percent);
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
+#ifdef SRVROS_PRO113_TRIAL
+        else if(percent==SRV_LIGHT_ACTIVE && light_active==SRVROS_PRO113_TRIAL && pro113_range_selected())
+            result=SRVROS_PRO113_TRIAL+1;
+#endif
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((
+#ifdef SRVROS_PRO113_TRIAL
+                 (light_active==SRVROS_PRO113_TRIAL && pro113_range_selected()) ||
+#endif
+                 light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
+#ifdef SRVROS_PRO113_TRIAL
+        else if(light_active==SRVROS_PRO113_TRIAL && pro113_keys_selected() &&
+                (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
+            result=smc_air62_light_key(percent==SRV_LIGHT_KBD_RAISE);
+        }
+#endif
         else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
                  light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {

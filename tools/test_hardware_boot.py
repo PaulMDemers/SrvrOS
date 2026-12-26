@@ -4866,6 +4866,29 @@ class InstallTests(unittest.TestCase):
             with self.assertRaises(ValueError):boot.stage(power_telemetry=True,**options)
         with self.assertRaises(ValueError):boot.stage(power_telemetry=True,desktop_idle_capture=True)
 
+    def test_pro113_keys_desktop(self):
+        options=dict(desktop_volume='0e535900', desktop_scale=2, desktop_brightness=True,
+                     desktop_audio=True, desktop_sensors=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['a'*40,'']*3):
+            original=boot.stage(**options)
+            trial=boot.stage(**options,pro113_keys=True)
+            extended=boot.stage(**options,pro113_range=True)
+        with self.assertRaises(ValueError):boot.stage(**options,pro113_keys=True,pro113_range=True)
+        self.assertNotEqual(original,trial)
+        for release,mode in ((original,'read-only'),(trial,'pro113-keys'),(extended,'pro113-range')):
+            directory=self.stage/release
+            boot.verify(directory,release)
+            config=(directory/'limine.conf').read_text()
+            self.assertEqual([s for s in config.split() if s.startswith('srvros.smc=')],['srvros.smc='+mode])
+            self.assertIn('srvros.storage=ram',config)
+            self.assertNotIn('srvros.aml=',config)
+        with self.assertRaises(ValueError):boot.stage(pro113_keys=True,**dict(options,desktop_network=True))
+        with self.assertRaises(ValueError):boot.stage(pro113_keys=True)
+
     def test_network_sensor_desktop_profile(self):
         cfg=boot.limine_config('0123456789abcdef','ram-usb-v37-desktop-0e535900')
         for flag in ('resolution: 2880x1800','srvros.desktop-scale=2','srvros.usb-network=ecm','srvros.smc=read-only','srvros.audio=hda'):

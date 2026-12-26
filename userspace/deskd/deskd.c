@@ -300,7 +300,7 @@ struct session {
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
     unsigned home_loaded,home_accent,home_wallpaper;
-    bool air61_light,air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
+    bool air61_light,air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,pro113_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -2517,11 +2517,13 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             if(s->keyboard_range) {
                 if(p->width && p->width<=256 && focus && !p->value) {
                     int requested=gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                    if(s->pro113_range)
+                        desk_log("pro113-slider: requested=%u result=%d\n",p->width-1,requested);
                     if(s->air71_range)
                         desk_log("air71-slider: requested=%u result=%d\n",p->width-1,requested);
                 }
                 int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
-                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air61_light || s->air71_range)?2:1;
+                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air61_light || s->air71_range || s->pro113_range)?2:1;
                 c->brightness_reply.width=level>=0?(unsigned)level+1:0;
             }
         }
@@ -3545,6 +3547,12 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
+#ifdef SRVROS_PRO113_TRIAL
+    s.pro113_range=hardware_trial && light_mode==SRVROS_PRO113_TRIAL+1;
+    bool pro113_keys=s.pro113_range || (hardware_trial && light_mode==SRVROS_PRO113_TRIAL);
+#else
+    const bool pro113_keys=false;
+#endif
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
@@ -3558,6 +3566,10 @@ int main(int argc,char **argv) {
     s.speaker_keys=bar_audio.codec_vendor==0x10134208 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES) &&
         ((ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_subsystem==0x106b7200) ||
          (pro112_keys && bar_audio.codec_subsystem==0x106b5e00));
+#ifdef SRVROS_PRO113_TRIAL
+    if(pro113_keys && bar_audio.codec_vendor==0x10134208 && bar_audio.codec_subsystem==0x106b5e00)
+        s.speaker_keys=true;
+#endif
     if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
     s.air61_light=air61_keys;
@@ -3572,12 +3584,15 @@ int main(int argc,char **argv) {
         }
         s.usb_home=true;
     }
-    s.keyboard_range=air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.keyboard_range=s.pro113_range || air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
-    s.light_keys=pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+#ifdef SRVROS_PRO113_TRIAL
+    if(pro113_keys)desk_log("pro113-keys: display=1 sound=%u\n",(unsigned)s.speaker_keys);
+#endif
+    s.light_keys=pro113_keys || pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3699,6 +3714,9 @@ int main(int argc,char **argv) {
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
+#ifdef SRVROS_PRO113_TRIAL
+    else if(hardware_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/pro113.txt");
+#endif
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(air71_keys && !daily_home && !s.scene.notice[0])
@@ -4446,6 +4464,11 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+#ifdef SRVROS_PRO113_TRIAL
+            if(pro113_keys && key.usage>=SRV_KEY_F1 && key.usage<=SRV_KEY_F12 &&
+               (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&(SRV_KEY_REPEAT|SRV_KEY_CANCEL)))
+                desk_log("pro113-key: F%u modifiers=%u\n",(unsigned)(key.usage-SRV_KEY_F1+1),(unsigned)key.modifiers);
+#endif
             if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air71_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
@@ -4463,10 +4486,11 @@ int main(int argc,char **argv) {
                     strcpy(s.scene.notice,"Audio busy    Try again");
                 else {
                     unsigned limit=air61_keys || air72_keys?100:25;
+                    if(pro113_keys && audio.volume>limit)limit=audio.volume;
                     unsigned level=air71_keys?air71_volume_key(fn,audio.volume,&s.sound_last_volume):
                         desk_volume_key(fn,audio.volume,limit,&s.sound_last_volume);
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air71_keys?"air71-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",pro113_keys?"pro113-audio":air61_keys?"air61-audio":air71_keys?"air71-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -4478,7 +4502,7 @@ int main(int argc,char **argv) {
                !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
-                ((air61_keys || air71_keylight || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                ((pro113_keys || air61_keys || air71_keylight || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 bool repeating_light=(s.keyboard_range || pro121_keys) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
@@ -4488,12 +4512,12 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(air61_keys || air71_keylight || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                    if(pro113_keys || air61_keys || air71_keylight || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         if(s.air71_range && (key.flags&SRV_KEY_REPEAT) && level==-4) continue;
                         const char *key_name=down?"F5":"F6";
                         if(s.air71_range && (key.flags&SRV_KEY_REPEAT))
                             desk_log("air71-repeat: %s result=%d\n",key_name,level);
-                        else desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        else desk_log("%s: received %s result=%d\n",pro113_keys?"pro113-lksb":air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4513,7 +4537,7 @@ int main(int argc,char **argv) {
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air71_keys?"air71-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
+                desk_log("%s: key=%s percent=%d\n",pro113_keys?"pro113-light":air61_keys?"air61-light":air71_keys?"air71-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),

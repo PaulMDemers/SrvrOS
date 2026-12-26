@@ -19,6 +19,13 @@ static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
 static bool air61_target,air61_keys,air71_target,air71_keys,light_closing;
+static bool paired_keys(void) {
+#ifdef SRVROS_PRO113_TRIAL
+    return pro113_keys_selected() && pro113_admitted() && expected_fans==2;
+#else
+    return false;
+#endif
+}
 static bool fan_keys(void) {
     return (air61_keys && air61_target) || (air71_keys && air71_target);
 }
@@ -66,7 +73,7 @@ static bool full_range,require_off;
 static bool light_ready(void) {
     return light_enabled && working && !stopping && power_trace.keyboard_match &&
         power_trace.keyboard_attributes==0x50 && snapshot.state==SRV_SMC_ACTIVE &&
-        snapshot.fan_count==1 && !power_trace.light_errors;
+        snapshot.fan_count==(paired_keys()?2u:1u) && !power_trace.light_errors;
 }
 static const char *sensor_key(void) {
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
@@ -159,6 +166,13 @@ static bool air_battery_target(void) {
     return false;
 }
 static bool target(void) {
+#ifdef SRVROS_PRO113_TRIAL
+    /* This private desktop only admits the captured APP0001 resource.
+     * Reuse the paired fan reader and metadata-checked battery cache. */
+    info_target=pro113_admitted();
+    expected_fans=info_target?2:0;
+    return info_target;
+#endif
     bool air71_gpu=false,air71_pch=false;
     air71_target=false;
     uint16_t gpu=0,pch=0;
@@ -759,6 +773,7 @@ static void service_transaction(void) {
     if(light_enabled && transaction_boundary()) {
         if(stopping && power_trace.light_level) { air_light_step();return; }
         if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN &&
+           (!paired_keys() || (stage==4 && probe.state!=SMC_PROBE_PENDING)) &&
            (!combined || (!battery_mode && probe.state!=SMC_PROBE_PENDING && timer_ticks()<fan_deadline))) {
             air_light_step();return;
         }
@@ -779,7 +794,7 @@ static void service_transaction(void) {
         probe_step();
         if(probe.state!=SMC_PROBE_PENDING) {
             probe_inflight=false;
-            if(fan_keys() && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
+            if((paired_keys() || fan_keys()) && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
                 uint64_t f=lock();
                 power_trace.keyboard_checked=1;
                 power_trace.keyboard_attributes=probe.metadata[5];
@@ -905,6 +920,10 @@ static void service_transaction(void) {
         if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping) {
             if(info_index<AC_END) { stage=PRO112_KEY_INFO;return; }
 #ifdef SRVROS_PRO112_BATTERY_VALUES
+            /* Probe once, between complete fan pairs. Never read LKSB data.
+             * A metadata refusal leaves the ordinary sensor schedule intact. */
+            if(paired_keys() && light_enabled && info_matches==(1u<<AC_END)-1 &&
+               !power_trace.keyboard_checked && smc_probe_request(SMC_PROBE_KEYBOARD,0))return;
             if(info_matches==(1u<<AC_END)-1 && sample_due112()) {
 #ifndef SRVROS_PRO112_BATTERY_DESKTOP
                 if(!battery_generation)battery_cache_begin(&trial_power,1);
@@ -1011,6 +1030,14 @@ static void smc_start(bool read_battery,bool with_power) {
         snapshot.state=SRV_SMC_UNAVAILABLE;
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
+    }
+    if(paired_keys() && !battery_mode && !combined) {
+        light_enabled=require_off=true;
+#ifdef SRVROS_PRO113_TRIAL
+        full_range=pro113_range_selected();
+#else
+        full_range=false;
+#endif
     }
     if(fan_keys() && !battery_mode && !combined && expected_fans==1) {
         light_enabled=require_off=true;

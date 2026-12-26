@@ -1112,6 +1112,11 @@ static void parse_supported_protocols(void) {
     }
 }
 
+#ifdef SRVROS_PRO113_TRIAL
+static uint64_t p113_legacy_offset;
+static void p113_record(const char *phase);
+#endif
+
 /* No reset or runtime register writes while firmware still owns the controller.
  * The polling budget is bounded, like the existing reset wait; it is not a
  * calibrated wall clock. A timeout leaves the controller untouched. */
@@ -1129,6 +1134,10 @@ static bool claim_firmware_ownership(void) {
             return false;
         }
         if ((header & 0xffu) == XHCI_EXT_CAP_LEGACY) {
+#ifdef SRVROS_PRO113_TRIAL
+            p113_legacy_offset=offset;
+            p113_record("firmware");
+#endif
             mmio_write32(offset, header | XHCI_LEGACY_OS_OWNED);
             uint64_t attempts = XHCI_RESET_TIMEOUT;
             while ((mmio_read32(offset) & XHCI_LEGACY_BIOS_OWNED) != 0 && attempts-- != 0) {
@@ -3763,6 +3772,9 @@ bool xhci_retire_slot(uint8_t slot) {
 }
 
 
+#ifdef SRVROS_PRO113_TRIAL
+#include "../../diagnostics/pro113_usb.inc"
+#endif
 bool xhci_stop(void) {
     uint64_t flags=event_irq_save();
     uint64_t kernel=vmm_kernel_address_space();
@@ -3783,6 +3795,9 @@ bool xhci_stop(void) {
         }
     }
     if(xhci.sync_users || xhci.poll_users || !released) {event_irq_restore(flags);return false;}
+#ifdef SRVROS_PRO113_TRIAL
+    if(p113_terminal)p113_record("pre-halt");
+#endif
     if(!halt_controller()) {xhci.stage="stop-halt-unproven";event_irq_restore(flags);return false;}
     if(xhci.event_ring) {
         struct xhci_trb event;
@@ -5006,10 +5021,16 @@ static bool bringup_command_path(void) {
     if (!wait_status_set(XHCI_USBSTS_CNR, false, XHCI_RESET_TIMEOUT)) {
         return false;
     }
+#ifdef SRVROS_PRO113_TRIAL
+    p113_record("owned");
+#endif
     xhci.stage = "reset";
     if (!reset_controller()) {
         return false;
     }
+#ifdef SRVROS_PRO113_TRIAL
+    p113_record("reset");
+#endif
     xhci.stage = "dma-allocation";
     if (!allocate_runtime_structures()) {
         console_write("xhci: DMA allocation failed\n");
@@ -5022,6 +5043,9 @@ static bool bringup_command_path(void) {
         return false;
     }
 
+#ifdef SRVROS_PRO113_TRIAL
+    p113_record("running");
+#endif
     xhci.stage = "command-test";
     if (submit_command(XHCI_TRB_TYPE_NOOP, 0, 0)) {
         xhci.noop_completions++;
@@ -5070,6 +5094,10 @@ void xhci_init(void) {
     xhci.page_size = op_read32(XHCI_OP_PAGESIZE);
     parse_supported_protocols();
     xhci.present = true;
+#ifdef SRVROS_PRO113_TRIAL
+    p113_trace_begin();
+    p113_record("entry");
+#endif
     xhci.operational = bringup_command_path();
     if (xhci.operational) {
         xhci.stage = "enumeration";
@@ -5078,6 +5106,10 @@ void xhci_init(void) {
         xhci.stage = "enumeration-complete";
     }
     read_ports();
+#ifdef SRVROS_PRO113_TRIAL
+    p113_record("scanned");
+    xhci_pro113_trace_boot();
+#endif
 
     console_printf("xhci: bus=%u dev=%u fn=%u vendor=%x device=%x mmio=%x version=%x ports=%u slots=%u op=%s\n",
         (uint64_t)xhci.pci->bus,

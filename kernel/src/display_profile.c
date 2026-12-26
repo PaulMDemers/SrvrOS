@@ -114,8 +114,16 @@ static bool radio_board(const struct limine_smbios_response *smbios,
         (!smbios->entry_64 || probe_entry(smbios->entry_64,true,map,hhdm,model,size,board,board_size));
 }
 
+#ifdef SRVROS_PRO113_TRIAL
+static bool board113;
+bool pro113_board(void) { return board113; }
+#endif
 void display_profile_init(const struct limine_smbios_response *smbios,
                           const struct limine_memmap_response *memmap, uint64_t hhdm) {
+#ifdef SRVROS_PRO113_TRIAL
+    static const char model113[]="MacBookPro11,3", id113[]="Mac-2BD1B31983FE1663";
+    board113=radio_board(smbios,memmap,hhdm,model113,sizeof model113-1,id113,sizeof id113-1);
+#endif
     static const char pro_board[] = "Mac-94245B3640C91C81";
     static const char air72_id[] = "Mac-937CB26E2E02BB01";
     static const char air_board[] = "Mac-7DF21CB3ED6977E5";
