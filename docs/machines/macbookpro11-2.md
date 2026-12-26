@@ -12,16 +12,44 @@ Dated sections retain the bring-up history.
 
 ### Workspace link on restart · 26 December 2026
 
-From `0a936fe60`, main `df3c86d9c` and the
-[11,3 comparison](https://github.com/PaulMDemers/SrvrOS/blob/59452dd18/docs/machines/macbookpro11-3.md#usb-warm-reboot-comparison-for-macbookpro112)
-reviewed. The owner reports unchanged drive and socket. The new Ubuntu
-boot shows the same 13fe:6700 at 5000 Mb/s on SSP2. The old launch
-required 480 Mb/s on USB 2 port 5. It stopped before installation.
-Instrument the private timer diagnostic at controller entry, ownership,
-reset, start and scan. Select only one observed direct path under the
-existing holds. Refuse ambiguity, a different disk or altered endpoints.
-Preserve the 11,2 recovery image and terminal checks. No change to
-ordinary xHCI policy or to the other machine's diagnostics.
+The same USB workspace appeared at 480 Mb/s on Linux `1-5` before
+restart and 5000 Mb/s on `2-2` afterward. The owner kept the same
+drive and socket. The earlier launcher stopped before installation.
+It required the high-speed path and the prior Ubuntu boot.
+
+The [11,3 comparison](https://github.com/PaulMDemers/SrvrOS/blob/59452dd18/docs/machines/macbookpro11-3.md#usb-warm-reboot-comparison-for-macbookpro112)
+shows the reverse transition between two SrvrOS boots. Boot B already
+saw USB 2 before requesting ownership. Ubuntu then saw SuperSpeed.
+The transition point and any common cause remain open. The two units
+have different root port mappings.
+
+On 11,2 the native controller reported USB 2 ports 1–14 and USB 3
+ports 16–21. Linux identifies the SuperSpeed connection as SSP2.
+The private timer trial at `7b3ded016` uses these local observations
+to test one direct 13fe:6700 workspace on root 5 or 17. It requires
+one stable candidate, slot 1, bulk OUT 4 and IN 3. Packet sizes and
+burst fields must be 512/0 or 1024/3 respectively. No port reset on
+SuperSpeed, alternate port retry, hub or input enumeration. The
+28-page hold, terminal checks and recovery image stay in place.
+
+Compare the five paired `pro112-link:` rows in boot and exit logs.
+Phases 0–4 cover entry before the ownership request, ownership,
+controller reset completion, running and disk scan. An unavailable
+port reads as `ffffffff`. The samples cannot establish continuity
+between readings or across reset.
+
+Candidate `7c501a937d844cee` supersedes the unlaunched 25 December
+candidate. Both exact KVM boots passed with seven EFI opens closed
+in each. The native probe stayed dormant. The 23 controller cases,
+348 Python tests and synthetic SuperSpeed session replay passed.
+The unprivileged launcher accepted the observed 5000 Mb/s path.
+The installed and recovery payloads matched their archives.
+No installation or native result yet.
+
+**Next checkpoint.** Collect a supervised return with the same
+connector and drive. Compare the starting Ubuntu path with entry and
+scan, check both raw SMC records and verify the session-matched USB
+shutdown photograph. Keep watchdog arming and WLAN DMA disabled.
 
 ### Native SMC timer inventory · 25 December 2026
 
