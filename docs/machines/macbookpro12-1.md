@@ -8224,3 +8224,33 @@ change was 111 loaded images instead of 110, accounting for the new
 child. The missing-record control refused the save. The native kernel
 matches the previous trial byte for byte. Local validation artifacts
 are under `efi-origin-b3f802e8b`.
+
+### 2026-12-25 · Native EFI observer and SSD client survey completed
+
+Release `f6651b9b0e8fac62` from `7d95f210c` passed on this Pro.
+The separate observer cleared the prior 05e refusal without relaxing
+the observer's BlockIO check. A single USB session contained three
+growing logs with consistent reports. Ubuntu returned with the
+one-shot cleared. All 585 earlier files outside the workspace index,
+the installed trial, Home, recovery and Ubuntu loaders verified.
+All 26 kernel PCI identities matched Ubuntu before and after the run.
+
+The extra image accounts for the increase from 173 to 174 loaded
+images. After accounting for that increase and the three new storage
+sections, every field matched the preceding successful v9 survey.
+The display and GGTT digests also matched. The [native client
+inventory](macbookpro12-1-early-ownership.md#native-split-io-observation)
+found one split interface and zero tracked records on it in two passes.
+The receipt has aggregate counts. It cannot assign individual opens
+to GRUB or prove a method ran.
+
+Both post-exit AHCI samples showed running command and receive engines
+and clear issue and active masks. The two inherited pages had stable
+bases and the initial reservation was installed. No late pin check
+ran. Shared translation stayed off at both samples, Wi-Fi remained
+fenced and no permissions were granted. The replay still admits late
+work. Keep graphics takeover blocked. The next question is how to
+bound submissions after the final loader access and establish completion
+while the SSD stays running. Local evidence in `efi-origin-b3f802e8b`
+includes `return.json`, `audit-return.py`, `storage-return.json` and
+`order-return.json`.

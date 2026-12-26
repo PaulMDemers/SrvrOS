@@ -591,3 +591,38 @@ that counterexample in the model. The control deliberately omits
 queued commands, recovery, interrupt writes and new FIS receptions.
 It grants no hardware permission. See `order.py` and `order.json`
 in the unit's `efi-submit-9d8eff5ee` archive.
+
+### Native split I/O observation
+
+The [separate observer trial](macbookpro12-1.md#2026-12-25--native-efi-observer-and-ssd-client-survey-completed)
+matched three of six Block I/O handles to the SSD, one disk and two
+descendants. Two ordered passes agreed on 68 protocol open records
+from 16 distinct agents. The totals count records once per inventory,
+irrespective of each record's OpenCount.
+
+| Grouping | Records |
+| --- | --- |
+| Protocol | 29 Block I/O, 4 Disk I/O, 1 filesystem, 34 other |
+| Mode | 6 driver, 2 child controller, 60 shared, 0 exclusive-only |
+| Private split I/O subset | 1 interface present, 0 tracked records |
+
+The observer uses a different image handle from the GRUB-facing
+launcher. This distinguishes an observer self-open from an inherited
+launcher record without calling any storage method.
+
+The order in [observer.launch](../../boot/pro121-handoff/observer.zig)
+matters. Both client passes finish before childImage loads Limine from
+the boot volume. The trial configuration then names the kernel on
+that same internal EFI partition. The survey does not cover those
+loads or subsequent operations through cached interfaces. The three
+USB logs preserve the same two kernel engine samples. They do not
+extend the observation interval.
+
+A replay using the new session still found 12 conflicting sequences
+among 24 admissible single-slot histories even with ideal read ordering
+and both masks clear at the samples. This is a counterexample count,
+not a measured rate. Moving the pre-loader inventory later by one
+image load would still leave the kernel load outside its scope. A
+useful completion test needs a boundary after the last possible
+submission and a way to exclude later work throughout graphics use.
+Do not call the private status method or stop the running port.
