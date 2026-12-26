@@ -45,6 +45,9 @@ case ${1:-} in
     '') kernel=no ;;
     *) exit 2 ;;
 esac
+if [[ ${PRO121_VTD_TEST:-} == 1 ]]; then
+    [[ ${1:-} == --agents && ${2:-} == relay && ${PRO121_SEPARATE_OBSERVER:-} == 1 ]]
+fi
 disk="$tmp/disk.img"
 truncate -s 64M "$disk"
 mformat -i "$disk" ::
@@ -62,9 +65,16 @@ if [[ ${1:-} == --agents ]]; then
     if [[ ${2:-} == hold ]]; then payload=build/pro121-agents/hold-vm.elf; fi
     if [[ ${2:-} == relay ]]; then payload=build/pro121-agents/wake-vm.elf; fi
     if [[ ${2:-} == pci ]]; then native=pci; vector=pci_vector; fi
-    mcopy -i "$disk" "build/pro121-agents/$native.efi" ::/EFI/BOOT/NATIVE.EFI
+    images=build/pro121-agents
+    if [[ ${PRO121_VTD_TEST:-} == 1 ]]; then
+        images=build/pro121-vtd-pair
+        native=vtd
+        vector=vtd_vector
+        payload=$images/vm.elf
+    fi
+    mcopy -i "$disk" "$images/$native.efi" ::/EFI/BOOT/NATIVE.EFI
     if [[ ${2:-} == partial ]]; then vector=partial; fi
-    mcopy -i "$disk" "build/pro121-agents/$vector.efi" "$loader/PROBOOT.EFI"
+    mcopy -i "$disk" "$images/$vector.efi" "$loader/PROBOOT.EFI"
 else
     mcopy -i "$disk" "$out/observer.efi" ::/EFI/BOOT/NATIVE.EFI
     mcopy -i "$disk" "$out/vector.efi" "$loader/PROBOOT.EFI"
@@ -150,6 +160,9 @@ serial: yes
     path: boot():/EFI/srvros/0000000000000001/srvros.elf
     cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
 CONF
+    if [[ ${PRO121_VTD_TEST:-} == 1 ]]; then
+        sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-vtd=compare /' "$tmp/limine.conf"
+    fi
     if [[ ${PRO121_CPU_TEST:-} == 1 ]]; then
         sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-park=once /' "$tmp/limine.conf"
     fi
@@ -216,8 +229,9 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --agents ]]; then
         dest=build/pro121-agents
         requirement=--require-routes
-        if [[ $vector == relay_vector || $vector == origin_vector ]]; then
+        if [[ $vector == relay_vector || $vector == origin_vector || $vector == vtd_vector ]]; then
             if [[ $vector == origin_vector ]]; then dest=$dest/origin; else dest=$dest/relay; fi
+            if [[ $vector == vtd_vector ]]; then dest=build/pro121-vtd-pair/results; fi
             requirement=--require-providers
             test "$(grep -aFc 'GOP TRACE C - EFI entry confirmed' "$tmp/serial")" = 1
             if grep -aq 'PRO STEP' "$tmp/serial"; then exit 1; fi
@@ -252,7 +266,7 @@ STEPS
             python3 tools/pro121_efi_agents.py "$tmp/$snapshot.log" --vm "$requirement" >"$tmp/$snapshot.json"
             cmp "$tmp/boot.json" "$tmp/$snapshot.json"
         done
-        if [[ $vector == relay_vector || $vector == origin_vector ]]; then
+        if [[ $vector == relay_vector || $vector == origin_vector || $vector == vtd_vector ]]; then
             python3 - "$tmp/exit.json" <<'MEDIA'
 import json, sys
 with open(sys.argv[1]) as f:

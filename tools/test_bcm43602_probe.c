@@ -36,6 +36,11 @@ static bool mapped,success,layout;
 static bool wifi_register(void *ctx,uint32_t off,uint32_t *out){
     assert(mapped && observing && (uintptr_t)ctx==aperture && cfg[1]==MEMORY);
     reg_reads++;
+#ifdef PRO121_VTD_PAIR
+    extern uint32_t pair_test_register(uint32_t off);
+    *out=pair_test_register(off);
+    return true;
+#endif
     switch(off){
         case 0:*out=isolation_fault==BAD_CAPABILITY?0:16;break;
         case 8:*out=0x20660462;break;
@@ -266,7 +271,12 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t a,uint64_t p,uint64_t f){
     }
     if(observing){
         assert(!mapped && r==1 && a==aperture && p==INTEL_DMA_AIR_PEER_UNIT && cfg[1]==MEMORY);
-        assert(f==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));unit_maps++;
+#ifdef PRO121_VTD_PAIR
+        assert(f==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH));
+#else
+        assert(f==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
+#endif
+        unit_maps++;
         return mapped=isolation_fault!=MAP_ERROR;
     }
     if(startup && a>=tcm){
@@ -640,4 +650,5 @@ int main(void){
     assert(control_complete(cq,24,reply,4,&pending,&v) && v==0x80000002);
     assert(!control_complete(cq,24,NULL,4,&pending,&v));
     puts("BCM43602 inventory guard and cleanup checks passed");
+    return 0;
 }

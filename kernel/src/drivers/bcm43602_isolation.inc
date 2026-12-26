@@ -85,6 +85,14 @@ static bool wifi_register(void *ctx,uint32_t off,uint32_t *out) {
 }
 #endif
 
+#ifdef PRO121_VTD_PAIR
+#include "../../diagnostics/pro121_efi_pair.h"
+static uint32_t pair_word(void *ctx,unsigned off) {
+    uint32_t value;
+    if(off==184 || off==188)return ((const volatile uint32_t *)ctx)[off/4];
+    return wifi_register(ctx,off,&value)?value:UINT32_MAX;
+}
+#endif
 static bool wifi_untranslated;
 static bool wifi_observe(const struct pci_device *d,uint64_t root) {
     wifi_untranslated=false;
@@ -96,10 +104,16 @@ static bool wifi_observe(const struct pci_device *d,uint64_t root) {
     console_printf("bcm43602-dma: rid=0300 bridge=00:1c.2 unit=fed91000 other_masters=%u\n",
                    (uint64_t)masters);
     if(!vmm_map_page_in_space(root,aperture,INTEL_DMA_AIR_PEER_UNIT,
+#ifdef PRO121_VTD_PAIR
+                              VMM_PAGE_WRITE_THROUGH|
+#endif
                               VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE)) return false;
     struct intel_dma_sample s[2]={0};
     const struct intel_dma_io io={.ctx=(void *)(uintptr_t)aperture,.read=wifi_register};
     bool ok=vmm_virt_to_phys_in_space(root,aperture,&pa) && pa==INTEL_DMA_AIR_PEER_UNIT;
+#ifdef PRO121_VTD_PAIR
+    ok=ok && vmm_kernel_mmio_pat3_matches(root,aperture,INTEL_DMA_AIR_PEER_UNIT,39,false);
+#endif
     for(unsigned i=0;ok && i<2;i++) {
         if(i && !timer_delay_us(20000)) {ok=false;break;}
         ok=pci_read_config16(d,COMMAND)==MEMORY && intel_dma_read_endpoint(&s[i],&io) &&
@@ -108,6 +122,14 @@ static bool wifi_observe(const struct pci_device *d,uint64_t root) {
         if(ok) console_printf("bcm43602-dma: sample=%u gsts=%x translation=%u root_present=%u\n",
             (uint64_t)i,(uint64_t)s[i].after,(uint64_t)(s[i].after>>31),(uint64_t)(s[i].root!=0));
     }
+#ifdef PRO121_VTD_PAIR
+    ok=ok && s[0].root==s[1].root && s[0].after==s[1].after &&
+       pci_read_config16(d,COMMAND)==MEMORY && drained(d) && wifi_unit() &&
+       vmm_kernel_mmio_pat3_matches(root,aperture,INTEL_DMA_AIR_PEER_UNIT,39,false) &&
+       pro121_pair_sample(pair_word,io.ctx,s[1].root,s[1].after) &&
+       vmm_kernel_mmio_pat3_matches(root,aperture,INTEL_DMA_AIR_PEER_UNIT,39,false) &&
+       pro121_pair_ready();
+#endif
     bool removed=vmm_unmap_page_in_space(root,aperture,&pa) && pa==INTEL_DMA_AIR_PEER_UNIT &&
                  !vmm_virt_to_phys_in_space(root,aperture,&pa);
     console_printf("bcm43602-dma: unmapped=%u\n",(uint64_t)removed);

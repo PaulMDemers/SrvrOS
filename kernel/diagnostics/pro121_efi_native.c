@@ -10,6 +10,9 @@
 #include "../src/drivers/pro121_dma_audit.h"
 #include <srvros/bootlog.h>
 #include "../src/drivers/bcm43602_probe.h"
+#ifdef PRO121_VTD_PAIR
+#include "pro121_efi_pair.h"
+#endif
 #include <limine.h>
 #include <srvros/acpi.h>
 #include <srvros/arch.h>
@@ -128,7 +131,9 @@ static const struct pro121_reader hardware={cpu,config,words,false};
 
 static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
-#ifdef PRO121_ALL
+#ifdef PRO121_VTD_PAIR
+    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-vtd=compare srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
+#elif defined(PRO121_ALL)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-cpu-wake=all4 srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
 #elif defined(PRO121_RTC)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-cpu-wake=rtc srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
@@ -207,6 +212,21 @@ static bool return_safe(bool usb) {
     return platform_safe(usb);
 }
 
+#ifdef PRO121_VTD_PAIR
+// Attach the standard text console only on a terminal failure and only
+// to the already mapped Pro panel. No modeset or new display mapping.
+static void failure_console(void) {
+    extern volatile struct limine_framebuffer_request framebuffer_request;
+    const struct limine_framebuffer_response *r=framebuffer_request.response;
+    if (!root || !gpu || !admitted() || config(0x18)!=0xb000000c || config(0x1c) ||
+        !r || r->framebuffer_count!=1 || !r->framebuffers || !r->framebuffers[0]) return;
+    struct limine_framebuffer *f=r->framebuffers[0];
+    if (f->width!=2560 || f->height!=1600 || f->pitch!=10240 || f->bpp!=32 ||
+        !vmm_diagnostic_contiguous_kernel_range(root,(uintptr_t)f->address,0xb0000000,4000))return;
+    console_init_scaled(f,2);
+}
+#endif
+
 /* Retain the RAM summary even when persistent reporting is unsafe. */
 volatile struct {
     unsigned status, maps, unmaps, uncertain;
@@ -224,7 +244,13 @@ _Noreturn void pro121_efi_native_start(void) {
     if (!cpu(&x.cpu,&x.smi)) halt_forever();
     enum pro121_efi_result result=pro121_efi_begin(&x,pro121_ticks());
     bool surveyed=false;
+#ifdef PRO121_VTD_PAIR
+    uint32_t before_id,before_smi;
+    bool platform=result==PRO121_EFI_READY && cpu(&before_id,&before_smi) &&
+        before_id==x.cpu && before_smi==x.smi && prepare_platform() && pro121_pair_ready();
+#else
     bool platform=prepare_platform();
+#endif
     if (result==PRO121_EFI_READY) {
         result=PRO121_EFI_LIVE;
         unsigned windows=4123;
@@ -252,8 +278,19 @@ _Noreturn void pro121_efi_native_start(void) {
     if (!platform || !platform_safe(false) || release!=pro121_loader_release()) halt_forever();
     pro121_cpu_run(result==PRO121_EFI_CONSISTENT);
 #endif
+#ifdef PRO121_VTD_PAIR
+    if (result!=PRO121_EFI_CONSISTENT) platform=false;
+#endif
     if (platform && release==pro121_loader_release() && pro121_save_receipt(&receipt,return_safe))
         arch_reboot_unattended();
+#ifdef PRO121_VTD_PAIR
+    __asm__ volatile("cli":::"memory");
+    failure_console();
+    console_write("PRO HALTED - VT-d comparison incomplete. Photograph this screen.\n");
+    pro121_pair_print();
+    console_printf("pro121-vtd: import=%u platform=%u\n",(uint64_t)result,(uint64_t)platform);
+    console_sync();
+#endif
     console_write("pro121-efi-return: unsafe or incomplete, stopped before reset\n");
     halt_forever();
 }

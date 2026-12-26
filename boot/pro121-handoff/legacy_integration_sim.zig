@@ -221,6 +221,16 @@ fn read(self: *anyopaque, width: u32, address: u64, count: usize, dst: *anyopaqu
 }
 
 fn trial(f: Fault, index: usize, status: u32) !sampler.Result {
+    return sampler.Result.redact(try simulated(f, index, status));
+}
+
+pub fn pairedSample() !sampler.Sample {
+    const result = try simulated(.none, 0, 0xc3000000);
+    try require(controls == 4 and samples == 30 and identities == 72 and topologies == 3);
+    return result;
+}
+
+fn simulated(f: Fault, index: usize, status: u32) !sampler.Sample {
     mode = f;
     at = index;
     gsts = status;
@@ -245,7 +255,7 @@ fn trial(f: Fault, index: usize, status: u32) !sampler.Result {
     bs._locateHandleBuffer = list;
     bs._locateProtocol = lookup;
     var step: []const u8 = "";
-    const result = probe.run(&bs, Source, &step);
+    const result = probe.capture(&bs, Source, &step);
     if (invalid or pending != 0 or live or freed != @as(usize, @intFromBool(f != .allocation))) return error.BadFixture;
     return result;
 }

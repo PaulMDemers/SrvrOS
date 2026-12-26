@@ -3,6 +3,9 @@
 #endif
 /* VM-only SrvrOS entry. No device startup, display attachment or live MMIO. */
 #include "pro121_efi_import.h"
+#ifdef PRO121_VTD_PAIR
+#include "pro121_efi_pair.h"
+#endif
 #include <limine.h>
 #include "pro121_efi_return.h"
 #include <srvros/acpi.h>
@@ -34,6 +37,26 @@ static _Noreturn void finish(const char *s) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+#ifdef PRO121_VTD_PAIR
+// Match the independent legacy mock's high dwords. No guest MMIO.
+static uint32_t pair_model(void *ctx,unsigned off) {
+    unsigned *count=ctx;
+    (*count)++;
+    switch(off) {
+    case 28:return 0x41000000;
+    case 0:return 0x10;
+    case 8:return 0x20660462;
+    case 12:return 0xd2008c;
+    case 16:return 0xf010da;
+    case 20:return 0;
+    case 32:return 0x123000;
+    case 36:return 1;
+    case 184:return 0x456007;
+    case 188:return 2;
+    default:return UINT32_MAX;
+    }
+}
+#endif
 static bool fixture_safe(bool usb) { (void)usb;
 #ifdef PRO121_CPU_PARK
     return pro121_cpu_safe();
@@ -70,6 +93,11 @@ _Noreturn void pro121_efi_vm_start(void) {
     model.cpu(&expected.cpu,&expected.smi);
     enum pro121_efi_result result=pro121_efi_begin(&expected,pro121_ticks());
     if (result==PRO121_EFI_READY) {
+#ifdef PRO121_VTD_PAIR
+        unsigned count=0;
+        if(!pro121_pair_sample(pair_model,&count,0x100123000ull,0x41000000) ||
+           count!=30 || !pro121_pair_ready())finish("VT-d comparison refused\n");
+#endif
 #ifdef PRO121_WAKE_SURVEY
         if (!pro121_kernel_wake(&model)) finish("wake sample refused\n");
 #endif

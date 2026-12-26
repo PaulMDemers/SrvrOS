@@ -305,12 +305,16 @@ fn equal(a: anytype, b: @TypeOf(a)) bool {
 fn clean(bytes: []const u8) bool {
     return std.mem.allEqual(u8, bytes, 0);
 }
+const paired = @hasDecl(@import("root"), "vtd_pair");
+const VtdWire = @import("vtd_pair.zig");
+
 fn Owner(comptime Source: type) type {
     return struct {
         page: *Page,
         boot: *Boot,
         record: Record,
         fired: bool = false,
+        vtd: if (paired) ?VtdWire.Wire else void = if (paired) null else {},
         fn publish(self: *@This()) void {
             const p = self.page;
             const dirty = self.fired or @atomicLoad(u64, &p.marker, .acquire) != 0;
@@ -326,6 +330,11 @@ fn Owner(comptime Source: type) type {
                 if (now <= self.record.nonce) return;
                 b.* = .{ .format = version, .address = self.record.address, .release = self.record.release, .start = self.record.nonce, .exited = now, .padding = @splat(0) };
                 if (@hasDecl(@import("root"), "agents")) @import("root").agents.publish(&b.padding);
+            }
+            if (paired) {
+                const wire = self.vtd orelse return;
+                if (wire.measured >= self.boot.exited) return;
+                @memcpy(p.padding[0..@sizeOf(VtdWire.Wire)], std.mem.asBytes(&wire));
             }
             p.final = self.record;
             if (!equal(self.record.cpu, Source.cpu() orelse return)) return;
@@ -381,7 +390,7 @@ pub fn launch(comptime Source: type) !Status {
     const child = try childImage(bs, &release);
     errdefer {
         const status = bs._unloadImage(child);
-        if (@hasDecl(@import("root"), "beforeLimine") and status != .success) stop();
+        if ((paired or @hasDecl(@import("root"), "beforeLimine")) and status != .success) stop();
     }
     const base = (try device.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000) return error.BadExtent;
@@ -406,6 +415,14 @@ pub fn launch(comptime Source: type) !Status {
     defer bs.uninstallConfigurationTable(&tag) catch stop();
     var event: efi.Event = undefined;
     if (bs._createEvent(@bitCast(efi.EventType.signal_exit_boot_services), .notify, Owner(Source).notify, &owner, &event) != .success) return error.NoEvent;
+    if (paired) {
+        errdefer if (bs._closeEvent(event) != .success) stop();
+        const synthetic = Source != Native;
+        if (synthetic != @import("root").vtd_pair) @compileError("VT-d source mismatch");
+        const snapshot = if (synthetic) try @import("legacy_integration_sim.zig").pairedSample() else try @import("legacy_prelimine.zig").nativeSample(bs, &@import("root").agents.routes.step);
+        owner.vtd = try VtdWire.encode(snapshot, release, owner.record.nonce, @intFromPtr(p), synthetic, Native.nonce());
+        if (!equal(owner.record.cpu, Source.cpu() orelse return error.BadCpu)) return error.Smi;
+    }
     _ = bs._startImage(child, null, null);
     if (bs._closeEvent(event) != .success) stop();
     @memset(std.mem.sliceAsBytes(pages), 0);

@@ -42,6 +42,34 @@ class Observation(unittest.TestCase):
         with self.assertRaises(ValueError):
             trial.configuration('0123-ABCD', release, release)
 
+    def test_pair(self):
+        first = [
+            'bcm43602-dma: sample=0 gsts=0x0000000041000000 translation=0 root_present=1',
+            'bcm43602-dma: sample=1 gsts=0x0000000041000000 translation=0 root_present=1',
+            'bcm43602-dma: unmapped=1',
+            'bcm43602-dma: observed=1 fenced=1 domain_verified=0 live_allowed=0',
+            'pro121-vtd: v=1 synthetic=0 efi=0x00000000c3000000 kernel=0x0000000041000000 '
+            'stable=1 pointers_equal=1 expected=1 grants=0',
+            'pro121-vtd-time: start=1 measured=2 exit=3 sampled=4',
+        ]
+        report.check_vtd(first, first, True, False, 1, 3)
+        for old, new in [('unmapped=1', 'unmapped=0'), ('fenced=1', 'fenced=0'),
+                         ('pointers_equal=1', 'pointers_equal=0'), ('start=1', 'start=0'),
+                         ('measured=2', 'measured=3'), ('exit=3', 'exit=2'),
+                         ('sampled=4', 'sampled=3'), ('sampled=4', 'sampled=274877906946'),
+                         ('c3000000', 'c1000000'), ('synthetic=0', 'synthetic=1'),
+                         ('sample=0', 'sample=1'), ('grants=0', 'grants=1')]:
+            changed = [s.replace(old, new) for s in first]
+            with self.assertRaises(ValueError, msg=old):
+                report.check_vtd(changed, changed, True, False, 1, 3)
+        for changed in (first[:-1], first + [first[-1]]):
+            with self.assertRaises(ValueError):
+                report.check_vtd(changed, first, True, False, 1, 3)
+            with self.assertRaises(ValueError):
+                report.check_vtd(changed, changed, True, False, 1, 3)
+        with self.assertRaises(ValueError):
+            report.verify(session, snapshots(), release, vtd=True)
+
     def test_session(self):
         logs = snapshots()
         self.assertEqual(report.verify(session, logs, release), 'consistent')

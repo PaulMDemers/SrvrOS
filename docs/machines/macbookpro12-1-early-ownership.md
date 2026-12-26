@@ -949,3 +949,62 @@ make -f Makefile -f "$sb/fixture.mk" test-pro121-same-boot
 python3 -IB "$sb/run.py" build/pro121-same-boot-results
 python3 -IB "$sb/replay.py" build/pro121-same-boot-results
 ~~~
+
+### Pro adapter for paired observations (2026-12-26)
+
+The separate `vtd.efi` observer uses the guarded Apple legacy reader.
+It still requires the four RAM checks, repeated provider census, PCI
+and DMAR identity, EFI map checks, two 15-word samples, private page
+release and boot CPU SMI checks. It requires the previously observed
+`0xc3000000` with both table bases present before starting the sibling
+loader. The photo-only observer remains a separate terminal profile.
+
+The [128-byte receipt](../../boot/pro121-handoff/vtd_pair.zig) occupies
+bytes 264–391 of the first reserved observation page. Both existing
+pages remain covered by the graphics alias checks. The EFI exit callback
+copies the prepared receipt before publishing the original marker. It
+performs no VT-d reads. The companion boot page still records the exit
+callback timestamp. The receipt contains its own pre-loader timestamp,
+the release, nonce, page, source, remapper address, status and a digest
+of release, nonce, RTADDR and IRTA. The marker, checksum, duplicate
+reads and final reimport check consistency. They cannot exclude another
+writer or identify changes to the contents of either pointed-to table.
+
+The diagnostic kernel requires `srvros.pro121-vtd=compare` immediately
+after `srvros.pro121-efi=observe`. It has no Keep IOMMU request. Only a
+valid, native EFI record admits the platform survey. In this build the
+existing early BCM43602 inventory maps the shared unit once using the
+verified UC PAT slot. The original two 12-word observations and 20 ms
+interval remain intact. The adapter adds two 15-word passes through
+that same read-only, supervisor, non-executable window. It checks the
+live unit identity, GSTS, root and full pointer digest, validates the
+mapping and requires successful unmap. All other inventory, display,
+SMI, storage and USB checks still apply. The paired test does not
+submit any I/O to the SSD, write remapper registers, activate the GPU
+or enable Wi-Fi DMA.
+
+Only a verified kernel status of `0x41000000`, equal pointer values,
+successful reimport and the existing complete provider and USB return
+checks qualify for automatic return. An unexpected result stops. The
+failure path uses the inherited console only when it can validate the
+panel mapping. An early refusal can leave the preceding screen visible.
+Photograph a stopped screen before restarting manually. The EFI exit
+stamp precedes completion of ExitBootServices and the kernel sample
+follows early inventory. Even a successful native pair cannot identify
+the writer, exclude an intervening change or prove SSD DMA completion.
+
+Run from the repository root, one target at a time.
+
+~~~sh
+pair=tools/pro121_early/same_boot/pro.mk
+make -f Makefile -f "$pair" test-pro121-pair
+make -f Makefile -f "$pair" vm-pro121-pair
+make test-pro121-efi-import
+~~~
+
+The VM selects a separate firmware image and kernel with synthetic
+inputs, the Pro EFI configuration tables, real Limine and a disposable
+USB volume. Raw guest addresses never enter the paired report. Verify
+a future native session with `python3 tools/pro121_efi_report.py --vtd
+SESSION_DIRECTORY RELEASE` alongside the existing provider and return
+checks. A VM pass confers no physical authority.

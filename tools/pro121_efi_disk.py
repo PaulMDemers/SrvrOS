@@ -63,7 +63,8 @@ def verify(folder, refusal=False):
             raise ValueError('synthetic counters not reproduced')
     else:
         result = report.verify(session, logs, '0000000000000001', synthetic=True,
-                               park=os.environ.get('PRO121_CPU_TEST') == '1')
+                               park=os.environ.get('PRO121_CPU_TEST') == '1',
+                               vtd=os.environ.get('PRO121_VTD_TEST') == '1')
     if result != ('missing' if refusal else 'consistent'):
         raise ValueError('wrong result')
     if not refusal:

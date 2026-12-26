@@ -1,4 +1,7 @@
 #include "pro121_efi_import.h"
+#ifdef PRO121_VTD_PAIR
+#include "pro121_efi_pair.h"
+#endif
 #include <limine.h>
 #include <stddef.h>
 #include <srvros/pmm.h>
@@ -108,7 +111,12 @@ struct record {
 struct page {
     uint64_t marker;
     struct record initial, final;
+#ifdef PRO121_VTD_PAIR
+    struct pro121_vtd_wire vtd;
+    uint8_t padding[4096-8-2*sizeof(struct record)-sizeof(struct pro121_vtd_wire)];
+#else
     uint8_t padding[4096-8-2*sizeof(struct record)];
+#endif
 };
 _Static_assert(sizeof(struct system_table)==120 && offsetof(struct system_table,boot)==96,"EFI x64");
 _Static_assert(sizeof(struct record)==128 && offsetof(struct page,final)==136 && sizeof(struct page)==4096,"Pro wire v1");
@@ -247,6 +255,10 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
         } else if(!same(&original,&boot.agents,sizeof(original)) ||
                   !same(&routes,&boot.routes,sizeof(routes)))return PRO121_EFI_CHANGED;
     }
+#endif
+#ifdef PRO121_VTD_PAIR
+    if ((result==PRO121_EFI_READY || result==PRO121_EFI_CONSISTENT) &&
+        !pro121_pair_bind(&captured.vtd,x,begin)) return PRO121_EFI_BINDING;
 #endif
     return result;
 }

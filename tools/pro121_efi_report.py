@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False):
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False, vtd=False):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -35,6 +35,10 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
 
     mode = 'synthetic' if synthetic else 'observe'
     option = 'srvros.pro121-park=once ' if park else ''
+    if vtd:
+        if park or wake or peer or residency:
+            raise ValueError('incompatible VT-d profile')
+        option = 'srvros.pro121-vtd=compare '
     if wake:
         if not park or peer or residency:
             raise ValueError('invalid wake profile')
@@ -78,9 +82,39 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
             raise ValueError('inconsistent fingerprints')
     if sum(line.startswith('pro121-efi') for line in lines) != 3 + bool(start) + surveyed:
         raise ValueError('unexpected observation records')
+    if vtd:
+        if matched and not wake:
+            raise ValueError("missing paired wake survey")
+        check_vtd(snapshots['boot.log'].decode().splitlines(), lines, matched, synthetic, start, exit_time)
     if park:
         check_park(snapshots['boot.log'].decode().splitlines(), lines, matched, synthetic)
     return STATUS[status]
+
+
+def check_vtd(first, lines, matched, synthetic, start, exit_time):
+    rows = [line for line in lines if line.startswith('pro121-vtd')]
+    if rows != [line for line in first if line.startswith('pro121-vtd')]:
+        raise ValueError('late VT-d observation')
+    if not matched and rows == ['pro121-vtd: no verified EFI observation, grants=0']:
+        return
+    if not matched or len(rows) != 2 or rows[0] != (
+            f'pro121-vtd: v=1 synthetic={int(synthetic)} efi=0x00000000c3000000 '
+            'kernel=0x0000000041000000 stable=1 pointers_equal=1 expected=1 grants=0'):
+        raise ValueError('inconsistent VT-d observation')
+    times = re.fullmatch(r'pro121-vtd-time: start=(\d+) measured=(\d+) exit=(\d+) sampled=(\d+)', rows[1])
+    if not times:
+        raise ValueError('missing VT-d times')
+    a, b, c, d = map(int, times.groups())
+    if not (a == start and c == exit_time and 0 < a < b < c < d < 2**64 and d-a <= 2**38):
+        raise ValueError('wrong boot or observation order')
+    if not synthetic:
+        required = [f'bcm43602-dma: sample={i} gsts=0x0000000041000000 translation=0 root_present=1'
+                    for i in range(2)]
+        required += ['bcm43602-dma: unmapped=1',
+                     'bcm43602-dma: observed=1 fenced=1 domain_verified=0 live_allowed=0']
+        if [s for s in first if s.startswith(('bcm43602-dma: sample=', 'bcm43602-dma: unmapped=',
+                                              'bcm43602-dma: observed='))] != required:
+            raise ValueError('VT-d inventory mismatch')
 
 
 def check_park(first, lines, matched, synthetic):
@@ -117,9 +151,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('session', type=Path)
     parser.add_argument('release')
+    parser.add_argument('--vtd', action='store_true')
     args = parser.parse_args()
     try:
-        result = verify(args.session.name, {n: (args.session/n).read_bytes() for n in FILES}, args.release)
+        result = verify(args.session.name, {n: (args.session/n).read_bytes() for n in FILES}, args.release, vtd=args.vtd)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f'{args.session.name} release={args.release} status={result} grants=0')

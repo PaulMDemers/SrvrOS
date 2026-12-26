@@ -118,7 +118,7 @@ fn Reader(comptime Source: type) type {
     };
 }
 
-fn measure(bs: *Bs, comptime Source: type, pages: *align(4096) ram.Pages, step: *[]const u8) !sampler.Result {
+fn measure(bs: *Bs, comptime Source: type, pages: *align(4096) ram.Pages, step: *[]const u8) !sampler.Sample {
     const platform = try admit(bs, Source, step);
     const id = try Source.identify(bs, step, @intFromPtr(pages));
     var reader = Reader(Source){ .bs = bs, .step = step, .pages = pages, .id = id };
@@ -131,10 +131,18 @@ fn measure(bs: *Bs, comptime Source: type, pages: *align(4096) ram.Pages, step: 
     if (!std.meta.eql(platform, try admit(bs, Source, step))) return error.PlatformChanged;
     _ = try reader.verify();
     try ram.check(pages, snapshot.gsts);
-    return sampler.Result.redact(snapshot);
+    return snapshot;
 }
 
 pub fn run(bs: *Bs, comptime Source: type, step: *[]const u8) !sampler.Result {
+    return sampler.Result.redact(try capture(bs, Source, step));
+}
+
+pub fn nativeSample(bs: *Bs, step: *[]const u8) !sampler.Sample {
+    return capture(bs, Native, step);
+}
+
+pub fn capture(bs: *Bs, comptime Source: type, step: *[]const u8) !sampler.Sample {
     step.* = "legacy RAM allocation";
     const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(0x7ffff000) }, .loader_data, 2);
     const result = measure(bs, Source, @ptrCast(pages.ptr), step);

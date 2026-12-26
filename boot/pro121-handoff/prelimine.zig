@@ -149,7 +149,7 @@ fn pair(io: anytype, comptime offset: u32) !u64 {
     return (@as(u64, high) << 32) | low;
 }
 
-const Sample = struct { gsts: u32, version: u32, cap: u64, ecap: u64, root: u64, irta: u64 };
+pub const Sample = struct { gsts: u32, version: u32, cap: u64, ecap: u64, root: u64, irta: u64 };
 fn sample(io: anytype, comptime emulated: bool) !Sample {
     const status = try io.word(28);
     const version = try io.word(0);

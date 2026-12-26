@@ -7,6 +7,9 @@
 #ifdef PRO121_PARKED_POWER
 #include "pro121_cpu.h"
 #endif
+#ifdef PRO121_VTD_PAIR
+#include "pro121_efi_pair.h"
+#endif
 #include <srvros/arch.h>
 #include <srvros/block.h>
 #include <srvros/console.h>
@@ -62,6 +65,10 @@ bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
         r->opened!=r->closed || (unsigned)r->result>=PRO121_EFI_READY ||
         (r->surveyed && r->opened!=(r->expected->synthetic ? 0u : windows)) ||
         (r->result==PRO121_EFI_CONSISTENT && (!r->surveyed || r->expected->release!=r->release)) || !safe(false)) return false;
+#ifdef PRO121_VTD_PAIR
+    if (r->result==PRO121_EFI_CONSISTENT && !pro121_pair_ready()) return false;
+    pro121_pair_print();
+#endif
     report(r);
 #ifdef PRO121_EFI_AGENTS
     if(r->result==PRO121_EFI_CONSISTENT)pro121_print_agents();
