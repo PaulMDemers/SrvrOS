@@ -9109,3 +9109,13 @@ Next qualify a read-only identity check for the PCI provider and
 its policy interface. Keep all native grants closed. No table reads,
 GPU reset or retirement, VT-d changes or storage interruption.
 Preserve USB timing and the Wi-Fi fence.
+
+### PCI firmware policy observation scope · 2026-12-26
+
+From `f453e1d0b`, main inspected at `7bc67a9c2`. Prepare a separate
+attended pre-Limine EFI profile under `boot/pro121-handoff`. Correlate
+the SSD's PCI I/O dispatch with the PCI image and installed protocol,
+then check the policy provider and its exit selector twice. No calls
+through either new interface, no table reads or changes, no storage
+operations or grants. Verify refusal and photo hold in disposable
+Q35 before offering a one-shot launch. Preserve Home and recovery.
