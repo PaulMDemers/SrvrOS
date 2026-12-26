@@ -321,10 +321,16 @@ void desk_pixels_free(uint32_t *p,uint32_t w,uint32_t h) {
 struct desk_packet desk_packet_new(uint32_t type) {
     return (struct desk_packet){.window=DESK_DEFAULT_WINDOW,.type=type,.version=DESK_PROTOCOL_VERSION,.size=sizeof(struct desk_packet)};
 }
+static unsigned view_count;
+static struct desk_output_view delivered_view;
 int desk_send(uint64_t target,const struct desk_packet *p) {
     assert(target==42);
     if (queue_full || !send_allow) return -1;
     if(send_allow>0) send_allow--;
+    if(p->type==DESK_OUTPUT_VIEW) {
+        memcpy(&delivered_view,p->text,sizeof(delivered_view));
+        view_count++;
+    }
     assert(sends<128);sent_windows[sends]=p->window;sent_serials[sends]=p->serial;sent_values[sends]=p->value;sent[sends++]=p->type; return 0;
 }
 int gui_surface_copy(uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint32_t *p,uint64_t stride) {
@@ -733,6 +739,22 @@ static void clipboard_client_retirement(void) {
     assert(s.clients[0].clipboard.reading && !s.clients[0].clipboard.offset);
     forget(&s,0);assert(!s.clients[0].clipboard.reading && !s.clients[0].clipboard.pid);
     queue_full=0;sends=0;memset(&clipboard,0,sizeof(clipboard));
+}
+static void output_view_tests(void) {
+    struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
+    alive=1;queue_full=0;send_allow=-1;sends=0;
+    desk_damage_init(&s.damage,1280,800);
+    struct desk_packet q=desk_packet_new(DESK_OPEN);
+    q.value=DESK_OPEN_CONNECTION|DESK_OPEN_OUTPUT_VIEW;q.width=400;q.height=280;
+    incoming(&s,42,&q);service(&s);
+    assert(view_count==1 && delivered_view.x==33 && delivered_view.y==108);
+    assert(delivered_view.width==400 && delivered_view.height==280 && delivered_view.canvas_width==1280);
+    service(&s);assert(view_count==1);
+    queue_full=1;s.scene.windows[0].frame.x=350;service(&s);
+    assert(view_count==1);
+    queue_full=0;s.scene.windows[0].frame.x=700;service(&s);
+    assert(view_count==2 && delivered_view.x==701 && s.clients[0].generation==1);
+    forget(&s,0);
 }
 static void connection_lifetime(void) {
     struct session s={.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
@@ -1941,6 +1963,7 @@ int main(int argc,char **argv) {
     retired_cache_reuse();
     clipboard_client_retirement();
     delayed_control_delivery();
+    output_view_tests();
     connection_lifetime();
     shutdown_dialog_lifetime();
     supervised_shutdown_policy();

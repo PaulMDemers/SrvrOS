@@ -22,6 +22,15 @@ receives/configures the new canvas. A successful `DESK_CONFIGURE` event means th
 canvas and surface exist. A refused open produces a closed record that can be
 disposed; it does not close sibling windows.
 
+A managed window can set `DESK_OPEN_OUTPUT_VIEW` in its queued open request
+before the first poll. The server sends `DESK_OUTPUT_VIEW` with a
+`desk_output_view` in the packet text. This describes only that window's
+content bounds and the canvas size in logical pixels. A move can update
+the bounds without changing the surface generation. Under queue pressure
+the server retries the latest position. Other windows receive no extra
+traffic. This optional extension needs a matching kernel, desktop and
+client library.
+
 Window IDs increase for the process lifetime, including refused requests. A new
 window never reuses an old ID, even if its application record or compositor slot
 is reused. Kernel-authenticated PID and window ID form the routing identity.

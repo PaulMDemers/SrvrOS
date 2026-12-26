@@ -9975,7 +9975,7 @@ test-vmm-kernel-alias: build/tests/vmm-kernel-alias$(HOST_EXE)
 	$<
 build/tests/vmm-kernel-alias$(HOST_EXE): tools/test_vmm_kernel_alias.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 # Optional timings only; functional assertions still use the actual walker.
 .PHONY: bench-vmm-diagnostic-range
@@ -10226,6 +10226,25 @@ test-intel-bdw-edp: build/tests/intel-bdw-edp$(HOST_EXE)
 	$<
 	@for mode in $(BDW_EDP_TAKEOVER_CASES); do $< "$$mode" || exit; done
 test-core: test-intel-bdw-edp
+
+# Exercise the external AUX provider with a register fixture only.
+BDW_DP_SOURCES := tools/test_intel_bdw_dp.c tools/test_intel_bdw_dp_provider.c \
+    kernel/diagnostics/intel_bdw_dp.c kernel/diagnostics/intel_bdw_dp_provider.c kernel/diagnostics/intel_bdw_dp_window.c \
+    kernel/src/display_access.c kernel/src/drivers/intel_display_capture.c
+BDW_DP_HEADER := kernel/diagnostics/intel_bdw_dp.h kernel/diagnostics/intel_bdw_dp_provider.h kernel/diagnostics/intel_bdw_dp_link.inc
+BDW_DP_GUEST_OBJECTS := $(addprefix $(SCANOUT_GUEST_DIR)/,$(BDW_DP_SOURCES:.c=.o))
+$(BDW_DP_GUEST_OBJECTS): $(BDW_DP_HEADER)
+build/tests/intel-bdw-dp$(HOST_EXE): $(BDW_DP_SOURCES) $(BDW_DP_HEADER) $(KERNEL_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(BDW_DP_SOURCES) -o $@
+$(SCANOUT_GUEST_DIR)/bdwdp: $(BDW_DP_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(BDW_DP_GUEST_OBJECTS) $(USER_LIB_A) -o $@
+.PHONY: test-intel-bdw-dp smoke-intel-bdw-dp
+test-intel-bdw-dp: build/tests/intel-bdw-dp$(HOST_EXE)
+	$<
+test-core: test-intel-bdw-dp
+smoke-intel-bdw-dp: $(SCANOUT_GUEST_DIR)/bdwdp $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
+	$(PYTHON) tools/scanout_owned_page_smoke.py --qemu $(QEMU) --external-dp
 
 $(SCANOUT_GUEST_DIR)/edptakeover: $(BDW_EDP_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(BDW_EDP_GUEST_OBJECTS) $(USER_LIB_A) -o $@

@@ -52,6 +52,59 @@ def air71_layout(rows):
     return dict(planes=planes, edid_timing_matches=timings, backing_proven=False)
 
 
+def hotplug_result(text):
+    """Check the compressed level trace and replay independent port debounce."""
+    headers = [line for line in text.splitlines() if line.startswith('intel-hpd: v=')]
+    levels = [line for line in text.splitlines() if line.startswith('intel-hpd-level:')]
+    header = re.fullmatch(r'intel-hpd: v=1 status=([a-z-]+) samples=([0-9]{1,3}) retained=([01])',
+                          headers[0]) if len(headers) == 1 else None
+    if not header or header[1] not in STATUSES or int(header[2]) > 101:
+        raise ValueError('invalid hotplug receipt')
+    status, samples, retained = header[1], int(header[2]), int(header[3])
+    if retained != (status == 'mapping-retained'):
+        raise ValueError('inconsistent hotplug mapping retirement')
+    if status != 'observed':
+        if levels:
+            raise ValueError('failed hotplug watch published levels')
+        return dict(status=status, samples=samples, retained=retained)
+    if samples != 101:
+        raise ValueError('incomplete hotplug watch')
+    rows = {}
+    previous = elapsed = 0
+    for line in levels:
+        match = re.fullmatch(r'intel-hpd-level: sample=([0-9]{1,3}) us=([0-9]{1,8}) '
+                             r'raw=([0-7]) known=([0-7]) high=([0-7]) changed=([0-7])', line)
+        if not match:
+            raise ValueError('invalid hotplug level')
+        n, at, raw, known, high, changed = map(int, match.groups())
+        gap = n - previous
+        if (n >= samples or at > 11000000 or (rows and gap <= 0) or
+                not 100000 * gap <= at - elapsed <= 150000 * gap):
+            raise ValueError('invalid hotplug interval')
+        rows[n] = at, raw, known, high, changed
+        previous, elapsed = n, at
+    if 0 not in rows or 100 not in rows:
+        raise ValueError('missing hotplug endpoints')
+    history, events = [], []
+    known = high = raw = 0
+    for n in range(samples):
+        if n in rows:
+            raw = rows[n][1]
+        history.append(raw)
+        stable = 0 if n < 2 else 7 & ~(raw ^ history[-2]) & ~(raw ^ history[-3])
+        changed = known & stable & (high ^ raw)
+        if (changed or stable & ~known) and n not in rows:
+            raise ValueError('missing hotplug transition')
+        known |= stable
+        high = high & ~stable | raw & stable
+        if n in rows and rows[n][2:] != (known, high, changed):
+            raise ValueError('inconsistent hotplug debounce')
+        for bit, port in enumerate('BCD'):
+            if changed & (1 << bit):
+                events.append(dict(port=port, high=bool(high & (1 << bit)), us=rows[n][0]))
+    return dict(status=status, samples=samples, retained=retained, known=known, high=high, events=events)
+
+
 def capture_result(text, *, pro121=False):
     rows = {key: [] for key in SCHEMAS}
     for line in text.splitlines():
@@ -98,6 +151,7 @@ def capture_result(text, *, pro121=False):
     relation = rows['relation'][0]
     if relation['ggtt_backing'] != 'unproven' or relation['active_planes'] > 7 or relation['linear_relation'] & ~relation['active_planes']:
         raise ValueError('invalid Intel surface relation')
+    hotplug = False
     observed = summary['status'] == 'observed'
     if observed:
         if summary['maps'] != 9 or summary['retained']:
@@ -115,6 +169,12 @@ def capture_result(text, *, pro121=False):
             if len(options) != 1:
                 raise ValueError('Air7,1 requires one diagnostic command')
             option = options.pop()
+            hotplug = bool(re.fullmatch(
+                r'srvros\.storage=ram srvros\.workspace-volume=[0-9a-f]{8} '
+                r'srvros\.desktop-release=[0-9a-f]{16} srvros\.capture=intel-display '
+                r'srvros\.intel-hpd=read-only srvros\.capture-failure=reboot', option))
+            if hotplug:
+                option = option.replace('srvros.intel-hpd=read-only ', '')
             if option.endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-wpulse-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hreset-v1',
@@ -274,6 +334,10 @@ def capture_result(text, *, pro121=False):
         result['inherited_layout']=pro121_layout(rows)
     if observed and subsystem == 0x011a106b:
         result['air71_layout'] = air71_layout(rows)
+    if hotplug:
+        result['hotplug'] = hotplug_result(text)
+    elif any(line.startswith(('intel-hpd: v=', 'intel-hpd-level:')) for line in text.splitlines()):
+        raise ValueError('unexpected hotplug observation')
     return result
 
 

@@ -11,16 +11,19 @@
 
 static long clock_us;
 static int count;
+static struct gfx_info live;
 static uint32_t added, removed, additions, removals;
 
 long srv_monotonic_us(void) { return clock_us; }
 int gfx_info(struct gfx_info *info) {
+    if (live.width) { *info = live; return 0; }
     *info = (struct gfx_info){.width = 2881, .height = 1801, .scale_num = 2, .scale_den = 1};
     return 0;
 }
 
-int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale) {
-    assert(framebuffer_output(layout, scale) == 1);
+int desktop_outputs(struct monitor layout[MAX_OUTPUTS], uint32_t scale,
+                    const struct desk_output_view *view) {
+    assert(framebuffer_outputs(layout, scale, view) == 1);
     assert(layout[0].width == 1441 && layout[0].height == 901);
     layout[1] = layout[0]; /* count == 2 simulates a duplicate connector ID */
     return count;
@@ -49,7 +52,33 @@ static void requests(struct wl_display *server, struct wl_display *client) {
     wl_display_flush_clients(server);
 }
 
+static void native_geometry(void) {
+    struct monitor m[MAX_OUTPUTS];
+    struct desk_output_view view = {0};
+    live = (struct gfx_info){.width=1600, .height=1200, .flags=GFX_FLAG_LIVE_OUTPUTS};
+    live.layout.outputs[0] = (struct srv_display_rect){0,0,800,800};
+    live.layout.outputs[15] = (struct srv_display_rect){800,400,800,800};
+    assert(framebuffer_outputs(m, 2, &view) == 2);
+    assert(m[0].id == 1 && m[1].id == 16 && m[1].x == 400 && m[1].y == 200);
+    assert(!m[0].intersects && !m[1].intersects);
+    view = (struct desk_output_view){100,300,400,300,1000,750};
+    assert(framebuffer_outputs(m, 2, &view) == 2 && m[0].intersects && !m[1].intersects);
+    assert(m[0].width == 500 && m[1].x == 500 && m[1].y == 250);
+    view.x++;
+    assert(framebuffer_outputs(m, 2, &view) == 2 && m[0].intersects && m[1].intersects);
+    view.x = 500;
+    assert(framebuffer_outputs(m, 2, &view) == 2 && !m[0].intersects && m[1].intersects);
+    view.y = -50;
+    assert(framebuffer_outputs(m, 2, &view) == 2 && !m[0].intersects && !m[1].intersects);
+    live.layout.outputs[15].x = UINT32_MAX;
+    assert(framebuffer_outputs(m, 2, &view) == -1);
+    live.layout = (struct srv_display_layout){0};
+    assert(framebuffer_outputs(m, 2, &view) == 1 && m[0].width == 1000 && m[0].intersects);
+    live = (struct gfx_info){0};
+}
+
 int main(void) {
+    native_geometry();
     int pair[2];
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
     struct wl_display *server = wl_display_create();

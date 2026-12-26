@@ -1,0 +1,184 @@
+// A small raster Qt editor for the private Wayland session.
+#include "platform.h"
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
+#include <QtGui/QCloseEvent>
+#include <QtGui/QTextDocument>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QInputDialog>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QMainWindow>
+#include <QtWidgets/QMenuBar>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QStatusBar>
+
+class Editor final : public QMainWindow {
+    static constexpr int maxBytes = 1024 * 1024;
+    QPlainTextEdit *text = new QPlainTextEdit(this);
+    QLabel *position = new QLabel(this);
+    QString path, search;
+    bool crlf = false, bom = false;
+
+    void updateTitle()
+    {
+        QString name = path.isEmpty() ? tr("Untitled") : QFileInfo(path).fileName();
+        setWindowTitle((text->document()->isModified() ? QStringLiteral("*") : QString()) +
+                       name + tr(" — Text Editor"));
+    }
+
+    void updatePosition()
+    {
+        auto cursor = text->textCursor();
+        position->setText(tr("Ln %1   Col %2    UTF-8   ").arg(cursor.blockNumber() + 1)
+                          .arg(cursor.positionInBlock() + 1));
+    }
+
+    QString askPath(bool saveAs)
+    {
+        bool accepted = false;
+        QString name = QInputDialog::getText(this, saveAs ? tr("Save As") : tr("Open"),
+            tr("File path"), QLineEdit::Normal, path, &accepted);
+        text->setFocus();
+        return accepted ? name : QString();
+    }
+
+    bool save(bool saveAs = false)
+    {
+        QString name = saveAs || path.isEmpty() ? askPath(true) : path;
+        if (name.isEmpty()) return false;
+        name = QFileInfo(name).absoluteFilePath();
+        if (name != path && QFileInfo::exists(name) &&
+            QMessageBox::question(this, tr("Replace file?"), tr("Replace the existing file?"),
+                                  QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes) return false;
+
+        QByteArray data = text->toPlainText().toUtf8();
+        if (crlf) data.replace("\n", "\r\n");
+        if (bom) data.prepend("\xef\xbb\xbf");
+        if (data.size() > maxBytes || data.contains('\0')) {
+            QMessageBox::warning(this, tr("Cannot save"), tr("Use plain text up to 1 MiB without NUL bytes."));
+            return false;
+        }
+        QSaveFile file(name);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+            QMessageBox::warning(this, tr("Cannot save"), file.errorString());
+            return false;
+        }
+        path = name;
+        text->document()->setModified(false);
+        updateTitle();
+        statusBar()->showMessage(tr("Saved"), 2500);
+        return true;
+    }
+
+    bool mayReplace()
+    {
+        if (!text->document()->isModified()) return true;
+        auto choice = QMessageBox::warning(this, tr("Unsaved changes"), tr("Save your changes?"),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+        return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save());
+    }
+
+    void load(bool fresh)
+    {
+        if (!mayReplace()) return;
+        QString name;
+        QByteArray data;
+        if (!fresh) {
+            name = askPath(false);
+            if (name.isEmpty()) return;
+            name = QFileInfo(name).absoluteFilePath();
+            QFile file(name);
+            if (!QFileInfo(name).isFile() || !file.open(QIODevice::ReadOnly)) {
+                QMessageBox::warning(this, tr("Cannot open"), tr("Choose a readable file."));
+                return;
+            }
+            data = file.read(maxBytes + 1);
+            if (file.error() != QFileDevice::NoError || data.size() > maxBytes ||
+                data.contains('\0') || !data.isValidUtf8()) {
+                QMessageBox::warning(this, tr("Cannot open"), tr("Choose a UTF-8 text file up to 1 MiB."));
+                return;
+            }
+        }
+        path = name;
+        bom = data.startsWith("\xef\xbb\xbf");
+        crlf = data.contains("\r\n");
+        text->setPlainText(QString::fromUtf8(data));
+        text->document()->setModified(false);
+        updateTitle();
+        text->setFocus();
+    }
+
+    void find(bool prompt)
+    {
+        if (prompt || search.isEmpty()) {
+            bool ok = false;
+            QString query = QInputDialog::getText(this, tr("Find"), tr("Find text"),
+                                                  QLineEdit::Normal, search, &ok);
+            text->setFocus();
+            if (!ok || query.isEmpty()) return;
+            search = query;
+        }
+        if (text->find(search)) return;
+        auto match = text->document()->find(search);
+        if (!match.isNull()) text->setTextCursor(match);
+        else statusBar()->showMessage(tr("No matches"), 3000);
+    }
+
+    void closeEvent(QCloseEvent *event) override
+    {
+        if (mayReplace()) event->accept();
+        else event->ignore();
+    }
+
+public:
+    Editor()
+    {
+        resize(640, 420);
+        setCentralWidget(text);
+        text->setPlaceholderText(tr("Start typing or open a text file…"));
+        text->document()->setDocumentMargin(12);
+        text->document()->setModified(false);
+        QFont mono(QStringLiteral("DejaVu Sans Mono"));
+        mono.setPixelSize(16);
+        text->setFont(mono);
+        text->setTabStopDistance(text->fontMetrics().horizontalAdvance(' ') * 4);
+        statusBar()->setSizeGripEnabled(false);
+        statusBar()->addPermanentWidget(position);
+        connect(text, &QPlainTextEdit::cursorPositionChanged, this, &Editor::updatePosition);
+        connect(text, &QPlainTextEdit::modificationChanged, this, &Editor::updateTitle);
+        auto *file = menuBar()->addMenu(tr("&File"));
+        file->addAction(tr("&New"), QKeySequence::New, this, [this] { load(true); });
+        file->addAction(tr("&Open…"), QKeySequence::Open, this, [this] { load(false); });
+        file->addAction(tr("&Save"), QKeySequence::Save, this, [this] { save(); });
+        file->addAction(tr("Save &As…"), QKeySequence::SaveAs, this, [this] { save(true); });
+        file->addSeparator();
+        file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
+        auto *edit = menuBar()->addMenu(tr("&Edit"));
+        edit->addAction(tr("&Undo"), QKeySequence::Undo, text, &QPlainTextEdit::undo);
+        edit->addAction(tr("&Redo"), QKeySequence::Redo, text, &QPlainTextEdit::redo);
+        edit->addSeparator();
+        edit->addAction(tr("Cu&t"), QKeySequence::Cut, text, &QPlainTextEdit::cut);
+        edit->addAction(tr("&Copy"), QKeySequence::Copy, text, &QPlainTextEdit::copy);
+        edit->addAction(tr("&Paste"), QKeySequence::Paste, text, &QPlainTextEdit::paste);
+        edit->addAction(tr("Select &All"), QKeySequence::SelectAll, text, &QPlainTextEdit::selectAll);
+        edit->addSeparator();
+        edit->addAction(tr("&Find…"), QKeySequence::Find, this, [this] { find(true); });
+        edit->addAction(tr("Find &Next"), QKeySequence::FindNext, this, [this] { find(false); });
+        updatePosition();
+        updateTitle();
+        text->setFocus();
+    }
+};
+
+int main(int argc, char **argv)
+{
+    if (!prepareWayland()) return 1;
+    QApplication app(argc, argv);
+    Editor window;
+    window.show();
+    return app.exec();
+}

@@ -3,7 +3,66 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Wayland and Qt applications
+
+2026-12-26. Rechecked the Wayland and Qt editor changes on OS base
+`1be3c6092` with ports `33223e4` (identical tree at merge `a319b10`),
+SrvrApps `4ffe2abfd` and SrvrUI `7ddcbd3e6`. Rebuilt the kernel and
+C sysroot and reused the static Qt clients built on `df3c86d9c`. Linux Qt passed the clipboard socket and size tests,
+wheel and popup pixel checks, modal dialogs, file editing and close
+cancellation. Q35 passed `wayland_smoke.py --qt --editor --extend` with
+the rebuilt kernel, including VirtIO hotplug, Weston and Hello Qt.
+The native editor copied and pasted via deskd across a focus change,
+opened Find, Save As and Open as modal windows, replaced and reopened
+a file, and retired all four windows. The test verified the exact bytes
+on the disposable disk. Preview under `build/wayland/editor-preview/`.
+No physical boot or DisplayPort trial.
+
 ## Native display outputs
+
+2026-12-25. OS baseline `df6c2c44d`, ports `d2be59c1`. Host and Q35
+[external link trials](../display-presentation.md#broadwell-external-link-trial)
+passed with simulated DDI B and C on a pre-staged pipe B. Both ordered
+register I/O and synthetic pages exercised four lanes at 1.62 Gbit/s,
+a drive adjustment, 1920×1080 scanout checks and dark-source retirement.
+All 18 source write positions were tested for uncertain completion.
+Host ASan, UBSan, freestanding compilation and VMM alias tests passed.
+Both physical DP outputs remained disconnected. Next correlate a cable
+cycle, qualify the owner, pinned mappings, PHY and inactive pipe image,
+then rehearse recovery before any physical trial. No live register access,
+native boot or media changes.
+
+2026-12-25. OS baseline `dfe22e520`, ports `d2be59c1`. The
+[external AUX provider](../display-presentation.md#broadwell-external-aux-provider)
+completed simulated B/C discovery on the host and in Q35. Both ordered
+register callbacks and aligned test pages returned the two-block EDID.
+Host ASan, UBSan and a freestanding compile passed. Read faults and
+uncertain writes were injected at every step of the successful transfer.
+Lost ownership, unplug and clock stalls after launch kept exclusion pinned.
+Ubuntu still reported both DP and HDMI pairs disconnected. Next correlate
+one cable cycle with a specific HPD pin, then qualify the native grant,
+raw clock, UC mappings and recovery. No live AUX, panel or source writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `6c34c8236`, ports `d2be59c1`. Ubuntu reported
+DP-1 on AUX B and DP-2 on AUX C. Both external DP and both HDMI connectors
+were disconnected. The [external DisplayPort model](../display-presentation.md#external-displayport-diagnostic-model)
+decoded the internal panel's 128-byte EDID as 1366×768, 72 MHz with totals
+1500×800. Host and Q35 fixtures passed simulated one-, two- and four-lane
+training, scanout checks, unplug and rollback. Host ASan and UBSan passed.
+Next correlate a physical cable cycle with the HPD signal and AUX channel
+before qualifying an external hardware provider. No native display writes,
+physical trial or boot media changes.
+
+2026-12-25. OS baseline `556ac562c`, ports `d2be59c1`. Q35 ran the
+Wayland demo across two virtual displays. It entered both during a drag,
+left the first, then left the second before registry removal. The second
+display returned as `SRV-2`. Native Qt Widgets input and close passed.
+The [read-only hotplug diagnostic](../display-presentation.md#external-hotplug-signal-diagnostic)
+is host tested only. Simulated B transitions survived noise on C, and
+failed reads and uncertain cleanup emitted no levels. Next verify port
+wiring and a cable cycle in an attended observation with recovery
+confirmed. No physical trial, hardware writes or boot media changes.
 
 2026-12-25. OS baseline `471eb6ec4`, ports `d2be59c1`. A disposable Q35
 guest with the [extended layout](../display-presentation.md#multiple-virtio-outputs)

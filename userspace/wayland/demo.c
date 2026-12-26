@@ -270,10 +270,71 @@ static void seat_name(void *d, struct wl_seat *seat, const char *name) {
     named_seat = 1;
 }
 
+/* Exercise the protocol as an ordinary client. Output names survive
+ * reconnect even when the registry assigns a different global number. */
+struct screen {
+    struct wl_output *output;
+    uint32_t global;
+    int x, y, width, height;
+    char name[24];
+};
+static struct screen screens[16];
+
+static void screen_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
+                            int32_t pw, int32_t ph, int32_t subpixel, const char *make,
+                            const char *model, int32_t transform) {
+    struct screen *s = data;
+    s->x = x;
+    s->y = y;
+}
+
+static void screen_mode(void *data, struct wl_output *o, uint32_t flags,
+                        int32_t width, int32_t height, int32_t refresh) {
+    struct screen *s = data;
+    if (flags & WL_OUTPUT_MODE_CURRENT) {
+        s->width = width;
+        s->height = height;
+    }
+}
+
+static void screen_name(void *data, struct wl_output *o, const char *name) {
+    struct screen *s = data;
+    snprintf(s->name, sizeof(s->name), "%s", name);
+}
+
+static void screen_done(void *data, struct wl_output *o) {
+    struct screen *s = data;
+    fprintf(stderr, "wldemo: output %s at %d,%d %dx%d\n", s->name, s->x, s->y, s->width, s->height);
+}
+
+static void screen_scale(void *d, struct wl_output *o, int32_t scale) {}
+static void screen_description(void *d, struct wl_output *o, const char *text) {}
+static void screen_enter(void *d, struct wl_surface *w, struct wl_output *o) {
+    struct screen *s = wl_output_get_user_data(o);
+    fprintf(stderr, "wldemo: entered %s\n", s->name);
+}
+static void screen_leave(void *d, struct wl_surface *w, struct wl_output *o) {
+    struct screen *s = wl_output_get_user_data(o);
+    fprintf(stderr, "wldemo: left %s\n", s->name);
+}
+
 static void global(void *d, struct wl_registry *r, uint32_t id, const char *name, uint32_t version) {
     static const struct wl_seat_listener seats = {.capabilities = capabilities, .name = seat_name};
     static const struct xdg_wm_base_listener shell = {.ping = ping};
-    if (!strcmp(name, "wl_compositor"))
+    if (!strcmp(name, "wl_output") && version >= 4) {
+        static const struct wl_output_listener monitor = {
+            .geometry = screen_geometry, .mode = screen_mode, .name = screen_name,
+            .scale = screen_scale, .description = screen_description, .done = screen_done
+        };
+        for (unsigned i = 0; i < sizeof(screens)/sizeof(*screens); i++) {
+            struct screen *s = &screens[i];
+            if (s->output) continue;
+            s->global = id;
+            s->output = wl_registry_bind(r, id, &wl_output_interface, 4);
+            if (!s->output || wl_output_add_listener(s->output, &monitor, s)) fail("output bind");
+            break;
+        }
+    } else if (!strcmp(name, "wl_compositor"))
         compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
     else if (!strcmp(name, "wl_shm"))
         shm = wl_registry_bind(r, id, &wl_shm_interface, 1);
@@ -289,7 +350,15 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *name
     }
 }
 
-static void removed(void *d, struct wl_registry *r, uint32_t name) {}
+static void removed(void *d, struct wl_registry *r, uint32_t name) {
+    for (unsigned i = 0; i < sizeof(screens)/sizeof(*screens); i++) {
+        struct screen *s = &screens[i];
+        if (!s->output || s->global != name) continue;
+        fprintf(stderr, "wldemo: removed %s\n", s->name);
+        wl_output_release(s->output);
+        *s = (struct screen){0};
+    }
+}
 
 int main(void) {
     static const struct wl_registry_listener globals = {.global = global, .global_remove = removed};
@@ -302,6 +371,8 @@ int main(void) {
     wl_registry_add_listener(registry, &globals, NULL);
     if (wl_display_roundtrip(display) < 0 || !wm || !compositor || !shm || !cursor_manager) fail("registry");
     surface = wl_compositor_create_surface(compositor);
+    static const struct wl_surface_listener membership = {.enter = screen_enter, .leave = screen_leave};
+    wl_surface_add_listener(surface, &membership, NULL);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm, surface);
     xdg_surface_add_listener(xdg, &surface_events, NULL);
     top = xdg_surface_get_toplevel(xdg);

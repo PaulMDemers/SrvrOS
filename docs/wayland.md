@@ -1,11 +1,11 @@
 # Running Wayland clients on the native desktop
 
-This experimental bridge runs a single software-rendered xdg-shell window
-inside an ordinary SrvrOS application bundle. The normal desktop and ISO
+This experimental bridge runs one software-rendered Wayland client per
+SrvrOS application bundle. Each client can create multiple xdg-shell windows. The normal desktop and ISO
 build have no new dependencies. The bridge is a development target for
-trusted clients. The C demo, Weston and a static Qt Widgets application
-run in QEMU. A Linux host test exercises the same Qt sample against a
-test desktop. A separate QtCore test runs without opening a window.
+trusted clients. The guest tests cover the C demo, Weston and static
+Qt Widgets applications. The Linux host runs the Qt applications against
+a test desktop. A separate QtCore test runs without opening a window.
 
 ## Build and test
 
@@ -87,23 +87,44 @@ endpoint is registered once with libwayland-server. Bundled clients also
 receive `SRVROS_BUNDLE_ROOT` to locate their resources. No desktop admission
 rules change. There is no system listener or general peer authentication.
 
-[bridge.c](../userspace/wayland/bridge.c) translates a single xdg_toplevel,
-configure acknowledgements, title, pointer motion and primary button,
-keyboard focus and input, frame callbacks and close requests. It uses a 10 ms event loop timeout since
+[bridge.c](../userspace/wayland/bridge.c) maps each xdg_toplevel to a
+native window. A top-level with a parent becomes a native modal dialog,
+with one child allowed per parent and one level of nesting. Native opens
+are serialized. Each window has its own configure serial, buffer snapshot,
+output membership and frame callback. The bridge routes keyboard and
+pointer events by window. Desktop context actions become right-clicks
+or Menu key events. Both scroll axes use the native logical deltas.
+An unanswered close request is canceled after two seconds so an editor
+can ask whether to save. It uses a 10 ms event loop timeout since
 the native combined GUI wait set cannot watch sockets. The bridge copies
 committed XRGB8888 or premultiplied ARGB8888 rows from a read-only pool
-before returning the buffer to the client. Alpha is flattened against black.
+before returning the buffer to the client. Popups blend over their parent. Top-level alpha is flattened against black.
 The last snapshot is clipped or padded during resize. A frame callback
 indicates native submission. It provides no scanout timestamp. On shutdown
 the bridge drains native releases and the close acknowledgement before
 disposing of the canvas.
 
+### Menus and clipboard
+
+Menus use xdg_positioner and xdg_popup v1. The bridge anchors and clips
+a chain of popups within its native parent. Pointer coordinates follow the
+topmost hit surface, and a button drag keeps its original target. An
+outside press dismisses a grabbed popup and consumes the matching release.
+
+The [data device](../userspace/wayland/clipboard.c) uses the desktop's
+focused-window clipboard protocol. The bridge offers a fresh snapshot on
+focus and requests a copy from the selected source over a pipe. It accepts
+plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
+invalidate old offers, input serials and pending transfers. The desktop
+retains completed copies after the client exits. This is a v1 clipboard
+subset with no drag-and-drop, primary selection, rich text or image paste.
+
 ## Display output
 
 The [output manager](../userspace/wayland/outputs.c) reads a complete
 [desktop snapshot](../userspace/wayland/outputs.h) on startup, on native
-window configuration and every 100 ms while the bridge runs. It tracks up
-to eight monitors by stable ID, with logical origin, size and a flag for
+window configuration, on content movement and every 100 ms while the bridge
+runs. It tracks up to 16 monitors by stable ID, with logical origin, size and a flag for
 whether this window intersects each monitor. An empty snapshot disconnects
 every output. A failed or malformed query after startup keeps the previous
 layout intact.
@@ -119,15 +140,29 @@ removal after leave. It accepts binds in flight for five seconds and keeps
 old resources inert until released. Reconnecting reuses the monitor name
 with a new registry ID.
 
-The native graphics API currently supplies one framebuffer at (0, 0).
-The bridge divides its dimensions by the desktop scale, rounding up.
-It uses the startup hint until the first configuration supplies the session
-scale. The native canvas expands logical pixels, so the Wayland buffer scale
-is 1. Physical measurements and refresh rate are unknown and reported as
-zero. [VirtIO mirror and extended modes](display-presentation.md#multiple-virtio-outputs)
-use one staging image. The bridge currently reports the whole canvas.
-Advertising individual monitors to Wayland still needs
-window positions from the compositor for surface membership.
+In [extended mode](display-presentation.md#multiple-virtio-outputs) the
+bridge projects each connected slot from `gfx_info` into logical desktop
+coordinates. Slot 0 is `SRV-1`, slot 15 is `SRV-16`. Gaps in the slot list
+do not renumber displays. The initial scale comes from the framebuffer
+hint. The compositor then supplies the actual logical canvas and window
+bounds through [desktop view events](desktop-connections.md#admission-and-identity).
+Membership uses the content area, excluding decorations. An edge touching
+a screen without overlapping it does not count. The buffer scale remains
+1 because the desktop expands logical pixels. Physical measurements and
+refresh rate are unknown and reported as zero. Mirrored and single-output
+sessions advertise one logical screen.
+
+To check guest hotplug with the matched kernel, use the existing Wayland
+build and a QEMU installation with the D-Bus backend, `dbus-run-session`
+and `gdbus`. Run
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --extend --kernel build/kernel/srvros.elf
+```
+
+The guest adds a second output, moves the demo across the seam without
+resizing it, then removes and reconnects the output. The client logs
+geometry, surface membership and registry removal to the serial log.
 
 The Q35 guest checks versions 1 and 4 together at 1280×800. The Linux
 Qt fixture adds a second display, moves it to the left, reverses the
@@ -224,8 +259,13 @@ The first command builds the bridge on x86-64 Ubuntu and runs the host's
 Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_qt_desktop.c)
 supplies keyboard, pointer, resize and close events. The test types `qt`,
 clicks **Say hello**, checks the changed title and heading pixels, and
-captures the 640×400 repaint. See `build/review/qt-widgets/` for the three
-frames and wire log. This test uses Linux Qt, libwayland and fonts.
+captures the 640×400 repaint. The editor test compares actual clipboard
+and file bytes, scrolls a multiline document, invokes the context menu,
+uses File → Save, reopens the file and exercises Find and close cancellation.
+The [socket test](../tools/test_wayland_clipboard.c) checks focus loss,
+stale offers, unsupported MIME types, timeouts and the size boundary.
+See `build/review/qt-widgets/` for frames and wire logs. These tests use
+Linux Qt, libwayland and fonts.
 
 The last command generates target headers and compiles the same client
 with the SrvrOS SDK. It stops before linking. The QEMU test exercises
@@ -253,7 +293,7 @@ marker and report status zero for the launched PID. The ISO stays unchanged.
 
 ### Native Qt Widgets window
 
-To build both guest executables in one pass, use `--build widgets` instead
+To build all three guest executables in one pass, use `--build widgets` instead
 of `--build core`. Start with the Wayland and font builds above. The
 target uses static Qt 6.10.2 with FreeType, HarfBuzz, the Wayland platform
 plugin and the xdg-shell plugin.
@@ -261,7 +301,7 @@ plugin and the xdg-shell plugin.
 ```sh
 tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build widgets
 tools/host-env.sh python3 tools/qt_core_smoke.py
-tools/host-env.sh python3 tools/wayland_smoke.py --qt
+tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor
 ```
 
 The optional test places `srvros_hello.elf`, the bridge and the DejaVu
@@ -282,16 +322,30 @@ At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
 Type a name and press Return or click **Say hello**. An empty field
 uses SrvrOS as the name.
 
+### Qt text editor
+
+The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File
+and Edit menus. It supports Ctrl+N/O/S, Save As, undo and redo, cut, copy,
+paste, select all, Ctrl+F and F3. Open and Save As use a typed path.
+Use `/fat/tmp/doc` on the disposable disk. The editor accepts UTF-8 files
+up to 1 MiB without NUL bytes and uses QSaveFile for replacement. Closing,
+opening or starting a new document prompts for unsaved changes.
+
+Use `--editor` to add `QtEditor.app` to the test image. The guest test
+copies two lines, opens Find in a separate native window, returns focus,
+pastes the desktop snapshot and opens a popup menu. It saves through the
+Save As dialog, replaces the file, then reopens it and copies the text.
+It checks the file on disk after shutdown. With the saved preview, launch `run /fat/bin/deskd --bundle /fat/apps/QtEditor.app`.
+
 ## Limits
 
-The tested profile uses a single seat, one surface, one outstanding frame
-callback and one outstanding configure. Only the subset of requests used by
-these clients is supported. Missing request handlers return protocol errors.
+The tested profile uses a single seat, up to twelve surface slots, one
+outstanding frame callback and one outstanding configure per surface.
+Only the subset of requests used by these clients is supported. Missing request handlers return protocol errors.
 Pools use immediately unlinked temporary files on the disposable exFAT
 volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
 This proof does not qualify arbitrary clients, real hardware, sustained
-performance, multiple top-level windows, popups, clipboard
-or accelerated rendering.
+performance, unrestricted popup placement or accelerated rendering.
 
 The C demo and native Qt client use libxkbcommon with the seat's US
 keymap. Other layouts, Compose and input method editors are outside the

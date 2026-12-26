@@ -352,6 +352,7 @@ static void protocol_tests(void) {
     bad=commit; bad.text[0]=1; assert(gui_send(&bad)==-1); /* v1 has no text acknowledgement. */
     bad=packet_message(DESK_OPEN_REPLY,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_CLOSE_ACK,0,0,0);assert(gui_send(&bad)==-1);
+    bad=packet_message(DESK_OUTPUT_VIEW,0,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_DISPLAY_STATE,0,0,0);assert(gui_send(&bad)==-1);
     bad=commit; ((struct desk_packet *)bad.text)->value=3;assert(gui_send(&bad)==-1);
     bad=commit; ((struct desk_packet *)bad.text)->value=2;assert(gui_send(&bad)==-1);
@@ -369,6 +370,8 @@ static void protocol_tests(void) {
     struct gui_message release=packet_message(DESK_RELEASE,2,id,1);
     assert(gui_send(&release)==-1); /* A client cannot forge release. */
     current_pid=1;
+    bad=packet_message(DESK_OUTPUT_VIEW,2,0,0);assert(gui_send(&bad)==0);
+    current_pid=2;assert(gui_recv(&temp)==1);current_pid=1;
     bad=packet_message(DESK_DISPLAY,2,0,0);assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_RELEASE,3,id,1); assert(gui_send(&bad)==-1);
     bad=packet_message(DESK_RELEASE,2,id,2); assert(gui_send(&bad)==-1);

@@ -218,8 +218,9 @@ describes the original two equal columns. The desktop projects rectangles
 to logical coordinates for opening dialogs, snapping, centering and
 maximizing. The pointer stays visible while crossing gaps. Windows follow
 their slot on rearrangement and move to a remaining display on unplug.
-Client minimum sizes still apply on small displays. The menu, dock and
-Wayland output still use one canvas.
+Client minimum sizes still apply on small displays. The menu and dock
+still span the canvas. [Wayland](wayland.md#display-output) advertises
+the individual extended displays.
 
 All outputs share a single desktop lease, queue and device reset. The driver
 checks the total page-rounded budget before allocating backing memory
@@ -260,8 +261,174 @@ in the two existing samples to associate a DDI port, link type, pipe and
 source dimensions. The report requires a successful capture, complete
 mapping cleanup and an active primary plane. It performs no additional
 register accesses. A reported route describes the programmed configuration.
-Cable presence, EDID, hotplug interrupts and external link training remain
-unverified. No new hardware profiles or scanout permissions are enabled.
+### External hotplug signal diagnostic
+
+The Air7,1 has a separate, boot-only diagnostic for the external Broadwell
+hotplug signals. It requires the exact RAM capture recipe below, with eight
+lowercase hexadecimal digits for the volume and sixteen for the release.
+
+```text
+srvros.storage=ram srvros.workspace-volume=<volume> srvros.desktop-release=<release> srvros.capture=intel-display srvros.intel-hpd=read-only srvros.capture-failure=reboot
+```
+
+After a successful inherited display capture with only plane A active and
+all mappings retired, the observer checks the PCI identity and maps one
+read-only page. It samples the [PCH live status register](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2779-L2788)
+at offset [0xc4000](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L2830).
+The [Broadwell external port path](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4659-L4663)
+uses this [live level](https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/i915/display/intel_ddi.c#L4133-L4139)
+for ports B through D. The diagnostic reads no interrupt identity register,
+acknowledges no interrupts and leaves hotplug enables unchanged.
+
+The watch takes 101 samples about 100 ms apart. It stops on timing,
+identity, ownership or mapping failures. Only a successful watch and
+verified cleanup publish level rows. Bits 0, 1 and 2 represent B, C and D.
+Three equal samples establish each baseline or transition independently.
+The [capture parser](../tools/intel_display_capture.py) checks the compressed
+trace and returns the known and high masks and timestamped changes.
+A high signal alone cannot identify the attached monitor. Native signal
+behavior, connector wiring, EDID, interrupt delivery and external link
+training remain unverified. This diagnostic never turns a signal into a
+desktop output.
+
+### External DisplayPort diagnostic model
+
+The [external SST diagnostic](../kernel/diagnostics/intel_bdw_dp.c) has a
+[provider interface](../kernel/diagnostics/intel_bdw_dp.h) and a
+[simulated monitor and source](../tools/test_intel_bdw_dp.c). It runs on
+the host or as a test process in SrvrOS. Ordinary boot, the read-only
+signal watch and the internal panel driver have no path to this model.
+The guest test uses simulated registers and a simulated cable.
+
+1. **Discover.** Pin one unused external route on B or C and identify the
+   connection by an epoch that changes on every cable cycle. Read the
+   receiver capabilities and EDID over AUX. The model handles a 128-byte
+   base block and at most one extension. Each block must pass its checksum.
+   A preferred digital EDID 1.3 or 1.4 progressive detailed timing with
+   separate sync supplies the clock and edges. The extension contributes
+   no additional mode candidates. Activation repeats discovery and rejects
+   any changed bytes.
+2. **Plan and train.** Try direct single-stream RGB888 over one, two or four
+   lanes at 1.62 or 2.7 Gbit/s per lane. Reserve 3% of the encoded payload.
+   Bound clock recovery and equalization, respond to per-lane adjustment
+   requests and verify every lane, alignment and the negotiated configuration.
+3. **Activate and retire.** Require an idle route, a healthy panel, matching
+   live timing and advancing frames. Recheck link status after enabling.
+   Restore the source on a definite failure or shutdown. Unplug permits
+   source retirement while the owner remains valid. Never send cleanup to
+   a replacement sink. Uncertain completion, lost ownership after programming
+   or unverified restoration keeps the resources pinned. Successful source
+   retirement does not prove restoration of sink power or configuration.
+
+Run the two tests sequentially. The host executable can also decode a
+captured binary EDID passed as its only argument.
+
+```sh
+tools/host-env.sh make test-intel-bdw-dp
+tools/host-env.sh make smoke-intel-bdw-dp
+```
+
+Implementation references include the Linux v6.12
+[EDID timing decoder](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_edid.c#L3336-L3354),
+[AUX messages and receiver registers](https://github.com/torvalds/linux/blob/v6.12/include/drm/display/drm_dp.h),
+[I²C-over-AUX transfers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/display/drm_dp_helper.c#L1758-L1826),
+[training stages](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_link_training.c#L798-L1068)
+and [stream ratios](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display.c#L2388-L2412).
+
+### Broadwell external AUX provider
+
+The [Air7,1 register provider](../kernel/diagnostics/intel_bdw_dp_provider.c)
+can run discovery against preverified uncached MMIO pages or an ordered
+register interface. It returns receiver capabilities, EDID and a proposed
+link plan. There is no native caller yet. The
+[grant](../kernel/diagnostics/intel_bdw_dp_provider.h) must come from an
+independent owner. The read-only hotplug observation remains read-only.
+
+On this split-PCH profile, the external AUX control registers are at BAR0
+offsets `0xe4110` and `0xe4210`. Both share a page. The discovery entry point restricts
+stores to the selected control register and the first two data words.
+The longest request is five bytes. It accepts only a receiver capability
+read, an EDID offset of 0 or 128, a 16-byte EDID read or an address-only
+STOP. The sink offset and AUX engine do change during discovery. No
+training, panel, PHY, pipe or clock programming is permitted.
+See Linux v6.12 [channel selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L566-L599)
+and [AUX register fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux_regs.h#L28-L81).
+
+Before use, the owner must establish exclusive firmware and device access,
+protect the panel, qualify the port wiring and maintain a cable generation
+across every unplug. The provider pins CPU exclusion, revalidates the
+retired Air7,1 capture and checks HPD, power, an idle DDI buffer, disabled
+transport and the expected PCH raw clock. The PCH-LP clock divider uses
+the observed MHz rounded to the nearest multiple of 2 MHz, rounding ties
+up. See [clock selection and request setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dp_aux.c#L85-L187)
+and [buffer and transport flags](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3572-L3626).
+
+The owner must supply bounded callbacks and keep mappings pinned. Every
+direct access resolves the expected physical page under the current address
+space. Busy or pending foreign events refuse the initial transfer. Each
+request has a 10 ms budget and at most 1,000 busy polls. The provider checks
+completion and the acknowledgement before exposing a reply. If
+`retained` is set, keep power, mappings, exclusion and the grant until reset.
+A failed probe returns no EDID or plan.
+
+Both tests above run the [register fixture](../tools/test_intel_bdw_dp_provider.c)
+with synthetic pages and injected I/O faults. The next physical step is an
+attended HPD cable cycle to correlate the connector and AUX channel. The
+native grant, mapping verification and recovery procedure still need
+qualification before an AUX trial. Source activation separately needs clock,
+PHY, pipe, scanout backing, watermark and restoration ownership. HDMI, MST,
+Thunderbolt routing, audio and desktop publication remain outside this test.
+
+### Broadwell external link trial
+
+The separate `bdw_dp_trial_external` diagnostic runs one activation and
+shutdown cycle. The [source sequence](../kernel/diagnostics/intel_bdw_dp_link.inc)
+supports direct SST on DDI B or C using **pipe B only**. The internal eDP
+path stays on pipe A. No boot recipe, hardware ownership grant or desktop
+output is installed by these tests.
+
+The [native page resolver](../kernel/diagnostics/intel_bdw_dp_window.c)
+expects pinned mappings at a reserved kernel virtual base plus each
+Air7,1 BAR0 register offset. Before every direct access it uses
+[the VMM](../kernel/src/memory/vmm.c) to check the current kernel root,
+physical page, supervisor permissions, NX, 4 KiB leaf, PAT index 3 and
+exact write permission. The owner must independently verify effective UC,
+exclude other aliases, hold the hardware and supply an immutable grant.
+Only the AUX page needs writes for discovery. The trial also uses writable
+DDI, transcoder B and pipe B pages. The register allowlist limits stores
+within those pages, including the DDI page shared with the panel.
+
+1. Reserve a dark, preconfigured pipe. The owner must stage its LCPLL
+   selection, port and transcoder clocks, PHY translations, timings,
+   watermarks and pinned linear XRGB8888 surface. The provider compares
+   the register image with the discovered mode and M/N ratios, and checks
+   the original panel route and live surface. A mismatch prevents arming.
+2. Recheck the sink and use bounded DPCD requests for power, coding,
+   bandwidth, lane configuration, patterns and status. The longest training
+   request uses three AUX data registers. Check the selected PHY entry for
+   each drive change, the shared lane setting, clock recovery, equalization,
+   alignment and idle completion before switching to normal symbols.
+3. Enable the external transcoder, pipe and plane, check the live surface,
+   advancing frames, final link status and FIFO underrun latch. Disarm the
+   plane, wait across two frame boundaries, then disable the pipe,
+   transcoder, DDI buffer and transport. Verify the dark source. The trial
+   leaves the prepared resources with their owner and does not restore
+   the receiver's prior power or DPCD settings.
+4. Accept only a successful return. Check `activated`, `restored` and
+   `retained` independently on failure. Uncertain stores, lost ownership
+   after programming or incomplete retirement require keeping the grant
+   and all resources pinned until reset.
+
+The host and Q35 tests above exercise both ports with register callbacks
+and synthetic pages. Run `tools/host-env.sh make test-vmm-kernel-alias`
+to test the page-table checks separately. Physical acceptance still
+requires a cable-to-HPD trace, a qualified owner and staged image, an
+attended recovery plan and evidence of visible output and panel continuity.
+
+Register references include Linux v6.12
+[DDI training and idle sequencing](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_ddi.c#L3342-L3439),
+[transcoder, buffer and clock fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_reg.h#L3512-L3768)
+and Linux v5.15 [pipe B scanout registers](https://github.com/torvalds/linux/blob/v5.15/drivers/gpu/drm/i915/i915_reg.h#L6352-L6374).
 
 ### Verified checkpoint
 
