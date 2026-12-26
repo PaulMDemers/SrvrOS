@@ -59,7 +59,7 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define USER_STACK_TOP 0x1000000ull
 #define USER_STACK_PAGES 512
 #define USER_STACK_GUARD_PAGES 1
-#define USER_HEAP_LIMIT (USER_STACK_TOP - (USER_STACK_PAGES * PAGE_SIZE) - PAGE_SIZE)
+#define USER_PREFERRED_HEAP_SIZE (8ull << 20)
 #define USER_MMAP_BASE 0x10000000ull
 #define USER_MMAP_LIMIT 0x70000000ull
 #define USER_DYNAMIC_STACK_TOP (USER_MMAP_BASE - PAGE_SIZE)
@@ -2384,7 +2384,12 @@ static bool choose_process_stack_top(uint64_t image_end, uint64_t requested_stac
     }
 
     uint64_t stack_bottom = stack_top - stack_size;
-    if (page_up(image_end) + guard_size <= stack_bottom) {
+    /* libc uses brk for allocations below 8 MiB. A large static image
+     * can fit below the low stack but leave almost no heap. Prefer the
+     * high stack in that case. This reserves address space only. */
+    uint64_t heap_base = page_up(image_end);
+    if (heap_base <= stack_bottom - guard_size &&
+        stack_bottom - guard_size - heap_base >= USER_PREFERRED_HEAP_SIZE) {
         *stack_top_out = stack_top;
         return true;
     }
@@ -2394,7 +2399,7 @@ static bool choose_process_stack_top(uint64_t image_end, uint64_t requested_stac
         return false;
     }
     stack_bottom = stack_top - stack_size;
-    if (page_up(image_end) + guard_size > stack_bottom) {
+    if (heap_base > stack_bottom - guard_size) {
         if(!quiet)console_printf("run: image too large for user stack image_end=%x stack_bottom=%x\n",
             image_end,
             stack_bottom);

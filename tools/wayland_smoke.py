@@ -25,6 +25,7 @@ OUT = ROOT / 'build/review/wayland'
 BUILD = ROOT / 'build/wayland'
 CAIRO = ROOT / 'build/cairo/prefix'
 PANGO = ROOT / 'build/pango/prefix'
+GTK_DEPS = ROOT / 'build/atk-gdkpixbuf/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 
@@ -58,8 +59,10 @@ def graphics_flags(prefix, option):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PKG_CONFIG')}
     env['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig')
     packages = ['cairo-gobject', 'cairo-ft', 'pixman-1']
-    if prefix == PANGO:
+    if prefix in (PANGO, GTK_DEPS):
         packages += ['pangocairo', 'pangofc']
+    if prefix == GTK_DEPS:
+        packages += ['atk', 'gdk-pixbuf-2.0']
     return shlex.split(subprocess.check_output(
         ['pkg-config', '--static', option, *packages],
         env=env, text=True, timeout=15))
@@ -83,7 +86,9 @@ def compile_guests(tmp, qt=False, graphics=None):
         if name == 'demo':
             if graphics:
                 flags = ['-DSRVROS_WAYLAND_CAIRO', *graphics_flags(graphics, '--cflags')]
-            if graphics != PANGO:
+            if graphics == GTK_DEPS:
+                flags.append('-DSRVROS_WAYLAND_GTK_DEPS')
+            if graphics not in (PANGO, GTK_DEPS):
                 flags.append(f'-I{fonts / "include"}')
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *flags, '-c', ROOT / src, '-o', obj], check=True)
@@ -93,9 +98,11 @@ def compile_guests(tmp, qt=False, graphics=None):
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
         if name == 'demo':
-            units = ['pango_text' if graphics == PANGO else 'text']
+            units = ['pango_text' if graphics in (PANGO, GTK_DEPS) else 'text']
             if graphics:
                 units.append('cairo_scene')
+            if graphics == GTK_DEPS:
+                units.append('scene_support')
             for unit in units:
                 extra = tmp / f'{unit}.o'
                 subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', *flags,
@@ -105,7 +112,7 @@ def compile_guests(tmp, qt=False, graphics=None):
                 libs.extend(graphics_flags(graphics, '--libs'))
             else:
                 libs.extend(fonts / 'lib' / f'lib{dep}.a' for dep in ('fontconfig', 'expat', 'freetype'))
-            if graphics != PANGO:
+            if graphics not in (PANGO, GTK_DEPS):
                 libs.append(fonts / 'lib/libharfbuzz.a')
         if side == 'server':
             libs.extend([tmp / 'outputs.o', tmp / 'runtime.o', tmp / 'clipboard.o'])
@@ -119,6 +126,28 @@ def check_image(name, sky, lake, scale=1):
         colors = {rgb: n for n, rgb in image.getcolors(1280 * 800)}
         if colors.get(sky, 0) < 65000 * scale or colors.get(lake, 0) < 26000 * scale:
             raise RuntimeError(f'Unexpected {name} framebuffer')
+
+
+def check_scene_support(output, volume):
+    # Text takes focus between the two exports. Check ATK observer events
+    # in order, independently of the Wayland keyboard and frame logs.
+    for marker in (b'image 480x320', b'focused=1',
+                   b'description=Sailboat on a moonlit mountain lake',
+                   b'description=Sailboat on a sunlit mountain lake',
+                   b'name length=10', b'focused=0', b'focused=1', b'image 1262x623'):
+        _, found, output = output.partition(b'wldemo: ATK ' + marker)
+        if not found:
+            raise RuntimeError(f'Missing ATK notification {marker!r}')
+
+    for i, (name, x, y, width, height) in enumerate((
+            ('keyboard', 33, 108, 480, 320), ('resized', 9, 96, 1262, 623)), 1):
+        png = OUT / f'lake-{i}.png'
+        png.write_bytes(volume.read('tmp/' + png.name))
+        with Image.open(png) as image, Image.open(OUT / f'{name}.ppm') as frame:
+            if image.format != 'PNG' or image.mode != 'RGB' or image.size != (width, height):
+                raise RuntimeError(f'Invalid PNG export for {name}')
+            if image.tobytes() != frame.crop((x, y, x + width, y + height)).tobytes():
+                raise RuntimeError(f'Exported pixels differ from the {name} client area')
 
 
 def check_cairo(name):
@@ -182,7 +211,7 @@ def bundle(tmp, name, program, graphics=None):
             shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
         (resources / 'NOTICE.txt').write_text(
             'This software is based in part on the work of the FreeType Team.\n')
-        if graphics != PANGO:
+        if graphics not in (PANGO, GTK_DEPS):
             for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
                 shutil.copyfile(license_file, resources / license_file.name)
         if graphics:
@@ -233,6 +262,7 @@ def disk(tmp, qt=False, editor=False, graphics=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
+    parser.add_argument('--gtk-deps', action='store_true', help='use ATK and GdkPixbuf with the Pango scene')
     parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
@@ -241,6 +271,9 @@ def main():
     parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
     graphics = PANGO if args.pango else CAIRO if args.cairo else None
+    if args.gtk_deps:
+        graphics = GTK_DEPS
+        args.pango = True
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
@@ -380,13 +413,18 @@ def main():
                 key('ret')
                 wait(b'wldemo: title updated length=10')
                 wait(b'night=1 released=1')
+                # Park the pointer outside the client before comparing every pixel.
+                qmp.mouse(490 - 178, 750 - 201)
                 shot('keyboard')
                 check_image('keyboard', (18, 32, 61), (22, 66, 88))
                 edited = check_text('keyboard', args.pango)
                 if sum(a != b for a, b in zip(original, edited)) < 1500:
                     raise RuntimeError('Edited title did not repaint inside the client')
+                if args.gtk_deps:
+                    key('ctrl-s')
+                    wait(b'wldemo: GdkPixbuf 2.44.8 verified 480x320 /fat/tmp/lake-1.png')
+                    wait(b'wldemo: frame 480x320 night=1 released=1')
                 # Launch native Text from the dock while the Wayland surface is mapped.
-                qmp.mouse(490 - 178, 750 - 201)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'desktools: starting role=text')
@@ -412,6 +450,10 @@ def main():
                     check_cairo('resized')
                 check_image('resized', (18, 32, 61), (22, 66, 88), 4)
                 check_text('resized', args.pango)
+                if args.gtk_deps:
+                    key('ctrl-s')
+                    wait(b'wldemo: GdkPixbuf 2.44.8 verified 1262x623 /fat/tmp/lake-2.png')
+                    wait(b'wldemo: frame 1262x623 night=1 released=1')
                 key('meta_l-w')
                 wait(b'wldemo: closed')
                 wait(b'wayland: child reaped status=0')
@@ -594,6 +636,8 @@ def main():
                     qmp.sock.close()
                 stop_process(process)
         volume = ExfatFixture((tmp / 'disk.exfat').read_bytes())
+        if args.gtk_deps:
+            check_scene_support(output, volume)
         if args.editor and volume.read('tmp/doc') != b'qt\nos\nqt\nosx':
             raise RuntimeError('Incorrect Qt editor file on the disposable disk')
         if any(n.startswith(('wl-', 'reject-', 'weston-shared-', 'keymap-')) for n, _ in volume.entries(volume.read('tmp'))):

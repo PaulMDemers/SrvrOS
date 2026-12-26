@@ -347,8 +347,41 @@ title through keyboard input and resize.
 
 The GTK test uses native Pango, FriBidi, HarfBuzz, FreeType, Cairo and
 GLib headers for SDK compilation. It still links the Linux executable
-with the host libraries. A native GTK window needs ATK, GdkPixbuf, GDK
-and GTK with the Wayland backend, plus theme resources.
+with the host libraries.
+
+### Native ATK and GdkPixbuf
+
+Build [the ATK and GdkPixbuf port](../ports/srvros/atk-gdkpixbuf/PORT.md)
+after Pango. Use a current kernel for this larger static executable.
+When the low stack would leave less than 8 MiB for the heap, the ELF
+loader uses the existing high stack below the mmap area. This changes
+the virtual address layout without allocating extra pages at launch.
+
+```sh
+tools/host-env.sh make -j3 build/kernel/srvros.elf
+tools/host-env.sh python3 ports/srvros/atk-gdkpixbuf/configure.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --gtk-deps --extend --kernel build/kernel/srvros.elf
+tools/host-env.sh python3 tools/gtk3_smoke.py --target-deps build/atk-gdkpixbuf/prefix
+```
+
+The [scene support code](../userspace/wayland/scene_support.c) gives
+Alpine Lake an in-process ATK image object. It exposes the editable title,
+a day or night description, dimensions and keyboard focus. The smoke test
+observes changes when editing the title, switching scenes, opening and
+closing Text, and resizing. AT-SPI and screen reader access are still
+pending.
+
+With title editing closed, press **Ctrl+S** to export the client area.
+The client picks the first free name from `/fat/tmp/lake-1.png` through
+`lake-99.png`, writes RGB through GdkPixbuf and GIO, then reopens the
+PNG and checks each row. The smoke test reads both files back from exFAT
+and compares them with the corresponding QEMU frames. Find them under
+`build/review/wayland/`. Only the built-in PNG codec is enabled.
+
+The GTK probe now needs host GDK and GTK headers only for the toolkit
+layer of the SDK object. Running the full GTK sample in SrvrOS still
+requires linking native GDK and GTK with Wayland support and packaging
+their resources and theme.
 
 ## Qt Widgets bring-up
 
