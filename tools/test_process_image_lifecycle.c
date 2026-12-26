@@ -203,6 +203,7 @@ uint64_t vfs_view_write_begin(void) { view_depth++;return 0; }
 void vfs_view_write_end(uint64_t flags) { (void)flags;assert(view_depth);view_depth--; }
 
 const struct vfs_node *vfs_lookup(const char *path) { return !strcmp(path,"/") || !strcmp(path,"/fat") || !strcmp(path,"/fat/bin") ? &directory : &executable; }
+bool vfs_prepare_directory(const char *path) { return path && vfs_lookup(path)==&directory; }
 bool vfs_read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) { assert(node==&executable);elf_reads++;*data=image;*size=sizeof(image);return true; }
 void vfs_release_data(const struct vfs_node *node,const uint8_t *data) { assert(node==&executable && data==image);elf_releases++; }
 void scheduler_set_user_context(void *p,uint64_t cr3,uint64_t tss,uint64_t generation) {
