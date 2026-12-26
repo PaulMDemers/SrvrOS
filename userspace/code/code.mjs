@@ -640,6 +640,10 @@ async function gitOperation (panel, usage, item, path) {
   const { client, menu } = panel
   const action = { 9: 'fetch', 15: 'pull', 19: 'push' }[usage]
   if (!menu) {
+    if (usage === 4) {
+      panel.menu = { merge: await client.mergePreview(null) }
+      return 'Git confirm abort'
+    }
     if (usage === 5) {
       const { names, current } = await client.branches()
       panel.menu = { names, current, index: Math.max(0, names.indexOf(current)) }
@@ -660,7 +664,12 @@ async function gitOperation (panel, usage, item, path) {
     return 'Git confirm ' + action
   }
   let result
-  if (menu.plan) {
+  if (menu.merge) {
+    if (usage !== 40) return
+    checkGitBuffers(client)
+    panel.menu = null
+    result = 'Git merge ' + await client.applyMerge(menu.merge)
+  } else if (menu.plan) {
     const { plan, index } = menu
     if (usage !== 40) return
     if (!plan.staged) checkGitBuffers(client, path)
@@ -678,6 +687,10 @@ async function gitOperation (panel, usage, item, path) {
       return 'Git new branch'
     }
     const name = menu.name ?? menu.names[menu.index]
+    if (usage === 10 && name) {
+      panel.menu = { merge: await client.mergePreview(name) }
+      return 'Git confirm merge ' + name
+    }
     if (usage === 76 && name && name !== menu.current) {
       menu.remove = true
       return 'Git confirm delete ' + name
@@ -726,7 +739,7 @@ async function gitKey (usage, char) {
     else if (char && menu.name.length < 120) menu.name += char
     return paint()
   }
-  if (menu && (menu.target || menu.remove) && usage !== 40) return
+  if (menu && (menu.target || menu.remove || menu.merge) && usage !== 40) return
   if (menu && [81, 82].includes(usage)) {
     const count = menu.names?.length ?? menu.plan.hunks.length
     if (count) menu.index = (menu.index + count + (usage === 81 ? 1 : -1)) % count
@@ -752,7 +765,7 @@ async function gitKey (usage, char) {
       const id = await client.commit(panel.message, panel.snapshot)
       delete panel.message
       status = 'Git committed ' + id
-    } else if (menu || [5, 9, 11, 13, 15, 19].includes(usage)) {
+    } else if (menu || [4, 5, 9, 11, 13, 15, 19].includes(usage)) {
       status = await gitOperation(panel, usage, item, path)
       if (panel.menu) return
     } else if (usage === 6) {
@@ -806,7 +819,9 @@ async function gitKey (usage, char) {
     const state = await client.status()
     if (state.merge || state.items.some(row => row.staged)) panel.snapshot = await client.snapshot()
     Object.assign(panel, state)
-    const focus = state.items.findIndex(row => join(client.root, row.path) === (path || ui.active.path))
+    const focus = menu?.merge && state.items.some(row => row.conflict)
+      ? state.items.findIndex(row => row.conflict)
+      : state.items.findIndex(row => join(client.root, row.path) === (path || ui.active.path))
     panel.index = focus >= 0 ? focus : Math.max(0, Math.min(index, state.items.length - 1))
     status ??= 'Git status ' + state.branch + ' ' + state.items.length
     if (trace) console.error('Git index', state.items.map(row => row.code + ' ' + row.path).join(' | '))

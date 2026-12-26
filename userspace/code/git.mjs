@@ -1,4 +1,4 @@
-// Local, file-level operations. Pass literal path arguments directly to Git.
+// Pass literal path arguments directly to Git.
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
@@ -39,7 +39,7 @@ export class Git {
     try {
       const { stdout } = await run(this.executable, ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', ...args], {
         cwd: this.root, maxBuffer: limit, encoding: 'buffer',
-        env: { PATH: process.env.PATH, HOME: process.env.HOME || '/vol/code',
+        env: { PATH: this.executable === 'git' ? process.env.PATH : dirname(this.executable) + ':' + process.env.PATH, HOME: process.env.HOME || '/vol/code',
           GIT_SSL_CAINFO: join(import.meta.dirname, 'git-ca.pem'),
           GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1', GIT_PAGER: '', LC_ALL: 'C' }
       })
@@ -102,6 +102,37 @@ export class Git {
     if (action === 'merge') return this.command('merge', '--ff-only', 'refs/heads/' + name)
     if (action === 'delete') return this.command('branch', '-d', '--', name)
     throw new Error('Unknown branch operation')
+  }
+
+  async mergePreview (source) {
+    const state = await this.status()
+    const abort = source === null
+    if (state.merge !== abort) throw new Error(abort ? 'No merge to abort' : 'Finish the current merge first')
+    const { names, current } = await this.branches()
+    if (!abort) {
+      if (!current || source === current || !names.includes(source)) throw new Error('Select another local branch')
+      if (state.items.some(row => row.staged || row.conflict)) throw new Error('Commit or unstage changes before merging')
+    }
+    const [head, tip] = (await this.command('rev-parse', 'HEAD', abort ? 'MERGE_HEAD' : 'refs/heads/' + source)).trim().split('\n')
+    return { source, current, head, tip, abort, index: await this.snapshot() }
+  }
+
+  async applyMerge (preview) {
+    const fresh = await this.mergePreview(preview.source)
+    if (Object.keys(fresh).some(key => fresh[key] !== preview[key])) throw new Error('Merge state changed. Review again')
+    if (preview.abort) {
+      await this.command('merge', '--abort')
+      return 'aborted'
+    }
+    try {
+      await this.command('merge', '--no-commit', '--no-ff', '--no-autostash', '--no-edit', 'refs/heads/' + preview.source)
+    } catch (error) {
+      // Git returns nonzero for a successful merge that needs user decisions.
+      const state = await this.status()
+      if (!state.merge || !state.items.some(row => row.conflict)) throw error
+      return 'conflicted'
+    }
+    return (await this.status()).merge ? 'ready to commit' : 'already up to date'
   }
 
   async destination () {

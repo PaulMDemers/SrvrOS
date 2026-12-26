@@ -4011,7 +4011,7 @@ Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --git"` on Linux with
 Git installed. Optionally add `--from-workspace PATH` for a private copy of
 a fresh M34/M36 disk. For manual use add `--interactive --workspace NEW.ext2`
 and use `--reopen` in place of `--from-workspace PATH` on subsequent launches.
-The automated suite creates a conflicting two-branch npm workspace with
+The automated suite creates a divergent two-branch npm workspace with
 Linux Git, resolves it in Silver and commits a separate JavaScript edit.
 It checks the TypeScript order total and JavaScript HTTP response in the
 guest, then extracts the repository for Linux Git fsck, history, tree and
@@ -4058,6 +4058,34 @@ changes the shipping rate. Silver fetches and pulls, then runs the TypeScript
 order and JavaScript HTTP applications. Linux checks both object stores, refs,
 the exact intermediate blobs and the final working tree. No external repository
 is involved. Interactive runs leave origin configuration to the user.
+
+## Divergent branch merges and abort (M54)
+
+From **Ctrl Shift G**, press **B**, select another local branch and press
+**G**. Check the current and incoming commits and confirm with Enter.
+This requests a two-parent merge with `--no-ff --no-commit`. Use **M**
+instead for a fast-forward. A clean merge pauses for index review and a
+commit message. An already integrated branch needs no commit. If conflicts
+occur, Source Control selects the first unmerged path. Use Enter for the
+M52 conflict editor, save and stage the resolution, then commit with **C**.
+
+During a merge, press **A** in Source Control to review an abort. Esc cancels.
+Enter runs `git merge --abort`, which can discard resolutions and other
+changes staged since the merge began. Save or reconcile affected buffers
+first. Srvr Code checks the current branch, both commit IDs and index entries
+again before acting. Starting a merge requires an index matching HEAD. Git can
+refuse a merge if local edits overlap incoming changes.
+
+The editor builds the pinned Git client with the additional upstream stash
+builtin. Git invokes it internally to preserve local edits during merge
+strategy selection. The editor puts its own client directory first on the
+Git child process search path. No SrvrPorts pin change is required.
+
+The automated `--git` suite now starts with divergent branches on disk.
+Silver creates the TypeScript conflict, aborts, checks the unrelated
+JavaScript edit remains, repeats the merge and resolves it before continuing
+the M53 workflow. Host tests also cover clean merges, moving branch tips and
+a changed index during abort confirmation.
 
 ## Historical runtime notes
 

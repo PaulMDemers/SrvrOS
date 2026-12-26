@@ -30,7 +30,14 @@ def build_git(output):
         commands = {'$cc': cc, '$ar': ar, '/devkit/sdk/bin/cc': cc, '/fat/bin/ar': ar}
         for name in ('mbedtls', 'curl', 'git'):
             dest = root / name
-            run(sys.executable, ports / name / 'stage.py', dest, *(['--https'] if name == 'git' else []))
+            if name == 'git':
+                # Divergent merges invoke git stash create to protect local edits.
+                sys.path.insert(0, str(ports / 'git'))
+                import stage
+                stage.COMMANDS = [*stage.COMMANDS, 'stash']
+                stage.stage(dest, https=True)
+            else:
+                run(sys.executable, ports / name / 'stage.py', dest)
             for line in (dest / 'build.sh').read_text().splitlines():
                 words = line.split()
                 if words and words[0] in commands:

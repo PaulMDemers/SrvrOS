@@ -43,9 +43,6 @@ def stage(tmp, commands, remote=None):
     if remote:
         remote.git('fetch', str(root.resolve()), '+main:refs/heads/main')
         git(root, 'config', 'remote.origin.url', remote.url)
-    result = git(root, 'merge', '--no-commit', 'discount', check=False)
-    if result.returncode != 1 or git(root, 'ls-files', '-u').stdout.count(b'\n') != 3:
-        raise RuntimeError('expected a three-stage price conflict')
     (root / SHIP).write_text((root / SHIP).read_text().replace('function shipping', 'function calculate')
                              .replace('weight * 2', 'weight * 3'))
     commands.append('mkdir /shop')
@@ -88,8 +85,21 @@ def exercise(app, qmp, captures, port, remote):
             key('spc' if ch == ' ' else ch)
         action('ret', 'Git committed ')
 
+    def merge():
+        action('b', 'Git branches main')
+        key('up')
+        action('g', 'Git confirm merge discount')
+        shot('git-merge-preview')
+        action('ret', 'Git merge conflicted')
+
     app.wait(b'Code price.ts 1 Checked', 300)
-    action('ctrl-shift-g', 'Git status main 2')
+    action('ctrl-shift-g', 'Git status main 1')
+    merge()
+    action('a', 'Git confirm abort')
+    shot('git-abort')
+    action('ret', 'Git merge aborted')
+    action('r', 'Git status main 1')
+    merge()
     shot('git-status')
     action('ret', 'Git conflicts 1')
     shot('git-merge')

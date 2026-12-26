@@ -60,7 +60,15 @@ export function view (ui) {
       const { names, current, plan, target, action, index: selected } = menu
       const cols = Math.floor((w - 54) / 10)
       let hint
-      if (names) {
+      if (menu.merge) {
+        const { abort, source, current, head, tip } = menu.merge
+        label(22, 81, abort ? 'ABORT MERGE' : 'MERGE INTO   /   ' + current, abort ? red : gold)
+        text(22, 127, 'Current    ' + head)
+        text(22, 158, 'Incoming   ' + tip, teal)
+        if (!abort) text(22, 190, 'Branch     ' + source)
+        hint = abort ? 'Discard merge resolutions and reset the index? Staged changes may be lost.' :
+          'Merge without committing? Review the index and resolve conflicts before committing.'
+      } else if (names) {
         label(22, 75, 'LOCAL BRANCHES', dim)
         const first = Math.max(0, selected - rows + 1)
         names.slice(first, first + rows).forEach((name, i) => {
@@ -69,7 +77,7 @@ export function view (ui) {
           text(22, y + 4, (name === current ? '*  ' : '   ') + name, name === current ? teal : ink)
         })
         hint = menu.name !== undefined ? 'New branch   ' + menu.name + '|' : menu.remove
-          ? 'Delete merged branch ' + names[selected] + '?' : 'Up / Down   Select      Enter   Switch      N   New      M   Fast-forward current      Delete   Remove'
+          ? 'Delete merged branch ' + names[selected] + '?' : 'Arrows   Select    Enter   Switch    N   New    M   Fast-forward    G   Merge    Delete   Remove'
       } else if (plan) {
         const hunk = plan.hunks[selected]
         label(22, 75, (plan.staged ? 'UNSTAGE' : 'STAGE') + '     Hunk ' + (selected + 1) + ' of ' + plan.hunks.length + '     /     ' + plan.item.path, gold)
@@ -90,7 +98,7 @@ export function view (ui) {
       rect(0, h - 123, w, 123, panel)
       label(22, h - 111, busy ? 'Working...' : error || status, error ? red : teal)
       text(22, h - 75, hint)
-      label(22, h - 38, (target || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
+      label(22, h - 38, (target || menu.merge || menu.remove || menu.name !== undefined ? 'Enter   Confirm      ' : '') + 'Esc   Back', dim)
       return commands.join('\n') + '\nP\n'
     }
     label(22, 75, 'INDEX', dim)
@@ -114,7 +122,7 @@ export function view (ui) {
     label(22, h - 85, message !== undefined ? 'Enter   Commit staged changes     Esc   Cancel' :
       'S   Stage      U   Unstage      C   Commit      R   Refresh      Enter   Open / resolve', ink)
     label(22, h - 58, 'D   Working diff      I   Staged diff      H   Stage hunk      J   Unstage hunk      Up / Down   Select', dim)
-    label(22, h - 31, 'B   Branches      F   Fetch      L   Pull      P   Push      Esc   Close', dim)
+    label(22, h - 31, 'B   Branches      F   Fetch      L   Pull      P   Push      ' + (merge ? 'A   Abort merge      ' : '') + 'Esc   Close', dim)
     return commands.join('\n') + '\nP\n'
   }
   if (ui.review) {
