@@ -8930,3 +8930,13 @@ hardware grant. Neither table was dereferenced. Actual Pro descriptor
 types, size and subordinate page ownership remain unknown. Next
 prepare an attended read-only photo trial with exact-stage rehearsal
 and the existing independent fallback. Keep native safeguards.
+
+### Attended descriptor trial preparation scope · 2026-12-26
+
+From `d4e908359`, main inspected at `1be3c6092`. Prepare the terminal
+EFI map diagnostic and validate its storage footprint, exact staged
+refusal, synthetic results and manual recovery before native use.
+Bound any packaging changes to the Pro observer and fixtures. Reuse
+only the archived paired trial slot with its existing EFI reserve.
+No installation, boot selection, table access or hardware change
+during preparation.
