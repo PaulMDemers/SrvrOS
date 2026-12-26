@@ -8940,3 +8940,42 @@ Bound any packaging changes to the Pro observer and fixtures. Reuse
 only the archived paired trial slot with its existing EFI reserve.
 No installation, boot selection, table access or hardware change
 during preparation.
+
+### Attended descriptor trial ready · 2026-12-26
+
+Release `68b5ec7cc315e53b` at `e51b27d21` is staged locally only.
+Private evidence and launcher in `efi-descriptors-d4e908359`.
+The kernel and Limine match paired release `54ffefa42a092837`.
+Only the observer and release-specific configuration change in
+that archived trial slot. Keep Home `67797f99737744c2`, recovery
+`f9cbab44a38847a8` and Ubuntu as default. The dry run projects at
+least 32.38 MiB free. No installation or pending one-shot.
+
+The first image exceeded the available margin. A dedicated PE
+section now reserves all 2,236,520 scratch bytes without initial
+file data. Two builds of the native inner image matched. Section
+layout checks and 19 host tests passed. KVM and TCG verified the
+entire scratch area, OVMF maps, full synthetic report and drift stop.
+
+The exact staged observer refused Q35 at PCI inventory as expected.
+GRUB held both the refusal and missing-image failure. The next
+manual VM start reached the default entry. Direct kernel entry
+halted. Copies of this unit's Ubuntu loaders verified the same
+photo hold and one-shot clearance with the native image and both
+synthetic vectors. The first synthetic transcript parser counted
+the instructions as a result. Checking the EFI exit message
+separately fixed the rehearsal without changing the stage or menu.
+
+Two interrupted slot writes restored the original files in local
+tests. The dry run verified all 592 USB files, recovery copies and
+PCI inventory. Unprivileged GRUB device warnings matched the prior
+run after accounting for disk naming. The environment file and
+GRUB listing both showed an empty next entry. Privileged checks
+remain in the launcher.
+
+On operator launch keep AC and USB attached. Capture the entire
+stop screen including the release and both rows or refusal before
+powering off and restarting manually. No desktop or USB session
+is expected. Run `python3 -IB verify-return.py` from the private
+directory on return and review the photo separately. No table
+reads or grants. Keep all native safeguards.
