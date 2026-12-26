@@ -8547,3 +8547,27 @@ and cleared their VM one-shot entries. The native result must show
 the exact release, Legacy, 4/4, stable provider, intact guards and
 freed pages. Evidence directory `efi-cpu-ram-06af80e9c`. These checks
 do not establish device memory access or translation continuity.
+
+### Native legacy Mem.Read RAM result · 2026-12-26
+
+Release `9953966e1608817a` from `2de1758db` reached the attended
+`PRO STOP CPU RAM` result on MacBookPro12,1 firmware 186.0.0.0.0.
+The photo identifies the Legacy provider and shows four of four
+aligned, count-one 32-bit reads matched. The provider checks agreed,
+the guards remained intact and FreePages succeeded for both test
+pages. The complete result precedes the deliberate GRUB hold.
+EFI status 21 is expected on this reporting path.
+
+The launch and return boot IDs differ, the selector cleared, and the
+installed trial, Ubuntu loaders, current `67797f99737744c2` and
+recovery `f9cbab44a38847a8` matched the archives. All 589 files on
+workspace `8ADF-57E0` retained their hashes. The photo, transcription
+and return receipt are in `efi-cpu-ram-06af80e9c`. Limine did not
+start. No new kernel session was expected.
+
+This qualifies the guarded legacy method for the tested private RAM
+reads only. The observer sampled zero VT-d registers. Next validate
+the legacy binding with the pre-Limine remapper reader in simulation,
+including its existing platform, memory-map, identity and refusal
+checks, before a separate physical observation. Translation continuity
+and DMA completion remain open. No new hardware permissions follow.
