@@ -238,11 +238,9 @@ a second allocation and rotation without the early hardware barrier.
 The Pro still needs its own 39-bit mapping, alias, cache and panel checks.
 
 With no shared switch, SSD interruption or native reset allowed, the
-current Air procedure is unavailable. The next useful comparison is a
-host-only handback test that revokes temporary authority before desktop
-allocation and requires the new owner to revalidate the first image,
-its mappings and the device leases. Never translate a successful host
-transition into permission for a physical write.
+current Air procedure is unavailable. The [host handback experiment](#single-image-handback-in-ram) tests
+the phase boundary under explicit assumptions. A successful simulation
+cannot authorize a physical write.
 
 Reproduce after building both host adapters with the Air targets above.
 
@@ -253,3 +251,49 @@ SANITIZE=1 python3 -IB tools/pro121_early/air_parity.py
 
 The sanitizer option instruments the new table walker and builders.
 The two scanout adapters use their normal host builds.
+
+### Single-image handback in RAM
+
+The [host owner](../../tools/pro121_early/handback.h) exercises a second
+policy alongside the original continuous two-image DMA test. It uses
+the same pinned PCI and PMM code from #681 and Broadwell presenter from
+#672. The two policies run in separate processes.
+
+1. The simulated post-EFI provider must cover the first arena, graphics
+   controls, mappings, original, ring and owner memory across all 28
+   routes. The second arena must have zero bounds and no grant or drain
+   receipt. The peer and five-engine completion checks still apply.
+2. Assign three tagged runs above 4 GiB to A. The
+   [checkout](../../tools/pro121_early/seed_image.h) claims one GPU-only
+   range, checks cache types, maps 4,160 pages and compares device bytes
+   with a known pattern. The shared Broadwell code arms and polls both
+   the forward flip and rollback. Each latch needs two further frame
+   checks, the expected simulated scanout and a separate reader receipt.
+   Restore all entries and verify the translation copy before releasing
+   the temporary range.
+3. Revoke the external provider. On a serialized CPU, renew the display
+   epoch and all four PCI claim generations. Recheck the same boot,
+   engine census, complete GGTT, inherited image, 64 KiB ring, A's
+   physical runs and pattern. Preserve the objects across the transition.
+   Reinitializing the fixture here could hide corruption.
+4. Only now allocate B. Both slots require the independent cooperative
+   provider assumed by the hosted desktop. Check the two 4,160-page
+   bindings, six moving-window updates, reader retirement before reuse
+   and final restoration. Retain backing and claims on uncertainty.
+
+The alternate path uses tagged PMM allocations directly. The pinned
+DMA broker accepts new mappings only during setup. Its stronger
+two-image test still checks broker pinning and completion. The alternate
+test assumes serialized software allocation and independent cooperative
+ownership of firmware, engines, DMA, readers and cache at runtime.
+The temporary lease cannot supply these assurances after revocation.
+Tagged pages cannot block arbitrary DMA. The modeled fetch comparison,
+translation copies and reader receipts exercise ordering in RAM. Physical
+pipe CRC, invalidation and reader completion still need native evidence.
+
+Run both policies from the repository root.
+
+```sh
+make test-pro121-early-owner
+SANITIZE=1 make test-pro121-early-owner
+```

@@ -46,6 +46,7 @@ static bool receipt(uint64_t ticket,bool gpu,struct post_receipt *r) {
     *r=(struct post_receipt){.id=a->id,.ticket=ticket,.sequence=++sequence};
     memcpy(r->generation,a->generation,sizeof r->generation);
     for(unsigned i=0;i<DESTINATIONS;i++)r->drained[i]=ALL_ROUTES;
+    if(boot.post.single)r->drained[PRIVATE_B]=0;
     if(!gpu) {
         assert(!sim.writes && !sim.samples);
         switch(problem) {
@@ -90,6 +91,10 @@ static void provide_post(struct post_provider *p,uint64_t epoch,const uint64_t *
     for(unsigned i=0;i<2;i++) {
         a->start[i]=0x100000000ull+i*0x1800000ull;
         a->end[i]=a->start[i]+0x1800000ull;
+    }
+    if(boot.post.single) {
+        a->denied[PRIVATE_B]=0;
+        a->start[1]=a->end[1]=0;
     }
     switch(problem) {
     case WRONG_BOOT:++a->id.boot_id;break;

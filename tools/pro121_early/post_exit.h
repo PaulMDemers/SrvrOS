@@ -52,21 +52,22 @@ struct post_state {
     struct post_lease held;
     struct post_sample first;
     uint64_t ticket, drain, completion;
-    bool ready, revoked;
+    bool ready, revoked, single;
 };
 static bool same_identity(const struct post_identity *a,const struct post_identity *b) {
     return a->boot_id==b->boot_id && a->kernel_entry==b->kernel_entry &&
            a->epoch==b->epoch && !memcmp(a->claims,b->claims,sizeof a->claims);
 }
-static bool covered(const uint32_t *routes) {
-    for(unsigned i=0;i<DESTINATIONS;i++)if(routes[i]!=ALL_ROUTES)return false;
+static bool covered(const uint32_t *routes,bool single) {
+    for(unsigned i=0;i<DESTINATIONS;i++)
+        if(routes[i]!=(single && i==PRIVATE_B?0:ALL_ROUTES))return false;
     return true;
 }
 static bool post_live(struct post_state *p,const struct post_provider *src) {
     const struct post_lease *a=&p->held,*b=&src->lease;
     if(!p->ready || !same_identity(&a->id,&b->id) ||
        a->since!=b->since || memcmp(a->generation,b->generation,sizeof a->generation) ||
-       !covered(b->denied) || memcmp(a->start,b->start,sizeof a->start) ||
+       !covered(b->denied,p->single) || memcmp(a->start,b->start,sizeof a->start) ||
        memcmp(a->end,b->end,sizeof a->end))p->revoked=true;
     return !p->revoked;
 }
@@ -90,6 +91,10 @@ static bool post_begin(struct post_state *p,const struct post_provider *src,
     for(unsigned i=0;i<WRITERS;i++)
         if(!a->generation[i] || a->generation[i]==UINT64_MAX)return false;
     for(unsigned i=0;i<2;i++) {
+        if(i && p->single) {
+            if(a->start[i] || a->end[i])return false;
+            continue;
+        }
         uint64_t base=0x100000000ull+i*6144ull*4096;
         if(a->start[i]!=base || a->end[i]!=base+6144ull*4096)return false;
     }
@@ -109,7 +114,7 @@ static bool post_completion(struct post_state *p,const struct post_provider *src
        memcmp(r.generation,p->held.generation,sizeof r.generation) ||
        floor<(gpu?p->drain:p->first.when) || r.sequence<=floor ||
        r.sequence>src->sequence() || r.sequence==UINT64_MAX ||
-       !covered(r.drained))return false;
+       !covered(r.drained,p->single))return false;
     if(!gpu) {
         if(r.retired || r.banks || r.invalidated || r.global_complete)return false;
         p->ticket=ticket;

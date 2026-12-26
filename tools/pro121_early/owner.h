@@ -75,7 +75,7 @@ static bool reserved(bool attached) {
         !memcmp(boot.groups,s->groups,sizeof boot.groups) &&
         s->sole_cpu && s->audio_idle && s->irqs_owned && s->unchanged_remappers &&
         s->wifi_fenced && s->ssd_reserved && s->ahci_running && s->usb_unchanged &&
-        s->psr_unchanged && s->grants[0]==HANDOFF_ALL && s->grants[1]==HANDOFF_ALL &&
+        s->psr_unchanged && s->grants[0]==HANDOFF_ALL && s->grants[1]==(boot.post.single?0:HANDOFF_ALL) &&
         boot.source->prerequisites() &&
         s->snapshot.exclusion.root==0x1000 && model_queue(&boot.queue);
 }
@@ -144,11 +144,18 @@ static bool deny_sync(void *ctx,const struct dma_mapping *m,bool device) {
 }
 static bool deny_detach(void *ctx) { (void)ctx;return false; }
 
+static bool home_held(const struct early_pair *);
+static bool home_checkpoint(const struct early_pair *,enum boundary,unsigned);
+static bool home_publish(const struct early_pair *,unsigned);
+static bool home_retired(const struct early_pair *,unsigned,unsigned);
+
 bool early_held(const struct early_pair *p) {
+    if(boot.post.single)return home_held(p);
     return p==&boot.pair && boot.maps==6 && trusted(true) &&
            dma_domain_state(&boot.domain)==(boot.drained?DMA_DRAINED:DMA_RUNNING);
 }
 bool early_checkpoint(const struct early_pair *p,enum boundary point,unsigned index) {
+    if(boot.post.single)return home_checkpoint(p,point,index);
     if(!early_held(p))return false;
     boot.source->event(point,index);
     if(!early_held(p))return false;
@@ -172,6 +179,7 @@ static bool pending(unsigned expected_count) {
     return dma_domain_pending(&boot.domain,&n) && n==expected_count;
 }
 bool early_publish(const struct early_pair *p,unsigned frame) {
+    if(boot.post.single)return home_publish(p,frame);
     if(!early_held(p) || frame!=boot.presented || frame>=6 || !pending(frame?3:0))return false;
     unsigned base=3*(frame%2);
     for(unsigned i=base;i<base+3;i++)
@@ -180,6 +188,7 @@ bool early_publish(const struct early_pair *p,unsigned frame) {
     return pending(frame?6:3) && early_held(p);
 }
 bool early_retired(const struct early_pair *p,unsigned frame,unsigned retired) {
+    if(boot.post.single)return home_retired(p,frame,retired);
     if(!early_held(p) || frame!=boot.presented || frame>6 || retired!=frame+1 ||
        !pending(!frame || frame==6?3:6))return false;
     if(frame) {
@@ -235,27 +244,32 @@ static bool reopen(void *ctx,uint64_t ticket) {
         post_completion(&boot.post,&boot.source->post,&boot.retirement,ticket,true) &&
         reserved(false) && boot.source->traffic.release(ctx,ticket);
 }
-static enum result acquire(struct kernel_start entry,struct source *source,enum scenario trial) {
+static bool open_groups(struct source *source,bool report) {
+    const struct pci_device *list[26];
+    for(unsigned i=0;i<26;i++)list[i]=pci_device_at(i);
+    list[0]=pci_device_at(1);list[1]=pci_device_at(2);list[2]=pci_device_at(0);
+    for(unsigned i=0;i<4;i++) {
+        if(!pci_claim_open(boot.claims+i,list+(i?2+8*(i-1):0),i?8:2))return false;
+        boot.groups[i]=boot.claims[i].generation;
+        ++boot.count;
+        if(report)source->event(CLAIM,i);
+        if(boot.lost || !source->prerequisites() || !groups_held(false) || !inventory_matches())return false;
+    }
+    return true;
+}
+static enum result start_owner(struct kernel_start entry,struct source *source,bool single) {
     if((boot.state!=IDLE && boot.state!=DECLINED) || !source || !source->sample ||
        !source->event || !source->prerequisites || !source->prerequisites() ||
        !inventory_matches())return DECLINED;
     memset(&boot,0,sizeof boot);
     boot.state=ACQUIRING;
     boot.source=source;
+    boot.post.single=single;
     memset(&source->current,0,sizeof source->current);
     if(!intel_bdw_bcs_port_seal() || !display_access_acquire(0x121,&boot.pair.token))
         return boot.state=DECLINED;
     if(!display_access_pin(&boot.pair.token))return retain();
-    const struct pci_device *list[26];
-    for(unsigned i=0;i<26;i++)list[i]=pci_device_at(i);
-    list[0]=pci_device_at(1);list[1]=pci_device_at(2);list[2]=pci_device_at(0);
-    for(unsigned i=0;i<4;i++) {
-        if(!pci_claim_open(boot.claims+i,list+(i?2+8*(i-1):0),i?8:2))return decline();
-        boot.groups[i]=boot.claims[i].generation;
-        ++boot.count;
-        source->event(CLAIM,i);
-        if(boot.lost || !source->prerequisites() || !groups_held(false) || !inventory_matches())return decline();
-    }
+    if(!open_groups(source,true))return decline();
     boot.queue.epoch=boot.pair.token.epoch;
     boot.queue.io.ctx=source;
     boot.queue.io.snapshot=snapshot_read;
@@ -272,6 +286,12 @@ static enum result acquire(struct kernel_start entry,struct source *source,enum 
      * after reopen. Continue checking the independent reservation too. */
     if(!model_queue(&boot.retirement) || !trusted(false) ||
        !post_recheck(&boot.post,&source->post) || !trusted(false))return retain();
+    return ACQUIRING;
+}
+
+static enum result acquire(struct kernel_start entry,struct source *source,enum scenario trial) {
+    enum result status=start_owner(entry,source,false);
+    if(status!=ACQUIRING)return status;
     /* From the first possible traffic block onward, never unwind individual runs.
      * Even a clean display return leaves the synthetic domain drained. */
     if(!prepare_pair() || !run_desktop(&boot.pair,trial) ||

@@ -32,7 +32,7 @@ static void *borrow(size_t alignment,size_t bytes) {
 static void give_back(void *address) {
     for(unsigned i=0;i<borrowed;i++)if(address==loan->cpu[i]) {
         assert(early_held(loan) && !(returned & (1u<<i)));
-        returned|=1u<<i; /* End this view only. The DMA pool retains its pin. */
+        returned|=1u<<i; /* End this view only. The fixture retains the backing. */
         return;
     }
     free(address);
@@ -49,6 +49,8 @@ static bool translation_verified(unsigned stage) {
     return true;
 }
 
+#include "seed_image.h"
+
 bool run_desktop(const struct early_pair *p,enum scenario trial) {
     if(loan || !early_held(p))return false;
     loan=p;
@@ -64,7 +66,10 @@ bool run_desktop(const struct early_pair *p,enum scenario trial) {
     fault_slot=(trial==DIRTY_READER || trial==EXIT_READER);
     fault_engine=4;
     mode=modes[trial];
-    model_init();
+    if(seed.p) {
+        if(!boot_return_intact(p,HB_CLEAN))return false;
+        supplied[0]=supplied[1]=HANDOFF_ALL; /* New cooperative model grants. */
+    } else model_init();
     const struct exposure_layout layout={0xb000000c,1,{desk_gpu[0]/4096,desk_gpu[1]/4096}};
     if(!no_extra_alias(&layout,p,ggtt,MODEL_ENTRIES,false))return false;
     struct limine_framebuffer fb={.address=recovery,.width=DESK_WIDTH,.height=DESK_HEIGHT,

@@ -84,6 +84,7 @@ static void sample(struct source *src,const struct display_access_token *token,c
         .unchanged_remappers=true,.wifi_fenced=true,.ssd_reserved=true,.ahci_running=true,
         .usb_unchanged=true,.psr_unchanged=true
     };
+    if(boot.post.single)s->grants[1]=0;
     assert(snapshot(&sim,&s->snapshot));
     memcpy(s->groups,groups,sizeof s->groups);
     struct p121_snapshot *q=&s->snapshot;
@@ -355,9 +356,13 @@ static void trial(enum scenario scenario,struct injection fault) {
         abort();
     }
 }
-int main(void) {
+#include "handback.h"
+
+int main(int argc,char **argv) {
     setup();
     entry=(struct kernel_start){.boot_id=8,.kernel_entry=90,.exited=true};
+    if(argc==2 && !strcmp(argv[1],"--handback"))return handback_suite();
+    assert(argc==1);
     for(unsigned q=0;q<2;q++) {
         enabled=q;
         refusals();

@@ -7786,3 +7786,32 @@ Keep the stronger continuous model as a fault test. The first Pro
 takeover and handback remain unqualified. No permission to change the
 shared remapper, SSD, Wi-Fi, GPU, PSR or production scheduling. No VM
 or hardware trial was needed for this reassessment.
+
+### 2026-12-25 · Bounded first image and desktop handback
+
+Host-only scope on `aa8a11bb4`. Use the existing Pro post-exit model,
+#681 PMM and PCI claims and #672 Broadwell presenter to test a protected
+one-image round trip, revocation, fresh desktop leases and delayed second
+allocation. Preserve the strict two-image test separately. No native
+grant, kernel changes, boot media or hardware interaction.
+
+The [single-image experiment](macbookpro12-1-air-ownership.md#single-image-handback-in-ram)
+passed for both disabled and enabled-empty blitters. Each completed the
+first flip and rollback, revoked the temporary provider, renewed the
+display and four PCI claims and admitted B after revalidating A. Six
+desktop flips and restoration followed. All 26 injected failures per
+state stopped at the expected boundaries. Two declined before the
+traffic block and 24 retained resources in quarantine. The tests include
+a stale fetch despite a successful latch, a missing reader receipt and
+corruption between owners. The original two-image suite still passed.
+
+The alternate fixture retains tagged RAM directly because the DMA
+broker closes mapping admission when its domain starts. Runtime
+cooperation is an input to this experiment. The remaining hardware
+question is how to protect the first 4,160 pages and the graphics path
+through verified return while preserving running AHCI, the Wi-Fi fence
+and the inherited remapper configuration. No physical test or reboot
+is justified by the simulated handback alone.
+
+Both `make test-pro121-early-owner` and its `SANITIZE=1` variant passed.
+Local logs are under `handback-aa8a11bb4`.
