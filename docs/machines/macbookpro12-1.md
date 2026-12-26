@@ -8979,3 +8979,17 @@ powering off and restarting manually. No desktop or USB session
 is expected. Run `python3 -IB verify-return.py` from the private
 directory on return and review the photo separately. No table
 reads or grants. Keep all native safeguards.
+
+### Descriptor trial return · 2026-12-26 · recovery verified
+
+For `68b5ec7cc315e53b`, Ubuntu has a new boot ID and the GRUB
+one-shot cleared. All four installed files match the staged release.
+The Ubuntu loaders, Home and independent recovery copies verified.
+All 592 USB files match the preflight snapshot. No kernel log was
+expected from this terminal profile.
+
+Private recovery evidence is in `efi-descriptors-d4e908359/return-recovery.json`.
+The screen result is outstanding. Clearance alone cannot establish
+which observer step ran. Preserve the photo and check the release
+and both rows with `python3 -IB decoder.py` on a complete `photo.txt`
+or record the exact refusal. No native grants or further boot pending.
