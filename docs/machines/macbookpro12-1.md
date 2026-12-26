@@ -8140,15 +8140,21 @@ is required in addition to the two existing matched passes. A change
 from the early sample can prevent handoff. Agreement can never excuse
 a storage self open. The first refusal still ends the survey.
 
-For a stopped screen, `baseline` refers to the offending protocol.
-`stable` counts matched handles whose complete ordered protocols and
-rows agree with the early snapshot. The `self` buckets count rows on
-these handles, not opens or commands. They distinguish BlockIO, DiskIO,
-SimpleFS, the private split interface, DevicePath and all other protocols.
-`unusual` counts matching rows with a controller, a non-GET mode or
-zero opens. `parent` compares the reported parent handle to this image.
-`parentRows` counts rows attributed to that parent. `codeInImage` tests
-whether the invocation routine falls in the reported image extent.
+On the first GRUB test the last line of the long report was truncated.
+The compact version keeps the full message under 240 bytes. In the
+row line, `self` shows whether that row matches the image followed by
+the number of matches on its protocol. `base` compares that protocol
+with the early sample. `stable` gives unchanged handles over total
+matched handles, including all ordered protocols and rows. `parent`
+uses D for distinct, S for self or ? for missing and gives the count
+of rows attributed to that parent. `code` checks whether the invocation
+routine falls in the reported image extent.
+
+The last line counts image-matching rows across all matched handles.
+B means BlockIO, D DiskIO, F SimpleFS, S the private split protocol,
+P DevicePath and O all other protocols. The exclamation mark counts
+rows with a controller, non-GET mode or zero opens. These are row
+counts, not sums of opens or commands.
 These relationships are clues only. Neither the opener's history nor
 continuous submission exclusion can be reconstructed from snapshots.
 No handles, paths or addresses are exported.

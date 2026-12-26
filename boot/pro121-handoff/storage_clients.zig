@@ -72,9 +72,9 @@ pub fn describe(buf: []u8, s: Site, list: []const Entry, me: Handle, boot: ?Hand
     const controller: []const u8 = if (e.controller_handle == null) "none" else if (e.controller_handle == s.h) "same" else "other";
     const origin: []const u8 = if (boot == null) "?" else if (boot == s.h) "yes" else "no";
     const baseline: []const u8 = if (prior == null) "n/a" else if (unchanged) "same" else "changed";
-    return std.fmt.bufPrint(buf, "pass={d} {s}#{d} boot={s} {s} id={x:0>8}\r\n" ++
-        "row={d}/{d} self={d} selfRows={d} mode={d} opens={d}\r\n" ++
-        "controller={s} baseline={s}", .{ s.pass, @tagName(s.role), s.index, origin, name(s.id), s.id.time_low, i + 1, list.len, @intFromBool(e.agent_handle == me), hits, @intFromEnum(e.attributes), e.open_count, controller, baseline }) catch "media detail unavailable";
+    return std.fmt.bufPrint(buf, "p{d} {s}#{d} boot={s} {s} {x:0>8}\r\n" ++
+        "row={d}/{d} self={d}/{d} mode={d} opens={d} " ++
+        "ctrl={s}\r\nbase={s}", .{ s.pass, @tagName(s.role), s.index, origin, name(s.id), s.id.time_low, i + 1, list.len, @intFromBool(e.agent_handle == me), hits, @intFromEnum(e.attributes), e.open_count, controller, baseline }) catch "media detail unavailable";
 }
 
 // The order of BlockIo handles is bound to this invocation. A record
@@ -219,6 +219,11 @@ const Summary = struct {
     paths: usize = 0,
     unusual: usize = 0,
 
+    // Keep the complete message within GRUB's observed error limit.
+    fn format(r: Summary, buf: []u8, relation: u8, code: bool) []const u8 {
+        return std.fmt.bufPrint(buf, " stable={d}/{d} parent={c}/{d} code={d}\r\nself B{d} D{d} F{d} S{d} P{d} O{d} !{d}", .{ r.stable, r.handles, relation, r.parent_rows, @intFromBool(code), r.block, r.disk_io, r.fs, r.split, r.paths, r.other, r.unusual }) catch "";
+    }
+
     fn scan(me: Handle) Summary {
         var r = Summary{};
         for (matched.records[0..matched.count], 0..) |record, i| {
@@ -241,8 +246,8 @@ const Summary = struct {
 pub fn refusalContext(buf: []u8, me: Handle) []const u8 {
     const r = Summary.scan(me);
     if (r.handles == 0) return "";
-    const relation: []const u8 = if (parent == null) "unknown" else if (parent == me) "self" else "distinct";
-    return std.fmt.bufPrint(buf, "\r\nmatched={d} stable={d} parent={s} parentRows={d} codeInImage={d}\r\nself block={d} disk={d} fs={d} split={d}\r\nself path={d} other={d} unusual={d}", .{ r.handles, r.stable, relation, r.parent_rows, @intFromBool(image_contains_code), r.block, r.disk_io, r.fs, r.split, r.paths, r.other, r.unusual }) catch "";
+    const relation: u8 = if (parent == null) '?' else if (parent == me) 'S' else 'D';
+    return r.format(buf, relation, image_contains_code);
 }
 
 const Snapshot = struct {
@@ -482,4 +487,22 @@ test "SSD inventory compares ordered rows per handle and reports all matched pro
     matched.count = 0;
     matched.used = max_entries;
     try std.testing.expectError(error.InventoryLimit, matched.add(h, Block.guid, &.{a}));
+}
+
+test "worst case storage refusal stays inside the GRUB message budget" {
+    const h: Handle = @ptrFromInt(0x2000);
+    const me: Handle = @ptrFromInt(0x3000);
+    const entry = Entry{ .agent_handle = me, .controller_handle = h, .attributes = @enumFromInt(0xffffffff), .open_count = 0xffffffff };
+    var rows = [_]Entry{entry} ** 128;
+    var buf: [200]u8 = undefined;
+    const s = Site{ .h = h, .id = efi.protocol.DevicePath.guid, .pass = 2, .index = 64, .role = .matched };
+    const worst = Summary{ .handles = 32, .stable = 32, .parent_rows = 512, .block = 512, .disk_io = 512, .fs = 512, .split = 512, .paths = 512, .other = 512, .unusual = 512 };
+    var part = describe(&buf, s, &rows, me, h, &.{});
+    try std.testing.expect(std.mem.indexOf(u8, part, "self=1/128") != null);
+    for (rows[0..127]) |*e| e.agent_handle = null;
+    part = describe(&buf, s, &rows, me, h, &.{});
+    try std.testing.expect(std.mem.indexOf(u8, part, "row=128/128") != null);
+    const tail = worst.format(buf[part.len..], 'D', true);
+    try std.testing.expect(std.mem.endsWith(u8, tail, "!512"));
+    try std.testing.expect("PRO STOP 05e / UnexpectedClient\r\n".len + part.len + 2 + tail.len <= 239);
 }

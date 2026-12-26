@@ -122,7 +122,7 @@ var child_after: ChildSnapshot = .{};
 pub var boot_device: ?Handle = null;
 var initial_boot: ChildSnapshot = .{};
 var boot_read = false;
-var detail_buffer: [440]u8 = undefined;
+var detail_buffer: [200]u8 = undefined;
 pub var media_detail: []const u8 = "";
 const media = @import("storage_clients.zig");
 
@@ -188,7 +188,7 @@ pub fn mediaCompare(before: []const Entry, after: []const Entry, self: Handle) !
     const prior = if (blockPath(s)) try media.initialPath(s) else if (s.role == .matched and media.early.count != 0) media.early.find(s.h, s.id) else initialList(s.h, s.id);
     return checkedMedia(s, prior, before, after, self) catch |err| {
         if (err == error.UnexpectedClient) {
-            media_detail = media.describe(detail_buffer[0..200], s, after, self, boot_device, prior);
+            media_detail = media.describe(&detail_buffer, s, after, self, boot_device, prior);
             if (s.role == .matched and media_detail.len != 0) {
                 const extra = media.refusalContext(detail_buffer[media_detail.len..], self);
                 media_detail = detail_buffer[0 .. media_detail.len + extra.len];
@@ -583,7 +583,7 @@ test "SSD refusal distinguishes self, zero opens and changed baseline without ad
     try initial_boot.add(guid, 1);
     const list = [_]Entry{passive};
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&list, &list, me));
-    for ([_][]const u8{ "pass=2 matched#3 boot=yes SimpleFS", "self=1 selfRows=1 mode=2 opens=1", "controller=none baseline=same" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
+    for ([_][]const u8{ "p2 matched#3 boot=yes SimpleFS", "self=1/1 mode=2 opens=1", "ctrl=none\r\nbase=same" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
     try std.testing.expect(std.mem.indexOf(u8, media_detail, "12345000") == null);
     var zero = passive;
     zero.agent_handle = h;
@@ -591,14 +591,14 @@ test "SSD refusal distinguishes self, zero opens and changed baseline without ad
     zero.open_count = 0;
     const other = [_]Entry{ zero, passive };
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&other, &other, me));
-    try std.testing.expect(std.mem.indexOf(u8, media_detail, "row=1/2 self=0 selfRows=1 mode=2 opens=0") != null);
-    try std.testing.expect(std.mem.indexOf(u8, media_detail, "controller=same baseline=changed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "row=1/2 self=0/1 mode=2 opens=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "ctrl=same\r\nbase=changed") != null);
     media_detail = "";
     try std.testing.expectError(error.Drift, mediaCompare(&list, &other, me));
     try std.testing.expectEqual(@as(usize, 0), media_detail.len);
     boot_read = false;
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&list, &list, me));
-    try std.testing.expect(std.mem.indexOf(u8, media_detail, "baseline=n/a") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "base=n/a") != null);
 }
 
 test "three inherited path opens stay counted and cannot authorize a storage client" {
@@ -722,9 +722,9 @@ test "unchanged BlockIO matching this image still stops and reports the baseline
     try media.early.add(h, g, &entries);
     try media.matched.add(h, g, &entries);
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&entries, &entries, me));
-    for ([_][]const u8{ "BlockIO", "baseline=same", "matched=1 stable=1", "self block=1" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
+    for ([_][]const u8{ "BlockIO", "base=same", "stable=1/1", "self B1" }) |part| try std.testing.expect(std.mem.indexOf(u8, media_detail, part) != null);
     media.early.entries[0].open_count = 2;
     try std.testing.expectError(error.UnexpectedClient, mediaCompare(&entries, &entries, me));
-    try std.testing.expect(std.mem.indexOf(u8, media_detail, "baseline=changed") != null);
-    try std.testing.expect(std.mem.indexOf(u8, media_detail, "matched=1 stable=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "base=changed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, media_detail, "stable=0/1") != null);
 }
