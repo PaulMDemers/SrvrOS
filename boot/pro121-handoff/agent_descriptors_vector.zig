@@ -17,6 +17,13 @@ pub var measurement: []const u8 = "";
 // Check the same wire adapter against OVMF's actual service independently
 // of the modeled Pro callbacks. These integers never become pointers.
 pub fn guestMaps(bs: *efi.tables.BootServices, storage: *@import("legacy_descriptors.zig").Bracket) !void {
+    // Exercise the entire loader-reserved scratch section in the VM.
+    // No target address is involved. This runs only in the vector.
+    const bytes: *volatile [@sizeOf(@TypeOf(storage.*))]u8 = @ptrCast(storage);
+    @memset(bytes, 0xa5);
+    for (0..bytes.len) |i| if (bytes[i] != 0xa5) return error.ScratchWrite;
+    storage.clear();
+    for (0..bytes.len) |i| if (bytes[i] != 0) return error.ScratchClear;
     defer storage.clear();
     _ = try storage.fetch(bs);
     const before = try storage.fetch(bs);

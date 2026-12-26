@@ -46,6 +46,27 @@ def run(*args):
     sp.run(args, check=True, timeout=240)
 
 
+def check_scratch(inner):
+    """Require a private, writable, non-executable virtual extent with no file data."""
+    data = inner.read_bytes()
+    pe = struct.unpack_from("<I", data, 60)[0]
+    if data[pe:pe+6] != b"PE\0\0\x64\x86":
+        raise RuntimeError("expected an x64 EFI image")
+    count, optional = struct.unpack_from("<H12xH", data, pe + 6)
+    limit = struct.unpack_from("<I", data, pe + 24 + 56)[0]
+    start = pe + 24 + optional
+    sections = [struct.unpack_from("<8sIIII12xI", data, start + i * 40) for i in range(count)]
+    scratch, = [row for row in sections if row[0] == b".vtbuf\0\0"]
+    _, size, base, raw, offset, flags = scratch
+    if (size != 2236520 or base == 0 or base % 4096 or base + size > limit or
+            raw or offset or flags != 0xc0000080):
+        raise RuntimeError("unexpected descriptor scratch section")
+    for row in sections:
+        if row != scratch and row[2] < base + size and row[2] + max(row[1], row[3]) > base:
+            raise RuntimeError("overlapping descriptor scratch")
+    print(inner.name, "scratch bytes", size, "file bytes", raw, flush=True)
+
+
 def compile_images(tmp):
     run(ZIG, "test", "-O", "ReleaseSmall", "--dep", "vtd_map",
         f"-Mroot={SOURCE}/descriptor_test.zig", f"-Mvtd_map={MODEL}")
@@ -67,6 +88,7 @@ def compile_images(tmp):
         # runs both complete 8 MiB graphics surveys before the map hook.
         flags = build if name == "native" else [*build[:-1], "ReleaseFast"]
         run(*flags, *deps, f"-Mroot={SOURCE}/{entry}.zig", *modules, f"-femit-bin={inner}")
+        check_scratch(inner)
         run(*build, "--dep", "payload", f"-Mroot={SOURCE}/agent_origin.zig",
             f"-Mpayload={inner}", f"-femit-bin={image}")
         print(name, "compile only" if name == "native" else "fixture",

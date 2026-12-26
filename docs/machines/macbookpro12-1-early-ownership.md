@@ -1357,3 +1357,21 @@ photo stop with exactly one expected message and remain there for
 12 seconds until the harness terminates it. No firmware callbacks
 are replaced on the guest system table. The synthetic reader uses
 its own service object.
+
+#### Terminal image storage
+
+The EFI partition on this unit had 32.4 MiB free with a 32 MiB
+reserve. The first descriptor image included over 2 MiB of unused
+space as file data. The terminal observer now places its two
+full-size maps, scratch and bookkeeping in a dedicated uninitialized
+PE section. The virtual size follows the Zig type. The section
+requires no file bytes or extra EFI allocator calls while sampling.
+
+The harness checks the section layout in both the hardware and
+synthetic images before embedding each observer. It requires
+2,236,520 bytes of nonoverlapping virtual space with read and write
+permissions, no execute permission and no raw data. The synthetic
+observer fills, checks, clears and rechecks every byte of that
+storage before calling the guest map service. This extra test runs
+only in the VM. The native diagnostic retains all three platform
+admissions and its original register read budget.
