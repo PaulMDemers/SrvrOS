@@ -3,6 +3,17 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Native Pango for GTK
+
+2026-12-26. OS base `5a55babc6`, ports `8dcb4ac` (tested tree `813890d`), SrvrApps
+`4ffe2abfd` and SrvrUI `7ddcbd3e6`. Built Pango 1.56.4, PangoFT2,
+PangoCairo, FriBidi 1.0.16 and HarfBuzz 10.2.0 with FreeType support.
+Verified 560 staged files and 24 relocated pkg-config entries.
+Q35 `wayland_smoke.py --pango --extend --kernel build/kernel/srvros.elf`
+passed mixed English and Arabic layout, character positions, wrapping,
+editing, resizing and VirtIO hotplug. All four GTK smoke modes passed.
+The GTK SDK object remains unlinked. No physical boot or DisplayPort work.
+
 ## Pixman and Cairo for GTK
 
 2026-12-26. OS base `4812caf8e`, ports `3b44205` (tested tree `2dc49d4`), SrvrApps

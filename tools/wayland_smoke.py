@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/review/wayland'
 BUILD = ROOT / 'build/wayland'
 CAIRO = ROOT / 'build/cairo/prefix'
+PANGO = ROOT / 'build/pango/prefix'
 QT_CLIENT = ROOT / 'build/qt/native/target/bin/srvros_hello.elf'
 QT_EDITOR = QT_CLIENT.with_name('srvros_editor.elf')
 
@@ -53,15 +54,18 @@ def check_window_lifetimes(output):
         raise RuntimeError('Missing independent native window lifetimes')
 
 
-def cairo_flags(option):
+def graphics_flags(prefix, option):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PKG_CONFIG')}
-    env['PKG_CONFIG_LIBDIR'] = str(CAIRO / 'lib/pkgconfig')
+    env['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig')
+    packages = ['cairo-gobject', 'cairo-ft', 'pixman-1']
+    if prefix == PANGO:
+        packages += ['pangocairo', 'pangofc']
     return shlex.split(subprocess.check_output(
-        ['pkg-config', '--static', option, 'cairo-gobject', 'cairo-ft', 'pixman-1'],
+        ['pkg-config', '--static', option, *packages],
         env=env, text=True, timeout=15))
 
 
-def compile_guests(tmp, qt=False, cairo=False):
+def compile_guests(tmp, qt=False, graphics=None):
     cc = ROOT / 'ports/srvros/webkit/cc'
     lib = BUILD / 'lib'
     native = ROOT / 'build/userspace'
@@ -76,8 +80,11 @@ def compile_guests(tmp, qt=False, cairo=False):
                             ('invalid', 'tools/test_wayland_invalid.c', 'client')]:
         obj = tmp / f'{name}.o'
         flags = trace if name == 'bridge' else []
-        if cairo and name == 'demo':
-            flags = ['-DSRVROS_WAYLAND_CAIRO', *cairo_flags('--cflags'), f'-I{fonts / "include"}']
+        if name == 'demo':
+            if graphics:
+                flags = ['-DSRVROS_WAYLAND_CAIRO', *graphics_flags(graphics, '--cflags')]
+            if graphics != PANGO:
+                flags.append(f'-I{fonts / "include"}')
         subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', f'-I{BUILD / "include"}',
                         *flags, '-c', ROOT / src, '-o', obj], check=True)
         libs = [lib / 'xdg.o', lib / f'libwayland-{side}.a', lib / 'libffi.a'] if side else []
@@ -86,18 +93,20 @@ def compile_guests(tmp, qt=False, cairo=False):
         if name in ('demo', 'wlkeys'):
             libs.append(lib / 'libxkbcommon.a')
         if name == 'demo':
-            units = ('text', 'cairo_scene') if cairo else ('text',)
+            units = ['pango_text' if graphics == PANGO else 'text']
+            if graphics:
+                units.append('cairo_scene')
             for unit in units:
                 extra = tmp / f'{unit}.o'
-                subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror',
-                                *(flags or [f'-I{fonts / "include"}']),
+                subprocess.run([cc, '-std=gnu11', '-O2', '-Wall', '-Werror', *flags,
                                 '-c', ROOT / f'userspace/wayland/{unit}.c', '-o', extra], check=True)
                 libs.append(extra)
-            if cairo:
-                libs.extend(cairo_flags('--libs'))
+            if graphics:
+                libs.extend(graphics_flags(graphics, '--libs'))
             else:
                 libs.extend(fonts / 'lib' / f'lib{dep}.a' for dep in ('fontconfig', 'expat', 'freetype'))
-            libs.append(fonts / 'lib/libharfbuzz.a')
+            if graphics != PANGO:
+                libs.append(fonts / 'lib/libharfbuzz.a')
         if side == 'server':
             libs.extend([tmp / 'outputs.o', tmp / 'runtime.o', tmp / 'clipboard.o'])
             libs.extend([native / 'desktop_runtime/libdeskruntime.a', native / 'widgets/libdeskwidgets.a'])
@@ -136,7 +145,7 @@ def check_cairo(name):
             raise RuntimeError(f'Missing translucent Cairo halo in {name}')
 
 
-def check_text(name):
+def check_text(name, pango=False):
     # Interior of the sky in the two fixed QEMU window layouts. Exclude the
     # native title bar, mountains and moon. Stars alone use only two colors.
     enlarged = name == 'resized'
@@ -148,16 +157,19 @@ def check_text(name):
 
         label = region(16, 13, 154, 22)
         title = region(16, 37, 245, 38)
-        greeting = region(16, 75, 110, 24)
+        greeting = region(170 if pango else 16, 75, 110, 24)
         ink = (18, 32, 61) if name == 'day' else (231, 255, 255)
-        for part, crop, minimum in [('label', label, 0), ('title', title, 500), ('Arabic', greeting, 40)]:
+        checks = [('label', label, 0), ('title', title, 500), ('Arabic', greeting, 40)]
+        if pango:
+            checks.append(('Latin greeting', region(16, 75, 128, 24), 60))
+        for part, crop, minimum in checks:
             colors = {rgb: n for n, rgb in crop.getcolors(crop.width * crop.height)}
             if len(colors) < 60 or colors.get(ink, 0) < minimum * scale * scale:
                 raise RuntimeError(f'Missing antialiased {part} in {name}')
         return title.tobytes()
 
 
-def bundle(tmp, name, program, cairo=False):
+def bundle(tmp, name, program, graphics=None):
     app = tmp / f'{name}.app'
     binary = app / 'Contents/bin/bridge'
     binary.parent.mkdir(parents=True)
@@ -170,10 +182,11 @@ def bundle(tmp, name, program, cairo=False):
             shutil.copyfile(ROOT / 'userspace/lib/assets/fonts' / font, resources / font)
         (resources / 'NOTICE.txt').write_text(
             'This software is based in part on the work of the FreeType Team.\n')
-        for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
-            shutil.copyfile(license_file, resources / license_file.name)
-        if cairo:
-            shutil.copytree(CAIRO / 'share/licenses', resources / 'licenses')
+        if graphics != PANGO:
+            for license_file in (ROOT / 'build/fonts/lib').glob('LICENSE-*'):
+                shutil.copyfile(license_file, resources / license_file.name)
+        if graphics:
+            shutil.copytree(graphics / 'share/licenses', resources / 'licenses')
     (app / 'Contents/manifest.json').write_text(json.dumps({
         'format': 1, 'id': f'srvros.{name.lower()}', 'name': name, 'version': '1.0.0',
         'entry': 'bin/bridge', 'platform': 'x86_64-srvros', 'sdk': 1, 'documents': []
@@ -199,7 +212,7 @@ def check_qt_frame(name):
         return title.tobytes(), heading.tobytes(), text.tobytes()
 
 
-def disk(tmp, qt=False, editor=False, cairo=False):
+def disk(tmp, qt=False, editor=False, graphics=None):
     programs = ['deskd', 'deskclient', 'deskfs', 'desktools', 'deskfind-worker', 'srvapp', 'sh']
     # Static Qt and its bundled fonts require the larger desktop image.
     extras = []
@@ -209,7 +222,7 @@ def disk(tmp, qt=False, editor=False, cairo=False):
         extras.append(bundle(tmp, 'QtEditor', QT_EDITOR))
     subprocess.run([sys.executable, ROOT / 'tools/mk_exfat_image.py', tmp / 'disk.exfat',
                     *(extras or ['--compact-desktop']),
-                    bundle(tmp, 'Wayland', 'demo', cairo), bundle(tmp, 'Weston', 'weston-simple-shm'),
+                    bundle(tmp, 'Wayland', 'demo', graphics), bundle(tmp, 'Weston', 'weston-simple-shm'),
                     '--bundle=build/app-bundles/Text.app',
                     f'wlkeys={BUILD / "wlkeys"}',
                     f'wlbridge={BUILD / "bridge"}', f'wlbad={BUILD / "invalid"}',
@@ -220,12 +233,14 @@ def disk(tmp, qt=False, editor=False, cairo=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--save-demo', type=Path, help='save the tested ISO and pristine exFAT disk in a new directory')
+    parser.add_argument('--pango', action='store_true', help='use native Pango layout with Cairo')
     parser.add_argument('--cairo', action='store_true', help='draw Alpine Lake with native Cairo and Pixman')
     parser.add_argument('--qt', action='store_true', help='also exercise the static Qt Widgets client')
     parser.add_argument('--editor', action='store_true', help='exercise the static Qt text editor')
     parser.add_argument('--kernel', type=Path, help='stage this kernel in the disposable ISO')
     parser.add_argument('--extend', action='store_true', help='exercise VirtIO hotplug with a Wayland client')
     args = parser.parse_args()
+    graphics = PANGO if args.pango else CAIRO if args.cairo else None
     if args.extend and not os.environ.get('SRVROS_WAYLAND_DBUS'):
         os.execvp('dbus-run-session', ['dbus-run-session', '--', 'env', 'SRVROS_WAYLAND_DBUS=1',
                                        sys.executable, *sys.argv])
@@ -236,8 +251,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-wayland-') as work:
         tmp = Path(work)
-        compile_guests(tmp, args.qt or args.editor, args.cairo)
-        disk(tmp, args.qt, args.editor, args.cairo)
+        compile_guests(tmp, args.qt or args.editor, graphics)
+        disk(tmp, args.qt, args.editor, graphics)
         if args.save_demo:
             shutil.copyfile(tmp / 'disk.exfat', tmp / 'pristine.exfat')
         iso = build_iso(str(ROOT), str(tmp), 1280, 800, os.environ.copy(), kernel_path=args.kernel,
@@ -318,27 +333,28 @@ def main():
                 wait(b'exited status=0')
                 wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/deskd --bundle /fat/apps/Wayland.app\n')
-                wait(b'wldemo: fonts ready, ffi and RTL shaping passed')
+                wait(b'wldemo: Pango 1.56.4 mixed directions and wrapping passed' if args.pango
+                     else b'wldemo: fonts ready, ffi and RTL shaping passed')
                 wait(b'wldemo: XKB ready')
                 wait(b'wldemo: keyboard enter')
                 wait(b'wldemo: frame 480x320 night=0 released=1')
-                if args.cairo and b'Cairo 1.18.4 Pixman 0.46.4 boxed surface ready' not in output:
+                if graphics and b'Cairo 1.18.4 Pixman 0.46.4 boxed surface ready' not in output:
                     raise RuntimeError('Expected Cairo and Pixman versions were not reported')
                 shot('day')
-                if args.cairo:
+                if graphics:
                     check_cairo('day')
                 check_image('day', (245, 141, 101), (39, 135, 154))
-                check_text('day')
+                check_text('day', args.pango)
                 qmp.mouse(154, 145)
                 qmp.mouse(0, 0, 1)
                 qmp.mouse(0, 0, 0)
                 wait(b'night=1 released=1')
                 shot('night')
-                if args.cairo:
+                if graphics:
                     check_cairo('night')
                 check_image('night', (18, 32, 61), (22, 66, 88))
 
-                original = check_text('night')
+                original = check_text('night', args.pango)
 
                 def shortcut(letter, shift, caps, night):
                     key(('shift-' if shift else '') + letter)
@@ -366,7 +382,7 @@ def main():
                 wait(b'night=1 released=1')
                 shot('keyboard')
                 check_image('keyboard', (18, 32, 61), (22, 66, 88))
-                edited = check_text('keyboard')
+                edited = check_text('keyboard', args.pango)
                 if sum(a != b for a, b in zip(original, edited)) < 1500:
                     raise RuntimeError('Edited title did not repaint inside the client')
                 # Launch native Text from the dock while the Wayland surface is mapped.
@@ -392,10 +408,10 @@ def main():
                 key('meta_l-alt-down')
                 wait(b'wldemo: frame 1262x623 night=1 released=1')
                 shot('resized')
-                if args.cairo:
+                if graphics:
                     check_cairo('resized')
                 check_image('resized', (18, 32, 61), (22, 66, 88), 4)
-                check_text('resized')
+                check_text('resized', args.pango)
                 key('meta_l-w')
                 wait(b'wldemo: closed')
                 wait(b'wayland: child reaped status=0')
