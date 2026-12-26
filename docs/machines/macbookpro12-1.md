@@ -8711,3 +8711,35 @@ a complete USB report and refusal tests with synthetic VM inputs.
 Touch only Pro observers, the diagnostic inventory hook and fixtures.
 Keep default Limine policy, normal kernel behavior and all physical
 settings unchanged. No installation, one-shot selection or reboot.
+
+### Paired Pro adapter · 2026-12-26 · VM only
+
+At `19520f993`, the [paired observer](macbookpro12-1-early-ownership.md)
+uses the Pro legacy EFI reader and the early inventory mapping with
+a 128-byte receipt in the existing reserved page. The default loader
+matches the previous trial. Neither diagnostic ELF requests Keep IOMMU.
+The earlier terminal EFI profile rebuilt with different bytes after
+extracting the reader. Its installed image remains unchanged.
+
+- Host checks passed 61 inventory scenarios, all 128 single-byte
+  receipt mutations, binding and drift checks, the standard BCM43602
+  probe, legacy reader, EFI import, return and report tests. All seven
+  archived Q35 traces replayed successfully.
+- Two synthetic Q35 runs with real Limine recorded `0xc3000000` before
+  loader entry and `0x41000000` in the kernel with equal pointer values.
+  They saved the snapshots on disposable USB, unmounted and returned.
+  Missing receipt and absent USB prevented automatic return.
+- The native observer refused Q35 PCI identity and the native kernel
+  halted on unqualified CPU state. GRUB held both the EFI refusal and
+  missing observer cases. Manual guest restart reached the default.
+  A refusal before panel validation can leave the prior screen visible.
+
+Private evidence in `native-pair-31f66353c`. Verified the installed
+`790c63d70af66efd`, current `67797f99737744c2`, recovery
+`f9cbab44a38847a8`, Ubuntu loaders and 589 unchanged workspace files.
+No physical change, boot pending or new grant. The next step is a
+separate attended native preparation and exact-stage VM check. The
+Mac's same-boot transition and pointer equality are still unknown.
+Two matching endpoints cannot establish table contents, continuous
+protection, attribution or SSD DMA completion. Preserve all hardware
+restrictions from the preceding scope.
