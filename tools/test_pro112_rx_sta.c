@@ -20,4 +20,9 @@ bool test_sta_close(uint8_t *first,uint8_t *last,uint8_t *unused) {
 }
 
 #include "test_pro112_sta_trace.inc"
+#include "pro112_start_queue.h"
+#ifdef PRO112_PRIVATE_START
+#include "test_pro112_sta_start.inc"
+#else
 #include "test_pro112_sta_vendor.inc"
+#endif

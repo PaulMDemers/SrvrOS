@@ -78,7 +78,9 @@ void fixture_lose_route(void) { lines[0x35]=1u<<24; }
 
 static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     fixture_board=captured;
+#ifndef PRO112_PRIVATE_START
     fixture_stage=fixture_trace_init(fixture_stage);
+#endif
     ops->ram=ram;
     ops->now=fixture_now;
     ops->write=fixture_write;
@@ -90,6 +92,20 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     ops->watch_stop=NULL;
     assert(!sta_prepare(ops,&result) && !visits && !rx.admitted);
     ops->watch_stop=fixture_stop;
+#ifdef PRO112_PRIVATE_START
+    extern bool vendor_start(struct sta_bus *,struct sta_result *);
+    assert(STAGE("vendor"));
+    bool route_valid=vendor_start(ops,&result);
+    assert(!sta_prepare(ops,&result) && rx.admitted && rx.session && !rx.detached);
+    assert(!starts && !mapped && !rx.attempted && !rx.master && !rx.posted);
+    assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED) && read_card(4)==0x08100402);
+    assert(!result.mastered && !result.published && !result.detach_started && !result.timed_out);
+    assert(pci_claim_state(&claim)==PCI_QUARANTINED && !pci_claim_release(&claim));
+    assert(!pro112_rx_release_input(&rx) && !ioapic_hold_release(&owner));
+    assert(!irq_handler_remove(peer_token) && stops==(unsigned)(result.step>=7));
+    assert(ioapic_hold_check(&owner)==route_valid && ioapic_hold_check(&rx.input)==route_valid);
+    if (route_valid) serve_peer();
+#else
     bool ok=sta_prepare(ops,&result);
     assert(!sta_prepare(ops,&result) && rx.admitted && rx.session);
     assert(ok==STAGE("ok"));
@@ -116,7 +132,8 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     unsigned expected=VISIT(2);
     if (!STAGE("attach")) expected|=VISIT(3);
     if (!STAGE("attach") && !STAGE("revision")) expected|=VISIT(7);
-    bool clean=ok || STAGE("revision") || STAGE("tx-busy") || STAGE("empty");
+    bool unready=STAGE("tx-busy") || STAGE("no-idle");
+    bool clean=ok || STAGE("revision") || unready || STAGE("empty");
     if (clean || STAGE("detach") || STAGE("detach-pending") || STAGE("down-pending") ||
         STAGE("late-drift") || STAGE("leak")) {
         if (!STAGE("revision")) expected|=VISIT(12);
@@ -129,13 +146,15 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
     if (STAGE("leak")) assert(result.ring_frees==4 && result.allocated==4096);
     assert(visits==expected && stops==(unsigned)(STAGE("startup") || STAGE("startup-selector")));
     if (STAGE("startup-selector"))
-        assert(result.refused && result.detail==0x80 && !result.writes && !result.rx_maps);
+        assert(result.refused && result.detail==0x80 && result.writes==9 && !result.rx_maps);
     assert(result.timed_out==(STAGE("attach") || STAGE("startup") || STAGE("interrupt") || STAGE("detach")));
     assert(!result.tx_maps && !result.refilled && !irq_handler_remove(peer_token));
     if (ok) {
         assert(result.received && result.checked_frames==8 && result.completed==8 && result.filter_restored);
         assert(result.ring_count==5 && result.rx_maps==256 && result.unmaps==256 && waits==1);
     }
+    if (STAGE("no-idle"))
+        assert(result.verified==256 && result.rx_gate==1 && !result.published && !result.received);
     if (STAGE("empty")) assert(!result.received && result.fenced && !result.completed);
     if (STAGE("budget"))
         assert(!rx.master && !result.mastered && !rx.posted && !rx.ring_ticket && !rx.data_ticket);
@@ -149,7 +168,7 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
         assert(drains==(unsigned)STAGE("deadline") && bells==(unsigned)!STAGE("deadline"));
     } else {
         assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
-        if (expected&VISIT(12) && !STAGE("tx-busy")) assert(rx.retired && unmaps==2);
+        if (expected&VISIT(12) && !unready) assert(rx.retired && unmaps==2);
         else assert(!starts && !mapped && !rx.attempted);
     }
     if (STAGE("drift") || STAGE("late-drift")) lines[0x35]=0;
@@ -168,4 +187,5 @@ static void run_session(struct sta_bus *ops,struct sta_revision captured) {
         assert(pci_claim_state(&claim)==PCI_QUARANTINED && !pci_claim_release(&claim));
         if (!STAGE("drift") && !STAGE("late-drift")) serve_peer();
     }
+#endif
 }

@@ -13,16 +13,21 @@ import pro112_pmustat
 from pro112_binding import require
 
 
-def replay(args):
-    clock = pro112_d11clock.verify(args.clock)
+def verified_inputs(erom_session, clock_session):
+    clock = pro112_d11clock.verify(clock_session)
     pro112_d11clock.check_replay_profile(clock["d11clock"])
-    erom, words = pro112_erom.verified_capture(args.erom)
+    erom, words = pro112_erom.verified_capture(erom_session)
     for receipt in (clock, erom):
         fence = receipt["fence"]
         require(fence["held_until_exit_check"] and not fence["engine_idle_proven"]
                 and not fence["attach"] and fence["command_after"] == "0x0402"
                 and receipt["dma_isolation"] == "translation_disabled_at_samples",
                 "unexpected archive profile")
+    return clock, words
+
+
+def replay(args):
+    clock, words = verified_inputs(args.erom, args.clock)
     print("Archived Pro fences held. VT-d translation off at samples. Engine idle unproven.", flush=True)
     fixtures = Path(__file__).parent / "fixtures"
     command = [args.program.resolve(), "--query-only",

@@ -293,7 +293,9 @@ static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned 
 #endif
 static inline bool rx_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
 #ifdef SRVROS_PRO112_RX
+#if !defined(SRVROS_PRO112_STA_REPLAY) || !defined(PRO112_PRIVATE_START)
     if(!pci && result->step!=2 && result->step!=3 && result->step!=13)return false;
+#endif
     check_session();
 #ifdef SRVROS_PRO112_STA_REPLAY
     if(rx_session && replay_access(pci,off,n,write,value)) {

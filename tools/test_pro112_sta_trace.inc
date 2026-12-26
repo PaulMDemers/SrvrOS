@@ -12,7 +12,6 @@ static struct request script[1024];
 static unsigned length,cursor,cut,selectors;
 static unsigned wrapper_window=0x18101000;
 static struct query_dma probes;
-static uint8_t snapshot[32768];
 static bool narrow,drift_before,drift_after;
 void fixture_lose_route(void);
 
@@ -85,7 +84,13 @@ const char *fixture_trace_init(const char *name) {
     return cut?name:"ok";
 }
 
+#ifdef PRO112_PRIVATE_START
+static bool startup_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value);
+#endif
 static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned *value) {
+#ifdef PRO112_PRIVATE_START
+    if(result->step>=4)return startup_access(pci,off,n,write,value);
+#endif
     if(cursor>=length)return false;
     const struct request *r=script+cursor;
     if(result->step!=r->phase || pci!=r->pci || window!=r->core || wrapper_window!=r->wrapper ||
@@ -100,12 +105,15 @@ static bool replay_access(bool pci,uintptr_t off,unsigned n,bool write,unsigned 
     } else if(!pci && window==0x18001000 && off>=0x200 && off<0x380) {
         if(selectors!=PROBE_AT || !query_probe(&probes,bus->read(4)&0xffff,window,
             wrapper_window,result->step,off,n,write,value))return false;
+        if(!write && length==CLOCK_EVENTS && *value!=r->value)return false;
     } else if(!write)*value=r->value;
     cursor++;
     if(drift_after && cursor==cut)fixture_lose_route();
     return true;
 }
 
+#ifndef PRO112_PRIVATE_START
+static uint8_t snapshot[32768];
 static void replay_stage(unsigned phase,void *os) {
     if(!length)return;
     assert(result->step==phase && !result->active && !rx_session->master);
@@ -156,3 +164,4 @@ unsigned fixture_trace_end(const void *regs,const struct sta_result *r) {
     assert(!memcmp(snapshot,regs,sizeof snapshot));
     return failed->phase;
 }
+#endif

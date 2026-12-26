@@ -59,7 +59,26 @@ int wlc_iovar_setint(void *core,const char *name,int value) {
 }
 unsigned wlc_intrsoff(void *core) { assert(core==&fixture_core);return 0; }
 void wlc_intrsrestore(void *core,unsigned mask) { assert(core==&fixture_core && !mask); }
-void wlc_reset(void *core) { assert(core==&fixture_core); }
+static void queue_requests(unsigned first,unsigned end) {
+    volatile uint32_t *d=(void *)bus->regs;
+    for(unsigned i=first;i<end;i++) {
+        struct query_op op=startup_queue_op(i,fixture_base);
+        volatile uint32_t *p=d+op.off/4;
+        if(!op.write)assert(osl_readl(p)==op.value);
+        else {
+            osl_writel(op.value,p);
+            if((op.off&31)==12 && !FAULT("no-idle")) {
+                /* Synthetic hardware loads the pointer from the base. */
+                p[-2]=p[-1]&0xffff;
+                p[1]=0x20000000|p[-2];
+            }
+        }
+    }
+}
+void wlc_reset(void *core) {
+    assert(core==&fixture_core && result->step==8);
+    queue_requests(0,RESET_OPS);
+}
 void wlc_init(void *core) {
     assert(core==&fixture_core && starting && result->step==9);
     if(FAULT("startup-selector")) {
@@ -67,15 +86,7 @@ void wlc_init(void *core) {
         assert(0);
     }
     volatile uint32_t *d=(void *)bus->regs;
-    for(unsigned i=0;i<5;i++) {
-        unsigned low=fixture_base[i];
-        volatile uint32_t *q=d+(i?0x200+64*(i-1):0x220)/4;
-        osl_writel(i?1:0x036c0851,q);
-        osl_writel(low&0xffff,q+1);
-        osl_writel(low,q+2);
-        osl_writel(0x80000000,q+3);
-        q[4]=0x20000000|(low&0xffff); /* Synthetic hardware reader. */
-    }
+    queue_requests(RESET_OPS,START_OPS-1);
     if(FAULT("startup"))osl_delay(50);
     for(unsigned i=0;i<POSTED;i++) {
         struct packet *p=fixture_packet[i]=osl_pktget(fixture_os,2048);
@@ -88,9 +99,9 @@ void wlc_init(void *core) {
     }
     if(FAULT("tx-busy"))fixture_ring[1][0]=1;
     osl_writel(3,d+MAC_CTL);
-    osl_writel(fixture_base[0]+4096,d+0x224/4);
+    queue_requests(START_OPS-1,START_OPS);
     assert(result->held==1 && result->verified==POSTED && !result->published);
-    assert(d[0x224/4]==(fixture_base[0]&0xffff));
+    assert(d[0x224/4]==(FAULT("no-idle")?0:(fixture_base[0]&0xffff)));
 }
 int wlc_up(void *core) {
     assert(core==&fixture_core);

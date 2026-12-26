@@ -13,10 +13,11 @@ CLOCK = "d4c99fb4b0561098a8749bf6e992df27d4da32c9ebf58f05896b63b728ec6c02"
 RESOURCE = "cd2e896b997855464c13a2c676a989aea8ba1c309e0d32f67f11063859892fd2"
 
 
-def stream(lines, readiness):
+def stream(lines, readiness, erom=None):
     core, wrapper = 0x18001000, 0x18101000
     bars = writes = reads = 0
     events = []
+    rom_reads = []
     for line in lines:
         kind, phase, number, index, *data = line.split()
         stage, number, index = map(int, (phase, number, index))
@@ -44,6 +45,13 @@ def stream(lines, readiness):
             if op not in ("R2", "W2", "R4", "W4"):
                 raise ValueError("bad BAR operation")
             width, write = int(op[1]), op[0] == "W"
+            if erom is not None and core == 0x1810a000:
+                # The original logger redacts EROM reads. Supply only the
+                # separately verified words to the private host process.
+                if op != "R4" or value or offset % 4 or not 0 <= offset < 304:
+                    raise ValueError("unexpected EROM request")
+                rom_reads.append(offset // 4)
+                value = erom[offset // 4]
         else:
             raise ValueError("unknown request")
         events.append(f"{stage} {int(pci)} {core:x} {wrapper:x} "
@@ -53,24 +61,28 @@ def stream(lines, readiness):
                 core = value
             elif offset in (0xac, 0x70):
                 wrapper = value
+    if erom is not None and (len(rom_reads) != 87 or set(rom_reads) != set(range(76))):
+        raise ValueError("incomplete EROM access sequence")
     expected = (820, 131, 0) if readiness else (805, 131, 34)
     if (bars, writes, reads) != expected:
         raise ValueError("incomplete request record")
     return len(events), "".join(events).encode("ascii")
 
 
-def archive(path):
+def archive(path, erom=None):
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest not in (READINESS, CLOCK, RESOURCE):
         raise ValueError(f"{path.name} is not a pinned STA replay")
     lines = raw.decode("ascii").splitlines()
     if digest == READINESS:
+        if erom is not None:
+            raise ValueError("startup requires a trace with read replies")
         starts = [i + 1 for i, s in enumerate(lines) if s == "BEGIN"]
         ends = [i for i, s in enumerate(lines) if s.startswith("END ")]
         return [stream(lines[a:b], True) for a, b in zip(starts, ends, strict=True)]
     end = next(i for i, s in enumerate(lines) if s.startswith("PASS "))
-    return [stream(lines[:end], False)]
+    return [stream(lines[:end], False, erom)]
 
 
 def replay(fixture, count, payload, index):

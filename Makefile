@@ -8345,7 +8345,7 @@ build/tests/pro112-route-hold$(HOST_EXE): tools/test_pro112_route_hold.c kernel/
 # include it in the boot path or grant a physical device to these tests.
 .PHONY: test-pro112-rx
 PRO112_RX_CASES := live-watch-sta-ok live-watch-sta-revision live-watch-sta-attach live-watch-sta-startup \
-                   live-watch-sta-startup-selector live-watch-sta-trace-before \
+                   live-watch-sta-startup-selector live-watch-sta-trace-before live-watch-sta-no-idle \
                    live-watch-sta-trace live-watch-sta-trace-alias live-watch-sta-trace-width \
                    live-watch-sta-trace-drift live-watch-sta-trace-query live-watch-sta-trace-detach \
                    live-watch-sta-tx-busy live-watch-sta-drift live-watch-sta-expire live-watch-sta-deadline \
@@ -8365,7 +8365,7 @@ build/pro112-rx/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_RX -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
 -include build/pro112-rx/pro112_rx.d build/pro112-rx/bcm4360_sta.d
-build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_sta_trace.inc tools/pro112_query.h tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
+build/tests/pro112-rx$(HOST_EXE): $(PRO112_RX_SRC) tools/test_pro112_session.inc tools/test_pro112_sta_vendor.inc tools/test_pro112_sta_trace.inc tools/pro112_query.h tools/pro112_start_queue.h tools/test_pro112_cutoff.inc $(DMA_TEST_DEPS) kernel/diagnostics/pro112_rx.h kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(wildcard kernel/diagnostics/bcm4360*.inc) kernel/src/arch/x86_64/ioapic.c kernel/src/arch/x86_64/ioapic.h
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) -Wno-unused-parameter -DSRVROS_IRQ_HANDLERS_HOST_TEST -DSRVROS_PRO112_RX $(PRO112_RX_SRC) -Wl,--gc-sections -o $@
 build/pro112-rx/transport.o: build/pro112-rx/pro112_rx.o build/pro112-rx/bcm4360_sta.o
@@ -13859,6 +13859,18 @@ endif
 pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
 	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
 	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
+
+# The private object and linked host executable stay outside the checkout.
+.PHONY: test-pro112-sta-start-local
+test-pro112-sta-start-local: $(PRO112_RX_SRC) tools/test_pro112_sta_start.inc $(DMA_TEST_DEPS)
+	@test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_STA_TRACE))" || \
+		{ echo "Supply EROM and D11 clock sessions and a pinned STA reply trace" >&2; exit 1; }
+	@case "$$(realpath -m "$(BCM4360_DIR)")/" in "$(CURDIR)/"*) echo "Use an external BCM4360_DIR" >&2; exit 1;; esac
+	@mkdir -p "$(BCM4360_DIR)"
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $(BCM4360_STA)" | sha256sum -c -
+	umask 077; $(HOST_CC) $(DMA_TEST_FLAGS) -Wno-unused-parameter -DSRVROS_IRQ_HANDLERS_HOST_TEST -DSRVROS_PRO112_RX \
+		-DPRO112_PRIVATE_START $(PRO112_RX_SRC) kernel/src/sha256.c -Wl,--gc-sections -no-pie "$(BCM4360_STA)" -o "$(BCM4360_DIR)/test-sta-start"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_sta_start.py "$(BCM4360_DIR)/test-sta-start" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" "$(PRO112_STA_TRACE)"
 
 .PHONY: test-pro112-pmu-views-local
 test-pro112-pmu-views-local: pro112-build-replay
