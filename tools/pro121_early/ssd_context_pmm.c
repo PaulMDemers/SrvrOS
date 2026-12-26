@@ -27,7 +27,7 @@ static unsigned char original[ARENA_BYTES];
 
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     const uint64_t base = 0x120000000ull, list = 0x74d03000, fis = 0x74d04000;
     size_t used = fread(ram, 1, ARENA_BYTES, stdin);
     assert(used && feof(stdin) && !ferror(stdin) && !(used % 4096) && used < ARENA_BYTES);
@@ -37,6 +37,42 @@ int main(int argc, char **argv)
     struct limine_memmap_entry tables = {base, ARENA_BYTES, LIMINE_MEMMAP_ACPI_NVS};
     struct limine_memmap_entry free_ram = {base + ARENA_BYTES, sizeof ram - ARENA_BYTES,
                                           LIMINE_MEMMAP_USABLE};
+    if (argc == 3) {
+        /* Fresh boots with one child either reclaimable (current PMM) or
+         * already usable (hypothetical reclaim). The two endpoints stay
+         * reserved in both maps. Never edit the PMM bitmap directly. */
+        char *end;
+        unsigned long index = strtoul(argv[2], &end, 10);
+        assert(!*end && index > 0 && index < used / 4096);
+        bool reuse = !strcmp(argv[1], "child-usable");
+        assert(reuse || !strcmp(argv[1], "child-reclaimable"));
+        uint64_t offset = index * 4096;
+        struct limine_memmap_entry left = {base, offset, LIMINE_MEMMAP_RESERVED};
+        struct limine_memmap_entry child = {base + offset, 4096,
+            reuse ? LIMINE_MEMMAP_USABLE : LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE};
+        struct limine_memmap_entry right = {child.base + 4096, ARENA_BYTES - offset - 4096,
+                                             LIMINE_MEMMAP_RESERVED};
+        struct limine_memmap_entry *parts[] = {&ssd, &left, &child, &right, &free_ram};
+        struct limine_memmap_response split = {.entry_count=5, .entries=parts};
+        pmm_init(&split, (uintptr_t)ram - base);
+        assert(pmm_pin_boot_dma(list, fis));
+        assert(!memcmp(original, ram, ARENA_BYTES));
+        assert(pmm_frame_has_tag(child.base, reuse ? PMM_FRAME_FREE : PMM_FRAME_RESERVED));
+        uint64_t pa = pmm_alloc_frames_above(1, base);
+        if (reuse) {
+            assert(pa == child.base);
+            memset(ram + offset, 0xa5, 4096);
+            assert(memcmp(original + offset, ram + offset, 4096));
+            assert(!memcmp(original, ram, offset));
+            assert(!memcmp(original + offset + 4096, ram + offset + 4096, right.length));
+        } else {
+            assert(pa >= free_ram.base && !memcmp(original, ram, ARENA_BYTES));
+        }
+        assert(pmm_frame_has_tag(base, PMM_FRAME_RESERVED));
+        assert(pmm_frame_has_tag(base + ARENA_BYTES - 4096, PMM_FRAME_RESERVED));
+        assert(pmm_boot_dma_held(list, fis));
+        return 0;
+    }
     struct limine_memmap_entry *ranges[] = {&ssd, &tables, &free_ram};
     struct limine_memmap_response map = {.entry_count=3, .entries=ranges};
     const bool metadata = !strcmp(argv[1], "metadata");

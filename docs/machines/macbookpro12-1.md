@@ -9043,3 +9043,35 @@ Check whether the pinned loader and production PMM preserve both
 reserved pages and how an unreserved child affects the handoff.
 Compare synthetic bytes independently of allocation tags. Stop
 on any unexplained map or content change. No native work or grants.
+
+### Type 0 reservation replay and child coverage · 2026-12-26
+
+Replayed the two photographed descriptor rows for `68b5ec7cc315e53b`
+using synthetic addresses. All six [guest cases](macbookpro12-1-early-ownership.md)
+agreed under KVM and TCG. Pinned Limine `5be26a73d` delivered reserved
+memory for EFI type 0. The actual PMM kept all twelve synthetic pages
+reserved. External guest RAM checks matched all bytes before PMM,
+after startup and after single-page and contiguous allocation and reuse.
+
+The first Zig build caught a shadowed name. The first KVM child control
+stopped before PMM as intended but contradicted the expected map type.
+Limine delivered bootloader-reclaimable for loader data. Corrected the
+expectation and required both endpoints reserved and the exact child
+reclaimable. Both the SSD context and peer leaf controls stopped there.
+
+Sanitized host replay passed 32 PMM boots and the paired archive check.
+The current PMM leaves reclaimable pages alone. In ten separate usable
+controls an individual child was allocated while both endpoint pages
+stayed intact. Scattered children passed the positive hold and all
+300 injected faults were refused. The endpoint report alone cannot
+establish coverage of the real tree.
+
+All ten descriptor tests passed in Debug and ReleaseSafe.
+The full early ownership suite passed with the blitter disabled
+and enabled-empty.
+
+Private evidence in `type0-4dc6ccedb`. No physical boot or installed
+changes. Next investigate firmware allocation records for independent
+evidence of the shared unit's complete child page set and lifetime.
+No native table reads, VT-d activation, GPU reset or retirement.
+Keep the SSD running, USB timing unchanged and Wi-Fi fenced.

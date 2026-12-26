@@ -42,7 +42,7 @@ def span(start, end):
     require(0 <= start < end <= LIMIT and not (start | end) % PAGE, 'invalid range')
 
 
-def check(view, phase):
+def check(view, phase, backing):
     """Require an independently held, non-allocatable source before decoding bytes."""
     require(view.boot > 0 and view.key > 0, 'missing boot or map key')
     require(0 < len(view.regions) <= 2048 and 0 < len(view.holds) <= 256, 'map budget')
@@ -51,7 +51,8 @@ def check(view, phase):
         span(r.start, r.end)
         require(prev <= r.start, 'overlapping or unsorted map')
         prev = r.end
-    expected = 'efi-nvs' if phase in PHASES[:3] else 'limine-nvs'
+    require(backing in ('nvs', 'reserved'), 'unknown reservation profile')
+    expected = ('efi-' if phase in PHASES[:3] else 'limine-') + backing
     if phase == 'loader':
         expected = 'loader-held'
     approved = {}
@@ -79,8 +80,9 @@ class Handoff:
     A stale ExitBootServices key permits one fresh observation. No stage
     advances during retry. A failed check never releases backing pages.
     """
-    def __init__(self, first):
-        self.claim = check(first, PHASES[0])
+    def __init__(self, first, *, backing='nvs'):
+        self.backing = backing
+        self.claim = check(first, PHASES[0], backing)
         self.pinned = frozenset(addr for addr, _, _ in self.claim.pages)
         self.phase = 0
         self.key = first.key
@@ -93,7 +95,7 @@ class Handoff:
         self.failed = True
         require(self.phase + 1 < len(PHASES) and phase == PHASES[self.phase + 1],
                 'unexpected stage')
-        require(check(view, phase) == self.claim, 'reservation drift')
+        require(check(view, phase, self.backing) == self.claim, 'reservation drift')
         if phase in ('before-start', 'exit'):
             # The EFI key is opaque. Only compare for equality.
             require(self.regions == view.regions or view.key != self.key, 'stale EFI map')

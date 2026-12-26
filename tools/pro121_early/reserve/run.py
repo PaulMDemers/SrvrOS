@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import socket
 import struct
 import subprocess
 import sys
@@ -11,18 +12,27 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ssd_context import ARENA, END, PAGE, image, inspect, require
 from loader_boundary import LOADER
-from uefi_usb_smoke import default_ovmf_path
+from air_loader_iommu_smoke import Qtest, connect, default_ovmf_path, wait_for, wait_for_output
 
 BINS = Path('build/tests/pro121-reserve')
 LIMINE = Path('build/limine-binary/BOOTX64.EFI')
 RELEASE = '0000000000000001'
-CASES = ('held', 'gap', 'changed')
+CASES = ('reserved', 'child', 'context', 'held', 'gap', 'changed')
+CHECK = 'kernel: check guest RAM\n'
 
 
 def expected(mode):
     rows = ['efi: control 11 NVS + 1 loader data' if mode == 'gap' else 'efi: 12 NVS before LoadImage',
             'efi: conflicts refused=3 bytes intact before StartImage']
-    if mode == 'gap':
+    if mode == 'reserved':
+        rows[0] = 'efi: 12 reserved before LoadImage'
+        rows += ['kernel: 12 reserved before PMM'] + [CHECK.rstrip()] * 3
+        rows.append('kernel: allocation and reuse passed, 12 pages intact grants=0')
+    elif mode in ('child', 'context'):
+        rows[0] = 'efi: 11 reserved + 1 loader data child'
+        name = 'peer leaf table' if mode == 'child' else 'SSD context'
+        rows += [f'kernel: endpoints reserved, {name} reclaimable', 'kernel: refused map before PMM']
+    elif mode == 'gap':
         rows.append('kernel: refused map before PMM')
     elif mode == 'changed':
         rows += ['efi: injected peer drift', 'kernel: refused bytes before PMM']
@@ -30,6 +40,33 @@ def expected(mode):
         rows += ['kernel: 12 NVS bytes intact before PMM',
                  'kernel: 245 allocations outside tables, 12 pages intact grants=0']
     return '\n'.join(rows) + '\n'
+
+
+def verify_ram(cmd, log, debug, channel):
+    # Only the disposable VM exposes these addresses. Read all twelve
+    # synthetic pages externally, even if Limine supplied no direct mapping.
+    im = image(BINS / 'peer')
+    cmd += ['-qtest', f'unix:{channel},server=on,wait=off', '-qtest-log', '/dev/null']
+    with socket.socket(socket.AF_UNIX) as sock, subprocess.Popen(
+            cmd, stdout=log, stderr=subprocess.STDOUT) as proc:
+        try:
+            wait_for(lambda: connect(sock, channel), 'QTest unavailable')
+            sock.settimeout(5)
+            with sock.makefile('rwb', buffering=0) as stream:
+                q = Qtest(stream)
+                for stage in range(1, 4):
+                    report = wait_for_output(debug, lambda s: s.count(CHECK) >= stage, proc, 60)
+                    require(report == expected('reserved').split(CHECK)[0] + CHECK * stage,
+                            'unexpected checkpoint order')
+                    for addr, frame in im.frames.items():
+                        want = bytes([0xa5])*PAGE if addr == END-PAGE else frame.data
+                        got = q.command('read', addr, PAGE).to_bytes(PAGE, 'big')
+                        require(got == want, f'page {addr:#x} changed at checkpoint {stage}')
+                    q.command('writeb', ARENA-PAGE, stage)
+            return proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def boot(mode, out, accel):
@@ -58,7 +95,10 @@ def boot(mode, out, accel):
                '-monitor', 'none', '-display', 'none', '-serial', f'file:{serial}',
                '-debugcon', f'file:{debug}', '-device', 'isa-debug-exit,iobase=0xf4,iosize=4']
         with (out / (mode+'.log')).open('xb') as log:
-            rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=90).returncode
+            if mode == 'reserved':
+                rc = verify_ram(cmd, log, debug, Path(tmp)/'qtest')
+            else:
+                rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=90).returncode
         require(rc == 33 and debug.read_text() == expected(mode), f'{mode}: check {out}, status {rc}')
         print(mode, expected(mode).splitlines()[-1], flush=True)
 

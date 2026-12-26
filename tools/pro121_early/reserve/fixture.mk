@@ -17,4 +17,4 @@ $(RO)/guest.elf: $(RS)/guest.c $(RO)/peer $(RS)/fixture.mk kernel/src/limine_req
 	$(LD) $(LDFLAGS) $@.o $@.pmm.o $@.requests.o -o $@
 
 .PHONY: pro121-reserve-guest
-pro121-reserve-guest: $(RO)/guest.elf $(RO)/held.efi $(RO)/gap.efi $(RO)/changed.efi $(LIMINE_DIR)/BOOTX64.EFI
+pro121-reserve-guest: $(RO)/guest.elf $(RO)/held.efi $(RO)/gap.efi $(RO)/changed.efi $(RO)/reserved.efi $(RO)/child.efi $(RO)/context.efi $(LIMINE_DIR)/BOOTX64.EFI

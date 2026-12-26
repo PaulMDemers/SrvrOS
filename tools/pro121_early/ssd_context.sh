@@ -20,6 +20,11 @@ for shape in ssd peer identity; do
     done
 done
 echo "PASS 12 simulated PMM boots, root and interrupt metadata collisions detected" >&2
+for page in {1..10}; do
+    "$tmp/pmm" child-reclaimable "$page" < "$tmp/peer"
+    "$tmp/pmm" child-usable "$page" < "$tmp/peer"
+done
+echo "PASS 20 PMM boots, ten single-child reclaimable and usable pairs" >&2
 python3 -IB "$dir/test_ssd_context.py" "$tmp"
 python3 -IB "$dir/reserve/test_hold.py" "$tmp"
 python3 -IB "$dir/ssd_context.py" "$tmp" "$@"

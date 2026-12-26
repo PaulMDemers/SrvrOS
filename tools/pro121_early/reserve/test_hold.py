@@ -1,12 +1,13 @@
 """Inject faults at each boundary, including pages used only by a peer."""
 from dataclasses import replace
 from pathlib import Path
+import struct
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hold import ARENA, END, LIMIT, PAGE, PHASES, Handoff, Region, View
-from ssd_context import image
+from ssd_context import ADDRESS, image, inspect
 
 DIR = Path(sys.argv.pop(1))
 
@@ -27,17 +28,72 @@ def step(h, i, v):
     return h.advance(PHASES[i], v, attempted_key=v.key if i == 2 else None)
 
 
-def run(series):
-    h = Handoff(series[0])
+def run(series, backing='nvs'):
+    h = Handoff(series[0], backing=backing)
     for i, v in enumerate(series[1:], 1):
         if not step(h, i, v):
             raise AssertionError('unexpected retry')
     return h
 
 
+def scatter(im):
+    """Relocate only indirect tables, keeping the two reported pages fixed."""
+    targets = {ARENA + i*PAGE: ARENA + (251 - i*19)*PAGE for i in range(1, 11)}
+    frames = {}
+    for addr, role, _ in inspect(im)['tables']:
+        f = im.frames[addr]
+        data = bytearray(f.data)
+        if role in ('root', 'context', 39, 30, 21):
+            stride = 16 if role in ('root', 'context') else 8
+            for i in range(0, PAGE, stride):
+                word, = struct.unpack_from('<Q', data, i)
+                if word:
+                    struct.pack_into('<Q', data, i, targets[word & ADDRESS] | (word & ~ADDRESS))
+        frames[targets.get(addr, addr)] = replace(f, data=bytes(data))
+    return replace(im, frames=frames)
+
+
+def scattered_views(im):
+    for phase, v in zip(PHASES, views(im)):
+        kind = 'efi-reserved' if phase in PHASES[:3] else 'limine-reserved'
+        if phase == 'loader':
+            kind = 'loader-held'
+        regions = tuple(Region(a, a+PAGE, kind) for a in sorted(im.frames))
+        yield replace(v, regions=regions)
+
+
 class Reservation(unittest.TestCase):
     def setUp(self):
         self.all = tuple(views(image(DIR / 'peer')))
+
+    def test_reserved_children(self):
+        im = scatter(self.all[0].image)
+        series = tuple(scattered_views(im))
+        h = run(series, 'reserved')
+        self.assertEqual(set(im.frames), h.pinned)
+        self.assertEqual(len(h.pinned), 12)
+        self.assertEqual(inspect(im)['requesters'], 2)
+        self.assertEqual(im.root, ARENA)
+        self.assertEqual(im.irta, (END-PAGE) | 7)
+        with self.assertRaisesRegex(ValueError, 'outside reservation'):
+            run(series)  # Original NVS profile stays strict.
+        for i, v in enumerate(series):
+            for j in range(1, 11):
+                # Neither the two endpoint descriptors nor the pointers change.
+                child = v.regions[j]
+                for kind in ('usable', 'reclaimable', 'efi-nvs', 'limine-nvs'):
+                    bad = replace(v, regions=v.regions[:j] + (replace(child, kind=kind),)
+                                  + v.regions[j+1:])
+                    with self.subTest(phase=i, child=j, kind=kind), self.assertRaisesRegex(
+                            ValueError, 'outside reservation'):
+                        run(series[:i] + (bad,) + series[i+1:], 'reserved')
+                # Removing both hold and bytes must stop the indirect walk.
+                holds = tuple(row for row in v.holds if row[0] != child.start)
+                frames = dict(im.frames)
+                del frames[child.start]
+                missing = replace(v, holds=holds, image=replace(im, frames=frames))
+                with self.assertRaisesRegex(ValueError, 'unreserved table'):
+                    run(series[:i] + (missing,) + series[i+1:], 'reserved')
 
     def test_layouts_and_allocation_boundaries(self):
         for shape, n in (('ssd', 7), ('peer', 12), ('identity', 10)):

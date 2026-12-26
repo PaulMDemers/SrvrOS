@@ -7,6 +7,9 @@ const raw = @embedFile("tree");
 const fault = @embedFile("scenario");
 const gap = std.mem.eql(u8, fault, "gap");
 const changed = std.mem.eql(u8, fault, "changed");
+const missing_context = std.mem.eql(u8, fault, "context");
+const missing_child = std.mem.eql(u8, fault, "child");
+const reserved = std.mem.eql(u8, fault, "reserved") or missing_child or missing_context;
 const root = 0x120000000;
 const interrupt = root + 255 * 4096;
 var scratch: [131072]u8 align(8) = undefined;
@@ -19,11 +22,15 @@ fn say(s: []const u8) void {
     );
 }
 
+fn kind(i: usize) efi.tables.MemoryType {
+    if ((gap and i == 11) or (missing_child and i == 10) or (missing_context and i == 1)) return .loader_data;
+    return if (reserved) .reserved_memory_type else .acpi_memory_nvs;
+}
+
 fn verify(bs: *efi.tables.BootServices) !void {
     const map = try bs.getMemoryMap(&scratch);
     for (0..12) |i| {
         const addr: u64 = if (i == 11) interrupt else root + i * 4096;
-        const expected: efi.tables.MemoryType = if (i == 11 and gap) .loader_data else .acpi_memory_nvs;
         var it = map.iterator();
         var found = false;
         while (it.next()) |r| {
@@ -31,7 +38,9 @@ fn verify(bs: *efi.tables.BootServices) !void {
             if (r.number_of_pages > (std.math.maxInt(u64) - start) / 4096) return error.Wrap;
             const end = start + 4096 * r.number_of_pages;
             if (start >= addr + 4096 or end <= addr) continue;
-            if (found or start > addr or end < addr + 4096 or r.type != expected) return error.Overlap;
+            if (found or start > addr or end < addr + 4096 or r.type != kind(i)) return error.Overlap;
+            if (r.type == .reserved_memory_type and @as(u64, @bitCast(r.attribute)) != 0xf)
+                return error.Attributes;
             found = true;
         }
         if (!found) return error.Hole;
@@ -39,7 +48,7 @@ fn verify(bs: *efi.tables.BootServices) !void {
     const pages: *const volatile [raw.len]u8 = @ptrFromInt(root);
     for (0..raw.len) |i| if (pages[i] != raw[i]) return error.Drift;
     const last: *const volatile [4096]u8 = @ptrFromInt(interrupt);
-    for (0..4096) |i| if (last[i] != 0) return error.IrtaDrift;
+    for (0..4096) |i| if (last[i] != (if (reserved) 0xa5 else 0)) return error.IrtaDrift;
 }
 
 // Same bounded volume path construction as the Air Q35 fixture.
@@ -70,13 +79,27 @@ fn loaderPath(volume: *const efi.protocol.DevicePath, storage: *[512]u8, child: 
 
 fn trial(bs: *efi.tables.BootServices) !void {
     if (raw.len != 11 * 4096) @compileError("wrong peer layout");
-    const table = try bs.allocatePages(.{ .address = @ptrFromInt(root) }, .acpi_memory_nvs, 11);
-    const ir = try bs.allocatePages(.{ .address = @ptrFromInt(interrupt) }, if (gap) .loader_data else .acpi_memory_nvs, 1);
-    if (@intFromPtr(table.ptr) != root or @intFromPtr(ir.ptr) != interrupt) return error.BadAddress;
-    @memcpy(std.mem.sliceAsBytes(table), raw);
-    @memset(&ir[0], 0);
+    if (reserved) {
+        // Separate NVS handshake page for the external guest RAM checks.
+        const gate = try bs.allocatePages(.{ .address = @ptrFromInt(root - 4096) }, .acpi_memory_nvs, 1);
+        @memset(&gate[0], 0);
+    }
+    for (0..12) |i| {
+        const addr = if (i == 11) interrupt else root + i * 4096;
+        const table = try bs.allocatePages(.{ .address = @ptrFromInt(addr) }, kind(i), 1);
+        if (@intFromPtr(table.ptr) != addr) return error.BadAddress;
+        if (i == 11) {
+            @memset(&table[0], if (reserved) 0xa5 else 0);
+        } else {
+            @memcpy(&table[0], raw[i * 4096 ..][0..4096]);
+        }
+    }
     try verify(bs);
-    say(if (gap) "efi: control 11 NVS + 1 loader data\n" else "efi: 12 NVS before LoadImage\n");
+    if (reserved) {
+        say(if (missing_child or missing_context) "efi: 11 reserved + 1 loader data child\n" else "efi: 12 reserved before LoadImage\n");
+    } else {
+        say(if (gap) "efi: control 11 NVS + 1 loader data\n" else "efi: 12 NVS before LoadImage\n");
+    }
     const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
     const device = image.device_handle orelse return error.NoDevice;
     const volume = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoPath;
@@ -92,7 +115,8 @@ fn trial(bs: *efi.tables.BootServices) !void {
     try verify(bs);
     say("efi: conflicts refused=3 bytes intact before StartImage\n");
     if (changed) {
-        table[10][0] ^= 1;
+        const target: *volatile u8 = @ptrFromInt(root + 10 * 4096);
+        target.* ^= 1;
         say("efi: injected peer drift\n");
     }
     _ = try bs.startImage(child);

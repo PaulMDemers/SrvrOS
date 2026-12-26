@@ -213,3 +213,33 @@ test "previous reservation layout, including what a descriptor-only check cannot
     rows[1].pages = 254;
     try t.expect(std.meta.eql(baseline, try check(r, &rows)));
 }
+
+test "Pro type zero report cannot detect loss of a separate child descriptor" {
+    // Reproduce the photographed fields with synthetic, disjoint descriptors.
+    const r = m.Registers{ .root = root, .irta = ir | 7 };
+    var rows: [12]Row = undefined;
+    for (&rows, 0..) |*row, i| row.* = .{
+        .start = if (i == 11) ir else root + i * 2 * page,
+        .kind = .reserved_memory_type,
+        .attrs = 0xf,
+    };
+    const base = try check(r, &rows);
+    try t.expect(!base.eime and base.interrupt_bytes == page);
+    for ([_]m.Coverage{ base.root, base.interrupt }) |c| {
+        try t.expect(c.complete() and c.pages == 1 and c.segments == 1);
+        try t.expect(c.types == 1 and !c.other_type and c.kind == .reserved_memory_type);
+        try t.expect(c.attrs_all == 0xf and c.attrs_any == 0xf);
+    }
+    for (0..12) |i| {
+        var changed = rows;
+        changed[i].kind = .loader_data;
+        const a = snapshot(r, &rows);
+        const b = snapshot(r, &changed);
+        if (i == 0 or i == 11) {
+            try t.expectError(error.DescriptorDrift, m.compare(a, b, &scratch));
+        } else {
+            try t.expect(std.meta.eql(base, try m.compare(a, b, &scratch)));
+            try t.expect(std.meta.eql(base, try check(r, &changed)));
+        }
+    }
+}

@@ -1375,3 +1375,69 @@ observer fills, checks, clears and rechecks every byte of that
 storage before calling the guest map service. This extra test runs
 only in the VM. The native diagnostic retains all three platform
 admissions and its original register read budget.
+
+### Replaying EFI reserved memory and losing individual child tables (2026-12-26)
+
+The photograph for `68b5ec7cc315e53b` establishes the EFI descriptor
+type of two pages. The [map tests](../../tools/pro121_early/vtd_map_test.zig)
+recreate the report with synthetic addresses. Both rows have one
+segment, full coverage, type mask 1 (EFI type 0) and attributes 0xf.
+The interrupt table spans 4096 bytes with EIME clear. Changing either
+intersecting row between samples raises a drift error. Changing any
+one of ten separate child descriptors to loader data produces the
+same report even when the change occurs between the two samples.
+
+#### Pinned Limine and the SrvrOS allocator
+
+Use the six cases in the [reservation harness](../../tools/pro121_early/reserve/run.py)
+with the build and run commands under **Disposable Q35 test** above.
+KVM and TCG used the same binaries and produced identical debug
+reports. The guest checks loaded base revision 6. There is no active
+remapper, Keep IOMMU request or host disk attached to the guest.
+
+| Additional fixture | Delivered memory map and result |
+| --- | --- |
+| All twelve pages EFI reserved, attributes 0xf | Limine delivered twelve reserved pages. All remained reserved and byte-identical at all three memory checks. |
+| Only the SSD context page allocated as loader data | Both endpoints reserved, context bootloader-reclaimable. The fixture stopped before PMM startup. |
+| Only the peer's lowest-level table allocated as loader data | Both endpoints reserved, peer table bootloader-reclaimable. The fixture stopped before PMM startup. |
+
+The EFI producer owns its synthetic allocations before loading Limine.
+It checks page types and contents before loading and before starting
+the loader. The positive case uses a nonzero pattern across the entire
+opaque interrupt page. A separate NVS mailbox pauses the guest before
+PMM initialization, just after initialization and after allocation and
+reuse. QTest compares all 49,152 bytes at each stop without assuming
+that reserved memory is directly mapped. Only the mailbox receives
+acknowledgements. The guest verifies that 244 single pages fill the gap
+and the next allocation skips the interrupt table. After freeing those
+allocations, a 245-page run must skip the gap and a 244-page run must
+fit exactly. The fixture also checks the final map and all frame tags.
+
+#### What the child tests establish
+
+The synthetic two-requester tree contains two context pages and two
+four-level translation paths. The [host tests](../../tools/pro121_early/reserve/test_hold.py)
+relocate all ten child pages to disjoint positions and rewrite the
+synthetic parent links. A separate list of owned frames must still
+match the reachable set. At each of six handoff stages, the checks
+reject four wrong memory classifications and a missing hold with
+missing backing for each child. The original NVS profile stays strict.
+
+The [PMM replay](../../tools/pro121_early/ssd_context_pmm.c) uses
+fresh processes for ten pairs of maps. Each pair changes only one
+child. The current PMM exposes only usable frames, so a reclaimable
+child remained reserved on startup. With that child marked usable
+in a separate hypothetical post-reclaim map, the first allocation
+at or above the synthetic root returned the child. A test write
+changed only that page. The two endpoint tags and bytes stayed intact
+in every pair. No production reclaim path was added.
+
+The Mac's actual child count, locations, contents and ownership
+remain unknown. Its archived DMAR assigns its sole reserved-memory
+region to graphics. The earlier paired boot establishes pointer
+continuity with a change of remapping state. Neither record lists
+the shared unit's child frames. Before considering any table reads,
+look for an independent firmware allocation record that identifies
+the complete set, owner and lifetime. Treat unknown or partial
+coverage as a refusal. The simulation cannot exclude transient
+changes inside Limine or establish native DMA completion.
