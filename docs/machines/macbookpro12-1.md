@@ -8861,3 +8861,12 @@ identify the Mac's table pages, their owner or uninterrupted protection.
 No physical changes or boot pending. Next simulate classification of
 the existing root and full interrupt table extent against EFI memory
 descriptors without dereferencing either. Keep all native safeguards.
+
+### EFI table extent classification scope · 2026-12-26
+
+From `17747c1ff`, main `df3c86d9c`, simulate checking the full
+legacy VT-d root page and IRTA extent against EFI descriptors.
+Use only synthetic register values, host fixtures and disposable
+guest maps under `tools/pro121_early`. Check ambiguity, descriptor
+attributes, address width, split coverage, size and repeatability.
+No table access, native code path, hardware changes or boot selection.
