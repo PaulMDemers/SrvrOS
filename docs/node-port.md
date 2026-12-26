@@ -4250,6 +4250,34 @@ checks an order total of 300. In the JavaScript shipping service it opens
 weights are 8 and 4, so the HTTP response must report a cost of 29.
 The test also checks the original sources after the guest exits.
 
+## Interactive debug console (M61)
+
+At a mapped pause, press C to open the console in the selected thread
+and frame. Enter evaluates a single JavaScript expression with V8's
+side-effect check and a one-second timeout. Each result or error includes
+the source file and line. Use runtime names in compiled TypeScript.
+Use V in the variable view for explicit changes to the program.
+
+- Tab completes displayed scope names or own data fields on paths such
+  as `items[0].k`. Tab and Shift Tab cycle through up to 100 matches.
+  Completion walks up to eight identifiers and numeric indexes. It does
+  not evaluate the input, call getters or search prototypes.
+- Up and Down recall expressions and restore the draft at the end of the
+  list. Enter runs a recalled expression against the current frame.
+  Left, Right, Home, End, Backspace and Delete edit the input. Ctrl U
+  clears the input. The input limit is 512 characters.
+- Page Up and Page Down scroll results. Ctrl L clears the output while
+  preserving recall. Esc closes the console and returns to the debugger.
+  History and output keep up to 100 entries each in memory per thread.
+  They survive stepping and frame changes and clear on disconnect.
+
+Run `make -j1 test-node-silver NODE_APP_FLAGS="--kvm --debug-console"`.
+The test completes `units * rate` in the TypeScript pricing package,
+displays a reference error, then recalls the calculation after changing
+the argument and stepping. The result changes from 300 to 375. The
+JavaScript service test completes `items[0].kg`, recalls it after a
+property edit and checks both the updated weight and the HTTP response.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

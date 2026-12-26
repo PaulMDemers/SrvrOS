@@ -966,3 +966,101 @@ test('cyclic output stays bounded and replacing an evaluation removes the entire
   await debug.evaluate('second')
   assert.deepEqual(debug.pause.vars.map(v => v.name), ['second', 'local'])
 })
+
+test('console completion uses own data descriptors, follows indexes and never executes input', async () => {
+  const { Debugger, completions } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  debug.pause = { vars: [
+    { name: 'items', id: 'array', scope: 'local' }, { name: 'ignore', watch: true },
+    { name: 'inner', parent: {} }, { name: 'invoice', scope: 'closure' }
+  ] }
+  const reads = []
+  debug.call = async (method, params) => {
+    assert.equal(method, 'Runtime.getProperties')
+    assert(params.ownProperties)
+    reads.push(params.objectId)
+    if (params.objectId === 'array') return { result: [{ name: '0', value: { type: 'object', objectId: 'item' } }] }
+    return { result: [{ name: 'kg', value: { type: 'number', value: 2 } }, { name: 'key', get: {} },
+      { name: 'key-name', value: { type: 'string', value: 'x' } }] }
+  }
+  assert.deepEqual((await completions(debug, 'i')).names, ['invoice', 'items'])
+  assert.deepEqual(await completions(debug, '2 * items[0].k'), { start: 13, names: ['kg'] })
+  assert.equal(await completions(debug, 'run().k'), undefined)
+  assert.equal(await completions(debug, 'items[x++].k'), undefined)
+  assert.deepEqual(reads, ['array', 'item'])
+})
+
+test('console cycles matches at the cursor and recalls frame expressions without caching results', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  const repl = debug.console
+  const vars = ['rate', 'rebate'].map(name => ({ name, scope: 'local' }))
+  const pause = id => ({ vars, frame: { callFrameId: id, file: id + '.ts', pos: { line: 2 } } })
+  debug.pause = pause('a')
+  debug.call = async (method, params) => {
+    assert.equal(method, 'Debugger.evaluateOnCallFrame')
+    assert.equal(params.expression, '(rate*2\n)')
+    assert.equal(params.throwOnSideEffect, true)
+    return { result: { type: 'number', value: params.callFrameId === 'a' ? 12 : 18 } }
+  }
+  repl.open()
+  for (const ch of 'r*2') await repl.key(0, ch)
+  await repl.key(80)
+  await repl.key(80)
+  await repl.key(43)
+  assert.equal(debug.pause.console.input, 'rate*2')
+  await repl.key(43)
+  assert.equal(debug.pause.console.input, 'rebate*2')
+  await repl.key(43, '', false, true)
+  await repl.key(40)
+  assert.equal(repl.entries[0].value, '12')
+  debug.pause = pause('b')
+  repl.open()
+  await repl.key(0, 'x')
+  await repl.key(82)
+  assert.equal(debug.pause.console.input, 'rate*2')
+  await repl.key(81)
+  assert.equal(debug.pause.console.input, 'x')
+  await repl.key(82)
+  await repl.key(40)
+  assert.deepEqual(repl.entries.map(e => [e.file, e.value]), [['a.ts:3', '12'], ['b.ts:3', '18']])
+  assert.deepEqual(repl.history, ['rate*2'])
+  await repl.key(15, '', true)
+  assert.equal(repl.entries.length, 0)
+  await repl.key(82)
+  assert.equal(debug.pause.console.input, 'rate*2')
+  debug.clear('Disconnected')
+  assert.deepEqual(debug.console.history, [])
+})
+
+test('console bounds errors and history and discards asynchronous replies after close or resume', async () => {
+  const { Debugger } = await import('../userspace/code/debug.mjs')
+  const debug = new Debugger(() => {}, () => {})
+  debug.pause = { vars: [{ scope: 'local', name: 'obj', id: 'obj' }], frame: { file: 'a.js', pos: { line: 0 } } }
+  const repl = debug.console
+  repl.open()
+  debug.inspect = async () => ({ error: 'ReferenceError' })
+  for (let i = 0; i < 101; i++) {
+    await repl.key(0, 'x' + i)
+    await repl.key(40)
+  }
+  assert.equal(repl.entries.length, 100)
+  assert.equal(repl.history[0], 'x1')
+  assert.equal(repl.entries[0].failed, true)
+  let finish
+  debug.properties = () => new Promise(resolve => { finish = resolve })
+  await repl.key(0, 'obj.')
+  const completion = repl.key(43)
+  await repl.key(41)
+  repl.open()
+  finish([{ name: 'late' }])
+  await completion
+  assert.equal(debug.pause.console.input, '')
+  debug.inspect = () => new Promise(resolve => { finish = resolve })
+  await repl.key(0, 'late')
+  const pending = repl.key(40)
+  await debug.message({ method: 'Debugger.resumed' })
+  finish({ value: 'stale' })
+  await pending
+  assert.equal(repl.history.at(-1), 'x100')
+})

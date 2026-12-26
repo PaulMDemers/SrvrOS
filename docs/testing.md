@@ -798,6 +798,9 @@ python3 tools/presentation_screens.py --qemu /ucrt64/bin/qemu-system-x86_64
   Use `--debug-objects` for [M60](node-port.md#nested-objects-and-expression-edits-m60)
   to edit a binding and a nested array element's property using expressions
   and verify the resulting order total and live HTTP response.
+  Use `--debug-console` for [M61](node-port.md#interactive-debug-console-m61)
+  to verify local and nested completion, expression history across a step,
+  error recovery and live results after a field edit in both workspaces.
   Add `--debug` to `NODE_APP_FLAGS` to run the separate
   [M40 browser debugger test](node-port.md#browser-debugging-in-srvr-code-m40).
   It checks source breakpoints, stepping, variable values and resumed

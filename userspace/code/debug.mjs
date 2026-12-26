@@ -251,6 +251,7 @@ export class Debugger {
     this.loading = new Set()
     this.workers = new Map()
     this.current = this
+    this.console = new DebugConsole(this)
     this.hits = new WeakMap()
     this.settings = settings
     this.points = settings.points
@@ -626,6 +627,7 @@ export class Debugger {
     this.localImports = false
     this.epoch++
     this.pause = null
+    this.console = new DebugConsole(this)
     this.scripts.clear()
     this.urls.clear()
     this.loading.clear()
@@ -807,6 +809,7 @@ export class Debugger {
     const epoch = ++this.epoch
     const pause = this.pause
     const frame = pause.frames[index]
+    delete pause.console
     Object.assign(pause, { index, frame, vars: [], selected: 0, evaluated: false })
     if (focus) {
       if (!this.parent) this.current = this
@@ -969,5 +972,125 @@ export class Debugger {
       if (notify) return this.change('Properties ' + item.name + ' ' + children.length + ' of ' + fields.length)
     }
     if (notify) this.change('Collapsed ' + item.name)
+  }
+}
+
+// Resolve only simple paths from the displayed frame. Completion never
+// evaluates input or invokes a target getter.
+export async function completions (thread, before) {
+  const match = before.match(/(?:^|[\s(,+*/?:=!&|<>-])((?:[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*|\[\d+\])*\.)?)([a-zA-Z_$][\w$]*|)$/)
+  if (!match) return
+  const [, path, prefix] = match
+  let rows = thread.pause.vars.filter(row => row.scope)
+  if (path) {
+    const keys = path.slice(0, -1).replace(/\[(\d+)\]/g, '.$1').split('.')
+    if (keys.length > 8) return
+    for (const key of keys) {
+      const item = rows.find(row => row.name === key)
+      if (!item?.id) return
+      rows = await thread.properties(item.id)
+    }
+  }
+  const names = rows.map(row => row.name).filter(name => /^[a-zA-Z_$][\w$]*$/.test(name) && name.startsWith(prefix))
+  return { start: before.length - prefix.length, names: [...new Set(names)].sort().slice(0, 100) }
+}
+
+export class DebugConsole {
+  constructor (thread) {
+    this.thread = thread
+    this.history = []
+    this.entries = []
+  }
+
+  open () {
+    const { pause } = this.thread
+    if (!pause?.frame) return this.thread.change('Select a project frame')
+    pause.console = { input: '', cursor: 0, index: this.history.length, scroll: 0, draft: '' }
+    this.thread.change('Debug console ' + basename(pause.frame.file))
+  }
+
+  async key (usage, char, ctrl, shift) {
+    const { thread, history, entries } = this
+    const { pause, epoch } = thread
+    const prompt = pause.console
+    if (usage === 41) {
+      delete pause.console
+      return thread.change('Console closed')
+    }
+    if (prompt.busy) return
+    const active = () => epoch === thread.epoch && pause.console === prompt && thread.pause === pause
+    let { input, cursor } = prompt
+    let status
+    if (usage !== 43) delete prompt.menu
+    prompt.notice = ''
+    if (usage === 40) {
+      const expression = input.trim()
+      if (!expression) return thread.change()
+      prompt.busy = true
+      const { frame } = pause
+      let result
+      try {
+        result = await thread.inspect(frame.callFrameId, expression)
+      } catch (error) { result = { error: error.message } }
+      if (!active()) return
+      if (history.at(-1) !== expression) history.push(expression)
+      if (history.length > 100) history.shift()
+      const value = result.error ?? result.value
+      entries.push({ expression, value, failed: !!result.error, file: basename(frame.file) + ':' + (frame.pos.line + 1) })
+      if (entries.length > 100) entries.shift()
+      Object.assign(prompt, { input: '', cursor: 0, index: history.length, scroll: 0, draft: '', busy: false })
+      return thread.change(thread.test ? 'Console ' + (result.error ? 'error ' : 'result ') + value : 'Debug console')
+    }
+    if (usage === 43) {
+      if (!prompt.menu) {
+        prompt.busy = true
+        let menu
+        try { menu = await completions(thread, input.slice(0, cursor)) } catch (error) { prompt.notice = error.message }
+        if (!active()) return
+        prompt.busy = false
+        if (!menu?.names.length) {
+          prompt.notice ||= 'No matches'
+          return thread.change('Console no matches')
+        }
+        prompt.menu = { ...menu, index: shift ? 0 : -1 }
+      }
+      const menu = prompt.menu
+      menu.index = (menu.index + (shift ? -1 : 1) + menu.names.length) % menu.names.length
+      const name = menu.names[menu.index]
+      input = input.slice(0, menu.start) + name + input.slice(cursor)
+      cursor = menu.start + name.length
+      status = thread.test ? 'Console complete ' + name : 'Debug console'
+    } else if (usage === 82 || usage === 81) {
+      if (prompt.index === history.length) prompt.draft = input
+      prompt.index = Math.max(0, Math.min(history.length, prompt.index + (usage === 82 ? -1 : 1)))
+      input = history[prompt.index] ?? prompt.draft
+      cursor = input.length
+      status = 'Console history ' + prompt.index
+    } else if (usage === 75 || usage === 78) {
+      prompt.scroll = Math.max(0, Math.min(entries.length - 1, prompt.scroll + (usage === 75 ? 3 : -3)))
+    } else if (ctrl && usage === 15) {
+      entries.length = prompt.scroll = 0
+      status = 'Console cleared'
+    } else if (ctrl && usage === 24) {
+      input = ''
+      cursor = 0
+    } else if (usage === 74) cursor = 0
+    else if (usage === 77) cursor = input.length
+    else if (usage === 80) cursor = Math.max(0, cursor - 1)
+    else if (usage === 79) cursor = Math.min(input.length, cursor + 1)
+    else if (usage === 42 && cursor) {
+      input = input.slice(0, cursor - 1) + input.slice(cursor)
+      cursor--
+    } else if (usage === 76) input = input.slice(0, cursor) + input.slice(cursor + 1)
+    else if (!ctrl && char) {
+      input = input.slice(0, cursor) + char + input.slice(cursor)
+      cursor += char.length
+    }
+    if (input.length <= 512) Object.assign(prompt, { input, cursor })
+    else {
+      delete prompt.menu
+      prompt.notice = 'Expression limit 512 characters'
+    }
+    thread.change(status)
   }
 }

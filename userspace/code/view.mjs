@@ -389,8 +389,8 @@ export function view (ui) {
     })
     rect(0, h - 34, w, 34, 0x654e24)
     label(16, h - 28, /^(Property |Properties |Variable |Edit failed|Read only|Inspect failed|Evaluation failed|Result |Debugger\.)/.test(status) ? status :
-      paused.exception ? 'X   Inspect     S   Stack     Ctrl R   Continue      ' + paused.exception :
-      'V   Edit    S   Stack    Ctrl E   Evaluate    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
+      paused.exception ? 'X   Inspect     C   Console     S   Stack     Ctrl R   Continue      ' + paused.exception :
+      'C   Console    V   Edit    S   Stack    Ctrl E   Evaluate    Enter   Expand    Ctrl R   Continue    Ctrl J   Step over    F11   Step into')
   } else {
     const pane = ui.panel
     const { columns, rows, top } = geometry(w, h)
@@ -478,6 +478,36 @@ export function view (ui) {
       ? 'Enter   Go to line    Space   Toggle    Del   Remove    I   Edit    H   First hit    R   Reset hits'
       : 'Break from hit   ' + digits + '|     Enter   Apply     Esc   Cancel', teal)
     label(px + 18, py + height - 31, 'F   Current file / all      D   Disable list      E   Enable list      T   Reset counts      C   Clear list', dim)
+  }
+  if (paused?.console) {
+    const { input, cursor, scroll, menu, notice } = paused.console
+    const { entries } = debug.console
+    const top = Math.max(96, Math.floor(h * .43))
+    const cols = Math.floor((w - 72) / 10)
+    const end = entries.length - scroll
+    const start = Math.max(0, end - Math.max(1, Math.floor((h - top - 158) / 52)))
+    rect(0, top, w, h - top, 0x0a111d)
+    rect(0, top, w, 39, 0x233149)
+    label(16, top + 8, 'DEBUG CONSOLE', teal)
+    label(190, top + 8, (debug.label || 'Main') + '    /    ' + paused.frame.name.slice(0, 25) + '    ' + doc.base + ':' + (paused.frame.pos.line + 1), ink)
+    label(w - 221, top + 8, 'Expressions    ' + end + ' / ' + entries.length, dim)
+    if (!entries.length) label(22, top + 62, 'Evaluate JavaScript in the selected frame. V8 checks expressions for side effects.', dim)
+    entries.slice(start, end).forEach((entry, i) => {
+      const y = top + 49 + 52 * i
+      text(18, y, '> ' + entry.expression.slice(0, cols - 24), blue)
+      text(w - 242, y, entry.file.slice(-22), dim)
+      text(38, y + 22, entry.value.slice(0, cols), entry.failed ? red : teal)
+    })
+    rect(0, h - 106, w, 106, 0x18273e)
+    if (menu) {
+      const { names, index } = menu
+      text(16, h - 100, 'Match ' + (index + 1) + '/' + names.length + '   ' + names[index].slice(0, 32), gold)
+      text(510, h - 100, names.slice(index + 1).concat(names.slice(0, index)).slice(0, 5).join('   ').slice(0, Math.max(0, cols - 47)), dim)
+    } else label(16, h - 100, notice || 'Tab   Complete     Up / Down   History     Ctrl U   Clear input     Ctrl L   Clear output', notice ? gold : dim)
+    const offset = Math.max(0, cursor - cols + 2)
+    rect(12, h - 69, w - 24, 34, 0x0a111d)
+    text(22, h - 63, '> ' + (input.slice(offset, cursor) + '|' + input.slice(cursor)).slice(0, cols), ink)
+    label(16, h - 28, 'Enter   Evaluate      Tab / Shift Tab   Cycle matches      PgUp / PgDn   Scroll      Esc   Close', teal)
   }
   if (paused?.details) {
     const { rows, lines, index, offset, full } = paused.details

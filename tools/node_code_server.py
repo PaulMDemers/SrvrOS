@@ -531,7 +531,7 @@ def exercise(app, qmp, captures, ports, remote, finish_editor):
     return app
 
 
-def edit_workflow(app, qmp, captures, port, objects):
+def edit_workflow(app, qmp, captures, port, objects, console):
     def key(name):
         if '-' in name:
             qmp.call('human-monitor-command', {'command-line': 'sendkey ' + name})
@@ -584,6 +584,21 @@ def edit_workflow(app, qmp, captures, port, objects):
     key('down')
     action('ret', 'Paused order.ts:4')
     action('left', 'Paused price.ts:2', 'units=12')
+    if console:
+        action('c', 'Debug console price.ts')
+        key('u')
+        key('n')
+        action('tab', 'Console complete units')
+        qmp.key('8', True)
+        key('r')
+        action('tab', 'Console complete rate')
+        action('ret', 'Console result 300')
+        key('z')
+        action('ret', 'Console error ReferenceError')
+        action('up', 'Console history 1')
+        action('up', 'Console history 0')
+        shot('debug-console-history')
+        action('esc', 'Console closed')
     action('v', 'Edit variable units')
     if objects:
         action('tab', 'Expression mode')
@@ -598,6 +613,13 @@ def edit_workflow(app, qmp, captures, port, objects):
         shot('debug-variable-edit')
     action('ret', 'Variable units = 15')
     action('ctrl-j', 'Paused price.ts:3', 'quantity=15')
+    if console:
+        action('c', 'Debug console price.ts')
+        action('up', 'Console history 1')
+        action('up', 'Console history 0')
+        action('ret', 'Console result 375')
+        shot('debug-console-pricing')
+        action('esc', 'Console closed')
     action('ctrl-x', 'Exceptions uncaught')
     action('ctrl-x', 'Exceptions all')
     action('ctrl-r', 'Paused order.ts:8', 'RangeError', 'total=300')
@@ -622,6 +644,17 @@ def edit_workflow(app, qmp, captures, port, objects):
     action('ctrl-r', 'Paused shipping.js:2')
     action('ctrl-r', 'Paused shipping.js:2')
     if objects:
+        if console:
+            action('c', 'Debug console shipping.js')
+            for ch in ['i', 't']:
+                key(ch)
+            action('tab', 'Console complete items')
+            for ch in ['bracket_left', '0', 'bracket_right', 'dot', 'k']:
+                key(ch)
+            action('tab', 'Console complete kg')
+            shot('debug-console-completion')
+            action('ret', 'Console result 2')
+            action('esc', 'Console closed')
         action('ret', 'Properties items ')
         key('down')
         action('ret', 'Properties 0 ')
@@ -644,6 +677,12 @@ def edit_workflow(app, qmp, captures, port, objects):
         shot('debug-property-expression')
         action('ret', 'Property kg = 8')
         shot('debug-property-updated')
+        if console:
+            action('c', 'Debug console shipping.js')
+            action('up', 'Console history 0')
+            action('ret', 'Console result 8')
+            shot('debug-console-shipping')
+            action('esc', 'Console closed')
         cost = 29
     else:
         action('v', 'Edit variable items')
@@ -696,7 +735,7 @@ def run(args, tmp, volume, image, captures, finish_editor):
                 for name, port in zip((*FILES[:2], 'dispatch.js'), ports):
                     print(f'{name} after Ctrl G and Ctrl R visit http://{LOCAL}:{port}/?qty=6', flush=True)
             elif args.debug_edit:
-                edit_workflow(app, qmp, captures, ports[2], args.debug_objects)
+                edit_workflow(app, qmp, captures, ports[2], args.debug_objects, args.debug_console)
             else:
                 app = exercise(app, qmp, captures, ports, remote, finish_editor)
             finish_editor(app, qmp, True, 86400 if args.interactive else 180)

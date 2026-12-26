@@ -1111,6 +1111,7 @@ function key (usage, code, modifiers) {
     return
   }
   confirmExit = false
+  if (debug.current.pause?.console) return debug.current.console.key(usage, char, ctrl, modifiers & 0x22).catch(report)
   if (debug.current.pause?.details) return inspectKey(debug.current.pause, usage)
   if (ui.expression) return expressionKey(ui.expression, usage, char, ctrl)
   const terminalInput = ['shell', 'npm'].includes(ui.panel?.kind)
@@ -1185,6 +1186,7 @@ function key (usage, code, modifiers) {
   if (usage === 66) return debug.toggle(doc.path, doc.position().line)
   if (debug.current.pause) {
     const state = debug.current.pause
+    if (!ctrl && usage === 6) return debug.current.console.open()
     if (!ctrl && usage === 25) {
       const item = state.vars[state.selected]
       if (item?.scopeNumber === undefined && !(item?.parent && item.writable)) return paint('Read only. Select a binding or writable property')
@@ -1325,7 +1327,7 @@ for await (const line of events) {
     else if (project.focus) browse(+a > 0 ? 81 : 82)
     else key(+a > 0 ? 81 : 82, 0, 0)
   }
-  if (type === 'M' && !debug.current.pause?.details && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
+  if (type === 'M' && !debug.current.pause?.console && !debug.current.pause?.details && !stopping && !ui.expression && !ui.breakpoints && !ui.review && !ui.git) {
     if (!silver) ui.pointer = { x: +a, y: +b }
     if (+c) {
       generation++
