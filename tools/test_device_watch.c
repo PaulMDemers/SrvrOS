@@ -3,6 +3,8 @@
 #include <pthread.h>
 #include <stdio.h>
 
+static const struct watch_target target={1,0x30};
+
 struct fixture {
     struct device_watch watch;
     unsigned calls;
@@ -18,8 +20,8 @@ static bool trip(void *ctx) {
 }
 
 static void start(struct fixture *f) {
-    assert(device_watch_start(&f->watch,10,5,12,trip,f));
-    assert(!device_watch_start(&f->watch,10,5,12,trip,f));
+    assert(device_watch_start(&f->watch,target,10,5,12,trip,f));
+    assert(!device_watch_start(&f->watch,target,10,5,12,trip,f));
     assert(device_watch_state(&f->watch)==WATCH_LIVE);
 }
 
@@ -34,9 +36,10 @@ static void *race(void *ctx) {
 int main(void) {
     struct fixture f={0};
     struct device_watch *w=&f.watch;
-    assert(!device_watch_start(w,0,1,2,trip,&f) && !device_watch_start(w,1,0,2,trip,&f));
-    assert(!device_watch_start(w,1,2,1,trip,&f) && !device_watch_start(w,1,1,1,0,&f));
+    assert(!device_watch_start(w,target,0,1,2,trip,&f) && !device_watch_start(w,target,1,0,2,trip,&f));
+    assert(!device_watch_start(w,target,1,2,1,trip,&f) && !device_watch_start(w,target,1,1,1,0,&f));
     assert(!device_watch_close(w) && !device_watch_progress(w) && device_watch_poll(w,12)==WATCH_OFF);
+    assert(!device_watch_start(w,(struct watch_target){0},1,1,1,trip,&f));
     start(&f);
     assert(device_watch_progress(w) && device_watch_poll(w,14)==WATCH_LIVE);
     assert(device_watch_close(w) && !device_watch_progress(w) && !device_watch_close(w));
@@ -54,14 +57,14 @@ int main(void) {
         if (i==4) assert(device_watch_poll(w,13)==WATCH_LIVE);
         enum watch_state end=g.confirm ? WATCH_BLOCKED : WATCH_UNCERTAIN;
         assert(device_watch_poll(w,i==3?22:i==4?12:i==5?0:15)==end);
-        assert(!device_watch_start(w,100,5,10,trip,&g) && !device_watch_progress(w) && !device_watch_close(w));
+        assert(!device_watch_start(w,target,100,5,10,trip,&g) && !device_watch_progress(w) && !device_watch_close(w));
         assert(device_watch_poll(w,101)==end && g.calls==1);
     }
     for (unsigned i=0;i<500;i++) {
         struct fixture g={.confirm=true};
         pthread_t thread;
         assert(!pthread_create(&thread,NULL,race,&g.watch));
-        assert(device_watch_start(&g.watch,10,5,12,trip,&g));
+        assert(device_watch_start(&g.watch,target,10,5,12,trip,&g));
         assert(device_watch_poll(&g.watch,15)==WATCH_BLOCKED);
         assert(!pthread_join(thread,NULL) && g.calls==1 && device_watch_state(&g.watch)==WATCH_BLOCKED);
     }

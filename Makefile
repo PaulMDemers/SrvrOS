@@ -4066,9 +4066,10 @@ test-core: test-dma-domain
 test-dma-domain: build/tests/dma-domain$(HOST_EXE) build/tests/dma-requests$(HOST_EXE)
 	build/tests/dma-domain$(HOST_EXE)
 	build/tests/dma-requests$(HOST_EXE)
-build/tests/dma-requests$(HOST_EXE): tools/test_dma_requests.c $(DMA_TEST_DEPS)
+	build/tests/dma-requests$(HOST_EXE) watch
+build/tests/dma-requests$(HOST_EXE): tools/test_dma_requests.c kernel/src/device_watch.c $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
-	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@
+	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c kernel/src/device_watch.c -Wl,--gc-sections -o $@
 build/tests/dma-domain$(HOST_EXE): tools/test_dma.c $(DMA_TEST_DEPS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(DMA_TEST_FLAGS) $< kernel/src/dma.c -Wl,--gc-sections -o $@

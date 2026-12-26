@@ -81,6 +81,15 @@ bool dma_cutoff_arm(struct dma_domain *,struct dma_cutoff *,const struct pci_dev
 /* True only on the first trip with at least one confirmed barrier. */
 bool dma_cutoff_trip(struct dma_cutoff *);
 
+/* CPU0 attaches an already active AP watch after setup, before start.
+ * Binding freezes the mapping set. The platform must reserve a separate
+ * revocation path and continuously pin its mappings. Only the broker may
+ * request closure, after verified drain. Wait for WATCH_DONE
+ * before unmapping. Failure retains the whole claim until reset. */
+struct device_watch;
+bool dma_watch_bind(struct dma_domain *,struct device_watch *);
+bool dma_watch_close(struct dma_domain *);
+
 /* Map only in setup, using page-aligned IOVA and length. The CPU owns
  * the buffer until sync_for_device. Only access the returned CPU pointer
  * while CPU-owned. Unmap after drain, CPU sync and MSI retirement. */

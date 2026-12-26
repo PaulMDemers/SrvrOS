@@ -283,6 +283,9 @@ static bool finish_outstanding(struct endpoint *p) {
 }
 static bool drain(void *ctx) {
     struct endpoint *p=ctx;
+#ifdef SRVROS_VTD_WATCH
+    if (polled(p)) return !p->in_flight && idle(p) && change_master(p,false) && stopped(p);
+#endif
     if (p->n || p->served!=1 || (exclusive && !finish_outstanding(p)) ||
         !idle(p) || !change_master(p,false) ||
         !msi_switch(&p->route,p->device,false)) return false;
@@ -452,10 +455,12 @@ static void run_domains(void) {
     if (tco) check_timer_live();
     if (smc_model) model_check(4);
     if (storage) start_storage();
+    bool local_cutoff=cutoff || lost_barriers;
 #ifdef SRVROS_VTD_WATCH
     prepare_watch();
+    local_cutoff=false;
 #endif
-    if (cutoff || lost_barriers) {
+    if (local_cutoff) {
         struct dma_cutoff_ops io={&stop_key,block_dma,config_owned};
         CHECK(dma_cutoff_arm(&dev[0].domain,&stop_key,edu[0],&io));
     }

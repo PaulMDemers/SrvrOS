@@ -7,13 +7,12 @@ static uint64_t read_mail(const struct device_watch *w) {
     return __atomic_load_n(&w->mailbox,__ATOMIC_ACQUIRE);
 }
 
-enum watch_state device_watch_state(const struct device_watch *w) {
-    return w ? read_mail(w)&STATE_MASK : WATCH_OFF;
-}
-
-bool device_watch_start(struct device_watch *w,uint64_t now,uint64_t gap,uint64_t limit,
+bool device_watch_start(struct device_watch *w,struct watch_target target,uint64_t now,
+                        uint64_t gap,uint64_t limit,
                         bool (*block)(void *),void *ctx) {
-    if (!w || !now || !gap || limit<gap || !block || !ctx || read_mail(w)) return false;
+    if (!w || !target.generation || !now || !gap || limit<gap || !block || !ctx || read_mail(w)) return false;
+    w->self=w;
+    w->target=target;
     w->block=block;
     w->ctx=ctx;
     w->start=w->last=w->advanced=now;
@@ -27,7 +26,7 @@ bool device_watch_start(struct device_watch *w,uint64_t now,uint64_t gap,uint64_
 static bool publish(struct device_watch *w,uint64_t step) {
     if (!w) return false;
     uint64_t old=read_mail(w);
-    if ((old&STATE_MASK)!=WATCH_LIVE || old>UINT64_MAX-step) return false;
+    if ((old&STATE_MASK)!=WATCH_LIVE || w->self!=w || old>UINT64_MAX-step) return false;
     return __atomic_compare_exchange_n(&w->mailbox,&old,old+step,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 
@@ -38,6 +37,7 @@ enum watch_state device_watch_poll(struct device_watch *w,uint64_t now) {
     if (!w) return WATCH_OFF;
     uint64_t mail=read_mail(w);
     enum watch_state state=mail&STATE_MASK;
+    if (mail && w->self!=w) return WATCH_OFF;
     if (state!=WATCH_LIVE && state!=WATCH_CLOSING) return state;
     /* A late pulse cannot resurrect the operation. Only this supervisor
      * can write a terminal state. An in-flight producer CAS loses to it. */

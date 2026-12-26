@@ -1,6 +1,7 @@
 /* CPU0 broker with the real PCI claim and PMM. Each uncertain requester
  * gets its own domain and stays quarantined for the rest of that process. */
 #include "dma_fixture.h"
+#include <srvros/device_watch.h>
 
 struct engine {
     struct pci_claim claim;
@@ -10,11 +11,14 @@ struct engine {
     struct dma_request last;
     uint64_t pa;
     unsigned published,drains;
+    struct device_watch *expire;
+    unsigned blocks;
     bool seal_at_guard,seal_inside,fail_publish,return_in_drain,lose_on_publish,guard_lost;
 };
 static bool guard(void *ctx,uint16_t id) {
     (void)id;
     struct engine *e=ctx;
+    assert(!e->blocks); /* No driver probe after revocation. */
     if (e->seal_at_guard) {
         e->seal_at_guard=false;
         assert(dma_domain_seal(&e->domain));
@@ -44,6 +48,7 @@ static bool publish(void *ctx,const struct dma_request *r) {
     e->published++;
     if (e->lose_on_publish) e->guard_lost=true;
     if (e->seal_inside) assert(dma_domain_seal(&e->domain));
+    if (e->expire) assert(device_watch_poll(e->expire,15)==WATCH_BLOCKED);
     return !e->fail_publish;
 }
 static bool drain(void *ctx) {
@@ -56,7 +61,7 @@ static bool drain(void *ctx) {
     }
     return true; /* Deliberately overclaims success if a return went missing. */
 }
-static void open_engine(struct engine *e,unsigned i,bool pool) {
+static void setup_engine(struct engine *e,unsigned i,bool pool) {
     const struct pci_device *d=devices+i;
     const struct dma_provider io={e,guard,guard,map,sync_range,ready,drain,map,ready,map};
     assert(pci_claim_open(&e->claim,&d,1));
@@ -71,6 +76,9 @@ static void open_engine(struct engine *e,unsigned i,bool pool) {
         assert(dma_sync_for_device(&e->domain,&e->data));
     }
     assert(!dma_submit(&e->domain,&e->data,0,64,DMA_TO_DEVICE,publish,e));
+}
+static void open_engine(struct engine *e,unsigned i,bool pool) {
+    setup_engine(e,i,pool);
     assert(dma_domain_start(&e->domain));
 }
 static bool send(struct engine *e,uint64_t offset) {
@@ -153,8 +161,77 @@ static void retained(struct engine *e) {
     assert(!pci_claim_release(&e->claim) && !send(e,64));
     assert(pmm_frames_have_tag(e->pa,1,PMM_FRAME_DMA_PINNED));
 }
-int main(void) {
+static bool block(void *ctx) {
+    struct engine *e=ctx;
+    assert(!e->blocks++);
+    return !e->guard_lost;
+}
+static void watch_lifecycle(void) {
+    struct engine a={0},b={0};
+    struct device_watch watch={0};
+    setup_engine(&a,0,false);
+    setup_engine(&b,1,false);
+    assert(!dma_watch_bind(&a.domain,&watch));
+    struct device_watch wrong={0},stale={0};
+    struct watch_target target={a.domain.generation,0x200};
+    assert(device_watch_start(&wrong,(struct watch_target){a.domain.generation,0xa0},10,5,12,block,&a));
+    assert(device_watch_start(&stale,(struct watch_target){b.domain.generation,0x200},10,5,12,block,&a));
+    assert(!dma_watch_bind(&a.domain,&wrong) && !dma_watch_bind(&a.domain,&stale));
+    assert(device_watch_start(&watch,target,10,5,12,block,&a));
+    struct device_watch copy=watch;
+    assert(!dma_watch_bind(&a.domain,&copy) && !device_watch_progress(&copy));
+    assert(dma_watch_bind(&a.domain,&watch) && !dma_watch_bind(&b.domain,&watch));
+    assert(!dma_watch_bind(&a.domain,&watch) && !dma_watch_close(&a.domain));
+    struct dma_buffer extra={0};
+    assert(!dma_alloc_buffer(&a.domain,&extra,0x801000,4096,DMA_TO_DEVICE));
+    assert(dma_domain_start(&a.domain) && send(&a,0));
+    assert(!dma_watch_close(&a.domain) && dma_complete(&a.domain,a.last.ticket));
+    assert(dma_domain_seal(&a.domain) && dma_domain_drain(&a.domain));
+    assert(dma_sync_for_cpu(&a.domain,&a.data) && !dma_unmap_buffer(&a.domain,&a.data));
+    assert(dma_watch_close(&a.domain) && !dma_watch_close(&a.domain));
+    assert(!dma_unmap_buffer(&a.domain,&a.data) && !dma_domain_close(&a.domain));
+    assert(device_watch_poll(&watch,12)==WATCH_DONE && !a.blocks);
+    assert(dma_unmap_buffer(&a.domain,&a.data) && dma_domain_close(&a.domain));
+    assert(pci_claim_release(&a.claim) && !dma_watch_bind(&b.domain,&watch));
+    assert(dma_domain_start(&b.domain));
+    close_engine(&b);
+    assert(!pmm_tagged_frames(PMM_FRAME_DMA_PINNED));
+}
+static void watch_failures(void) {
+    struct engine a[4]={0};
+    struct device_watch watches[4]={0};
+    for (unsigned i=0;i<4;i++) {
+        setup_engine(a+i,i,false);
+        struct watch_target target={.generation=a[i].domain.generation};
+        assert(pci_claim_requester(&a[i].claim,&target.requester));
+        assert(device_watch_start(watches+i,target,10,5,12,block,a+i));
+        assert(dma_watch_bind(&a[i].domain,watches+i));
+        if (i) assert(dma_domain_start(&a[i].domain));
+    }
+    assert(device_watch_poll(watches,15)==WATCH_BLOCKED && !dma_domain_start(&a->domain));
+    a[1].expire=watches+1;
+    assert(!send(a+1,0) && a[1].published==1);
+    assert(send(a+2,0));
+    a[2].guard_lost=true;
+    assert(device_watch_poll(watches+2,15)==WATCH_UNCERTAIN);
+    assert(!dma_complete(&a[2].domain,a[2].last.ticket));
+    assert(dma_domain_drain(&a[3].domain) && dma_sync_for_cpu(&a[3].domain,&a[3].data));
+    assert(dma_watch_close(&a[3].domain) && device_watch_poll(watches+3,15)==WATCH_BLOCKED);
+    for (unsigned i=0;i<4;i++) {
+        retained(a+i);
+        assert(a[i].blocks==1 && !dma_watch_close(&a[i].domain));
+    }
+    assert(pmm_tagged_frames(PMM_FRAME_DMA_PINNED)==4);
+    puts("PASS DMA watch grant, late publication, uncertain IRQ and missed close deadline");
+}
+int main(int argc,char **argv) {
     memory_setup();
+    if (argc==2 && !strcmp(argv[1],"watch")) {
+        watch_lifecycle();
+        watch_failures();
+        return 0;
+    }
+    assert(argc==1);
     ranges();
     seal_before_publish();
     pool_bounds();

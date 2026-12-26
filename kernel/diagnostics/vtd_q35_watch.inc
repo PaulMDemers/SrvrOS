@@ -11,9 +11,10 @@ static struct device_watch watch;
 static struct vtd_queue_io ap_io;
 static struct vtd_block ap_arena;
 static struct vtd_job ap_job;
+static uint64_t ap_generation;
 static const volatile uint64_t *payload;
 static bool silent,lost_reply,clean,inject_fault;
-static unsigned online,begin,finished,submissions;
+static unsigned online,begin,tightened,finished,submissions;
 
 /* Q35 virtual TSC units, read solely on CPU1. Never touches CPU0's
  * accumulated ACPI clock. No physical rate or synchronized TSC assumed. */
@@ -52,20 +53,26 @@ static void watch_cpu(void *ctx) {
     if (inject_fault) __asm__ volatile("ud2");
     ap_job.deadline=ticks()+12000000000ull;
     if (!vtd_queue_block_ready(&denial,&ap_job,&ap_io,&ap_arena)) ap_fail();
+    struct watch_target target={ap_generation,ap_job.target.source};
+    if (!device_watch_start(&watch,target,ticks(),2000000000,8000000000ull,ap_block,ctx)) ap_fail();
     report_ap("CPU1 ready");
     __atomic_store_n(&online,1,__ATOMIC_RELEASE);
-    /* The ordinary guest first primes both mappings. The watched
-     * operation is only the last write to an already translated IOVA. */
-    while (!__atomic_load_n(&begin,__ATOMIC_ACQUIRE)) {
-        if (ticks()>=ap_job.deadline) ap_fail();
-        __asm__ volatile("pause");
-    }
-    if (!device_watch_start(&watch,ticks(),30000000,300000000,ap_block,ctx)) ap_fail();
+    /* Supervise from before the grant. After both domains complete
+     * the control transfers, shorten the gap for the final operation.
+     * Only this CPU owns the clock, gap and absolute deadline. */
     enum watch_state state=WATCH_LIVE;
-    for (unsigned i=0;i<10000000 && state==WATCH_LIVE;i++) {
+    bool fast=false;
+    for (unsigned i=0;i<50000000 && state==WATCH_LIVE;i++) {
+        bool transition=!fast && __atomic_load_n(&begin,__ATOMIC_ACQUIRE);
         state=device_watch_poll(&watch,ticks());
+        if (transition && state==WATCH_LIVE) {
+            watch.gap=30000000;
+            fast=true;
+            __atomic_store_n(&tightened,1,__ATOMIC_RELEASE);
+        }
         __asm__ volatile("pause");
     }
+    if (!fast) ap_fail();
     if (clean) {
         if (state!=WATCH_DONE || submissions || denial.state!=VTD_UNUSED || !equal(before)) ap_fail();
         report_ap("CPU1 closed without revocation");
@@ -114,6 +121,7 @@ static void prepare_watch(void) {
                    ranges[0].mapping.physical,ranges[1].mapping.physical,
                    ranges[2].mapping.physical,ranges[3].mapping.physical);
     ap_job=stop_job();
+    ap_generation=dev->domain.generation;
     ap_io=(struct vtd_queue_io){&stop_key,ap_guard,inspect,image_ok,advance_tail,reply};
     ap_arena=(struct vtd_block){actual,PAGES,visible};
     bool sent=supervisor_launch(r,1,watch_cpu,&watch);
@@ -130,6 +138,8 @@ static void prepare_watch(void) {
     }
     CHECK(sent && !supervisor_launch(r,1,watch_cpu,&watch));
     wait_ap(&online);
+    CHECK(dma_watch_bind(&dev->domain,&watch) && !dma_watch_bind(&dev[1].domain,&watch) &&
+          !dma_watch_close(&dev->domain));
     console_write("vtd-guest: CPU1 online before DMA grant\n");
 }
 
@@ -140,15 +150,16 @@ static void test_watch(void) {
     wait_complete(dev,0);
     CHECK(equal(before) && stable() && !supervisor_faulted());
     console_write("vtd-guest: primed both domains, watching final operation\n");
+    CHECK(device_watch_progress(&watch));
     __atomic_store_n(&begin,1,__ATOMIC_RELEASE);
-    for (unsigned i=0;i<5000000 && device_watch_state(&watch)==WATCH_OFF;i++)
-        __asm__ volatile("pause");
+    wait_ap(&tightened);
     CHECK(device_watch_state(&watch)==WATCH_LIVE && device_watch_progress(&watch));
     if (clean) {
         /* No outstanding work. Close before issuing another doorbell. */
         unsigned pending;
         CHECK(dma_domain_pending(&dev->domain,&pending) && !pending && idle(dev));
-        CHECK(device_watch_close(&watch));
+        CHECK(!dma_watch_close(&dev->domain) && dma_domain_seal(&dev->domain) &&
+              dma_domain_drain(&dev->domain) && dma_watch_close(&dev->domain));
         wait_ap(&finished);
         CHECK(device_watch_state(&watch)==WATCH_DONE && equal(before) && rd(0x88)==64);
         console_write("vtd-guest: closure acknowledged, no tail advance\n");
@@ -185,5 +196,7 @@ static bool watched_write(volatile uint64_t *bar) {
         __builtin_unreachable();
     }
     wait_ap(&finished);
-    return false;
+    /* Deliberately report success to the broker after revocation. Its
+     * own check must quarantine before calling the device guard again. */
+    return true;
 }

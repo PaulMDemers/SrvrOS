@@ -36,9 +36,28 @@ file mappings and a production security model do not.
 
 The scheduler preempts ring-3 processes and kernel threads. Wait queues and
 bounded workers let eligible tasks sleep and resume. FPU/SSE state is preserved
-across supported transitions. The current scheduler and synchronization work is
-CPU0-oriented; it is not a claim of full multicore operation. Frame/heap/process
-counters and lifetime regressions help detect leaks and stale ownership.
+across supported transitions. Scheduling, allocation and the PCI and DMA
+registries run on CPU0. Frame/heap/process counters and lifetime regressions
+help detect leaks and stale ownership.
+
+The separate `make test-vtd-watch-q35` image requests a second CPU from
+Limine. That CPU uses private stacks and descriptor tables, keeps interrupts
+masked and monitors one DMA domain with its own clock. It can invalidate a
+requester through a reserved VT-d queue while CPU0 is stopped inside a
+driver. All shared mappings stay pinned. This role needs neither scheduler
+participation nor locks owned by CPU0. It assumes the supervisor, memory
+and remapper remain responsive. General SMP scheduling, TLB shootdowns and
+native hardware recovery remain open.
+
+The [device watch](../kernel/include/srvros/device_watch.h) accepts progress
+until a gap or absolute deadline expires. The [DMA broker](../kernel/src/dma.c)
+matches the PCI requester and domain generation before enabling a watched
+domain. It freezes the mapping set at bind time. Revocation precedes the
+hardware operation, so a returning driver cannot turn a timeout into a
+successful submission. Both confirmed and uncertain stops quarantine the
+claim and retain pages. Normal teardown requires a drained domain with
+bus mastering off, no outstanding tickets and the interrupt route released.
+The supervising CPU must acknowledge closure before pages can be unmapped.
 
 The `int 0x80` ABI and common structures live in `shared/include/`. Version/size
 headers permit bounded copy-back for structured results. Changes to those

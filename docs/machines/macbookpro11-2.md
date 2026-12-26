@@ -14,15 +14,26 @@ Dated sections retain the bring-up history.
 
 Start at `e093df286` on draft #681, main `df3c86d9c` reviewed.
 Matched UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`.
-First question for the SMP work is whether a second CPU can revoke
-one requester's DMA while CPU0 halts inside a submission. Use an
-atomic, single-use device watch, a dedicated AP and a disposable
-two-CPU Q35 guest. Keep CPU0's allocator, scheduler, IRQ and PCI
-registries private. Require an actual remapping fault, unchanged
-destination, retained pages and a live peer on the returning path.
-Keep the ordinary kernel's boot protocol and the installed Mac pair
-unchanged. Stop on a missing AP, invalid clock, uncertain invalidation
-or an incomplete receipt.
+The separate `make test-vtd-watch-q35` guest uses Limine to start one
+dedicated CPU for a synthetic EDU requester. CPU1 checks the prebuilt
+VT-d job and starts the watch before either master is enabled. CPU0
+binds it to the requester's domain generation. The ordinary image
+keeps its boot protocol and CPU0 scheduler.
+
+In the silent case QMP sampled CPU0 twice at the named halt site
+inside submission with interrupts off, after CPU1 reported the fault.
+QEMU traced one selective invalidation batch and denied both halves
+of the write at `0x401008`. CPU1 checked the full destination page.
+The host ended the halted VM. The returning and lost-reply cases
+rejected a deliberately late success, retained both pages and the
+claim, and completed peer DMA and MSI. A lost reply remains uncertain
+even when QEMU subsequently records the fault. Clean shutdown disabled
+mastering and obtained CPU1's acknowledgement without advancing the
+queue. Absent and faulting startup CPUs prevented both DMA grants.
+
+These are VM results for a responsive remapper and supervisor. The
+halt models loss of CPU0 execution, without wedging the interconnect.
+No installed image, Mac PCI state or SMC timer changed.
 
 Follow with PCI, DMA and interrupt ownership, generic timeout and
 recovery, then the Pro-specific port of the Air's STA driver. Separate

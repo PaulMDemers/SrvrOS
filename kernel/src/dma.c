@@ -1,4 +1,5 @@
 #include <srvros/dma.h>
+#include <srvros/device_watch.h>
 #include "memory/pmm_dma.h"
 #include "pci_claim_internal.h"
 
@@ -26,6 +27,8 @@ struct domain {
     struct flight work[DMA_REQUEST_LIMIT];
     enum { NO_COMMAND, ALLOW_START, ALLOW_STOP } command;
     bool master,draining;
+    struct device_watch *watch;
+    bool closing_watch;
     struct dma_cutoff *cutoff;
     struct dma_cutoff_ops supervisor;
     const struct pci_device *device;
@@ -64,6 +67,13 @@ static struct domain *lookup(const struct dma_domain *key) {
 }
 
 static bool bound(const struct domain *d) {
+    /* CPU1 publishes revocation before touching the IOMMU. It never
+     * needs this registry, even if CPU0 stopped in a provider callback. */
+    if (d->watch) {
+        enum watch_state state=device_watch_state(d->watch);
+        if (d->closing_watch ? (state!=WATCH_CLOSING && state!=WATCH_DONE) : state!=WATCH_LIVE)
+            return false;
+    }
     return d->key->generation==d->generation && pci_claim_bound(d->claim,d->key);
 }
 
@@ -96,13 +106,48 @@ enum dma_state dma_domain_state(const struct dma_domain *key) {
     return state;
 }
 
+bool dma_watch_bind(struct dma_domain *key,struct device_watch *watch) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    bool ok=false;
+    if (!d || d->state!=DMA_SETUP || d->cutoff || d->watch || !bound(d) ||
+        device_watch_state(watch)!=WATCH_LIVE || watch->target.requester!=d->requester ||
+        watch->target.generation!=d->generation) goto done;
+    for (unsigned i=0;i<DOMAIN_COUNT;i++) if (domains[i].watch==watch) goto done;
+    d->watch=watch;
+    ok=bound(d);
+    if (!ok) quarantine(d);
+done:
+    restore_irqs(flags);
+    return ok;
+}
+
+bool dma_watch_close(struct dma_domain *key) {
+    uint64_t flags=save_irqs();
+    struct domain *d=lookup(key);
+    bool ok=false;
+    if (d && d->watch && !d->closing_watch && d->state==DMA_DRAINED &&
+        !d->pending && !d->master && pci_claim_irq_released(d->claim,key)) {
+        if (bound(d) && device_watch_close(d->watch)) {
+            d->closing_watch=true;
+            ok=true;
+        } else quarantine(d);
+    }
+    restore_irqs(flags);
+    return ok;
+}
+
+static bool watch_released(const struct domain *d) {
+    return !d->watch || (d->closing_watch && device_watch_state(d->watch)==WATCH_DONE);
+}
+
 bool dma_cutoff_arm(struct dma_domain *key,struct dma_cutoff *stop,const struct pci_device *device,
                     const struct dma_cutoff_ops *ops) {
     if (!stop || !device || !ops || !ops->ctx || !ops->block || !ops->config_owned) return false;
     uint64_t flags=save_irqs();
     struct domain *d=lookup(key);
     bool ok=false,exact=false;
-    if (!d || d->state!=DMA_SETUP || d->cutoff || !bound(d) || d->io.ctx==ops->ctx ||
+    if (!d || d->state!=DMA_SETUP || d->cutoff || d->watch || !bound(d) || d->io.ctx==ops->ctx ||
         stop->generation || stop->attempted || stop->blocked || stop->fenced) goto done;
     for (unsigned i=0;i<DOMAIN_COUNT;i++) if (domains[i].cutoff==stop) goto done;
     for (unsigned i=0;i<pci_device_count();i++) if (device==pci_device_at(i)) exact=true;
@@ -323,7 +368,7 @@ static bool allocate(struct dma_domain *key, struct dma_buffer *buffer, uint64_t
     struct domain *d=enter(key,&prior);
     if (!d) return false;
     struct allocation *b=0;
-    if (prior!=DMA_SETUP || (shared && !d->io.share) || !buffer || buffer->generation || !iova || !bytes ||
+    if (prior!=DMA_SETUP || d->watch || (shared && !d->io.share) || !buffer || buffer->generation || !iova || !bytes ||
         (iova|bytes) % PMM_FRAME_SIZE || bytes/PMM_FRAME_SIZE>4096 ||
         iova>d->mask || bytes-1>d->mask-iova || direction<DMA_TO_DEVICE ||
         direction>DMA_BIDIRECTIONAL ||
@@ -451,7 +496,7 @@ static bool unmap(struct dma_domain *key, struct dma_buffer *buffer, bool shared
     struct domain *d=enter(key,&prior);
     if (!d) return false;
     struct allocation *b=find_buffer(d,buffer);
-    if (!b || b->shared!=shared || b->device_owned!=shared || prior!=DMA_DRAINED ||
+    if (!watch_released(d) || !b || b->shared!=shared || b->device_owned!=shared || prior!=DMA_DRAINED ||
         !pci_claim_irq_released(d->claim,key))
         return leave(d,prior,false);
     if (shared && (!pinned(b) || !d->io.sync(d->io.ctx,&b->map,false) || !guard(d)))
@@ -473,7 +518,7 @@ bool dma_domain_close(struct dma_domain *key) {
     enum dma_state prior;
     struct domain *d=enter(key,&prior);
     if (!d) return false;
-    if (prior!=DMA_DRAINED || !pci_claim_irq_released(d->claim,key)) return leave(d,prior,false);
+    if (!watch_released(d) || prior!=DMA_DRAINED || !pci_claim_irq_released(d->claim,key)) return leave(d,prior,false);
     for (unsigned i=0; i<BUFFER_COUNT; ++i)
         if (d->buffers[i].key) return leave(d,prior,false);
     if (!d->io.detach(d->io.ctx) || !guard(d)) return quarantine(d);
@@ -481,6 +526,8 @@ bool dma_domain_close(struct dma_domain *key) {
     bool ok=d->state==DMA_BUSY && bound(d) && pci_claim_detach(d->claim,key);
     if (ok) {
         key->generation=0;
+        d->watch=0;
+        d->closing_watch=false;
         d->cutoff=0;
         d->supervisor=(struct dma_cutoff_ops){0};
         d->device=0;

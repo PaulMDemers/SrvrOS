@@ -48,7 +48,12 @@ def verify(case, log, ap, trace):
     root, *buffers = addresses(log, "root in0 out0 in1 out1")
     require(all(0 < p < 0x20000000 and not p%4096 for p in [root, *buffers]) and
             len(set(buffers)) == 4 and all(p < root or p >= root+21*4096 for p in buffers), "overlap")
-    events = [reg(0x20, root), reg(0x18, 0x40000000), reg(0xb8, root+4096+7), reg(0x18, 0x1000000),
+    # Include the cold PCI fence and both masked MSI messages, so a
+    # transient bus-master grant before translation also fails the case.
+    events = [pci(i, 4, 0x402 if i in (3, 4) else 0x403) for i in (0, 1, 2, 3, 4, 6, 7, 8)]
+    for i in (3, 4):
+        events += [pci(i, 0x44, 0xfee00010+32*(i-3)), pci(i, 0x48, 0), pci(i, 0x4c, 0)]
+    events += [reg(0x20, root), reg(0x18, 0x40000000), reg(0xb8, root+4096+7), reg(0x18, 0x1000000),
               reg(0x90, root+8192), reg(0x18, 0x4000000), reg(0x88, 64), *descriptors(root, False),
               reg(0x18, 0x6000000), "vtd_ir_enable enable 1", reg(0x18, 0x86000000), "vtd_dmar_enable enable 1"]
     if refused:
@@ -64,6 +69,7 @@ def verify(case, log, ap, trace):
 
         events += [dma(0), dma(2), dma(1), dma(3), *msi(1), dma(0)]
         if case == "clean":
+            events.append(pci(3, 4, 0x402))
             replies.append("CPU1 closed without revocation")
             markers.append("closure acknowledged, no tail advance")
         else:
@@ -90,6 +96,7 @@ def verify(case, log, ap, trace):
 
 
 def trial(qemu, kernel, case):
+    require(case in CASES, "unknown watch test")
     with TemporaryDirectory(prefix="vtd-watch-") as tmp:
         folder = Path(tmp)
         args = prepare(folder, qemu, kernel, Path(os.getenv("OVMF_DIR", "/usr/share/OVMF")), "watch-"+case)
