@@ -4,9 +4,9 @@ const std = @import("std");
 const efi = std.os.uefi;
 const provider = @import("cpu_provider.zig");
 const Services = efi.tables.BootServices;
-const Read = *const fn (*anyopaque, u32, u64, usize, *anyopaque) callconv(efi.cc) efi.Status;
+pub const Read = *const fn (*anyopaque, u32, u64, usize, *anyopaque) callconv(efi.cc) efi.Status;
 const Page = [1024]u32;
-const Pages = [2]Page;
+pub const Pages = [2]Page;
 const Case = struct { index: usize, value: u32, label: []const u8 };
 const cases = [_]Case{
     .{ .index = 16, .value = 0x01234567, .label = "RAM read 1" },
@@ -14,7 +14,7 @@ const cases = [_]Case{
     .{ .index = 512, .value = 0xfedcba98, .label = "RAM read 3" },
     .{ .index = 1007, .value = 0x76543210, .label = "RAM read 4" },
 };
-const out = 513;
+pub const out = 513;
 const guard: u32 = 0x3cb47a5e;
 comptime {
     if (@sizeOf(Pages) != 2 * @sizeOf(efi.Page) or @sizeOf(Read) != 8) @compileError("EFI x64 required");
@@ -26,7 +26,7 @@ fn source(i: usize) u32 {
     return 0xa5120000 | @as(u32, @intCast(i));
 }
 
-fn check(p: *const volatile Pages, expected: u32) !void {
+pub fn check(p: *const volatile Pages, expected: u32) !void {
     for (0..1024) |i| {
         if (p[0][i] != source(i)) return error.SourceChanged;
         if (i != out and p[1][i] != guard) return error.OutputGuard;
@@ -34,16 +34,16 @@ fn check(p: *const volatile Pages, expected: u32) !void {
     if (p[1][out] != expected) return error.WrongValue;
 }
 
-fn slot(id: provider.RamIdentity) !void {
+pub fn slot(id: provider.RamIdentity) !void {
     const actual: *const volatile usize = @ptrFromInt(id.observed.binding.address);
     if (actual.* != id.read) return error.MethodChanged;
 }
 
-fn same(id: provider.RamIdentity, other: provider.RamIdentity) !void {
+pub fn same(id: provider.RamIdentity, other: provider.RamIdentity) !void {
     if (!std.meta.eql(id, other)) return error.ProviderDrift;
 }
 
-fn exercise(ctx: anytype, pages: *align(4096) Pages, step: *[]const u8) !void {
+pub fn exercise(ctx: anytype, pages: *align(4096) Pages, step: *[]const u8) !void {
     const p: *volatile Pages = pages;
     const id = try ctx.verify();
     try same(id, try ctx.verify());

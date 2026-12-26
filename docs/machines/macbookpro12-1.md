@@ -8571,3 +8571,54 @@ the legacy binding with the pre-Limine remapper reader in simulation,
 including its existing platform, memory-map, identity and refusal
 checks, before a separate physical observation. Translation continuity
 and DMA completion remain open. No new hardware permissions follow.
+
+### Legacy pre-Limine integration scope · 2026-12-26
+
+Device branch device/macbookpro12-1/home-acceptance at f95274cfa,
+main df3c86d9c. Integrate the verified private RAM control with the
+fixed shared-remapper read sequence in boot/pro121-handoff. Exercise
+it against a synthetic EFI provider under host and disposable Q35
+tests. Compare the existing observer binaries and compile the separate
+Pro terminal path without installing or booting it. Require refusal on
+platform, identity, data or cleanup drift. Keep all native hardware
+settings, GRUB, USB and release selections unchanged.
+
+### Integrated legacy reader in simulation · 2026-12-26
+
+`make test-pro121-legacy-prelimine` compiles the separate terminal
+observer and runs the host and disposable Q35 fixture. The physical
+image stays in build/tests/pro121-prelimine. The VM boots only the
+fixture. Select KVM or TCG with `ACCEL=kvm` or `ACCEL=tcg`.
+The existing C ABI controls remain available with
+`tools/pro121_early/legacy_sim.sh abi`.
+
+The new path admits the segment-zero bridge, Pro PCI identities,
+DMAR and EFI map before the RAM control, again before sampling and
+again afterward. It pins the bridge handle, read entry and covering
+descriptor, or requires the previously bounded gap. One provider
+identity and the same two private pages span four RAM controls and
+two passes of the 15-word sequence. Each read requires its expected
+method slot and guarded output. All 72 provider observations must
+agree. The surrounding terminal observer retains its boot CPU SMI
+check. A successful report requires page release and shows GSTS,
+decoded flags and table presence only. No table address is followed
+or printed. The historical comparison covers only GSTS and the root
+presence flag. Even a match ends at the attended photo stop.
+
+All 18 host tests passed. Both KVM and TCG accepted six modeled
+cases and rejected 330 word faults, 71 identity changes, 22 admission
+or cleanup failures and four RAM control failures. The guest uses
+synthetic services, PCI responses, mapping descriptors and a mock
+legacy provider. Its register addresses are numeric checks only.
+The production DMAR verifier and Apple image census are compiled
+into the separate observer. Their outcomes are modeled in this
+fixture. Firmware timing and physical device reads remain untested.
+
+The archived kernel and Q35 comparison replayed identically. Both an
+initially disabled remapper and one disabled by the loader can precede
+the archived kernel status. The previous RAM and PI2-only observers
+rebuilt byte-for-byte. Evidence is in `legacy-reader-f95274cfa`.
+No new release was installed or queued. Next rehearse the exact
+terminal boot and recovery path before a separately authorized
+physical observation. Keep GPU retirement and reset, VT-d activation
+and Wi-Fi DMA blocked. Preserve SSD operation and USB timing.

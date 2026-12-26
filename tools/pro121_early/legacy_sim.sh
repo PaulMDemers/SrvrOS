@@ -7,19 +7,30 @@ src=tools/pro121_early
 boot=boot/pro121-handoff
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-flags=(-std=c11 -O2 -Wall -Wextra -Werror -c "$src/legacy_mock.c")
-modules=(--dep discovery --dep sampler -Mroot="$src/legacy_sim.zig"
-         -Mdiscovery="$boot/cpu_io_discovery.zig" -Msampler="$boot/prelimine.zig")
-"$zig" test "$boot/cpu_io_discovery.zig"
-"$zig" test "$boot/prelimine.zig"
-"${HOST_CC:-cc}" "${flags[@]}" -o "$tmp/mock.o"
-"$zig" test "$tmp/mock.o" "${modules[@]}"
+case "${1:-abi}" in
+integrated)
+    expected='PASS legacy integration good=6 word_faults=330 identity_faults=71 platform_and_cleanup=22 controls=4'
+    "$zig" test "$boot/legacy_integration_sim.zig" -O ReleaseSmall
+    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$boot/legacy_integration_sim.zig" -femit-bin="$tmp/mock.efi"
+    ;;
+abi)
+    expected='PASS legacy CPU IO mock good=4 faults=330 missing=1 discovery=24 other_calls=0'
+    flags=(-std=c11 -O2 -Wall -Wextra -Werror -c "$src/legacy_mock.c")
+    modules=(--dep discovery --dep sampler -Mroot="$src/legacy_sim.zig"
+             -Mdiscovery="$boot/cpu_io_discovery.zig" -Msampler="$boot/prelimine.zig")
+    "$zig" test "$boot/cpu_io_discovery.zig"
+    "$zig" test "$boot/prelimine.zig"
+    "${HOST_CC:-cc}" "${flags[@]}" -o "$tmp/mock.o"
+    "$zig" test "$tmp/mock.o" "${modules[@]}"
 
-# A separate C compiler/target exercises the same test in an EFI application.
-"$zig" cc -target x86_64-windows-gnu -ffreestanding -fno-stack-protector \
-    "${flags[@]}" -o "$tmp/mock.obj"
-"$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$tmp/mock.obj" \
-    "${modules[@]}" -femit-bin="$tmp/mock.efi"
+    # A separate C compiler/target exercises the same test in an EFI application.
+    "$zig" cc -target x86_64-windows-gnu -ffreestanding -fno-stack-protector \
+        "${flags[@]}" -o "$tmp/mock.obj"
+    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$tmp/mock.obj" \
+        "${modules[@]}" -femit-bin="$tmp/mock.efi"
+    ;;
+*) echo 'Usage: legacy_sim.sh [abi|integrated]' >&2; exit 1 ;;
+esac
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 cp "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$tmp/vars"
 disk="$tmp/fixture.img"
@@ -45,7 +56,7 @@ timeout 90 qemu-system-x86_64 -machine q35 -accel "$accel" -cpu "$cpu" -m 512 \
     -drive "if=pflash,format=raw,file=$tmp/vars" \
     -drive "if=virtio,format=raw,snapshot=on,file=$disk" || rc=$?
 cat "$tmp/debug"
-if [[ "$rc" != 33 ]] || ! cmp -s "$tmp/debug" <(echo 'PASS legacy CPU IO mock good=4 faults=330 missing=1 discovery=24 other_calls=0'); then
+if [[ "$rc" != 33 ]] || ! cmp -s "$tmp/debug" <(echo "$expected"); then
     tail -c 1024 "$tmp/serial" >&2
     echo "Unexpected QEMU result $rc" >&2
     exit 1

@@ -11959,6 +11959,16 @@ $(P121_AG)/prelimine-inner.efi: boot/pro121-handoff/prelimine_stop.zig $(wildcar
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep peer_root -Mroot=$< -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
 # Pro read-only transport test, isolated from both native releases.
 P121_PRE := build/tests/pro121-prelimine
+# Separate compile check for the Pro legacy path. Only the RAM-backed
+# integration fixture goes to QEMU. No staging or native boot dependency.
+$(P121_PRE)/legacy-inner.efi: boot/pro121-handoff/agent_legacy_prelimine_inner.zig $(wildcard boot/pro121-handoff/*.zig) $(AIR_EFI_PEER_SOURCES) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep peer_root -Mroot=$< -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+$(P121_PRE)/legacy.efi: $(P121_PRE)/legacy-inner.efi boot/pro121-handoff/agent_origin.zig $(ZIG)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep payload -Mroot=boot/pro121-handoff/agent_origin.zig -Mpayload=$< -femit-bin=$@
+.PHONY: test-pro121-legacy-prelimine
+test-pro121-legacy-prelimine: $(P121_PRE)/legacy.efi
+	ZIG="$(ZIG)" bash tools/pro121_early/legacy_sim.sh integrated
 $(P121_PRE)/preloader.efi: tools/pro121_early/q35_preloader.zig boot/pro121-handoff/prelimine.zig tools/fixtures/air-efi/iommu_loader.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) --dep loader --dep reader -Mroot=$< --dep peer_root -Mloader=tools/fixtures/air-efi/iommu_loader.zig -Mreader=boot/pro121-handoff/prelimine.zig -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@

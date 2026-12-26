@@ -4,9 +4,9 @@ const std = @import("std");
 const efi = std.os.uefi;
 const Bs = efi.tables.BootServices;
 const Descriptor = efi.tables.MemoryDescriptor;
-const unit = 0xfed91000;
+pub const unit = 0xfed91000;
 const Read = *const fn (*Bridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status;
-const Bridge = extern struct {
+pub const Bridge = extern struct {
     unused0: [7]usize,
     pci_read: ?Read,
     unused2: [10]usize,
@@ -29,7 +29,7 @@ const Bridge = extern struct {
         return value;
     }
 
-    fn identity(self: *Bridge, comptime emulated: bool) !void {
+    pub fn identity(self: *Bridge, comptime emulated: bool) !void {
         if (self.segment != 0 or try self.read(self.pci_read, 0) !=
             (if (emulated) @as(u32, 0x29c08086) else 0x16048086)) return error.WrongHost;
         if (!emulated and (try self.read(self.pci_read, 0x20000) != 0x162b8086 or
@@ -59,7 +59,7 @@ fn locate(bs: *Bs) !*Bridge {
 
 // Require unambiguous non-RAM coverage or the specific bounded gap from
 // the Pro kernel receipt. A hole in an arbitrary map is insufficient.
-fn checkMap(map: efi.tables.MemoryMapSlice) !void {
+pub fn checkMap(map: efi.tables.MemoryMapSlice) !void {
     if (map.info.descriptor_version != 1 or map.info.len == 0 or map.info.len > 4096 or
         map.info.descriptor_size < @sizeOf(Descriptor) or map.info.descriptor_size > 256 or
         map.info.descriptor_size % @alignOf(Descriptor) != 0) return error.BadMap;
@@ -175,7 +175,7 @@ pub const Result = struct {
     gsts: u32,
     root_present: bool,
     irta_present: bool,
-    fn redact(s: Sample) Result {
+    pub fn redact(s: Sample) Result {
         return .{ .gsts = s.gsts, .root_present = s.root != 0, .irta_present = s.irta & ~@as(u64, 4095) != 0 };
     }
     pub fn historicalFieldsMatch(self: Result) bool {
