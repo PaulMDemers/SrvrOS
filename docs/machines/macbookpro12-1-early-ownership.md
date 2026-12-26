@@ -1204,3 +1204,77 @@ a check using only the existing read-only register values and map
 descriptors, without following the pointers. Even favorable types for
 those two extents would leave the subordinate pages and their owner
 unknown. The existing loader policy and device fences remain in place.
+
+### EFI descriptor classification without table access (2026-12-26)
+
+The [simulation](../../tools/pro121_early/vtd_map.zig) takes two
+synthetic register samples and two independent EFI map views. It
+accepts only the Pro's observed pre-loader VER, CAP, ECAP and GSTS.
+No real table address or size was recovered from the paired digest.
+The classifier has no table reader and never converts a target number
+to a pointer.
+
+**What gets compared**
+
+- Check one 4 KiB legacy root page. Decode the low four IRTA bits as
+  S and count 16 bytes per entry for 2^(S+1) entries. This covers 32
+  bytes through 1 MiB. Compare every containing page, including the
+  rest of a partially used page. Record EIME separately from the base
+  and size, following [Intel's IRTA definition](https://kib.kiev.ua/x86docs/Intel/VT-d/D51397-005.pdf#page=147).
+  This does not extend the SSD context model's supported modes.
+- Reject zero bases, unsupported low bits, extents outside the Pro's
+  39-bit range and overlaps between the two tables.
+- Use the returned [EFI descriptor stride](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-getmemorymap).
+  Bound version 1 maps to 4,096 records with 40 to 256 bytes per
+  record in multiples of eight. Validate aligned starts, nonempty
+  lengths, arithmetic and nonoverlap across the complete map.
+- Sort copies in caller-supplied scratch storage. Compare the register
+  fields and the complete physical bounds, type and attributes of
+  every intersecting descriptor. Ignore padding, virtual addresses,
+  map order and unrelated valid changes. A split or merge affecting
+  either target changes the observation even when all pages retain
+  the same type.
+
+**How to interpret the result**
+
+The report omits addresses. Each extent has a page count, covered
+pages, intersecting descriptor count, common type if uniform, and
+attribute bits present on any and all covered pages. Check coverage
+before interpreting type. A hole with NVS on either side can still
+report NVS for the covered pages. Mixed types have no common type.
+Attribute differences do not establish the effective cache policy.
+Neither coverage nor a favorable type confers permission to access,
+retain or free a page.
+
+Run the [host tests](../../tools/pro121_early/vtd_map_test.zig) and
+[disposable guest](../../tools/pro121_early/vtd_map_sim.zig) from
+the repository root, one accelerator at a time.
+
+~~~sh
+ACCEL=kvm bash tools/pro121_early/legacy_sim.sh descriptors
+ACCEL=tcg bash tools/pro121_early/legacy_sim.sh descriptors
+~~~
+
+The host exercises all 16 sizes with both EIME values. For each
+position in a 256-page interrupt table it independently substitutes
+a hole, a conventional page and a page with runtime and read-protect
+flags. The report retains the set of standard types in a mixed span
+and flags any other type. Other cases include unaligned and wrapping
+ranges, overlapping descriptors, address width, overlapping tables,
+changed register values and a moved split with identical coverage.
+
+**Limit of the two-address check.** Replaying only the previous
+reservation fixture's layout distinguishes NVS from loader data on
+the interrupt page. In a separate stable pair, ten subordinate pages
+can be conventional while the root and interrupt page remain NVS.
+The two reports are identical. A real reservation still needs an
+independent source for the complete page set and its lifetime.
+
+The guest uses two actual OVMF maps. It chooses test numbers from
+an NVS descriptor and a 256-page span of conventional memory using
+the typed EFI iterator. The classifier independently decodes the
+wire records. A second fixture above guest RAM contains a one-page
+hole and then changes a boundary. The guest has no VT-d device,
+performs no target allocation and never starts Limine. These cases
+exercise descriptor interpretation only. The Mac's actual types
+remain unknown.

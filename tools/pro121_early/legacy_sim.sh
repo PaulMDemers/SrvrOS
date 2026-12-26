@@ -8,6 +8,11 @@ boot=boot/pro121-handoff
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 case "${1:-abi}" in
+descriptors)
+    expected='PASS EFI maps=2 root=NVS interrupt=conventional pages=256 gap=1 drift=rejected'
+    "$zig" test "$src/vtd_map_test.zig" -O ReleaseSafe
+    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/vtd_map_sim.zig" -femit-bin="$tmp/mock.efi"
+    ;;
 integrated)
     expected='PASS legacy integration good=6 word_faults=330 identity_faults=71 platform_and_cleanup=22 controls=4'
     "$zig" test "$boot/legacy_integration_sim.zig" -O ReleaseSmall
@@ -29,7 +34,7 @@ abi)
     "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$tmp/mock.obj" \
         "${modules[@]}" -femit-bin="$tmp/mock.efi"
     ;;
-*) echo 'Usage: legacy_sim.sh [abi|integrated]' >&2; exit 1 ;;
+*) echo 'Usage: legacy_sim.sh [abi|integrated|descriptors]' >&2; exit 1 ;;
 esac
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
 cp "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$tmp/vars"
