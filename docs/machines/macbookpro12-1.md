@@ -8838,3 +8838,26 @@ pinned Limine and kernel memory allocator. Compare an independently
 held EFI reservation with missing, conflicting or stale coverage.
 Require refusal before allocation on any bad kernel handoff. No
 native reads, remapper commands, installation or reboot.
+
+### Pre-allocation reservation simulation · 2026-12-26
+
+At `ce88205fc` the [host and Q35 checks](macbookpro12-1-early-ownership.md)
+used the archived two-requester example. The host rejected 576 injected
+reservation faults over six boundaries. The sanitized fixture and full
+early ownership suite passed, including both blitter states.
+
+The first guest stalled during EFI path lookup and was stopped before
+the loader test. The bounded Air fixture path routine resolved it.
+KVM and TCG each ran three cases with identical final binaries and
+the loader from `54ffefa42a092837`. In the protected case the synthetic
+producer owned twelve NVS pages before loading Limine. EFI refused
+three conflicts. All bytes survived PMM startup and 245 allocations.
+A missing interrupt-page reservation and a changed peer table each
+stopped the guest before allocator initialization.
+
+Private evidence in `ssd-reserve-e422ae002`. The guest had no active
+remapper. Its expected table list was fixed. These results do not
+identify the Mac's table pages, their owner or uninterrupted protection.
+No physical changes or boot pending. Next simulate classification of
+the existing root and full interrupt table extent against EFI memory
+descriptors without dereferencing either. Keep all native safeguards.
