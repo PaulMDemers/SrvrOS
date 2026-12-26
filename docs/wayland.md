@@ -147,8 +147,9 @@ do not renumber displays. The initial scale comes from the framebuffer
 hint. The compositor then supplies the actual logical canvas and window
 bounds through [desktop view events](desktop-connections.md#admission-and-identity).
 Membership uses the content area, excluding decorations. An edge touching
-a screen without overlapping it does not count. The buffer scale remains
-1 because the desktop expands logical pixels. Physical measurements and
+a screen without overlapping it does not count. The reported output scale
+remains 1 because the desktop expands logical pixels. Clients can choose
+a larger buffer scale and supply pre-transformed buffers. Physical measurements and
 refresh rate are unknown and reported as zero. Mirrored and single-output
 sessions advertise one logical screen.
 
@@ -242,6 +243,44 @@ The experiment uses trusted bundle assets only. It does not install
 system fonts or caches, implement mixed-direction paragraph layout,
 or choose fallback fonts for missing glyphs.
 
+## GTK 3 bring-up
+
+The [GTK 3 sample](../userspace/gtk/hello.c) is a C program using a
+GtkWindow, GtkEntry, GtkLabel and GtkButton. It requires the inherited
+socket and GDK's Wayland backend. SrvrOS draws the window frame.
+
+For the first compatibility check use an Ubuntu x86-64 host with
+`libgtk-3-dev`, the GTK 3 runtime, Adwaita, GCC and Pillow. Build the C
+sysroot and Wayland port above first. The GTK probe does not require Qt.
+
+```sh
+tools/host-env.sh python3 tools/gtk3_smoke.py
+```
+
+For privately unpacked development headers pass `--gtk-prefix PATH`
+pointing to the extracted `usr` directory, including the development
+headers for GLib, ATK, Cairo, GdkPixbuf, Pango, HarfBuzz and FreeType.
+The host uses its installed GTK 3 runtime. The test starts the real bridge
+with a Linux desktop fixture and isolates settings in a temporary home.
+It pastes a UTF-8 greeting from the desktop, submits it with Enter, types
+`gtk`, copies that selection back and clicks **Say hello**. It checks the
+title change, clipboard bytes, resized pixels and clean process exit.
+The trace and frames are in `build/review/gtk3/`.
+
+GDK resets the default input region and sets the buffer scale on commit.
+The bridge advertises wl_compositor v3, honors older bindings and tracks
+scale and transform per surface. The [buffer mapping](../userspace/wayland/buffer.h)
+samples one pixel per logical point from the saved buffer. The host tests
+cover all eight transforms, scales 1–3 and invalid dimensions. Custom
+input regions and client-side decoration margins remain unsupported.
+
+The script also compiles `hello-srvros.o` with the SrvrOS SDK and the
+host toolkit's API headers. The object is unlinked. Host-generated
+configuration headers cannot establish the target ABI. A native GTK
+application still needs target-built GLib/GObject/GIO, Cairo and Pixman,
+Pango, ATK, GdkPixbuf, GDK and GTK with the Wayland backend, plus theme
+resources. The QEMU tests below exercise the bridge with other clients.
+
 ## Qt Widgets bring-up
 
 [Hello Qt](../userspace/qt/hello.cpp) uses QApplication, a line edit and a
@@ -256,7 +295,7 @@ tools/host-env.sh python3 ports/srvros/qtbase/configure.py --fetch
 ```
 
 The first command builds the bridge on x86-64 Ubuntu and runs the host's
-Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_qt_desktop.c)
+Qt 6 Wayland plugin through its inherited socket. A [desktop test double](../tools/test_wayland_desktop.c)
 supplies keyboard, pointer, resize and close events. The test types `qt`,
 clicks **Say hello**, checks the changed title and heading pixels, and
 captures the 640×400 repaint. The editor test compares actual clipboard

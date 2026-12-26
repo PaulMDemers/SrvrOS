@@ -13,7 +13,7 @@
 
 static struct desk_app *app;
 static uint32_t pixels[640 * 400];
-static int stage, greeted, editor;
+static int stage, greeted, editor, gtk;
 static const char *capture;
 static long next;
 static struct desk_app *dialog;
@@ -89,11 +89,12 @@ void desk_connection_init(struct desk_connection *connection) {}
 int desk_window_open(struct desk_connection *connection, struct desk_app *window,
                      const char *title, uint32_t width, uint32_t height) {
     editor = !!getenv("TEST_EDITOR");
+    gtk = !!getenv("TEST_GTK");
     app = connection->windows = window;
     app->connection = connection;
     app->window = 1;
     char seed[1024] = "SrvrOS • clipboard";
-    for (int i = 1; i <= 40; i++)
+    for (int i = 1; editor && i <= 40; i++)
         snprintf(seed + strlen(seed), sizeof(seed) - strlen(seed), "\nLine %d", i);
     desk_clipboard_write_local(&store, seed, strlen(seed));
     app->width = width;
@@ -103,8 +104,8 @@ int desk_window_open(struct desk_connection *connection, struct desk_app *window
 }
 
 int desk_app_title(struct desk_app *window, const char *title) {
-    fprintf(stderr, "qt: title %s\n", title);
-    greeted = !strcmp(title, "Hello, qt");
+    fprintf(stderr, "%s: title %s\n", gtk ? "gtk" : "qt", title);
+    greeted = !strcmp(title, gtk ? "Hello, gtk" : "Hello, qt");
     return 0;
 }
 
@@ -195,6 +196,25 @@ int desk_connection_poll(struct desk_connection *connection, struct desk_app **w
     if (!next || now < next) return 0;
     next = now + 80000;
     if (editor) return editor_input(window, event, now);
+    if (gtk && stage <= 4) {
+        /* Paste the desktop selection and submit with Enter. Then replace
+         * the entry with "gtk", copy it and submit via the pointer below. */
+        enum { CTRL = 256 };
+        static const unsigned script[] = {
+            CTRL | 0x19, SRV_KEY_ENTER, CTRL | 0x04, 0x0a, 0x17, 0x0e, CTRL | 0x04, CTRL | 0x06
+        };
+        static unsigned edge;
+        unsigned action = script[edge / 2];
+        struct srv_key_event key = {
+            .abi_version = SRV_KEY_EVENT_VERSION, .struct_size = sizeof(key),
+            .time_us = now, .usage = action & 255, .flags = edge & 1 ? 0 : SRV_KEY_DOWN_EVENT,
+            .modifiers = action & CTRL ? 1 : 0
+        };
+        event->type = DESK_KEY;
+        memcpy(event->text, &key, sizeof(key));
+        stage = ++edge == 2 * sizeof(script) / sizeof(*script) ? 5 : 2;
+        return 1;
+    }
     if (stage <= 4) {
         struct srv_key_event key = {.abi_version = SRV_KEY_EVENT_VERSION, .struct_size = sizeof(key),
             .time_us = now, .usage = stage <= 2 ? 0x14 : 0x17, .flags = stage & 1 ? SRV_KEY_DOWN_EVENT : 0};
