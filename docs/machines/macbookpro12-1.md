@@ -9013,3 +9013,24 @@ without replacing the payload or menu. No pending selection at handoff.
 On return use `python3 -IB verify-return.py` in the repeat directory,
 then review the photo of the full result or refusal. Keep both
 attempts separate. No new USB log expected and no hardware grants.
+
+### Descriptor photo repeat verified · 2026-12-26
+
+The repeat photo matches `68b5ec7cc315e53b`. Both pre-Limine samples
+agreed. The root and interrupt-remapping table each occupied one
+4 KiB page with complete coverage by one EFI descriptor per range.
+Both rows showed `T=0001` (bit 0, `EfiReservedMemoryType`), common
+attributes `0xf` and no variation. The interrupt table reported
+`IR=4096B EIME=0`. The observer read no table contents and issued
+no grants. The intentional EFI abort held the result in GRUB before
+Limine started.
+
+The repeat collector verified a new Ubuntu boot, cleared one-shot,
+installed payload, Ubuntu loaders, Home, recovery and all 594 unchanged
+USB files. The photo, decoded rows and return record are private in
+`efi-map-repeat-68b5ec7c`. No boot pending.
+
+Next, replay EFI type 0 through the pinned Limine memory map conversion
+and early SrvrOS allocator using synthetic pages. Check both ranges
+through reclamation. This observation leaves subordinate table coverage,
+post-exit protection and DMA completion unresolved. Keep all gates closed.
