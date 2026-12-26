@@ -8316,3 +8316,33 @@ storage, exclusion and inventory tests passed. Traces, link evidence
 and replay results are local in `continuity-e5f5cfd23`. No native
 changes. Next qualify read-only pre-loader evidence for the shared
 unit without changing the translation policy or the running port.
+
+## 2026-12-26 · Pre-Limine shared VT-d observation stopped at CPU I/O lookup
+
+Device branch `device/macbookpro12-1/home-acceptance`, source
+`19affa849`, release `acaafd20dc108334`. The
+[terminal observer](macbookpro12-1-early-ownership.md#pre-limine-vt-d-observation-qualification-2026-12-26)
+passed host and Q35 tests. The staged image refused foreign hardware
+and a separate simulated match held in GRUB. The Pro photo shows
+`PRO STOP 09v Pre-Limine shared VT-d / GPU wake readback / NoCpuIo`.
+The middle label persisted after captureWake succeeded. A segment-zero
+bridge was found. Both the first EFI CPU I/O 2 lookup and the repeat
+after sampling can report this error, as can a missing interface on
+open. The read count is unknown. No valid GSTS or table comparison.
+Limine never started and the diagnostic made no ownership grants.
+
+The installed payload, new Ubuntu boot, empty one-shot selection,
+default and recovery payloads, Ubuntu loaders and 589 unchanged USB
+files verified. The photo and incomplete receipt are in the local
+`efi-prelimine-19affa849` directory. Replay via
+`python3 -IB verify-return.py` there while this release remains installed.
+No new boot is queued. Preserve the previous kernel baseline separately.
+
+The captured Apple platform image `de23acee-cf55-4fb6-aa77-984ab53de811`
+in `efi-platform-eeee34c81/images/match7.efi` references the
+[Framework CPU I/O GUID](https://raw.githubusercontent.com/tianocore/edk2/UDK2018/IntelFrameworkPkg/Include/Protocol/CpuIo.h)
+at image offset 0xccb0 in a LocateProtocol call at 0x53ca. The following
+calls use port I/O. This does not establish live protocol availability
+or memory access. Next distinguish discovery, open and recheck for
+both protocol GUIDs, without invoking either interface's I/O methods.
+Retain all guards and the photo stop. Avoid a repeat of the same image.
