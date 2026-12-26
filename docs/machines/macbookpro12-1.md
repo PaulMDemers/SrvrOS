@@ -8893,3 +8893,12 @@ Private evidence in `vtd-map-17747c1ff`. No physical trial, installed
 changes or pending one-shot. Next test pairing the descriptor report
 with the existing pre-Limine observer in a VM, retaining redaction,
 an attended stop on failure and all native safeguards.
+
+### Pre-Limine descriptor integration scope · 2026-12-26
+
+From `98544f446`, main inspected at `1be3c6092`. Connect the descriptor
+classifier to the guarded legacy pre-Limine sampler in a separate
+terminal diagnostic under `boot/pro121-handoff` and `tools/pro121_early`.
+Test the bracketed maps, redacted output and stop path in disposable
+guests. Keep the fixed read budget, existing boot profiles and hardware
+fences. No table dereferences, native staging or reboot.
