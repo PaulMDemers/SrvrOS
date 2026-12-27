@@ -5997,8 +5997,6 @@ int main(int argc,char **argv) {
                     /* Arm the one-time Wi-Fi prompt after Text owns its window. */
                     if(retina_home && !s.exiting) {
                         s.retina_wifi=s.retina_wifi_prompt=true;
-                        if(pro112_keys && !s.scene.notice[0])
-                            strcpy(s.scene.notice,"F6 brighter, F5 dimmer. Try Settings > Devices. Keep USB in. Return to console to finish.");
                     }
                     desk_log("\npro112-desktop-ready: text=%llu x=%d y=%d\n",
                         (unsigned long long)session_client(&s,0)->pid,w->frame.x,w->frame.y);
