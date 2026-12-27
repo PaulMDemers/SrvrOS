@@ -318,7 +318,7 @@ USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
 FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c kernel/src/fs/ext2.c
 # Host recipes compile the registry and its built-in drivers together.
-FS_HEADERS := kernel/src/fs/ext4_browse.inc kernel/src/fs/ext4_fc_ops.inc kernel/src/fs/ext4_fast_commit.inc kernel/src/fs/ext_orphans.inc kernel/src/fs/ext_dx.inc kernel/src/fs/iso9660.inc kernel/src/fs/read_stream.inc kernel/src/fs/ext4_write.inc kernel/src/fs/ext4_read.inc kernel/src/fs/ext3_jbd.inc kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
+FS_HEADERS := kernel/src/fs/ext4_audit.inc kernel/src/fs/ext4_browse.inc kernel/src/fs/ext4_fc_ops.inc kernel/src/fs/ext4_fast_commit.inc kernel/src/fs/ext_orphans.inc kernel/src/fs/ext_dx.inc kernel/src/fs/iso9660.inc kernel/src/fs/read_stream.inc kernel/src/fs/ext4_write.inc kernel/src/fs/ext4_read.inc kernel/src/fs/ext3_jbd.inc kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
 KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
@@ -4123,6 +4123,16 @@ build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) b
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
 # Only this alternate AHCI object accepts the Q35 surrogate and test UUID.
+.PHONY: smoke-air72-ssd-write smoke-air72-ssd-data-home smoke-air72-ssd-files
+smoke-air72-ssd-files: $(IMAGE) build/air72-ssd-vm/home.elf
+	$(PYTHON) tools/air72_ssd_home_smoke.py --files-write
+
+smoke-air72-ssd-data-home: $(IMAGE) build/air72-ssd-vm/home.elf
+	$(PYTHON) tools/air72_ssd_write_smoke.py --home
+
+smoke-air72-ssd-write: $(IMAGE) build/air72-ssd-vm/srvros.elf
+	$(PYTHON) tools/air72_ssd_write_smoke.py
+
 .PHONY: smoke-air72-ssd smoke-air72-ssd-auto smoke-air72-ssd-home
 smoke-air72-ssd-home: $(IMAGE) build/air72-ssd-vm/home.elf
 	$(PYTHON) tools/air72_ssd_home_smoke.py

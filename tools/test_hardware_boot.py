@@ -1288,7 +1288,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*18):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*20):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -1308,6 +1308,18 @@ class InstallTests(unittest.TestCase):
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
             guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-guide")
+            data = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-ssd-rw")
+            self.assertEqual(boot.verify(data)["config_version"], boot.verify(ordinary)["config_version"])
+            with tarfile.open(data/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-ssd-rw").read(), b"Ubuntu ext4 rw\n")
+            with tarfile.open(ordinary/"initramfs.tar") as image:
+                self.assertNotIn("Home-ssd-rw", image.getnames())
+                self.assertNotIn("Home-ssd-files", image.getnames())
+            files = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-ssd-files")
+            self.assertEqual(boot.verify(files)["config_version"], boot.verify(ordinary)["config_version"])
+            with tarfile.open(files/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-ssd-rw").read(), b"Ubuntu ext4 rw\n")
+                self.assertRegex(image.extractfile("Home-ssd-files").read(), rb"^[0-9a-f]{16}$")
             usb = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-usb-guide")
             self.assertEqual(boot.verify(usb)["config_version"],boot.verify(ordinary)["config_version"])
             self.assertEqual((usb/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())

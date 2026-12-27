@@ -46,6 +46,49 @@ static int setup_one(const char *home, unsigned id, const char *text) {
     CHECK(cred(SRV_PROCESS_CREDENTIALS_CHOWN,(long)stream_path,id,id)==0);
     CHECK(cred(SRV_PROCESS_CREDENTIALS_CHOWN,(long)home,id,id)==0); return 0;
 }
+static int run_command(char *program, char *option, char *src, char *dst, int expected) {
+    pid_t child=fork(); CHECK(child>=0);
+    if(!child) {
+        char *args[]={program,option,src,dst,NULL};
+        execve(args[0],args,NULL);
+        _exit(99);
+    }
+    int status=0;
+    CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==expected);
+    return 0;
+}
+
+static int copy_checks(int setup) {
+    char *src="/fat/home/.isolation-group";
+    struct srv_stat original, copy;
+    CHECK(srv_stat(src,&original)==0 && original.uid==0 && original.gid==1001);
+    CHECK(contents(src,"group-readable\n"));
+    if(setup) {
+        mode_t previous=umask(0077);
+        struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),
+            .operation=SRV_FILE_DUPLICATE,.path=src,.destination=A "/duplicate",
+            .expected_inode=original.inode,.expected_size=original.size,.expected_mtime=original.mtime};
+        CHECK(srv_file_change(&q)==0);
+        CHECK(run_command("/fat/bin/cp","--",src,A "/plain",0)==0);
+        CHECK(run_command("/fat/bin/cp","-p",src,A "/denied",1)==0);
+        CHECK(run_command("/fat/bin/cp","--preserve=mode",src,A "/mode",0)==0);
+        CHECK(run_command("/fat/bin/cp","-p",A "/mode",A "/kept",0)==0);
+        CHECK(run_command("/fat/bin/cp","-p",src,A "/data",1)==0);
+        CHECK(run_command("/fat/bin/mv","--",src,A "/refused",1)==0);
+        CHECK(run_command("/fat/bin/cp","--",A "/data",A "/data",1)==0);
+        umask(previous);
+    }
+    CHECK(srv_stat(A "/denied",&copy)<0 && srv_stat(A "/refused",&copy)<0);
+    char *paths[]={A "/duplicate",A "/plain",A "/mode",A "/kept"};
+    for(unsigned i=0;i<4;i++) {
+        CHECK(srv_stat(paths[i],&copy)==0 && copy.inode!=original.inode);
+        CHECK(copy.uid==1001 && copy.gid==1001 && (copy.mode&07777)==(i<2?0600:0640));
+        CHECK(contents(paths[i],"group-readable\n"));
+    }
+    CHECK(contents(A "/data","alpha-persistent\n"));
+    return 0;
+}
+
 static int user_check(unsigned id,int setup) {
     const char *own=id==1001?A:B, *other=id==1001?B:A;
     const char *alias=id==1001?"/usr/home/.isolation-b/data":"/home/.isolation-a/data";
@@ -109,7 +152,7 @@ static int user_check(unsigned id,int setup) {
     errno=0; CHECK(denied(open("/work",O_RDONLY)));
     const char *traversal=id==1001?"/home/.isolation-b/../.isolation-a/data":"/home/.isolation-a/../.isolation-b/data";
     errno=0; CHECK(denied(open(traversal,O_RDONLY)));
-    if(id==1001) CHECK(contents("/fat/home/.isolation-group","group-readable\n"));
+    if(id==1001) CHECK(copy_checks(setup)==0);
     else { errno=0; CHECK(denied(open("/fat/home/.isolation-group",O_RDONLY))); }
     CHECK(raw_denied(cred(SRV_PROCESS_CREDENTIALS_DROP,0,0,0)));
     CHECK(raw_denied(cred(SRV_PROCESS_CREDENTIALS_DROP,id==1001?1002:1001,id==1001?1002:1001,0)));

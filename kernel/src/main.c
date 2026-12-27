@@ -1227,8 +1227,11 @@ static void air72_ssd_trial(const char *p) {
     char volume[9]={0}, release[17]={0};
     char receipt[]="/work/srvros-work/air72-ssd-0000000000000000.log";
     char *digits=receipt+sizeof(receipt)-sizeof("0000000000000000.log");
-    if (!ahci_air72_platform() || !scratch_take(&p,
-        "srvros.storage=ram srvros.capture=air72-ssd-read-only srvros.workspace-volume=")) goto refuse;
+    if (!ahci_air72_platform() ||
+        !scratch_take(&p,"srvros.storage=ram srvros.capture=air72-ssd-")) goto refuse;
+    bool write=scratch_take(&p,"write");
+    if ((!write && !scratch_take(&p,"read-only")) ||
+        !scratch_take(&p," srvros.workspace-volume=")) goto refuse;
     for (unsigned i=0;i<8;i++) {
         if (scratch_hex(*p)>=16) goto refuse;
         volume[i]=*p++;
@@ -1239,7 +1242,8 @@ static void air72_ssd_trial(const char *p) {
         digits[i]=release[i]=*p++;
     }
     if (*p) goto refuse;
-    console_write("Air7,2 automatic read-only SSD test. Keep the USB connected.\n");
+    console_write(write ? "Air7,2 Ubuntu SSD write trial. Keep AC and the USB connected.\n" :
+                  "Air7,2 automatic read-only SSD test. Keep the USB connected.\n");
     xhci_init();
     arch_enable_interrupts();
     if (!workspace_mount(volume) || vfs_lookup(receipt)) {
@@ -1249,7 +1253,7 @@ static void air72_ssd_trial(const char *p) {
         console_printf("air72-check: release=%s workspace=%s\n",release,volume);
         console_write("Checking Ubuntu files and SSD shutdown.\n");
         bool passed=false;
-        if (!monitor_air72_check(&passed)) goto unsafe;
+        if (!monitor_air72_check(&passed,write ? release : NULL)) goto unsafe;
         console_printf("air72-check: release=%s result=%s\n",release,passed ? "PASS" : "FAIL");
         bool saved=bootlog_persist(receipt);
         if (!workspace_unmount() || !saved) goto unsafe;
@@ -3844,7 +3848,8 @@ void kmain(void) {
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
-    if (cmdline_has_token(cmdline,"srvros.capture=air72-ssd-read-only")) {
+    if (cmdline_has_token(cmdline,"srvros.capture=air72-ssd-read-only") ||
+        cmdline_has_token(cmdline,"srvros.capture=air72-ssd-write")) {
         air72_ssd_trial(cmdline);
         halt_forever();
     }

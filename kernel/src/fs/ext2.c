@@ -34,7 +34,7 @@ struct group {
 struct inode {
     unsigned number,links,refs,size,count;
     bool directory,protected,journal_data,indexed;
-    bool deferred,invalid,listed;
+    bool deferred,invalid,listed,account_only;
     char *link;
     unsigned indirect,seed,aux_limit;
     bool metadata_dirty,truncating;
@@ -56,6 +56,9 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned inspect_mode;
+    bool large,audited;
+    unsigned audited_inodes;
+    struct ext4_audit *audit;
     bool selected,browsing,desktop,credential_mount;
     uint64_t selected_bytes;
     unsigned ext4_seed,orphan;
@@ -89,6 +92,7 @@ static struct volume mounts[SRV_MOUNT_VOLUME_MAX];
 /* Classic ext2 entries are allocated on demand. Keep the existing bounds
  * for journal recovery and ext4 inspection and desktop projections. */
 static unsigned tree_node_limit(const struct volume *v) {
+    if(v->large) return DESKTOP_NODE_LIMIT;
     return v->ext3 || v->ext4 ? NODE_LIMIT : EXT2_NODE_LIMIT;
 }
 
@@ -117,6 +121,9 @@ static bool claim(struct volume *v,unsigned b) {
      * must independently prove ownership before any checkpoint. */
     if(v->ext4 && v->recover && !v->pending) return true;
     unsigned i=b-v->first;
+    /* After full accounting, lazy reloads see only the exclusively held
+     * filesystem and the writer's current allocation map. */
+    if(v->audited) return bit(v->group[i/v->bpg].allocated,i%v->bpg);
     return take(v->group[i/v->bpg].blocks,i%v->bpg);
 }
 static bool power(unsigned n,unsigned base) {
@@ -312,6 +319,7 @@ static void inode_metadata(struct inode *f,const uint8_t *raw) {
     };
 }
 static struct entry *browse_component(struct volume *,struct entry *,const char *,unsigned);
+static bool audit_attr(struct volume *,unsigned);
 #include "ext4_read.inc"
 
 static struct inode *load_inode(struct volume *v,unsigned number,bool journal,unsigned *next) {
@@ -473,6 +481,7 @@ static bool scan_entry(struct volume *v,struct dir_scan *scan,unsigned ino,unsig
     return true;
 }
 
+static bool audit_child(struct volume *,struct inode *,unsigned,unsigned);
 static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,const uint8_t *roles,
                               struct dir_scan *scan) {
     struct inode *f=e->inode;
@@ -494,19 +503,25 @@ static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,cons
             if(!ino) continue;
             if(!len || (!v->types && type)) return false;
             for(unsigned i=0;i<len;i++)
-                if(name[i]<32 || name[i]==127 || name[i]=='/') return false;
+                if(!name[i] || name[i]=='/' || (!v->audit && (name[i]<32 || name[i]==127))) return false;
             bool dot=len==1 && name[0]=='.';
             bool up=len==2 && name[0]=='.' && name[1]=='.';
             if(dots<2) {
                 if((type && type!=2) || (!dots?(!dot || ino!=f->number):(!up || ino!=e->parent)))
                     return false;
                 dots++;
-            } else if(dot || up || !(scan?scan_entry(v,scan,ino,type,name,len):
-                                         add(v,e,ino,type,name,len))) return false;
+            } else {
+                if(dot || up) return false;
+                bool ok=v->audit ? audit_child(v,f,ino,type) :
+                        scan ? scan_entry(v,scan,ino,type,name,len) : add(v,e,ino,type,name,len);
+                if(!ok) return false;
+            }
         }
     }
     return dots==2;
 }
+
+#include "ext4_audit.inc"
 
 /* Iterate directories in discovery order. Never recurse on media depth. */
 static bool walk(struct volume *v,uint8_t *buf) {
@@ -541,6 +556,7 @@ static bool materialize(const struct entry *e) {
         return false;
     }
     f->refs=old->refs;
+    f->protected|=old->protected;
     for(struct entry *it=v->head;it;it=it->next) if(it->inode==old) it->inode=f;
     kfree(old);
     return true;
@@ -589,6 +605,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
 static void release(const struct vfs_node *node,const uint8_t *data) {
     (void)node;kfree((void *)data);
 }
+static bool large_prepare(struct volume *,const char *,bool);
 #include "ext2_write.inc"
 
 #include "ext_orphans.inc"
@@ -842,13 +859,13 @@ static bool ext4_local_access(const char *path) {
 }
 
 static bool mount_attempt(const char *path,struct block_device *d,enum fs_admission policy,
-                          unsigned kind,bool try_writes) {
+                          unsigned kind,bool try_writes,bool large) {
     bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(v->device) continue;
-        v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
+        v->large=large;v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
         bool installed=policy==FS_CLEAN || policy==FS_AUTHENTICATED;
         v->credential_mount=installed && same(path,"/fat");
         v->writable=installed || policy==FS_REQUIRE_WRITE || (try_writes && transport(v));
@@ -868,8 +885,14 @@ static bool mount_attempt(const char *path,struct block_device *d,enum fs_admiss
         }
         if(ok && v->fc_active) ok=ext4_fast_replay(v,buf);
         if(ok && ext4) ok=ext4_hidden(v,buf);
-        if(ok) ok=collect_orphans(v,buf) && walk(v,buf);
+        if(ok && large) ok=v->metadata_csum && v->has_journal && v->unit==4096;
+        if(ok) ok=collect_orphans(v,buf) && (large?audit_tree(v,buf):walk(v,buf));
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
+        if(ok && large) {
+            v->audited=true;
+            v->desktop=v->browsing=v->has_links=true;
+            ok=add(v,NULL,2,2,NULL,0);
+        }
         if(ok && v->pending && uses_jbd(v)) ok=checked_log(v);
         if(ok && v->pending && !uses_jbd(v)) {
             struct volume old={.device=d,.log=v->log,.pending=true,.before=true};
@@ -882,9 +905,22 @@ static bool mount_attempt(const char *path,struct block_device *d,enum fs_admiss
         kfree(buf);
         if(!v->writable) free_groups(v);
         if(ok) ok=block_device_online(d) && publish(v);
+        if(ok && large) {
+            vfs_set_populator(browse_populate);
+            console_printf("ext4: audited inodes=%u groups=%u\n",(uint64_t)v->audited_inodes,(uint64_t)v->groups);
+        }
         if(!ok) discard(v);
         break;
     }
+    return ok;
+}
+
+bool ext4_mount_large(const char *path,struct block_device *d) {
+    struct fs_scope scope;
+    if(!d || !d->write || !d->flush || d->block_size!=4096 ||
+       !path || length(path)>=sizeof mounts[0].path || !fs_scope_enter(&scope)) return false;
+    bool ok=fs_mountpoint_free(path) && mount_attempt(path,d,FS_CLEAN,SRV_MOUNT_EXT4,false,true);
+    fs_scope_leave(&scope);
     return ok;
 }
 
@@ -896,9 +932,9 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
     bool automatic=policy==FS_REMOVABLE && d->write;
-    bool ok=mount_attempt(path,d,policy,kind,automatic);
+    bool ok=mount_attempt(path,d,policy,kind,automatic,false);
     if(!ok && automatic && block_device_online(d))
-        ok=mount_attempt(path,d,policy,kind,false);
+        ok=mount_attempt(path,d,policy,kind,false,false);
     fs_scope_leave(&scope);
     return ok;
 }

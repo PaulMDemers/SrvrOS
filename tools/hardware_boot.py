@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import struct
@@ -631,7 +632,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
     r"ram-usb-(?:v(?:[1-9]|1[0-9]|2[0-9])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
-AIR72_SSD_RE = re.compile(r"ram-usb-v1-air72-ssd-([0-9a-f]{8})")
+AIR72_SSD_RE = re.compile(r"ram-usb-v1-air72-ssd-(?P<write>write-)?(?P<volume>[0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -1508,8 +1509,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         cmdline = (f"srvros.storage=ram srvros.capture=air61-ssd-work "
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
     elif air72_ssd := AIR72_SSD_RE.fullmatch(version):
-        cmdline = (f"srvros.storage=ram srvros.capture=air72-ssd-read-only "
-                   f"srvros.workspace-volume={air72_ssd[1]} srvros.ssd-release={release}")
+        mode = "write" if air72_ssd["write"] else "read-only"
+        cmdline = (f"srvros.storage=ram srvros.capture=air72-ssd-{mode} "
+                   f"srvros.workspace-volume={air72_ssd['volume']} srvros.ssd-release={release}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
         mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
@@ -2510,7 +2512,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           air71_keylight=False, air71_keylight_range=False, air71_cpu_wake=False,
           air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
           air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False, pro121_home=False,
-          air72_ssd_probe_volume=None):
+          air72_ssd_probe_volume=None, air72_ssd_write=False):
     if sum((air62_scanout, air62_backing, air62_ggtt, air62_map, air62_flip, air62_motion, air62_present, air62_wifi, air62_saved)) > 1:
         raise ValueError("Choose one Air6,2 display observation")
     if (air62_scanout or air62_backing or air62_ggtt or air62_map or air62_flip or air62_motion or air62_present or air62_wifi or air62_saved) and (air62_desktop_volume is None or air62_ssd_first or air62_home_trial):
@@ -2550,7 +2552,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3485,11 +3487,14 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-air61-work-{air61_ssd_probe_volume}-{air61_work_proof}"
         if not (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version)):
             raise ValueError("Invalid Air6,1 SSD evidence volume")
+    if air72_ssd_write and air72_ssd_probe_volume is None:
+        raise ValueError("Air7,2 SSD writes require a USB workspace")
     if air72_ssd_probe_volume is not None:
         if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
             raise ValueError("Choose the standalone Air7,2 SSD check")
-        version = f"ram-usb-v1-air72-ssd-{air72_ssd_probe_volume}"
-        if not AIR72_SSD_RE.fullmatch(version):
+        mode = "write-" if air72_ssd_write else ""
+        version = f"ram-usb-v1-air72-ssd-{mode}{air72_ssd_probe_volume}"
+        if not re.fullmatch("[0-9a-f]{8}",air72_ssd_probe_volume):
             raise ValueError("Invalid Air7,2 evidence volume")
     if pro81_wifi_desktop:
         if version != CONFIG_VERSION or startup_journal or wifi_firmware_package or wifi_wpa5_pmk:
@@ -3618,8 +3623,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
-    if air_bcm4360 == "desktop-ssd-check" and home != AIR_HOME:
-        raise ValueError("The read-only SSD trial requires MacBookAir7,2 Home")
+    if air_bcm4360 in ("desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files") and home != AIR_HOME:
+        raise ValueError("The SSD profile requires MacBookAir7,2 Home")
     if air_bcm4360=="desktop-usb-writes" and home!=AIR_HOME:
         raise ValueError("The USB write trial requires MacBookAir7,2 Home")
     air61_guide = air_bcm4360 == "desktop-profiles-guide"
@@ -3691,7 +3696,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-usb-writes") else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-usb-guide", "desktop-ssd-check", "desktop-ssd-rw", "desktop-ssd-files", "desktop-usb-writes") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             if air_bcm4360=="desktop-usb-writes":
@@ -3776,6 +3781,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 == "desktop-guide":
                     add_air72_home_guide(target / name)
+                elif air_bcm4360 in ("desktop-ssd-rw", "desktop-ssd-files"):
+                    add_home_guide(target / name, b"Ubuntu ext4 rw\n", "Home-ssd-rw")
+                    if air_bcm4360 == "desktop-ssd-files":
+                        add_home_guide(target / name, secrets.token_hex(8).encode(), "Home-ssd-files")
                 elif air_bcm4360 == "desktop-ssd-check":
                     add_home_guide(target / name, b"Files\n", "Home-ssd-check")
                 elif air_bcm4360 == "desktop-usb-guide":
@@ -4134,7 +4143,8 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
     elif DESKTOP_RE.fullmatch(manifest.get("config_version", "")):
         print("Native desktop trial: on-screen checklist, prepared USB workspace, no timed exit or automatic reboot.")
     elif AIR72_SSD_RE.fullmatch(manifest.get("config_version", "")):
-        print("Air7,2 read-only SSD test. Keep the USB workspace connected for the report and automatic return.")
+        mode = "Ubuntu write" if AIR72_SSD_RE.fullmatch(manifest["config_version"])["write"] else "read-only"
+        print(f"Air7,2 {mode} SSD test. Keep the USB workspace connected for the report and automatic return.")
     elif WORKSPACE_RE.fullmatch(manifest.get("config_version", "")):
         print("Workspace profile: prepared UUID-selected USB volume mounted at /work; boot filesystem stays in RAM.")
     else:
@@ -4201,6 +4211,8 @@ def main():
                         help="discover both Air6,2 GPT views and sample the EFI partition")
     parser.add_argument("--air62-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone Air6,2 read-only SSD trial, USB receipt volume")
+    parser.add_argument("--air72-ssd-write-volume", type=compact_volume_uuid,
+                        help="Air7,2 one-shot Ubuntu write check with marker and USB receipt")
     parser.add_argument("--air72-ssd-probe-volume", type=compact_volume_uuid,
                         help="automatic Air7,2 read-only Ubuntu SSD check with USB receipt")
     parser.add_argument("--air61-ssd-probe-volume", type=compact_volume_uuid,
@@ -4383,6 +4395,12 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-files"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-files",
+                           help="Air7,2 only, automate Files on the writable Ubuntu SSD with a fresh fixture token")
+    bcm_group.add_argument(bcm4360_option("desktop-ssd-rw"), dest="air_bcm4360",
+                           action="store_const", const="desktop-ssd-rw",
+                           help="Mount the Ubuntu partition read-write in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-ssd-check"), dest="air_bcm4360",
                            action="store_const", const="desktop-ssd-check",
                            help="Run the automatic Files and Text read-only SSD check in Air7,2 Home")
@@ -4841,11 +4859,14 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
-    if args.air72_ssd_probe_volume is not None:
-        if args != parser.parse_args(["stage", "--air72-ssd-probe-volume", args.air72_ssd_probe_volume]):
-            parser.error("Air7,2 read-only SSD check requires a standalone stage")
+    if args.air72_ssd_probe_volume is not None or args.air72_ssd_write_volume is not None:
+        write = args.air72_ssd_write_volume is not None
+        volume = args.air72_ssd_write_volume if write else args.air72_ssd_probe_volume
+        option = "--air72-ssd-write-volume" if write else "--air72-ssd-probe-volume"
+        if args != parser.parse_args(["stage", option, volume]):
+            parser.error("Air7,2 SSD check requires a standalone stage")
         try:
-            stage(air72_ssd_probe_volume=args.air72_ssd_probe_volume)
+            stage(air72_ssd_probe_volume=volume, air72_ssd_write=write)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return

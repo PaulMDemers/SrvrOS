@@ -1,7 +1,234 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-25 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-26 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## December 26 physical Text saves
+
+**Both Text saves and connected Home passed.** Release `ea9f5b963a1b246e`
+used `device/macbookair7-2/ssd-write` at `7ae087aaa` (main through
+`11206fad6`) plus the trial changes in `tested.patch` (SHA-256
+`50c2f558b6b832e8e25f034496400fdeef83192d25f3a68edad9ccf2cf10bbb8`).
+The pins were Apps `4ffe2abfd`, UI `7ddcbd3e` and Ports `f50e279e`.
+
+In the [automated Text trial](../testing.md#air72-text-save-trial),
+Files opened a private 35-byte document on the Samsung SM0256G's Ubuntu
+ext4 partition at `/internal`. Text appended `edited` and a newline,
+saved with Ctrl-S and exited. Files reopened the 42-byte result in
+a second Text process, which appended `again` and a newline and saved.
+Both reads and both writes succeeded. All three clients exited cleanly.
+
+Ubuntu verified the exact 48 bytes, the original directory and file
+inodes, one link, owner and group `1000:1000`, mode `0600` and no other
+directory entries. The guest file ID stayed stable across both processes.
+SrvrOS verified all 44 page writes, issued 60 flushes and stopped the SSD
+port with zero read errors. Ubuntu reported zero ext4 errors. The Air
+joined Wi-Fi, acquired a DHCP lease and retired the connection cleanly.
+
+The EFI trace and USB session `session-000663946ad89de8-00` matched.
+Ubuntu returned with no pending one-shot and recovery `ae7b5048c0683033`
+intact. Evidence is under `evidence/ssd-air72/20261226/text/` in the
+Ubuntu workspace. The disposable Q35 collision case refused an extra
+file with zero writes and flushes. Ordinary Home still mounts the SSD
+read-only. Power-loss recovery remains untested on this SSD.
+
+## December 26 physical permission trial
+
+**SSD and Files passed.** Release `a15d1fb6b0e4021f` used `34f5b08de`
+plus the working tree patch recorded in `tested.patch` (SHA-256
+`01fd96e434cf7c11f1619c4c139448f375b62d54ac3bedc45f809b2614a650a6`).
+The companion pins match the SSD integration below. The newer main
+at `a7c42cb01` was outside this trial.
+
+The [two-file trial](../testing.md#air72-files-write-trial) ran on the
+Samsung SM0256G with Ubuntu ext4 mounted at `/internal`. Files duplicated
+the private document, renamed the copy without changing its inode and
+opened all 36 bytes in Text. The command-line tests used mask `0077`.
+
+| Operation | Result after reboot | UID and GID | Mode |
+| --- | --- | --- | --- |
+| Duplicate and Rename | `verified.txt` | `0:0` | `0600` |
+| Ordinary copy of a `0751` file | `masked.txt` | `0:0` | `0700` |
+| Explicit `cp -p` | `preserved.txt` | `1000:1000` | `0751` |
+| Overwrite of a preserved private copy | `replaced.txt` | `1000:1000` | `0600` |
+
+SrvrOS verified the contents of all six files and the overwrite kept
+the destination inode while changing its length from 36 to 32 bytes.
+Ubuntu confirmed six distinct inodes, unchanged inputs and no temporary
+copy. The ordinary Ubuntu account read the four user-owned files and
+was denied access to both private root-owned files. All 235 page writes
+verified, with 328 flushes, zero SSD read errors, a clean port stop and
+zero ext4 errors reported by Ubuntu.
+
+**Combined check incomplete.** Home exited while the BCM4360 scan was
+incomplete. The worker retired at `phase=receive retired=1 ready=0`
+without joining a network or obtaining a DHCP lease. The EFI trace and
+USB session `session-00066392082c0e65-00` matched. Recovery
+`ae7b5048c0683033` remained installed with no pending one-shot boot.
+The original combined receipt and independent storage check are under
+`evidence/ssd-air72/20261226/permissions/` in the Ubuntu workspace.
+
+## December 26 copy permissions
+
+The follow-up on `device/macbookair7-2/ssd-write` covers the kernel’s
+guarded copy operation, `cp` and QEMU regression fixtures in SrvrOS.
+It uses the existing process credentials, creation mask and filesystem
+metadata operations with the same companion pins. The [copy rules](../disk-installation.md#macbookair72-ubuntu-write-access)
+leave the SSD mount policy unchanged. The earlier merged Files trial
+below predates this change.
+
+In QEMU, Files created a separate root-owned `0600` inode from a
+`1001:1002` source with mode `0600`. The original retained its identity
+and access bits. Explicit ownership and permission preservation, rename,
+recursive copying and overwrite passed offline ext4 checks. The two-user
+test verified masked copies and refused ownership changes across reboot.
+Moving a private file between two writable ext2 USB images also preserved
+mode `0600`. Evidence is in `evidence/ssd-air72/20261226/unix-copy/`
+in the Ubuntu workspace.
+
+## December 26 SSD integration
+
+On `device/macbookair7-2/ssd-write`, merge `1af8b5b8d` combines
+`18482e39b` with main `9dfd36033`. The matched pins are Ports
+`a319b1007`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+
+The merged build passed 25 Air7,2 SSD QEMU cases, including read-only
+access, opt-in writes, Files, unattended reboot and refusal paths. Both
+AHCI persistence modes, nine installed ext4 and three legacy exFAT
+checks passed. Host coverage included storage, leases, ext2/3/4,
+desktop, display and 447 hardware-boot tests. The Broadwell DisplayPort
+model passed on the host and in QEMU.
+
+The primary VirtIO display test timed out twice when an entry message
+interrupted the background launch receipt. Test-only commit `5c45cfcf8`
+recognizes a complete intervening deskd record with the same PID. Both
+saved traces replayed correctly. The primary, mirrored and extended
+display checks passed. Logs and the original failures are under
+`evidence/ssd-air72/20261226/integration/` in the Ubuntu workspace.
+
+## December 26 Files write trial
+
+**Merged physical regression passed.** Release `702a267ca2bf805f` used
+clean commit `34f5b08de` with the integration pins above. Home audited
+472,182 inodes in 1,862 groups and mounted Ubuntu ext4 read-write at
+`/internal`. Files duplicated `source.txt`, renamed the copy to
+`verified.txt` and opened it in Text. Text read all 36 bytes. Both
+clients and the desktop exited cleanly. The Samsung SM0256G reported
+SMART OK. All 39 page writes matched on readback, with 55 flushes,
+346,140 reads, zero read errors and a clean controller stop.
+
+Ubuntu verified two distinct files with the expected bytes, unchanged
+source and directory inodes, no temporary copy and zero ext4 errors.
+The duplicate was owned by root with mode `0644`. The source retained
+the Ubuntu user's ownership and mode `0600`. The test establishes content
+persistence. It does not establish permission preservation or a save
+from Text. Ordinary Home still defaults to read-only SSD access.
+
+The BCM4360 connected, acquired a DHCP lease and shut down cleanly
+with `phase=home-complete retired=1 ready=1`. The EFI trace and USB
+session `session-000663903ca511ff-00` matched the run. Ubuntu returned
+with recovery `ae7b5048c0683033` intact and no pending boot. The
+combined and independent storage receipts are in the Ubuntu workspace
+under `evidence/ssd-air72/20261226/files-merged/`.
+
+### Before the merge
+
+**Files and SSD passed on retry.** Release `bceeac1c41e2ccc1` used the
+uncommitted SSD write branch at `d9b8b9907` and the companion pins below.
+The [Files trial](../testing.md#air72-files-write-trial) waited for the
+parent menu to disable the next action before accepting each dialog.
+The six inputs used menu revisions 2, 3, 4, 6, 7 and 9. After auditing
+469,294 inodes across 1,862 groups, Home mounted the Samsung SM0256G's
+Ubuntu partition at `/internal` read-write. Files duplicated `source.txt`,
+renamed the copy to `verified.txt` and opened it in Text. Text read all
+36 bytes. Both clients and the desktop exited successfully. All 39 page
+writes verified with 55 flushes, zero SSD read errors and a clean port stop.
+
+Ubuntu verified the original directory and source inodes, a distinct copy,
+identical expected contents, no temporary file and zero ext4 errors. The
+same Ubuntu partition moved from `/dev/sdd2` to `/dev/sda2`. Both the EFI
+trace and workspace logs matched the run. Recovery `ae7b5048c0683033`
+remained installed with no pending boot. Ordinary Home remains read-only.
+
+**Combined check incomplete.** Home exited with the BCM4360 scan incomplete
+and no connection. The Wi-Fi result was `phase=receive retired=1 ready=0`,
+so the collector's required `home-complete` marker was absent. The original
+`return.json` and separate `storage-result.json` are in the Ubuntu workspace
+under `evidence/ssd-air72/20261226/files-retry/`. This trial does not
+establish connected Wi-Fi operation during desktop writes.
+
+**First attempt.** Release `89083c7b7dbf3afc` on the uncommitted SSD write
+branch at `d9b8b9907` audited 469,230 inodes and mounted Ubuntu read-write.
+Files duplicated the private 36-byte document. The desktop began shutting
+down before the worker reported success and refreshed the folder. Files
+exited with status 143. Rename and Open did not run. All 23 page writes
+verified, with 31 flushes, zero SSD read errors and a clean port stop.
+Ubuntu confirmed identical contents, the original file's inode and zero
+ext4 errors. The USB exit snapshot matches the archive in
+`evidence/ssd-air72/20261225/files-write/`. Recovery `ae7b5048c0683033`
+remains installed and the one-shot was consumed.
+
+## December 25 physical SSD write test
+
+**Passed on the reference Samsung SM0256G.** Release `8dcf9c8256c50f7d`
+ran the [unattended Ubuntu write check](../testing.md#unattended-air72-ubuntu-write-check)
+from RAM. This build used the uncommitted write branch on `d9b8b9907` and
+the companion pins below. Main's later display change at `6c34c8236`
+was outside this run.
+
+SrvrOS verified the controller, both GPT copies and the filesystem
+identity. It audited 468,938 inodes across 1,862 block groups and mounted
+the existing Ubuntu ext4 partition at `/internal` read-write. After checking
+a reference file and the trial marker, it exclusively created `proof.txt`,
+read it back, replaced its contents and checked both files. SMART reported
+OK. All 60 page writes matched on readback, with 83 cache flushes and
+a clean controller stop.
+
+The driver recorded 341,130 reads (1,397,268,480 bytes) with zero errors.
+Read commands took 148.27 seconds in aggregate across the session. The
+report has no separate timer for the ownership scan. Profile the scan
+before considering automatic write admission during ordinary Home startup.
+
+On the next Ubuntu boot the USB receipt matched the archived copy. The
+33-byte proof matched exactly. The directory and marker retained their
+inode numbers, the marker was unchanged and both reference hashes matched.
+Ubuntu mounted its root read-write and reported zero ext4 errors. The
+one-shot selection was consumed and recovery `ae7b5048c0683033` remained
+intact. Local evidence is under
+`evidence/ssd-air72/20261225/physical-write/` in the Ubuntu workspace.
+
+This covers a controlled write and a clean reboot. Long sessions and
+power loss remain untested on the physical Air. The
+offline filesystem checks ran on the QEMU replicas only.
+
+## December 25 internal SSD writes
+
+Branch `device/macbookair7-2/ssd-write` starts at `d9b8b9907` with
+Ports `d2be59c13`, Apps `4ffe2abfd` and UI `7ddcbd3e6`.
+The [write profile](../disk-installation.md#macbookair72-ubuntu-write-access)
+mounts the existing Ubuntu ext4 partition at `/internal` on explicit
+request. Ordinary Home and `ssd mount` retain read-only `/ssd`. There is
+no new partition, container file or provisioning step. The driver holds
+an exclusive lease, checks disk identity and SMART, and enables writes
+only after a clean full ownership walk. File maps load on demand.
+It flushes and reads back each aligned 4 KiB write.
+
+The [QEMU write regression](../testing.md#air72-ubuntu-writes-in-qemu)
+audited 4,613 synthetic inodes in 1,862 block groups on the first boot.
+The console edited an existing mode 0600 file in a private home directory,
+created files there and under `/usr/share`, rebooted, read them and
+overwrote one. All 65 first-boot and 19 second-boot page writes matched
+on readback. Both `e2fsck -fn` checks passed. EFI and GPT stayed unchanged.
+The dirty and inconsistent-link fixtures each had zero writes, flushes
+and discards. A fifth boot opened Files in the opt-in Home profile and
+closed without writing. This was a navigation check. The console performed
+the writes.
+
+All 18 Air SSD QEMU cases passed, including the 13 existing read-only
+cases. The shared AHCI persistence tests passed in both modes, along
+with nine installed ext4 cases, three legacy exFAT cases and the single,
+mirrored and extended displays. Host checks passed for storage, leases,
+fault injection, desktop, display and 447 hardware-boot tests.
 
 ## December 25 read-only SSD integration
 

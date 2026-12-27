@@ -31,6 +31,22 @@ def ppm(path, min_colors=16, min_height=480):
     return width, height, pixels
 
 
+def supervisor_pid(output):
+    """Read the shell's launch receipt, even if the new process ran mid-line."""
+    receipt = rb"bg: started pid=(\d+) /fat/bin/deskd\r?\n"
+    match = re.search(receipt, output)
+    if match:
+        return match[1]
+    # Only splice out a complete entry record for this same deskd process.
+    entry = re.search(rb"bg: entering pid=(\d+) /fat/bin/deskd entry=0x[0-9a-f]{16} "
+                      rb"stack=0x[0-9a-f]{16}\r?\n", output)
+    if entry:
+        match = re.search(receipt, output[:entry.start()] + output[entry.end():])
+        if match and match[1] == entry[1]:
+            return match[1]
+    raise AssertionError("background supervisor PID missing")
+
+
 def stop_receipt(output, supervisor):
     # Independent serial writers can interrupt the shell mid-word. Remove
     # only complete, successful teardown records from this stop interval.
@@ -226,12 +242,9 @@ def main():
                 for victim in ("compositor", "supervisor"):
                     crash_start=len(output)
                     serial.sendall(b"bg /fat/bin/deskd\n")
-                    wait(b"bg: started pid=");wait(b"/fat/bin/deskd")
-                    match=re.search(rb"bg: started pid=(\d+) /fat/bin/deskd", bytes(output[crash_start:]))
-                    if not match: raise AssertionError("background supervisor PID missing")
-                    supervisor=match[1]
                     wait_since(b"session: phase=started", crash_start)
                     wait(b"deskd: ready;");wait_since(b"deskd: gfx-present begin", crash_start)
+                    supervisor=supervisor_pid(bytes(output[crash_start:]))
                     root=re.search(rb"session: phase=started token=(\d+) pid=(\d+)", bytes(output[crash_start:]))
                     if not root or root[2]==supervisor:
                         raise AssertionError("distinct scoped compositor PID missing")

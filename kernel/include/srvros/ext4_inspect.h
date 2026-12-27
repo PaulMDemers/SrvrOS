@@ -50,6 +50,10 @@ struct ext4_selection {
     bool (*accept)(const struct ext4_file_view *, void *);
     void *context;
 };
+/* Exclusive, clean large-volume write admission with a complete ownership
+ * audit before publication and on-demand namespace materialization. */
+bool ext4_mount_large(const char *path,struct block_device *device);
+
 /* Publish just the verified root without a file or extent allowlist. */
 bool ext4_mount_root(const char *path, struct block_device *device);
 bool ext4_mount_selected(const char *mountpoint, struct block_device *device,

@@ -2,6 +2,7 @@
 import errno
 import hashlib
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -22,7 +23,7 @@ LENGTH = 488028160
 FS_UUID = "72827282-7282-4282-8282-728272827282"
 
 
-def fixture(tmp, *, reference=False):
+def fixture(tmp, *, reference=False, data=False, trial_marker=None, conflict=False, files_token=None, permissions=False, text=False):
     disk = tmp / "air.raw"
     tree = tmp / "tree"
     docs = tree / "usr/share/doc"
@@ -41,6 +42,42 @@ def fixture(tmp, *, reference=False):
     for entry in tree.rglob("*"):
         entry.chmod(0o755 if entry.is_dir() else 0o644)
     (licenses / "LGPL").symlink_to("LGPL-3")
+    if data:
+        home = tree / "home/paul"
+        home.mkdir(parents=True, mode=0o700)
+        (home / "existing.txt").write_text("from-linux")
+        (home / "existing.txt").chmod(0o600)
+        package = home / "package"
+        package.mkdir()
+        package.chmod(0o700)
+        (package / "script").write_text("script")
+        (package / "script").chmod(0o751)
+        os.link(licenses / "LGPL-3", tree / "hard-link")
+        os.mkfifo(home / "pipe")
+        with (home / "large").open("xb") as f:
+            f.seek(5 << 30)
+            f.write(b"keep")
+        for i in range(4300):
+            (docs / f"file-{i:04}").touch()
+    if files_token:
+        trial = home / f"srvros-files-{files_token}"
+        trial.mkdir(mode=0o700)
+        source = trial / ("text.txt" if text else "source.txt")
+        app = "Text" if text else "Files"
+        source.write_text(f"SrvrOS {app} trial {files_token}\n")
+        source.chmod(0o600)
+        if permissions:
+            executable = trial / "z-mode.txt"
+            executable.write_text(f"#!/bin/false\n# {files_token}\n")
+            executable.chmod(0o751)
+        if conflict:
+            (trial / "verified.txt").write_text("must survive")
+    if trial_marker:
+        trial = home / f"srvros-ssd-{trial_marker}"
+        trial.mkdir(mode=0o700)
+        (trial / "allow.txt").write_text(trial_marker)
+        if conflict:
+            (trial / "proof.txt").write_text("must survive")
     with disk.open("xb") as f:
         f.truncate(SECTORS * 512)
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-g", "32768",
@@ -95,7 +132,7 @@ def digest(disk):
     return sha.digest()
 
 
-def trial(tmp, iso, disk, case, expected):
+def trial(tmp, iso, disk, case, expected, *, data=False, mutate=False):
     log = BUILD / "review" / f"air72-ssd-{case}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     before = digest(disk)
@@ -133,7 +170,38 @@ def trial(tmp, iso, disk, case, expected):
                         return next(d["stats"] for d in qmp.call("query-blockstats") if d["device"] == "ssd")
 
                     baseline = stats()
-                    if case == "close":
+                    if data:
+                        check("ssd mount rw", expected, timeout=150)
+                        if mutate:
+                            check("ssd mount", b"restart before changing mount mode")
+                            check("unmount /internal", b"Use ssd close")
+                            check("write /internal/home/paul/pipe forbidden", b"write: failed")
+                            check("write /internal/home/paul/large forbidden", b"write: failed")
+                            check("write /internal/hard-link forbidden", b"write: failed")
+                            home = "/internal/home/paul"
+                            if case == "create":
+                                check("cat /internal/home/paul/existing.txt", b"from-linux")
+                                check("write /internal/home/paul/existing.txt updated", b"write: /internal/")
+                                check("write /internal/usr/share/note.txt second-location", b"write: /internal/")
+                                for cmd in (f"cp {home}/existing.txt {home}/plain",
+                                            f"cp -p {home}/existing.txt {home}/preserved",
+                                            f"mv {home}/preserved {home}/renamed",
+                                            f"cp -a {home}/package {home}/archive"):
+                                    check(f"run /fat/bin/{cmd}", b"exited status=0")
+                            if case == "overwrite":
+                                check(f"run /fat/bin/cp {home}/package/script {home}/renamed", b"exited status=0")
+                                check("cat /internal/home/paul/existing.txt", b"updated")
+                                check("cat /internal/usr/share/note.txt", b"second-location")
+                                check("cat /internal/home/paul/proof.txt", b"first-boot")
+                            value = "first-boot" if case == "create" else "second-boot"
+                            check(f"write /internal/home/paul/proof.txt {value}", b"write: /internal/home/paul/proof.txt")
+                            check("sync", b"sync: complete")
+                            check("cat /internal/home/paul/proof.txt", value.encode())
+                            if case == "overwrite":
+                                check("ssd close", b"air72-ssd: stopped")
+                        else:
+                            check("df /internal", b"df: not mounted")
+                    elif case == "close":
                         check("desktop ssd", expected, prompt=b"desktools: files-location path=/ssd history=")
                         time.sleep(1)
                         for key in ("f10", "end", "ret"):
@@ -154,9 +222,9 @@ def trial(tmp, iso, disk, case, expected):
                         else:
                             check("ssd close", b"air72-ssd: stopped")
                             check("ssd mount", b"air72-ssd: unavailable")
-                    if case != "browse":
+                    if not data and case != "browse":
                         check("df /ssd", b"df: not mounted")
-                    if case == "browse":
+                    if case in ("browse", "create"):
                         check("reboot", prompt=b"air72-ssd: stopped")
                         deadline = time.monotonic() + 20
                         while qmp.call("query-status")["status"] != "shutdown":
@@ -165,7 +233,10 @@ def trial(tmp, iso, disk, case, expected):
                             time.sleep(.1)
                     final = stats()
                     for key in ("wr_operations", "wr_bytes", "flush_operations", "unmap_operations"):
-                        if final[key] != baseline[key]:
+                        if mutate and key != "unmap_operations":
+                            if final[key] <= baseline[key]:
+                                raise RuntimeError(f"{case} missing {key}")
+                        elif final[key] != baseline[key]:
                             raise RuntimeError(f"{case} unexpected {key}: {baseline[key]} -> {final[key]}")
                     if case == "native" and final["rd_operations"] != baseline["rd_operations"]:
                         raise RuntimeError("Production kernel accessed the surrogate")
@@ -179,6 +250,15 @@ def trial(tmp, iso, disk, case, expected):
             if process.poll() is None:
                 process.terminate()
             process.wait(timeout=10)
+    if mutate:
+        counters = re.search(rb"writes=(\d+) flushes=(\d+) verified=(\d+)", log.read_bytes())
+        if not counters:
+            raise RuntimeError("missing commit counters")
+        writes, flushes, verified = map(int, counters.groups())
+        if not writes or writes != verified or flushes < writes or final["wr_bytes"] - baseline["wr_bytes"] != writes * 4096:
+            raise RuntimeError("I/O accounting mismatch")
+        print(f"PASS {case}, {writes} pages flushed and verified", flush=True)
+        return
     if before != digest(disk):
         raise RuntimeError(f"{case} changed the SSD image")
     print(f"PASS {case}, unchanged SSD, no writes, flushes or discards", flush=True)
