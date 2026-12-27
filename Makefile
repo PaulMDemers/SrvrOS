@@ -3202,7 +3202,7 @@ build/tests/file-pool-host$(HOST_EXE): tools/test_file_pool.c userspace/lib/src/
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 
 test-desktop: build/tests/clipboard-host$(HOST_EXE)
-build/tests/clipboard-host$(HOST_EXE): tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c userspace/deskd/clipboard.h userspace/lib/include/srvros/desk_clipboard.h shared/include/srvros/desktop_protocol.h
+build/tests/clipboard-host$(HOST_EXE): tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c userspace/deskd/clipboard.h userspace/lib/include/srvros/desk_clipboard.h userspace/lib/include/srvros/desk_clipboard_formats.h shared/include/srvros/desktop_protocol.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include tools/test_clipboard.c userspace/deskd/clipboard.c userspace/lib/src/desk_clipboard.c -o $@
 
@@ -3321,7 +3321,7 @@ ifeq ($(shell uname -s),Linux)
 test-file-picker: test-document-dialog
 test-document-dialog: build/tests/document-dialog-host$(HOST_EXE)
 	$<
-build/tests/document-dialog-host$(HOST_EXE): tools/test_document_dialog.c userspace/wayland/document_filter.h userspace/lib/include/srvros/document_rules.h \
+build/tests/document-dialog-host$(HOST_EXE): tools/test_document_dialog.c userspace/wayland/document_drop.h userspace/wayland/document_filter.h userspace/lib/include/srvros/document_rules.h \
     userspace/lib/include/srvros/document_dialog.h userspace/lib/include/srvros/document_selection.h shared/include/srvros/io_limits.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< -o $@

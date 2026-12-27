@@ -3,7 +3,7 @@
 
 #include <pango/pangocairo.h>
 #include <pango/pangofc-fontmap.h>
-#include <srvros/app_bundle.h>
+#include "toolkit_fonts.h"
 #include <stdio.h>
 
 static PangoFontMap *fonts;
@@ -11,7 +11,7 @@ static PangoLayout *layout;
 
 static int add_font(FcConfig *config, const char *name) {
     char path[SRV_BUNDLE_PATH];
-    return srv_bundle_resource_path(path, sizeof(path), name) &&
+    return toolkit_font_path(path, sizeof(path), name) &&
            FcConfigAppFontAddFile(config, (const FcChar8 *)path);
 }
 

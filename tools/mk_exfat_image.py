@@ -238,7 +238,7 @@ def extra_entries(children, allocate, payloads, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--node-npm|--node-cxx|--node-cache|--compact-desktop|--pro121-home|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g|--work-disk-1536m] [--local=DIR] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--toolkit-fonts] [--schedule-ca] [--bundle=DIR ...] [--system-store=DIR --system-key=PEM ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -291,6 +291,7 @@ def main():
     bundles = []
     system_store, system_keys = None, []
     wallpapers = []
+    toolkit_fonts = False
     air62_checklist = False
     ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
@@ -327,6 +328,9 @@ def main():
                 raise ValueError(f"--{name}-src requires --sdk first")
             sdk.append((name, bundle_files(Path(arg.split("=", 1)[1]))))
             continue
+        if arg == "--toolkit-fonts":
+            toolkit_fonts = True
+            continue
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
             continue
@@ -358,6 +362,13 @@ def main():
     if bool(system_store) != bool(system_keys):
         raise ValueError("specify --system-store and --system-key together")
     extra = system_files(system_store, system_keys, app_names, bundles) if system_store else {}
+    if toolkit_fonts:
+        share = extra.setdefault("share", [])
+        if any(name.lower() == "fonts" for name, _ in share):
+            raise ValueError("system data conflicts with desktop share/fonts")
+        source = Path(__file__).resolve().parents[1] / "userspace/lib/assets/fonts"
+        names = ("DejaVuSans.ttf", "DejaVuSansMono.ttf", "LICENSE-DejaVu.txt")
+        share.append(("fonts", [(name, (source / name).read_bytes()) for name in names]))
     bundles.extend(extra.pop("apps", []))
     for name, data in extra.pop("bin", []):
         app_names.append(name)

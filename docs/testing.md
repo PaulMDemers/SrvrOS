@@ -322,6 +322,9 @@ test and writes Q35 receipts under `build/browser-glib-prereq/`.
 
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
+| [Rich GTK and Qt clipboard](wayland.md#menus-and-clipboard) with Linux toolkits | `tools/host-env.sh python3 tools/wayland_clipboard_smoke.py` | temporary |
+| [Native clipboard exchange](wayland.md#menus-and-clipboard) after building both ports | `tools/host-env.sh python3 tools/wayland_smoke.py --clipboard --kernel build/kernel/srvros.elf` | `wayland` |
+| [Upstream Qt Calculator](wayland.md#upstream-qt-calculator) after the Widgets build | `tools/host-env.sh python3 tools/wayland_smoke.py --calculator --kernel build/kernel/srvros.elf` | `wayland` |
 | [Wayland bridge and upstream sample](wayland.md) after the optional port build | `tools/host-env.sh python3 tools/wayland_smoke.py` | `wayland` |
 | [Cairo and Pixman on native Wayland](wayland.md#native-pixman-and-cairo) after the graphics port build | `tools/host-env.sh python3 tools/wayland_smoke.py --cairo` | `wayland` |
 | [Pango layout on native Wayland](wayland.md#native-pango-layout) after the Pango port build | `tools/host-env.sh python3 tools/wayland_smoke.py --pango --kernel build/kernel/srvros.elf` | `wayland` |

@@ -184,10 +184,48 @@ Opaque hints still allow arbitrary regions.
 The [data device](../userspace/wayland/clipboard.c) uses the desktop's
 focused-window clipboard protocol. The bridge offers a fresh snapshot on
 focus and requests a copy from the selected source over a pipe. It accepts
-plain text with a 64 KiB limit. Transfers are nonblocking. Focus changes
-invalidate old offers, input serials and pending transfers. The desktop
-retains completed copies after the client exits. Primary selection, rich
-text and image paste remain unsupported.
+plain UTF-8 text, HTML, RTF, URI lists, PNG and JPEG. The bridge fetches
+one representation at a time, preferring an explicit UTF-8 target for text.
+A single publication holds up to 256 KiB in total, including at most 64 KiB
+of plain text. The bridge and desktop pass encoded bytes unchanged. They do
+not parse markup, load URLs, convert images or synthesize missing formats.
+
+The desktop stages the entire snapshot before replacing the previous copy.
+A stalled source, an oversized representation or an invalid transfer cannot
+publish a partial snapshot. Transfers are nonblocking. Focus changes
+invalidate the bridge's active offers and input serials. A completed copy
+outlives the source. Clients using the original clipboard API get just the
+plain-text prefix, empty for an image-only selection. A native client can
+opt into the larger buffer and format table through
+[desk_clipboard.h](../userspace/lib/include/srvros/desk_clipboard.h).
+Primary selection is still separate work. The bundled editors edit plain
+text, so use a client accepting rich data when testing images or markup.
+
+Run the following with Linux GTK 3 and Qt 6 Wayland development files.
+The test uses separate processes, each with its own bridge. The desktop
+fixture saves the completed snapshot between launches, then checks both
+directions for text, HTML, URI and decoded PNG pixels. Pass
+`--gtk-prefix` and `--qt-prefix` for private tool installations.
+
+```sh
+tools/host-env.sh python3 tools/wayland_clipboard_smoke.py
+```
+
+For native coverage, build the matching Qt Widgets and GTK 3 targets and run
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --clipboard --kernel build/kernel/srvros.elf
+```
+
+This uses the editor bundle slots on a disposable disk for two test clients.
+GTK publishes four formats. Qt verifies the text, HTML, local URI and PNG
+signature, then copies the selection back. The base Qt build relays the PNG
+bytes. GTK decodes the returned image and checks its dimensions and color.
+The media profile decodes the GTK image and sends a new PNG with a changed
+pixel. Use `--clipboard --viewer` to require that pixel at GTK.
+Run the clipboard probes separately from `--gtk-editor`, `--editor`,
+`--compose`, `--settings` and `--save-demo`.
+The ordinary editor bundles and release image are unchanged by the test.
 
 ### Wayland drag offers
 
@@ -289,6 +327,25 @@ set `OVMF_CODE` and `OVMF_VARS` as described in the
 The test creates a disposable ext4 installation and boots it through UEFI.
 See `build/review/desktop-toolkits/` for each mode's log and the latest
 screenshots.
+
+### Desktop text size
+
+The two system editors receive the desktop text preference from their
+bridge over a separate nonblocking pipe. Changing Settings between 16 and
+20 logical pixels updates the editor font and interface. Qt also recalculates
+its four-space tab stops. The desktop still scales the final canvas. The
+setting leaves output scale unchanged.
+
+The standard toolkit disk places DejaVu Sans, DejaVu Sans Mono and their
+license in `/fat/share/fonts`. The two editors share that directory.
+Standalone bundles still include both faces and work on disks without
+the shared set. For a custom image, pair `wayland_bundles.py --shared-fonts`
+with `mk_exfat_image.py --toolkit-fonts`.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --settings` to test
+both running editors. The fixture omits their private font copies. It
+changes the Settings preference from 16 to 20 and back to 16 and measures
+the width of the same ten selected characters after each change.
 
 ### Local file drops
 
@@ -443,9 +500,21 @@ before interpreting a regular key.
 
 The bridge ignores unknown usages and duplicate presses. Seat v1 and v2
 clients own repetition. The demo implements single presses only. The current
-layout covers US typing, navigation, F1–F12, modifiers, Menu and keypad
-Enter. Full keypad support, other layouts, Compose, input methods and
-keymap switching remain open.
+map covers US typing, navigation, F1–F12, modifiers, Menu and numeric
+keypad digits and operators. The keypad always enters numbers.
+
+Press **Ctrl+Shift+Space** to switch between US and US extended for the
+current bridge. In the extended layout, hold right Alt and press E for é,
+Shift+N for Ñ or 5 for €. Left Alt keeps its shortcut behavior. Right
+Alt with apostrophe or grave sends a dead key, and Menu sends Multi_key.
+In GTK and Qt, press right Alt with apostrophe, release both keys, then
+press E for é. Press Menu or right Alt with backslash, then O and C for ©.
+GTK uses its simple
+input context. Qt uses its static Compose plugin and the UTF-8 table
+from the pinned libxkbcommon archive. Rebuild the Wayland port before Qt
+to stage the Compose API and table. The `--compose` smoke test saves both
+sequences from each editor and checks the UTF-8 bytes on disk.
+The layout survives focus changes and resets on the next app launch.
 
 ## Client-side text
 
@@ -455,7 +524,7 @@ family and shares the selected file mapping and face index between HarfBuzz
 and FreeType. The demo shapes each UTF-8 line as a separate horizontal
 run, measures advances to fit long titles, and blends grayscale glyph
 coverage into the padded XRGB buffer. Day and night have different Arabic
-greetings. The editor still accepts US ASCII only.
+greetings. The demo input field still accepts US ASCII only.
 
 This software is based in part on the work of the FreeType Team. The
 demo bundle carries the library and font licenses in `Contents/resources`.
@@ -597,7 +666,7 @@ The client picks the first free name from `/fat/tmp/lake-1.png` through
 `lake-99.png`, writes RGB through GdkPixbuf and GIO, then reopens the
 PNG and checks each row. The smoke test reads both files back from exFAT
 and compares them with the corresponding QEMU frames. Find them under
-`build/review/wayland/`. Only the built-in PNG codec is enabled.
+`build/review/wayland/`. The demo also decodes a one-pixel GIF with the built-in loader and checks its RGB value.
 
 The GTK probe uses host headers for GDK and GTK with the other SDK
 dependencies supplied by the ATK and GdkPixbuf prefix.
@@ -899,6 +968,44 @@ At the serial prompt run `run /fat/bin/deskd --bundle /fat/apps/HelloQt.app`.
 Type a name and press Return or click **Say hello**. An empty field
 uses SrvrOS as the name.
 
+### Qt image viewer
+
+After building the SDK and Wayland dependencies, run the following.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build media
+tools/host-env.sh python3 tools/wayland_smoke.py --viewer --clipboard
+```
+
+The media profile enables bundled libpng and the list, tree and table
+widgets. The optional [viewer](../userspace/qt/viewer.cpp) accepts PNG
+paths, supports multi-file Open, and puts the original image on the
+clipboard. Ctrl+0 fits to the window and Ctrl+1 restores the actual size.
+Use Ctrl+Plus or Ctrl+Minus for zoom. Files must fit in 8 MiB and decoded
+images and scaled views in 4,194,304 pixels, with an 8192-pixel edge
+limit. The clipboard allows up to 256 KiB of encoded PNG.
+
+The guest opens a generated PNG with the native chooser and checks the
+rendered color area at full and half scale, then again after pasting.
+The viewer bundle is optional and only staged by `--viewer`.
+
+### Upstream Qt Calculator
+
+Build the Qt Widgets targets and run the following to try the Calculator
+example from the pinned Qt Base source. The optional test bundle includes
+the upstream button and calculator classes, their license and the
+[SrvrOS launcher](../userspace/qt/calculator.cpp). The standard desktop
+keeps its built-in Calculator.
+
+```sh
+tools/host-env.sh python3 tools/wayland_smoke.py --calculator --kernel build/kernel/srvros.elf
+```
+
+The guest enters 16, clears the display with Escape, then enters 9 + 7
+and presses Return. The display must match the first result. Add
+`--save-demo` with a fresh directory to keep the test image. Launch it
+with `run /fat/bin/deskd --bundle /fat/apps/QtCalculator.app`.
+
 ### Qt text editor
 
 The [editor](../userspace/qt/editor.cpp) uses QPlainTextEdit with File,
@@ -927,6 +1034,6 @@ volume, capped at 16 MiB per pool. Logical buffers are limited to 1440×900.
 This proof does not qualify arbitrary clients, real hardware, sustained
 performance, unrestricted popup placement or accelerated rendering.
 
-The C demo and native Qt client use libxkbcommon with the seat's US
-keymap. Other layouts, Compose and input method editors are outside the
+The C demo and native Qt client use libxkbcommon. Custom Compose tables,
+system-wide layout settings and input method editors are outside the
 tested subset. Continue to use trusted clients in a disposable guest.

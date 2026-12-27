@@ -19,6 +19,26 @@ class RetirementTest(unittest.TestCase):
         split = split.replace(b'deskd: retired pid=10', b'deskdwayland: child reaped status=0\r\n: retired pid=10')
         check_retirements(split)
 
+    def test_nested_timing_interruption(self):
+        split = self.complete.replace(
+            b'retired pid=12\r\n',
+            b'retired pid=app-timing: pid=12 role=2 stage=canvas-unmap\r\n'
+            b'app-phase-sched: pid=12 role=2 stage=document-unmap blocked_us12\r\n'
+            b'wayland-test: configured 480x320 fullscreen=0\r\n=0 ready_us=0\r\n')
+        check_retirements(split)
+        with self.assertRaises(RuntimeError):
+            check_retirements(split.replace(b'blocked_us12', b'blocked_us11'))
+
+    def test_retirement_interrupting_timing_pid(self):
+        split = self.complete.replace(
+            b'retired pid=12\r\n',
+            b'retirapp-phase-sched: pid=ed pid=12\r\n'
+            b'wayland-test: configured 480x320 fullscreen=0\r\n'
+            b'12 role=2 window=1 stage=document-unmap\r\n')
+        check_retirements(split)
+        with self.assertRaises(RuntimeError):
+            check_retirements(split.replace(b'12 role=2', b'13 role=2'))
+
     def test_incomplete(self):
         for old, new in [(b'retired pid=12', b''), (b'retired pid=10', b'retired pid=11'),
                          (b'pid=12 status=0', b'pid=12 status=1'),
@@ -41,6 +61,11 @@ class WindowLifetimeTest(unittest.TestCase):
     def test_launch_interrupted_by_text(self):
         check_window_lifetimes(self.complete)
         check_window_lifetimes(self.split)
+        interrupted = self.complete.replace(
+            b'exec_us=900 async=yes', b'exec_us=900 async=app-timing: pid=17 role=2 stage=main-entry\r\nyes')
+        check_window_lifetimes(interrupted)
+        with self.assertRaises(RuntimeError):
+            check_window_lifetimes(interrupted.replace(b'\nyes', b'\nno'))
 
     def test_invalid_launch(self):
         for old, new in [(b'document7', b'document8'), (b'async=yes', b'async=no'),
