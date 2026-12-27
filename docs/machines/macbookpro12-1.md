@@ -5935,3 +5935,11 @@ changed. The exit log precedes USB unmount. The longest drag interval
 was 98.718 ms. These measurements apply to the tested release. The
 integration branch uses newer desktop dependencies and omits unrelated
 diagnostics from the acceptance branch.
+
+PR #782 brings the presenter to the standard Home build. Its host
+tests for the presenter, display ownership, brightness, staging and
+scanline fallback passed. Shared display and thread headers are required
+by the fallback fixtures on this base. The machine now selects the
+twice-tested release as SrvrOS current. Ubuntu stays the default OS,
+with the older Home and console entries available. The next native
+check for a newer release is window movement and console handback.
