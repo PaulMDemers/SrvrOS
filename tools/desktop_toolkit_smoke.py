@@ -124,6 +124,65 @@ def exercise_documents(qmp, wait, shortcut, shot, editor, live):
     wait(f'file-result role=text op=1 status=0 bytes={len(ORIGINAL) + 4}\r?\n'.encode())
 
 
+def exercise_drops(qmp, wait, shortcut, shot, editor):
+    pointer = [24, 56]
+
+    def drag(start, end, cancel=False):
+        qmp.mouse(start[0] - pointer[0], start[1] - pointer[1])
+        qmp.mouse(end[0] - start[0], end[1] - start[1], 1)
+        if cancel:
+            qmp.key('esc')
+        qmp.mouse(0, 0, 0)
+        pointer[:] = end
+
+    def launch(query):
+        shortcut('meta_l-spc')
+        wait(b'launcher opened')
+        for char in query:
+            qmp.key('spc' if char == ' ' else char)
+        qmp.key('ret')
+
+    launch('files new app')
+    wait(b'desktools: starting role=files')
+    wait(b'file-result role=files op=3 status=0')
+    shortcut('ctrl-l')
+    for char in '/fat/assoc':
+        qmp.key('slash' if char == '/' else char)
+    qmp.key('ret')
+    wait(b'file-result role=files op=3 status=0')
+    for name, key in [('GtkEditor', 'g'), ('QtEditor', 'q')]:
+        launch(name.lower().replace('editor', ' editor'))
+        pid = editor(name)
+        # In the standard 1280x800 layout Files is at (56,88), followed
+        # by the new editor at (80,112). Move it clear of the file rows.
+        drag((180, 132), (860, 132))
+        shot(name + '-drop-ready')
+        row, target = (265, 279), (958, 313)
+        drag(row, target, cancel=True)
+        drag(row, target)
+        receipt = rb'document-route reply pid=' + pid + rb' accepted=1'
+        wait(receipt, 12)
+        time.sleep(1)
+        shortcut('ctrl-end')
+        qmp.key(key)
+        # A second drop must ask before replacing an unsaved edit.
+        drag(row, target)
+        wait(rb'deskd: opened pid=' + pid + rb' window=\d+ id=\d+ parent=1', 12)
+        wait(rb'deskd: commit pid=' + pid + rb' generation=')
+        shot(name + '-drop-confirm')
+        qmp.key('esc')
+        wait(rb'deskd: retired pid=' + pid + rb'\r?\n')
+        # Closing the modal retires its surface before the parent gets
+        # keyboard focus back through the private Wayland connection.
+        wait(rb'deskd: focused pid=' + pid + rb' window=1 identity=')
+        time.sleep(.8)
+        shortcut('ctrl-s')
+        time.sleep(.6)
+        shot(name + '-drop-saved')
+        shortcut('meta_l-w')
+        wait(rb'deskd: child-exit pid=' + pid + rb' status=0 ')
+
+
 def exercise(serial, qmp, output, mode):
     consumed = 0
 
@@ -163,6 +222,7 @@ def exercise(serial, qmp, output, mode):
             image.save(OUT / f'{name}.png')
 
     wait({'diskless': b'storage: writable RAM system volume',
+          'drops': b'exfat: mounted /fat from ahci0 ',
           'attached': b'exfat: mounted /fat from ahci0 ',
           'live-documents': b'exfat: mounted /fat from ahci0 ',
           'documents': b'exfat: mounted /fat from ahci0 ',
@@ -184,7 +244,9 @@ def exercise(serial, qmp, output, mode):
         wait(rb'deskd: commit pid=' + pid + rb' generation=')
         return pid
 
-    if mode in ('documents', 'live-documents'):
+    if mode == 'drops':
+        exercise_drops(qmp, wait, shortcut, shot, editor)
+    elif mode in ('documents', 'live-documents'):
         exercise_documents(qmp, wait, shortcut, shot, editor, mode == 'live-documents')
     else:
         for name in ('GtkEditor', 'QtEditor'):
@@ -207,6 +269,8 @@ def exercise(serial, qmp, output, mode):
     shortcut('ctrl-alt-esc')
     wait(b'deskd: exited')
     wait(b'run: pid=[0-9]+ exited status=0')
+    if mode == 'drops' and output.count(b'document-route request=') != 4:
+        raise RuntimeError('Unexpected drop count, including canceled drags')
     if b'wayland-test:' in output or output.count(b'wayland: child reaped status=0') != (4 if mode == 'documents' else 2):
         raise RuntimeError('Expected clean exits from all release bridges')
 
@@ -216,6 +280,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--attached', dest='mode', action='store_const', const='attached',
                        help='attach a private copy of the standard AHCI disk')
+    modes.add_argument('--drops', dest='mode', action='store_const', const='drops',
+                       help='drag files into running editors and cancel unsaved replacement')
     modes.add_argument('--live-documents', dest='mode', action='store_const', const='live-documents',
                        help='test one-time editor choices in a live session without a profile')
     modes.add_argument('--documents', dest='mode', action='store_const', const='documents',
@@ -252,10 +318,10 @@ def main():
         else:
             cmd.extend(['-M', 'q35', '-m', '512M', '-boot', 'd', '-cdrom', str(ROOT / 'build/srvros-x86_64.iso'),
                         '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0'])
-            if args.mode in ('attached', 'documents', 'live-documents'):
+            if args.mode in ('attached', 'documents', 'live-documents', 'drops'):
                 disk = Path(work) / 'desktop.exfat'
                 shutil.copyfile(ROOT / 'build/srvros.exfat', disk)
-                if args.mode in ('documents', 'live-documents'):
+                if args.mode in ('documents', 'live-documents', 'drops'):
                     prepare_documents(disk)
         if disk:
             cmd.extend(['-drive', f'if=none,id=disk,file={disk},format=raw', '-device', 'ich9-ahci,id=ahci',
@@ -277,11 +343,11 @@ def main():
         finally:
             (OUT / f'{args.mode}.log').write_bytes(output)
             stop_process(process)
-        if args.mode in ('documents', 'live-documents'):
+        if args.mode in ('documents', 'live-documents', 'drops'):
             image = ExfatFixture(disk.read_bytes())
             edits = b'gqrs' if args.mode == 'documents' else b'gq'
             if image.read('assoc/' + DOCUMENT) != ORIGINAL + edits:
-                raise RuntimeError('Open With did not preserve and update the selected UTF-8 file')
+                raise RuntimeError('Editor did not preserve and update the selected UTF-8 file')
     print(f'Desktop GTK and Qt {args.mode} smoke passed. Evidence in {OUT}')
 
 

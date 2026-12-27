@@ -1,5 +1,9 @@
 // A small raster Qt editor for the private Wayland session.
 #include "platform.h"
+#ifdef __SRVROS__
+#include "../wayland/document_drop.h"
+#include <QtCore/QSocketNotifier>
+#endif
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
@@ -17,6 +21,9 @@
 #include <QtWidgets/QStatusBar>
 
 class Editor final : public QMainWindow {
+#ifdef __SRVROS__
+    editor_drop drop{};
+#endif
     static constexpr int maxBytes = 1024 * 1024;
     QPlainTextEdit *text = new QPlainTextEdit(this);
     QLabel *position = new QLabel(this);
@@ -171,6 +178,18 @@ public:
         updatePosition();
         updateTitle();
         text->setFocus();
+#ifdef __SRVROS__
+        const int fd = editor_drop_fd();
+        if (fd >= 0) {
+            auto *watch = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+            connect(watch, &QSocketNotifier::activated, this, [this, watch, fd] {
+                int ready = editor_drop_read(&drop, fd);
+                if (ready < 0) watch->setEnabled(false);
+                if (ready == 1 && !QApplication::activeModalWidget() && !QApplication::activePopupWidget())
+                    load(false, QString::fromUtf8(drop.path));
+            });
+        }
+#endif
         // Present the parent before a failed open can create a modal dialog.
         if (!document.isEmpty())
             QTimer::singleShot(0, this, [this, document] { load(false, document); });

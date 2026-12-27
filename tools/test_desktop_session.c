@@ -999,6 +999,44 @@ static void route_from_files(struct session *s,const char *path) {
         memcpy(p.text,path+offset,n);incoming(s,42,&p);offset+=n;
     }
 }
+static void editor_drop_routing(void) {
+    struct session *s=route_fixture();
+    s->scene.focus=1;
+    s->scene.windows[0].application=0;
+    s->scene.windows[0].frame.x=620;
+    s->clients[0].pid=s->children[0]=77;
+    s->clients[0].service_bits=0;
+    strcpy(s->child_extensions[0]," txt md ");
+    struct desk_packet path=desk_packet_new(DESK_LAUNCH);
+    path.surface=DESK_LAUNCH_DOCUMENT_DROP;path.window=2;path.width=1;
+    strcpy(path.text,"/fat/notes.TXT");path.height=strlen(path.text)+1;
+    path.value=1;incoming(s,42,&path);assert(!s->clients[0].open_request);
+    pointer_at(s,140,200,MOUSE_LEFT,1);
+    pointer_cancel(s);pointer_at(s,700,200,0,0);
+    assert(!s->drop.source);
+    pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,65,0,0);
+    assert(!s->drop.source); /* title bar */
+    pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+    assert(s->drop.source==2 && s->drop.target==1);
+    path.value=s->drop.serial;
+    s->clients[0].identity++;incoming(s,42,&path);
+    assert(!s->clients[0].open_request && !s->drop.source);
+    pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+    path.value=s->drop.serial;now+=101;incoming(s,42,&path);
+    assert(!s->clients[0].open_request);
+    pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+    path.value=s->drop.serial;strcpy(path.text,"/fat/notes.bin");incoming(s,42,&path);
+    assert(!s->clients[0].open_request);
+    strcpy(path.text,"/fat/notes.TXT");
+    pointer_at(s,140,200,MOUSE_LEFT,1);pointer_at(s,700,200,0,0);
+    incoming(s,42,&path);assert(!s->clients[0].open_request); /* previous serial */
+    path.value=s->drop.serial;incoming(s,42,&path);
+    assert(s->clients[0].open_request && !strcmp(s->clients[0].open_path,path.text));
+    assert(!s->drop.source && !s->scene.focus);
+    s->clients[0].open_request=0;s->scene.focus=1;
+    incoming(s,42,&path);assert(!s->clients[0].open_request); /* replay */
+    puts("editor-drop: PASS capture, cancellation, hit testing, stale windows, expiry, extensions and single delivery");
+}
 static void document_routing_failures(void) {
     struct session *s=route_fixture();
     s->clients[0].input_head=DESK_INPUT_QUEUE-1; /* Chunk pair wraps the ring. */
@@ -2005,6 +2043,7 @@ int main(int argc,char **argv) {
     supervised_shutdown_policy();
     dynamic_registry();
     document_routing_failures();
+    editor_drop_routing();
     wallpaper_removal_order();
     wifi_input_edges();
     sound_menu_controls();

@@ -3,6 +3,22 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Files to editor drag and drop
+
+2026-12-26. Base OS `936265a67`, Apps `16bacfa48` with companion Files
+changes, UI `7ddcbd3e6` and ports `f50e279`. The toolkit ISO, Files host
+checks, lifecycle and desktop session tests, Linux GTK and Qt bridge
+tests and Wayland smoke unit tests passed. Recompiled the Qt client with
+the staged native Qt archives.
+
+In the Q35 [drop test](../wayland.md#local-file-drops) Files opened
+`Notes sample.TXT` in each running editor. Escape canceled a drag in
+each case. The second completed drop while modified prompted for a choice.
+Cancel kept each edit. Both clients exited cleanly and the temporary AHCI
+disk retained the expected UTF-8 and CRLF bytes. Evidence is under
+`build/review/desktop-toolkits/` in `drops.log` and the drop screenshots.
+No physical boot or DisplayPort work.
+
 ## Toolkit document associations
 
 2026-12-26. OS base `a61d27c99`, ports `f50e279`, SrvrApps `07efad7b9`

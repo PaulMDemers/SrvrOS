@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <srvros/app_bundle.h>
 #include <srvros/desk_connection.h>
+#include <srvros/desk_application.h>
+#include "document_drop.h"
 #include <srvros/desk_log.h>
 #include "outputs.h"
 #include "runtime.h"
@@ -52,9 +54,11 @@ static struct {
     struct keyboard_state keys;
     struct wl_listener disconnected;
     pid_t child;
+    struct desk_open_document drop;
+    int drop_fd;
     int private_fd, done, pressed, swallow;
     uint32_t frames, scale;
-} host = {.private_fd = -1};
+} host = {.private_fd = -1, .drop_fd = -1};
 
 #define FOR_VIEWS(v) for (struct view *v = host.views; v < host.views + MAX_SURFACES; v++)
 
@@ -778,7 +782,15 @@ static int desktop(void) {
             if (v->top) xdg_toplevel_send_close(v->top);
             continue;
         }
-        if (p.type == DESK_OUTPUT_VIEW || p.type == DESK_CONFIGURE) {
+        if (p.type == DESK_OPEN_DOCUMENT) {
+            if (desk_open_document_receive(&host.drop, &p) == 1) {
+                char record[SRV_BUNDLE_PATH] = {0};
+                strcpy(record, host.drop.path);
+                int accepted = host.drop_fd >= 0 && !window->parent_window && !v->child &&
+                    !v->close_requested && write(host.drop_fd, record, sizeof(record)) == sizeof(record);
+                desk_open_document_finish(&host.drop, accepted);
+            }
+        } else if (p.type == DESK_OUTPUT_VIEW || p.type == DESK_CONFIGURE) {
             if (p.type == DESK_OUTPUT_VIEW) {
                 memcpy(&v->output, p.text, sizeof(v->output));
                 host.outputs.view = v->output;
@@ -806,6 +818,7 @@ static int desktop(void) {
             xdg_toplevel_send_close(v->top);
         } else clipboard_packet(&p);
     }
+    desk_open_document_tick(&host.drop, host.connection.server);
     clipboard_pump();
     if (dispose_closed()) return -1;
     FOR_VIEWS(v) {
@@ -831,16 +844,30 @@ static int start_client(const char *path, char *document) {
     char runtime[sizeof("XDG_RUNTIME_DIR=") + sizeof(host.runtime.path)];
     snprintf(tmp, sizeof(tmp), "TMPDIR=%s", host.runtime.path);
     snprintf(runtime, sizeof(runtime), "XDG_RUNTIME_DIR=%s", host.runtime.path);
-    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, NULL};
+    int drop[2] = {-1, -1};
+    char drop_env[48];
+    if (root && (!strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/GtkEditor.app") ||
+                 !strcmp(root, SRV_BUNDLE_SYSTEM_ROOT "/QtEditor.app"))) {
+        if (pipe2(drop, O_NONBLOCK)) {
+            close(pair[0]);
+            close(pair[1]);
+            return -1;
+        }
+        snprintf(drop_env, sizeof(drop_env), EDITOR_DROP_ENV "=%d", drop[0]);
+    }
+    char *env[] = {socket_env, tmp, runtime, root ? bundle : NULL, drop[0] >= 0 ? drop_env : NULL, NULL};
     char *argv[] = {(char *)path, document, NULL};
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
         err = posix_spawn_file_actions_addclose(&actions, pair[0]);
+        if (!err && drop[1] >= 0) err = posix_spawn_file_actions_addclose(&actions, drop[1]);
         if (!err) err = posix_spawn(&host.child, path, &actions, NULL, argv, env);
         posix_spawn_file_actions_destroy(&actions);
     }
     close(pair[1]);
+    if (drop[0] >= 0) close(drop[0]);
+    host.drop_fd = drop[1];
     if (err) {
         close(pair[0]);
         errno = err;
@@ -946,6 +973,7 @@ int main(int argc, char **argv) {
     host.display = wl_display_create();
     int result = host.display ? run(client, document) : -1;
     if (result) desk_log("wayland: bridge failed errno=%d\n", errno);
+    if (host.drop_fd >= 0) close(host.drop_fd);
     if (host.display) {
         wl_display_destroy_clients(host.display);
         outputs_finish(&host.outputs);
