@@ -1827,3 +1827,50 @@ The VM-only synthetic pair profile additionally links
 The live VM control uses `OVMF`. Neither is accepted as a physical
 report. The native build continues to stop before Limine. Nothing in
 these results establishes safe access across EFI exit.
+
+### Both active CPU mappings at successful EFI return · 2026-12-27
+
+The [standalone KVM guest](../../boot/pro121-handoff/cpu_pair_exit_vm.zig)
+starts with OVMF's single mapping at `0xfed91000`. Its
+[private CPU tables](../../boot/pro121-handoff/cpu_pair_exit_vm.c)
+supply the second address `0xffff8000fed91000`. The two 2 MiB leaves
+match the Pro's measured supervisor W/X permissions, index 0 and
+MTRR/PAT/effective types 0/6/0. The VM's full UC selector mask
+is `0x88` versus `0x08` on this Pro. No assumptions about the other
+PAT entries transfer between machines.
+
+The guest verifies six allocated loader-data pages and empty upper
+slots, copies the relevant paging structures and switches its virtual
+CPU to that root. Trials cover both shared and separate lower tables.
+The guest never dereferences the target, attaches a physical device
+or writes the remapper. It injects changes only in private guest RAM.
+No changes to PAT or MTRR registers are needed.
+
+Two complete CPU walks precede ExitBootServices. The success branch
+disables interrupts and calls the observer before any logging. Two
+fresh walks check the new state, bracketed by CPU and cache snapshots.
+The observer checks the decoded mappings and the original six paging
+slots, masking hardware accessed and dirty bits. Replacement of a
+table with identical leaf contents is therefore still detectable.
+A third alias terminates that walk with a refusal. An independent
+whole-tree comparison retains its separate verdict. Neither verdict
+grants hardware access. The guest restores its original CR3, invalidates
+the test addresses and checks that all six private pages are clear.
+
+The [runner](../../tools/pro121_early/cpu_pair_exit.py) uses the
+single-vCPU Q35 fixture on the Ubuntu KVM host. It checks the EFI
+success instruction sequence, case identity, expected raw and decoded
+entries, agreement between passes, log checksum and cleanup. Run
+sequentially in a fresh directory and replay without launching guests.
+
+~~~sh
+python3 -IB tools/pro121_early/cpu_pair_exit.py build/pro121-pair-exit
+python3 -IB tools/pro121_early/cpu_pair_exit.py --replay build/pro121-pair-exit
+~~~
+
+One negative control removes and restores the upper mapping inside
+the notification. A separate flag reports the readback of the absent
+entry. The endpoint samples still agree. They cannot demonstrate
+uninterrupted coverage, TLB contents or DMA safety. This fixture
+runs without Limine. It does not identify the Pro's physical exit
+behavior or authorize a post-exit device read.

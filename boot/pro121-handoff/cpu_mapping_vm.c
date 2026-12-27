@@ -1,5 +1,6 @@
 // Separate disposable KVM guest. Never linked with the Pro EFI observer.
 #include "cpu_mapping.c"
+#include "cpu_mapping_vm_io.h"
 
 static struct context baseline;
 static struct walk before;
@@ -8,15 +9,6 @@ static struct walk before;
 static uint64_t frames[64], prior[64][512];
 static unsigned saved, compared, differences;
 static bool compare_mode;
-
-static void number(uint64_t n)
-{
-    for (int shift = 60; shift >= 0; shift -= 4) {
-        unsigned char digit = "0123456789abcdef"[(n >> shift) & 15];
-        __asm__ volatile("outb %0,$0xe9" :: "a"(digit));
-    }
-    __asm__ volatile("outb %0,$0xe9" :: "a"((unsigned char)' '));
-}
 
 static const volatile uint64_t *track(uint64_t addr)
 {
@@ -38,15 +30,6 @@ static const volatile uint64_t *track(uint64_t addr)
         }
     }
     return ptr;
-}
-
-int kvm_guest(void)
-{
-    uint32_t b,c,d;
-    cpuid(1, &b, &c, &d);
-    if (!(c >> 31)) return 0;
-    cpuid(0x40000000, &b, &c, &d);
-    return b == 0x4b4d564b && c == 0x564b4d56 && d == 0x4d;
 }
 
 int prepare_walk(const void *map, size_t count, size_t stride)
