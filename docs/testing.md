@@ -485,7 +485,7 @@ permutations and checks every byte of the packet backing after
 revocation. The sibling slot on each selected page must stay untouched.
 These checks supply no live DMA observation.
 
-Each private invocation starts 349 fresh processes. For each of two modeled D11
+Each private invocation starts 359 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
@@ -516,7 +516,7 @@ filter readback, GSI 18 or MAC changes during the channel read, and
 swapped RX mappings or a changed TX base at the listen callback.
 
 The [supervised continuation](machines/macbookpro11-2-bcm4360-reset-trial.md#supervised-vendor-receive-and-shutdown)
-runs eight cases plus a separate interruption at each of 148 shutdown
+runs 18 cases plus a separate interruption at each of 148 shutdown
 and three detach accesses. The vendor and transport use the same hosted
 PCI pair and GSI 18 hold. Check both a batch of eight synthetic
 completions and an empty batch against their separate shutdown digests.
@@ -526,6 +526,26 @@ reception. Force expiry during DMA, withhold a TX or RX stop indication,
 advance the reader too far, and change the interrupt route during
 reclamation or detach. Every interrupted session must refuse reuse.
 The provider builds translation tables in host memory only.
+
+The [buffer change checks](machines/macbookpro11-2-bcm4360-reset-trial.md#checking-receive-memory-after-the-reader-stops)
+cover three more clean shutdown transcripts and seven rejected memory
+observations. The full ring case reports eight sampled slots and 248
+additional slots at stop. An arrival after a zero sample must still
+report no reception. Test the portable equivalents and extra failure
+cases with
+
+```sh
+build/tests/pro112-rx live-watch-sta-rx-full
+build/tests/pro112-rx live-watch-sta-rx-late-only
+build/tests/pro112-rx live-watch-sta-rx-header-only
+build/tests/pro112-rx live-watch-sta-rx-poll-rewind
+build/tests/pro112-rx live-watch-sta-rx-sync
+build/tests/pro112-rx live-watch-sta-down-count
+```
+
+For a mismatch before release, require no saved sample, both mappings
+retained, all 129 pages pinned and continued GSI 18 peer service.
+A count change after transport retirement must block vendor reclamation.
 
 The portable suite also supplies failed, incomplete and inconsistent
 query replies. The default-channel case omits 161 from the list and

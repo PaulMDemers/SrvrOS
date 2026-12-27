@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Supervised receive buffer changes · 26 December 2026
+
+Start at `ecc042d54` on #681 with main `45b12d762` reviewed. Matched
+UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the Pro
+RX owner reconcile all 256 buffers with both the sampled and final
+reader before returning memory? Exercise the hosted STA shutdown
+and pinned vendor object. Stop on unexplained changes or missing
+writes. Keep native permissions unchanged and remain in Ubuntu.
+
+At `718336bc3`, the [supervised buffer check](macbookpro11-2-bcm4360-reset-trial.md#checking-receive-memory-after-the-reader-stops)
+inspects the private descriptor page and 512 KiB packet allocation
+after drain and CPU synchronization. It keeps sampled completions,
+later reader advances and changed bytes separate. A rewind to the
+initial position during polling now fails even if the stopped reader
+advances again. Vendor shutdown must preserve the verified counts.
+
+The pinned STA object ran against both archived inputs. Five clean
+shutdown transcripts include an arrival after a zero sample and an
+entire ring with eight sampled and 248 late slots. Only the sampled
+prefix reached the parser. Seven memory discrepancies left 129 pages
+pinned and prevented vendor teardown. No physical Wi-Fi traffic or
+PCIe address was observed.
+
+All 165 public cases and 359 private cases per input passed normally
+and with ASan and UBSan on the host harness. The proprietary object
+itself was unchanged. The freestanding transport linked, 362 Pro
+Python tests passed and the Pro isolation, DMA domain, PCIe observer,
+Air ring and discovery checks passed.
+
+**Next question.** Can independently changing the packet placement
+in the supervised fixture move the observed writes to the intended
+pages and half-pages while preserving the original STA reclamation
+order? Require the same controls through shutdown and detach. Keep
+the native gate closed pending firmware, remapper, peer and recovery
+evidence.
+
 ### Independent PCIe observation · 26 December 2026
 
 Start at `16a3edbe0` on #681 with main `45b12d762` reviewed. Matched

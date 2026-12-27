@@ -4053,17 +4053,76 @@ swapped halves, changed prefix, overrun, sibling write or distant change.
 All 16 input address combinations ran both placements. The payloads
 and completion counts here are synthetic.
 
-**Next laptop experiment.** Carry the placement check into the
-supervised host batch. Correlate final queue progress with actual
-memory changes after stopping and synchronizing, before scrubbing.
-Distinguish a late write after a progress sample from a completed
-packet. Only the simulation can predict every payload byte.
+The [supervised batch check](#checking-receive-memory-after-the-reader-stops)
+below takes the first step toward observing effective addresses on
+the laptop. Only the simulation can predict every payload byte.
 A page fault is a stop condition.
 Keep the record, pins and quarantine. Never use a fault to grant another
 page or retry. Successful, placement-dependent writes could distinguish
 the effective destination and support a descriptor-fetch inference.
 They still cannot reconstruct exact TLPs. Firmware release, remapper
 and peer ownership and recovery remain prerequisites for native DMA.
+
+### Checking receive memory after the reader stops
+
+26 December 2026. The [Pro owner](../../kernel/diagnostics/pro112_rx.c)
+now compares the actual contents of the DMA allocation against a known
+starting image. This ran with the simulated PCI device in host memory.
+The physical BCM4360 still has no SrvrOS DMA grant.
+
+**Before publication.** The owner fills each 2 KiB slot while it still
+has CPU access. The first 40 bytes are zero, including the two-byte
+little-endian length. This offset comes from the admitted RX control
+word 0x036c0851. The remaining bytes have a nonzero pattern derived
+from slot and position. A zero-filled packet is observable. The
+read-only descriptor image still points exclusively at the 256 private
+slots. No new pages, device rights or producer writes are needed.
+
+**After shutdown.** Check the stopped reader before and after platform
+drain. Return both tickets, confirm watch closure and synchronize both
+allocations for the CPU. Check ownership and the stopped position around
+the memory inspection. Compare all four words of every descriptor and
+every byte of every slot. Reject an invalid sampled position, a rewind,
+a length outside 1–2008, a claimed slot with no observable payload
+change, any change past the declared end or any change to an unused
+slot. Keep all 129 pages pinned on these failures and refuse STA
+reclamation and detach. An invalid poll that rewinds to the initial
+index must remain a failure even if shutdown advances the reader again.
+
+Only the sampled prefix, bounded to eight frames, reaches the parser.
+The owner clears each copied sample's unused tail and scrubs the
+entire private packet allocation before release. After retirement it
+retains counts of sampled slots, additional slots at stop and bytes
+different from the starting image. Subsequent STA shutdown checks
+compare the two reader positions with those counts.
+
+| Hosted vendor case | Last poll | Additional at stop | Changed bytes | Stopped reader | Parsed samples |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Empty | 0 | 0 | 0 | 0x9000 | 0 |
+| Arrival during stop only | 0 | 1 | 9 | 0x9010 | 0 |
+| Ordinary batch | 8 | 0 | 72 | 0x9080 | 8 |
+| One additional slot | 8 | 1 | 81 | 0x9090 | 8 |
+| Entire posted range | 8 | 248 | 2304 | 0xa000 | 8 |
+
+Each synthetic packet changed one length byte and eight payload bytes.
+The [vendor replay](../../tools/pro112_sta_start.py) pins five shutdown
+transcripts. Each clean case retired both transport mappings, returned
+all 256 original mappings and detached. Missing payloads, writes to an
+unused slot or beyond a declared length, missing ninth or late data,
+and a changed descriptor all prevented teardown. The portable fixture
+also exercises a sibling slot, data and reader changes at CPU sync,
+a poll rewind and a changed completion count during vendor shutdown.
+
+**Limits.** Late means the reader advanced between observations. The
+check cannot timestamp a particular store. Writes that reproduce the
+initial bytes are invisible. A payload identical to its initial pattern
+or real alignment padding that changes the guard will be refused.
+This strict diagnostic does not establish every byte was written,
+frame validity, over-the-air reception or the PCIe address emitted.
+The late writes in these tests follow the existing fixed descriptor
+order. The next check is to vary that order in the supervised fixture
+and verify the same accounting through detach, independently of the
+device model's translation calculation.
 
 ### Independent DMA containment
 
