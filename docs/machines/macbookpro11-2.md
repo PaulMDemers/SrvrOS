@@ -10,6 +10,49 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### STA supervised receive and teardown · 26 December 2026
+
+Start at `b67fd1ec8` on #681 with main `7bc67a9c2` reviewed. Matched
+branch UI `7ddcbd3e6`, Apps `4ffe2abfd`, Ports `28482b66a`. Can the
+hosted vendor STA instance use the supervised Pro receive transport,
+stop, account for every mapping and detach? Extend the private runner
+and check the adapter and owner at each transition. Refuse unexpected
+access, incomplete reclamation or lost ownership. Keep the object
+and evidence outside the checkout. No native DMA, boot or installation.
+
+At `ca871d457` the [supervised vendor continuation](macbookpro11-2-bcm4360-reset-trial.md#supervised-vendor-receive-and-shutdown)
+completed an eight-slot synthetic batch and an empty batch. Both
+retired the translated DMA domain, returned all 256 original STA
+packet mappings in order and freed all ten coherent allocations.
+The driver detached with no pending callbacks, allocations, packets
+or timers. The empty run correctly reported no reception. GSI 18
+remained available to the peer through teardown.
+
+The nested reset in `wlc_down` now keeps the shutdown phase. The
+vendor could report success with TX still idle after exhausting its
+polls. The owner independently requires stopped engines before
+accepting buffer returns. An unconfirmed RX stop retained 129 DMA
+pages. An unconfirmed TX stop after DMA retirement kept all 256
+original STA mappings and blocked detach. Each interruption at the
+148 shutdown and three detach operations kept the PCI pair quarantined.
+
+Both private input archives passed all 345 cases each, normally and
+with ASan and UBSan on the host harness. The 147 public receive cases
+also passed both ways. Eight STA archive sessions passed and 2,889
+mutations were rejected. The 356 Pro Python tests, private query,
+kernel build and related PCI, DMA, IRQ, Air and Pro checks passed.
+
+**Evidence limits.** The host supplies the queue transitions, input
+lengths and supervisor steps. The vendor object was unmodified.
+No radio, physical remapper, native DMA or Mac boot was exercised.
+
+**Next question.** What PCIe address does this BCM4360 emit for
+D11 high word `0x80000000` and a low 32-bit IOVA? Check the bridge
+translation independently before treating the hosted page layout
+as a native DMA plan. Keep physical grants blocked pending firmware
+release, remapper ownership and the unresolved PHY, PLL and PCI
+configuration checks.
+
 ### STA power, channel and receive admission · 26 December 2026
 
 Start at `c4a68baab` on #681 with main `7bc67a9c2` reviewed. Matched

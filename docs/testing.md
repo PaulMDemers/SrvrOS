@@ -465,7 +465,7 @@ make test-pro112-sta-start-local BCM4360_DIR="$external_dir" \
     PRO112_CLOCK_SESSION="$clock_session" PRO112_STA_TRACE="$reply_trace"
 ```
 
-Each invocation starts 186 fresh processes. For each of two modeled D11
+Each invocation starts 345 fresh processes. For each of two modeled D11
 clock responses, check a held request, withheld idle evidence, a duplicate
 mapping in the last descriptor and a lost interrupt route. Interrupt
 each of 33 PCI and 47 queue operations separately. Every process must
@@ -481,13 +481,25 @@ GSI 18 route or descriptor order after the up call. A refused operation
 must stop at its expected index. Complete transcripts must match a pinned
 digest, including the variable PHY data word.
 
-The last nine cases [continue to receive admission](machines/macbookpro11-2-bcm4360-reset-trial.md#checking-radio-power-and-channel-before-receive).
+Nine more cases [continue to receive admission](machines/macbookpro11-2-bcm4360-reset-trial.md#checking-radio-power-and-channel-before-receive).
 Keep the original digest through the up return. Check two more D11
 MAC control reads individually, then verify the held queues and the
 beacon filter before stopping short of the DMA request. Deny each
 read separately. Exercise loss of clock after the power read and after
 filter readback, GSI 18 or MAC changes during the channel read, and
 swapped RX mappings or a changed TX base at the listen callback.
+
+The [supervised continuation](machines/macbookpro11-2-bcm4360-reset-trial.md#supervised-vendor-receive-and-shutdown)
+runs eight cases plus a separate interruption at each of 148 shutdown
+and three detach accesses. The vendor and transport use the same hosted
+PCI pair and GSI 18 hold. Check both a batch of eight synthetic
+completions and an empty batch against their separate shutdown digests.
+Require all 256 original mappings back in order, ten balanced ring
+allocations and a clean detach in both. The empty run must report no
+reception. Force expiry during DMA, withhold a TX or RX stop indication,
+advance the reader too far, and change the interrupt route during
+reclamation or detach. Every interrupted session must refuse reuse.
+The provider builds translation tables in host memory only.
 
 The portable suite also supplies failed, incomplete and inconsistent
 query replies. The default-channel case omits 161 from the list and
@@ -505,6 +517,10 @@ build/tests/pro112-rx live-watch-sta-grant-radio
 build/tests/pro112-rx live-watch-sta-publish-mac
 build/tests/pro112-rx live-watch-sta-grant-clock
 build/tests/pro112-rx live-watch-sta-publish-clock
+build/tests/pro112-rx live-watch-sta-rx-rewind
+build/tests/pro112-rx live-watch-sta-down-tx
+build/tests/pro112-rx live-watch-sta-down-order
+build/tests/pro112-rx live-watch-sta-down-packet
 ```
 
 ## Console and kernel regression checks

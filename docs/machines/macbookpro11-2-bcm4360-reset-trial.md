@@ -3839,6 +3839,77 @@ channel and radio replies establish physical RF state. This run did
 not exercise vendor teardown, physical DMA, beacon reception or
 association.
 
+### Supervised vendor receive and shutdown
+
+26 December 2026. The [private STA runner](../testing.md#pro-sta-startup-through-the-first-receive-producer)
+now has a supervised continuation from the final gate. It uses the
+original vendor allocations and the Pro transport's existing PCI
+claim, DMA broker, simulated CPU1 watch and shared GSI 18 peer. The
+provider checked a read-only descriptor page at IOVA 0x1019000 and
+128 write-only data pages starting at 0x4000000. None of the 256
+original packet addresses was mapped. The modeled PCI Command changed
+from 0x0402 to 0x0406 only after the watch was armed. The single
+producer store advanced the held pointer from 0x9000 to 0x101a000.
+
+| Check | Eight synthetic completions | Empty batch |
+| --- | --- | --- |
+| Stopped RX reader | 0x9080 | 0x9000 |
+| Sample lengths checked after fencing | 8 | 0 |
+| Transport mappings retired | 2 | 2 |
+| Original STA packet mappings returned | 256 | 256 |
+| Coherent allocations freed, including four during attach | 10 of 10 | 10 of 10 |
+| Outstanding allocations, packets, timers and pending callbacks | 0 | 0 |
+| Driver detached | Yes | Yes |
+| Receive result | Success | No reception |
+
+**Transport shutdown.** The simulated reader reports idle until the
+fixture observes the disable request. The owner requires a stopped reader,
+an aligned position between the sampled count and the posted limit,
+and no RX error. It rechecks the position after platform drain. Both
+tickets must be returned and the watch must acknowledge closure
+before the CPU reads the translated buffers. The provider checks
+the data pages were scrubbed and translations revoked before release.
+The adapter restores the beacon filter before entering vendor shutdown.
+
+**Vendor shutdown.** The first continuation exposed a nested
+`wl_reset` during `wlc_down`. The Pro adapter now preserves step 12
+through this reset. It permits only TX suspend and disable, and an
+RX0 disable, in the queue banks. New mappings, allocations of DMA
+rings and producer stores remain blocked. In an exploratory run with
+all four TX engines stuck at idle, the vendor polled each repeatedly
+and still returned success. The successful model explicitly supplies
+the disabled status for each engine. The owner checks the original
+bases, pointers, stopped states and other banks before accepting
+each unmap. An idle TX engine cannot satisfy this check.
+
+The successful shutdown used 148 register operations, all in the
+D11 aperture. After read 109 at +0x230 and before operation 110,
+the vendor returned all 256 original RX mappings in posting order.
+The adapter checks address, size, direction and remaining count.
+Detach requires a clean down return with no live packets or mappings.
+The final three reads at +0x3064, +0x3068 and +0x308c match the
+archived detach offsets. The runner pins a complete shutdown and
+detach digest for each batch. It checks six remaining ring frees
+and zero outstanding allocations before releasing the PCI pair.
+The peer completes pending GSI 18 service before Wi-Fi drops its hold.
+
+**Failure boundaries.** Watch expiry, a reader still idle after
+1,000 stop polls or an out-of-range reader left all 129 DMA pages
+pinned. No vendor teardown ran. A stuck fourth TX engine still
+reported idle after 1,000 extra polls. The owner refused the first
+STA unmap even though the transport had safely retired. Separate
+runs lost GSI 18 during reclamation or detach and interrupted each
+of the 151 teardown requests in turn. All retained the PCI pair and
+refused reuse. The portable cases also interrupt reclamation with
+one packet left and exercise out-of-order unmap and a missing free.
+
+**Limits.** The unmodified vendor object ran against host memory.
+The fixture supplies lengths in translated slots, queue status and
+watch steps. It does not prove RF reception, a physical D11 address
+translation, an independent CPU deadline or safe native reset. The
+earlier PLL, PHY, PCI mask and firmware ownership questions remain
+open. No boot path was enabled.
+
 ### Independent DMA containment
 
 25 December 2026. The [Pro RX adapter](../../kernel/diagnostics/pro112_rx.c)
