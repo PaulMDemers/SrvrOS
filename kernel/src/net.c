@@ -42,7 +42,7 @@
 #define UDP_MAX_SOCKETS 8
 #define UDP_RX_QUEUE 4
 #define UDP_PAYLOAD_MAX SRV_NET_UDP_PAYLOAD_MAX
-#define NET_LISTENERS 4
+#define NET_LISTENERS SRV_OPEN_MAX
 #define NET_PENDING_REQUESTS 8
 #define NET_CONNECTION_RX_INITIAL_SIZE 4096
 #define NET_CONNECTION_RX_MAX_SIZE 32768
@@ -1346,14 +1346,15 @@ static struct tcp_connection *find_connection(uint16_t local_port, uint32_t remo
     return 0;
 }
 
+/* One-based slot per port keeps incoming SYN and ephemeral-port checks
+ * constant-time. Revalidate slots before use, including after teardown. */
+_Static_assert(NET_LISTENERS <= UINT8_MAX, "listener slot width");
+static uint8_t listener_by_port[UINT16_MAX+1u];
 static struct net_listener *find_listener_for_port(uint16_t port) {
-    for (uint64_t i = 0; i < NET_LISTENERS; i++) {
-        if (listeners[i].used && listeners[i].port == port) {
-            return &listeners[i];
-        }
-    }
-
-    return 0;
+    unsigned slot=listener_by_port[port];
+    if(!slot) return NULL;
+    struct net_listener *listener=&listeners[slot-1];
+    return listener->used && listener->port==port ? listener : NULL;
 }
 
 static struct net_listener *find_listener(uint64_t listener_id) {
@@ -4831,21 +4832,15 @@ int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
         if (port == 0) return -1;
     }
 
-    for (uint64_t i = 0; i < NET_LISTENERS; i++) {
-        if (listeners[i].used && listeners[i].port == port) {
-            if (listeners[i].owner != owner || listeners[i].loopback != loopback) {
-                return -1;
-            }
-            /* A configured open cannot change an already shared listener. */
-            if (ttl && ttl != (listeners[i].ipv4_ttl ? listeners[i].ipv4_ttl : SRV_IPV4_TTL_DEFAULT)) {
-                return -1;
-            }
-            if (listeners[i].refs == UINT32_MAX) {
-                return -1;
-            }
-            listeners[i].refs++;
-            return (int64_t)make_handle(NET_HANDLE_LISTENER, listeners[i].id);
-        }
+    struct net_listener *existing = find_listener_for_port(port);
+    if (existing) {
+        if (existing->owner != owner || existing->loopback != loopback ||
+            existing->refs == UINT32_MAX) return -1;
+        /* A configured open cannot change an already shared listener. */
+        if (ttl && ttl != (existing->ipv4_ttl ? existing->ipv4_ttl : SRV_IPV4_TTL_DEFAULT))
+            return -1;
+        existing->refs++;
+        return (int64_t)make_handle(NET_HANDLE_LISTENER, existing->id);
     }
 
     for (uint64_t i = 0; i < NET_LISTENERS; i++) {
@@ -4855,6 +4850,7 @@ int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
             listeners[i].refs = 1;
             listeners[i].owner = owner;
             listeners[i].port = port;
+            listener_by_port[port]=(uint8_t)(i+1);
             listeners[i].ipv4_ttl = ttl;
             listeners[i].loopback = loopback;
             if (next_listener_id == 0) {
@@ -4864,7 +4860,7 @@ int64_t net_listen_scoped(uint16_t port, uint8_t ttl, bool loopback) {
         }
     }
 
-    return -1;
+    return SRV_ERR_NFILE;
 }
 
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
@@ -5795,6 +5791,7 @@ int64_t net_close(uint64_t handle) {
         }
 
         uint16_t port = listener->port;
+        listener_by_port[port]=0;
         listener->used = false;
         for (uint64_t i = 0; i < NET_PENDING_REQUESTS; i++) {
             if (pending_requests[i].used && pending_requests[i].port == port) {
@@ -5858,6 +5855,7 @@ void net_process_cleanup(struct process *process) {
     for (uint64_t i = 0; i < NET_LISTENERS; i++) {
         if (listeners[i].used && listeners[i].owner == process) {
             if (listeners[i].refs == 0) {
+                listener_by_port[listeners[i].port]=0;
                 listeners[i].used = false;
             } else {
                 listeners[i].owner = 0;

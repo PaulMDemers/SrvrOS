@@ -25,6 +25,7 @@ static void *limit_worker(void *unused) {
 int posix_resource_child(int again) {
     struct rlimit limit;
     CHECK(getrlimit(RLIMIT_FSIZE,&limit)==0 && limit.rlim_cur==8 && limit.rlim_max==16);
+    CHECK(getpriority(PRIO_PROCESS,0)==6);
     if(!again) {
         char *args[]={"threadstress","resource-exec-child",NULL};
         execve("/fat/bin/threadstress",args,environ);
@@ -55,7 +56,9 @@ int posix_resource_test(void) {
     CHECK(pthread_create(&worker,NULL,limit_worker,NULL)==0);
     CHECK(pthread_join(worker,&result)==0 && !result && fsize_signals==3);
     char *args[]={"threadstress","resource-child",NULL};pid_t pid;int status;
+    CHECK(setpriority(PRIO_PROCESS,0,6)==0);
     CHECK(posix_spawn(&pid,"/fat/bin/threadstress",NULL,NULL,args,environ)==0);
+    CHECK(setpriority(PRIO_PROCESS,0,0)==0);
     CHECK(waitpid(pid,&status,0)==pid && WIFEXITED(status) && !WEXITSTATUS(status));
     CHECK(getrlimit(RLIMIT_FSIZE,&limit)==0 && limit.rlim_cur==8 && limit.rlim_max==16);
     limit=(struct rlimit){9,8};CHECK(setrlimit(RLIMIT_FSIZE,&limit)==-1 && errno==EINVAL);
@@ -71,7 +74,15 @@ int posix_resource_test(void) {
     CHECK(getrlimit(99,&limit)==-1 && errno==EINVAL);
     errno=0;CHECK(getpriority(PRIO_PROCESS,0)==0 && !errno);
     CHECK(setpriority(PRIO_PROCESS,0,0)==0);
-    CHECK(setpriority(PRIO_PROCESS,0,5)==-1 && errno==EOPNOTSUPP);
+    CHECK(setpriority(PRIO_PROCESS,0,5)==0 && getpriority(PRIO_PROCESS,getpid())==5);
+    CHECK(setpriority(PRIO_PROCESS,0,-1)==0);
+    errno=0;CHECK(getpriority(PRIO_PROCESS,0)==-1 && !errno);
+    CHECK(setpriority(PRIO_PROCESS,0,100)==0 && getpriority(PRIO_PROCESS,0)==19);
+    CHECK(setpriority(PRIO_PROCESS,0,-100)==0 && getpriority(PRIO_PROCESS,0)==-20);
+    CHECK(setpriority(PRIO_PROCESS,0,0)==0);
+    CHECK(setpriority(PRIO_PGRP,0,0)==-1 && errno==EOPNOTSUPP);
+    double load[3];
+    CHECK(getloadavg(load,4)==3 && load[0]>=0 && load[1]>=0 && load[2]>=0);
     CHECK(getpriority(PRIO_PROCESS,2147483647)==-1 && errno==ESRCH);
     CHECK(getpriority(99,0)==-1 && errno==EINVAL);
     puts("threadstress: resource ok");return 0;

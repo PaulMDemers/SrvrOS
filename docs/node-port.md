@@ -4285,6 +4285,9 @@ test sample, guest measurements, application checks and remaining SDK,
 kernel and package workarounds. The [roadmap](node-roadmap.md) tracks
 longer-term qualification goals.
 
+The [M62.1 follow-up](node-scheduling.md) covers scheduling, CPU and load
+accounting, simultaneous TCP listeners and the upstream replay.
+
 ## Historical runtime notes
 
 The old Node gitlink was unavailable during [checkout recovery](development.md#node-port-recovery).

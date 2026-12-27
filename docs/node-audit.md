@@ -1,5 +1,8 @@
 # Node.js compatibility and performance baseline (M62)
 
+For changes since this baseline, see the [M62.1 replay](node-scheduling.md).
+The failures and limits below describe the original M62 image.
+
 This baseline qualifies the x64 SrvrOS bring-up profile with a selected
 upstream test sample and application checks. Use the per-file results to
 prioritize fixes. The sample is deliberately stratified by subsystem and
@@ -20,7 +23,7 @@ python3 -m unittest discover -s tools -p 'test_node*.py'
 
 Use `python3 tools/node_audit.py --iso PATH --node PATH --kvm` for an existing
 matched pair. Omit `--kvm` for emulation and increase the timeout accordingly.
-Keep TCG measurements separate. The default suite runs the tests and both probe groups in one
+Keep TCG measurements separate. The default suite runs the tests and all probe groups in one
 invocation. Use the separate commands above for comparable boot conditions.
 Each launch creates a disposable exFAT image with the supplied executable
 and an ext2 volume for inputs and temporary files. The monitor mounts it

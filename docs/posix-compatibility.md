@@ -338,10 +338,9 @@ negative statuses wrap to eight bits and invalid numeric operands fail.
 Resource limit changes are process-wide, including all workers. The current
 root-only profile may raise a previously lowered hard file-size limit. Unsupported
 finite policies return `EOPNOTSUPP` instead of changing an unenforced libc array.
-Priority queries validate process identity and report the supported zero priority;
-nonzero changes and group/user priority operations are explicitly unsupported.
-The `nice` utility and libuv adapter propagate those errors instead of claiming
-an adjustment happened. This is a restricted scheduler, not a nice-aware one.
+The [current process priority profile](posix-supported-profile.md#process-priorities-and-cpu-accounting)
+supports inherited process nice values and bounded time slices. Group and
+user priority operations remain unsupported.
 
 `sigaction` refuses unsupported delivery flags rather than accepting them as
 working. Pending thread signals are private to their target; process-directed

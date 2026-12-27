@@ -190,6 +190,18 @@
 #define SYS_INOTIFY_INIT 188
 #define SYS_INOTIFY_ADD 189
 #define SYS_INOTIFY_REMOVE 190
+#define SYS_PROCESS_PRIORITY 191
+#define SYS_CPU_STATS 192
+
+/* One record per online CPU. Global load is in millionths of a runnable
+ * thread. Interrupt time is currently charged to the interrupted context. */
+struct srv_cpu_stats {
+    uint64_t user_us, nice_us, system_us, idle_us;
+    uint64_t load[3];
+    uint32_t online, base_mhz;
+    char model[48 + 1];
+    uint8_t reserved[7];
+};
 
 #define SRV_WATCH_RECURSIVE 1u
 #define SRV_WATCH_READY_FD (-3)

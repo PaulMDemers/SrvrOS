@@ -21,8 +21,7 @@
 #include <srvros/sys.h>
 #include "socket_signal.h"
 
-#define POSIX_SOCKET_MAX 8
-#define POSIX_SOCKET_BASE 1000
+#include "socket_slots.h"
 #define REAL_SOCKET_OPTIONS_MAX SRV_OPEN_MAX
 
 int __posix_signal_dispatch_pending(void);
@@ -882,7 +881,7 @@ int listen(int fd, int backlog) {
     socket->connecting = 0;
     if (listener < 0) {
         if (ttl || scoped) return ipv4_ttl_result(listener);
-        errno = EADDRINUSE;
+        errno = listener == -1 ? EADDRINUSE : (int)-listener;
         return -1;
     }
     socket->listener_fd = (int)listener;

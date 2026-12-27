@@ -132,6 +132,8 @@ bool scheduler_observe_user_worker_stack(struct scheduler_user_worker_stack *out
 void scheduler_user_enter(void);
 void scheduler_account_kernel_enter(void);
 void scheduler_account_now(void);
+struct srv_cpu_stats;
+void scheduler_cpu_stats(struct srv_cpu_stats *out);
 void scheduler_yield(void);
 /* CPU0 with IRQs masked. The owner must restore its address space before
  * ending this interval and must use only bounded polling while parked. */

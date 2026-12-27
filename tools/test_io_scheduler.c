@@ -507,6 +507,8 @@ static void test_completion_wait(void) {
 }
 static uint64_t user_charged,system_charged;
 static bool check_accounting;
+static int test_nice;
+int process_niceness(const void *context) { return context ? test_nice : 0; }
 void process_account_cpu(void *process,void *thread,bool user,uint64_t elapsed) {
     if(!check_accounting) return;
     assert(process==(void*)42 && thread==(void*)43);
@@ -515,6 +517,19 @@ void process_account_cpu(void *process,void *thread,bool user,uint64_t elapsed) 
 static void test_cpu_accounting(void) {
     memset(threads,0,sizeof(threads));initialized=true;current_thread=0;clock_us=100;
     threads[0].user_context=(void*)42;threads[0].user_thread_context=(void*)43;
+    cpu_totals=(struct srv_cpu_stats){0};
+    idle_thread=2;
+    threads[0].state=THREAD_RUNNING;
+    threads[1].state=threads[2].state=THREAD_READY;
+    sample_load();
+    assert(cpu_totals.load[0]==159912 && cpu_totals.load[1]==33058 && cpu_totals.load[2]==11080);
+    preempt_tick_accumulator=0;
+    for(test_nice=-20;test_nice<=19;test_nice++) {
+        int ticks=0;
+        for(int i=0;i<20;i++) do { ticks++; } while(!slice_expired(&threads[0]));
+        assert(ticks==40-test_nice);
+    }
+    test_nice=0;
     threads[0].account_at=100;check_accounting=true;
     clock_us=140;scheduler_user_enter();assert(system_charged==40 && user_charged==0);
     clock_us=240;scheduler_account_kernel_enter();assert(user_charged==100);
@@ -522,6 +537,13 @@ static void test_cpu_accounting(void) {
     /* Model switch-out / switch-in: only the actual running interval is charged. */
     threads[0].account_at=10000;clock_us=10020;scheduler_account_now();assert(system_charged==70);
     clock_us=10010;scheduler_account_now();assert(system_charged==70); /* No wrap on bad clock. */
+    assert(cpu_totals.user_us==100 && cpu_totals.system_us==70);
+    test_nice=1;scheduler_user_enter();clock_us+=50;scheduler_account_now();
+    test_nice=0;current_thread=2;threads[2].account_at=clock_us;clock_us+=70;
+    struct srv_cpu_stats stats;
+    scheduler_cpu_stats(&stats);
+    assert(stats.online==1 && stats.nice_us==50 && stats.idle_us==70);
+    idle_thread=UINT64_MAX;current_thread=0;
     check_accounting=false;memset(threads,0,sizeof(threads));initialized=false;clock_us=0;
     puts("cpu-accounting: PASS user/kernel intervals, blocked-time exclusion, monotonic guard");
 }

@@ -682,6 +682,9 @@ long srv_thread_detach(uint64_t tid) {
 long srv_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv_rlimit *out) {
     return srv_syscall4(SYS_RLIMIT,(long)resource,(long)set,(long)out,sizeof(struct srv_rlimit));
 }
+long srv_cpu_stats(uint64_t index,struct srv_cpu_stats *out) {
+    return srv_syscall3(SYS_CPU_STATS,(long)index,(long)out,sizeof(*out));
+}
 long srv_usage(int64_t who,struct srv_usage *out) {
     return srv_syscall3(SYS_USAGE,(long)who,(long)out,sizeof(*out));
 }

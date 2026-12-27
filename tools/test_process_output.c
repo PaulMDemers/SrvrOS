@@ -1829,6 +1829,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "unknown process-output cycle case\n");
         return 2;
     }
+    clear_process(&subject);current_subject=&subject;subject.pid=7001;
+    assert(process_priority(0,0,0)==20);
+    assert(process_priority(7001,1,-1)==19 && process_niceness(&subject)==-1);
+    assert(process_priority(-1,0,0)==SRV_ERR_SRCH);
+    assert(process_priority(0,1,20)==SRV_ERR_INVAL);
+    subject.credentials.uid=1000;
+    assert(process_priority(0,1,19)==39);
+    assert(process_priority(0,1,18)==SRV_ERR_ACCES && process_priority(0,0,0)==39);
+    clear_process(&subject);current_subject=NULL;
     capture_write_identity_regression();
     null_device_regression();
     watch_regression();

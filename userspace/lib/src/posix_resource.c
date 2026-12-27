@@ -22,20 +22,31 @@ int setrlimit(int resource,const struct rlimit *limit) {
 }
 int setrlimit64(int resource,const struct rlimit *limit) { return setrlimit(resource,limit); }
 
-static int priority_target(int which,int who) {
-    if(which!=PRIO_PROCESS && which!=PRIO_PGRP && which!=PRIO_USER) { errno=EINVAL;return -1; }
-    if(which!=PRIO_PROCESS) { errno=EOPNOTSUPP;return -1; }
-    if(who<0) { errno=ESRCH;return -1; }
-    return kill(who?who:getpid(),0);
+static long priority_call(int which,int who,int set,int value) {
+    if(which!=PRIO_PROCESS && which!=PRIO_PGRP && which!=PRIO_USER) return -EINVAL;
+    if(which!=PRIO_PROCESS) return -EOPNOTSUPP;
+    return srv_syscall3(SYS_PROCESS_PRIORITY,who,set,value);
 }
 int getpriority(int which,int who) {
-    if(priority_target(which,who)<0) return -1;
-    return 0;
+    long result=priority_call(which,who,0,0);
+    if(result<0) {errno=(int)-result;return -1;}
+    return (int)result-20;
 }
 int setpriority(int which,int who,int prio) {
-    if(priority_target(which,who)<0) return -1;
-    if(prio!=0) { errno=EOPNOTSUPP;return -1; }
+    long result=priority_call(which,who,1,prio < -20 ? -20 : prio > 19 ? 19 : prio);
+    if(result<0) {errno=(int)-result;return -1;}
     return 0;
+}
+
+int getloadavg(double averages[],int count) {
+    if(count<0 || (count && !averages)) {errno=EINVAL;return -1;}
+    if(!count) return 0;
+    struct srv_cpu_stats stats;
+    long result=srv_cpu_stats(0,&stats);
+    if(result<0) {errno=(int)-result;return -1;}
+    if(count>3) count=3;
+    for(int i=0;i<count;i++) averages[i]=(double)stats.load[i]/1000000.0;
+    return count;
 }
 
 int getrusage(int who, struct rusage *usage) {

@@ -66,6 +66,7 @@ bool net_device_send(const uint8_t *frame,uint16_t length) {
 static void reset(void) {
     for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++) if(tcp_connections[i].state) close_connection(&tcp_connections[i]);
     memset(tcp_connections,0,sizeof(tcp_connections));memset(listeners,0,sizeof(listeners));
+    memset(listener_by_port,0,sizeof(listener_by_port));
     memset(pending_requests,0,sizeof(pending_requests));memset(udp_sockets,0,sizeof(udp_sockets));
     static const uint8_t mac[6]={2,0,0,0,0,1};local_mac=mac;
     initialized=worker_started=true;caller=creator();ticks=100;
@@ -783,6 +784,15 @@ static void ephemeral_listeners(void) {
     assert(!net_close(first) && !net_close(second));
     next_client_port = port;
     assert(allocate_tcp_port() == port);
+    uint64_t handles[NET_LISTENERS];
+    for(unsigned i=0;i<NET_LISTENERS;i++) {
+        handles[i]=net_listen(0);
+        assert((int64_t)handles[i]>0 && !net_sockname(handles[i],&ip,&port));
+        assert(find_listener_for_port(port)==find_listener(handles[i]));
+    }
+    assert(net_listen(0)==SRV_ERR_NFILE);
+    assert(!net_close(handles[NET_LISTENERS-1]) && !find_listener_for_port(port));
+    assert(net_listen(port)>0 && !find_listener(handles[NET_LISTENERS-1]));
 }
 
 static void loopback_listener(void) {

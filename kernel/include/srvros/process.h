@@ -468,6 +468,8 @@ int64_t process_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv
 /* Existing file-size limit and signal semantics for explicit bounded streams. */
 uint64_t process_stream_identity(struct process *process);
 int64_t process_stream_write_allowed(uint64_t position,uint64_t length);
+int process_niceness(const void *context);
+int64_t process_priority(int64_t pid,uint64_t set,int64_t value);
 int64_t process_usage(int64_t who,struct srv_usage *out);
 uint64_t process_thread_self(void);
 int64_t process_futex_wait(uint32_t *address, uint32_t expected, uint64_t timeout_ticks);

@@ -121,7 +121,7 @@ def main():
     parser.add_argument('--qemu', default=os.environ.get('QEMU', 'qemu-system-x86_64'))
     parser.add_argument('--kvm', action='store_true')
     parser.add_argument('--timeout', type=int, default=120)
-    parser.add_argument('--suite', choices=['parallel', 'bench', 'limits', 'all'], default='all')
+    parser.add_argument('--suite', choices=['parallel', 'bench', 'limits', 'scheduling', 'all'], default='all')
     parser.add_argument('--resume', action='store_true', help='continue a matching interrupted suite after reboot')
     parser.add_argument('--case', action='append', help='repeatable upstream file name for --suite parallel')
     parser.add_argument('--compare', type=Path, help='fail on lost passes from an earlier JSON result')
@@ -156,6 +156,9 @@ def main():
         root = tmp / 'root'
         root.mkdir()
         commands = {}
+        if args.suite in ('scheduling', 'all'):
+            shutil.copyfile(FIXTURES / 'scheduling.cjs', root / 'scheduling.cjs')
+            commands['scheduling'] = '/vol/scheduling.cjs'
         if args.suite in ('limits', 'all'):
             shutil.copyfile(FIXTURES / 'limits.cjs', root / 'limits.cjs')
             commands['limits'] = '/vol/limits.cjs'

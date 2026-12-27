@@ -230,6 +230,33 @@ This validation correction adds no layout or syscall change. Host tests include
 negative future values with modeled clocks; guest tests cover expired negative
 values with the actual realtime/monotonic clocks.
 
+#### Process priorities and CPU accounting
+
+`getpriority` and `setpriority` support `PRIO_PROCESS`. PID zero selects
+the calling process. Missing or inaccessible PIDs return `ESRCH`. Unprivileged
+callers can access themselves and same-UID peers in the same nonzero lifetime
+scope. Only UID zero can decrease the nice value (`EACCES` otherwise).
+The SDK clamps to −20 through +19. Clear errno before reading a priority
+because −1 is a valid result. Group and user selectors return `EOPNOTSUPP`.
+Children inherit the current value at creation and retain it across exec.
+All threads share the process setting.
+
+Round-robin dispatch preserves queue order. Over 20 full slices a runnable
+thread gets 40 minus its nice value in 10 ms ticks. The scheduler carries
+fractional ticks across slices, with each slice lasting one to three ticks.
+Blocking, yielding and kernel preemption guards can change observed CPU shares.
+This is a scheduling preference without real-time guarantees.
+
+`srv_cpu_stats(0, &stats)` reports the one online scheduler CPU, its CPUID
+brand, nominal MHz and cumulative microseconds. A missing frequency leaf
+falls back to a GHz rating in the brand string, then zero when unknown.
+User time at positive nice values goes into a separate counter. System and
+idle time complete the four categories. Interrupt time remains attributed
+to the interrupted context. `getloadavg` returns up to three averages of
+non-idle running and ready threads. Every five seconds the kernel updates
+fixed-point exponential averages with 1, 5 and 15 minute time constants.
+Blocked tasks are excluded. See [guest measurements](node-scheduling.md).
+
 `clock_getres` accepts an optional output pointer for realtime, monotonic and
 process/thread CPU clocks. Null output still validates the clock and required
 source: unknown clocks return `EINVAL`, unavailable realtime returns `EIO`, and
@@ -719,6 +746,15 @@ not consumed by the first process to report them. Final reference release report
 failure and frees the buffered content. These are helper-level host regressions,
 not exhaustive concurrent fork/exec or process-kill fault coverage.
 
+
+The kernel supports 128 TCP listener records shared system-wide. A port
+index handles incoming traffic and ephemeral port checks. Final close
+releases the port. A full listener table reports `ENFILE` and a full process
+descriptor table reports `EMFILE`. The SDK reserves 128 pseudo-socket
+numbers within `fd_set`. Listening also consumes native descriptors, so
+other open files reduce the number available to one application. The
+pending request queue, established TCP slots and UDP slots have separate
+limits.
 
 IPv4 TCP listeners with port zero receive an available port in
 49152–60999 from the same allocator as outbound TCP connections. Selection

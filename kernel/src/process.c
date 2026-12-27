@@ -279,6 +279,7 @@ struct process {
     uint64_t main_thread_return_value;
     uint64_t user_us,system_us,main_user_us,main_system_us;
     uint64_t child_user_us,child_system_us,child_peak_bytes,peak_mapped_bytes;
+    int niceness;
     struct srv_rlimit fsize_limit;
     uint64_t creation_mask;
     bool desktop_creation_defaults;
@@ -1116,6 +1117,41 @@ static uint64_t creation_mode_for(const struct process *process,const char *path
 uint64_t process_creation_mode(const char *path,uint64_t mode) {
     return creation_mode_for(process_current(),path,mode);
 }
+int process_niceness(const void *context) {
+    const struct process *p=context;
+    return p ? p->niceness : 0;
+}
+
+/* Return nice + 20 to keep negative values distinct from syscall errors. */
+int64_t process_priority(int64_t pid,uint64_t set,int64_t value) {
+    struct process *self=process_current();
+    if(!self || pid<0) return SRV_ERR_SRCH;
+    if(set>1 || (set && (value < -20 || value > 19))) return SRV_ERR_INVAL;
+    uint64_t irq=process_irq_save();
+    struct process *p=self;
+    if(pid && (uint64_t)pid!=self->pid) {
+        p=NULL;
+        for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+            struct process *candidate=&processes[i];
+            if(candidate->allocated && candidate->active && candidate->pid==(uint64_t)pid) {
+                p=candidate;
+                break;
+            }
+        }
+    }
+    int64_t result=SRV_ERR_SRCH;
+    if(p && !p->exiting && (!self->credentials.uid || p==self ||
+        (self->lifetime && p->lifetime==self->lifetime && p->credentials.uid==self->credentials.uid))) {
+        if(set && self->credentials.uid && value<p->niceness) result=SRV_ERR_ACCES;
+        else {
+            if(set) p->niceness=(int)value;
+            result=p->niceness+20;
+        }
+    }
+    process_irq_restore(irq);
+    return result;
+}
+
 int64_t process_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv_rlimit *out) {
     struct process *process=process_current();
     if(!process || resource>9) return SRV_ERR_INVAL;
@@ -1698,7 +1734,7 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     process->active=true;process->detached=detached;process->pid=pid;
     process->lifetime=token;process->display_scope_root=display_root;
     process->parent_pid=process_pid(parent);
-    if(parent) { process->credentials=parent->credentials;process->local_name=parent->local_name;
+    if(parent) { process->niceness=parent->niceness;process->credentials=parent->credentials;process->local_name=parent->local_name;
         process->desktop_creation_defaults=parent->desktop_creation_defaults;
         process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
         copy_process_path(process->cwd,sizeof(process->cwd),parent->cwd);

@@ -3587,16 +3587,13 @@ static int64_t syscall_net_listen(uint16_t port) {
         return -1;
     }
 
-    int64_t handle = net_listen(port);
-    if (handle < 0) {
-        return -1;
-    }
-
-    int64_t fd = process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
-    if (fd < 0) {
-        net_close((uint64_t)handle);
-    }
-    return fd;
+    uint64_t irq=irq_save();
+    int64_t handle=net_listen(port);
+    int64_t fd=handle<0 ? (handle==SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
+        process_handle_alloc(process,PROCESS_FILE_NET_LISTENER,(uint64_t)handle);
+    if(handle>=0 && fd<0) net_close((uint64_t)handle);
+    irq_restore(irq);
+    return fd==-1 ? SRV_ERR_MFILE : fd;
 }
 
 static int64_t syscall_net_connect(uint32_t remote_ip, uint16_t remote_port, uint64_t flags) {
@@ -3655,7 +3652,7 @@ static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_
             return SRV_ERR_INVAL;
         uint64_t irq = irq_save();
         handle = net_listen_scoped((uint16_t)a, (uint8_t)b, op == SRV_NET_TTL_LOOPBACK);
-        fd = handle < 0 ? SRV_ERR_ADDRINUSE :
+        fd = handle < 0 ? (handle == SRV_ERR_NFILE ? handle : SRV_ERR_ADDRINUSE) :
             process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
         if (handle >= 0 && fd < 0) net_close((uint64_t)handle);
         irq_restore(irq);
@@ -4427,6 +4424,46 @@ static int64_t syscall_rlimit(uint64_t resource,const struct srv_rlimit *set,str
     return result;
 }
 
+static void cpu_leaf(uint32_t leaf,uint32_t words[4]) {
+    __asm__ volatile("cpuid":"=a"(words[0]),"=b"(words[1]),"=c"(words[2]),"=d"(words[3])
+                     :"a"(leaf),"c"(0));
+}
+/* Older x86 chips can advertise a nominal GHz rating only in the brand
+ * string. Accept an explicit "@ d.ddGHz" suffix, never a model number. */
+static uint32_t cpu_brand_mhz(const char *brand) {
+    for(unsigned i=0;i+9<=48 && brand[i];i++) {
+        const char *s=brand+i;
+        if(s[0]!='@' || s[1]!=' ' || s[2]<'0' || s[2]>'9' || s[3]!='.' ||
+           s[4]<'0' || s[4]>'9' || s[5]<'0' || s[5]>'9' ||
+           s[6]!='G' || s[7]!='H' || s[8]!='z') continue;
+        return (s[2]-'0')*1000+(s[4]-'0')*100+(s[5]-'0')*10;
+    }
+    return 0;
+}
+static int64_t syscall_cpu_stats(uint64_t index,struct srv_cpu_stats *out,uint64_t size) {
+    if(index || size!=sizeof(*out)) return SRV_ERR_INVAL;
+    if(!out || !user_buffer_ok(out,size,true)) return SRV_ERR_FAULT;
+    struct srv_cpu_stats stats;
+    scheduler_cpu_stats(&stats);
+    uint32_t words[4];
+    cpu_leaf(0,words);
+    if(words[0]>=0x16) {
+        cpu_leaf(0x16,words);
+        stats.base_mhz=words[0]&0xffff;
+    }
+    cpu_leaf(0x80000000,words);
+    if(words[0]>=0x80000004) {
+        for(unsigned i=0;i<3;i++) {
+            cpu_leaf(0x80000002+i,words);
+            __builtin_memcpy(stats.model+i*16,words,16);
+        }
+    }
+    if(!stats.model[0]) __builtin_memcpy(stats.model,"x86_64",7);
+    if(!stats.base_mhz) stats.base_mhz=cpu_brand_mhz(stats.model);
+    *out=stats;
+    return 0;
+}
+
 static int64_t syscall_usage(int64_t who,struct srv_usage *out,uint64_t size) {
     if(size!=sizeof(*out) || !out || !user_buffer_ok(out,size,true)) return SRV_ERR_FAULT;
     struct srv_usage snapshot;
@@ -5136,6 +5173,12 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_RLIMIT:
         frame->rax=(uint64_t)syscall_rlimit(frame->rdi,(const struct srv_rlimit *)frame->rsi,(struct srv_rlimit *)frame->rdx,frame->rcx);
+        return;
+    case SYS_PROCESS_PRIORITY:
+        frame->rax=(uint64_t)process_priority((int64_t)frame->rdi,frame->rsi,(int64_t)frame->rdx);
+        return;
+    case SYS_CPU_STATS:
+        frame->rax=(uint64_t)syscall_cpu_stats(frame->rdi,(struct srv_cpu_stats *)frame->rsi,frame->rdx);
         return;
     case SYS_USAGE:
         frame->rax=(uint64_t)syscall_usage((int64_t)frame->rdi,(struct srv_usage *)frame->rsi,frame->rdx);
